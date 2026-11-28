@@ -1,0 +1,118 @@
+# 📦 Install
+
+Requires Python 3.12+ and a qBittorrent instance with the Web UI enabled.
+
+The short version is in the
+[README](https://github.com/LECOQQ/qbit-ops#-get-started); this page
+keeps every route in full.
+
+## 🐍 From PyPI
+
+Recommended, with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install qbit-ops
+```
+
+Or with pipx:
+
+```bash
+pipx install qbit-ops
+```
+
+With the optional TUI:
+
+```bash
+uv tool install "qbit-ops[tui]"
+pipx install "qbit-ops[tui]"
+```
+
+With the experimental MCP server, to talk to your library through an
+agent:
+
+```bash
+uv tool install "qbit-ops[mcp]"
+pipx install "qbit-ops[mcp]"
+```
+
+## 📥 With the install script
+
+For a machine with none of the above yet - no `uv`, `pipx`, Homebrew or
+Docker, and no Python either. It installs [uv](https://docs.astral.sh/uv/),
+which brings its own Python when the system has none recent enough.
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.7.1/scripts/install.sh | sh # x-release-please-version
+```
+
+A checksum is published beside the script, if you would rather read it
+before running it:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.7.1/scripts/install.sh.sha256 # x-release-please-version
+```
+
+## 🍺 With Homebrew
+
+```bash
+brew install LECOQQ/qbit-ops/qbit-ops
+```
+
+The tap ships the TUI, so there is no extra to pick. Upgrades follow the
+usual `brew upgrade qbit-ops`.
+
+## 🐳 With Docker
+
+Runs the same CLI on amd64 and arm64, with nothing installed on the
+host:
+
+```bash
+docker run --rm -it \
+  -e QBIT_HOST -e QBIT_USER -e QBIT_PASSWORD \
+  ghcr.io/lecoqq/qbit-ops:latest status
+```
+
+The TUI needs a TTY, which `-it` already gives you:
+
+```bash
+docker run --rm -it \
+  -e QBIT_HOST -e QBIT_USER -e QBIT_PASSWORD \
+  ghcr.io/lecoqq/qbit-ops:latest tui
+```
+
+Each release image carries a signed build provenance. To check that an
+image was built from this repository:
+
+```bash
+gh attestation verify oci://ghcr.io/lecoqq/qbit-ops:<version> -R LECOQQ/qbit-ops
+```
+
+For a long-lived setup, see the
+[Compose example](https://github.com/LECOQQ/qbit-ops/blob/main/docs/examples/docker-compose.yml).
+
+## ⌨️ Then turn on completion
+
+```bash
+qbit-ops --install-completion
+```
+
+For bash, zsh, fish or PowerShell. Commands, options, and the options
+whose values are a fixed set all complete; an upgrade needs no
+reinstall. Your own categories, tags and tracker hosts complete too,
+from a cache that fills as you use the tool.
+
+## ⬆️ Upgrading
+
+```bash
+uv tool upgrade qbit-ops
+pipx upgrade qbit-ops
+brew upgrade qbit-ops
+```
+
+The install script above installs through `uv tool install`, so
+`uv tool upgrade qbit-ops` upgrades it too. To remove what it
+installed:
+
+```bash
+uv tool uninstall qbit-ops
+```

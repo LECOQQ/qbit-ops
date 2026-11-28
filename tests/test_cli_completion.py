@@ -4,7 +4,7 @@
 then exercised end to end through the real Typer app the way a shell
 actually invokes it -- `_QBIT_OPS_COMPLETE=complete_<shell>` plus
 `COMP_WORDS`/`COMP_CWORD`, matching what `qbit-ops --install-completion`
-wires into a shell profile (see README.md, "Shell completion").
+wires into a shell profile (see docs/INSTALL.md, "Then turn on completion").
 
 `--category`/`--tag`/`--tracker` complete too now, but from a live,
 per-instance cache rather than a fixed set -- a different contract,

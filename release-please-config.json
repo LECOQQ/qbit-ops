@@ -17,6 +17,10 @@
         {
           "type": "generic",
           "path": "README.md"
+        },
+        {
+          "type": "generic",
+          "path": "docs/INSTALL.md"
         }
       ]
     }
