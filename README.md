@@ -1,8 +1,8 @@
-# 🧯 qbit-ops
-
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="qbit-ops logo" width="200">
 </p>
+
+<h1 align="center">qbit-ops</h1>
 
 <p align="center">
   <a href="https://github.com/LECOQQ/qbit-ops/actions/workflows/ci.yml"><img src="https://github.com/LECOQQ/qbit-ops/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -27,120 +27,46 @@ Inspect, diagnose and automate qBittorrent at a scale too big to manage by hand 
 <p align="center"><em>A live transfer, a filter, and a bulk pause shown
 before it is applied - then abandoned. Nothing moved.</em></p>
 
+- 🧪 **Preview before anything changes.** Every bulk action is a dry run
+  first, and the selection you previewed is exactly what `--no-dry-run`
+  applies.
+- 🧹 **Reclaim space without touching what matters.** Delete by ratio,
+  seeding time or tag, and exclude what you tagged to keep.
+- 🩺 **Find out what hurts.** Tracker health across the library, stalled
+  torrents, and `explain` to say why a torrent or a tracker is in that
+  state.
+- 🔀 **Survive a tracker that moved or died.** Rotate a leaked passkey,
+  follow a new address, add a backup tracker, retire a dead one - across
+  the whole library at once.
+- 🖥️ **A TUI when you'd rather look.** A live overview, a search that
+  tolerates typos and word order, and filters you draft before applying.
+- 🤖 **Script it, or ask an agent.** JSON output for scripts, and an
+  experimental read-only MCP server.
+
 ## 🚀 Get started
 
-Requires Python 3.12+ and a qBittorrent instance with the Web UI enabled.
-
-### 🐍 From PyPI
-
-Recommended, with [uv](https://docs.astral.sh/uv/):
+You need a qBittorrent instance with the Web UI enabled.
 
 ```bash
-uv tool install qbit-ops
+brew install LECOQQ/qbit-ops/qbit-ops      # Homebrew, TUI included
+uv tool install "qbit-ops[tui]"            # anywhere with Python 3.12+
 ```
 
-Or with pipx:
+Or:
 
-```bash
-pipx install qbit-ops
-```
-
-With the optional TUI:
-
-```bash
-uv tool install "qbit-ops[tui]"
-pipx install "qbit-ops[tui]"
-```
-
-With the experimental MCP server, to talk to your library through an
-agent:
-
-```bash
-uv tool install "qbit-ops[mcp]"
-pipx install "qbit-ops[mcp]"
-```
-
-### 📥 With the install script
-
-For a machine with none of the above yet - no `uv`, `pipx`, Homebrew or
-Docker, and no Python either. It installs [uv](https://docs.astral.sh/uv/),
-which brings its own Python when the system has none recent enough.
+- **pipx**: `pipx install "qbit-ops[tui]"`
+- **Docker** (amd64 and arm64), nothing installed on the host:
+  `docker run --rm -it -e QBIT_HOST -e QBIT_USER -e QBIT_PASSWORD ghcr.io/lecoqq/qbit-ops:latest status`
+- **No Python, no uv yet**: the install script brings
+  [uv](https://docs.astral.sh/uv/), which brings its own Python:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.7.1/scripts/install.sh | sh # x-release-please-version
 ```
 
-A checksum is published beside the script, if you would rather read it
-before running it:
-
-```bash
-curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.7.1/scripts/install.sh.sha256 # x-release-please-version
-```
-
-### 🍺 With Homebrew
-
-```bash
-brew install LECOQQ/qbit-ops/qbit-ops
-```
-
-The tap ships the TUI, so there is no extra to pick. Upgrades follow the
-usual `brew upgrade qbit-ops`.
-
-### 🐳 With Docker
-
-Runs the same CLI on amd64 and arm64, with nothing installed on the
-host:
-
-```bash
-docker run --rm -it \
-  -e QBIT_HOST -e QBIT_USER -e QBIT_PASSWORD \
-  ghcr.io/lecoqq/qbit-ops:latest status
-```
-
-The TUI needs a TTY, which `-it` already gives you:
-
-```bash
-docker run --rm -it \
-  -e QBIT_HOST -e QBIT_USER -e QBIT_PASSWORD \
-  ghcr.io/lecoqq/qbit-ops:latest tui
-```
-
-Each release image carries a signed build provenance. To check that an
-image was built from this repository:
-
-```bash
-gh attestation verify oci://ghcr.io/lecoqq/qbit-ops:<version> -R LECOQQ/qbit-ops
-```
-
-For a long-lived setup, see the
-[Compose example](https://github.com/LECOQQ/qbit-ops/blob/main/docs/examples/docker-compose.yml).
-
-### ⌨️ Then turn on completion
-
-```bash
-qbit-ops --install-completion
-```
-
-For bash, zsh, fish or PowerShell. Commands, options, and the options
-whose values are a fixed set all complete; an upgrade needs no
-reinstall. Your own categories, tags and tracker hosts complete too,
-from a cache that fills as you use the tool.
-
-### ⬆️ Upgrading
-
-```bash
-uv tool upgrade qbit-ops
-pipx upgrade qbit-ops
-brew upgrade qbit-ops
-```
-
-The install script above installs through `uv tool install`, so
-`uv tool upgrade qbit-ops` upgrades it too. To remove what it
-installed:
-
-```bash
-uv tool uninstall qbit-ops
-```
+The MCP extra, the script's checksum, the image provenance, Compose,
+shell completion, upgrading and uninstalling are in
+[docs/INSTALL.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md).
 
 ### 🔌 Connecting
 
