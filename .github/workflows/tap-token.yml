@@ -1,0 +1,47 @@
+name: Tap token
+
+# The release job bumps the Homebrew tap through a pull request opened with
+# HOMEBREW_TAP_TOKEN. A token that lost that right, or expired, would only
+# show at the next release: this probe asks the tap for a pull request it
+# must refuse for its missing head (422), which only a token allowed to open
+# pull requests reaches; 401 or 403 means the right is gone. Nothing is
+# created on the tap.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/publish.yml
+      - .github/workflows/tap-token.yml
+  schedule:
+    # Monthly: a fine-grained token expires.
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    name: The tap token can open pull requests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ask the tap for a pull request with no head
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::HOMEBREW_TAP_TOKEN is not set for this run."
+            exit 1
+          fi
+          out=$(gh api --include -X POST repos/LECOQQ/homebrew-qbit-ops/pulls \
+            -f title=probe -f base=main -f head=probe/no-such-branch 2>&1 || true)
+          code=$(printf '%s\n' "$out" | awk '/^HTTP\//{print $2; exit}')
+          case "$code" in
+            422) echo "The token may open pull requests on the tap." ;;
+            201)
+              echo "::error::A pull request was created, which the probe never wants."
+              exit 1 ;;
+            *)
+              echo "::error::The tap answered $code: the token may not open pull requests there."
+              exit 1 ;;
+          esac
