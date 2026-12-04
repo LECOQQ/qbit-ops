@@ -149,22 +149,33 @@ jobs:
           echo "::error::PyPI never listed $version after 6 attempts."
           exit 1
 
-      - name: Commit and push the bump
+      - name: Open the bump as a pull request, merged once the tap's checks pass
+        # Never pushed to the tap's main: its checks (syntax, style, install and
+        # test) run on the pull request, and the formula reaches `brew install`
+        # only when they pass. The token needs write access to the tap's
+        # contents and pull requests.
         working-directory: tap
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           if git diff --quiet; then
-            echo "Formula already current; nothing to push."
+            echo "Formula already current; nothing to open."
             exit 0
           fi
-          version="$TAG"
+          version="${TAG#v}"
+          branch="bump/qbit-ops-${version}"
           git config user.name "github-actions[bot]"
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
           git add Formula/qbit-ops.rb
           # Conventional Commits, like every other repository here --
           # the tap keeps the subject Homebrew readers expect inside a
           # subject line this project's own tooling can parse.
-          git commit -m "build: qbit-ops ${version#v}"
-          git push
+          git commit -m "build: qbit-ops ${version}"
+          git push origin "$branch"
+          gh pr create --repo LECOQQ/homebrew-qbit-ops --base main \
+            --head "$branch" --title "build: qbit-ops ${version}" \
+            --body "The formula follows release ${version}, published on PyPI. It merges by itself once the tap's checks pass."
+          gh pr merge --repo LECOQQ/homebrew-qbit-ops "$branch" --auto --rebase
