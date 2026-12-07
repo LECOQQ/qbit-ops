@@ -39,6 +39,12 @@ def create_qbit_client(
                 "request_timeout must be greater than 0 seconds."
             )
         extra["REQUESTS_ARGS"] = {"timeout": request_timeout}
+    if config.host.lower().startswith("https://"):
+        # Left alone, the library retries a failed HTTPS handshake over
+        # HTTP, so the login could go in clear text to whatever answers
+        # HTTP on that port. Other hosts keep the library's detection,
+        # which can only move them from HTTP to HTTPS.
+        extra["FORCE_SCHEME_FROM_HOST"] = True
     client = qbittorrentapi.Client(
         host=config.host,
         username=config.username,
