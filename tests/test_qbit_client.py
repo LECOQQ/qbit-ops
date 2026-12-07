@@ -7,6 +7,10 @@ from the environment is `qbit_ops.app_services.create_qbit_client`'s job
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
@@ -230,6 +234,46 @@ def test_request_timeout_is_forwarded_as_requests_args(
     assert "REQUESTS_ARGS" not in received[1]
 
 
+@pytest.mark.parametrize(
+    ("host", "expected_flags"),
+    [
+        ("https://qbit.example:8080", {"FORCE_SCHEME_FROM_HOST": True}),
+        ("HTTPS://qbit.example:8080", {"FORCE_SCHEME_FROM_HOST": True}),
+        ("http://qbit.example:8080", {}),
+        ("qbit.example:8080", {}),
+    ],
+)
+def test_https_host_is_forced_and_other_hosts_keep_detection(
+    monkeypatch: pytest.MonkeyPatch, host: str, expected_flags: dict[str, bool]
+) -> None:
+    """An `https://` host stays on HTTPS; any other host lets the library
+    detect the scheme, which may still upgrade it to HTTPS."""
+    received: list[dict[str, Any]] = []
+
+    def _fake_client(**kwargs: Any) -> _FakeClient:
+        received.append(kwargs)
+        return _FakeClient(
+            host=kwargs["host"],
+            username=kwargs["username"],
+            password=kwargs["password"],
+        )
+
+    monkeypatch.setattr("qbittorrentapi.Client", _fake_client)
+
+    create_qbit_client(
+        QbitConfig(host=host, username="someone", password="s3cret")
+    )
+
+    assert received == [
+        {
+            "host": host,
+            "username": "someone",
+            "password": "s3cret",
+            **expected_flags,
+        }
+    ]
+
+
 @pytest.mark.parametrize("timeout", [0, -1.0])
 def test_non_positive_request_timeout_is_rejected_before_connecting(
     monkeypatch: pytest.MonkeyPatch, timeout: float
@@ -243,3 +287,90 @@ def test_non_positive_request_timeout_is_rejected_before_connecting(
 
     with pytest.raises(InvalidInputError):
         create_qbit_client(_CONFIG, request_timeout=timeout)
+
+
+# --- transport: an https host never falls back to plain HTTP
+
+
+@dataclass
+class _PlainHttpListener:
+    """Where a plain-HTTP loopback listener runs, and what it understood."""
+
+    port: int
+    requests: list[tuple[str, bytes]] = field(default_factory=list)
+
+
+@pytest.fixture
+def plain_http_listener() -> Iterator[_PlainHttpListener]:
+    """Answer in clear text on a free 127.0.0.1 port, accepting any login.
+
+    Stands in for a cleartext service on the port a configuration names
+    as `https://`: a client that falls back to HTTP logs in here, and
+    every request it understands is recorded with its body.
+    """
+    listener = _PlainHttpListener(port=0)
+
+    class _Handler(BaseHTTPRequestHandler):
+        # A TLS ClientHello need not contain a newline, so `readline()`
+        # could otherwise wait until the client itself gives up.
+        timeout = 0.5
+
+        def do_HEAD(self) -> None:
+            self._record_and_answer(b"")
+
+        do_GET = do_HEAD
+
+        def do_POST(self) -> None:
+            self._record_and_answer(b"Ok.")
+
+        def _record_and_answer(self, body: bytes) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            listener.requests.append((self.command, self.rfile.read(length)))
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Keep per-request log lines out of the test output."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    listener.port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield listener
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_https_host_never_falls_back_to_plain_http_for_the_login(
+    plain_http_listener: _PlainHttpListener,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A host configured as `https://` keeps that scheme for the login.
+
+    The listener speaks plain HTTP only, so the TLS handshake fails. The
+    client must report a connection error, never retry in clear text
+    and put the credentials on the wire.
+    """
+    # Loopback only: an ambient proxy setting must not route this test.
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    config = QbitConfig(
+        host=f"https://127.0.0.1:{plain_http_listener.port}",
+        username="fake-user",
+        password="fake-password-never-sent",
+    )
+
+    error: Exception | None = None
+    try:
+        create_qbit_client(config, request_timeout=2.0)
+    except (QbitAuthenticationError, QbitConnectionError) as raised:
+        error = raised
+
+    # Nothing reached the listener in clear text: no POST, no credentials.
+    assert plain_http_listener.requests == []
+    assert isinstance(error, QbitConnectionError)
