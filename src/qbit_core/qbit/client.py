@@ -61,8 +61,9 @@ def create_qbit_client(
                 "QBIT_PASSWORD."
             ) from error
         if isinstance(error, qbittorrentapi.APIConnectionError):
+            shown = _without_credentials(config.host)
             raise QbitConnectionError(
-                f"Unable to connect to qBittorrent at {config.host}."
+                f"Unable to connect to qBittorrent at {shown}."
             ) from error
 
         raise QbitConnectionError(
@@ -70,6 +71,16 @@ def create_qbit_client(
         ) from error
 
     return client
+
+
+def _without_credentials(host: str) -> str:
+    """`host` without the `user:password@` it may carry, for messages."""
+    scheme, separator, rest = host.partition("://")
+    if not separator:
+        scheme, rest = "", host
+    authority, slash, path = rest.partition("/")
+    shown = authority.rpartition("@")[2]
+    return f"{scheme}{separator}{shown}{slash}{path}"
 
 
 def is_qbit_error(error: Exception) -> bool:
