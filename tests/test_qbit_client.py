@@ -92,6 +92,42 @@ def test_create_qbit_client_classifies_connection_error_as_unavailable(
         create_qbit_client(_CONFIG)
 
 
+@pytest.mark.parametrize(
+    ("host", "shown"),
+    [
+        (
+            "https://someone:s3cret@qbit.example:8080",
+            "https://qbit.example:8080",
+        ),
+        ("someone:s3cret@qbit.example:8080/sub", "qbit.example:8080/sub"),
+        ("http://qbit.example:8080", "http://qbit.example:8080"),
+    ],
+)
+def test_connection_error_message_never_shows_credentials_in_the_host(
+    monkeypatch: pytest.MonkeyPatch, host: str, shown: str
+) -> None:
+    """A host that carries `user:password@` is shown without it."""
+
+    class _RaisingClient(_FakeClient):
+        def __init__(
+            self, *, host: str, username: str, password: str, **_: Any
+        ) -> None:
+            super().__init__(host=host, username=username, password=password)
+
+        def auth_log_in(self) -> None:
+            raise qbittorrentapi.APIConnectionError("unreachable")
+
+    monkeypatch.setattr("qbittorrentapi.Client", _RaisingClient)
+
+    with pytest.raises(QbitConnectionError) as raised:
+        create_qbit_client(
+            QbitConfig(host=host, username="someone", password="other")
+        )
+
+    assert str(raised.value) == f"Unable to connect to qBittorrent at {shown}."
+    assert "s3cret" not in str(raised.value)
+
+
 def test_create_qbit_client_classifies_unexpected_exception_as_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -357,8 +393,10 @@ def test_https_host_never_falls_back_to_plain_http_for_the_login(
     client must report a connection error, never retry in clear text
     and put the credentials on the wire.
     """
-    # Loopback only: an ambient proxy setting must not route this test.
+    # Loopback only: an ambient proxy setting must not route this test,
+    # and an API key from the environment must not change the login path.
     monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.delenv("QBITTORRENTAPI_API_KEY", raising=False)
     config = QbitConfig(
         host=f"https://127.0.0.1:{plain_http_listener.port}",
         username="fake-user",
