@@ -294,7 +294,7 @@ demo-record: demo-transfer ## use: Record the hero GIF and the README stills wit
 
 demo-beautify: ## use: Compose the recorded captures for the README
 	@if ! command -v beautify >/dev/null 2>&1; then \
-		printf '[MISSING] beautify not found -- install from ~/dev/mir/beautify (make install)\n' >&2; \
+		printf '[MISSING] beautify not found -- install it and put it on PATH\n' >&2; \
 		exit 1; \
 	fi
 	@for pair in $(BEAUTIFY_SHOTS); do \
