@@ -19,9 +19,54 @@
         "linuxserver/qbittorrent"
       ],
       "enabled": false
+    },
+    {
+      "description": "Every container image is pinned by digest: the tag says what is intended, the digest what runs",
+      "matchDatasources": [
+        "docker"
+      ],
+      "pinDigests": true
+    },
+    {
+      "description": "One Python for the image and .python-version: a version or digest update moves both in one PR; the image digest is pinned by Renovate",
+      "matchDepNames": [
+        "python"
+      ],
+      "matchManagers": [
+        "dockerfile",
+        "pyenv"
+      ],
+      "groupName": "Python runtime",
+      "groupSlug": "python-runtime",
+      "pinDigests": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "automerge": false
+    },
+    {
+      "description": "pyproject.toml states the lowest supported Python: Renovate does not move it with .python-version and the image, and scripts/check_tool_versions.py only refuses a bound above the pin",
+      "matchDepNames": [
+        "python"
+      ],
+      "matchManagers": [
+        "poetry"
+      ],
+      "enabled": false
     }
   ],
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Poetry version pinned in .poetry-version, read by the CI and the image",
+      "managerFilePatterns": [
+        "/(^|/)\\.poetry-version$/"
+      ],
+      "matchStrings": [
+        "(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "pypi",
+      "depNameTemplate": "poetry"
+    },
     {
       "customType": "regex",
       "description": "Opengrep is pinned in the scan script and its signature verified by cosign",
