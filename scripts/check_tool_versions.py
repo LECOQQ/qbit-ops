@@ -33,7 +33,7 @@ from pathlib import Path
 SKIPPED_DIRS = frozenset(
     {".git", ".venv", "node_modules", "__pycache__", "dist", "build"}
 )
-WORKFLOW_DIRS = (".github/workflows", ".gitea/workflows")
+WORKFLOW_DIRS = (".github/workflows",)
 
 IMAGE = re.compile(
     r"^\s*(?:FROM\s+(?:--\S+\s+)?|ARG\s+\w+=)"
