@@ -1,0 +1,3 @@
+# Each line silences one exact finding: commit, file, rule, line.
+# Add a line only for a value that is provably not a credential, and say why
+# in a comment above it.
