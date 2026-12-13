@@ -53,7 +53,10 @@ BEAUTIFY_FRAME := --frame macos-dark --radius 2%
 
 sync: .sync-stamp ## dev: Sync the virtualenv when pyproject.toml or poetry.lock changes
 
-doctor: ## diag: Check required local tools
+# Docker and its compose plugin are only reported: the Docker matrix needs
+# Docker, the demo also needs compose, and their doctor aliases (below) make
+# the absence of what they need block.
+doctor: ## diag: Check required local tools (Docker is only reported, unless a target needs it)
 	@missing=0; \
 	for command in git make python3 poetry; do \
 		if command -v "$$command" >/dev/null 2>&1; then \
@@ -63,6 +66,25 @@ doctor: ## diag: Check required local tools
 			missing=1; \
 		fi; \
 	done; \
+	problem=""; strict=""; \
+	if ! command -v docker >/dev/null 2>&1; then \
+		problem="docker CLI not found (the Docker matrix and the demo need it)"; \
+		strict="$(DOCTOR_NEEDS_DOCKER)"; \
+	elif ! docker version >/dev/null 2>&1; then \
+		problem="docker daemon not reachable (the Docker matrix and the demo need it)"; \
+		strict="$(DOCTOR_NEEDS_DOCKER)"; \
+	elif ! docker compose version >/dev/null 2>&1; then \
+		problem="docker compose plugin not found (only the demo needs it)"; \
+		strict="$(DOCTOR_NEEDS_COMPOSE)"; \
+	else \
+		printf '[OK] docker, docker compose\n'; \
+	fi; \
+	if [ -n "$$problem" ] && [ -n "$$strict" ]; then \
+		printf '[MISSING] %s\n' "$$problem" >&2; \
+		missing=1; \
+	elif [ -n "$$problem" ]; then \
+		printf '[OPTIONAL] %s\n' "$$problem"; \
+	fi; \
 	exit "$$missing"
 
 env-attest: ## diag: Prove this checkout's commands exercise its own src/, not another worktree's
@@ -375,30 +397,11 @@ clean: ## dev: Remove locally generated, reproducible artifacts (safe, idempoten
 		-not -path "./.venv/*" -not -path "./venv/*" -exec rm -rf {} +
 	@printf 'Cleaned local caches and build artifacts.\n'
 
-docker-matrix-doctor: ## diag: Check Docker is available for the qBittorrent version matrix
-	@if ! command -v docker >/dev/null 2>&1; then \
-		printf '[MISSING] docker CLI not found\n' >&2; exit 1; \
-	fi; \
-	if ! docker version >/dev/null 2>&1; then \
-		printf '[MISSING] docker daemon not reachable\n' >&2; exit 1; \
-	fi; \
-	printf '[OK] docker\n'
-
-demo-doctor: ## diag: Check required local tools for the demo (docker, compose, poetry)
-	@missing=0; \
-	for command in docker poetry; do \
-		if command -v "$$command" >/dev/null 2>&1; then \
-			printf '[OK] %s\n' "$$command"; \
-		else \
-			printf '[MISSING] %s\n' "$$command" >&2; missing=1; \
-		fi; \
-	done; \
-	if ! docker compose version >/dev/null 2>&1; then \
-		printf '[MISSING] docker compose plugin\n' >&2; missing=1; \
-	else \
-		printf '[OK] docker compose\n'; \
-	fi; \
-	exit "$$missing"
+# Aliases of `doctor` for the targets that cannot run without Docker.
+docker-matrix-doctor: doctor ## diag: Alias of doctor where Docker is required (the qBittorrent version matrix)
+demo-doctor: doctor ## diag: Alias of doctor where Docker is required (the demo)
+docker-matrix-doctor demo-doctor: DOCTOR_NEEDS_DOCKER = 1
+demo-doctor: DOCTOR_NEEDS_COMPOSE = 1
 
 demo-up: demo-doctor sync ## use: Generate demo fixtures, start the disposable qBittorrent instances, seed and pair them
 	@$(PY) python demo/generate_fixtures.py
@@ -472,10 +475,14 @@ demo-down: ## use: Stop and remove the demo containers, network, and all qBittor
 	@$(DEMO_COMPOSE) down -v --remove-orphans
 	@rm -rf demo/generated/config demo/generated/downloads demo/generated/leecher-config demo/generated/leecher-downloads
 
-test-qbit-matrix: docker-matrix-doctor ## qa: Run the full Docker qBittorrent version matrix (requires Docker, not part of `make check`; never writes captured fixtures -- see `capture-qbit-fixtures`)
-	@printf 'Running the full qBittorrent Docker matrix against disposable containers on a dedicated Docker network.\n'
+test-docker: docker-matrix-doctor ## qa: Run the tests marked `docker` against disposable containers (needs Docker, not part of `make check`; QBIT_MATRIX_ID=<id> limits it to one matrix entry; never writes captured fixtures -- see `capture-qbit-fixtures`)
+	@if [ -n "$(QBIT_MATRIX_ID)" ]; then \
+		printf 'Running the qBittorrent Docker matrix entry %s against a disposable container.\n' "$(QBIT_MATRIX_ID)"; \
+	else \
+		printf 'Running the full qBittorrent Docker matrix against disposable containers on a dedicated Docker network.\n'; \
+	fi
 	@printf 'No repository .env, no ~/.config/qbit-ops/.env, no real qBittorrent host is used.\n'
-	@QBIT_OPS_DOCKER_MATRIX=1 $(PY) pytest tests/integration -m "docker and not capture" -q; \
+	@QBIT_OPS_DOCKER_MATRIX=1 $(if $(QBIT_MATRIX_ID),QBIT_MATRIX_ID=$(QBIT_MATRIX_ID)) $(PY) pytest tests/integration -m "docker and not capture" -q; \
 	status=$$?; \
 	leaked=$$(docker ps -aq --filter "label=qbit-ops.harness" 2>/dev/null | wc -l); \
 	if [ "$$leaked" -ne 0 ]; then \
@@ -484,25 +491,17 @@ test-qbit-matrix: docker-matrix-doctor ## qa: Run the full Docker qBittorrent ve
 	fi; \
 	exit $$status
 
-# The tests marked `docker` are the qBittorrent matrix: same run, common name.
-test-docker: test-qbit-matrix ## qa: Run the tests marked `docker` against disposable containers (needs Docker; alias of test-qbit-matrix)
+# Older names of `test-docker`, kept as aliases.
+test-qbit-matrix: test-docker ## qa: Alias of test-docker (the full matrix)
 
-test-qbit-version: docker-matrix-doctor ## qa: Run the Docker matrix against one entry: make test-qbit-version QBIT_MATRIX_ID=<id> (never writes captured fixtures)
+test-qbit-version: ## qa: Alias of test-docker for one entry: make test-qbit-version QBIT_MATRIX_ID=<id>
 	@if [ -z "$(QBIT_MATRIX_ID)" ]; then \
 		printf 'Usage: make test-qbit-version QBIT_MATRIX_ID=<id>\n' >&2; \
 		printf 'Known ids:\n' >&2; \
 		grep '^id = ' src/qbit_core/data/qbittorrent-matrix.toml >&2 || true; \
 		exit 1; \
 	fi
-	@printf 'Running the qBittorrent Docker matrix entry %s against a disposable container.\n' "$(QBIT_MATRIX_ID)"
-	@QBIT_OPS_DOCKER_MATRIX=1 QBIT_MATRIX_ID=$(QBIT_MATRIX_ID) $(PY) pytest tests/integration -m "docker and not capture" -q; \
-	status=$$?; \
-	leaked=$$(docker ps -aq --filter "label=qbit-ops.harness" 2>/dev/null | wc -l); \
-	if [ "$$leaked" -ne 0 ]; then \
-		printf '[LEAK] %s disposable container(s) still present after teardown\n' "$$leaked" >&2; \
-		exit 1; \
-	fi; \
-	exit $$status
+	@$(MAKE) --no-print-directory test-docker
 
 capture-qbit-fixtures: docker-matrix-doctor ## qa: Capture authentic payload fixtures for one matrix entry: make capture-qbit-fixtures QBIT_MATRIX_ID=<id> (the only target that writes committed fixtures)
 	@if [ -z "$(QBIT_MATRIX_ID)" ]; then \

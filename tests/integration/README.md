@@ -8,13 +8,14 @@ so plain `pytest`/`make check` never touches Docker.
 ## Running it
 
 ```sh
-make test-qbit-matrix                          # all matrix entries
-make test-qbit-version QBIT_MATRIX_ID=qbit-5.1.4  # one entry
+make test-docker                               # all matrix entries
+make test-docker QBIT_MATRIX_ID=qbit-5.1.4     # one entry
 make capture-qbit-fixtures QBIT_MATRIX_ID=qbit-5.1.4  # (re)capture fixtures
 ```
 
-Requires Docker (checked by `make docker-matrix-doctor`, a dependency of
-all three targets). Each run pulls (if not already cached) and starts
+Requires Docker (checked by `make doctor`, which only reports Docker
+as optional; `make docker-matrix-doctor` is its strict alias and a
+dependency of all three targets). Each run pulls (if not already cached) and starts
 one to four `linuxserver/qbittorrent` containers, pinned by exact
 image digest in the packaged compatibility manifest -- expect a few
 hundred MB of image storage and roughly 10-30 seconds per matrix entry.

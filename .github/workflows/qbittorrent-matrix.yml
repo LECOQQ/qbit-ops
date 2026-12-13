@@ -139,7 +139,7 @@ jobs:
       - name: Run this matrix entry (disposable container, dedicated Docker network)
         env:
           MATRIX_ID: ${{ matrix.matrix_id }}
-        run: make test-qbit-version QBIT_MATRIX_ID="$MATRIX_ID"
+        run: make test-docker QBIT_MATRIX_ID="$MATRIX_ID"
 
       - name: Fail if any disposable container/network was left behind
         if: always()

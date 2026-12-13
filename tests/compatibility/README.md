@@ -223,7 +223,7 @@ the capture tool, run via `make capture-qbit-fixtures QBIT_MATRIX_ID=<id>`
 
 - That qbit-ops's *mutation* commands work end to end against a real
   instance from bare payload fixtures alone -- that requires the live
-  container tests under `tests/integration/` (`make test-qbit-matrix`),
+  container tests under `tests/integration/` (`make test-docker`),
   which exercise real HTTP calls, not just captured snapshots.
 - Broad version-range support (e.g. "4.6-5.2 supported"). Each captured
   entry is one specific, pinned image digest at one point in time --
