@@ -76,12 +76,12 @@ def test_key_targets_stay_documented(makefile_text: str, target: str) -> None:
 
 
 def test_phony_covers_every_documented_target(makefile_text: str) -> None:
-    phony_line = next(
-        line
+    declared = {
+        name
         for line in makefile_text.splitlines()
         if line.startswith(".PHONY:")
-    )
-    declared = set(phony_line.removeprefix(".PHONY:").split())
+        for name in line.removeprefix(".PHONY:").split()
+    }
     # `.sync-stamp` is a real file target, never phony.
     documented = set(_documented_targets(makefile_text)) - {".sync-stamp"}
     assert (

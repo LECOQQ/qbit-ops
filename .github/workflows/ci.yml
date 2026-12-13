@@ -141,3 +141,6 @@ jobs:
 
       - name: Build the image and check that it answers
         run: make check-image
+
+      - name: Lint the Dockerfile and report image vulnerabilities
+        run: make image-scan
