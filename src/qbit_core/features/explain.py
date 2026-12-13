@@ -296,6 +296,29 @@ def _tracker_status_command(identity: str) -> str:
     return f"qbit-ops trackers status --tracker {identity}"
 
 
+def _stalled_download_detail(tracker_health: TrackerHealth | None) -> str:
+    """Say what the trackers' health does and does not explain."""
+    if tracker_health is TrackerHealth.CRITICAL:
+        return (
+            "All enabled tracker endpoints for this torrent are "
+            "currently failing, which may explain why no peers are "
+            "being discovered."
+        )
+    if tracker_health is TrackerHealth.HEALTHY:
+        return (
+            "Tracker endpoints for this torrent are healthy; the "
+            "stall is not attributable to tracker connectivity based "
+            "on current evidence."
+        )
+    if tracker_health in (TrackerHealth.WARNING, TrackerHealth.UNKNOWN):
+        return (
+            "Tracker endpoints for this torrent show mixed or "
+            "unclassified health; a tracker connectivity issue "
+            "cannot be ruled out."
+        )
+    return "No usable tracker health information is available for this torrent."
+
+
 def _build_torrent_finding(
     *,
     resolved: ResolvedTorrent,
@@ -468,29 +491,7 @@ def _build_torrent_finding(
             )
 
         # stalledDL
-        if tracker_health is TrackerHealth.CRITICAL:
-            detail = (
-                "All enabled tracker endpoints for this torrent are "
-                "currently failing, which may explain why no peers are "
-                "being discovered."
-            )
-        elif tracker_health is TrackerHealth.HEALTHY:
-            detail = (
-                "Tracker endpoints for this torrent are healthy; the "
-                "stall is not attributable to tracker connectivity based "
-                "on current evidence."
-            )
-        elif tracker_health in (TrackerHealth.WARNING, TrackerHealth.UNKNOWN):
-            detail = (
-                "Tracker endpoints for this torrent show mixed or "
-                "unclassified health; a tracker connectivity issue "
-                "cannot be ruled out."
-            )
-        else:
-            detail = (
-                "No usable tracker health information is available for "
-                "this torrent."
-            )
+        detail = _stalled_download_detail(tracker_health)
         limitations.insert(
             0,
             "qBittorrent does not directly report why no peers are "

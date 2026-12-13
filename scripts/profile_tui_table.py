@@ -110,7 +110,9 @@ def _timeit(func: Any, repeats: int = 5) -> tuple[float, float]:
     return median, samples[p95_index]
 
 
-async def _bench_one(count: int) -> None:
+# A benchmark script: one app session shares its closures and scenarios,
+# and splitting them would only pass the same state through parameters.
+async def _bench_one(count: int) -> None:  # noqa: C901
     torrents = _make_torrents(count)
     client = _BenchClient(torrents)
     app = QbitOpsTuiApp(

@@ -163,6 +163,26 @@ def _is_symlink_or_special_zip_entry(info: zipfile.ZipInfo) -> bool:
     return file_type not in (0, 0o100000, 0o040000)
 
 
+def _refuse_unsafe_zip_member(source: Path, info: zipfile.ZipInfo) -> None:
+    """Raise `TorrentImportError` for an encrypted, escaping, special or
+    too deeply nested archive member."""
+    if info.flag_bits & 0x1:
+        raise TorrentImportError(f"{source} is encrypted")
+    if _is_unsafe_zip_member(info.filename):
+        raise TorrentImportError(
+            f"{source} contains an unsafe path: {info.filename}"
+        )
+    if _is_symlink_or_special_zip_entry(info):
+        raise TorrentImportError(
+            f"{source} contains a symlink or special entry: {info.filename}"
+        )
+    if info.filename.count("/") > MAX_ZIP_PATH_DEPTH:
+        raise TorrentImportError(
+            f"{source} contains a path deeper than "
+            f"{MAX_ZIP_PATH_DEPTH} levels: {info.filename}"
+        )
+
+
 def _discover_zip(source: Path) -> list[_RawEntry]:
     try:
         archive = zipfile.ZipFile(source)
@@ -183,22 +203,7 @@ def _discover_zip(source: Path) -> list[_RawEntry]:
         for info in infos:
             if info.is_dir():
                 continue
-            if info.flag_bits & 0x1:
-                raise TorrentImportError(f"{source} is encrypted")
-            if _is_unsafe_zip_member(info.filename):
-                raise TorrentImportError(
-                    f"{source} contains an unsafe path: {info.filename}"
-                )
-            if _is_symlink_or_special_zip_entry(info):
-                raise TorrentImportError(
-                    f"{source} contains a symlink or special entry: "
-                    f"{info.filename}"
-                )
-            if info.filename.count("/") > MAX_ZIP_PATH_DEPTH:
-                raise TorrentImportError(
-                    f"{source} contains a path deeper than "
-                    f"{MAX_ZIP_PATH_DEPTH} levels: {info.filename}"
-                )
+            _refuse_unsafe_zip_member(source, info)
 
             total_uncompressed += info.file_size
             if total_uncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED:
