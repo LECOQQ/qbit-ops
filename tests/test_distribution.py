@@ -105,7 +105,8 @@ def test_the_long_description_has_no_repository_relative_assets(
     image or document path resolves to nothing there -- `docs/` files
     and root files such as `CONTRIBUTING.md` alike."""
     targets = re.findall(r"\]\(([^)\s]+)", wheel_metadata)
-    targets += re.findall(r'(?:src|href)="([^"]+)"', wheel_metadata)
+    targets += re.findall(r"""(?:src|href)=["']([^"']+)["']""", wheel_metadata)
+    targets += re.findall(r"^\s*\[[^\]]+\]:\s*(\S+)", wheel_metadata, re.M)
 
     relative = [t for t in targets if not t.startswith(ABSOLUTE_TARGETS)]
     assert relative == []
