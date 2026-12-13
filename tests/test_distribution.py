@@ -25,6 +25,8 @@ from tests.support import without_comments
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+# Link targets that mean the same wherever the README is rendered.
+ABSOLUTE_TARGETS = ("https://", "http://", "mailto:", "#")
 
 
 def _declared_version() -> str:
@@ -100,9 +102,13 @@ def test_the_long_description_has_no_repository_relative_assets(
     wheel_metadata: str,
 ) -> None:
     """PyPI renders the README without repository context, so a relative
-    image or document path resolves to nothing there."""
-    assert 'src="docs/' not in wheel_metadata
-    assert "](docs/" not in wheel_metadata
+    image or document path resolves to nothing there -- `docs/` files
+    and root files such as `CONTRIBUTING.md` alike."""
+    targets = re.findall(r"\]\(([^)\s]+)", wheel_metadata)
+    targets += re.findall(r'(?:src|href)="([^"]+)"', wheel_metadata)
+
+    relative = [t for t in targets if not t.startswith(ABSOLUTE_TARGETS)]
+    assert relative == []
 
 
 def test_the_wheel_ships_both_packages_and_no_tests(
