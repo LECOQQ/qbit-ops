@@ -393,6 +393,20 @@ qbit-ops trackers --help
 
 A compact command overview is available in [docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md).
 
+## 📚 Documentation
+
+| Document | Purpose |
+| --- | --- |
+| [docs/INSTALL.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md) | Every way to install, verify and upgrade. |
+| [docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md) | Command overview. |
+| [docs/ERRORS_AND_EXIT_CODES.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/ERRORS_AND_EXIT_CODES.md) | Exit codes and what goes to stdout or stderr. |
+| [docs/COMPATIBILITY.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMPATIBILITY.md) | Tested qBittorrent versions. |
+| [docs/MCP.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/MCP.md) | The experimental MCP server. |
+| [docs/LIBRARY.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/LIBRARY.md) | Using `qbit_core` from another Python project. |
+| [docs/ARCHITECTURE.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/ARCHITECTURE.md) | Layers, dependency rules and the tests that hold them. |
+| [docs/DEVELOPMENT.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/DEVELOPMENT.md) | Test tiers, security scans, release and publishing. |
+| [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Setup, rules and contribution licensing. |
+
 ## 🗺️ Roadmap
 
 See [ROADMAP.md](https://github.com/LECOQQ/qbit-ops/blob/main/ROADMAP.md) for where the project is heading.

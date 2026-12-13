@@ -81,11 +81,19 @@ docker run --rm -it \
 ```
 
 Each release image carries a signed build provenance. To check that an
-image was built from this repository:
+image was built from this repository, by the publishing workflow, from
+the release tag:
 
 ```bash
-gh attestation verify oci://ghcr.io/lecoqq/qbit-ops:<version> -R LECOQQ/qbit-ops
+gh attestation verify oci://ghcr.io/lecoqq/qbit-ops:<version> -R LECOQQ/qbit-ops \
+  --signer-workflow LECOQQ/qbit-ops/.github/workflows/publish-container.yml \
+  --source-ref refs/tags/v<version>
 ```
+
+`--signer-workflow` and `--source-ref` keep an attestation produced by
+another workflow, or from another ref of the repository, from passing.
+Images published before that workflow ran from the tag carry the branch
+as their ref: drop `--source-ref` to verify those.
 
 For a long-lived setup, see the
 [Compose example](https://github.com/LECOQQ/qbit-ops/blob/main/docs/examples/docker-compose.yml).

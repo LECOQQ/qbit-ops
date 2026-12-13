@@ -43,10 +43,11 @@ absent `.env` in the cwd is enough.
 make check-fast
 ```
 
-Ruff, `black --check`, Pyright, version-sync, documentation-link
-consistency, AI-hygiene rules, and every hermetic non-Docker, non-TUI
-test. No network access. Use while iterating -- **not a substitute for
-`make check`** before a push.
+The same gates as `make check` -- Ruff, `black --check` (`make
+format-check`), Pyright (`make typecheck`), ShellCheck, version-sync,
+tool-version pins, documentation-link consistency, AI-hygiene rules --
+then every hermetic non-Docker, non-TUI test. No network access. Use
+while iterating -- **not a substitute for `make check`** before a push.
 
 ### 3. `make test-tui` -- complete TUI suite
 
@@ -65,9 +66,8 @@ race-condition regressions `check-fast` skips for speed.
 make check
 ```
 
-Formatting, lint, type-checking, version sync, documentation-link
-consistency, AI-hygiene rules, every hermetic test, and the complete TUI
-suite. Never touches Docker. This is exactly what CI (`make ci`) runs on
+The same gates as `make check-fast`, then every hermetic test and the
+complete TUI suite. Never touches Docker. This is exactly what CI (`make ci`) runs on
 every push and pull request -- run it before you push.
 
 The hermetic suites run in parallel (`pytest -n auto`). The Docker
@@ -104,6 +104,22 @@ diff before committing.
 
 Removes locally generated, reproducible artifacts. Safe and idempotent
 -- never touches `.venv`, `.git`, `.env`, or committed fixtures.
+
+### 8. Dependency and image maintenance
+
+Not part of `make check`:
+
+```bash
+make deps-outdated      # updates the declared ranges allow, lock untouched
+make deps-outdated-all  # every outdated top-level dependency, majors included
+make deps-update        # `poetry update` within the ranges, then `make check`
+make deps-audit         # known vulnerabilities in poetry.lock (alias of `make vulns`, needs network)
+make image-scan         # build the image, lint the Dockerfile, report HIGH/CRITICAL CVEs
+make arch-check         # the architecture-contract tests only
+```
+
+`make image-scan` fails on a hadolint finding; the Trivy report never
+fails it.
 
 ## Feature worktrees
 
@@ -333,8 +349,8 @@ files that carry them. Excluding `tests/` would blind it to exactly
 where a real credential gets pasted while debugging.
 
 Deliberately **not** part of `make check`. A secret scanner is
-heuristic, and `AGENTS.md` reserves the blocking gates for deterministic
-rules -- this one reports, a human judges.
+heuristic, and the blocking gates are reserved for deterministic rules
+-- this one reports, a human judges.
 
 The scan covers the working tree, not only what Git tracks -- an
 ignored file still sits in plaintext on disk, and `git log` will never
@@ -382,9 +398,15 @@ Release Please flow -- there is no second versioning or release system:
 Conventional Commits on main
   -> Release Please opens a release PR
   -> merging it bumps the version, tags vX.Y.Z, creates the GitHub Release
-  -> release-please.yml dispatches publish.yml with that tag
+  -> release-please.yml dispatches publish.yml with that tag, from that tag
   -> publish.yml builds, validates, and uploads to PyPI
 ```
+
+The run starts from the release tag, not from `main`: the first step
+refuses any other ref, so the attestations name the tagged commit. The
+`pypi` GitHub Environment therefore has to accept `v*` tags (a
+deployment rule of type *tag*); one limited to `main` refuses the
+`publish` job at start, with nothing uploaded.
 
 Two constraints shape that wiring, and neither is optional:
 
@@ -424,9 +446,19 @@ make check-dist   # twine check, then install the wheel and run the entrypoint
 install smoke test is marked `network` and stays out of `make check`
 and `make check-fast`.
 
-Recovery path: `publish.yml` also accepts `workflow_dispatch`, so a
-release whose publish step failed can be retried without cutting a new
-version.
+Recovery path: a release whose publication failed for a reason outside
+the workflow files (a PyPI or network error) is retried by dispatching
+the same workflow again, from the same tag:
+
+```bash
+gh workflow run publish.yml --ref vX.Y.Z -f tag=vX.Y.Z
+gh workflow run publish-container.yml --ref vX.Y.Z -f tag=vX.Y.Z
+```
+
+The two publications are independent: retry only the one that failed.
+Both workflows read their own file from the tag, so a defect in a
+workflow file cannot be fixed by dispatching a corrected one from
+`main`. It takes a fix on `main` and a new release, hence a new tag.
 
 Neither compatibility check auto-publishes or auto-merges -- both are
 advisory input to a human decision.
