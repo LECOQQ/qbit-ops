@@ -80,7 +80,12 @@ exclude = [".venv", "__pycache__"]
 # format` already passes `--fix` explicitly where fixing is wanted.
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = ["E", "F", "I", "B", "UP", "C901"]
+
+# A function above 15 branches is hard to read and to change. Keep one
+# branchy on purpose with `# noqa: C901` and the reason above its `def`.
+[tool.ruff.lint.mccabe]
+max-complexity = 15
 
 [tool.pyright]
 # `mcp` is an optional extra: a normal `poetry install` leaves it out,

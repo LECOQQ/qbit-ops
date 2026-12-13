@@ -10,6 +10,7 @@ import pytest
 from qbit_core.features.torrent_import import (
     IMPORT_BATCH_SIZE,
     MAX_ZIP_ENTRIES,
+    MAX_ZIP_PATH_DEPTH,
     TorrentImportError,
     apply_torrent_import,
     plan_torrent_import,
@@ -329,6 +330,29 @@ def test_plan_import_zip_rejects_encrypted_archive(tmp_path: Path) -> None:
     _set_zip_encryption_bit(zip_path)
 
     with pytest.raises(TorrentImportError):
+        plan_torrent_import(_FakeImportClient(), zip_path)
+
+
+def test_plan_import_zip_rejects_symlink_member(tmp_path: Path) -> None:
+    zip_path = tmp_path / "link.zip"
+    link = zipfile.ZipInfo("link.torrent")
+    link.create_system = 3  # unix: the mode bits below are meaningful
+    link.external_attr = 0o120777 << 16  # S_IFLNK
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr(link, "/etc/passwd")
+
+    with pytest.raises(TorrentImportError, match="symlink"):
+        plan_torrent_import(_FakeImportClient(), zip_path)
+
+
+def test_plan_import_zip_rejects_path_deeper_than_the_limit(
+    tmp_path: Path,
+) -> None:
+    zip_path = tmp_path / "deep.zip"
+    name = "/".join(["d"] * (MAX_ZIP_PATH_DEPTH + 1)) + "/a.torrent"
+    _write_zip(zip_path, {name: _build_torrent("a")})
+
+    with pytest.raises(TorrentImportError, match="deeper"):
         plan_torrent_import(_FakeImportClient(), zip_path)
 
 
