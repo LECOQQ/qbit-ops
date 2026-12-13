@@ -41,3 +41,6 @@ demo/output/
 # agent-harness: local links, never tracked
 .harness
 .claude/rules/agent-harness.md
+.claude/rules/harness.md
+.claude/settings.json
+.copier-answers.yml
