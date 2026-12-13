@@ -20,6 +20,7 @@ PY := poetry run
 COPIER_VERSION := 9.19.1
 COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 
+# Declared apart so the long list below stays untouched; every .PHONY line counts.
 .PHONY: vulns image image-scan check-versions template-update lock test-fast
 .PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-record demo-beautify demo-down demo-doctor
 
