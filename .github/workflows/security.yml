@@ -1,5 +1,9 @@
-name: SAST
+name: Security
 
+# Known vulnerabilities in the locked dependencies, with Google's
+# official action: a pull request fails only on vulnerabilities it
+# introduces; pushes to main and the weekly run report everything.
+#
 # Static analysis of the code itself, with the rule sources pinned in
 # .sast/sources and the rules in .sast/rules. Report-only: findings
 # go to code scanning, the job does not fail on them. The same scan runs
@@ -14,7 +18,7 @@ on:
     branches:
       - main
   schedule:
-    - cron: "30 5 * * 1"
+    - cron: "30 4 * * 1"
 
 permissions:
   contents: read
@@ -23,6 +27,32 @@ env:
   SAST_ENGINE: ${{ vars.SAST_ENGINE || 'semgrep' }}
 
 jobs:
+  scan-scheduled:
+    name: Scan (full)
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      scan-args: |-
+        --lockfile=poetry.lock
+      upload-sarif: true
+
+  scan-pr:
+    name: Scan (new in this PR)
+    if: github.event_name == 'pull_request'
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      scan-args: |-
+        --lockfile=poetry.lock
+      upload-sarif: true
+
   scan:
     name: Scan
     runs-on: ubuntu-latest
