@@ -263,7 +263,7 @@ of a design pass, regenerated in seconds and 100 KB apiece.
 
 ## Dependency vulnerabilities
 
-`.github/workflows/osv-scanner.yml` runs Google's
+`.github/workflows/security.yml` runs Google's
 [osv-scanner](https://github.com/google/osv-scanner-action) on
 `poetry.lock`: a pull request fails only on vulnerabilities it
 introduces; pushes to `main` and the weekly run report everything, and
@@ -293,7 +293,7 @@ house rule in `.sast/rules/` covers what they miss.
 verifying its cosign signature (so `cosign` must be on `PATH`);
 `tests/test_sast_engines.py` checks that both report the same findings.
 
-CI runs the same script (`.github/workflows/sast.yml`) on pull requests,
+CI runs the same script (`.github/workflows/security.yml`) on pull requests,
 on `main` and weekly, and uploads the SARIF report to code scanning. The
 repository variable `SAST_ENGINE` switches the engine. The job **reports
 without failing**: a finding is a lead, not a verdict. A false positive
