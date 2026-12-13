@@ -15,64 +15,99 @@ name: Publish to PyPI
 # that token do not start another workflow run. `workflow_dispatch` is
 # a documented exception to that rule, which is why it is the trigger.
 # https://docs.github.com/en/actions/concepts/security/github_token
+#
+# Four jobs, so that the one holding the OIDC permission runs no code of
+# its own: `build` resolves and builds the package with no `id-token` and
+# uploads `dist/` right away; `verify` downloads that artifact to check and
+# install it (twine and pip resolve dependencies the lock does not pin, so
+# they stay out of `build`); `publish` only downloads the artifacts and
+# hands them to the PyPI action; `bump-tap` then moves the Homebrew tap.
+# Like the container publication, the run must start from the release tag:
+# the PEP 740 attestation the PyPI action stores names the commit of the run.
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: "Release tag (vX.Y.Z) to build, verify and publish."
-        required: false
+        required: true
         type: string
 
 permissions:
   contents: read
 
 jobs:
-  publish:
-    name: Build and publish to PyPI
+  build:
+    name: Build and verify the package
     runs-on: ubuntu-latest
 
-    # The environment PyPI's Trusted Publisher is configured against.
-    environment:
-      name: pypi
-      url: https://pypi.org/p/qbit-ops
-
     permissions:
-      # Mints the short-lived OIDC token Trusted Publishing exchanges for
-      # an upload token. No PyPI API token is stored anywhere.
-      id-token: write
       contents: read
 
+    env:
+      TAG: ${{ inputs.tag }}
+
     steps:
-      - name: Checkout repository
+      - name: Checkout the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+
+      - name: Require the run to start from the release tag
+        # Before any project code: the attestation stored with the upload names
+        # the commit of this run, which must be the tagged one.
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::Dispatch this workflow from the tag (--ref $TAG), not from $GITHUB_REF."
+            exit 1
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.15"
+          python-version-file: .python-version
+
+      - name: Read the Poetry version
+        id: poetry
+        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
 
       - name: Install Poetry
         uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
         with:
+          version: ${{ steps.poetry.outputs.version }}
           virtualenvs-create: true
           virtualenvs-in-project: true
 
       - name: Verify the declared version agrees with the release tag
         # Reuses the repository's existing version-consistency check
         # rather than introducing a second notion of "the version".
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          if [ -n "$TAG" ]; then
-            python3 scripts/check_version_sync.py --tag "$TAG"
-          else
-            python3 scripts/check_version_sync.py
-          fi
+        run: python3 scripts/check_version_sync.py --tag "$TAG"
 
       - name: Build wheel and sdist
         run: poetry build
+
+      - name: Keep the built artifacts for the next jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  verify:
+    name: Verify the built package
+    needs: build
+    runs-on: ubuntu-latest
+
+    # Installs dependencies the lock does not pin, so it holds nothing: no
+    # checkout, no OIDC, and it uploads nothing back.
+    permissions: {}
+
+    steps:
+      - name: Fetch the built artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: dist/
 
       - name: Validate the built artifacts
         run: |
@@ -89,6 +124,30 @@ jobs:
           /tmp/entrypoint-check/bin/qbit-ops --version
           /tmp/entrypoint-check/bin/qbit-ops --help > /dev/null
 
+  publish:
+    name: Publish to PyPI
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+
+    # The environment PyPI's Trusted Publisher is configured against.
+    environment:
+      name: pypi
+      url: https://pypi.org/p/qbit-ops
+
+    # Holds the OIDC permission: no `run:` step and no checkout here, only the
+    # two actions below (tests/test_workflows.py enforces it).
+    permissions:
+      # Mints the short-lived OIDC token Trusted Publishing exchanges for
+      # an upload token. No PyPI API token is stored anywhere.
+      id-token: write
+
+    steps:
+      - name: Fetch the verified artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: dist/
+
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
@@ -103,14 +162,19 @@ jobs:
     # repository the workflow runs in.
     permissions: {}
 
+    env:
+      TAG: ${{ inputs.tag }}
+
     steps:
       - name: Check out this repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+          ref: ${{ env.TAG }}
           path: source
 
-      - name: Check out the tap
+      # The bump step below pushes the tap's branch with the checkout token.
+      - name: Check out the tap # zizmor: ignore[artipacked]
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: LECOQQ/homebrew-qbit-ops
@@ -134,11 +198,9 @@ jobs:
         # lists it, and a first-attempt 404 here would mean "not
         # published" -- which is exactly the message the script gives
         # for a genuinely missing release.
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           version="$TAG"
-          for attempt in 1 2 3 4 5 6; do
+          for _ in 1 2 3 4 5 6; do
             if python3 source/scripts/bump_homebrew_formula.py \
                  tap/Formula/qbit-ops.rb --version "$version"; then
               exit 0
@@ -156,7 +218,6 @@ jobs:
         # contents and pull requests.
         working-directory: tap
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           if git diff --quiet; then
