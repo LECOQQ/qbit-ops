@@ -6,7 +6,10 @@ name: Publish container to GHCR
 # There is deliberately no `push` trigger: a normal push to main must
 # never move `latest` or any release tag. The only way in is a
 # dispatch carrying an already-cut stable release tag, which the guard
-# below re-validates rather than trusting.
+# below re-validates rather than trusting. The dispatch must start from
+# that tag (`gh workflow run ... --ref vX.Y.Z`): the first step refuses
+# any other ref, so the REVISION label and the attestation cannot name a
+# commit other than the one built.
 #
 # Same rationale as publish.yml for not using `on: release`: Release
 # Please creates the GitHub Release with the default GITHUB_TOKEN, and
@@ -32,15 +35,29 @@ jobs:
       contents: read
       # Pushing to GHCR with the built-in GITHUB_TOKEN; no PAT involved.
       packages: write
-      # Keyless signing of the build provenance (OIDC) and its storage.
-      id-token: write
-      attestations: write
+
+    outputs:
+      name: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
+
+    env:
+      TAG: ${{ inputs.tag }}
 
     steps:
       - name: Checkout the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag }}
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+
+      - name: Require the run to start from the release tag
+        # `github.sha` feeds the REVISION label and the attestation: on a run
+        # started from `main` it would name the head of `main`, not the tag.
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::Dispatch this workflow from the tag (--ref $TAG), not from $GITHUB_REF."
+            exit 1
+          fi
 
       - name: Plan the Docker tags
         id: plan
@@ -49,18 +66,12 @@ jobs:
         # queried. Refuses a prerelease outright, and reports whether
         # this release may move `latest` and `X.Y`, so republishing an
         # older tag can never drag a floating tag backwards.
-        env:
-          TAG: ${{ inputs.tag }}
-        run: |
-          python3 scripts/docker_tags.py --tag "$TAG" \
-            >> "$GITHUB_OUTPUT"
+        run: python3 scripts/docker_tags.py --tag "$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Verify the declared version agrees with the release tag
         # Reuses the repository's existing version-consistency check, so
         # the version inside the image cannot drift from the Git tag the
         # Docker tags are derived from.
-        env:
-          TAG: ${{ inputs.tag }}
         run: python3 scripts/check_version_sync.py --tag "$TAG"
 
       - name: Resolve the image name
@@ -112,9 +123,31 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  attest:
+    name: Attest the build provenance
+    needs: publish-container
+    runs-on: ubuntu-latest
+
+    # Holds the OIDC permission: no `run:` step and no checkout, only the
+    # actions below (tests/test_workflows.py enforces it).
+    permissions:
+      # Stores the attestation next to the image in GHCR.
+      packages: write
+      # Keyless signing of the build provenance (OIDC) and its storage.
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Attest the build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ steps.image.outputs.name }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-name: ${{ needs.publish-container.outputs.name }}
+          subject-digest: ${{ needs.publish-container.outputs.digest }}
           push-to-registry: true

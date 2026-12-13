@@ -1,0 +1,131 @@
+"""Guard the release and CI workflows against the mistakes that break a release.
+
+The workflows are read as text: no YAML parser is a dependency of the project.
+The guard scripts they run are extracted and executed for real, so a test goes
+red when the guard is removed or loosened, not when a comment changes.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.support import without_comments
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+GUARD_STEP = "Require the run to start from the release tag"
+PUBLICATIONS = ("publish.yml", "publish-container.yml")
+
+
+def _read(name: str) -> str:
+    return without_comments((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def _jobs(text: str) -> dict[str, str]:
+    """Map each job id of a workflow to its text."""
+    body = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def _run_script(job: str, step_name: str) -> str:
+    """Return the shell script of the named step of a job."""
+    step = job.split(f"- name: {step_name}", 1)[1].split("      - name:", 1)[0]
+    lines = step.split("        run: |\n", 1)[1].splitlines()
+    body = [line[10:] for line in lines if line.startswith(" " * 10)]
+    return "\n".join(body)
+
+
+def _run(script: str, **env: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-c", script],
+        env={"PATH": "/usr/bin:/bin", **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("name", PUBLICATIONS)
+def test_a_publication_refuses_a_run_that_does_not_start_from_the_tag(
+    name: str,
+) -> None:
+    """A run from `main` would make the attestation name the head of `main`."""
+    job = next(iter(_jobs(_read(name)).values()))
+    script = _run_script(job, GUARD_STEP)
+
+    from_main = _run(script, TAG="v1.2.3", GITHUB_REF="refs/heads/main")
+    from_other_tag = _run(script, TAG="v1.2.3", GITHUB_REF="refs/tags/v1.2.4")
+    from_tag = _run(script, TAG="v1.2.3", GITHUB_REF="refs/tags/v1.2.3")
+
+    assert from_main.returncode == 1, from_main.stdout
+    assert from_other_tag.returncode == 1
+    assert from_tag.returncode == 0, from_tag.stdout
+
+
+@pytest.mark.parametrize("name", PUBLICATIONS)
+def test_the_tag_guard_runs_before_any_project_code(name: str) -> None:
+    job = next(iter(_jobs(_read(name)).values()))
+
+    first_run = job.index("        run:")
+
+    assert job.index(f"- name: {GUARD_STEP}") < first_run
+
+
+def test_a_job_holding_the_oidc_permission_runs_no_code() -> None:
+    """Next to `id-token: write`: only actions, no `run:` and no checkout."""
+    holders = 0
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for job_id, job in _jobs(_read(path.name)).items():
+            if "id-token: write" not in job:
+                continue
+            holders += 1
+            assert not re.search(
+                r"^\s+run:", job, re.MULTILINE
+            ), f"{path.name}:{job_id} runs a script"
+            assert "actions/checkout" not in job, f"{path.name}:{job_id}"
+    assert holders == 2
+
+
+def test_the_release_job_dispatches_both_publications_from_the_tag() -> None:
+    text = _read("release-please.yml")
+
+    assert text.count('--ref "$TAG"') == 2
+    assert "GITHUB_REF_NAME" not in text
+    assert 'tag="${{' not in text
+
+
+def test_the_tap_bump_stays_behind_the_publication() -> None:
+    publish = _jobs(_read("publish.yml"))
+
+    assert "needs: publish" in publish["bump-tap"]
+    assert "permissions: {}" in publish["bump-tap"]
+
+
+def test_ci_keeps_the_four_checks_the_ruleset_requires() -> None:
+    """The ruleset of `main` names these jobs: one per supported Python."""
+    check = _jobs(_read("ci.yml"))["check"]
+
+    assert "name: Check CI (Python ${{ matrix.python-version }})" in check
+    assert '["3.12", "3.13", "3.14", "3.15"]' in check
+
+
+def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:
+    aggregate = _jobs(_read("ci.yml"))["check-required"]
+
+    assert "name: Check\n" in aggregate
+    assert "needs: [check, workflows, secrets]" in aggregate
+
+
+def test_the_aggregate_check_fails_unless_every_job_succeeded() -> None:
+    aggregate = _jobs(_read("ci.yml"))["check-required"]
+    script = _run_script(aggregate, "Require every job to pass")
+
+    assert _run(script, RESULTS="success success success").returncode == 0
+    assert _run(script, RESULTS="success failure success").returncode == 1
+    assert _run(script, RESULTS="success cancelled success").returncode == 1
+    assert _run(script, RESULTS="success skipped success").returncode == 1

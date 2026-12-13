@@ -31,14 +31,19 @@ jobs:
         # the documented exception to "events raised by GITHUB_TOKEN do
         # not start another workflow run", so this fires where an
         # `on: release` trigger would silently never have.
+        #
+        # Dispatched from the release tag, not from `main`: both publications
+        # refuse any other ref, so the revision label and the attestations
+        # name the tagged commit.
         if: steps.release.outputs.release_created == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag_name }}
         run: |
           gh workflow run publish.yml \
             --repo "$GITHUB_REPOSITORY" \
-            --ref "$GITHUB_REF_NAME" \
-            -f tag="${{ steps.release.outputs.tag_name }}"
+            --ref "$TAG" \
+            -f tag="$TAG"
 
       - name: Publish the release container to GHCR
         # Dispatched separately from publish.yml on purpose: a failed
@@ -47,8 +52,9 @@ jobs:
         if: steps.release.outputs.release_created == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag_name }}
         run: |
           gh workflow run publish-container.yml \
             --repo "$GITHUB_REPOSITORY" \
-            --ref "$GITHUB_REF_NAME" \
-            -f tag="${{ steps.release.outputs.tag_name }}"
+            --ref "$TAG" \
+            -f tag="$TAG"
