@@ -81,11 +81,14 @@ Opt-in, local or scheduled-CI only -- never part of `make check` or PR
 CI:
 
 ```bash
-make test-qbit-version QBIT_MATRIX_ID=<id>  # one exact version
-make test-qbit-matrix                        # the full historical matrix
+make test-docker QBIT_MATRIX_ID=<id>  # one exact version
+make test-docker                       # the full historical matrix
 ```
 
-Requires Docker; starts a disposable container per entry (dedicated
+`make test-qbit-version` and `make test-qbit-matrix` remain as aliases of
+`make test-docker`. Requires Docker: `make doctor` only reports it as
+optional, while `make test-docker` and `make demo-up` stop when it is
+missing. Starts a disposable container per entry (dedicated
 network, loopback-only published port) and runs read-only, mutation,
 and tracker-mutation scenarios against it. None of them read your real
 `.env` or contact a real qBittorrent instance.
@@ -384,7 +387,7 @@ Before merging a deliberate release PR:
 ```bash
 make check-version                              # pyproject.toml <-> manifest agreement
 make check-dist                                  # build, validate and smoke the artifacts
-make test-qbit-matrix                            # confirm all matrix entries pass
+make test-docker                                 # confirm all matrix entries pass
 python3 scripts/check_qbit_matrix_freshness.py   # flag a STALE matrix (informational only)
 ```
 

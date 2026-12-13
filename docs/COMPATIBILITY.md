@@ -39,8 +39,8 @@ values are stored in whole KiB. Checked by
 ## 🔁 Re-run the matrix
 
 ```bash
-make test-qbit-version QBIT_MATRIX_ID=qbit-5.2.3
-make test-qbit-matrix
+make test-docker QBIT_MATRIX_ID=qbit-5.2.3
+make test-docker
 ```
 
 The tests use disposable Docker containers and isolated configuration. The Docker network is dedicated, but public egress is not technically blocked.

@@ -29,8 +29,8 @@ Useful targets:
 ```bash
 make test-tui
 make clean
-make test-qbit-version QBIT_MATRIX_ID=qbit-5.2.3
-make test-qbit-matrix
+make test-docker QBIT_MATRIX_ID=qbit-5.2.3
+make test-docker
 ```
 
 Docker compatibility tests are opt-in and are not part of normal pull-request CI.

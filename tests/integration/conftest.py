@@ -52,7 +52,7 @@ def _require_opt_in() -> None:
     if not _opted_in():
         pytest.skip(
             f"Docker matrix tests require {OPT_IN_VARIABLE}=1 "
-            "(use `make test-qbit-matrix` / `make test-qbit-version`)"
+            "(use `make test-docker`)"
         )
     if not docker_is_available():
         pytest.fail(
