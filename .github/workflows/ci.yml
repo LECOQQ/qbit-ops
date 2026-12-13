@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   check:
     name: Check CI (Python ${{ matrix.python-version }})
@@ -24,21 +28,116 @@ jobs:
       matrix:
         # Every version pyproject.toml supports. Renovate does not read matrix
         # values: add a new Python here when it proposes it for the image.
+        # The ruleset of main requires these four job names, one per version.
         python-version: ["3.12", "3.13", "3.14", "3.15"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Read the Poetry version
+        id: poetry
+        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
+
       - name: Install Poetry
         uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
         with:
+          version: ${{ steps.poetry.outputs.version }}
           virtualenvs-create: true
           virtualenvs-in-project: true
 
       - name: Run CI
         run: make ci
+
+  workflows:
+    name: Lint the workflows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Pinned release binaries (version and sha256 read on the tool's release page).
+      - name: Lint the workflows (actionlint, zizmor)
+        run: |
+          set -euo pipefail
+          tools="$(mktemp -d)"
+          curl -fsSL -o "${tools}/actionlint.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          [ "$(sha256sum "${tools}/actionlint.tgz" | cut -d' ' -f1)" = 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 ]
+          curl -fsSL -o "${tools}/zizmor.tgz" https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
+          [ "$(sha256sum "${tools}/zizmor.tgz" | cut -d' ' -f1)" = 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43 ]
+          tar -xzf "${tools}/actionlint.tgz" -C "${tools}" actionlint
+          tar -xzf "${tools}/zizmor.tgz" -C "${tools}" zizmor
+          "${tools}/actionlint"
+          "${tools}/zizmor" --offline --no-progress .github/workflows
+
+  secrets:
+    name: Scan for secrets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # The whole history: a credential added then removed in the same
+          # pull request is still exposed by its commits, and still fails.
+          fetch-depth: 0
+
+      # A secret pushed to a branch is exposed at once: every run scans.
+      - name: Scan the history for secrets
+        env:
+          GITLEAKS_SCOPE: git
+        run: make secrets
+
+  check-required:
+    name: Check
+    needs: [check, workflows, secrets]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      # The one check the ruleset of main needs to require: a job added to the
+      # list above is required without touching the ruleset.
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            [ "$result" = success ] || { echo "::error::A required job ended '$result'."; exit 1; }
+          done
+
+  image:
+    name: Image (not pushed)
+    runs-on: ubuntu-latest
+    needs: check
+    if: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .python-version
+
+      - name: Read the Poetry version
+        id: poetry
+        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Poetry
+        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
+        with:
+          version: ${{ steps.poetry.outputs.version }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Build the image and check that it answers
+        run: make check-image
