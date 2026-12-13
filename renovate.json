@@ -57,6 +57,16 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Tool versions pinned in the Makefile, each preceded by a '# renovate:' comment",
+      "managerFilePatterns": [
+        "/(^|/)Makefile$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)\\n[A-Z_]+_VERSION := (?<currentValue>[^\\s@]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ]
+    },
+    {
+      "customType": "regex",
       "description": "The Poetry version pinned in .poetry-version, read by the CI and the image",
       "managerFilePatterns": [
         "/(^|/)\\.poetry-version$/"

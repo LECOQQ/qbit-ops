@@ -22,6 +22,7 @@ COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 
 # Declared apart so the long list below stays untouched; every .PHONY line counts.
 .PHONY: vulns image image-scan check-versions template-update lock test-fast
+.PHONY: format-check typecheck arch-check deps-outdated deps-outdated-all deps-update deps-audit image-multiarch test-docker
 .PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-record demo-beautify demo-down demo-doctor
 
 DEMO_COMPOSE := docker compose -f demo/compose.yml --project-name qbit-ops-demo
@@ -131,11 +132,21 @@ format: ## qa: Format and fix Python files
 	@$(PY) ruff check --fix demo scripts src tests
 	@$(PY) black demo scripts src tests
 
-lint: ## qa: Check Python style and types without modifying files
+lint: ## qa: Check Python lint rules without modifying files
 	@$(PY) ruff check demo scripts src tests
+
+format-check: ## qa: Check Python formatting without modifying files
 	@$(PY) black --check demo scripts src tests
+
+typecheck: ## qa: Run static Python type checking
 	@$(PY) pyright
-	@$(MAKE) --no-print-directory check-shell
+
+# The architecture contracts are AST tests, not an import-linter configuration:
+# this runs them alone, and `test` runs them again with the rest.
+ARCH_TESTS := tests/test_layering.py tests/test_package_layout.py tests/test_qbit_architecture.py tests/test_qbit_boundary.py tests/test_search_architecture.py tests/test_cli_architecture.py
+
+arch-check: ## qa: Check the layering and package-boundary contracts of the architecture
+	@$(PY) pytest $(ARCH_TESTS)
 
 # Prefer a local shellcheck; fall back to the official image so the
 # target still works without one installed. GitHub's ubuntu-latest
@@ -162,6 +173,20 @@ PYTEST_PARALLEL := -n auto
 
 test: ## qa: Run Python tests
 	@$(PY) pytest $(PYTEST_PARALLEL) -m "not network and not image and not install"
+
+deps-outdated: ## qa: List updates allowed by the declared ranges
+	@poetry update --dry-run
+
+deps-outdated-all: ## qa: List every top-level update, including major versions
+	@poetry show --outdated --top-level
+
+deps-update: ## dev: Update within the declared ranges, then run every check
+	@poetry update
+	@$(MAKE) check
+
+# Same check as `vulns`, under the name the template gives it: both audit the
+# versions of poetry.lock, with osv-scanner.
+deps-audit: vulns ## qa: Audit the dependencies for known vulnerabilities (needs the network)
 
 check-version: ## qa: Verify pyproject.toml and the Release Please manifest agree
 	@python3 scripts/check_version_sync.py
@@ -258,8 +283,20 @@ check-image: sync ## qa: Build the container image locally and verify its entryp
 
 IMAGE ?= qbit-ops:local
 
-image: sync ## use: Build the container image for this machine (IMAGE=<name:tag>)
+# The image installs from poetry.lock: `lock` creates a missing one or
+# refreshes a stale one first.
+image: lock ## use: Build the container image for this machine (IMAGE=<name:tag>)
 	@docker build \
+		--build-arg VERSION="$$(poetry version -s)" \
+		--build-arg REVISION="$$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+		--build-arg CREATED="$$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		-t $(IMAGE) .
+
+# The platforms `publish-container.yml` builds for.
+PLATFORMS ?= linux/amd64,linux/arm64
+
+image-multiarch: lock ## qa: Build the image for amd64 and arm64 without pushing (needs buildx and QEMU)
+	@docker buildx build --platform $(PLATFORMS) \
 		--build-arg VERSION="$$(poetry version -s)" \
 		--build-arg REVISION="$$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
 		--build-arg CREATED="$$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -297,7 +334,7 @@ check-install-script: sync ## qa: Run scripts/install.sh end-to-end inside dispo
 
 # The gates `check` and `check-fast` share, in order: they differ only by the
 # tests they end on, so a gate added here reaches both.
-CHECK_TARGETS := sync lint check-version check-versions check-docs check-ai check-agents
+CHECK_TARGETS := sync lint format-check typecheck check-shell check-version check-versions check-docs check-ai check-agents
 
 check: $(CHECK_TARGETS) test ## qa: Run all required quality checks (full TUI suite, no Docker) -- the push/PR gate
 
@@ -446,6 +483,9 @@ test-qbit-matrix: docker-matrix-doctor ## qa: Run the full Docker qBittorrent ve
 		exit 1; \
 	fi; \
 	exit $$status
+
+# The tests marked `docker` are the qBittorrent matrix: same run, common name.
+test-docker: test-qbit-matrix ## qa: Run the tests marked `docker` against disposable containers (needs Docker; alias of test-qbit-matrix)
 
 test-qbit-version: docker-matrix-doctor ## qa: Run the Docker matrix against one entry: make test-qbit-version QBIT_MATRIX_ID=<id> (never writes captured fixtures)
 	@if [ -z "$(QBIT_MATRIX_ID)" ]; then \
