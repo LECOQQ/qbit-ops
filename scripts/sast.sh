@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Scan the repository with a pinned engine and pinned rule sources. Shared by
 # `make sast` and the CI workflow. SAST_ENGINE picks the engine (semgrep, the
-# default, or opengrep): both read the same rules and write the same SARIF.
+# default, or opengrep): both read the same rules and write the same SARIF,
+# without the findings a `# nosemgrep: <rule id>` comment suppresses (needs jq).
 # Rule sources live in .sast/sources; house rules in .sast/rules.
 set -euo pipefail
 
@@ -93,9 +94,8 @@ install_semgrep() {
   command -v uv >/dev/null 2>&1 \
     || die "uv is required to install semgrep==${SEMGREP_VERSION} (https://docs.astral.sh/uv/)."
   uv tool install --quiet "semgrep==${SEMGREP_VERSION}"
-  ENGINE_BIN="$(command -v semgrep || true)"
-  [ -n "${ENGINE_BIN}" ] \
-    || die "semgrep is installed but not on PATH; run 'uv tool update-shell'."
+  ENGINE_BIN="$(uv tool dir --bin)/semgrep"
+  [ -x "${ENGINE_BIN}" ] || die "semgrep is installed but ${ENGINE_BIN} is missing."
 }
 
 select_engine() {
@@ -137,6 +137,20 @@ for entry in "${SOURCES[@]}"; do
 done
 [ -n "${SAST_SARIF:-}" ] && args+=(--sarif-output="${SAST_SARIF}")
 [ "${SAST_STRICT:-0}" = "1" ] && args+=(--error)
-# exec skips the EXIT trap.
-rm -rf "${TMP_ROOT}"
-exec "${ENGINE_BIN}" "${args[@]}" "$@" .
+# Not `exec`: the report is filtered once the engine is done.
+status=0
+"${ENGINE_BIN}" "${args[@]}" "$@" . || status=$?
+
+# Both engines keep a `# nosemgrep: <rule id>` finding in the SARIF, flagged as
+# suppressed, and code scanning still opens an alert for it. Drop those
+# results. The engine matches the id on its last segment, so the short id in
+# the comment survives a rule update; a wrong id suppresses nothing.
+if [ -n "${SAST_SARIF:-}" ] && [ -f "${SAST_SARIF}" ]; then
+  command -v jq >/dev/null 2>&1 || die "jq is required to read ${SAST_SARIF}."
+  kept="$(mktemp "${SAST_SARIF}.XXXXXX")"
+  jq '.runs[].results |= ((. // []) | map(select((.suppressions // []) | length == 0)))' \
+    "${SAST_SARIF}" >"${kept}" \
+    || { rm -f "${kept}"; die "could not filter ${SAST_SARIF}."; }
+  mv "${kept}" "${SAST_SARIF}"
+fi
+exit "${status}"

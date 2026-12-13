@@ -73,6 +73,27 @@ def test_both_engines_report_the_same_findings_on_the_same_rules(
     assert semgrep == opengrep
 
 
+@pytest.mark.parametrize("engine", ["opengrep", "semgrep"])
+def test_a_finding_suppressed_by_nosemgrep_is_left_out_of_the_report(
+    tmp_path: Path, engine: str
+) -> None:
+    """Code scanning would open an alert for a result the engine only flags."""
+    project = tmp_path / "project"
+    project.mkdir()
+    source = (FIXTURE / "sample.py").read_text()
+    (project / "sample.py").write_text(
+        source.replace(
+            'urlopen("https://example.invalid")\n',
+            'urlopen("https://example.invalid")'
+            "  # nosemgrep: urlopen-without-timeout\n",
+            1,
+        )
+    )
+    (tmp_path / ".config").mkdir()
+
+    assert _findings(engine, tmp_path / "s.sarif", tmp_path, project) == set()
+
+
 def test_unknown_engine_is_refused() -> None:
     completed = subprocess.run(
         [str(SCRIPT)],
