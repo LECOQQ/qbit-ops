@@ -447,18 +447,25 @@ install smoke test is marked `network` and stays out of `make check`
 and `make check-fast`.
 
 Recovery path: a release whose publication failed for a reason outside
-the workflow files (a PyPI or network error) is retried by dispatching
-the same workflow again, from the same tag:
+the workflow files (a PyPI or network error) is retried by re-running
+the failed jobs of that run, which keeps its ref and its artifacts:
 
 ```bash
-gh workflow run publish.yml --ref vX.Y.Z -f tag=vX.Y.Z
-gh workflow run publish-container.yml --ref vX.Y.Z -f tag=vX.Y.Z
+gh run list --workflow publish.yml --limit 3     # find the run id
+gh run rerun <run-id> --failed
 ```
 
-The two publications are independent: retry only the one that failed.
+Do not dispatch `publish.yml` again once the package is on PyPI and only
+a later job failed (the Homebrew bump, say): the upload step does not
+skip existing files, so it would fail on the file already published.
+Re-running only the failed job avoids that. The two publications are
+independent: retry only the one that failed (`publish-container.yml`
+the same way).
+
 Both workflows read their own file from the tag, so a defect in a
 workflow file cannot be fixed by dispatching a corrected one from
-`main`. It takes a fix on `main` and a new release, hence a new tag.
+`main`, nor by a re-run. It takes a fix on `main` and a new release,
+hence a new tag.
 
 Neither compatibility check auto-publishes or auto-merges -- both are
 advisory input to a human decision.
