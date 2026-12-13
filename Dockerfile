@@ -1,25 +1,37 @@
 # Packaging only: the container runs exactly the `qbit-ops` CLI the
 # Python package installs, with no Docker-specific mode or wrapper.
 #
-# Two stages so Poetry, the build backend and the wheel never reach the
-# runtime image.
+# Two stages so Poetry and the build tooling never reach the runtime image,
+# which receives a ready virtualenv. Poetry is the version of .poetry-version
+# (its single source, also read by the CI), and the dependencies are the
+# locked ones, not whatever PyPI resolves today.
 
 FROM python:3.15-slim AS builder
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_NO_CACHE_DIR=1 \
-    POETRY_NO_INTERACTION=1
-
-RUN pip install --no-cache-dir "poetry-core>=1.9" "build>=1.2"
+    PIP_NO_CACHE_DIR=1
 
 WORKDIR /build
 
 # README.md and LICENSE are declared in pyproject.toml; poetry-core fails
 # the build without them.
-COPY pyproject.toml README.md LICENSE ./
+COPY .poetry-version pyproject.toml poetry.lock README.md LICENSE ./
 COPY src ./src
 
-RUN python -m build --wheel --outdir /wheels
+# Poetry installs from poetry.lock into the virtualenv, then the project
+# itself, without its dependencies. The `tui` extra ships on purpose: without
+# it `qbit-ops tui` fails with a remediation that can only suggest
+# uv/pipx/poetry, none of which apply inside a container. The image is the
+# whole product.
+ENV VIRTUAL_ENV=/opt/venv \
+    PATH=/opt/venv/bin:$PATH \
+    POETRY_VIRTUALENVS_CREATE=false \
+    POETRY_NO_INTERACTION=1
+RUN pip install "poetry==$(cat .poetry-version)" \
+    && python -m venv /opt/venv \
+    && poetry install --only main --no-root --extras "tui" \
+    && /opt/venv/bin/pip install --no-deps . \
+    && /opt/venv/bin/pip uninstall --yes pip
 
 
 FROM python:3.15-slim AS runtime
@@ -43,11 +55,13 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# The `tui` extra ships on purpose: without it `qbit-ops tui` fails with
-# a remediation that can only suggest uv/pipx/poetry, none of which
-# apply inside a container. The image is the whole product.
-RUN --mount=from=builder,source=/wheels,target=/wheels \
-    pip install --no-cache-dir "$(printf '%s' /wheels/*.whl)[tui]"
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+
+# Nothing installs at runtime: pip, and the copy ensurepip bundles, are
+# only attack surface.
+RUN /usr/local/bin/python -m pip uninstall --yes pip \
+    && rm -rf /usr/local/lib/python3.*/ensurepip/_bundled
 
 # Non-root by default. UID/GID 1000 matches the usual first desktop user,
 # so a bind-mounted ./data is writable without extra flags in the common
