@@ -6,6 +6,8 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eo pipefail -c
 MAKEFLAGS += --no-print-directory
 .DEFAULT_GOAL := help
+# `check` and `check-fast` list their gates as prerequisites, in order.
+.NOTPARALLEL:
 
 PROJECT_NAME := qbit-ops
 PROFILE := poc
@@ -13,6 +15,12 @@ STACK := python-cli
 
 PY := poetry run
 
+# Template engine used by `template-update`, pinned to the version the project
+# was generated with. Override COPIER to use another invocation.
+COPIER_VERSION := 9.19.1
+COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
+
+.PHONY: vulns image image-scan check-versions template-update lock test-fast
 .PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-record demo-beautify demo-down demo-doctor
 
 DEMO_COMPOSE := docker compose -f demo/compose.yml --project-name qbit-ops-demo
@@ -66,6 +74,29 @@ info: ## diag: Show project and environment information
 	@printf 'Python: %s\n' "$$(python3 --version 2>&1)"
 	@printf 'Branch: %s\n' "$$(git branch --show-current 2>/dev/null || true)"
 
+lock: ## dev: Create or refresh poetry.lock when missing or out of step with pyproject.toml
+	@poetry check --lock >/dev/null 2>&1 || poetry lock
+
+# Copier exits 0 on a merge conflict, so the recipe looks for the conflict
+# itself. The marker is assembled so that this file never matches it.
+template-update: ## dev: Apply a newer version of the project template (VCS_REF=<tag> to choose it; clean tree required)
+	@if [ -n "$$(git status --porcelain)" ]; then \
+		printf 'ERROR: the working tree is not clean; commit or stash first.\n' >&2; \
+		exit 1; \
+	fi
+	@$(COPIER) update --defaults $(if $(VCS_REF),--vcs-ref $(VCS_REF))
+	@marker='<<<<<<<'; \
+	unmerged="$$(git diff --name-only --diff-filter=U)"; \
+	marked="$$(grep -rIl --exclude-dir=.git --exclude-dir=.venv --exclude-dir=node_modules -e "$$marker before updating" . || true)"; \
+	if [ -n "$$unmerged$$marked" ]; then \
+		printf 'ERROR: the update left conflicts; resolve them, then commit:\n%s\n%s\n' "$$unmerged" "$$marked" >&2; \
+		exit 1; \
+	fi
+	@if [ -f poetry.lock ] && ! git diff --quiet HEAD -- pyproject.toml; then \
+		printf 'pyproject.toml changed: refreshing poetry.lock\n'; \
+		$(MAKE) lock; \
+	fi
+
 # One help section per category tag. Every documented target carries
 # exactly one of dev/qa/use/diag, enforced by tests/test_makefile_help.py
 # so a new target cannot silently vanish from `make help` by forgetting
@@ -108,7 +139,10 @@ lint: ## qa: Check Python style and types without modifying files
 # Prefer a local shellcheck; fall back to the official image so the
 # target still works without one installed. GitHub's ubuntu-latest
 # runner ships shellcheck already, so CI never takes the Docker path.
-SHELLCHECK_IMAGE := koalaman/shellcheck:stable
+# The tool images are pinned `tag@digest`: Renovate moves both together.
+# renovate: datasource=docker depName=koalaman/shellcheck
+SHELLCHECK_VERSION := v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
+SHELLCHECK_IMAGE := koalaman/shellcheck:$(SHELLCHECK_VERSION)
 
 check-shell: ## qa: Lint scripts/install.sh with ShellCheck
 	@if command -v shellcheck >/dev/null 2>&1; then \
@@ -131,6 +165,9 @@ test: ## qa: Run Python tests
 check-version: ## qa: Verify pyproject.toml and the Release Please manifest agree
 	@python3 scripts/check_version_sync.py
 
+check-versions: ## qa: Verify that Dockerfiles, workflows and manifests follow the version pins
+	@python3 scripts/check_tool_versions.py
+
 check-docs: ## qa: Verify every Markdown link and repo-anchored path reference resolves
 	@python3 scripts/check_doc_links.py
 
@@ -138,7 +175,9 @@ check-docs: ## qa: Verify every Markdown link and repo-anchored path reference r
 # works on a machine that has Docker and nothing else. Neither present
 # is an error, never a skip: a secret scanner that quietly does nothing
 # reports "clean" for the wrong reason.
-GITLEAKS_IMAGE := zricethezav/gitleaks:latest
+# renovate: datasource=docker depName=zricethezav/gitleaks
+GITLEAKS_VERSION := v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
+GITLEAKS_IMAGE := zricethezav/gitleaks:$(GITLEAKS_VERSION)
 
 # `detect` rather than the newer `dir`/`git` subcommands: those do not
 # exist before gitleaks 8.18, and Ubuntu still ships 8.16. `detect` is
@@ -165,6 +204,34 @@ secrets: ## qa: Scan for committed credentials with gitleaks (GITLEAKS_SCOPE=dir
 		exit 1; \
 	fi
 
+# osv-scanner: the local binary when installed, else its official image.
+# `scripts/osv_gate.py` turns the report into a verdict: a vulnerability in a
+# locked dependency fails, one in the operating system of an image is listed.
+# renovate: datasource=docker depName=ghcr.io/google/osv-scanner
+OSV_VERSION := v2.7.0@sha256:4f3b7e2c64b9d38a5febc5a7e4a3dfef1d1362f726dea7a2ef4762b46469fcd0
+OSV_IMAGE := ghcr.io/google/osv-scanner:$(OSV_VERSION)
+OSV_LOCKFILES := poetry.lock
+OSV_TMP := .osv
+
+vulns: ## qa: Scan the lockfiles for known vulnerabilities with osv-scanner (needs the network)
+	@for lock in $(OSV_LOCKFILES); do \
+		test -f "$$lock" || { printf 'ERROR: %s is missing; run `make install` to create it.\n' "$$lock" >&2; exit 1; }; \
+	done
+	@rm -rf $(OSV_TMP) && mkdir -p $(OSV_TMP)
+	@flags=""; for lock in $(OSV_LOCKFILES); do flags="$$flags --lockfile $$lock"; done; \
+	if command -v osv-scanner >/dev/null 2>&1; then \
+		osv-scanner scan source $$flags --format json --verbosity error > $(OSV_TMP)/lockfiles.json || true; \
+	elif command -v docker >/dev/null 2>&1; then \
+		docker run --rm -v "$(CURDIR):/src:ro" -w /src $(OSV_IMAGE) \
+			scan source $$flags --format json --verbosity error > $(OSV_TMP)/lockfiles.json || true; \
+	else \
+		printf 'MISSING: osv-scanner. Install it (https://google.github.io/osv-scanner/) or provide Docker.\n' >&2; \
+		rm -rf $(OSV_TMP); exit 1; \
+	fi; \
+	status=0; \
+	python3 scripts/osv_gate.py --label lockfiles $(OSV_TMP)/lockfiles.json || status=$$?; \
+	rm -rf $(OSV_TMP); exit $$status
+
 sast: ## qa: Scan the code with Semgrep CE (SAST_ENGINE=opengrep for Opengrep; SAST_STRICT=1 fails on findings; needs uv and the network once)
 	@scripts/sast.sh
 
@@ -188,19 +255,54 @@ check-dist: build ## qa: Validate the built artifacts and smoke-test the install
 check-image: sync ## qa: Build the container image locally and verify its entrypoint and OCI labels (needs Docker)
 	@$(PY) pytest -m image tests/test_docker_distribution.py
 
+IMAGE ?= qbit-ops:local
+
+image: sync ## use: Build the container image for this machine (IMAGE=<name:tag>)
+	@docker build \
+		--build-arg VERSION="$$(poetry version -s)" \
+		--build-arg REVISION="$$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+		--build-arg CREATED="$$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		-t $(IMAGE) .
+
+# hadolint judges the Dockerfile, Trivy reports the HIGH and CRITICAL
+# vulnerabilities of the built image. Both: the local binary when installed,
+# else the official image, pinned like the other tool images.
+# renovate: datasource=docker depName=hadolint/hadolint
+HADOLINT_VERSION := v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d
+HADOLINT_IMAGE := hadolint/hadolint:$(HADOLINT_VERSION)
+# renovate: datasource=docker depName=aquasec/trivy
+TRIVY_VERSION := 0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+TRIVY_IMAGE := aquasec/trivy:$(TRIVY_VERSION)
+
+# Trivy never fails the scan: the base image moves with Renovate. The archive
+# travels on the standard input, never through a mounted path: on a CI runner
+# the Docker daemon is the host's, and a path of the job container does not
+# exist for it.
+image-scan: image ## qa: Lint the Dockerfile with hadolint, then report the HIGH and CRITICAL vulnerabilities of the built image with Trivy (needs Docker)
+	@if command -v hadolint >/dev/null 2>&1; then \
+		hadolint Dockerfile; \
+	else \
+		docker run --rm -i $(HADOLINT_IMAGE) < Dockerfile; \
+	fi
+	@if command -v trivy >/dev/null 2>&1; then \
+		trivy image --severity HIGH,CRITICAL --exit-code 0 $(IMAGE); \
+	else \
+		docker save $(IMAGE) | docker run --rm -i --entrypoint sh $(TRIVY_IMAGE) -c \
+			'cat > /tmp/image.tar && exec trivy image --input /tmp/image.tar --severity HIGH,CRITICAL --exit-code 0'; \
+	fi
+
 check-install-script: sync ## qa: Run scripts/install.sh end-to-end inside disposable containers (needs Docker and the network)
 	@$(PY) pytest -m install tests/test_install_script.py
 
-check: sync lint test check-version check-docs check-ai check-agents ## qa: Run all required quality checks (full TUI suite, no Docker) -- the push/PR gate
+# The gates `check` and `check-fast` share, in order: they differ only by the
+# tests they end on, so a gate added here reaches both.
+CHECK_TARGETS := sync lint check-version check-versions check-docs check-ai check-agents
 
-check-fast: sync ## qa: Fast local checkpoint: lint/types/version + hermetic non-TUI, non-Docker tests (not a substitute for `make check`)
-	@$(PY) ruff check demo scripts src tests
-	@$(PY) black --check demo scripts src tests
-	@$(PY) pyright
-	@$(MAKE) --no-print-directory check-shell
-	@python3 scripts/check_version_sync.py
-	@python3 scripts/check_doc_links.py
-	@python3 scripts/check_ai_hygiene.py
+check: $(CHECK_TARGETS) test ## qa: Run all required quality checks (full TUI suite, no Docker) -- the push/PR gate
+
+check-fast: $(CHECK_TARGETS) test-fast ## qa: Fast local checkpoint: the same gates as `check`, minus the TUI block (not a substitute for `make check`)
+
+test-fast: ## qa: Run the hermetic tests that are neither TUI, Docker, network, image nor install
 	@$(PY) pytest $(PYTEST_PARALLEL) -m "not tui and not docker and not network and not image and not install"
 
 test-tui: sync ## qa: Run the complete TUI suite (mutation lifecycle, concurrency, security, audit) -- never touches qBittorrent or Docker
