@@ -98,6 +98,19 @@ def test_the_ci_image_job_runs_the_image_scan() -> None:
     assert "run: make image-scan" in job
 
 
+def test_the_dockerfile_installs_from_the_lock_and_ships_no_pip() -> None:
+    """The image properties `make check-image` does not look at."""
+    text = without_comments(
+        (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    ).replace("\\\n", " ")
+    builder, runtime = text.split("AS runtime", 1)
+
+    assert 'pip install "poetry==$(cat .poetry-version)"' in builder
+    assert 'poetry install --only main --no-root --extras "tui"' in builder
+    assert "pip uninstall --yes pip" in builder
+    assert "pip uninstall --yes pip" in runtime
+
+
 def test_the_commit_subject_hook_is_installed_and_refuses_a_long_subject() -> (
     None
 ):
