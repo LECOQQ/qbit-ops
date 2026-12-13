@@ -33,6 +33,9 @@ build/
 *.egg-info/
 .sync-stamp
 
+# `make vulns` report, left behind when the scan is interrupted
+.osv/
+
 # Demo: generated fixtures/state and recordings are disposable
 demo/generated/
 demo/output/
