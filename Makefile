@@ -256,7 +256,7 @@ secrets: ## qa: Scan for committed credentials with gitleaks (GITLEAKS_SCOPE=dir
 # `scripts/osv_gate.py` turns the report into a verdict: a vulnerability in a
 # locked dependency fails, one in the operating system of an image is listed.
 # renovate: datasource=docker depName=ghcr.io/google/osv-scanner
-OSV_VERSION := v2.7.0@sha256:4f3b7e2c64b9d38a5febc5a7e4a3dfef1d1362f726dea7a2ef4762b46469fcd0
+OSV_VERSION := v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
 OSV_IMAGE := ghcr.io/google/osv-scanner:$(OSV_VERSION)
 OSV_LOCKFILES := poetry.lock
 OSV_TMP := .osv
