@@ -5,15 +5,27 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+from qbittorrentapi import TorrentState
+
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
+    classify_torrent_state,
     is_actively_downloading_state,
     is_actively_uploading_state,
     is_checking_state,
     is_errored_state,
 )
 from tests.support import make_torrent
+
+
+@pytest.mark.parametrize(
+    "state",
+    [state for state in TorrentState if state is not TorrentState.UNKNOWN],
+)
+def test_every_known_qbittorrent_state_has_a_group(state: TorrentState) -> None:
+    assert classify_torrent_state(state.value) != "unknown"
 
 
 def test_build_torrent_snapshot_reads_every_field() -> None:
