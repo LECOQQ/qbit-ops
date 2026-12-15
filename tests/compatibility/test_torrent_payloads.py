@@ -140,8 +140,7 @@ def test_explicit_null_fields_are_unknown_too() -> None:
 
 
 def test_unknown_state_classifies_as_unknown_not_an_exception() -> None:
-    """`forcedMetaDL` is a real qBittorrent state absent from every
-    classification set."""
+    """An unrecognized state must not raise or be assigned a state group."""
     fixture = load_fixture("torrents", "unknown_state")
     state = get_field_as_string(fixture.payload, "state")
 
@@ -235,7 +234,7 @@ def test_snapshot_of_an_errored_torrent() -> None:
 
 
 def test_snapshot_of_an_unknown_state_torrent_has_every_boolean_false() -> None:
-    """`forcedMetaDL`: absent from every classification set, must not raise."""
+    """An unrecognized state does not imply transfer, pause, or errors."""
     fixture = load_fixture("torrents", "unknown_state")
     snapshot = build_torrent_snapshot(fixture.payload)
 
