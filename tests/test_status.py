@@ -81,11 +81,14 @@ def test_classify_torrent_state_keeps_unrecognized_states_as_unknown() -> None:
     assert classify_torrent_state("somethingNew") == "unknown"
 
 
-def test_collect_status_snapshot_reports_healthy_with_no_alerts() -> None:
+@pytest.mark.parametrize("download_state", ["downloading", "forcedMetaDL"])
+def test_collect_status_snapshot_reports_healthy_with_no_alerts(
+    download_state: str,
+) -> None:
     client = FakeQbitClient(
         torrents=[
             make_torrent(hash="a", state="uploading", progress=1.0),
-            make_torrent(hash="b", state="downloading", progress=0.4),
+            make_torrent(hash="b", state=download_state, progress=0.4),
         ],
         download_speed=1024,
         upload_speed=2048,

@@ -49,7 +49,13 @@ _CHECKING_STATES = {
 }
 _STALLED_STATES = {"stalledDL", "stalledUP"}
 _SEEDING_ACTIVE_STATES = {"uploading", "forcedUP", "queuedUP"}
-_DOWNLOADING_ACTIVE_STATES = {"downloading", "metaDL", "forcedDL", "queuedDL"}
+_DOWNLOADING_ACTIVE_STATES = {
+    "downloading",
+    "metaDL",
+    "forcedMetaDL",
+    "forcedDL",
+    "queuedDL",
+}
 
 
 def is_stopped_state(state: str) -> bool:

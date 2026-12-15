@@ -203,7 +203,7 @@ def test_stalled_torrent_is_active_but_not_transferring() -> None:
 
 
 def test_unknown_state_reports_every_boolean_false_except_active() -> None:
-    snapshot = _snapshot_with_state("forcedMetaDL")
+    snapshot = _snapshot_with_state("futureUnknownState")
 
     assert snapshot.state_group == "unknown"
     assert snapshot.is_paused is False
