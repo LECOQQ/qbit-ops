@@ -2,7 +2,7 @@
 
 See `.agents/specs/completion-cache.md`. This module owns *storage*
 only: where the cache file lives, how it is read and merge-written, and
-the cold-start failure witness. Building the Typer `autocompletion`
+the cold-start probe outcome. Building the Typer `autocompletion`
 callback that decides *when* to read, probe or skip is
 `qbit_ops.cli.completion_live`.
 
@@ -42,6 +42,7 @@ __all__ = [
     "read_instance_vocabulary",
     "merge_instance_vocabulary",
     "mark_cold_start_probe_failed",
+    "record_cold_start_probe",
 ]
 
 CACHE_FILENAME = ".qbit-ops-completion-cache.json"
@@ -56,6 +57,7 @@ class InstanceVocabulary:
     tags: tuple[str, ...] = ()
     tracker_hosts: tuple[str, ...] = ()
     cold_start_probe_failed: bool = False
+    cold_start_probe_succeeded: bool = False
 
 
 def redact_host(host: str) -> str:
@@ -97,6 +99,9 @@ def read_instance_vocabulary(host: str) -> InstanceVocabulary:
         cold_start_probe_failed=bool(
             entry.get("cold_start_probe_failed", False)
         ),
+        cold_start_probe_succeeded=(
+            entry.get("cold_start_probe_succeeded") is True
+        ),
     )
 
 
@@ -124,6 +129,19 @@ def merge_instance_vocabulary(
     )
 
 
+def record_cold_start_probe(
+    host: str, *, categories: Iterable[str], tags: Iterable[str]
+) -> None:
+    """Store a complete probe, even if one or both vocabularies are empty."""
+    _update_entry(
+        host,
+        categories=categories,
+        tags=tags,
+        cold_start_probe_failed=False,
+        cold_start_probe_succeeded=True,
+    )
+
+
 def mark_cold_start_probe_failed(host: str) -> None:
     """Record that the one-shot cold-start probe for `host` failed.
 
@@ -141,6 +159,7 @@ def _update_entry(
     tags: Iterable[str] | None = None,
     tracker_hosts: Iterable[str] | None = None,
     cold_start_probe_failed: bool | None = None,
+    cold_start_probe_succeeded: bool | None = None,
 ) -> None:
     key = redact_host(host)
     data = _read_cache_document()
@@ -160,6 +179,8 @@ def _update_entry(
         )
     if cold_start_probe_failed is not None:
         entry["cold_start_probe_failed"] = cold_start_probe_failed
+    if cold_start_probe_succeeded is not None:
+        entry["cold_start_probe_succeeded"] = cold_start_probe_succeeded
 
     instances[key] = entry
     _write_cache_document(

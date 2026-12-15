@@ -177,6 +177,31 @@ def test_cold_start_populates_tags_alongside_categories_in_one_probe(
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("category_names", "tag_names"),
+    [([], []), (["Movies"], []), ([], ["archived"])],
+)
+def test_cold_start_remembers_empty_vocabularies(
+    category_names: list[str],
+    tag_names: list[str],
+    configure_qbit_backend,
+) -> None:
+    calls = configure_qbit_backend(
+        config=make_config(host=HOST),
+        client=FakeQbitClient(
+            categories={name: {} for name in category_names}, tags=tag_names
+        ),
+    )
+
+    for _ in range(2):
+        assert _complete("qbit-ops torrents list --category ", 4) == (
+            category_names
+        )
+        assert _complete("qbit-ops torrents list --tag ", 4) == tag_names
+
+    assert len(calls) == 1
+
+
 def test_cold_start_on_an_unreachable_instance_returns_promptly(
     configure_qbit_backend,
 ) -> None:

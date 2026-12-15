@@ -32,8 +32,8 @@ from qbit_core.features.torrents import known_tags
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.completion_cache import (
     mark_cold_start_probe_failed,
-    merge_instance_vocabulary,
     read_instance_vocabulary,
+    record_cold_start_probe,
 )
 
 __all__ = ["complete_live_choices"]
@@ -71,7 +71,7 @@ def _values_for(vocabulary: Vocabulary) -> tuple[str, ...]:
 
     entry = read_instance_vocabulary(host)
     cached = getattr(entry, vocabulary)
-    if cached:
+    if cached or entry.cold_start_probe_succeeded:
         return cached
     if vocabulary not in _PROBED_VOCABULARIES or entry.cold_start_probe_failed:
         return ()
@@ -82,7 +82,7 @@ def _values_for(vocabulary: Vocabulary) -> tuple[str, ...]:
         return ()
 
     categories, tags = probed
-    merge_instance_vocabulary(host, categories=categories, tags=tags)
+    record_cold_start_probe(host, categories=categories, tags=tags)
     return categories if vocabulary == "categories" else tags
 
 
