@@ -96,7 +96,10 @@ from qbit_core.shared.selection import (
 from qbit_core.shared.torrent_states import TorrentSnapshot
 
 console = Console()
-err_console = Console(stderr=True)
+# soft_wrap keeps each error on one line when stderr is a pipe or a
+# file, where Rich would otherwise hard-wrap at 80 columns and break
+# paths and lists mid-sentence.
+err_console = Console(stderr=True, soft_wrap=True)
 
 ProgressCallback = Callable[[int, int], None]
 
