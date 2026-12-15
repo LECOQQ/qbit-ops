@@ -454,3 +454,32 @@ def test_app_errors_importable_without_typer_or_rich_in_a_fresh_process() -> (
 
     assert result.returncode == 0, result.stderr
     assert "ok" in result.stdout
+
+
+def test_error_to_a_pipe_is_not_hard_wrapped() -> None:
+    """An error read through a pipe stays on one line.
+
+    Runs in a subprocess so stderr really is a pipe, the case where
+    Rich falls back to 80 columns and used to break the message in
+    the middle of a sentence.
+    """
+    message = (
+        "Configuration error: Missing required environment variable(s): "
+        "QBIT_HOST, QBIT_USER, QBIT_PASSWORD. Run 'qbit-ops init' to "
+        "create ~/.config/qbit-ops/.env, or set them in the environment."
+    )
+    script = (
+        "from qbit_ops.cli.rendering import print_error\n"
+        f"print_error({message!r})\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parent.parent,
+    )
+
+    assert result.returncode == 0, result.stderr
+    lines = [line for line in result.stderr.splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert message in lines[0]
