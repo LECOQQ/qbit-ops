@@ -55,7 +55,7 @@ Every issue carries one type and one size, and at most one discovery label.
 | Size | `size: small` | One or two files: a fix and its test. |
 | | `size: medium` | Several files, or a design choice to make. |
 | | `size: large` | Crosses modules, or changes a behavior users rely on. |
-| Discovery | `good first issue` | `size: small`, with the approach in the contributor notes. |
+| Discovery | `good first issue` | `size: small`, with the approach written in the issue. |
 | | `help wanted` | Open to an outside contribution, larger than a first issue. |
 
 Issues about credentials and authentication, tracker URL cleanup,
