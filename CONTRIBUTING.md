@@ -71,8 +71,8 @@ Run `make check` before opening a pull request.
 Pull requests written with an AI assistant or by an agent are welcome,
 held to the same bar as any other:
 
-- Comment on the issue first, so it can be assigned to you and nobody
-  fixes the same thing twice.
+- Comment on the issue first, and wait until it is assigned to you
+  before opening a pull request, so nobody fixes the same thing twice.
 - One open pull request per contributor at a time.
 - You answer the review yourself and own every line, whoever typed it.
 - If an agent wrote most of the change, say in "Notes" which agent,
