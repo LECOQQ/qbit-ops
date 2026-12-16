@@ -224,7 +224,7 @@ check-docs: ## qa: Verify every Markdown link and repo-anchored path reference r
 # is an error, never a skip: a secret scanner that quietly does nothing
 # reports "clean" for the wrong reason.
 # renovate: datasource=docker depName=zricethezav/gitleaks
-GITLEAKS_VERSION := v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
+GITLEAKS_VERSION := v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 GITLEAKS_IMAGE := zricethezav/gitleaks:$(GITLEAKS_VERSION)
 
 # `detect` rather than the newer `dir`/`git` subcommands: those do not
