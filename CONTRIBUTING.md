@@ -6,6 +6,9 @@
 - Issues follow one shape and one set of labels, described in
   [docs/ISSUES.md](docs/ISSUES.md); those labeled `good first issue` are
   a good place to start.
+- A first contribution starts with a `good first issue` or a
+  `size: small` issue; larger ones open up once a first pull request
+  is merged.
 - Open a discussion before a significant structural change.
 - Keep each contribution focused on one verifiable need.
 - Never include secrets, credentials or private data, in code, tests,
