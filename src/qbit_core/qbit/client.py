@@ -6,7 +6,7 @@ from typing import Any
 
 import qbittorrentapi
 
-from qbit_core.config import QbitConfig
+from qbit_core.config import PASSWORD_VARIABLE, USER_VARIABLE, QbitConfig
 from qbit_core.errors import (
     InvalidInputError,
     QbitAuthenticationError,
@@ -57,8 +57,8 @@ def create_qbit_client(
     except Exception as error:
         if isinstance(error, qbittorrentapi.LoginFailed):
             raise QbitAuthenticationError(
-                "Authentication to qBittorrent failed. Check QBIT_USER and "
-                "QBIT_PASSWORD."
+                "Authentication to qBittorrent failed. Check "
+                f"{USER_VARIABLE} and {PASSWORD_VARIABLE}."
             ) from error
         if isinstance(error, qbittorrentapi.APIConnectionError):
             shown = _without_credentials(config.host)
