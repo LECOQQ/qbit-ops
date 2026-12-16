@@ -818,8 +818,8 @@ qbit-ops torrents throttle --hash abc123 --down unlimited --no-dry-run
   "no bytes".
 - ↔️ **Each direction is independent.** Naming only `--down` leaves the
   upload limit exactly as it was. Releasing both takes both words.
-- 🚫 Neither option is refused before any API call -- `throttle` with no
-  limit names no change at all.
+- 🚫 Naming neither option is refused before any API call -- `throttle`
+  with no limit names no change at all.
 - 🤖 **`--format json` reports the limits it applied**, alongside the
   hashes, in qBittorrent's own encoding (`0` is unlimited, `null` is a
   direction you did not name). A caller compares them straight against
