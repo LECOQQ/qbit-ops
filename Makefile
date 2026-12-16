@@ -23,7 +23,7 @@ COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 # Declared apart so the long list below stays untouched; every .PHONY line counts.
 .PHONY: vulns image image-scan check-versions template-update lock test-fast
 .PHONY: format-check typecheck arch-check deps-outdated deps-outdated-all deps-update deps-audit image-multiarch test-docker
-.PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-record demo-beautify demo-down demo-doctor
+.PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-translation check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-record demo-beautify demo-down demo-doctor
 
 DEMO_COMPOSE := docker compose -f demo/compose.yml --project-name qbit-ops-demo
 DEMO_ENV_FILE := $(CURDIR)/demo/qbit-ops.env
@@ -283,6 +283,9 @@ vulns: ## qa: Scan the lockfiles for known vulnerabilities with osv-scanner (nee
 sast: ## qa: Scan the code with Semgrep CE (SAST_ENGINE=opengrep for Opengrep; SAST_STRICT=1 fails on findings; needs uv and the network once)
 	@scripts/sast.sh
 
+check-translation: ## qa: Verify README.fr.md names the README.md it translates
+	@python3 scripts/check_readme_translation.py
+
 check-ai: ## qa: Enforce AI hygiene -- provenance, generated artefacts, house style
 	@python3 scripts/check_ai_hygiene.py
 
@@ -356,7 +359,7 @@ check-install-script: sync ## qa: Run scripts/install.sh end-to-end inside dispo
 
 # The gates `check` and `check-fast` share, in order: they differ only by the
 # tests they end on, so a gate added here reaches both.
-CHECK_TARGETS := sync lint format-check typecheck check-shell check-version check-versions check-docs check-ai check-agents
+CHECK_TARGETS := sync lint format-check typecheck check-shell check-version check-versions check-docs check-translation check-ai check-agents
 
 check: $(CHECK_TARGETS) test ## qa: Run all required quality checks (full TUI suite, no Docker) -- the push/PR gate
 

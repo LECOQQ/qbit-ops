@@ -1,0 +1,190 @@
+<!-- translates: README.md e631d5dd29e4 -->
+<p align="center">
+  <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
+</p>
+
+<h1 align="center">qbit-ops</h1>
+
+<p align="center">
+  <a href="https://github.com/LECOQQ/qbit-ops/actions/workflows/ci.yml"><img src="https://github.com/LECOQQ/qbit-ops/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/LECOQQ/qbit-ops/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
+  <a href="https://github.com/LECOQQ/qbit-ops/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.12-blue.svg" alt="Python"></a>
+  <a href="https://pypi.org/project/qbit-ops/"><img src="https://img.shields.io/pypi/v/qbit-ops.svg" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/qbit-ops/"><img src="https://img.shields.io/pypi/dm/qbit-ops.svg" alt="PyPI downloads"></a>
+  <a href="https://github.com/LECOQQ/homebrew-qbit-ops"><img src="https://img.shields.io/badge/Homebrew-brew%20install-FBB040?logo=homebrew&logoColor=white" alt="Homebrew tap"></a>
+  <a href="https://github.com/LECOQQ/homebrew-qbit-ops/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/LECOQQ/homebrew-qbit-ops/ci.yml?label=tap&logo=homebrew&logoColor=white" alt="Tap CI"></a>
+  <a href="https://github.com/LECOQQ/qbit-ops/pkgs/container/qbit-ops"><img src="https://img.shields.io/badge/ghcr.io-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white" alt="Container image"></a>
+</p>
+
+<p align="center"><a href="https://github.com/LECOQQ/qbit-ops/blob/main/README.md">English</a> · <strong>Français</strong></p>
+
+🧯 **Un petit CLI et une TUI pour qBittorrent, pour ne jamais atomiser sa
+seedbox par accident.**
+
+Inspectez, diagnostiquez et automatisez qBittorrent à une échelle qui dépasse la gestion à la main, et voyez exactement ce qu'un changement va toucher avant qu'il ne touche à quoi que ce soit.
+
+> ✨ Présenté dans [Self-Host Weekly](https://selfh.st/weekly/2026-08-07/) par selfh.st.
+
+![Démo de la TUI de qbit-ops](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-demo.gif)
+
+<p align="center"><em>Un transfert en direct, un filtre, et une pause
+groupée montrée avant d'être appliquée, puis abandonnée. Rien n'a bougé.</em></p>
+
+- 🧪 **Un aperçu avant tout changement.** Chaque action groupée commence
+  par une simulation, et la sélection prévisualisée est exactement celle
+  que `--no-dry-run` applique.
+- 🧹 **De la place, sans toucher à l'essentiel.** Supprimez par ratio,
+  durée de partage ou tag, en excluant ce que vous avez tagué pour le
+  garder.
+- 🩺 **Trouvez ce qui coince.** L'état des trackers sur toute la
+  bibliothèque, les torrents bloqués, et `explain` pour dire pourquoi un
+  torrent ou un tracker est dans cet état.
+- 🔀 **Survivez à un tracker qui a déménagé ou disparu.** Changez une
+  passkey qui a fuité, suivez une nouvelle adresse, ajoutez un tracker de
+  secours, retirez un tracker mort, sur toute la bibliothèque d'un coup.
+- 🖥️ **Une TUI quand vous préférez regarder.** Une vue d'ensemble en
+  direct, une recherche qui tolère les fautes de frappe et l'ordre des
+  mots, et des filtres préparés en brouillon avant d'être appliqués.
+- 🤖 **Scriptez-le, ou confiez-le à un agent.** Une sortie JSON pour les
+  scripts, et un serveur MCP expérimental en lecture seule.
+
+La documentation complète est en anglais ; cette page couvre l'essentiel
+pour démarrer.
+
+## 🚀 Démarrer
+
+Il vous faut une instance qBittorrent avec la Web UI activée.
+
+```bash
+brew install LECOQQ/qbit-ops/qbit-ops      # Homebrew, TUI included
+uv tool install "qbit-ops[tui]"            # anywhere with Python 3.12+
+```
+
+Ou :
+
+- **pipx** : `pipx install "qbit-ops[tui]"`
+- **Docker** (amd64 et arm64), rien à installer sur l'hôte :
+  `docker run --rm -it -e QBIT_HOST -e QBIT_USER -e QBIT_PASSWORD ghcr.io/lecoqq/qbit-ops:latest status`
+- **Ni Python ni uv pour l'instant** : le script d'installation apporte
+  [uv](https://docs.astral.sh/uv/), qui apporte son propre Python :
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.7.2/scripts/install.sh | sh # x-release-please-version
+```
+
+L'extension MCP, l'empreinte du script, la provenance de l'image,
+Compose, la complétion du shell, la mise à jour et la désinstallation sont
+dans [docs/INSTALL.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md).
+
+### 🔌 Connexion
+
+```bash
+qbit-ops init
+```
+
+La commande demande l'hôte, l'utilisateur et le mot de passe, **les teste
+avant de les écrire**, et les enregistre dans `~/.config/qbit-ops/.env`
+avec le mode `0600`. `qbit-ops tui` ouvre le même formulaire tant que rien
+n'est configuré, et `ctrl+o` le rouvre ensuite pour viser une autre
+instance sans redémarrer.
+
+Sans terminal, dans un script ou un conteneur, définissez plutôt les
+trois variables, sans passer par `init` :
+
+```bash
+QBIT_HOST=http://192.168.1.10:8080
+QBIT_USER=admin
+QBIT_PASSWORD=…
+```
+
+Viser plusieurs instances tient en une variable : `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
+passe avant un `.env` local au projet, qui passe avant le fichier de
+l'utilisateur.
+
+Ensuite :
+
+```bash
+qbit-ops status
+qbit-ops doctor
+qbit-ops tui
+```
+
+## 🧹 Récupérer de la place
+
+**Libérez du disque sans toucher à ce qui compte.**
+
+```bash
+qbit-ops torrents delete --ratio-min 2 --seeded-for 90d --exclude-tag keep
+```
+
+```text
+scanned   2418
+matched   407
+status    PREVIEW (dry-run)
+```
+
+Rien n'est supprimé : relisez la sélection, ajoutez `--no-dry-run`, et
+c'est *exactement cette sélection* qui sera traitée.
+
+Les trackers à problème, les torrents bloqués et la recherche ont leurs
+exemples dans le [README anglais](https://github.com/LECOQQ/qbit-ops/blob/main/README.md#-greatest-hits).
+
+## 🛡️ Sûr par défaut
+
+- 🧪 **La simulation d'abord.** Rien ne change sans un `--no-dry-run` explicite.
+- 🎯 **Ciblage par hash.** Une modification ne devine jamais à partir d'un nom de torrent approximatif.
+- 🧊 **Plans figés.** La sélection prévisualisée est celle qui est appliquée.
+- 🚫 **Jamais « tout » par défaut.** Une action groupée exige un hash, `--all` ou un filtre explicite.
+- ❔ **L'inconnu ne correspond jamais.** Une valeur que qBittorrent n'a pas remontée n'élargit jamais une sélection.
+- 🔒 **Une sortie sans secret.** Les passkeys et les URL d'annonce des trackers restent masquées dans la sortie normale.
+- ✅ **Des résultats honnêtes.** qbit-ops rapporte ce qui a été soumis ou observé, pas ce qu'il ne peut pas prouver.
+
+## 🧭 En quoi `qbit-ops` est-il différent ?
+
+| | [qbit-ops](https://github.com/LECOQQ/qbit-ops) | [qbittorrent-cli](https://github.com/ludviglundgren/qbittorrent-cli) | [qbit_manage](https://github.com/StuffAnThings/qbit_manage) | [qbittools](https://gitlab.com/AlexKM/qbittools) |
+| --- | --- | --- | --- | --- |
+| Modèle | Boîte à outils d'exploitation sûre | CLI qBittorrent généraliste | Règles et gestion en arrière-plan | Utilitaires par tâche |
+| Interface | CLI + TUI | CLI | Configuration + planificateur + Web UI | CLI |
+| Ciblage | Sélecteurs combinables | Propre à chaque commande ou torrent | Propre à chaque règle ou workflow | Propre à chaque commande |
+| Exécution | SELECT → INSPECT → PLAN → APPLY | Opérations directes sur qBittorrent | Application des règles configurées | Commandes spécialisées |
+| Sécurité | Simulation d'abord, application explicite | Selon la commande | Automatisation par règles | Selon la commande |
+| Automatisation | JSON structuré + codes de sortie stables | CLI / scripts | Workflows planifiés | CLI / scripts |
+| Idéal pour | Opérations groupées sûres, inspection et scripts | Piloter qBittorrent depuis un terminal | Gestion continue de la bibliothèque | Tâches de maintenance spécialisées |
+
+> `qbit-ops` n'est volontairement ni un démon ni un moteur de règles en arrière-plan : sélectionner précisément, inspecter la portée, prévisualiser le plan, puis l'appliquer.
+
+## 🖥️ TUI
+
+L'interface Textual, optionnelle, offre une vue d'ensemble, la navigation
+dans les torrents, des filtres, des détails, des explications, et des
+actions groupées à faible risque, toujours prévisualisées.
+
+```bash
+qbit-ops tui
+```
+
+Les filtres suivent la même grammaire que le CLI, mais en brouillon : rien
+ne bouge avant Apply, et le pied de page compte ce qui attend, ce qui est
+invalide et ce qui a vraiment été appliqué.
+
+| Vue d'ensemble | Torrents |
+|---|---|
+| ![Vue d'ensemble](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/overview.webp) | ![Tableau des torrents](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/torrents.webp) |
+
+`?` dans la TUI affiche les raccourcis disponibles.
+
+## 📚 Documentation (en anglais)
+
+| Document | Contenu |
+| --- | --- |
+| [docs/INSTALL.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md) | Toutes les façons d'installer, de vérifier et de mettre à jour. |
+| [docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md) | Vue d'ensemble des commandes. |
+| [docs/COMPATIBILITY.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMPATIBILITY.md) | Versions de qBittorrent testées. |
+| [docs/MCP.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/MCP.md) | Le serveur MCP expérimental. |
+| [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Contribuer, y compris avec un agent. |
+
+⭐ Si qbit-ops vous a été utile, une étoile aiderait d'autres personnes à le trouver.
+
+## 📄 Licence
+
+MIT, voir [LICENSE](https://github.com/LECOQQ/qbit-ops/blob/main/LICENSE).

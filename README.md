@@ -15,6 +15,8 @@
   <a href="https://github.com/LECOQQ/qbit-ops/pkgs/container/qbit-ops"><img src="https://img.shields.io/badge/ghcr.io-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white" alt="Container image"></a>
 </p>
 
+<p align="center"><strong>English</strong> · <a href="https://github.com/LECOQQ/qbit-ops/blob/main/README.fr.md">Français</a></p>
+
 🧯 **A tiny qBittorrent CLI and TUI for people who don't want to nuke their
 seedbox by accident.**
 

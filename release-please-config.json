@@ -20,6 +20,10 @@
         },
         {
           "type": "generic",
+          "path": "README.fr.md"
+        },
+        {
+          "type": "generic",
           "path": "docs/INSTALL.md"
         }
       ]
