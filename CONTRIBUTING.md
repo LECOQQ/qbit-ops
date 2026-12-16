@@ -3,6 +3,9 @@
 ## 🧭 Before you start
 
 - Check whether an issue or change already covers the topic.
+- Issues follow one shape and one set of labels, described in
+  [docs/ISSUES.md](docs/ISSUES.md); those labeled `good first issue` are
+  a good place to start.
 - Open a discussion before a significant structural change.
 - Keep each contribution focused on one verifiable need.
 - Never include secrets, credentials or private data, in code, tests,
@@ -60,7 +63,27 @@ test: improve tests
 
 Run `make check` before opening a pull request.
 
+## 🤖 AI-assisted and agent pull requests
+
+Pull requests written with an AI assistant or by an agent are welcome,
+held to the same bar as any other:
+
+- Comment on the issue first, so it can be assigned to you and nobody
+  fixes the same thing twice.
+- One open pull request per contributor at a time.
+- You answer the review yourself and own every line, whoever typed it.
+- If an agent wrote most of the change, say in "Notes" which agent,
+  model and harness you used: the setups people run are genuinely
+  interesting.
+
 ## ⚖️ Contribution license
 
 By contributing, you agree that your contribution may be distributed under
 the project license in [LICENSE](LICENSE).
+
+## ⭐ One last thing
+
+How did you come across qbit-ops? A word about it in your first pull
+request is always welcome.
+
+If you found qbit-ops useful, a star would help other people find it.

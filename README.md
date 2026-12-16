@@ -405,7 +405,8 @@ A compact command overview is available in [docs/COMMANDS.md](https://github.com
 | [docs/LIBRARY.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/LIBRARY.md) | Using `qbit_core` from another Python project. |
 | [docs/ARCHITECTURE.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/ARCHITECTURE.md) | Layers, dependency rules and the tests that hold them. |
 | [docs/DEVELOPMENT.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/DEVELOPMENT.md) | Test tiers, security scans, release and publishing. |
-| [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Setup, rules and contribution licensing. |
+| [docs/ISSUES.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/ISSUES.md) | How issues are written and labeled. |
+| [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Setup, rules, agent pull requests and contribution licensing. |
 
 ## 🗺️ Roadmap
 
@@ -422,6 +423,8 @@ make check
 ```
 
 See [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md).
+
+⭐ If you found qbit-ops useful, a star would help other people find it.
 
 ## 📄 License
 
