@@ -8,4 +8,4 @@
 <!-- The command or steps that show it works; say what ran against a real service. -->
 
 ## Notes
-<!-- Optional: limits, follow-ups, what is deliberately left out. Delete if empty. -->
+<!-- Optional: limits, follow-ups, what is deliberately left out. If an agent wrote most of the change: which agent, model and harness. Delete if empty. -->
