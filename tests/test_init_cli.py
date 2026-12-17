@@ -19,6 +19,7 @@ from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
 from qbit_core.errors import QbitConnectionError
 from qbit_core.features.connection_setup import ENV_FILE_MODE
 from qbit_ops.cli.app import app
+from qbit_ops.cli.commands.init import REPOSITORY_URL
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
@@ -143,6 +144,8 @@ def test_init_refuses_without_a_terminal_and_names_the_variables(
     for variable in CONNECTION_VARIABLES:
         assert variable in result.stderr
     assert not isolated_target.exists()
+    assert REPOSITORY_URL not in result.stdout
+    assert REPOSITORY_URL not in result.stderr
 
 
 def test_init_refuses_an_existing_file_and_names_force(
@@ -160,6 +163,33 @@ def test_init_refuses_an_existing_file_and_names_force(
     assert "--force" in result.stderr
     assert str(isolated_target) in result.stderr
     assert isolated_target.read_text(encoding="utf-8") == "QBIT_HOST=old\n"
+    assert REPOSITORY_URL not in result.stdout
+    assert REPOSITORY_URL not in result.stderr
+
+
+def test_a_write_failure_exits_with_error_and_omits_repository_notice(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+
+    def _fail_write(*args: Any, **kwargs: Any) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(
+        "qbit_ops.cli.commands.init.write_connection_env_file",
+        _fail_write,
+    )
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "Could not write" in result.stderr
+    assert not isolated_target.exists()
+    assert REPOSITORY_URL not in result.stdout
+    assert REPOSITORY_URL not in result.stderr
 
 
 def test_force_overwrites_an_existing_file(
@@ -178,6 +208,7 @@ def test_force_overwrites_an_existing_file(
     assert load_qbit_config() == QbitConfig(
         host=HOST, username=USER, password=PASSWORD
     )
+    assert REPOSITORY_URL in result.stdout
 
 
 # --- the happy path ------------------------------------------------------
@@ -199,6 +230,11 @@ def test_init_writes_the_three_answers_at_the_user_config_path(
         host=HOST, username=USER, password=PASSWORD
     )
     assert str(isolated_target) in result.stdout
+    expected_notice = (
+        f"qbit-ops lives at {REPOSITORY_URL} - if you find it useful, "
+        "a star helps other people find it."
+    )
+    assert expected_notice in result.stdout
 
 
 def test_the_written_file_is_owner_only(
@@ -256,6 +292,7 @@ def test_a_failed_connection_offers_the_write_instead_of_cancelling_it(
     assert result.exit_code == ExitCode.SUCCESS
     assert asked, "a failed test must offer the write, not skip it"
     assert isolated_target.is_file()
+    assert REPOSITORY_URL in result.stdout
 
 
 def test_declining_after_a_failed_connection_writes_nothing(
@@ -271,6 +308,8 @@ def test_declining_after_a_failed_connection_writes_nothing(
 
     assert result.exit_code == ExitCode.SUCCESS
     assert not isolated_target.exists()
+    assert REPOSITORY_URL not in result.stdout
+    assert REPOSITORY_URL not in result.stderr
 
 
 def test_a_successful_connection_never_asks_for_confirmation(
@@ -356,3 +395,23 @@ def test_a_project_env_file_is_named_as_taking_precedence(
     assert result.exit_code == ExitCode.SUCCESS
     assert str(project_env_file) in result.stderr
     assert "takes precedence" in result.stderr
+
+
+def test_the_repository_notice_is_printed_last_after_any_warning(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+    monkeypatch.setenv("QBIT_HOST", "http://exported:1")
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert isolated_target.is_file()
+    assert (
+        result.output.index("Wrote")
+        < result.output.index("takes precedence")
+        < result.output.index(REPOSITORY_URL)
+    )
