@@ -12,6 +12,7 @@ only asserts the shared contract layered on top of them.
 
 import ast
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -477,6 +478,7 @@ def test_error_to_a_pipe_is_not_hard_wrapped() -> None:
         capture_output=True,
         text=True,
         cwd=Path(__file__).resolve().parent.parent,
+        env={**os.environ, "COLUMNS": "80"},
     )
 
     assert result.returncode == 0, result.stderr
