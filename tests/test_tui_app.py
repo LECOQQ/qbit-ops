@@ -185,11 +185,18 @@ BRAND_TEXT_ONLY_SIZE = (45, 20)  # header width 43: below the compact band
 WAIT_TIMEOUT = 5.0  # seconds a test will wait on a real threading.Event
 
 
-def _app(client: FakeQbitClient) -> QbitOpsTuiApp:
+def _app(
+    client: FakeQbitClient,
+    *,
+    system_clipboard_copy: Any = lambda _text: True,
+) -> QbitOpsTuiApp:
+    # A confirmed fake by default: no test may touch the real
+    # clipboard of whoever runs the suite (issue #106).
     return QbitOpsTuiApp(
         client_factory=lambda: client,
         host="http://localhost:8080",
         refresh_interval=LARGE_INTERVAL,
+        system_clipboard_copy=system_clipboard_copy,
     )
 
 
@@ -2987,6 +2994,35 @@ async def test_copy_hash_from_details_screen_at_narrow_width() -> None:
         await pilot.pause()
 
         assert app._clipboard == torrent_hash
+
+
+async def test_copy_hash_unconfirmed_shows_the_full_hash() -> None:
+    torrent_hash = "a" * 40
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=torrent_hash, name="Alpha")],
+        trackers_by_hash={torrent_hash: []},
+    )
+    app = _app(client, system_clipboard_copy=lambda _text: False)
+    notifications: list[tuple[str, dict[str, Any]]] = []
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        app.notify = (  # type: ignore[method-assign]
+            lambda message, **kwargs: notifications.append((message, kwargs))
+        )
+
+        await pilot.press("c")
+        await pilot.pause()
+
+        # OSC 52 still ran; only the claim about it changed.
+        assert app._clipboard == torrent_hash
+        assert notifications == [
+            (
+                f"Copy unconfirmed -- hash: {torrent_hash}",
+                {"severity": "warning"},
+            )
+        ]
 
 
 async def test_copy_hash_with_no_focus_is_a_safe_notification() -> None:
