@@ -23,7 +23,7 @@ UI thread.
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 from textual import events
@@ -67,6 +67,7 @@ from qbit_ops.app_services import (
     create_qbit_client,
 )
 from qbit_ops.config import collect_masking_sources, get_user_env_file
+from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.formatting import (
     _COLUMN_WIDTHS,
     NARROW_WIDTH_THRESHOLD,
@@ -245,6 +246,7 @@ class QbitOpsTuiApp(App[None]):
         needs_setup: bool = False,
         small_caps_titles: bool = False,
         platform: str = sys.platform,
+        system_clipboard_copy: Callable[[str], bool] | None = None,
     ) -> None:
         super().__init__()
         self.controller = TuiController(
@@ -261,6 +263,12 @@ class QbitOpsTuiApp(App[None]):
         # `get_key_display` itself, which would make the OS branch
         # untestable without a real `sys.platform` to run on.
         self._is_macos = platform == "darwin"
+        # Injected so tests never touch a real clipboard; the
+        # default decides from platform/SSH/available commands
+        # and reports whether the copy was confirmed (issue #106).
+        self._system_clipboard_copy = system_clipboard_copy or (
+            lambda text: copy_to_system_clipboard(text, platform=platform)
+        )
         self._hash_by_row: dict[int, str] = {}
         self._rebuilding_table = False
         # Incremental-update bookkeeping for `_render_table` -- see its
@@ -1305,15 +1313,26 @@ class QbitOpsTuiApp(App[None]):
     def action_copy_hash(self) -> None:
         """Copy the focused torrent's full canonical hash to the clipboard.
 
-        Uses Textual's `App.copy_to_clipboard` (OSC 52) -- some
-        terminals (notably macOS Terminal.app) silently ignore it.
+        OSC 52 (Textual's `App.copy_to_clipboard`) always runs -- over
+        SSH it is the only way back to the local clipboard -- but some
+        terminals (notably macOS Terminal.app) silently ignore it, so
+        a local system clipboard command runs beside it and only its
+        success lets the notification claim the copy happened. When
+        nothing confirms the copy, the notification says so and shows
+        the full hash to copy by hand (issue #106).
         """
         torrent_hash = self.controller.state.focused_hash
         if torrent_hash is None:
             self.notify("No torrent focused.", severity="warning")
             return
         self.copy_to_clipboard(torrent_hash)
-        self.notify(f"Copied hash {_shorten_hash(torrent_hash)}")
+        if self._system_clipboard_copy(torrent_hash):
+            self.notify(f"Copied hash {_shorten_hash(torrent_hash)}")
+        else:
+            self.notify(
+                f"Copy unconfirmed -- hash: {torrent_hash}",
+                severity="warning",
+            )
 
     def action_explain(self) -> Worker[Any] | None:
         """Open an evidence-based explanation of the focused torrent.
