@@ -68,13 +68,16 @@ Run `make check` before opening a pull request.
 
 ## 🤖 AI-assisted and agent pull requests
 
-Pull requests written with an AI assistant or by an agent are welcome,
-held to the same bar as any other:
+Pull requests written with an AI assistant, or by an agent someone
+drives, are welcome, held to the same bar as any other:
 
 - Comment on the issue first, and wait until it is assigned to you
   before opening a pull request, so nobody fixes the same thing twice.
 - One open pull request per contributor at a time.
 - You answer the review yourself and own every line, whoever typed it.
+- This project looks for people, not pipelines: an account that opens
+  pull requests in series across many repositories may get neither an
+  answer nor an assignment.
 - If an agent wrote most of the change, say in "Notes" which agent,
   model and harness you used: the setups people run are genuinely
   interesting.
