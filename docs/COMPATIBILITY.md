@@ -33,11 +33,18 @@ An untested version is not automatically incompatible.
 ## 🐢 Speed limits
 
 `qbit_core.features.transfer` reads and writes the global and alternative
-speed limits and the alternative mode. On all four versions above, the
+speed limits and the alternative mode. On all seven versions above, the
 `dl_limit`, `up_limit`, `alt_dl_limit` and `alt_up_limit` preferences
 are exchanged in bytes/s, not KiB/s as the Web API reference states, and
 values are stored in whole KiB. Checked by
 `tests/integration/test_matrix_transfer.py`.
+
+From Web API 2.16.0 (qBittorrent 5.3.x), `transfer/getSpeedLimits` and
+`transfer/setSpeedLimits` read and write the same four values. Observed
+on 5.3.1: they use the same unit (bytes/s) and the same whole-KiB
+rounding as the preferences (`5000` is stored as `4096`), so they do not
+avoid the unit difference with the Web API reference; they only change
+all four limits in one call. qbit-ops still uses the preferences.
 
 ## 🔁 Re-run the matrix
 
