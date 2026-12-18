@@ -1136,8 +1136,19 @@ class QbitOpsTuiApp(App[None]):
         if self._search_debounce_timer is not None:
             self._search_debounce_timer.stop()
         self._search_debounce_timer = self.set_timer(
-            SEARCH_DEBOUNCE_SECONDS, self._flush_pending_search
+            SEARCH_DEBOUNCE_SECONDS, self._on_search_debounce_elapsed
         )
+
+    def _on_search_debounce_elapsed(self) -> None:
+        """The debounce's own firing, which can land mid-shutdown.
+
+        Skipped once the app stops running, like a late worker result:
+        the screen it would render into may already be torn down. An
+        explicit `_flush_pending_search` call keeps its effect.
+        """
+        if not self.is_running:
+            return
+        self._flush_pending_search()
 
     def _flush_pending_search(self) -> None:
         """Apply the pending search now, cancelling its timer first.
