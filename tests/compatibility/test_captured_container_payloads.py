@@ -213,7 +213,7 @@ def test_no_captured_payload_carries_the_instance_public_address() -> None:
     bare addresses: `2.0.10.0` is a real Qt version string in
     `app_build_info`, and nothing in text distinguishes a four-part
     version from an IPv4. An ambiguous pattern stays out of a blocking
-    gate -- see AGENTS.md, "rien de probabiliste".
+    gate.
     """
     offenders = []
     for path in sorted(CAPTURED_FIXTURES_ROOT.rglob("*.json")):
