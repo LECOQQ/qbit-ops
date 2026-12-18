@@ -38,16 +38,18 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Set up the qBittorrent connection, interactively.
 
-        Asks for the host, user and password, tests them, and saves
-        them. Needs a terminal; for scripts, set QBIT_HOST, QBIT_USER
-        and QBIT_PASSWORD in the environment instead.
+        Asks for the host and an API key, or a user and password, tests
+        them, and saves them. Needs a terminal; for scripts, set
+        QBIT_HOST with QBIT_API_KEY (or QBIT_USER and QBIT_PASSWORD) in
+        the environment instead.
         """
         target = get_user_env_file()
 
         if not rendering.is_interactive_terminal():
             error_boundary.fail(
-                "'init' needs a terminal. Set QBIT_HOST, QBIT_USER and "
-                "QBIT_PASSWORD in the environment instead.",
+                "'init' needs a terminal. Set QBIT_HOST with QBIT_API_KEY "
+                "(or QBIT_USER and QBIT_PASSWORD) in the environment "
+                "instead.",
                 ErrorCategory.CONFIGURATION,
             )
 

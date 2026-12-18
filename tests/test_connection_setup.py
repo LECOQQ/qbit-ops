@@ -78,6 +78,68 @@ def test_build_connection_config_rejects_a_blank_value(field: str) -> None:
         build_connection_config(**values)  # type: ignore[arg-type]
 
 
+_KEY = "qbt_" + "setup" + "-test-" + "marker"
+
+
+def test_build_connection_config_takes_a_key_without_user_and_password() -> (
+    None
+):
+    config = build_connection_config(
+        host="http://h:1", api_key=f" {_KEY} ", username="x", password="y"
+    )
+
+    assert config == QbitConfig(host="http://h:1", api_key=_KEY)
+
+
+@pytest.mark.parametrize("key", ["qbt_a\nb", "qbt_a\rb", "qbt_\u4e2d"])
+def test_build_connection_config_rejects_a_key_that_cannot_be_a_header(
+    key: str,
+) -> None:
+    with pytest.raises(InvalidInputError) as refusal:
+        build_connection_config(host="http://h:1", api_key=key)
+
+    assert key not in str(refusal.value)
+
+
+def test_the_written_key_file_has_only_the_key_and_the_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv(APP_ENV_FILE_VARIABLE, raising=False)
+    for variable in CONNECTION_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.chdir(tmp_path)
+    target = get_user_env_file()
+    write_connection_env_file(target, _config())
+
+    write_connection_env_file(
+        target,
+        build_connection_config(host="http://h:1", api_key=_KEY),
+        force=True,
+    )
+
+    assigned = [
+        line.split("=", 1)[0] for line in target.read_text().splitlines()
+    ]
+    assert assigned == ["QBIT_HOST", "QBIT_API_KEY"]
+    assert _file_mode(target) == ENV_FILE_MODE
+    assert load_qbit_config().api_key == _KEY
+
+
+def test_switching_back_to_a_password_drops_the_old_key(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / ".env"
+    write_connection_env_file(
+        target, build_connection_config(host="http://h:1", api_key=_KEY)
+    )
+
+    write_connection_env_file(target, _config(), force=True)
+
+    assert "QBIT_API_KEY" not in target.read_text()
+    assert _KEY not in target.read_text()
+
+
 @pytest.mark.parametrize("value", ["a${HOME}b", "a\nb", "a\rb"])
 def test_build_connection_config_rejects_an_unrepresentable_value(
     value: str,
@@ -96,7 +158,7 @@ def test_render_env_file_writes_exactly_the_three_variables() -> None:
     body = render_env_file(_config())
 
     assigned = [line.split("=", 1)[0] for line in body.splitlines()]
-    assert assigned == list(CONNECTION_VARIABLES)
+    assert assigned == list(CONNECTION_VARIABLES[:3])
 
 
 @pytest.mark.parametrize(

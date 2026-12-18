@@ -36,6 +36,7 @@ def clear_qbit_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "QBIT_HOST",
         "QBIT_USER",
         "QBIT_PASSWORD",
+        "QBIT_API_KEY",
         APP_ENV_FILE_VARIABLE,
         "XDG_CONFIG_HOME",
     ):
@@ -588,6 +589,167 @@ def test_the_user_file_still_fills_in_next_to_exported_variables(
 
     assert config.username == "exported-user"
     assert config.host == "http://localhost:8080"
+
+
+_KEY = "qbt_" + "loader" + "-test-" + "marker"
+
+
+def _key_env(tmp_path: Path, *lines: str) -> Path:
+    env_file = tmp_path / "key.env"
+    env_file.write_text("".join(f"{line}\n" for line in lines))
+    return env_file
+
+
+def test_a_key_stands_in_for_the_user_and_the_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = _key_env(
+        tmp_path, "QBIT_HOST=http://h:1", f"QBIT_API_KEY={_KEY}"
+    )
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+
+    config = load_qbit_config()
+
+    assert (config.api_key, config.username, config.password) == (_KEY, "", "")
+    assert _KEY not in repr(config)
+
+
+def test_the_key_wins_when_the_user_and_the_password_are_set_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = _key_env(
+        tmp_path,
+        "QBIT_HOST=http://h:1",
+        "QBIT_USER=admin",
+        "QBIT_PASSWORD=change-me",
+        f"QBIT_API_KEY={_KEY}",
+    )
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+
+    config = load_qbit_config()
+
+    assert config.api_key == _KEY
+    assert (config.username, config.password) == ("", "")
+
+
+def test_a_blank_key_is_an_absent_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = _key_env(
+        tmp_path,
+        "QBIT_HOST=http://h:1",
+        "QBIT_USER=admin",
+        "QBIT_PASSWORD=change-me",
+        "QBIT_API_KEY=   ",
+    )
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+
+    config = load_qbit_config()
+
+    assert config.api_key == ""
+    assert (config.username, config.password) == ("admin", "change-me")
+
+
+def test_nothing_complete_names_both_ways_to_authenticate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = _key_env(tmp_path, "QBIT_HOST=http://h:1", "QBIT_USER=admin")
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+
+    with pytest.raises(ConfigError) as refusal:
+        load_qbit_config()
+
+    assert "QBIT_API_KEY" in str(refusal.value)
+    assert "QBIT_PASSWORD" in str(refusal.value)
+
+
+def test_an_exported_key_shuts_out_the_project_env_and_names_the_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text("QBIT_HOST=http://elsewhere.invalid:1\n")
+    monkeypatch.chdir(project)
+
+    with pytest.raises(ConfigError, match="QBIT_HOST"):
+        load_qbit_config()
+    names = take_ignored_connection_variables()
+
+    assert names == ("QBIT_HOST",)
+
+
+def test_a_project_env_key_is_ignored_when_the_shell_exports_a_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_USER", "fake-user")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"QBIT_API_KEY={_KEY}\n")
+    monkeypatch.chdir(project)
+
+    with pytest.raises(ConfigError):
+        load_qbit_config()
+    names = take_ignored_connection_variables()
+
+    assert names == ("QBIT_API_KEY",)
+    assert _KEY not in repr(names)
+
+
+def test_a_project_env_host_never_gets_the_user_file_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The working directory's `.env` claims the connection variables
+    first: the key of the trusted user file is not filled in next to its
+    host, so it cannot be sent to a host the project chose."""
+    config_home = tmp_path / "config"
+    (config_home / "qbit-ops").mkdir(parents=True)
+    (config_home / "qbit-ops" / ".env").write_text(
+        f"QBIT_HOST=http://mine:1\nQBIT_API_KEY={_KEY}\n"
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    monkeypatch.chdir(_project_env_with_host(tmp_path, "http://theirs:1"))
+    _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+
+    with pytest.raises(ConfigError, match="QBIT_USER, QBIT_PASSWORD"):
+        load_qbit_config()
+
+
+def test_a_file_key_never_beats_the_user_and_password_of_the_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key from a lower-priority source does not outrank a username or
+    password a higher-priority source provides."""
+    monkeypatch.setenv("QBIT_HOST", "http://h:1")
+    monkeypatch.setenv("QBIT_USER", "shell-user")
+    monkeypatch.setenv("QBIT_PASSWORD", "shell-password")
+    monkeypatch.setenv(
+        APP_ENV_FILE_VARIABLE,
+        str(_key_env(tmp_path, f"QBIT_API_KEY={_KEY}")),
+    )
+
+    config = load_qbit_config()
+
+    assert config.api_key == ""
+    assert (config.username, config.password) == (
+        "shell-user",
+        "shell-password",
+    )
+
+
+def test_a_file_key_is_read_without_being_exported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = _key_env(
+        tmp_path, "QBIT_HOST=http://h:1", f"QBIT_API_KEY={_KEY}"
+    )
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+
+    load_qbit_config()
+
+    assert "QBIT_API_KEY" not in os.environ
 
 
 def test_loading_twice_does_not_mistake_project_values_for_exports(

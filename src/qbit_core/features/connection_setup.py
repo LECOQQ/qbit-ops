@@ -16,11 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.config import (
+    API_KEY_VARIABLE,
     CONNECTION_VARIABLES,
     HOST_VARIABLE,
     PASSWORD_VARIABLE,
     USER_VARIABLE,
     QbitConfig,
+    validate_api_key,
 )
 from qbit_core.errors import (
     InvalidInputError,
@@ -73,13 +75,20 @@ class EnvFileExistsError(QbitCoreError):
 
 
 def build_connection_config(
-    *, host: str, username: str, password: str
+    *, host: str, username: str = "", password: str = "", api_key: str = ""
 ) -> QbitConfig:
-    """Normalize three raw inputs into a writable `QbitConfig`.
+    """Normalize raw inputs into a writable `QbitConfig`.
 
-    Strips each value the way `load_qbit_config` does on read, and
-    rejects anything that would not survive the write/read round trip.
+    A non-blank `api_key` is the credential, and `username` and `password`
+    are then not read. Strips each value the way `load_qbit_config` does on
+    read, and rejects anything that would not survive the write/read round
+    trip.
     """
+    if api_key.strip():
+        return QbitConfig(
+            host=_normalize(HOST_VARIABLE, host),
+            api_key=validate_api_key(_normalize(API_KEY_VARIABLE, api_key)),
+        )
     return QbitConfig(
         host=_normalize(HOST_VARIABLE, host),
         username=_normalize(USER_VARIABLE, username),
@@ -132,10 +141,15 @@ def try_connection(
 
 def render_env_file(config: QbitConfig) -> str:
     """Render the exact env-file body for `config`."""
-    values = (config.host, config.username, config.password)
+    values = {HOST_VARIABLE: config.host}
+    if config.api_key:
+        values[API_KEY_VARIABLE] = config.api_key
+    else:
+        values[USER_VARIABLE] = config.username
+        values[PASSWORD_VARIABLE] = config.password
     lines = [
         f"{variable}={_encode_value(value)}"
-        for variable, value in zip(CONNECTION_VARIABLES, values, strict=True)
+        for variable, value in values.items()
     ]
     return "\n".join(lines) + "\n"
 

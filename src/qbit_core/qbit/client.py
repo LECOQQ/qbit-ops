@@ -7,9 +7,10 @@ from urllib.parse import urlsplit
 
 import qbittorrentapi
 from requests import RequestException, Session
+from requests.auth import AuthBase
 from requests.models import PreparedRequest, Response
 
-from qbit_core.config import QbitConfig
+from qbit_core.config import API_KEY_VARIABLE, QbitConfig, validate_api_key
 from qbit_core.errors import (
     InvalidInputError,
     QbitAuthenticationError,
@@ -63,18 +64,25 @@ def create_qbit_client(
         # HTTP on that port. Other hosts keep the library's detection,
         # which can only move them from HTTP to HTTPS.
         extra["FORCE_SCHEME_FROM_HOST"] = True
+    if config.api_key:
+        requests_args["auth"] = _ApiKeyAuth(validate_api_key(config.api_key))
     client = qbittorrentapi.Client(
         host=config.host,
         username=config.username,
         password=config.password,
         **extra,
     )
+    # Set here, not passed, so the library's own read of
+    # `QBITTORRENTAPI_API_KEY` never turns a password login into a keyless one.
+    client._api_key = config.api_key
+
+    if config.api_key:
+        _check_api_key(client, config)
+        return client
 
     try:
         client.auth_log_in()
     except Exception as error:
-        if isinstance(error, _DowngradeRedirectRefused):
-            raise QbitConnectionError(str(error)) from error
         if isinstance(error, qbittorrentapi.HTTP403Error):
             # What qBittorrent answers a login with once it has banned the
             # address. Its text and the library's cause stay out: neither
@@ -85,17 +93,60 @@ def create_qbit_client(
                 "Authentication to qBittorrent failed. Check QBIT_USER and "
                 "QBIT_PASSWORD."
             ) from error
-        if isinstance(error, qbittorrentapi.APIConnectionError):
-            shown = _without_credentials(config.host)
-            raise QbitConnectionError(
-                f"Unable to connect to qBittorrent at {shown}."
-            ) from error
-
-        raise QbitConnectionError(
-            f"Unable to initialize qBittorrent client: {error}"
-        ) from error
+        raise _connection_failure(error, config) from error
 
     return client
+
+
+class _ApiKeyAuth(AuthBase):
+    """Send the key as a bearer token on every request but the scheme probe.
+
+    A request-level `auth` also keeps `requests` from replacing the header
+    with a `~/.netrc` entry. The library's `HEAD` that tells HTTP from HTTPS
+    goes out before the scheme is known, so it never carries the key.
+    """
+
+    def __init__(self, api_key: str) -> None:
+        self._header = f"Bearer {api_key}"
+
+    def __call__(self, request: PreparedRequest) -> PreparedRequest:
+        if request.method == "HEAD":
+            request.headers.pop("Authorization", None)
+        else:
+            request.headers["Authorization"] = self._header
+        return request
+
+    def __repr__(self) -> str:
+        return "_ApiKeyAuth()"
+
+
+def _check_api_key(client: Any, config: QbitConfig) -> None:
+    """Prove the key with one authenticated request; a key has no login."""
+    try:
+        client.app_web_api_version()
+    except Exception as error:
+        if isinstance(
+            error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
+        ):
+            raise QbitAuthenticationError(
+                "qBittorrent refused the API key. Check "
+                f"{API_KEY_VARIABLE}; a key needs qBittorrent 5.2 or newer."
+            ) from None
+        raise _connection_failure(error, config) from error
+
+
+def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
+    """The exception that tells the caller why no answer came back."""
+    if isinstance(error, _DowngradeRedirectRefused):
+        return QbitConnectionError(str(error))
+    if isinstance(error, qbittorrentapi.APIConnectionError):
+        shown = _without_credentials(config.host)
+        return QbitConnectionError(
+            f"Unable to connect to qBittorrent at {shown}."
+        )
+    return QbitConnectionError(
+        f"Unable to initialize qBittorrent client: {error}"
+    )
 
 
 class _DowngradeRedirectRefused(qbittorrentapi.APIConnectionError):
