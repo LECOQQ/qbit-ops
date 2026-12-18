@@ -96,7 +96,7 @@
         "/^\\.sast/sources$/"
       ],
       "matchStrings": [
-        "^(?<depName>[\\w.-]+/[\\w.-]+) (?<currentDigest>[a-f0-9]{40}) "
+        "(?:^|\\n)(?<depName>[\\w.-]+/[\\w.-]+) (?<currentDigest>[a-f0-9]{40}) "
       ],
       "packageNameTemplate": "https://github.com/{{{depName}}}",
       "currentValueTemplate": "main",
