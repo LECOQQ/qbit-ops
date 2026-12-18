@@ -2300,6 +2300,8 @@ def import_torrents(
         ),
         confirmation_message=rendering.import_confirmation_message(plan),
         quiet=output_format == OutputFormat.json,
+        incomplete=lambda: result is not None
+        and bool(result.failed or result.pending_hashes),
     )
 
     if not skip_existing and plan.existing_hashes:

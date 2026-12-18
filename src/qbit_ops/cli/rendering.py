@@ -395,6 +395,7 @@ def print_ambiguous_hash_error(
 _MUTATION_STATUS_LABELS: dict[MutationStatus, str] = {
     MutationStatus.PREVIEW: "[yellow]PREVIEW (dry-run)[/yellow]",
     MutationStatus.APPLIED: "[bold green]APPLIED[/bold green]",
+    MutationStatus.INCOMPLETE: "[bold red]INCOMPLETE[/bold red]",
     MutationStatus.CANCELLED: "[bold red]CANCELLED[/bold red]",
     MutationStatus.NO_MATCH: "[yellow]NO_MATCH[/yellow]",
     MutationStatus.NO_CHANGES: "[cyan]NO_CHANGES[/cyan]",
