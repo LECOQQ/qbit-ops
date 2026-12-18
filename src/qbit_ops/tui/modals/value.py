@@ -1,9 +1,9 @@
 """Value-action modals -- one patron, four instantiations.
 
 `category set`/`tag add`/`tag remove`/`throttle` all fill the same
-four slots, in the same order: scope, input, consequence, context. `enter` goes to `PreviewScreen`
-without mutating anything -- the CLI's own `--dry-run` default has the
-same shape here.
+four slots, in the same order: scope, input, consequence, context.
+`enter` goes to `PreviewScreen` without mutating anything -- the CLI's
+own `--dry-run` default has the same shape here.
 
 See `qbit_ops.tui.modals`'s module docstring for the `self.app`
 typing note.

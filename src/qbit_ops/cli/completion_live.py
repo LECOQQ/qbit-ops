@@ -5,8 +5,9 @@ Typer `autocompletion` contract, but a different, weaker guarantee.
 `complete_choices` is pure and network-free *by construction* -- its
 values are baked in at declaration time, so completion itself cannot
 reach qBittorrent. `--category`/`--tag`/`--tracker` have no such closed
-set to bake in: their values live on the instance. Kept in a separate module rather than merged
-into `completion.py` so that module's own docstring -- "only an
+set to bake in: their values live on the instance. Kept in a separate
+module rather than merged into `completion.py` so that module's own
+docstring -- "only an
 enumeration knowable without talking to qBittorrent belongs here" --
 stays literally true.
 
