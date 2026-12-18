@@ -177,8 +177,10 @@ def write_connection_env_file(
     target.parent.mkdir(mode=ENV_DIRECTORY_MODE, parents=True, exist_ok=True)
     try:
         destination = target.resolve() if target.is_symlink() else target
-    except RuntimeError:  # a loop of symbolic links, before Python 3.13
-        raise OSError(f"{target} is a loop of symbolic links.") from None
+    except RuntimeError:  # a loop raises before Python 3.13 ...
+        destination = target
+    if destination.is_symlink():  # ... and resolves to a link from 3.13
+        raise OSError(f"{target} is a loop of symbolic links.")
     write_private_text(
         destination, render_env_file(config), temp_prefix=".qbit-ops-env-"
     )
