@@ -38,6 +38,7 @@ hundred MB of image storage and roughly 10-30 seconds per matrix entry.
 | `test_matrix_read_only.py` | Read-only compatibility scenarios (status, doctor, torrents, trackers, explain, backup export). |
 | `test_matrix_mutations.py` | LOW-risk torrent mutations (pause/resume/reannounce), dry-run vs. real, exact-hash targeting. |
 | `test_matrix_tracker_mutations.py` | Tracker mutations (add-if-present/remove/replace/replace-passkey). |
+| `test_matrix_transfer.py` | Speed-limit controls: the unit, the mode switch, the limit writes and the snapshot restore. |
 | `test_matrix_capture.py` | Runs the capture mechanism and re-scans its own output for security. |
 
 Pure guard-logic and corpus-generation unit tests (no Docker) live at

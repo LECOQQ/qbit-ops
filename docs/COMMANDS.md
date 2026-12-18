@@ -103,6 +103,26 @@ them and says so in one line: put them back in the address if needed.
 which variables are set but ignored). The setup form has a masked key field
 too; it never shows or prefills a saved key.
 
+## 🩺 Status and the TUI
+
+```bash
+qbit-ops status --quiet                  # no output, the exit code is the answer
+qbit-ops status --watch --interval 10    # refresh every 10 seconds
+qbit-ops tui --interval 10
+qbit-ops tui --small-caps-titles
+```
+
+- 🔕 `status --quiet` prints nothing; the exit code carries the health
+  (`0` healthy, `1` warning, `2` critical, `3` unavailable). It is
+  refused with `--watch`, and with a `--format` other than the default.
+- ⏱️ `--interval SECONDS` sets the refresh period of `status --watch`
+  and of the TUI (default `5`). It must be a finite, positive number;
+  `status --interval` without `--watch` is refused.
+- 🔠 `tui --small-caps-titles` draws window titles in Unicode small
+  capitals instead of letter-spaced capitals. It needs a font that
+  covers the three Unicode blocks they use (`doctor` reports whether
+  yours does), and can also be set with `QBIT_OPS_SMALL_CAPS_TITLES`.
+
 ## 📜 Common recipes
 
 ```bash
@@ -175,7 +195,7 @@ Machine-readable output contains only serialized data on stdout and no ANSI deco
 Two deliberately separate uses.
 
 ```bash
-qbit-ops --version              # qbit-ops 0.4.0
+qbit-ops --version              # qbit-ops <version>
 qbit-ops version                # the four useful versions
 qbit-ops version --format json
 ```
@@ -369,10 +389,9 @@ them with `--sort` would make the same flags mean two different things
 depending on `--format`. Sort at the caller instead (`jq`, `column`,
 ...).
 
-Without `--sort`, row order is unchanged from before this option
-existed. Ties (two torrents sorting equal on the chosen field) break by
-name then hash, so two runs over an unmoving library render the same
-order. A torrent missing the sorted measure (`added_on`/`seeding_time`
+Without `--sort`, rows are ordered by name. Ties (two torrents sorting
+equal on the chosen field) break by name then hash, so two runs over an
+unmoving library render the same order. A torrent missing the sorted measure (`added_on`/`seeding_time`
 on an older instance) is never treated as zero -- it is grouped after
 every torrent with a real value, at the end regardless of `--desc`.
 
@@ -396,7 +415,7 @@ flag exposes it there yet. `torrents search` is a third, different
 case: `--tracker`, `--exclude-tracker` and `--tracker-health` are all
 three declared options there, but every one of them is **refused**
 before any qBittorrent call rather than applied -- see "Finding a
-torrent by name" above.
+torrent by name" below.
 
 The same filters always select the same torrents, whichever command
 consumes them -- listing, inspecting or mutating.
@@ -434,11 +453,6 @@ the rarer case of one host serving more than one announce path
 (`https://old.example/announce/{passkey}`); it matches by shape and
 still never consults the actual value there. `--match` governs neither
 form -- see below.
-
-```bash
-# drop a tracker, but only within one category
-qbit-ops trackers remove --tracker old.example --category sonarr
-```
 
 When a host or template match sweeps more than one distinct tracker URL
 into the same selection -- a stale passkey left beside the current one
@@ -610,10 +624,7 @@ columns whether the terminal is narrow or wide:
 ### Sorting
 
 Without `--sort`, the busiest tracker (most torrents) renders first.
-This *is* a change from earlier versions, which rendered hostname
-order: `trackers list` always had a chosen order, so this replaces one
-rather than introducing one where there was none, as `torrents list`
-does. `trackers status` is unaffected -- it never sorts.
+`trackers status` never sorts.
 
 ```bash
 qbit-ops trackers list --sort ratio --desc   # highest ratio first
@@ -671,8 +682,7 @@ answer differently:
   instance has no tracker never looks like zero rows because nothing
   could be read. It does not change the exit code.
 - 💸 Cost: one listing call plus one tracker lookup per surviving
-  torrent -- exactly what this command already spent before it reported
-  any volume.
+  torrent.
 
 ## 📊 Library statistics
 
@@ -776,7 +786,7 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
 - 📋 The torrents are named before the question and again once they
   are deleted: the first ten, then "and N more" (`--verbose` gives the
   whole table, with hashes). The summary shown after the deletion says
-  `APPLIED`, not `PREVIEW`. `--format json` is unchanged.
+  `APPLIED`, not `PREVIEW`.
 - Selection follows the same `--hash`/filters/`--all` rules as every
   other bulk torrent command -- no selector ever silently means "all".
 
@@ -836,8 +846,8 @@ qbit-ops torrents throttle --hash abc123 --down unlimited --no-dry-run
   "no bytes".
 - ↔️ **Each direction is independent.** Naming only `--down` leaves the
   upload limit exactly as it was. Releasing both takes both words.
-- 🚫 Neither option is refused before any API call -- `throttle` with no
-  limit names no change at all.
+- 🚫 Naming neither option is refused before any API call -- `throttle`
+  with no limit names no change at all.
 - 🤖 **`--format json` reports the limits it applied**, alongside the
   hashes, in qBittorrent's own encoding (`0` is unlimited, `null` is a
   direction you did not name). A caller compares them straight against
@@ -940,9 +950,9 @@ qbit-ops backup restore export.json --no-dry-run --yes
 - ➕ **Additive only**: an existing category is never overwritten (only
   filled in when currently blank), and an existing tag or tracker is
   never removed -- only missing ones are added.
-- 🕳️ A field absent from an older export (e.g. `tags`, added after
-  `backup export` first shipped) means "not captured", never "clear
-  this field" -- it produces zero changes, not a deletion.
+- 🕳️ A field absent from an older export (e.g. `tags`) means "not
+  captured", never "clear this field" -- it produces zero changes, not a
+  deletion.
 - 🚫 Never creates a torrent: an export entry with no matching hash
   locally is reported as `unmatched`, informational only.
 - 🔑 Restored trackers can carry a passkey; only a count is ever shown
@@ -950,3 +960,22 @@ qbit-ops backup restore export.json --no-dry-run --yes
 - Exit code is non-zero if no export entry matches a local torrent, or
   any restore action (category creation, category/tag/tracker
   assignment) fails via the API.
+
+## 🔀 Comparing two exports
+
+`backup diff BASELINE TARGET` compares two `backup export` files, offline.
+It contacts no instance.
+
+```bash
+qbit-ops backup diff before.json after.json
+qbit-ops backup diff before.json after.json --format json
+```
+
+- 🎯 **It compares trackers only**: which torrents (by hash) each file
+  holds, the active trackers of each torrent present in both, and the
+  per-tracker torrent counts. A difference in category, tags or name is
+  not seen, so two exports that differ only there report `identical`.
+- 🚦 Exit code `0` when identical, `2` when they differ.
+- 🔑 Tracker identities are shown as `host[:port]` in every format.
+  `--reveal-sensitive` shows the raw announce URLs instead, passkeys
+  included: keep that output like a password.

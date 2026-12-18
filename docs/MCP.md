@@ -79,7 +79,8 @@ masks the key in what the server sends back.
 
 ## 🧹 Removing it
 
-Delete `src/qbit_ops/mcp/`, `tests/test_mcp_tools.py` and this file, then
+Delete `src/qbit_ops/mcp/`, `tests/test_mcp_tools.py`,
+`tests/test_mcp_server.py` and this file, then
 `grep -ri mcp` from the repository root and clear what it finds:
 packaging, the R7 rule in `tests/test_layering.py`, and a few prose
 mentions. No domain logic lives here, and `qbit_core` does not know it

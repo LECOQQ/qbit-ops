@@ -222,10 +222,9 @@ What *is* a gate is that the gallery captures the screen it claims to.
 A modal that fails to open still exports a valid picture -- of the
 screen underneath -- so `tests/test_tui_gallery.py` pins each entry to
 text no other screen renders. Those markers are derived by measuring
-each screen's exclusive vocabulary, never chosen by eye: the first
-attempt used plausible words that also appeared in a table column and a
-footer binding, and the test stayed green on a capture of the wrong
-screen.
+each screen's exclusive vocabulary, never chosen by eye: a word that
+also appears in a table column or a footer binding keeps the test green
+on a capture of the wrong screen.
 
 ### Measuring the layout
 
@@ -252,8 +251,7 @@ finding -- it means no padding at all -- so the legend keeps it
 measurable rather than merely looked at.
 
 `--size` is not a zoom. The TUI drops columns below a width threshold,
-so a narrower capture measures a genuinely different layout -- useful in
-its own right, since that responsive fallback has never been inspected.
+so a narrower capture measures a genuinely different layout.
 
 Companion to the gallery, not a substitute. The gallery answers "is it
 pretty"; the wireframe answers "is it consistent".
@@ -278,7 +276,7 @@ outlier means a rule escaped the shared frame. **Own css** should be
 what the stylesheet already decided.
 
 Both default to `tmp/`, which is gitignored: these are working artefacts
-of a design pass, regenerated in seconds and 100 KB apiece.
+of a design pass.
 
 ## Dependency vulnerabilities
 
@@ -338,9 +336,8 @@ reports "clean" for the wrong reason.
 
 `GITLEAKS_SCOPE` is a qbit-ops word, not a gitleaks subcommand. The
 target invokes `detect`, understood by every 8.x release -- the newer
-`dir`/`git` subcommands do not exist before 8.18, and Ubuntu still
-packages 8.16. Verified on 8.16 and 8.30 against this config, custom
-rule included.
+`dir`/`git` subcommands do not exist before 8.18, and some distributions
+still package an older 8.x.
 
 The config extends the upstream ruleset and adds one project rule for
 tracker announce URLs carrying a passkey -- this codebase's real
@@ -390,6 +387,9 @@ make check-dist                                  # build, validate and smoke the
 make test-docker                                 # confirm all matrix entries pass
 python3 scripts/check_qbit_matrix_freshness.py   # flag a STALE matrix (informational only)
 ```
+
+Neither compatibility check auto-publishes or auto-merges -- both are
+advisory input to a human decision.
 
 CI runs `make check-image` and `make check-install-script` (the `image`
 and `installer` jobs of `ci.yml`) on every push to `main` and on the
@@ -479,9 +479,6 @@ workflow file cannot be fixed by dispatching a corrected one from
 `main`, nor by a re-run. It takes a fix on `main` and a new release,
 hence a new tag.
 
-Neither compatibility check auto-publishes or auto-merges -- both are
-advisory input to a human decision.
-
 ## Guidelines
 
 - Keep `--dry-run` as the default for any new modifying command.
@@ -499,6 +496,9 @@ advisory input to a human decision.
 | `tui` | Slow (Pilot-based) TUI tests -- see `pytest --collect-only -m tui -q` for the exact file list |
 | `docker` | Requires a real Docker daemon + `QBIT_OPS_DOCKER_MATRIX=1` -- every test under `tests/integration/` |
 | `capture` | Writes committed fixtures -- `test_matrix_capture.py` only (always also `docker`) |
+| `network` | Reaches the network to resolve dependencies; run by `make check-dist` |
+| `image` | Builds the container image locally; run by `make check-image` |
+| `install` | Runs `scripts/install.sh` inside a disposable container; run by `make check-install-script` |
 
 Enforced with `--strict-markers`: an unregistered marker is a
 collection error, not a silent no-op.

@@ -188,9 +188,10 @@ the capture tool, run via `make capture-qbit-fixtures QBIT_MATRIX_ID=<id>`
 - Adds only the deterministic synthetic torrent corpus
   (`tests/integration/_torrent_corpus.py`) to the container before
   capturing -- never real user torrents.
-- Calls only `torrents_info()`, `torrents_trackers()`, `transfer_info()`,
-  `app_version()`, `app_web_api_version()`, and `app_build_info()`
-  (where the endpoint exists) -- no mutation endpoint.
+- Calls read endpoints only, plus the login (for example
+  `torrents_info()`, `transfer_info()`, `sync_maindata()` and
+  `app_version()`; the calls are in `tests/integration/_capture.py`) --
+  no mutation endpoint.
 - Substitutes the disposable in-network tracker's hostname
   (`qbit-ops-tracker`) with the allowlisted placeholder
   `tracker.example` before writing, and re-scans the final serialized
