@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from dotenv import load_dotenv
 from typer.testing import CliRunner
 
 from qbit_core.errors import QbitConnectionError
@@ -15,6 +16,7 @@ from qbit_core.features.connection_setup import MaskingKind
 from qbit_ops import app_services
 from qbit_ops.cli.app import app
 from qbit_ops.config import (
+    _DOTENV_OFF,
     APP_ENV_FILE_VARIABLE,
     ConfigError,
     _forget_project_env_history,
@@ -534,6 +536,50 @@ def test_a_nul_byte_in_the_project_env_is_refused_on_every_load(
 
     assert seen == []
     assert "QBIT_HOST" not in os.environ
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["user", "named"])
+@pytest.mark.parametrize("variable", _FOREIGN_VARIABLES)
+def test_a_nul_byte_in_a_trusted_file_is_refused_for_any_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, named: bool
+) -> None:
+    """The refusal covers every value a trusted file adds, not only the
+    four connection names, and leaves nothing in the environment."""
+    _start_from_unset(monkeypatch, variable)
+    user_file = _user_env_file(tmp_path, monkeypatch)
+    nul_line = f"{variable}=http://127.0.0.1:9/\x00\n"
+    if named:
+        trusted = tmp_path / "named.env"
+        _write_env_file(trusted)
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(trusted))
+    else:
+        trusted = user_file
+    with trusted.open("a", encoding="utf-8") as handle:
+        handle.write(nul_line)
+    monkeypatch.chdir(tmp_path)
+
+    for _ in range(2):
+        with pytest.raises(ConfigError, match=f"{variable} in .* NUL byte"):
+            load_qbit_config()
+
+    assert variable not in os.environ
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["1", "true", "T", "Yes", "y", "YES", "0", "false", "no", "on", "", " 1"],
+)
+def test_the_dotenv_off_values_are_the_librarys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """`PYTHON_DOTENV_DISABLED` turns our own reading of the named file off
+    for the values that turn `load_dotenv` off, and for no others."""
+    _start_from_unset(monkeypatch, "DOTENV_PROBE")
+    probe = tmp_path / "probe.env"
+    probe.write_text("DOTENV_PROBE=1\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", value)
+
+    assert load_dotenv(probe) is (value.casefold() not in _DOTENV_OFF)
 
 
 def test_an_exported_host_shuts_out_the_project_env_credentials(
