@@ -1,0 +1,98 @@
+"""The notice shown when a working-directory `.env` is not read for the
+connection: stderr only, names and never values, once per process."""
+
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from qbit_ops.cli import completion_live
+from qbit_ops.cli.app import app
+from qbit_ops.config import _forget_project_env_history
+
+SECRET_HOST = "http://host-in-the-project-file.invalid:1"
+SECRET_PASSWORD = "password-in-the-project-file"
+NOTICE_MARK = "⚠"
+
+
+@pytest.fixture(autouse=True)
+def _project_env_with_exported_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shell exports a user; the working directory holds a host and a
+    password. No real file or instance is reachable from here."""
+    _forget_project_env_history()
+    for name in ("QBIT_HOST", "QBIT_PASSWORD", "QBIT_OPS_ENV_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("QBIT_USER", "exported-user")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(
+        f"QBIT_HOST={SECRET_HOST}\nQBIT_PASSWORD={SECRET_PASSWORD}\n"
+    )
+    monkeypatch.chdir(project)
+
+
+def test_an_ignored_connection_variable_is_named_on_stderr(
+    runner: CliRunner,
+) -> None:
+    result = runner.invoke(app, ["version", "--format", "json"])
+
+    assert result.exit_code == 0
+    assert result.stderr.count(NOTICE_MARK) == 1
+    assert "QBIT_HOST" in result.stderr
+    assert "QBIT_PASSWORD" in result.stderr
+    # the two ways out
+    assert "QBIT_USER" in result.stderr
+    assert "QBIT_OPS_ENV_FILE" in result.stderr
+    # names only
+    assert SECRET_HOST not in result.stderr + result.stdout
+    assert SECRET_PASSWORD not in result.stderr + result.stdout
+    assert "exported-user" not in result.stderr + result.stdout
+
+
+def test_the_notice_does_not_touch_stdout(runner: CliRunner) -> None:
+    result = runner.invoke(app, ["version", "--format", "json"])
+
+    assert NOTICE_MARK not in result.stdout
+    assert set(json.loads(result.stdout)) == {
+        "qbit_ops",
+        "python",
+        "qbittorrent",
+        "web_api",
+    }
+
+
+def test_the_notice_comes_once_per_process(runner: CliRunner) -> None:
+    first = runner.invoke(app, ["version", "--format", "json"])
+    second = runner.invoke(app, ["version", "--format", "json"])
+
+    assert first.stderr.count(NOTICE_MARK) == 1
+    assert second.stderr.count(NOTICE_MARK) == 0
+
+
+def test_there_is_no_notice_without_an_ignored_variable(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    (tmp_path / "project" / ".env").write_text("QBIT_OPS_SMALL_CAPS_TITLES=1\n")
+
+    result = runner.invoke(app, ["version", "--format", "json"])
+
+    assert NOTICE_MARK not in result.stderr
+
+
+def test_shell_completion_stays_silent(
+    capsys: pytest.CaptureFixture[str], runner: CliRunner
+) -> None:
+    """A completion callback loads the configuration too, but its output is
+    the user's shell line: nothing may be printed."""
+    assert completion_live._values_for("categories") == ()
+
+    captured = capsys.readouterr()
+    assert captured.out + captured.err == ""
+    # ...and it did not use up the one notice of the next real command
+    result = runner.invoke(app, ["version", "--format", "json"])
+    assert result.stderr.count(NOTICE_MARK) == 1

@@ -26,6 +26,14 @@ APP_CONFIG_DIR = "qbit-ops"
 # so a project file naming one would have it loaded unfiltered next time.
 PROJECT_ENV_VARIABLES = (*CONNECTION_VARIABLES, SMALL_CAPS_TITLES_VARIABLE)
 
+# What earlier `_load_env_files` passes of this process recorded about the
+# working-directory `.env`: the connection values it put into `os.environ`
+# (so a later pass does not take them for the shell's), and the names it
+# left unread because the shell already provided some.
+_taken_from_project: dict[str, str] = {}
+_ignored_from_project: set[str] = set()
+_ignored_reported = False
+
 __all__ = [
     "QbitConfig",
     "ConfigError",
@@ -35,6 +43,7 @@ __all__ = [
     "collect_masking_sources",
     "describe_connection_config_source",
     "load_small_caps_titles_preference",
+    "take_ignored_connection_variables",
 ]
 
 
@@ -79,8 +88,11 @@ def _load_env_files() -> None:
     """Load env files without overriding existing environment values.
 
     Only the user file and `QBIT_OPS_ENV_FILE` (set by the shell) may set
-    any variable; the working-directory `.env` is cut to
-    `PROJECT_ENV_VARIABLES`.
+    any variable, and only the shell may set `QBIT_OPS_ENV_FILE`; the
+    working-directory `.env` is cut to `PROJECT_ENV_VARIABLES`, is not
+    interpolated, and is not read for the three connection variables once
+    the environment provides any of them (see
+    `take_ignored_connection_variables`).
 
     The three connection variables are claimed atomically by the first
     default file that defines any of them; a later file never fills in
@@ -99,11 +111,15 @@ def _load_env_files() -> None:
 
     connection_variables_claimed = False
     user_env_file = get_user_env_file()
+    environment_provides_connection = _environment_provides_connection()
     for env_file in _get_default_env_files():
         if not env_file.is_file():
             continue
-        values = dotenv_values(env_file)
-        if env_file != user_env_file:
+        is_project_file = env_file != user_env_file
+        # `${NAME}` in the project file would splice the shell's own
+        # variables into a value this process then sends credentials to.
+        values = dotenv_values(env_file, interpolate=not is_project_file)
+        if is_project_file:
             # A working-directory `.env` belongs to whatever project the
             # shell happens to be in. It may only set qbit-ops variables:
             # `HTTP_PROXY`, `REQUESTS_CA_BUNDLE` or the certificate
@@ -113,6 +129,13 @@ def _load_env_files() -> None:
                 for variable, value in values.items()
                 if variable in PROJECT_ENV_VARIABLES
             }
+            if environment_provides_connection:
+                for variable in CONNECTION_VARIABLES:
+                    if (values.pop(variable, None) or "").strip():
+                        _ignored_from_project.add(variable)
+        else:
+            # Only the shell may name another env file (see above).
+            values.pop(APP_ENV_FILE_VARIABLE, None)
         skip_connection_variables = connection_variables_claimed
         if not connection_variables_claimed and any(
             (values.get(variable) or "").strip()
@@ -124,7 +147,46 @@ def _load_env_files() -> None:
                 continue
             if skip_connection_variables and variable in CONNECTION_VARIABLES:
                 continue
+            if is_project_file and variable in CONNECTION_VARIABLES:
+                if variable not in os.environ:
+                    _taken_from_project[variable] = value
             os.environ.setdefault(variable, value)
+
+
+def _environment_provides_connection() -> bool:
+    """Whether the shell exported any connection variable.
+
+    A value this process took from the project `.env` on an earlier pass
+    sits in `os.environ` too, but the shell did not provide it.
+    """
+    return any(
+        (os.environ.get(variable) or "").strip()
+        and _taken_from_project.get(variable) != os.environ[variable]
+        for variable in CONNECTION_VARIABLES
+    )
+
+
+def take_ignored_connection_variables() -> tuple[str, ...]:
+    """Names of the connection variables the project `.env` carried and
+    that were not read because the environment already provides some.
+
+    Returns them once per process, then nothing, so a caller can warn
+    without repeating itself across the several `_load_env_files` passes.
+    """
+    global _ignored_reported
+    if _ignored_reported:
+        return ()
+    names = tuple(v for v in CONNECTION_VARIABLES if v in _ignored_from_project)
+    _ignored_reported = bool(names)
+    return names
+
+
+def _forget_project_env_history() -> None:
+    """Reset what earlier passes recorded; for tests."""
+    global _ignored_reported
+    _taken_from_project.clear()
+    _ignored_from_project.clear()
+    _ignored_reported = False
 
 
 def _get_default_env_files() -> list[Path]:

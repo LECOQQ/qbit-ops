@@ -24,8 +24,16 @@ from qbit_core.qbit.client import is_qbit_error
 from qbit_core.shared.selection import AmbiguousTorrentHashError
 from qbit_ops.app_services import create_qbit_client
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
-from qbit_ops.cli.rendering import print_ambiguous_hash_error, print_error
-from qbit_ops.config import ConfigError, load_qbit_config
+from qbit_ops.cli.rendering import (
+    print_ambiguous_hash_error,
+    print_error,
+    print_warning,
+)
+from qbit_ops.config import (
+    ConfigError,
+    load_qbit_config,
+    take_ignored_connection_variables,
+)
 
 __all__ = [
     "create_qbit_client",
@@ -84,8 +92,27 @@ def catch_internal_errors(
                 )
             )
             raise typer.Exit(code=ExitCode.INTERNAL) from error
+        finally:
+            _warn_about_ignored_connection_variables()
 
     return wrapper
+
+
+def _warn_about_ignored_connection_variables() -> None:
+    """Say, once, that the working directory's `.env` was not read.
+
+    Here and not in `config`, which prints nothing; and not in the
+    completion callbacks, which share that module but must stay silent.
+    Only names are shown, never a value.
+    """
+    names = take_ignored_connection_variables()
+    if names:
+        print_warning(
+            f"{', '.join(names)} in the .env of the current directory "
+            "was not read: the environment already provides a connection "
+            "variable. Export QBIT_HOST, QBIT_USER and QBIT_PASSWORD "
+            "together, or point QBIT_OPS_ENV_FILE at a file."
+        )
 
 
 last_app_error: AppError | None = None

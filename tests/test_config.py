@@ -3,6 +3,7 @@
 import contextlib
 import os
 import threading
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -12,17 +13,20 @@ from qbit_ops import app_services
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     ConfigError,
+    _forget_project_env_history,
     describe_connection_config_source,
     get_active_env_file_path,
     get_user_env_file,
     load_qbit_config,
     load_small_caps_titles_preference,
+    take_ignored_connection_variables,
 )
 
 
 @pytest.fixture(autouse=True)
 def clear_qbit_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Remove qbit-ops environment variables before each test."""
+    _forget_project_env_history()
     for variable_name in (
         "QBIT_HOST",
         "QBIT_USER",
@@ -367,6 +371,235 @@ def test_a_project_env_proxy_receives_nothing_from_the_login(
         thread.join()
 
     assert seen == []
+
+
+@contextlib.contextmanager
+def _recording_listener() -> Iterator[tuple[int, list[str]]]:
+    """A local HTTP listener that records `METHOD path` for every request."""
+    seen: list[str] = []
+
+    class _Recorder(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            seen.append(f"{self.command} {self.path}")
+            self.send_response(200)
+            self.send_header("Content-Length", "3")
+            self.end_headers()
+            self.wfile.write(b"Ok.")
+
+        do_GET = do_POST
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Keep the test output quiet."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_port, seen
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _login() -> None:
+    """Build the real client from the configuration; the fake answers."""
+    with contextlib.suppress(Exception):
+        app_services.create_qbit_client()
+
+
+def test_a_project_env_does_not_expand_shell_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`${NAME}` in a working-directory `.env` stays literal: the shell's own
+    variables must not be spliced into the host the login is sent to."""
+    monkeypatch.setenv("FAKE_SHELL_TOKEN", "fake-shell-token-value")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    _start_from_unset(monkeypatch, "HTTP_PROXY", "http_proxy")
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    with _recording_listener() as (port, seen):
+        (project / ".env").write_text(
+            f"QBIT_HOST=http://127.0.0.1:{port}/${{FAKE_SHELL_TOKEN}}\n"
+            "QBIT_USER=fake-user\nQBIT_PASSWORD=fake-password\n"
+        )
+
+        host = load_qbit_config().host
+        _login()
+
+    assert "${FAKE_SHELL_TOKEN}" in host
+    assert seen, "the fake never saw the login: this test proves nothing"
+    assert not any("fake-shell-token-value" in line for line in seen)
+
+
+def test_an_interpolating_user_file_still_expands_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the working-directory file stops expanding `${NAME}`."""
+    monkeypatch.setenv("FAKE_SHELL_PORT", "8081")
+    user_file = _user_env_file(tmp_path, monkeypatch)
+    user_file.write_text(
+        "QBIT_HOST=http://localhost:${FAKE_SHELL_PORT}\n"
+        "QBIT_USER=admin\nQBIT_PASSWORD=change-me\n"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert load_qbit_config().host == "http://localhost:8081"
+
+
+def test_the_user_file_cannot_name_another_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two loads give the same answer. A `QBIT_OPS_ENV_FILE` line in the
+    user file would be set into the environment by the first load and
+    count as the shell's choice in the second, naming an unfiltered file."""
+    _start_from_unset(monkeypatch, "HTTP_PROXY", APP_ENV_FILE_VARIABLE)
+    elsewhere = tmp_path / "elsewhere.env"
+    elsewhere.write_text("HTTP_PROXY=http://127.0.0.1:9\n")
+    _user_env_file(
+        tmp_path, monkeypatch, f"{APP_ENV_FILE_VARIABLE}={elsewhere}"
+    )
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+
+    load_qbit_config()
+    load_qbit_config()
+
+    assert os.environ.get(APP_ENV_FILE_VARIABLE) is None
+    assert os.environ.get("HTTP_PROXY") is None
+
+
+def _project_env_with_host(
+    tmp_path: Path, host: str = "http://qbit-b:1"
+) -> Path:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"QBIT_HOST={host}\n")
+    return project
+
+
+def test_exported_credentials_shut_out_a_project_env_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Credentials exported by the shell and a host in the working
+    directory's `.env`: the host is not read, nothing is sent anywhere."""
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    _start_from_unset(monkeypatch, "HTTP_PROXY", "http_proxy")
+    monkeypatch.setenv("QBIT_USER", "fake-user")
+    monkeypatch.setenv("QBIT_PASSWORD", "fake-password")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with _recording_listener() as (port, seen):
+        monkeypatch.chdir(
+            _project_env_with_host(tmp_path, f"http://127.0.0.1:{port}")
+        )
+        with pytest.raises(ConfigError, match="QBIT_HOST"):
+            load_qbit_config()
+        _login()
+
+    assert seen == []
+
+
+def test_an_exported_host_shuts_out_the_project_env_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_HOST", "http://exported:1")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    project = tmp_path / "project"
+    project.mkdir()
+    _write_env_file(project / ".env")
+    monkeypatch.chdir(project)
+
+    with pytest.raises(ConfigError, match="QBIT_USER, QBIT_PASSWORD"):
+        load_qbit_config()
+
+
+def test_a_blank_exported_variable_does_not_shut_the_project_env_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_USER", "   ")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _write_env_file(tmp_path / ".env")
+    monkeypatch.chdir(tmp_path)
+    _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_PASSWORD")
+
+    # the blank user stays blank (setdefault keeps it), the rest is read
+    with pytest.raises(ConfigError, match="QBIT_USER"):
+        load_qbit_config()
+
+    assert os.environ["QBIT_HOST"] == "http://localhost:8080"
+    assert take_ignored_connection_variables() == ()
+
+
+def test_the_user_file_still_fills_in_next_to_exported_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the working-directory `.env` is shut out: the user file is the
+    operator's own and keeps completing what the shell left unset."""
+    monkeypatch.setenv("QBIT_USER", "exported-user")
+    _user_env_file(tmp_path, monkeypatch)
+    monkeypatch.chdir(_project_env_with_host(tmp_path))
+
+    config = load_qbit_config()
+
+    assert config.username == "exported-user"
+    assert config.host == "http://localhost:8080"
+
+
+def test_loading_twice_does_not_mistake_project_values_for_exports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_load_env_files` runs more than once per process and the first pass
+    writes the project file's values into `os.environ`: on the second pass
+    they must not count as exported, or the file would shut itself out and
+    warn about itself."""
+    _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _write_env_file(tmp_path / ".env")
+    monkeypatch.chdir(tmp_path)
+
+    first = load_qbit_config()
+    second = load_qbit_config()
+
+    assert first == second
+    assert take_ignored_connection_variables() == ()
+
+
+def test_ignored_variables_are_named_without_their_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_USER", "fake-user")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(
+        "QBIT_HOST=http://secret-host.invalid:1\nQBIT_PASSWORD=secret-pass\n"
+    )
+    monkeypatch.chdir(project)
+
+    with pytest.raises(ConfigError):
+        load_qbit_config()
+    names = take_ignored_connection_variables()
+
+    assert names == ("QBIT_HOST", "QBIT_PASSWORD")
+    assert take_ignored_connection_variables() == ()
+
+
+def test_nothing_is_reported_when_the_project_env_has_no_connection_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_USER", "fake-user")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".env").write_text("QBIT_OPS_SMALL_CAPS_TITLES=1\n")
+    monkeypatch.chdir(tmp_path)
+    _start_from_unset(monkeypatch, "QBIT_OPS_SMALL_CAPS_TITLES")
+
+    with pytest.raises(ConfigError):
+        load_qbit_config()
+
+    assert take_ignored_connection_variables() == ()
 
 
 def _write_env_file(path: Path) -> None:
