@@ -94,6 +94,37 @@ def test_decode_rejects_malformed_input(data: bytes) -> None:
         decode(data)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"i1_0e",
+        b"i 1e",
+        b"i1 e",
+        b"i-0e",
+        b"i-03e",
+        b"i03e",
+        b"i+5e",
+        b"i--5e",
+        b"i1.5e",
+        b"i0x10e",
+        b"i\xd9\xa1e",
+        b"i-e",
+        b"ie",
+    ],
+)
+def test_decode_rejects_malformed_integer(data: bytes) -> None:
+    with pytest.raises(BencodeError, match="malformed integer"):
+        decode(data)
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [(b"i0e", 0), (b"i7e", 7), (b"i-5e", -5), (b"i1200e", 1200)],
+)
+def test_decode_accepts_spec_integers(data: bytes, expected: int) -> None:
+    assert decode(data) == expected
+
+
 def test_decode_torrent_computes_infohash_from_raw_info_span() -> None:
     torrent_bytes = _build_torrent("sample")
     decoded = decode_torrent(torrent_bytes)

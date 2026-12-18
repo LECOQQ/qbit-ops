@@ -7,8 +7,12 @@ re-encoding, avoiding any risk of a round-trip mismatch.
 """
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import Any
+
+# BEP 3: an optional minus, then digits with no leading zero; `-0` is invalid.
+_INTEGER_LITERAL = re.compile(rb"0|-?[1-9][0-9]*")
 
 # A hostile buffer can nest lists/dicts deep enough to exhaust the
 # interpreter stack with `RecursionError`, which callers scoped to
@@ -55,11 +59,11 @@ def _decode_int(data: bytes, offset: int) -> tuple[int, int]:
     if end == -1:
         raise BencodeError("unterminated integer")
     raw = data[offset + 1 : end]
-    if raw == b"" or raw == b"-" or (raw.startswith(b"0") and raw != b"0"):
+    if _INTEGER_LITERAL.fullmatch(raw) is None:
         raise BencodeError(f"malformed integer literal: {raw!r}")
     try:
         return int(raw), end + 1
-    except ValueError as error:
+    except ValueError as error:  # more digits than the interpreter converts
         raise BencodeError(f"malformed integer literal: {raw!r}") from error
 
 
