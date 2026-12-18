@@ -4,8 +4,7 @@ Most checks run the real script under `sh`, with a sandboxed `PATH` and
 `HOME` so nothing ever reaches a real network or a real `uv`/qBittorrent
 -- fake `id`, `curl` and `uv` executables stand in, and every assertion
 reads either the exit code or the transcript they produced. Nothing here
-asserts on the script's prose (AGENTS.md, "asserter le comportement,
-jamais la prose"): each check exercises a behaviour a broken script
+asserts on the script's prose: each check exercises a behaviour a broken script
 would actually get wrong.
 
 The one test that reaches the real network and a real disposable
@@ -134,8 +133,7 @@ def test_the_readme_pins_install_sh_to_the_current_release() -> None:
     """A `main`-relative URL would change under a reader's feet -- the
     spec requires a tag-pinned raw.githubusercontent.com path. Pinning
     it means every release must update it, so this stays a hard
-    failure rather than a doc that quietly drifts (AGENTS.md,
-    "affirmations chiffrées")."""
+    failure rather than a doc that quietly drifts."""
     declared_version = tomllib.loads(
         (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )["tool"]["poetry"]["version"]

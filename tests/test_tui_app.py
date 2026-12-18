@@ -760,7 +760,7 @@ async def test_session_window_shows_lifetime_totals_and_peers() -> None:
 async def test_the_session_window_refuses_all_three_sentinels() -> None:
     """A fresh instance reports `'-'` for ratio, `-1` for free space and
     `firewalled` for its connection. None of the three may reach the
-    screen as a number or as a success -- see `wireframes/states.txt`."""
+    screen as a number or as a success."""
     client = FakeQbitClient(
         torrents=[make_torrent()],
         global_ratio="-",
@@ -832,7 +832,7 @@ class _BrandHeaderOnlyApp(App[None]):
 
 def test_brand_header_gradient_uses_more_than_one_colour() -> None:
     """Decorative-only proof the logo isn't rendered in one flat colour --
-    not a brittle per-character pin (see AGENTS.md source-prose policy)."""
+    not a brittle per-character pin."""
     from rich.style import Style
 
     from qbit_ops.tui.widgets.overview import _gradient_row

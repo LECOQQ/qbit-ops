@@ -11,8 +11,8 @@ against a hermetic fake HTTP layer: only `QbittorrentSession.request`
 (the one method that would open a real socket) is replaced, so
 `qbittorrentapi`'s own URL building, Web API version negotiation
 (`_is_endpoint_supported_for_version`), and response casting all run
-for real. No real network access, no real qBittorrent instance -- see
-`AGENTS.md`'s hermeticity rule.
+for real. No real network access, no real qBittorrent instance, per the
+hermeticity rule of the test suite.
 
 This distinguishes two different "call counts" that earlier
 documentation conflated:

@@ -6,8 +6,8 @@ block everywhere it is read, and the check is exact -- it asks whether
 the continuation's first word would have fitted, never whether the
 wording is good.
 
-Length stays unjudged, and that is a decision rather than a gap: see
-`AGENTS.md`, "un bullet dit ce qui change, pas pourquoi".
+Length stays unjudged, and that is a decision rather than a gap: a
+bullet says what changes, not why.
 """
 
 import pytest

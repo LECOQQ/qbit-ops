@@ -6,7 +6,7 @@ the TUI's `_normalize_tags` both delegate to it instead of
 reimplementing the rule locally -- a third, private copy already lived
 in `qbit_core.features.torrents` before this consolidation, and a
 fourth (`qbit_ops.tui.filter_form._csv`) exists for the broader
-CSV-field case; see `.agents/DECISIONS.md` for that follow-up.
+CSV-field case, a follow-up left open.
 """
 
 from __future__ import annotations

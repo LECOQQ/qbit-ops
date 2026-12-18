@@ -74,7 +74,7 @@ def test_documented_web_api_matches_the_manifest() -> None:
 
 def test_the_compatibility_claims_policy_is_tracked() -> None:
     """The exact-versions-only claims policy must live in this tracked
-    file, not only in the gitignored `AGENTS.md`."""
+    file, not only in a local instructions file."""
     text = COMPATIBILITY_DOC.read_text(encoding="utf-8")
     assert "must always cite exact tested versions" in text
     assert "container-integration tested" in text.lower()

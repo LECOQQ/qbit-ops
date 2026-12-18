@@ -1,8 +1,7 @@
 """Behavioral proof that `QbitOpsTuiApp._render_table` updates the
 `#torrents` `DataTable` incrementally instead of a full rebuild.
 
-Counter/spy-based, never timing-sensitive (see `AGENTS.md`/the TUI
-performance brief): every assertion here is "this method was called N
+Counter/spy-based, never timing-sensitive: every assertion here is "this method was called N
 times", never a millisecond budget. Wall-clock numbers live in
 `scripts/profile_tui_table.py` instead.
 """

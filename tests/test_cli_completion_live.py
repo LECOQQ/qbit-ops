@@ -1,6 +1,6 @@
 """Test shell completion for options whose values live on the instance.
 
-Covers `.agents/specs/completion-cache.md` end to end, through the real
+Covers the live completion cache end to end, through the real
 Typer app the way a shell actually invokes it (`_complete`, imported
 from `tests.test_cli_completion` -- see that module for how it drives
 Click's shell-completion protocol). `tests/test_completion_cache.py`
