@@ -539,7 +539,7 @@ floor instead, since it never turns a match into a mutation target.
   "query": "linux lts wtih the pre",
   "normalized_query": "linux lts wtih the pre",
   "mode": "fuzzy",
-  "summary": {"scanned": 1100, "matched": 3, "returned": 3,
+  "summary": {"scanned": 1100, "matched": 1, "returned": 1,
               "limit": 20, "truncated": false},
   "matches": [
     {"hash": "3f2a1b...", "name": "...", "match": "fuzzy",
