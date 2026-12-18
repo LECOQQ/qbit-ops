@@ -443,8 +443,7 @@ def list_qbit_torrents(
     """List torrents, optionally restricted by one or more filters.
 
     Different filter types combine with AND; repeated `--category`/
-    `--state` values combine with OR. No filter means every torrent, as
-    before. See docs/COMMANDS.md ("Filters") for the full
+    `--state` values combine with OR. No filter means every torrent. See docs/COMMANDS.md ("Filters") for the full
     vocabulary and combination rules.
 
     `--limit` caps the rows rendered, `0` meaning no limit -- the same
@@ -453,7 +452,7 @@ def list_qbit_torrents(
     `returned` and `truncated`. `--sort` is applied before `--limit`,
     so `--sort size --desc --limit 20` renders the twenty largest
     matches, not twenty arbitrary ones truncated afterwards. Without
-    `--sort`, row order is unchanged from before this option existed.
+    `--sort`, rows are ordered by name.
     """
     validate_format_support("torrents_list", output_format)
     resolved_sort = validate_sort_option(

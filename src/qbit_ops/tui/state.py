@@ -146,8 +146,8 @@ class TrackerActivityKind(StrEnum):
     Deliberately not tracker health: nothing here reads an announce
     status, and the vocabulary is disjoint from
     `qbit_core.features.trackers.TrackerHealth` so the two can never be
-    confused by resemblance. The real per-endpoint status lives on the
-    Trackers page, which pays for a scan when it is opened.
+    confused by resemblance. The real per-endpoint status comes from
+    `qbit-ops trackers status`, which scans every selected torrent.
     """
 
     BOTH = "up+down"

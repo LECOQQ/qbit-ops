@@ -240,7 +240,7 @@ def add_if_present(
 
     Torrent filters narrow which torrents are scanned at all, so the
     source tracker is only looked for inside that subset. No filter
-    means the whole instance, as before.
+    means the whole instance.
     """
     try:
         source = require_non_blank(source, field_name="--source")
