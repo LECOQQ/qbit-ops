@@ -18,7 +18,9 @@ from qbit_core.config import (
     USER_VARIABLE,
     QbitConfig,
     normalize_value,
+    validate_api_key,
 )
+from qbit_core.errors import InvalidInputError
 from qbit_core.features.connection_setup import (
     MaskingSource,
     detect_masking_sources,
@@ -71,6 +73,13 @@ def load_qbit_config() -> QbitConfig:
     missing_variables: list[str] = []
     host = _read_required_env(values, HOST_VARIABLE, missing_variables)
     api_key = normalize_value(values.get(API_KEY_VARIABLE, ""))
+    if api_key:
+        try:
+            validate_api_key(api_key)
+        except InvalidInputError as error:
+            # A configuration fault, found before anything is sent. The
+            # message never quotes the key.
+            raise ConfigError(str(error)) from None
     username = password = ""
     if not api_key:
         username = _read_required_env(values, USER_VARIABLE, missing_variables)
