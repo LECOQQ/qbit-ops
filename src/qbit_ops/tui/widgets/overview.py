@@ -22,6 +22,7 @@ from qbit_ops.tui.formatting import (
     _INACTIVE_TAB_ACCENT,
     TABLE_NAV_HINT,
     _window_title,
+    shown,
 )
 from qbit_ops.tui.state import ConnectionState, TuiState, Workspace
 from qbit_ops.tui.widgets.overview_windows import (
@@ -352,9 +353,9 @@ def _overview_rail_text(state: TuiState) -> str:
 
     parts = [f"[{style}]{glyph}[/{style}] [bold]{label}[/bold]"]
     if status.qbittorrent_version:
-        parts.append(f"qBittorrent {status.qbittorrent_version}")
+        parts.append(f"qBittorrent {shown(status.qbittorrent_version)}")
     if status.api_version:
-        parts.append(f"API {status.api_version}")
+        parts.append(f"API {shown(status.api_version)}")
 
     return " · ".join(parts)
 

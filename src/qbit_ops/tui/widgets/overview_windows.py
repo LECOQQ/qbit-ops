@@ -26,6 +26,7 @@ from qbit_ops.tui.formatting import (
     _fold,
     _format_byte_rate,
     _format_bytes,
+    visible,
 )
 from qbit_ops.tui.state import (
     TRACKER_SPARKLINE_SLOTS,
@@ -248,7 +249,8 @@ def _append_tracker_row(
     style = _ACTIVITY_STYLES[activity]
     text.append(" ")
     text.append(TRACKER_ACTIVITY_GLYPHS[activity], style=style)
-    text.append(f" {_ellipsize(row.label, name_width):<{name_width}} ")
+    label = _ellipsize(visible(row.label), name_width)
+    text.append(f" {label:<{name_width}} ")
     text.append(f"{activity.value:<{_ACTIVITY_WIDTH}}", style=style)
     text.append(" ")
     # The same rule as everywhere else: a direction that is moving gets
@@ -396,7 +398,7 @@ def _wrapped_row(
         return
 
     budget = max(width - _LABEL_WIDTH - 1, 12)
-    entries = [f"{name} {count}" for name, count in counts]
+    entries = [f"{visible(name)} {count}" for name, count in counts]
 
     lines: list[str] = []
     for shown in range(len(entries), -1, -1):

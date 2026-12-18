@@ -18,6 +18,7 @@ from textual.app import ComposeResult
 from textual.widgets import Button, Input, Static
 
 from qbit_core.features.connection_setup import DEFAULT_HOST, DEFAULT_USERNAME
+from qbit_ops.tui.formatting import shown
 from qbit_ops.tui.modals.base import KeyHint, QbitModal
 
 if TYPE_CHECKING:
@@ -96,13 +97,15 @@ class SetupScreen(QbitModal):
     def show_message(self, message: str) -> None:
         """Report a local validation failure; the form stays as it is."""
         self._confirming = False
-        self.query_one("#setup-status", Static).update(message)
+        self.query_one("#setup-status", Static).update(shown(message))
         self.query_one("#setup-save", Button).label = _SAVE_LABEL
 
     def request_confirmation(self, reasons: Sequence[str]) -> None:
         """Report what stands in the way and offer to write regardless."""
         self._confirming = True
-        self.query_one("#setup-status", Static).update("\n".join(reasons))
+        self.query_one("#setup-status", Static).update(
+            "\n".join(shown(reason) for reason in reasons)
+        )
         save = self.query_one("#setup-save", Button)
         save.label = _CONFIRM_LABEL
         save.focus()

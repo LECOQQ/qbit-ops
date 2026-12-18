@@ -20,6 +20,8 @@ from qbit_ops.tui.formatting import (
     _format_command_entry,
     _format_command_value_entry,
     _format_global_rate,
+    quoted,
+    visible,
 )
 
 
@@ -66,10 +68,10 @@ class FilterSummary(Static):
     def _repaint(self) -> None:
         # Measured in cells, not characters: the sort label carries an
         # arrow, and a character count would misplace the right edge.
-        gap = (
-            self.size.width - cell_len(self._criteria) - cell_len(self._counts)
-        )
-        self.update(f"{self._criteria}{' ' * max(gap, 1)}{self._counts}")
+        # The criteria carry the typed search and filter values.
+        criteria = visible(self._criteria)
+        gap = self.size.width - cell_len(criteria) - cell_len(self._counts)
+        self.update(f"{quoted(criteria)}{' ' * max(gap, 1)}{self._counts}")
 
 
 class CommandBar(Static):

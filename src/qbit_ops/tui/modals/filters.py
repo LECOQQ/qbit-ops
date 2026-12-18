@@ -21,6 +21,7 @@ from qbit_ops.tui.filter_form import (
     pane_applied_count,
     pane_has_pending_edits,
 )
+from qbit_ops.tui.formatting import shown as shown_text
 from qbit_ops.tui.modals.base import KeyHint, QbitModal
 from qbit_ops.tui.tab_bar import TabSpec, render_tab_strip
 from qbit_ops.tui.widgets.filters import FiltersPanel
@@ -230,7 +231,9 @@ class FiltersScreen(QbitModal):
             error = ""
         except (InvalidInputError, ValueError) as exc:
             error = str(exc)
-        self.query_one(".f-error", Static).update(f"✕ {error}" if error else "")
+        self.query_one(".f-error", Static).update(
+            f"✕ {shown_text(error)}" if error else ""
+        )
         self.query_one(".f-pending", Static).update(
             f"* {pending} edits not applied" if pending else ""
         )
