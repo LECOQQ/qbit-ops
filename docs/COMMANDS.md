@@ -391,9 +391,10 @@ depending on `--format`. Sort at the caller instead (`jq`, `column`,
 
 Without `--sort`, rows are ordered by name. Ties (two torrents sorting
 equal on the chosen field) break by name then hash, so two runs over an
-unmoving library render the same order. A torrent missing the sorted measure (`added_on`/`seeding_time`
-on an older instance) is never treated as zero -- it is grouped after
-every torrent with a real value, at the end regardless of `--desc`.
+unmoving library render the same order. A torrent missing the sorted
+measure (`added_on`/`seeding_time` on an older instance) is never treated
+as zero -- it is grouped after every torrent with a real value, at the
+end regardless of `--desc`.
 
 ### Where the filters work
 
@@ -975,7 +976,11 @@ qbit-ops backup diff before.json after.json --format json
   holds, the active trackers of each torrent present in both, and the
   per-tracker torrent counts. A difference in category, tags or name is
   not seen, so two exports that differ only there report `identical`.
-- 🚦 Exit code `0` when identical, `2` when they differ.
+- 📄 It accepts the JSON file of `backup export` or of a tracker export:
+  an object with a `torrents` list, a `tags` list of strings per torrent
+  when present, and a `tracker_usage` object when present.
+- 🚦 Exit code `0` when identical, `2` when they differ, `1` when a file is
+  unreadable or invalid.
 - 🔑 Tracker identities are shown as `host[:port]` in every format.
   `--reveal-sensitive` shows the raw announce URLs instead, passkeys
   included: keep that output like a password.

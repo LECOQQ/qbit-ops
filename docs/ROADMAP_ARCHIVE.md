@@ -28,7 +28,7 @@ Released: 2026-10-27
 ### Shipped
 
 - `qbit_core` as a versioned library: `__version__`, a declared public surface, `docs/LIBRARY.md`
-- Transfer controls: read, change and restore global speed limits
+- Transfer controls: read and change global speed limits and the alternative mode
 - Named instances
 - A request timeout for library consumers
 
