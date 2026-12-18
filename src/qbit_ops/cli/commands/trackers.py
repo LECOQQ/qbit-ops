@@ -17,6 +17,7 @@ from qbit_core.features.tracker_status import (
     tracker_status_exit_code,
 )
 from qbit_core.features.trackers import (
+    AmbiguousSourceError,
     apply_tracker_addition,
     apply_tracker_passkey_replacement,
     apply_tracker_removal,
@@ -315,6 +316,8 @@ def add_if_present(
                     match_mode=match.value,
                     source_index=source_index,
                 )
+            except AmbiguousSourceError as error:
+                error_boundary.fail(str(error), keep_layout=True)
             except RuntimeError as error:
                 error_boundary.fail(str(error))
 
@@ -740,10 +743,10 @@ def inspect_tracker_usage(
                         torrent,
                         tracker_count_field="active_tracker_count",
                     ),
-                    "\n".join(
+                    [
                         rendering.format_endpoint_summary(endpoint)
                         for endpoint in torrent["matching_endpoints"]
-                    ),
+                    ],
                 ]
                 for torrent in report["torrents"]
             ],
@@ -949,6 +952,8 @@ def replace(
                     match_mode=match.value,
                     source_index=source_index,
                 )
+            except AmbiguousSourceError as error:
+                error_boundary.fail(str(error), keep_layout=True)
             except RuntimeError as error:
                 error_boundary.fail(str(error))
 

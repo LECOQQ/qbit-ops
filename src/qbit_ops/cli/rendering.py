@@ -12,7 +12,7 @@ import csv
 import io
 import json
 import sys
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -142,13 +142,6 @@ def escape(text: str) -> str:
     tracker message cannot start a line of its own.
     """
     return escape_markup(make_control_characters_visible(text))
-
-
-def _escape_message(text: str) -> str:
-    """Escape a message qbit-ops composed, keeping its own line breaks."""
-    return escape_markup(
-        make_control_characters_visible(text, keep_layout=True)
-    )
 
 
 ProgressCallback = Callable[[int, int], None]
@@ -301,7 +294,7 @@ def print_notice(message: str) -> None:
     Escaped: these lines carry paths and hosts, and Rich reads `[...]`
     as markup and swallows it silently.
     """
-    console.print(_escape_message(message))
+    console.print(escape(message))
 
 
 def print_warning(message: str) -> None:
@@ -312,9 +305,7 @@ def print_warning(message: str) -> None:
     a warning exists to name. Escaped for the same reason as
     `print_notice`.
     """
-    err_console.print(
-        f"[bold yellow]⚠[/bold yellow] {_escape_message(message)}"
-    )
+    err_console.print(f"[bold yellow]⚠[/bold yellow] {escape(message)}")
 
 
 def print_cancelled() -> None:
@@ -325,7 +316,7 @@ def print_applied() -> None:
     console.print("[bold green]Applied.[/bold green]")
 
 
-def print_error(message: str) -> None:
+def print_error(message: str, *, keep_layout: bool = False) -> None:
     """Print an error message on stderr, styled consistently.
 
     The single rendering funnel for every command's error output, so it
@@ -335,11 +326,20 @@ def print_error(message: str) -> None:
     for the same reason as `print_notice`: the message can itself embed
     third-party text (a torrent name, a tracker message) that must not
     be interpreted as markup.
+
+    Strict by default: line breaks and tabs become visible too, so a
+    server text cannot forge a line. `keep_layout=True` is for a message
+    qbit-ops composes itself on several lines, whose third-party parts
+    are already neutralized at composition.
     """
-    err_console.print(
-        f"[bold red]✗ ERROR[/bold red] "
-        f"{_escape_message(sanitize_tracker_text(message))}"
-    )
+    text = sanitize_tracker_text(message)
+    if keep_layout:
+        text = escape_markup(
+            make_control_characters_visible(text, keep_layout=True)
+        )
+    else:
+        text = escape(text)
+    err_console.print(f"[bold red]✗ ERROR[/bold red] {text}")
 
 
 def print_ambiguous_hash_error(
@@ -410,7 +410,7 @@ def print_summary(rows: dict[str, Any], title: str = "Summary") -> None:
 def print_table(
     title: str,
     columns: list[str],
-    rows: list[list[str]],
+    rows: Sequence[Sequence[str | list[str]]],
     *,
     fold_columns: set[str] | None = None,
 ) -> None:
@@ -420,7 +420,9 @@ def print_table(
     truncated with an ellipsis: they wrap onto extra lines instead, so
     a full torrent hash stays copyable even on a narrow terminal.
     Cell values and the title are escaped: a torrent name is
-    third-party text and must not be interpreted as markup.
+    third-party text and must not be interpreted as markup. A cell given
+    as a list is one line per item: each item is escaped, then the items
+    are joined with qbit-ops's own line break.
     """
     table = Table(title=escape(title), show_lines=False)
     for column in columns:
@@ -429,7 +431,16 @@ def print_table(
         else:
             table.add_column(column)
     for row in rows:
-        table.add_row(*(escape(cell) for cell in row))
+        table.add_row(
+            *(
+                (
+                    escape(cell)
+                    if isinstance(cell, str)
+                    else "\n".join(escape(line) for line in cell)
+                )
+                for cell in row
+            )
+        )
 
     console.print(table)
 
@@ -601,7 +612,7 @@ def build_status_renderable(
         parts.append("")
         parts.append("[bold]Alerts[/bold]")
         for alert in snapshot.alerts:
-            parts.append(f"  {alert.message}")
+            parts.append(f"  {escape(alert.message)}")
 
     return Group(*parts)
 
@@ -695,10 +706,10 @@ def render_doctor_table(report: DoctorReport) -> None:
                 continue
             check_style = _CHECK_STATUS_STYLES[check.status]
             table.add_row(
-                check.code,
+                escape(check.code),
                 f"[{check_style}]{check.status.value}[/{check_style}]",
-                check.message,
-                check.remediation or "",
+                escape(check.message),
+                escape(check.remediation or ""),
             )
 
         console.print(table)
@@ -822,7 +833,7 @@ def render_explanation(report: ExplanationReport) -> None:
     style = _EXPLANATION_SEVERITY_STYLES[report.overall_severity]
     console.print(
         f"[bold]{report.target_type.capitalize()}[/bold] · "
-        f"{report.target_identity}"
+        f"{escape(report.target_identity)}"
     )
     console.print(
         f"Severity · [{style}]{report.overall_severity.value}[/{style}]"
@@ -835,33 +846,34 @@ def render_explanation(report: ExplanationReport) -> None:
     if not report.findings or report.summary != report.findings[0].explanation:
         console.print()
         console.print("[bold]Summary[/bold]")
-        console.print(report.summary)
+        console.print(escape(report.summary))
 
     for finding in report.findings:
         console.print()
         finding_style = _EXPLANATION_SEVERITY_STYLES[finding.severity]
         console.print(
             f"[{finding_style}]{finding.severity.value.upper()}"
-            f"[/{finding_style}] · [bold]{finding.title}[/bold]"
+            f"[/{finding_style}] · [bold]{escape(finding.title)}[/bold]"
         )
-        console.print(f"  {finding.explanation}")
+        console.print(f"  {escape(finding.explanation)}")
 
         if finding.evidence:
             console.print("  [bold]Evidence[/bold]")
             for item in finding.evidence:
                 console.print(
-                    f"    {item.label:<20} {_format_evidence_value(item)}"
+                    f"    {escape(item.label):<20} "
+                    f"{_format_evidence_value(item)}"
                 )
 
         if finding.limitations:
             console.print("  [bold]Limitations[/bold]")
             for limitation in finding.limitations:
-                console.print(f"    {limitation}")
+                console.print(f"    {escape(limitation)}")
 
         if finding.next_commands:
             console.print("  [bold]Consider[/bold]")
             for command in finding.next_commands:
-                console.print(f"    {command}")
+                console.print(f"    {escape(command)}")
 
 
 def render_explanation_report(
@@ -1790,8 +1802,8 @@ def print_backup_diff(report: dict[str, Any]) -> None:
                 [
                     torrent["name"],
                     torrent["hash"],
-                    "\n".join(torrent["normalized_trackers"]["added"]),
-                    "\n".join(torrent["normalized_trackers"]["removed"]),
+                    torrent["normalized_trackers"]["added"],
+                    torrent["normalized_trackers"]["removed"],
                 ]
                 for torrent in report["changed_torrents"]
             ],

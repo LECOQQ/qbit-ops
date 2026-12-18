@@ -93,7 +93,9 @@ last_app_error: AppError | None = None
 structured fields instead of parsing rendered stderr text."""
 
 
-def record_app_error(app_error: AppError, *, render: bool = True) -> None:
+def record_app_error(
+    app_error: AppError, *, render: bool = True, keep_layout: bool = False
+) -> None:
     """Record `app_error` as the last handled failure.
 
     Prints `app_error.message` to stderr via `print_error()` unless
@@ -103,7 +105,7 @@ def record_app_error(app_error: AppError, *, render: bool = True) -> None:
     global last_app_error
     last_app_error = app_error
     if render:
-        print_error(app_error.message)
+        print_error(app_error.message, keep_layout=keep_layout)
 
 
 def fail(
@@ -112,12 +114,16 @@ def fail(
     *,
     code: str | None = None,
     target: str | None = None,
+    keep_layout: bool = False,
 ) -> NoReturn:
     """Build an `AppError`, print its message, and exit with a failure code.
 
     `code` defaults to `category.value` when omitted. `target` is a
     safe identity (a hash prefix, a normalized tracker host) -- never a
-    raw tracker URL or credential.
+    raw tracker URL or credential. `keep_layout=True` is only for a
+    message qbit-ops composes itself on several lines, with any
+    third-party part already neutralized: by default line breaks and tabs
+    are made visible.
     """
     record_app_error(
         AppError(
@@ -125,7 +131,8 @@ def fail(
             code=code or category.value,
             message=message,
             target=target,
-        )
+        ),
+        keep_layout=keep_layout,
     )
     raise typer.Exit(code=ExitCode.ERROR)
 
