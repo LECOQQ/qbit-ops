@@ -130,6 +130,17 @@ def load_export_file(path: Path) -> dict[str, Any]:
             f"Export file {path} is missing a 'torrents' list."
         )
 
+    for index, entry in enumerate(torrents):
+        tags = entry.get("tags") if isinstance(entry, dict) else None
+        if tags is not None and not (
+            isinstance(tags, list) and all(isinstance(tag, str) for tag in tags)
+        ):
+            raise BackupExportError(
+                f"Export file {path} has an invalid 'tags' value for "
+                f"torrent #{index + 1} (hash {entry.get('hash')!r}): "
+                "expected a list of strings."
+            )
+
     tracker_usage = payload.get("tracker_usage", {})
     if not isinstance(tracker_usage, dict):
         raise BackupExportError(
