@@ -24,7 +24,8 @@ Exit codes:
 With `--report-issue`, a `stale` result also opens the review issue (fixed
 title), or refreshes the one already open -- never a second one -- through
 the `gh` CLI, which reads its token and repository from `GH_TOKEN` and
-`GH_REPO`. `unknown` never touches an issue.
+`GH_REPO`. Only issues the Actions bot opened count: one of a third party
+with the same title is left alone. `unknown` never touches an issue.
 
 Reading the latest release uses the public, unauthenticated GitHub releases
 API for `qbittorrent/qBittorrent` -- no token or repository secret required.
@@ -53,6 +54,10 @@ RELEASES_API_URL = (
 )
 REQUEST_TIMEOUT_SECONDS = 10
 STALE_ISSUE_TITLE = "qBittorrent matrix review required"
+# How `gh` names the author of an issue opened with the workflow token. The
+# `--app` flag is not used: gh 2.108 returned no issue for a repository that
+# has bot issues, where the search qualifier below finds them.
+BOT_LOGIN = "app/github-actions"
 GH_TIMEOUT_SECONDS = 60
 
 GhRunner = Callable[[Sequence[str]], str]
@@ -89,22 +94,22 @@ def fetch_latest_stable_version(url: str = RELEASES_API_URL) -> str:
             f"could not parse response from {url}: {error}"
         ) from error
 
-    tag_name = payload.get("tag_name")
-    if not tag_name:
+    tag_name = payload.get("tag_name") if isinstance(payload, dict) else None
+    if not isinstance(tag_name, str) or not tag_name:
         raise FreshnessCheckError(
-            f"no 'tag_name' in response from {url}: {payload!r}"
+            f"no 'tag_name' string in response from {url}: {payload!r}"
         )
 
     # qbittorrent/qBittorrent tags releases as "release-X.Y.Z".
     version_text = tag_name.removeprefix("release-")
     try:
-        Version(version_text)
+        # The normalized form is what reaches the issue text: surrounding
+        # blanks or lines the parser tolerates never do.
+        return str(Version(version_text))
     except InvalidVersion as error:
         raise FreshnessCheckError(
             f"tag_name {tag_name!r} does not parse as a version: {error}"
         ) from error
-
-    return version_text
 
 
 def newest_matrix_version() -> str:
@@ -129,6 +134,20 @@ def _run_gh(args: Sequence[str]) -> str:
     ).stdout
 
 
+def _is_bot_issue(issue: dict) -> bool:
+    """True when `gh issue list --json author` says the Actions bot opened it.
+
+    `gh` renders that author as
+    `{"is_bot": true, "login": "app/github-actions"}`.
+    """
+    author = issue.get("author")
+    return (
+        isinstance(author, dict)
+        and author.get("is_bot") is True
+        and author.get("login") == BOT_LOGIN
+    )
+
+
 def report_stale_issue(
     latest_stable: str,
     matrix_version: str,
@@ -138,7 +157,10 @@ def report_stale_issue(
     """Open the review issue, or refresh the one already open.
 
     The title is fixed, so a second stale week updates the same issue
-    instead of adding another. Returns `"created"` or `"updated"`.
+    instead of adding another. Only issues opened by the Actions bot are
+    looked at: an issue of a third party with the same title is neither
+    read nor edited, and the search is narrowed to the bot so the listing
+    limit cannot hide the open issue. Returns `"created"` or `"updated"`.
     """
     run_gh = run_gh or _run_gh
     body = (
@@ -158,9 +180,9 @@ def report_stale_issue(
                 "--state",
                 "open",
                 "--search",
-                f'"{STALE_ISSUE_TITLE}" in:title',
+                f'author:{BOT_LOGIN} "{STALE_ISSUE_TITLE}" in:title',
                 "--json",
-                "number,title",
+                "number,title,author",
                 "--limit",
                 "100",
             ]
@@ -169,7 +191,7 @@ def report_stale_issue(
     open_numbers = sorted(
         issue["number"]
         for issue in listing
-        if issue["title"] == STALE_ISSUE_TITLE
+        if issue["title"] == STALE_ISSUE_TITLE and _is_bot_issue(issue)
     )
     if open_numbers:
         run_gh(["issue", "edit", str(open_numbers[0]), "--body", body])
@@ -228,7 +250,16 @@ def main(argv: Sequence[str] = ()) -> int:
                 KeyError,
                 TypeError,
             ) as error:
-                print(f"REPORT FAILED: could not update the issue: {error}")
+                stderr = getattr(error, "stderr", None)
+                detail = (
+                    f" -- gh said: {stderr.strip()[:500]}"
+                    if isinstance(stderr, str) and stderr.strip()
+                    else ""
+                )
+                print(
+                    f"REPORT FAILED: could not update the issue: {error}"
+                    f"{detail}"
+                )
                 return 3
             print(f"Review issue {outcome}.")
         return 1
