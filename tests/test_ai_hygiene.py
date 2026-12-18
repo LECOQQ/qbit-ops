@@ -133,31 +133,14 @@ def test_the_facade_loanword_is_not_french_prose(repo: Path) -> None:
     assert _identifiers(repo) == []
 
 
-def test_a_spec_heading_quoted_on_its_own_line_is_a_citation(
-    repo: Path,
-) -> None:
+def test_a_french_line_citing_a_spec_is_not_exempt(repo: Path) -> None:
     _track(
         repo,
         "src/mod.py",
         '"""See `.agents/features/x/SPEC.md`, "un texte cité ici".\n"""\n',
     )
 
-    assert "french-in-src" not in _identifiers(repo)
-
-
-def test_a_spec_citation_wrapped_across_two_lines_is_still_a_citation(
-    repo: Path,
-) -> None:
-    """The file reference may end one line before the quoted heading
-    starts -- torrents.py's real citation wraps exactly this way."""
-    _track(
-        repo,
-        "src/mod.py",
-        '"""out of scope (see `.agents/specs/\n'
-        'x.md`, "Hors périmètre").\n"""\n',
-    )
-
-    assert "french-in-src" not in _identifiers(repo)
+    assert "french-in-src" in _identifiers(repo)
 
 
 def test_french_prose_outside_src_is_not_this_rules_concern(

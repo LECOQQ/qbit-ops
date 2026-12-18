@@ -133,8 +133,7 @@ RULES: tuple[Rule, ...] = (
         ),
         remedy=(
             "Translate the line, or add the pragma when the accented "
-            "text is data (a proper noun, a citation quoting a spec "
-            "heading verbatim)."
+            "text is data (a proper noun, a verbatim quotation)."
         ),
         # Narrow and mechanical, like every rule here: an accented Latin
         # letter, not a language detector. It catches exactly the shape
@@ -146,13 +145,9 @@ RULES: tuple[Rule, ...] = (
     ),
 )
 
-# `french-in-src` exceptions that are not authorship: an assimilated
-# English loanword, and a citation quoting a French spec heading
-# verbatim (translating it would break the reader's ability to find
-# that heading in the file being cited).
+# `french-in-src` exception that is not authorship: an assimilated
+# English loanword.
 _FRENCH_LOANWORDS = re.compile(r"façades?", re.IGNORECASE)
-_SPEC_CITATION_MARKER = ".agents/"
-_SPEC_CITATION_LOOKBACK = 2
 
 # Documentation and source published to users. `control-plane-leak`
 # applies here and nowhere else.
@@ -186,17 +181,6 @@ def _in_scope(rule: Rule, relative: Path) -> bool:
     return rule.covers(relative)
 
 
-def _cites_a_french_spec_heading(lines: list[str], index: int) -> bool:
-    """True when the accented text at `lines[index]` is a verbatim
-    quote of a `.agents/` spec heading rather than untranslated prose --
-    the citation's file reference may wrap onto the line before the
-    quoted heading, so this looks a short way back rather than only at
-    the current line."""
-    window_start = max(0, index - _SPEC_CITATION_LOOKBACK)
-    window = lines[window_start : index + 1]
-    return any(_SPEC_CITATION_MARKER in candidate for candidate in window)
-
-
 def violations(root: Path) -> list[tuple[Rule, Path, int, str]]:
     """Return every rule breach as `(rule, path, line number, line)`."""
     found: list[tuple[Rule, Path, int, str]] = []
@@ -217,8 +201,6 @@ def violations(root: Path) -> list[tuple[Rule, Path, int, str]]:
                 candidate = line
                 if rule.identifier == "french-in-src":
                     candidate = _FRENCH_LOANWORDS.sub("", candidate)
-                    if _cites_a_french_spec_heading(lines, index):
-                        continue
                 if rule.pattern.search(candidate):
                     found.append((rule, relative, number, line.strip()))
     return found
