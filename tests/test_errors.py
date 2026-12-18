@@ -932,3 +932,204 @@ def test_json_output_keeps_the_exact_name_and_escapes_controls(
     assert [torrent["name"] for torrent in payload["torrents"]] == [
         _HOSTILE_TEXT
     ]
+
+
+def test_trackers_inspect_does_not_recompose_a_tag_across_endpoints(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    torrent = make_torrent()
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[torrent],
+            trackers_by_hash={
+                torrent["hash"]: [
+                    {
+                        "url": "https://tracker.example/announce",
+                        "status": 4,
+                        "msg": "alpha [/bold",
+                    },
+                    {
+                        "url": "https://tracker.example/other",
+                        "status": 4,
+                        "msg": "omega ]",
+                    },
+                ]
+            },
+        )
+    )
+
+    result = runner.invoke(
+        app,
+        ["trackers", "inspect", "--tracker", "https://tracker.example/x"],
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert "msg=alpha [/bold" in result.stdout
+    assert "msg=omega ]" in result.stdout
+
+
+def test_backup_diff_does_not_recompose_a_link_across_trackers(
+    runner: CliRunner,
+    styled_consoles: tuple[io.StringIO, io.StringIO],
+    tmp_path: Path,
+) -> None:
+    from tests.test_backup import _sample_export
+
+    baseline = tmp_path / "baseline.json"
+    target = tmp_path / "target.json"
+    baseline.write_text(json.dumps(_sample_export()))
+    target.write_text(
+        json.dumps(
+            _sample_export(
+                normalized_trackers=[
+                    "https://tracker.example/announce",
+                    "[link=https://example.invalid",
+                    "]CLICK",
+                ]
+            )
+        )
+    )
+
+    runner.invoke(
+        app,
+        ["backup", "diff", str(baseline), str(target), "--reveal-sensitive"],
+    )
+
+    out = styled_consoles[0].getvalue()
+    assert "CLICK" in out
+    assert "\x1b]8" not in out
+    assert "[link=https://example.invalid" in _without_style_codes(out)
+
+
+def _assert_one_final_backslash(stream: str, marker: str) -> None:
+    """The text keeps its own final backslash: not dropped, not doubled."""
+    assert marker + "\\" in stream
+    assert marker + "\\\\" not in stream
+
+
+def test_a_final_backslash_is_kept_exactly_once_in_errors_and_status(
+    runner: CliRunner,
+    configure_qbit_backend,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from qbit_ops.cli import rendering
+
+    configure_qbit_backend(
+        client_error=QbitConnectionError("Path ended in C:\\")
+    )
+    result = runner.invoke(app, ["status"])
+    _assert_one_final_backslash(result.stdout + result.stderr, "in C:")
+
+    rendering.print_error("Path ended in D:\\")
+    _assert_one_final_backslash(capsys.readouterr().err, "in D:")
+
+
+def test_a_final_backslash_is_kept_exactly_once_in_tables_and_explain(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from datetime import UTC, datetime
+
+    from qbit_core.features.explain import (
+        Evidence,
+        ExplanationFinding,
+        ExplanationReport,
+        ExplanationSeverity,
+    )
+    from qbit_ops.cli import rendering
+
+    rendering.print_table(
+        "Title",
+        ["Cell", "List"],
+        [["simple E:\\", ["first F:\\", "second G:\\"]]],
+    )
+    out = capsys.readouterr().out
+    for marker in ("simple E:", "first F:", "second G:"):
+        _assert_one_final_backslash(out, marker)
+
+    rendering.render_explanation(
+        ExplanationReport(
+            schema_version="1",
+            generated_at=datetime(2026, 1, 1, tzinfo=UTC),
+            target_type="tracker",
+            target_identity="tracker.example\\",
+            summary="summary H:\\",
+            findings=(
+                ExplanationFinding(
+                    code="x",
+                    severity=ExplanationSeverity.WARNING,
+                    title="title I:\\",
+                    explanation="explanation J:\\",
+                    evidence=(Evidence("n", "label", "value K:\\", "t"),),
+                    limitations=("limit L:\\",),
+                    next_commands=("qbit-ops explain tracker M:\\",),
+                ),
+            ),
+            overall_severity=ExplanationSeverity.WARNING,
+        )
+    )
+    out = capsys.readouterr().out
+    for marker in (
+        "tracker.example",
+        "summary H:",
+        "title I:",
+        "explanation J:",
+        "value K:",
+        "limit L:",
+        "explain tracker M:",
+    ):
+        _assert_one_final_backslash(out, marker)
+
+
+@pytest.mark.parametrize("command", ["add-if-present", "replace"])
+def test_ambiguous_source_candidates_are_neutralized_on_six_lines(
+    runner: CliRunner,
+    configure_qbit_backend,
+    command: str,
+) -> None:
+    source = "#host\nforged\tcell\x9b2j"
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent(), make_torrent(hash="b" * 40)],
+            trackers_by_hash={
+                make_torrent()["hash"]: [{"url": source + "/one", "status": 2}],
+                "b" * 40: [{"url": source + "/two", "status": 2}],
+            },
+        )
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "trackers",
+            command,
+            "--source",
+            source,
+            "--target",
+            "https://other.example/announce",
+        ],
+    )
+
+    _assert_no_control_characters(result.stderr)
+    assert "#host\\x0aforged\\x09cell\\x9b2j" in result.stderr
+    assert len(result.stderr.splitlines()) == 6
+
+
+def test_highlighting_and_styles_are_kept_on_a_coloured_console(
+    styled_consoles: tuple[io.StringIO, io.StringIO],
+) -> None:
+    from qbit_ops.cli import rendering
+
+    rendering.print_notice("Added 3 trackers to /data/dl")
+    rendering.print_error("Failed for 7 torrents")
+    rendering.print_summary({"Name": "x"}, title="Torrent: 2024")
+    rendering.print_table("Matching 5", ["Name"], [["x"]])
+    out, err = (stream.getvalue() for stream in styled_consoles)
+
+    assert "\x1b[1;36m3\x1b[0m" in out
+    assert "\x1b[35m/data/\x1b[0m" in out
+    assert "\x1b[1;31m✗ ERROR\x1b[0m" in err
+    assert "\x1b[1;36m7\x1b[0m" in err
+    # Both table titles keep Rich's italic title style.
+    assert out.count("\x1b[3m") == 2
+    assert "\x1b[1;36mName" in out

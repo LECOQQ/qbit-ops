@@ -22,7 +22,6 @@ from typing import Any
 import typer
 from rich.console import Console, Group, RenderableType
 from rich.live import Live
-from rich.markup import escape as escape_markup
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -34,6 +33,7 @@ from rich.progress import (
 from rich.prompt import Confirm, Prompt
 from rich.segment import Segment
 from rich.table import Table
+from rich.text import Text
 
 from qbit_core.features.backup import BackupRestorePlan, BackupRestoreResult
 from qbit_core.features.doctor import (
@@ -109,7 +109,7 @@ class _SafeConsole(Console):
     stdout and stderr alike. Rich's own style codes are produced inside
     that call, and its control segments are left alone. Line breaks and
     tabs stay: text that qbit-ops wrote itself may use them. Third-party
-    text is neutralized earlier, in `escape`, line breaks included.
+    text is neutralized earlier, in `literal`, line breaks included.
     """
 
     def _render_buffer(self, buffer: Iterable[Segment]) -> str:
@@ -135,13 +135,31 @@ console = _SafeConsole()
 err_console = _SafeConsole(stderr=True, soft_wrap=True)
 
 
-def escape(text: str) -> str:
-    """Escape third-party text for Rich: markup and control characters.
+def literal(text: str, style: str = "", *, keep_layout: bool = False) -> Text:
+    """Wrap third-party text in a literal `Text`: never read as markup.
 
-    Line breaks and tabs become visible too, so a torrent name or a
-    tracker message cannot start a line of its own.
+    Control characters become visible, line breaks and tabs included, so a
+    torrent name or a tracker message cannot start a line of its own.
+    `keep_layout=True` is for a message qbit-ops composes itself. A
+    literal never goes back through Rich's markup reader, so nothing
+    recomposes a tag once several texts are joined.
     """
-    return escape_markup(make_control_characters_visible(text))
+    return Text(
+        make_control_characters_visible(text, keep_layout=keep_layout), style
+    )
+
+
+def _highlighted(text: Text) -> Text:
+    """Highlight a composed `Text` the way `console.print` does a string.
+
+    Rich highlights a string (numbers, paths, addresses) but not a `Text`.
+    Same order as Rich: highlight the plain text, then lay the styles on.
+    Only for text given to `console.print`: table titles and cells are
+    never highlighted, strings or not.
+    """
+    highlighted = console.highlighter(text.plain)
+    highlighted.copy_styles(text)
+    return highlighted
 
 
 ProgressCallback = Callable[[int, int], None]
@@ -291,10 +309,10 @@ def prompt_secret(label: str) -> str:
 def print_notice(message: str) -> None:
     """Print an operational result line on stdout.
 
-    Escaped: these lines carry paths and hosts, and Rich reads `[...]`
-    as markup and swallows it silently.
+    Literal text: these lines carry paths and hosts, and Rich reads
+    `[...]` as markup and swallows it silently.
     """
-    console.print(escape(message))
+    console.print(_highlighted(literal(message)))
 
 
 def print_warning(message: str) -> None:
@@ -302,10 +320,12 @@ def print_warning(message: str) -> None:
 
     Deliberately not routed through `print_error`: that funnel redacts
     every URL-shaped substring, which would erase the very path or host
-    a warning exists to name. Escaped for the same reason as
+    a warning exists to name. Literal text for the same reason as
     `print_notice`.
     """
-    err_console.print(f"[bold yellow]⚠[/bold yellow] {escape(message)}")
+    err_console.print(
+        _highlighted(Text.assemble(("⚠", "bold yellow"), " ", literal(message)))
+    )
 
 
 def print_cancelled() -> None:
@@ -322,24 +342,20 @@ def print_error(message: str, *, keep_layout: bool = False) -> None:
     The single rendering funnel for every command's error output, so it
     runs `sanitize_tracker_text` unconditionally: an upstream exception
     may embed a tracker announce URL or credentials, and callers should
-    not each have to remember to sanitize before calling this. Escaped
-    for the same reason as `print_notice`: the message can itself embed
-    third-party text (a torrent name, a tracker message) that must not
-    be interpreted as markup.
+    not each have to remember to sanitize before calling this. Literal
+    text for the same reason as `print_notice`: the message can itself
+    embed third-party text (a torrent name, a tracker message) that must
+    not be interpreted as markup.
 
     Strict by default: line breaks and tabs become visible too, so a
     server text cannot forge a line. `keep_layout=True` is for a message
     qbit-ops composes itself on several lines, whose third-party parts
     are already neutralized at composition.
     """
-    text = sanitize_tracker_text(message)
-    if keep_layout:
-        text = escape_markup(
-            make_control_characters_visible(text, keep_layout=True)
-        )
-    else:
-        text = escape(text)
-    err_console.print(f"[bold red]✗ ERROR[/bold red] {text}")
+    text = literal(sanitize_tracker_text(message), keep_layout=keep_layout)
+    err_console.print(
+        _highlighted(Text.assemble(("✗ ERROR", "bold red"), " ", text))
+    )
 
 
 def print_ambiguous_hash_error(
@@ -348,15 +364,25 @@ def print_ambiguous_hash_error(
 ) -> None:
     """Print an actionable ambiguous-hash-prefix error on stderr."""
     err_console.print(
-        f"[bold red]✗ ERROR[/bold red] Hash prefix '{escape(value)}' matches "
-        "multiple torrents."
+        _highlighted(
+            Text.assemble(
+                ("✗ ERROR", "bold red"),
+                " Hash prefix '",
+                literal(value),
+                "' matches multiple torrents.",
+            )
+        )
     )
     err_console.print()
 
     displayed = candidates[:MAX_DISPLAYED_HASH_CANDIDATES]
     for candidate in displayed:
         short_hash = candidate.hash[:12]
-        err_console.print(f"  {short_hash}…  {escape(candidate.name)}")
+        err_console.print(
+            _highlighted(
+                Text.assemble(f"  {short_hash}…  ", literal(candidate.name))
+            )
+        )
 
     remaining = len(candidates) - len(displayed)
     if remaining > 0:
@@ -381,12 +407,15 @@ def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
     A `"status"` key, if present, must be a `MutationStatus`; it is
     rendered as a distinct final row instead of a raw field so
     `NO_MATCH`/`NO_CHANGES` can never be confused with `APPLIED`. `title`
-    and every value are escaped: both can carry third-party text (a
+    and every value are literal text: both can carry third-party text (a
     torrent name in the title, a tracker message in a value) that must
     not be interpreted as markup.
     """
     table = Table(
-        title=escape(title), show_header=False, box=None, padding=(0, 1, 0, 0)
+        title=literal(title, "table.title"),
+        show_header=False,
+        box=None,
+        padding=(0, 1, 0, 0),
     )
     table.add_column(style="bold cyan")
     table.add_column()
@@ -395,7 +424,7 @@ def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
     for key, value in rows.items():
         if key == "status":
             continue
-        table.add_row(key, escape(str(value)))
+        table.add_row(key, literal(str(value)))
 
     if status is not None:
         table.add_row("status", _MUTATION_STATUS_LABELS[status])
@@ -419,12 +448,12 @@ def print_table(
     `fold_columns` names columns (e.g. "Hash") that must never be
     truncated with an ellipsis: they wrap onto extra lines instead, so
     a full torrent hash stays copyable even on a narrow terminal.
-    Cell values and the title are escaped: a torrent name is
+    Cell values and the title are literal text: a torrent name is
     third-party text and must not be interpreted as markup. A cell given
-    as a list is one line per item: each item is escaped, then the items
-    are joined with qbit-ops's own line break.
+    as a list is one line per item: each item is made literal, then the
+    items are joined with qbit-ops's own line break.
     """
-    table = Table(title=escape(title), show_lines=False)
+    table = Table(title=literal(title, "table.title"), show_lines=False)
     for column in columns:
         if fold_columns and column in fold_columns:
             table.add_column(column, overflow="fold")
@@ -434,9 +463,9 @@ def print_table(
         table.add_row(
             *(
                 (
-                    escape(cell)
+                    literal(cell)
                     if isinstance(cell, str)
-                    else "\n".join(escape(line) for line in cell)
+                    else Text("\n").join(literal(line) for line in cell)
                 )
                 for cell in row
             )
@@ -612,7 +641,9 @@ def build_status_renderable(
         parts.append("")
         parts.append("[bold]Alerts[/bold]")
         for alert in snapshot.alerts:
-            parts.append(f"  {escape(alert.message)}")
+            parts.append(
+                _highlighted(Text.assemble("  ", literal(alert.message)))
+            )
 
     return Group(*parts)
 
@@ -706,10 +737,10 @@ def render_doctor_table(report: DoctorReport) -> None:
                 continue
             check_style = _CHECK_STATUS_STYLES[check.status]
             table.add_row(
-                escape(check.code),
+                literal(check.code),
                 f"[{check_style}]{check.status.value}[/{check_style}]",
-                escape(check.message),
-                escape(check.remediation or ""),
+                literal(check.message),
+                literal(check.remediation or ""),
             )
 
         console.print(table)
@@ -798,9 +829,8 @@ _EXPLANATION_SEVERITY_STYLES: dict[ExplanationSeverity, str] = {
 _BYTE_RATE_EVIDENCE_CODES = {"download_rate", "upload_rate"}
 
 
-def _format_evidence_value(item: Evidence) -> str:
-    """Format one evidence value for table display, escaping the
-    generic fallback.
+def _format_evidence_value(item: Evidence) -> Text:
+    """Format one evidence value for table display, as literal text.
 
     JSON/JSONL keep `Evidence.value` raw; only the table renderer
     applies a per-code human formatting. Every typed branch above the
@@ -810,18 +840,18 @@ def _format_evidence_value(item: Evidence) -> str:
     name) and `"tracker_message"`/`"representative_message"` (a
     tracker's raw announce response text -- `sanitize_tracker_text`
     strips URLs/userinfo from it in `explain.py`, not markup) -- both
-    third-party text that must not be interpreted as markup once
-    `render_explanation` interpolates it into a `console.print(f"...")`
-    call, this module's one hand-written render path that funnels
-    through none of `print_table`/`print_error`/`_build_summary_table`.
+    third-party text that must not be interpreted as markup:
+    `render_explanation` is this module's one hand-written render path
+    that funnels through none of `print_table`/`print_error`/
+    `_build_summary_table`.
     """
     if item.code in _BYTE_RATE_EVIDENCE_CODES and isinstance(item.value, int):
-        return format_byte_rate(item.value)
+        return Text(format_byte_rate(item.value))
     if item.code == "progress" and isinstance(item.value, float):
-        return f"{item.value * 100:.1f}%"
+        return Text(f"{item.value * 100:.1f}%")
     if item.value is None:
-        return ""
-    return escape(str(item.value))
+        return Text()
+    return literal(str(item.value))
 
 
 def render_explanation(report: ExplanationReport) -> None:
@@ -832,8 +862,13 @@ def render_explanation(report: ExplanationReport) -> None:
     """
     style = _EXPLANATION_SEVERITY_STYLES[report.overall_severity]
     console.print(
-        f"[bold]{report.target_type.capitalize()}[/bold] · "
-        f"{escape(report.target_identity)}"
+        _highlighted(
+            Text.assemble(
+                (report.target_type.capitalize(), "bold"),
+                " · ",
+                literal(report.target_identity),
+            )
+        )
     )
     console.print(
         f"Severity · [{style}]{report.overall_severity.value}[/{style}]"
@@ -846,34 +881,50 @@ def render_explanation(report: ExplanationReport) -> None:
     if not report.findings or report.summary != report.findings[0].explanation:
         console.print()
         console.print("[bold]Summary[/bold]")
-        console.print(escape(report.summary))
+        console.print(_highlighted(literal(report.summary)))
 
     for finding in report.findings:
         console.print()
         finding_style = _EXPLANATION_SEVERITY_STYLES[finding.severity]
         console.print(
-            f"[{finding_style}]{finding.severity.value.upper()}"
-            f"[/{finding_style}] · [bold]{escape(finding.title)}[/bold]"
+            _highlighted(
+                Text.assemble(
+                    (finding.severity.value.upper(), finding_style),
+                    " · ",
+                    literal(finding.title, "bold"),
+                )
+            )
         )
-        console.print(f"  {escape(finding.explanation)}")
+        console.print(
+            _highlighted(Text.assemble("  ", literal(finding.explanation)))
+        )
 
         if finding.evidence:
             console.print("  [bold]Evidence[/bold]")
             for item in finding.evidence:
+                label = literal(item.label)
+                label.pad_right(max(20 - len(label), 0))
                 console.print(
-                    f"    {escape(item.label):<20} "
-                    f"{_format_evidence_value(item)}"
+                    _highlighted(
+                        Text.assemble(
+                            "    ", label, " ", _format_evidence_value(item)
+                        )
+                    )
                 )
 
         if finding.limitations:
             console.print("  [bold]Limitations[/bold]")
             for limitation in finding.limitations:
-                console.print(f"    {escape(limitation)}")
+                console.print(
+                    _highlighted(Text.assemble("    ", literal(limitation)))
+                )
 
         if finding.next_commands:
             console.print("  [bold]Consider[/bold]")
             for command in finding.next_commands:
-                console.print(f"    {escape(command)}")
+                console.print(
+                    _highlighted(Text.assemble("    ", literal(command)))
+                )
 
 
 def render_explanation_report(
