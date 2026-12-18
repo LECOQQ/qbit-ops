@@ -47,6 +47,14 @@ CLI_COMMAND_PATH: dict[MutationOperation, str] = {
 }
 
 
+def _status_after_apply(
+    incomplete: Callable[[], bool] | None,
+) -> MutationStatus:
+    if incomplete is not None and incomplete():
+        return MutationStatus.INCOMPLETE
+    return MutationStatus.APPLIED
+
+
 def run_mutation(
     *,
     operation: MutationOperation,
@@ -59,6 +67,7 @@ def run_mutation(
     confirmation_message: str | None = None,
     quiet: bool = False,
     details: Callable[[bool], None] | None = None,
+    incomplete: Callable[[], bool] | None = None,
 ) -> bool:
     """Run the shared confirm/apply/refuse flow for an already-built plan.
 
@@ -72,7 +81,9 @@ def run_mutation(
     json`, so stdout carries only the JSON payload. `details(applied)`
     lists what the plan touches: it runs after the preview summary, so
     it is on screen before any question, and again after the changes
-    were made.
+    were made. `incomplete()`, asked once the changes were made, says
+    that the server did not take them all: the summary then reads
+    `INCOMPLETE` and nothing says "Applied.".
     """
     policy = ExecutionPolicy(
         dry_run=dry_run,
@@ -105,7 +116,7 @@ def run_mutation(
 
     if decision is ExecutionDecision.APPLY_WITHOUT_PROMPT:
         apply_fn()
-        _print(MutationStatus.APPLIED)
+        _print(_status_after_apply(incomplete))
         if details is not None and not quiet:
             details(True)
         return True
@@ -124,11 +135,13 @@ def run_mutation(
         raise typer.Exit(code=ExitCode.SUCCESS)
 
     apply_fn()
+    status = _status_after_apply(incomplete)
     if not quiet:
-        _print(MutationStatus.APPLIED)
-        if details is not None:
-            details(True)
-        rendering.print_applied()
+        _print(status)
+        if status is MutationStatus.APPLIED:
+            if details is not None:
+                details(True)
+            rendering.print_applied()
     return True
 
 

@@ -101,6 +101,7 @@ class MutationStatus(StrEnum):
 
     PREVIEW = "preview"
     APPLIED = "applied"
+    INCOMPLETE = "incomplete"
     CANCELLED = "cancelled"
     NO_MATCH = "no_match"
     NO_CHANGES = "no_changes"

@@ -898,6 +898,9 @@ qbit-ops torrents import archive.zip --no-dry-run --yes   # actually import
   is asynchronous. Limit: before 2.14, qBittorrent answers `Ok.` as soon
   as one torrent of a batch (20 files) is added, so a partly refused
   batch cannot be seen there and its torrents are reported as imported.
+  When not every torrent is imported, the summary reads `INCOMPLETE`
+  instead of `APPLIED`, and the error text of the server is shown with
+  addresses removed and cut to a short length.
 - Exit code is non-zero if nothing is importable, an API call fails,
   qBittorrent refuses or leaves pending any torrent of the import, or
   any invalid file was found -- even in dry-run, so a broken input is

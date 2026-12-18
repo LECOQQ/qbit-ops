@@ -407,6 +407,123 @@ def test_import_failure_text_shows_control_characters_visibly(
     assert result.exit_code == ExitCode.ERROR
 
 
+def _hostile_error() -> RuntimeError:
+    # Built here, never a real value.
+    secret = "k" + "e" * 3 + "y9"
+    return RuntimeError(
+        f"bad http://tracker.example/announce?passkey={secret} and "
+        f"http://user:{secret}@host.example/x \x1b[31mred\nforged"
+    )
+
+
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_import_server_text_reaches_neither_text_nor_json_unsafe(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    output_format: str,
+) -> None:
+    _write_torrent(tmp_path, "sample")
+    client = FakeQbitClient(torrents_add_error=_hostile_error())
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [
+            "torrents",
+            "import",
+            str(tmp_path),
+            "--no-dry-run",
+            "--yes",
+            "--format",
+            output_format,
+        ],
+    )
+
+    shown = result.stdout + result.stderr
+    assert "forged" in shown
+    for leaked in ("tracker.example", "keeey9", "host.example", "\x1b"):
+        assert leaked not in shown
+    assert result.exit_code == ExitCode.ERROR
+
+
+@pytest.mark.parametrize("answer_kind", ["fails", "partial"])
+@pytest.mark.parametrize("assume_yes", [True, False])
+def test_import_refused_screen_never_says_applied(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    answer_kind: str,
+    assume_yes: bool,
+) -> None:
+    first = _write_torrent(tmp_path, "a")
+    _write_torrent(tmp_path, "b")
+    answer: Any = "Fails."
+    if answer_kind == "partial":
+        answer = {
+            "success_count": 1,
+            "failure_count": 1,
+            "pending_count": 0,
+            "added_torrent_ids": [decode_torrent(first.read_bytes()).info_hash],
+        }
+    configure_qbit_backend(client=FakeQbitClient(torrents_add_answer=answer))
+    args = ["torrents", "import", str(tmp_path), "--no-dry-run"]
+    if assume_yes:
+        args.append("--yes")
+    else:
+        _make_interactive(monkeypatch)
+
+    result = runner.invoke(app, args, input="y\n")
+
+    assert "INCOMPLETE" in result.stdout
+    assert "APPLIED" not in result.stdout
+    assert "Applied." not in result.stdout
+    assert result.exit_code == ExitCode.ERROR
+
+
+def test_import_complete_screen_still_says_applied(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _write_torrent(tmp_path, "a")
+    configure_qbit_backend(client=FakeQbitClient())
+    _make_interactive(monkeypatch)
+
+    result = runner.invoke(
+        app,
+        ["torrents", "import", str(tmp_path), "--no-dry-run"],
+        input="y\n",
+    )
+
+    assert "APPLIED" in result.stdout
+    assert "Applied." in result.stdout
+    assert "INCOMPLETE" not in result.stdout
+
+
+def test_import_lists_ten_refused_files_then_counts_the_rest(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+) -> None:
+    for index in range(12):
+        _write_torrent(tmp_path, f"t{index:02d}")
+    configure_qbit_backend(client=FakeQbitClient(torrents_add_answer="Fails."))
+
+    result = runner.invoke(
+        app, ["torrents", "import", str(tmp_path), "--no-dry-run", "--yes"]
+    )
+
+    listed = [
+        line for line in result.stderr.splitlines() if ".torrent:" in line
+    ]
+    assert len(listed) == 10
+    assert "and 2 more" in result.stderr
+    assert "0 of 12" in result.stderr
+
+
 # --- JSON output ------------------------------------------------------------
 
 
