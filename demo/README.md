@@ -9,7 +9,7 @@ The TUI only ever points at the first instance (the "seeder"). The
 second ("leecher") exists purely to give the seeder a real peer to
 transfer with, so the Overview's rate graph has actual bytes/s to plot
 instead of a flat line. The third answers the fixtures' announce URLs,
-so the Trackers page has a list rather than nothing.
+so the Overview's Trackers window has a list rather than nothing.
 
 ## Prerequisites
 
@@ -75,7 +75,7 @@ copied. The fourth resolves nowhere.
 | `tracker-error.example` | 2 | 404, on a path the service rejects |
 | `tracker-dead.invalid` | 1 | never resolves |
 
-The spread is uneven on purpose: the Trackers page is worth showing when
+The spread is uneven on purpose: the Trackers window is worth showing when
 it ranks, and the two failing hosts fail differently, so `trackers
 status` reports an error distinct from a non-answer.
 
@@ -114,7 +114,7 @@ frame is paid for.
   fails loudly instead of silently doing nothing.
 - **`make demo-record` fails with "vhs not found"**: install VHS separately;
   it is never a Python dependency of this project.
-- **The Trackers page looks wrong**: check `docker logs qbit-ops-demo-tracker`.
+- **The Trackers window looks wrong**: check `docker logs qbit-ops-demo-tracker`.
   `tracker-dead.invalid` is *supposed* to show critical/unreachable.
 - **The wordmark renders small**: the full mark needs a 58-column identity
   column, which lands around 140 terminal columns. Both tapes set a width
