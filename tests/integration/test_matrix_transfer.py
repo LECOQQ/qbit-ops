@@ -71,6 +71,32 @@ def test_limits_round_down_to_whole_kib(client):
     )
 
 
+def test_speed_limits_endpoints_share_the_unit_and_rounding_of_preferences(
+    client,
+):
+    """The two endpoints exist from Web API 2.16.0."""
+    web_api = tuple(int(n) for n in client.app_web_api_version().split("."))
+    if web_api < (2, 16, 0):
+        pytest.skip("transfer/setSpeedLimits needs Web API 2.16.0")
+
+    client.transfer_set_speed_limits(
+        upload_limit=3 * _MIB,
+        download_limit=5000,
+        alt_upload_limit=_MIB,
+        alt_download_limit=1500,
+    )
+
+    expected = {
+        "up_limit": 3 * _MIB,
+        "dl_limit": 4096,
+        "alt_up_limit": _MIB,
+        "alt_dl_limit": 1024,
+    }
+    assert dict(client.transfer_speed_limits()) == expected
+    preferences = client.app_preferences()
+    assert {key: preferences[key] for key in expected} == expected
+
+
 def test_limit_writes_leave_the_other_pair_and_the_mode_alone(client):
     set_alternative_mode(client, False)
     set_global_limits(client, SpeedLimits(3 * _MIB, _MIB))
