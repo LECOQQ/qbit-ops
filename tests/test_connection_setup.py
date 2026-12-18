@@ -524,6 +524,22 @@ def test_collect_survives_a_project_env_file_that_cannot_be_read(
     assert [source.kind for source in sources] == [MaskingKind.ENVIRONMENT]
 
 
+def test_collect_reports_a_key_in_the_project_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    working_directory = _isolate_configuration_sources(monkeypatch, tmp_path)
+    (working_directory / PROJECT_ENV_FILE).write_text(
+        f"QBIT_API_KEY={_KEY}\n", encoding="utf-8"
+    )
+
+    sources = collect_masking_sources(get_user_env_file())
+
+    assert [(s.kind, s.variable) for s in sources] == [
+        (MaskingKind.PROJECT_ENV_FILE, "QBIT_API_KEY")
+    ]
+    assert _KEY not in sources[0].message
+
+
 def test_collect_reports_an_exported_variable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
