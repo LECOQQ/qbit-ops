@@ -392,7 +392,7 @@ def test_import_failure_text_shows_control_characters_visibly(
     configure_qbit_backend,
     tmp_path: Path,
 ) -> None:
-    _write_torrent(tmp_path, "a\x1b[31mb")
+    _write_torrent(tmp_path, "a\x1b[31mb\nImport incomplete: 99 of 99")
     configure_qbit_backend(client=FakeQbitClient(torrents_add_answer="Fails."))
 
     result = runner.invoke(
@@ -400,6 +400,10 @@ def test_import_failure_text_shows_control_characters_visibly(
     )
 
     assert "\x1b" not in result.stderr
+    assert not any(
+        line.startswith("Import incomplete: 99")
+        for line in result.stderr.splitlines()
+    )
     assert result.exit_code == ExitCode.ERROR
 
 
