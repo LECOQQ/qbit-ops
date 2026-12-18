@@ -86,6 +86,8 @@ def test_copy_confirmed_by_zero_exit_and_hash_goes_on_stdin() -> None:
     ((command, kwargs),) = runner.calls
     assert command == ("wl-copy",)
     assert kwargs["input"] == "a" * 40
+    assert kwargs["stdout"] == subprocess.DEVNULL
+    assert kwargs["stderr"] == subprocess.DEVNULL
 
 
 def test_copy_falls_through_to_xclip_when_wl_copy_fails() -> None:
