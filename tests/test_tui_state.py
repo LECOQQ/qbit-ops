@@ -513,16 +513,16 @@ def test_search_is_tolerant_of_accents_punctuation_and_word_order() -> None:
     substring match -- accents, punctuation, and word order are now
     handled, unlike before."""
     client = FakeQbitClient(
-        torrents=[make_torrent(name="Linux's LTS with the Pré")]
+        torrents=[make_torrent(name="L'Ubuntu LTS Pré")]
     )
     controller = _controller(client)
     controller.refresh()
 
-    controller.set_search("lts linux")
+    controller.set_search("pre ubuntu")
 
     assert controller.state.visible is not None
     assert [t.name for t in controller.state.visible.matched] == [
-        "Linux's LTS with the Pré"
+        "L'Ubuntu LTS Pré"
     ]
 
 
