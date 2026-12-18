@@ -155,7 +155,7 @@ REPRESENTATIVE_COMMAND_OPTIONS: dict[str, set[str]] = {
         "--new-passkey-stdin",
         "--dry-run",
     },
-    "backup export": {"--format", "--match"},
+    "backup export": {"--format", "--match", "--output"},
     "backup diff": set(),
     "backup restore": {"--dry-run", "--yes", "--format"},
     "trackers export": {"--format"},

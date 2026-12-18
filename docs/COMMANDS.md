@@ -109,7 +109,7 @@ qbit-ops torrents import ubuntu.torrent
 qbit-ops torrents import ./torrents/ --recursive
 qbit-ops torrents import archive.zip --category movies --save-path /downloads
 qbit-ops torrents import archive.zip --no-dry-run --yes --start
-qbit-ops backup export --format json > export.json
+qbit-ops backup export --output export.json
 qbit-ops backup restore export.json --no-dry-run --yes
 qbit-ops torrents delete --category radarr-old --no-dry-run --yes
 qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
@@ -886,10 +886,21 @@ the target instance, matched by hash. It never adds a torrent absent
 locally -- use `torrents import` for that.
 
 ```bash
-qbit-ops backup export --format json > export.json
+qbit-ops backup export --output export.json
 qbit-ops backup restore export.json                        # dry-run
 qbit-ops backup restore export.json --no-dry-run --yes
 ```
+
+- 🔑 The export holds the raw tracker announce URLs, including your
+  personal tracker keys (passkeys): keep it like a password.
+- 📝 `--output FILE` writes JSON (or JSONL with `--format jsonl`) to
+  `FILE`, created `0600` and replaced atomically; an existing file or
+  symlink at that path is replaced, and a failure leaves no partial
+  file. Only the counts and the path go to stdout. A table cannot be
+  written to a file, so `--format table` with `--output` is refused.
+- 🖥️ `backup export --format json` still prints the full export to
+  stdout; redirecting it creates the file with your default
+  permissions, so prefer `--output`.
 
 - 🧪 Dry-run by default; real execution needs `--no-dry-run` and
   (non-interactively) `--yes`, like every other medium-risk mutation.
