@@ -11,6 +11,7 @@ only asserts the shared contract layered on top of them.
 """
 
 import ast
+import io
 import json
 import os
 import subprocess
@@ -636,6 +637,32 @@ def test_print_error_neutralizes_controls_but_keeps_its_own_lines() -> None:
     assert result.returncode == 0, result.stderr
     _assert_no_control_characters(result.stderr)
     assert "first\nsecond" in result.stderr
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_consoles_filter_unescaped_text_and_keep_rich_styling(
+    capsys: pytest.CaptureFixture[str],
+    stream: str,
+) -> None:
+    from qbit_ops.cli import rendering
+
+    target = rendering.console if stream == "stdout" else rendering.err_console
+
+    target.print(_HOSTILE_TEXT, markup=False)
+    captured = getattr(
+        capsys.readouterr(), "out" if stream == "stdout" else "err"
+    )
+    _assert_no_control_characters(captured)
+    assert "\\x9b2J" in captured
+
+    styled = io.StringIO()
+    safe_console = type(target)(
+        file=styled, force_terminal=True, color_system="standard"
+    )
+    safe_console.print("[bold red]x\x1b[2Jy[/bold red]", highlight=False)
+    assert "\x1b[1;31m" in styled.getvalue()
+    assert "x\\x1b[2Jy" in styled.getvalue()
+    assert "\x1b[2J" not in styled.getvalue()
 
 
 @pytest.mark.parametrize("output_format", ["json", "jsonl"])
