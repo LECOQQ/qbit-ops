@@ -55,10 +55,10 @@ def test_normalization_uses_unicode_word_class_not_ascii() -> None:
     """The character class is `[\\W_]`, never `[^0-9a-z]` -- CJK and
     Cyrillic text must stay tokenizable by more than embedded digits."""
     assert (
-        normalize_search_text("千と千尋の神隠し.2001.1080p")
-        == "千と千尋の神隠し 2001 1080p"
+        normalize_search_text("日本語の見本.2001.1080p")
+        == "日本語の見本 2001 1080p"
     )
-    assert normalize_search_text("Война.и.мир.1966") == "воина и мир 1966"
+    assert normalize_search_text("Новый.и.тест.1966") == "новыи и тест 1966"
 
 
 def test_normalization_folds_separators_to_space() -> None:
@@ -389,11 +389,11 @@ def test_final_tie_break_is_name_casefold_then_hash() -> None:
 
 def test_final_tie_break_uses_name_casefold_before_hash() -> None:
     corpus = [
-        _snapshot(hash=HASH_B, name="Zebra Lts Linux"),  # all_tokens
-        _snapshot(hash=HASH_A, name="Alpha Lts Linux"),  # same tier, same len
+        _snapshot(hash=HASH_A, name="Zebra Lts Linux"),  # all_tokens
+        _snapshot(hash=HASH_B, name="Alpha Lts Linux"),  # same tier, same len
     ]
     results = _search(corpus, "linux lts")
-    assert _hashes(results) == (HASH_A, HASH_B)
+    assert _hashes(results) == (HASH_B, HASH_A)
 
 
 # --- AC5: raising mode only adds results, never reorders or removes -------
