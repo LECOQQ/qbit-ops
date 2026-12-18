@@ -97,6 +97,8 @@ class MutationStatus(StrEnum):
 
     `NO_MATCH` and `NO_CHANGES` are reported before any `ExecutionDecision`
     is made -- an empty or already-satisfied plan is never shown as `APPLIED`.
+    `INCOMPLETE` is an applied plan the server did not take in full: only
+    `torrents import` reports it, when a torrent was refused or is pending.
     """
 
     PREVIEW = "preview"

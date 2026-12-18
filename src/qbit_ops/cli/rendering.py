@@ -2258,7 +2258,8 @@ MAX_DISPLAYED_IMPORT_FAILURES = 10
 
 
 def print_import_outcome(result: TorrentImportResult | None) -> None:
-    """Say which torrents qBittorrent did not confirm, after "Applied"."""
+    """Say which torrents qBittorrent did not confirm, below the summary
+    that reads `INCOMPLETE`."""
     if result is None or not (result.failed or result.pending_hashes):
         return
     total = (
