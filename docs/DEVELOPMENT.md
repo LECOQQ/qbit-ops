@@ -391,6 +391,13 @@ make test-docker                                 # confirm all matrix entries pa
 python3 scripts/check_qbit_matrix_freshness.py   # flag a STALE matrix (informational only)
 ```
 
+CI runs `make check-image` and `make check-install-script` (the `image`
+and `installer` jobs of `ci.yml`) on every push to `main` and on the
+merge queue, never on a pull request: a broken image or installer fails
+a run on `main` rather than showing after a publication.
+`publish-container.yml` builds the image for the runner's architecture
+and runs `--version` on it before it logs in to GHCR.
+
 ## Publishing to PyPI
 
 Users install from PyPI (`uv tool install qbit-ops`), so every release
