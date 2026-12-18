@@ -21,6 +21,8 @@ from packaging.version import InvalidVersion, Version
 from qbit_core.config import (
     ANY_CREDENTIALS,
     HOST_VARIABLE,
+    PASSWORD_VARIABLE,
+    USER_VARIABLE,
     QbitConfig,
     credential_names,
 )
@@ -508,7 +510,7 @@ def _connectivity_checks(
                         f"Verify {credential_names(config)}."
                         + (
                             " A key needs qBittorrent 5.2 or newer; an older "
-                            "one takes QBIT_USER and QBIT_PASSWORD."
+                            f"one takes {USER_VARIABLE} and {PASSWORD_VARIABLE}."
                             if config is not None and config.api_key
                             else ""
                         )
