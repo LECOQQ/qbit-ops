@@ -140,6 +140,18 @@ def _run_gh(args: Sequence[str]) -> str:
     ).stdout
 
 
+def _is_well_formed(issue: object) -> bool:
+    """An issue as asked of `gh`: an integer number, a text title, an author
+    that is an object (or null, or absent)."""
+    return (
+        isinstance(issue, dict)
+        and isinstance(issue.get("number"), int)
+        and not isinstance(issue["number"], bool)
+        and isinstance(issue.get("title"), str)
+        and isinstance(issue.get("author"), dict | None)
+    )
+
+
 def _is_bot_issue(issue: dict) -> bool:
     """True when `gh issue list --json author` says the Actions bot opened it.
 
@@ -197,9 +209,11 @@ def report_stale_issue(
             ]
         )
     )
-    if not isinstance(listing, list):
+    if not isinstance(listing, list) or not all(
+        _is_well_formed(issue) for issue in listing
+    ):
         raise ReportError(
-            f"gh answered a {type(listing).__name__}, not a list of issues"
+            "gh did not answer a list of issues (number, title, author)"
         )
     open_numbers = sorted(
         issue["number"]

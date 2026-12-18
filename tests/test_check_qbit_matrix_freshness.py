@@ -7,8 +7,8 @@ All network access is mocked, so this runs in the ordinary offline
 from __future__ import annotations
 
 import json
-import os
 import re
+import shutil
 import subprocess
 import types
 from pathlib import Path
@@ -154,57 +154,6 @@ def test_main_distinguishes_network_failure_from_staleness(capsys) -> None:
     assert exit_code == 2
     assert "UNKNOWN" in out
     assert "STALE" not in out
-
-
-def _run_shell_pattern(
-    pattern: str, script_exit_code: int
-) -> subprocess.CompletedProcess:
-    """Run one CI-step shell fragment under `bash -e {0}`, as GitHub
-    Actions executes a `run:` block."""
-    script = f"""
-set -e
-fake_check() {{ return {script_exit_code}; }}
-{pattern}
-echo "STEP_COMPLETED exit_code=$exit_code"
-"""
-    return subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, timeout=10
-    )
-
-
-def test_sabotage_bash_dash_e_swallows_the_bare_exit_code_capture() -> None:
-    """Under `bash -e`, a script line that exits non-zero aborts the step
-    before `exit_code=$?` ever runs."""
-    result = _run_shell_pattern(
-        pattern="fake_check\nexit_code=$?", script_exit_code=1
-    )
-    assert result.returncode == 1
-    assert "STEP_COMPLETED" not in result.stdout
-
-
-def test_corrected_pattern_captures_the_exit_code_under_bash_dash_e() -> None:
-    """`|| exit_code=$?` lets `bash -e` continue past a non-zero exit while
-    still capturing the real code."""
-    stale = _run_shell_pattern(
-        pattern="fake_check || exit_code=$?\nexit_code=${exit_code:-0}",
-        script_exit_code=1,
-    )
-    assert stale.returncode == 0
-    assert "STEP_COMPLETED exit_code=1" in stale.stdout
-
-    unknown = _run_shell_pattern(
-        pattern="fake_check || exit_code=$?\nexit_code=${exit_code:-0}",
-        script_exit_code=2,
-    )
-    assert unknown.returncode == 0
-    assert "STEP_COMPLETED exit_code=2" in unknown.stdout
-
-    fresh = _run_shell_pattern(
-        pattern="fake_check || exit_code=$?\nexit_code=${exit_code:-0}",
-        script_exit_code=0,
-    )
-    assert fresh.returncode == 0
-    assert "STEP_COMPLETED exit_code=0" in fresh.stdout
 
 
 def test_freshness_check_never_writes_to_the_matrix_manifest(tmp_path) -> None:
@@ -421,6 +370,11 @@ def _main_with_listing(answer) -> tuple[int, list[list[str]]]:
         "null",
         "",
         "[1]",
+        '[{"title": 17}]',
+        '[{"number": 7, "title": 17}]',
+        '[{"number": "7", "title": "t"}]',
+        '[{"number": true, "title": "t"}]',
+        '[{"number": 7, "title": "t", "author": "bot"}]',
         UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
     ],
 )
@@ -515,9 +469,16 @@ def _writes_issues(permissions) -> bool:
     )
 
 
-_REPORT_CALL = (
-    "run python3 scripts/check_qbit_matrix_freshness.py --report-issue"
-)
+# What the fake `poetry` writes for the one call the step must make: a marker,
+# then each argument on its own line.
+_REPORT_CALL = [
+    "CALL",
+    "ARG run",
+    "ARG python3",
+    "ARG scripts/check_qbit_matrix_freshness.py",
+    "ARG --report-issue",
+]
+_ABSOLUTE_PATH = re.compile(r"(^|[\s;&|(=`\"'])/[A-Za-z.]")
 # The exit code of the script -> the exit code the step must end with.
 _STEP_EXIT_CODES = {0: 0, 1: 0, 2: 0, 3: 3, 7: 7}
 
@@ -542,30 +503,77 @@ def _report_step_problems(workflow: dict, tmp_path: Path) -> list[str]:
             f"job if {job.get('if')!r}"
         )
 
+    run = str(step["run"])
+    if _ABSOLUTE_PATH.search(run):
+        # A path with a slash is never looked up in the PATH: it would reach
+        # a program of the machine the bench does not hold.
+        problems.append("absolute-path: the step runs a command by its path")
+
+    # The bench is closed: bash by its absolute path, an environment built
+    # from nothing, a PATH that holds the test folder alone (where only the
+    # fake `poetry` is), that folder as the working directory. Any other
+    # command is not found, and the handler writes its name down, so that a
+    # trailing `|| true` cannot hide it.
+    bash = shutil.which("bash")
+    assert bash is not None
     fake_poetry = tmp_path / "poetry"
     fake_poetry.write_text(
-        '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$FAKE_CALLS"\n'
+        f"#!{bash}\n"
+        "printf 'CALL\\n' >> \"$FAKE_CALLS\"\n"
+        'for argument in "$@"; do printf \'ARG %s\\n\' "$argument" '
+        '>> "$FAKE_CALLS"; done\n'
         'exit "$FAKE_EXIT"\n',
         encoding="utf-8",
     )
     fake_poetry.chmod(0o755)
+    not_found = (
+        "command_not_found_handle() "
+        '{ printf \'%s\\n\' "$1" >> "$FAKE_MISSING"; return 127; }\n'
+    )
     for script_code, step_code in _STEP_EXIT_CODES.items():
         calls = tmp_path / f"calls-{script_code}"
-        done = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c"]
-            + [str(step["run"])],
-            env={
-                "PATH": f"{tmp_path}:{os.environ['PATH']}",
-                "FAKE_CALLS": str(calls),
-                "FAKE_EXIT": str(script_code),
+        missing = tmp_path / f"missing-{script_code}"
+        environment = {
+            **{key: f"fake-{key}" for key in step.get("env", {})},
+            **{
+                name: str(tmp_path / name.lower())
+                for name in (
+                    "GITHUB_OUTPUT",
+                    "GITHUB_ENV",
+                    "GITHUB_PATH",
+                    "GITHUB_STEP_SUMMARY",
+                    "GITHUB_WORKSPACE",
+                )
             },
+            "PATH": str(tmp_path),
+            "HOME": str(tmp_path),
+            "FAKE_CALLS": str(calls),
+            "FAKE_MISSING": str(missing),
+            "FAKE_EXIT": str(script_code),
+        }
+        done = subprocess.run(
+            [bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c"]
+            + [not_found + run],
+            env=environment,
+            cwd=tmp_path,
             capture_output=True,
             text=True,
             timeout=10,
         )
-        made = calls.read_text(encoding="utf-8") if calls.exists() else ""
-        if made != _REPORT_CALL + "\n":
+        made = (
+            calls.read_text(encoding="utf-8").splitlines()
+            if calls.exists()
+            else []
+        )
+        if made != _REPORT_CALL:
             problems.append(f"no-report-call: poetry received {made!r}")
+        lost = (
+            missing.read_text(encoding="utf-8").split()
+            if missing.exists()
+            else []
+        )
+        if lost:
+            problems.append(f"command-not-found: {lost!r}")
         if done.returncode != step_code:
             problems.append(
                 f"exit-code: the check exiting {script_code} ends the step "
@@ -648,6 +656,7 @@ def test_the_workflow_keeps_its_guarantees(tmp_path) -> None:
 
 
 _RUN_LINE = "check_qbit_matrix_freshness.py --report-issue || exit_code=$?"
+_CALL_LINE = "poetry run python3 scripts/" + _RUN_LINE
 
 
 @pytest.mark.parametrize(
@@ -683,6 +692,46 @@ _RUN_LINE = "check_qbit_matrix_freshness.py --report-issue || exit_code=$?"
             _RUN_LINE,
             "check_qbit_matrix_freshness.py || exit_code=$?\n"
             "          echo --report-issue",
+        ),
+        (
+            "no-report-call",
+            "python3 scripts/check_qbit_matrix_freshness.py --report-issue",
+            "python3 'scripts/check_qbit_matrix_freshness.py --report-issue'",
+        ),
+        (
+            "no-report-call",
+            _CALL_LINE,
+            f"{_CALL_LINE}\n          {_CALL_LINE}",
+        ),
+        (
+            "command-not-found",
+            _CALL_LINE,
+            f"gh issue create --title t --body b\n          {_CALL_LINE}",
+        ),
+        (
+            "command-not-found",
+            _CALL_LINE,
+            f"python3 -c pass\n          {_CALL_LINE}",
+        ),
+        (
+            "command-not-found",
+            _CALL_LINE,
+            f"gh issue create --title t || true\n          {_CALL_LINE}",
+        ),
+        (
+            "command-not-found",
+            _CALL_LINE,
+            f"python3 -c pass || true\n          {_CALL_LINE}",
+        ),
+        (
+            "absolute-path",
+            _CALL_LINE,
+            f"/usr/bin/gh issue create || true\n          {_CALL_LINE}",
+        ),
+        (
+            "exit-code",
+            "--report-issue || exit_code=$?",
+            "--report-issue",
         ),
         (
             "step-disabled",
