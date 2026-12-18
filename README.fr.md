@@ -99,7 +99,10 @@ QBIT_PASSWORD=…
 
 Viser plusieurs instances tient en une variable : `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
 passe avant un `.env` local au projet, qui passe avant le fichier de
-l'utilisateur.
+l'utilisateur. `QBIT_OPS_ENV_FILE` ne compte que s'il vient du shell. Dès que
+le shell exporte l'une de `QBIT_HOST`, `QBIT_USER` ou `QBIT_PASSWORD`, aucune
+des trois n'est lue dans le `.env` local au projet, et qbit-ops le dit sur
+stderr : exporter les trois, ou passer par `QBIT_OPS_ENV_FILE`.
 
 Ensuite :
 
