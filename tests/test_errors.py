@@ -14,15 +14,17 @@ import ast
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import typer
+from rich.cells import cell_len
 from typer.testing import CliRunner
 
-from qbit_core.errors import AppError, ErrorCategory
+from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
 from tests.support import FakeQbitClient, make_torrent
@@ -495,8 +497,11 @@ def test_error_to_a_pipe_is_not_hard_wrapped() -> None:
 _HOSTILE_TEXT = (
     "a\x1b[1A\x1b[2K b\x1b[2J c\x1b]52;c;ZXZpbA==\x1b\\ d"
     "\x1b]52;c;ZXZpbA==\x07 e\x9b2J f\x9d52;c;ZXZpbA==\x9c g\x7f h"
-    "\nFORGED LINE"
+    "\nFORGED_LINE\tCELL"
 )
+# What the line break and the tab of `_HOSTILE_TEXT` must look like once
+# rendered: visible, inside the cell, not a line or a column of their own.
+_VISIBLE_LAYOUT = "\\x0aFORGED_LINE\\x09CELL"
 _FORBIDDEN_CHARACTERS = (
     {chr(code) for code in range(0x20)} - {"\n", "\t"}
     | {chr(0x7F)}
@@ -509,9 +514,12 @@ def _assert_no_control_characters(stream: str) -> None:
     assert leaked == [], f"control characters leaked: {leaked!r}"
 
 
-def _assert_no_forged_line(stream: str) -> None:
+def _assert_layout_is_visible(stream: str) -> None:
+    """The break and the tab sit visibly inside the text, forging no line."""
+    assert _VISIBLE_LAYOUT in stream
     assert not any(
-        line.startswith("FORGED LINE") for line in stream.splitlines()
+        line.strip(" │").startswith("FORGED_LINE")
+        for line in stream.splitlines()
     )
 
 
@@ -528,7 +536,7 @@ def test_torrent_name_control_characters_do_not_reach_stdout(
     assert result.exit_code == 0
     _assert_no_control_characters(result.stdout)
     assert "\\x1b" in result.stdout
-    _assert_no_forged_line(result.stdout)
+    _assert_layout_is_visible(result.stdout)
 
 
 def test_tracker_message_control_characters_do_not_reach_stdout(
@@ -563,7 +571,7 @@ def test_tracker_message_control_characters_do_not_reach_stdout(
 
         _assert_no_control_characters(result.stdout)
         assert "\\x1b" in result.stdout, argv
-        _assert_no_forged_line(result.stdout)
+        _assert_layout_is_visible(result.stdout)
 
 
 def test_server_error_and_torrent_name_do_not_reach_stderr_raw(
@@ -598,7 +606,7 @@ def test_server_error_and_torrent_name_do_not_reach_stderr_raw(
     assert "Failed to add tracker" in result.stderr
     _assert_no_control_characters(result.stderr)
     assert "\\x9b" in result.stderr
-    _assert_no_forged_line(result.stderr)
+    _assert_layout_is_visible(result.stderr)
 
 
 def test_ambiguous_hash_error_does_not_write_raw_names_to_stderr(
@@ -618,25 +626,264 @@ def test_ambiguous_hash_error_does_not_write_raw_names_to_stderr(
 
     assert "matches multiple torrents" in result.stderr
     _assert_no_control_characters(result.stderr)
-    _assert_no_forged_line(result.stderr)
+    _assert_layout_is_visible(result.stderr)
 
 
-def test_print_error_neutralizes_controls_but_keeps_its_own_lines() -> None:
-    script = (
-        "from qbit_ops.cli.rendering import print_error\n"
-        "print_error('first\\nsecond\\tcolumn \\x1b[2J \\x9b2J')\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parent.parent,
-        env={**os.environ, "COLUMNS": "80"},
-    )
+def test_print_error_is_strict_unless_the_caller_keeps_the_layout(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from qbit_ops.cli import rendering
 
-    assert result.returncode == 0, result.stderr
+    message = "first\nsecond\tcolumn \x1b[2J \x9b2J"
+
+    rendering.print_error(message)
+    strict = capsys.readouterr().err
+    rendering.print_error(message, keep_layout=True)
+    laid_out = capsys.readouterr().err
+
+    _assert_no_control_characters(strict)
+    assert "first\\x0asecond\\x09column" in strict
+    _assert_no_control_characters(laid_out)
+    assert "first\nsecond" in laid_out
+    assert "\\x1b[2J \\x9b2J" in laid_out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["connection", "check"],
+        ["status"],
+        ["torrents", "delete", "--all", "--no-dry-run", "--yes"],
+    ],
+    ids=["connection-check", "status", "torrents-delete"],
+)
+def test_server_error_text_cannot_forge_a_line_on_stderr(
+    runner: CliRunner,
+    configure_qbit_backend,
+    argv: list[str],
+) -> None:
+    error_text = "failure\x9b2J\nFORGED_LINE\tCOLUMN"
+    if argv[0] == "torrents":
+        configure_qbit_backend(
+            client=FakeQbitClient(
+                torrents=[make_torrent()],
+                torrents_delete_error=OSError(error_text),
+            )
+        )
+    else:
+        configure_qbit_backend(client_error=QbitConnectionError(error_text))
+
+    result = runner.invoke(app, argv)
+
     _assert_no_control_characters(result.stderr)
-    assert "first\nsecond" in result.stderr
+    assert "failure\\x9b2J\\x0aFORGED_LINE\\x09COLUMN" in result.stderr
+    assert not any(
+        line.startswith("FORGED_LINE") for line in result.stderr.splitlines()
+    )
+
+
+@pytest.fixture
+def styled_consoles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[io.StringIO, io.StringIO]:
+    """Swap both consoles for coloured ones, so hyperlinks can be emitted."""
+    from qbit_ops.cli import rendering
+
+    out, err = io.StringIO(), io.StringIO()
+    for name, buffer in (("console", out), ("err_console", err)):
+        monkeypatch.setattr(
+            rendering,
+            name,
+            rendering._SafeConsole(
+                file=buffer,
+                force_terminal=True,
+                color_system="standard",
+                no_color=False,
+                width=200,
+                soft_wrap=True,
+            ),
+        )
+    return out, err
+
+
+def _without_style_codes(stream: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*m", "", stream)
+
+
+def test_markup_in_a_server_error_does_not_become_a_hyperlink(
+    runner: CliRunner,
+    configure_qbit_backend,
+    styled_consoles: tuple[io.StringIO, io.StringIO],
+) -> None:
+    link = "[link=x\x1b\\\x9b2J]X[/link]"
+    configure_qbit_backend(client_error=QbitConnectionError(link))
+
+    runner.invoke(app, ["status"])
+
+    # The spinner of a coloured console writes its own cursor codes, so the
+    # check is on what the server text could carry.
+    plain = "".join(_without_style_codes(s.getvalue()) for s in styled_consoles)
+    assert "\x9b" not in plain
+    assert "\x1b]8" not in plain
+    assert "[link=x\\x1b" in plain
+
+
+def test_markup_in_a_doctor_message_does_not_become_a_hyperlink(
+    runner: CliRunner,
+    configure_qbit_backend,
+    styled_consoles: tuple[io.StringIO, io.StringIO],
+) -> None:
+    link = "[link=https://example.invalid/\x1b\\\x9b2J]X[/link]"
+    configure_qbit_backend(client=FakeQbitClient(qbittorrent_version=link))
+
+    runner.invoke(app, ["doctor"])
+
+    plain = _without_style_codes(styled_consoles[0].getvalue())
+    assert "doctor" in plain
+    _assert_no_control_characters(plain)
+    assert "\x1b]8" not in plain
+    assert "[link=https://example.invalid/" in plain
+
+
+def test_doctor_table_keeps_its_width_with_control_characters_in_a_message(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from qbit_ops.cli import rendering
+
+    monkeypatch.setattr(rendering.console, "width", 80)
+    hostile_version = "\x9b" * 12 + "AAAA\nFORGED_LINE"
+    configure_qbit_backend(
+        client=FakeQbitClient(qbittorrent_version=hostile_version)
+    )
+
+    result = runner.invoke(app, ["doctor"])
+
+    _assert_no_control_characters(result.stdout)
+    assert "\\x9b" in result.stdout
+    assert max(cell_len(line) for line in result.stdout.splitlines()) <= 80
+
+
+def test_backup_diff_keeps_one_tracker_per_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from qbit_core.features.backup import diff_backup_exports
+    from qbit_ops.cli import rendering
+    from tests.test_backup import _sample_export
+
+    report = diff_backup_exports(
+        _sample_export(normalized_trackers=["https://a.example/announce"]),
+        _sample_export(
+            normalized_trackers=[
+                "https://a.example/announce",
+                "https://b.example/announce",
+                "https://c.example/announce",
+            ]
+        ),
+    )
+
+    rendering.print_backup_diff(report)
+    lines = capsys.readouterr().out.splitlines()
+
+    assert "\\x0a" not in "\n".join(lines)
+    b_line = next(line for line in lines if "b.example" in line)
+    c_line = next(line for line in lines if "c.example" in line)
+    assert b_line != c_line
+
+
+def test_trackers_inspect_keeps_one_matching_endpoint_per_line(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    torrent = make_torrent()
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[torrent],
+            trackers_by_hash={
+                torrent["hash"]: [
+                    {
+                        "url": "https://tracker.example/announce",
+                        "status": 4,
+                        "msg": "alpha",
+                    },
+                    {
+                        "url": "https://tracker.example/other",
+                        "status": 4,
+                        "msg": "beta",
+                    },
+                ]
+            },
+        )
+    )
+
+    result = runner.invoke(
+        app,
+        ["trackers", "inspect", "--tracker", "https://tracker.example/x"],
+    )
+
+    assert "\\x0a" not in result.stdout
+    alpha = next(line for line in result.stdout.splitlines() if "alpha" in line)
+    beta = next(line for line in result.stdout.splitlines() if "beta" in line)
+    assert alpha != beta
+
+
+def test_multi_line_messages_written_by_qbit_ops_keep_their_layout(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent(), make_torrent(hash="b" * 40)],
+            trackers_by_hash={
+                make_torrent()["hash"]: [
+                    {"url": "https://tracker.example/one", "status": 2}
+                ],
+                "b" * 40: [{"url": "https://tracker.example/two", "status": 2}],
+            },
+        )
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "trackers",
+            "add-if-present",
+            "--source",
+            "tracker.example",
+            "--target",
+            "https://other.example/announce",
+        ],
+    )
+
+    lines = result.stderr.splitlines()
+    assert "\\x0a" not in result.stderr
+    assert "Refusing: 2 distinct identities" in lines[0]
+    assert lines[1] == ""
+    assert lines[-1].startswith("Choose one with --source-index")
+
+
+def test_tui_install_help_keeps_its_own_lines(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _fake_import(name: str, *args: object, **kwargs: object) -> object:
+        if name == "textual":
+            raise ModuleNotFoundError("No module named 'textual'")
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", _fake_import)
+
+    result = runner.invoke(app, ["tui"])
+
+    lines = result.stderr.splitlines()
+    assert "\\x0a" not in result.stderr
+    assert lines[1] == ""
+    assert lines[-1] == "  poetry install --extras tui"
 
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
@@ -657,7 +904,10 @@ def test_consoles_filter_unescaped_text_and_keep_rich_styling(
 
     styled = io.StringIO()
     safe_console = type(target)(
-        file=styled, force_terminal=True, color_system="standard"
+        file=styled,
+        force_terminal=True,
+        color_system="standard",
+        no_color=False,
     )
     safe_console.print("[bold red]x\x1b[2Jy[/bold red]", highlight=False)
     assert "\x1b[1;31m" in styled.getvalue()

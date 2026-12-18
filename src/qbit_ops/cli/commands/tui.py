@@ -91,6 +91,7 @@ def register(app: typer.Typer) -> None:
                 "From a repository checkout, for local development:\n"
                 "  poetry install --extras tui",
                 ErrorCategory.CONFIGURATION,
+                keep_layout=True,
             )
 
         from qbit_ops.tui.app import run_tui

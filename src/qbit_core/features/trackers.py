@@ -68,9 +68,6 @@ def make_control_characters_visible(
     return _CONTROL_CHARACTER_PATTERN.sub(replace, text)
 
 
-_visible = make_control_characters_visible
-
-
 def _failure_text(error: Exception) -> str:
     """Return a server error as one safe line, fit for a failure message."""
     return make_control_characters_visible(sanitize_tracker_text(str(error)))
@@ -749,7 +746,8 @@ def apply_tracker_addition(client: Any, plan: TrackerAdditionPlan) -> None:
             )
         except Exception as error:
             raise RuntimeError(
-                f"Failed to add tracker to torrent '{_visible(change.name)}' "
+                "Failed to add tracker to torrent "
+                f"'{make_control_characters_visible(change.name)}' "
                 f"({change.hash}): {_failure_text(error)}"
             ) from error
 
@@ -808,7 +806,7 @@ def apply_tracker_removal(client: Any, plan: TrackerRemovalPlan) -> None:
         except Exception as error:
             raise RuntimeError(
                 "Failed to remove tracker from torrent "
-                f"'{_visible(change.name)}' "
+                f"'{make_control_characters_visible(change.name)}' "
                 f"({change.hash}): {_failure_text(error)}"
             ) from error
 
@@ -909,7 +907,7 @@ def apply_tracker_replacement(
         except Exception as error:
             raise RuntimeError(
                 "Failed to replace tracker on torrent "
-                f"'{_visible(change.name)}' "
+                f"'{make_control_characters_visible(change.name)}' "
                 f"({change.hash}): {_failure_text(error)}"
             ) from error
 
@@ -1198,7 +1196,8 @@ def apply_tracker_passkey_replacement(
         except Exception as error:
             raise RuntimeError(
                 "Failed to update tracker passkey on torrent "
-                f"'{_visible(change.name)}' ({change.hash}): "
+                f"'{make_control_characters_visible(change.name)}' "
+                f"({change.hash}): "
                 f"{_failure_text(error)}"
             ) from error
 
@@ -1296,6 +1295,10 @@ def _ensure_distinct_tracker_identity(
         )
 
 
+class AmbiguousSourceError(RuntimeError):
+    """Refuse an ambiguous source with a multi-line message qbit-ops wrote."""
+
+
 @dataclass(frozen=True)
 class _SourceIdentityCandidate:
     """One distinct raw tracker URL an ambiguous source/tracker matches."""
@@ -1344,7 +1347,9 @@ def _redact_source_candidate(url: str) -> str:
     """
     identity = describe_tracker_url(url)
     scheme = f"{identity.scheme}://" if identity.scheme else ""
-    return f"{scheme}{identity.identity}{identity.path_shape or ''}"
+    return make_control_characters_visible(
+        f"{scheme}{identity.identity}{identity.path_shape or ''}"
+    )
 
 
 def _ambiguous_source_message(
@@ -1362,7 +1367,8 @@ def _ambiguous_source_message(
     )
     lines.append("")
     lines.append(
-        "Choose one with --source-index, or narrow the selection with a filter."
+        "Choose one with --source-index, or narrow the selection with a "
+        "filter."
     )
     return "\n".join(lines)
 
@@ -1390,7 +1396,7 @@ def _resolve_disambiguated_source_matcher(
         return matcher
 
     if source_index is None:
-        raise RuntimeError(_ambiguous_source_message(candidates))
+        raise AmbiguousSourceError(_ambiguous_source_message(candidates))
 
     if not 1 <= source_index <= len(candidates):
         raise RuntimeError(
