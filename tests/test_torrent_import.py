@@ -833,14 +833,18 @@ def test_apply_import_makes_an_unexpected_answer_safe(tmp_path: Path) -> None:
     _assert_safe(result.failed[0].message)
 
 
+@pytest.mark.parametrize(
+    "ends_at", [MAX_SERVER_TEXT_LENGTH - 3, MAX_SERVER_TEXT_LENGTH]
+)
 def test_apply_import_cuts_server_text_after_making_it_safe(
-    tmp_path: Path,
+    tmp_path: Path, ends_at: int
 ) -> None:
     client, plan, _ = _plan_of(tmp_path, 1)
-    # The credentials end exactly at the cut, the "@" lies after it: cut
+    # The credentials end exactly where the text could be cut (at the limit,
+    # or at the limit minus the three dots), the "@" lies after it: cut
     # first and what is left no longer looks like credentials.
     credentials = " user:keeey9"
-    padding = "x" * (MAX_SERVER_TEXT_LENGTH - len(credentials))
+    padding = "x" * (ends_at - len(credentials))
     client._answers = [RuntimeError(f"{padding}{credentials}@host.example/x")]
 
     result = apply_torrent_import(client, plan)
@@ -863,6 +867,46 @@ def test_apply_import_does_not_print_the_host_of_a_cut_connection(
 
     assert "nas.example" not in result.failed[0].message
     assert result.failed[0].message.strip()
+
+
+class _HttpRefusal(OSError):
+    """An HTTP error as the client library raises it: an OSError that
+    carries the status and the reason of the refusal."""
+
+    http_status_code = 415
+
+
+def test_apply_import_keeps_the_reason_of_an_http_error(tmp_path: Path) -> None:
+    client, plan, _ = _plan_of(tmp_path, 1)
+    client._answers = [_HttpRefusal("Torrent file is not valid")]
+
+    result = apply_torrent_import(client, plan)
+
+    assert "Torrent file is not valid" in result.failed[0].message
+    assert "could not be reached" not in result.failed[0].message
+
+
+def test_apply_import_makes_the_reason_of_an_http_error_safe(
+    tmp_path: Path,
+) -> None:
+    client, plan, _ = _plan_of(tmp_path, 1)
+    client._answers = [_HttpRefusal(_hostile_text())]
+
+    result = apply_torrent_import(client, plan)
+
+    _assert_safe(result.failed[0].message)
+
+
+def test_apply_import_reports_a_timeout_by_its_type_only(
+    tmp_path: Path,
+) -> None:
+    client, plan, _ = _plan_of(tmp_path, 1)
+    client._answers = [TimeoutError("Read timed out on nas.example:8080")]
+
+    result = apply_torrent_import(client, plan)
+
+    assert "TimeoutError" in result.failed[0].message
+    assert "nas.example" not in result.failed[0].message
 
 
 def test_import_batch_size_is_a_module_constant() -> None:
