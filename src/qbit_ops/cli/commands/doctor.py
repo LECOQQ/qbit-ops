@@ -1,5 +1,6 @@
 """Register the root-level `doctor` command."""
 
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -26,9 +27,11 @@ def _collect_doctor_report() -> DoctorReport:
     config: QbitConfig | None = None
     config_error: Exception | None = None
     ignored_credentials: tuple[str, ...] = ()
+    config_source: Path | None = None
     try:
         config = error_boundary.load_qbit_config()
         ignored_credentials = unused_credential_variables()
+        config_source = describe_connection_config_source()
     except ConfigError as error:
         config_error = error
 
@@ -56,7 +59,7 @@ def _collect_doctor_report() -> DoctorReport:
         connection_outcome=connection_outcome,
         connection_error=connection_error,
         client=client,
-        config_source=describe_connection_config_source(),
+        config_source=config_source,
         ignored_credentials=ignored_credentials,
     )
 

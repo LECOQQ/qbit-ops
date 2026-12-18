@@ -435,6 +435,20 @@ def test_collect_reports_a_project_env_file_in_the_working_directory(
     assert str(working_directory / PROJECT_ENV_FILE) in sources[0].message
 
 
+def test_collect_survives_a_project_env_file_that_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report comes after a save that worked: a working-directory
+    `.env` that is not text must not turn it into an error."""
+    working_directory = _isolate_configuration_sources(monkeypatch, tmp_path)
+    (working_directory / PROJECT_ENV_FILE).write_bytes(b"QBIT_HOST=\xff\xfe\n")
+    monkeypatch.setenv("QBIT_PASSWORD", "exported")
+
+    sources = collect_masking_sources(get_user_env_file())
+
+    assert [source.kind for source in sources] == [MaskingKind.ENVIRONMENT]
+
+
 def test_collect_reports_an_exported_variable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

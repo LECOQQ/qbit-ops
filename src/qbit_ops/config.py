@@ -368,15 +368,24 @@ def collect_masking_sources(target: Path) -> tuple[MaskingSource, ...]:
     The shell's environment and what `_resolve` finds in the current
     directory's `.env` are handed to `detect_masking_sources` for
     classification. A snapshot, not a prediction -- a shell opened later
-    with different exports is not covered.
+    with different exports is not covered. A file that cannot be read is
+    not a source it can report: it is left out, so a save that succeeded
+    does not end in an error.
     """
-    resolution = _resolve()
+    try:
+        resolution = _resolve()
+        project_file, project_names = (
+            resolution.project_file,
+            resolution.project_names,
+        )
+    except ConfigError:
+        project_file, project_names = None, ()
     return detect_masking_sources(
         target,
         environment=os.environ,
         explicit_env_file_variable=APP_ENV_FILE_VARIABLE,
-        project_env_file=resolution.project_file,
-        project_env_variables=resolution.project_names,
+        project_env_file=project_file,
+        project_env_variables=project_names,
     )
 
 
