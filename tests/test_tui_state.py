@@ -512,9 +512,7 @@ def test_search_is_tolerant_of_accents_punctuation_and_word_order() -> None:
     """The shared engine's `tokens` ladder (S7) replaces the old raw
     substring match -- accents, punctuation, and word order are now
     handled, unlike before."""
-    client = FakeQbitClient(
-        torrents=[make_torrent(name="L'Ubuntu LTS Pré")]
-    )
+    client = FakeQbitClient(torrents=[make_torrent(name="L'Ubuntu LTS Pré")])
     controller = _controller(client)
     controller.refresh()
 
