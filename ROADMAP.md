@@ -9,6 +9,10 @@
 > A line describes a capability, never an implementation owed. When a
 > capability turns out to already exist, the line is corrected against
 > the code rather than a feature built to satisfy its wording.
+> Enriching `doctor` and `explain`, and migrating a tracker URL, are not
+> planned: `trackers replace`, `replace-passkey`, `add-if-present` and
+> `remove` already serve the latter, and the former were found served
+> elsewhere.
 
 ## 🔭 Later
 

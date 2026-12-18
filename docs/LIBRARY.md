@@ -21,7 +21,7 @@ underscore name, is internal.
 |---|---|
 | `qbit_core` | `QbitConfig`, `create_qbit_client`, the error classes, `__version__` |
 | `qbit_core.instances` | `QbitInstance`, `instances_from_environment`, `validate_instance_name` |
-| `qbit_core.features.transfer` | read, change and restore global speed limits and the alternative mode |
+| `qbit_core.features.transfer` | read and change global speed limits and the alternative mode |
 | `qbit_core.features.torrents` | bulk pause/resume by hash |
 | `qbit_core.qbit.protocols` | the narrow client protocols the functions above are typed against |
 
