@@ -25,7 +25,10 @@ from qbit_core.features.explain import (
 )
 from qbit_core.features.explain import ExplanationSeverity as Severity
 from qbit_core.features.torrents import BulkTorrentActionPlan
-from qbit_core.features.trackers import TrackerHealth
+from qbit_core.features.trackers import (
+    TrackerHealth,
+    make_control_characters_visible,
+)
 from qbit_core.shared.execution import MutationStatus
 from qbit_core.shared.selection import format_category_label
 from qbit_core.shared.small_caps import (
@@ -486,7 +489,7 @@ def _highlighted_name_cell(name: str, search: str, width: int) -> Text:
     `search` is empty, has no literal occurrence, or that occurrence
     falls outside the truncated/visible portion of a long name.
     """
-    truncated = _truncate(name, width)
+    truncated = _truncate(make_control_characters_visible(name), width)
     text = Text(truncated)
     if not search:
         return text
@@ -513,7 +516,7 @@ def _torrent_row_values(
         "Progress": _progress_cell(torrent.progress, bar=bar),
         "Rate": _format_rate_cell(torrent.download_rate, torrent.upload_rate),
         "Ratio": f"{torrent.ratio:.2f}",
-        "Category": format_category_label(torrent.category),
+        "Category": _visible(format_category_label(torrent.category)),
     }
 
 
@@ -646,7 +649,11 @@ def _format_details_identity(
     happens on the raw name first so its own `[`/`]` break points are
     unaffected by the escape's backslashes.
     """
-    name = escape(_wrap_name_at_separators(torrent.name, name_width))
+    name = escape(
+        _wrap_name_at_separators(
+            make_control_characters_visible(torrent.name), name_width
+        )
+    )
     label = describe_torrent_state_label(torrent.state)
     style = _STATE_STYLES.get(label, "")
     status = (
@@ -694,7 +701,7 @@ def _format_details_metrics(torrent: TorrentSnapshot) -> str:
     row1 = (
         ("Progress", _progress_percent_text(torrent.progress)),
         ("Ratio", f"{torrent.ratio:.2f}"),
-        ("Category", format_category_label(torrent.category)),
+        ("Category", _visible(format_category_label(torrent.category))),
     )
     row2 = (
         ("Download", _format_byte_rate(torrent.download_rate)),
@@ -738,7 +745,7 @@ def _format_details_tracker_line(endpoint: dict[str, Any]) -> str:
     )
     message = endpoint.get("message")
     if message and health != "disabled":
-        line += f"\n  [dim]{escape(str(message))}[/dim]"
+        line += f"\n  [dim]{escape(_visible(str(message)))}[/dim]"
     return line
 
 
@@ -935,6 +942,11 @@ def _format_explain_text(
     return "\n\n".join(blocks)
 
 
+_visible = make_control_characters_visible
+"""Text from the server is shown with control characters made visible,
+never passed to the terminal."""
+
+
 def _truncate(text: str, limit: int) -> str:
     """Truncate a display string safely, e.g. for a long torrent title."""
     if len(text) <= limit:
@@ -1015,9 +1027,9 @@ def _format_preview_text(
         lines.append("  (none)")
     else:
         for change in plan.changes[:_MAX_PREVIEW_ROWS]:
+            name = _truncate(_visible(change.name), 40)
             lines.append(
-                f"  {_SELECTED_MARK} {_truncate(change.name, 40):<40} "
-                f"{_shorten_hash(change.hash)}"
+                f"  {_SELECTED_MARK} {name:<40} {_shorten_hash(change.hash)}"
             )
         remaining = len(plan.changes) - _MAX_PREVIEW_ROWS
         if remaining > 0:
@@ -1027,7 +1039,9 @@ def _format_preview_text(
         lines.append("")
         lines.append("[bold]Skipped[/bold]")
         for skip in plan.skipped[:_MAX_SKIPPED_ROWS]:
-            lines.append(f"  - {_truncate(skip.name, 40):<40} ({skip.reason})")
+            lines.append(
+                f"  - {_truncate(_visible(skip.name), 40):<40} ({skip.reason})"
+            )
         remaining_skips = len(plan.skipped) - _MAX_SKIPPED_ROWS
         if remaining_skips > 0:
             lines.append(f"  … and {remaining_skips} more")
@@ -1067,7 +1081,7 @@ def _format_result_text(outcome: MutationUiResult) -> str:
     """
     if outcome.error_category is not None:
         heading, explanation = _ERROR_HEADINGS[outcome.error_category]
-        message = outcome.error_message or ""
+        message = _visible(outcome.error_message or "")
         planned = len(outcome.planned_hashes)
         return (
             f"{heading}\n\n{message}\n\n{explanation}\n\n"
@@ -1173,7 +1187,7 @@ def _format_result_notification(outcome: MutationUiResult) -> str:
         return (
             f"{outcome.action.title()} failed "
             f"({outcome.error_category.value}): "
-            f"{outcome.error_message or 'no detail available'}"
+            f"{_visible(outcome.error_message or 'no detail available')}"
         )
     if outcome.status is MutationStatus.APPLIED:
         return (
