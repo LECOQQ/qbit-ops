@@ -68,8 +68,8 @@ def test_normalization_folds_separators_to_space() -> None:
 
 
 def test_normalization_folds_punctuation_and_brackets_to_space() -> None:
-    assert normalize_search_text("L'Amour, c'est [DEFINITIF]!") == (
-        "l amour c est definitif"
+    assert normalize_search_text("Don't Linux, it's [FINAL]!") == (
+        "don t linux it s final"
     )
 
 
@@ -95,11 +95,11 @@ def test_normalization_does_not_split_episode_codes() -> None:
 
 
 def test_tokenize_splits_on_normalized_whitespace() -> None:
-    assert tokenize_search_text("amour est dans le pre") == (
-        "amour",
-        "est",
-        "dans",
-        "le",
+    assert tokenize_search_text("linux lts with the pre") == (
+        "linux",
+        "lts",
+        "with",
+        "the",
         "pre",
     )
 
@@ -109,13 +109,13 @@ def test_tokenize_of_blank_text_is_empty() -> None:
 
 
 def test_tokenize_preserves_token_order() -> None:
-    normalized = normalize_search_text("le pre est dans amour")
+    normalized = normalize_search_text("the pre lts with linux")
     assert tokenize_search_text(normalized) == (
-        "le",
+        "the",
         "pre",
-        "est",
-        "dans",
-        "amour",
+        "lts",
+        "with",
+        "linux",
     )
 
 
@@ -162,33 +162,33 @@ def _hashes(results: SearchResults) -> tuple[str, ...]:
 def test_search_hit_carries_a_torrent_snapshot_never_a_selected_torrent() -> (
     None
 ):
-    snapshot = _snapshot(hash=HASH_A, name="Amour")
-    results = _search([snapshot], "amour")
+    snapshot = _snapshot(hash=HASH_A, name="Linux")
+    results = _search([snapshot], "linux")
     assert results.hits[0].torrent is snapshot
 
 
 def test_similarity_is_none_outside_the_fuzzy_tier() -> None:
-    snapshot = _snapshot(hash=HASH_A, name="Amour")
-    results = _search([snapshot], "amour")
+    snapshot = _snapshot(hash=HASH_A, name="Linux")
+    results = _search([snapshot], "linux")
     assert results.hits[0].tier == "exact"
     assert results.hits[0].similarity is None
 
 
 def test_matched_counts_before_truncation_and_truncated_reflects_it() -> None:
     corpus = [
-        _snapshot(hash=HASH_A, name="Amour Un"),
-        _snapshot(hash=HASH_B, name="Amour Deux"),
-        _snapshot(hash=HASH_C, name="Amour Trois"),
+        _snapshot(hash=HASH_A, name="Linux One"),
+        _snapshot(hash=HASH_B, name="Linux Two"),
+        _snapshot(hash=HASH_C, name="Linux Three"),
     ]
-    results = _search(corpus, "amour", limit=2)
+    results = _search(corpus, "linux", limit=2)
     assert results.matched == 3
     assert len(results.hits) == 2
     assert results.truncated is True
 
 
 def test_zero_limit_means_no_truncation() -> None:
-    corpus = [_snapshot(hash=HASH_A, name="Amour Un")]
-    results = _search(corpus, "amour", limit=0)
+    corpus = [_snapshot(hash=HASH_A, name="Linux One")]
+    results = _search(corpus, "linux", limit=0)
     assert results.matched == 1
     assert len(results.hits) == 1
     assert results.truncated is False
@@ -197,26 +197,26 @@ def test_zero_limit_means_no_truncation() -> None:
 def test_scanned_is_an_explicit_input_not_derived_from_corpus_length() -> None:
     """`scanned` reports the pre-filter corpus size; a caller that
     pre-filters before scoring must be able to pass it explicitly."""
-    corpus = [_snapshot(hash=HASH_A, name="Amour")]
+    corpus = [_snapshot(hash=HASH_A, name="Linux")]
     results = search_snapshots(
-        corpus, "amour", mode="tokens", hash_min_length=8, limit=0, scanned=1105
+        corpus, "linux", mode="tokens", hash_min_length=8, limit=0, scanned=1100
     )
-    assert results.scanned == 1105
+    assert results.scanned == 1100
 
 
 def test_scanned_defaults_to_corpus_length() -> None:
     corpus = [
-        _snapshot(hash=HASH_A, name="Amour"),
+        _snapshot(hash=HASH_A, name="Linux"),
         _snapshot(hash=HASH_B, name="Unrelated"),
     ]
-    results = _search(corpus, "amour")
+    results = _search(corpus, "linux")
     assert results.scanned == 2
 
 
 def test_blank_normalizing_query_yields_zero_matches_not_an_error() -> None:
     """The engine itself never rejects a blank query -- rejection before
     any API call is `validate_search_query`'s job (S5's caller)."""
-    corpus = [_snapshot(hash=HASH_A, name="Amour")]
+    corpus = [_snapshot(hash=HASH_A, name="Linux")]
     results = _search(corpus, "...")
     assert results.normalized_query == ""
     assert results.matched == 0
@@ -275,32 +275,32 @@ def test_hash_tier_secondary_order_is_hash_ascending_not_name() -> None:
 
 
 def test_tier_exact() -> None:
-    corpus = [_snapshot(hash=HASH_A, name="Amour Est")]
-    results = _search(corpus, "amour est")
+    corpus = [_snapshot(hash=HASH_A, name="Linux Lts")]
+    results = _search(corpus, "linux lts")
     assert _tiers(results) == ("exact",)
 
 
 def test_tier_prefix() -> None:
-    corpus = [_snapshot(hash=HASH_A, name="Amour Est Toujours")]
-    results = _search(corpus, "amour est")
+    corpus = [_snapshot(hash=HASH_A, name="Linux Lts Desktop")]
+    results = _search(corpus, "linux lts")
     assert _tiers(results) == ("prefix",)
 
 
 def test_tier_substring() -> None:
-    corpus = [_snapshot(hash=HASH_A, name="Mon Amour Est La")]
-    results = _search(corpus, "amour est")
+    corpus = [_snapshot(hash=HASH_A, name="My Linux Lts Edition")]
+    results = _search(corpus, "linux lts")
     assert _tiers(results) == ("substring",)
 
 
 def test_tier_all_tokens_matches_out_of_order_tokens() -> None:
-    corpus = [_snapshot(hash=HASH_A, name="Est Amour Fidele")]
-    results = _search(corpus, "amour est")
+    corpus = [_snapshot(hash=HASH_A, name="Lts Linux Stable")]
+    results = _search(corpus, "linux lts")
     assert _tiers(results) == ("all_tokens",)
 
 
 def test_tier_token_prefix_matches_partial_words() -> None:
-    corpus = [_snapshot(hash=HASH_A, name="Amoureux Estival Jour")]
-    results = _search(corpus, "amour est")
+    corpus = [_snapshot(hash=HASH_A, name="Linuxes Ltsbuild Image")]
+    results = _search(corpus, "linux lts")
     assert _tiers(results) == ("token_prefix",)
 
 
@@ -308,21 +308,21 @@ def test_tier_token_prefix_requires_every_query_token_to_prefix_something() -> (
     None
 ):
     """One query token with no prefix match anywhere sinks the whole tier."""
-    corpus = [_snapshot(hash=HASH_A, name="Amoureux Jour")]
-    results = _search(corpus, "amour est")
+    corpus = [_snapshot(hash=HASH_A, name="Linuxes Image")]
+    results = _search(corpus, "linux lts")
     assert results.matched == 0
 
 
 def test_tier_all_tokens_requires_every_query_token_present() -> None:
-    corpus = [_snapshot(hash=HASH_A, name="Amour Fidele")]
-    results = _search(corpus, "amour est")
+    corpus = [_snapshot(hash=HASH_A, name="Linux Stable")]
+    results = _search(corpus, "linux lts")
     assert results.matched == 0
 
 
 def test_mode_ceiling_excludes_tiers_beyond_it() -> None:
     """`contains` mode (tiers 0-3) never reaches `all_tokens`."""
-    corpus = [_snapshot(hash=HASH_A, name="Est Amour Fidele")]
-    results = _search(corpus, "amour est", mode="contains")
+    corpus = [_snapshot(hash=HASH_A, name="Lts Linux Stable")]
+    results = _search(corpus, "linux lts", mode="contains")
     assert results.matched == 0
 
 
@@ -331,13 +331,13 @@ def test_mode_ceiling_excludes_tiers_beyond_it() -> None:
 
 def test_ranking_orders_by_tier_first() -> None:
     corpus = [
-        _snapshot(hash=HASH_F, name="Amoureux Estival Jour"),  # token_prefix
-        _snapshot(hash=HASH_D, name="Est Amour Fidele"),  # all_tokens
-        _snapshot(hash=HASH_C, name="Mon Amour Est La"),  # substring
-        _snapshot(hash=HASH_B, name="Amour Est Toujours"),  # prefix
-        _snapshot(hash=HASH_A, name="Amour Est"),  # exact
+        _snapshot(hash=HASH_F, name="Linuxes Ltsbuild Image"),  # token_prefix
+        _snapshot(hash=HASH_D, name="Lts Linux Stable"),  # all_tokens
+        _snapshot(hash=HASH_C, name="My Linux Lts Edition"),  # substring
+        _snapshot(hash=HASH_B, name="Linux Lts Desktop"),  # prefix
+        _snapshot(hash=HASH_A, name="Linux Lts"),  # exact
     ]
-    results = _search(corpus, "amour est")
+    results = _search(corpus, "linux lts")
     assert _tiers(results) == (
         "exact",
         "prefix",
@@ -350,10 +350,10 @@ def test_ranking_orders_by_tier_first() -> None:
 
 def test_prefix_tier_secondary_order_is_shortest_name_first() -> None:
     corpus = [
-        _snapshot(hash=HASH_B, name="Amour Est Vraiment Toujours La"),
-        _snapshot(hash=HASH_A, name="Amour Est Toujours"),
+        _snapshot(hash=HASH_B, name="Linux Lts Really Desktop Edition"),
+        _snapshot(hash=HASH_A, name="Linux Lts Desktop"),
     ]
-    results = _search(corpus, "amour est")
+    results = _search(corpus, "linux lts")
     assert _hashes(results) == (HASH_A, HASH_B)
 
 
@@ -361,38 +361,38 @@ def test_substring_tier_secondary_order_is_position_then_shortest_name() -> (
     None
 ):
     corpus = [
-        _snapshot(hash=HASH_B, name="Un Peu Mon Amour Est La"),
-        _snapshot(hash=HASH_A, name="Mon Amour Est La"),
+        _snapshot(hash=HASH_B, name="Some Of My Linux Lts Edition"),
+        _snapshot(hash=HASH_A, name="My Linux Lts Edition"),
     ]
-    results = _search(corpus, "amour est")
+    results = _search(corpus, "linux lts")
     assert _hashes(results) == (HASH_A, HASH_B)
 
 
 def test_all_tokens_tier_secondary_order_is_shortest_name_first() -> None:
     corpus = [
-        _snapshot(hash=HASH_B, name="Est Amour Fidele Et Vrai"),
-        _snapshot(hash=HASH_A, name="Est Amour Fidele"),
+        _snapshot(hash=HASH_B, name="Lts Linux Stable And True"),
+        _snapshot(hash=HASH_A, name="Lts Linux Stable"),
     ]
-    results = _search(corpus, "amour est")
+    results = _search(corpus, "linux lts")
     assert _hashes(results) == (HASH_A, HASH_B)
 
 
 def test_final_tie_break_is_name_casefold_then_hash() -> None:
     """Two torrents with the same name: name.casefold() ties, hash decides."""
     corpus = [
-        _snapshot(hash=HASH_B, name="Amour Est"),
-        _snapshot(hash=HASH_A, name="Amour Est"),
+        _snapshot(hash=HASH_B, name="Linux Lts"),
+        _snapshot(hash=HASH_A, name="Linux Lts"),
     ]
-    results = _search(corpus, "amour est")
+    results = _search(corpus, "linux lts")
     assert _hashes(results) == (HASH_A, HASH_B)
 
 
 def test_final_tie_break_uses_name_casefold_before_hash() -> None:
     corpus = [
-        _snapshot(hash=HASH_B, name="Zebre Est Amour"),  # all_tokens
-        _snapshot(hash=HASH_A, name="Alpha Est Amour"),  # same tier, same len
+        _snapshot(hash=HASH_B, name="Zebra Lts Linux"),  # all_tokens
+        _snapshot(hash=HASH_A, name="Alpha Lts Linux"),  # same tier, same len
     ]
-    results = _search(corpus, "amour est")
+    results = _search(corpus, "linux lts")
     assert _hashes(results) == (HASH_A, HASH_B)
 
 
@@ -404,14 +404,14 @@ _S2_MODE_SEQUENCE: tuple[SearchMode, ...] = ("exact", "contains", "tokens")
 
 def test_raising_mode_only_adds_results_never_reorders_or_removes() -> None:
     corpus = [
-        _snapshot(hash=HASH_A, name="Amour Est"),  # exact
-        _snapshot(hash=HASH_B, name="Amour Est Toujours"),  # prefix
-        _snapshot(hash=HASH_C, name="Mon Amour Est La"),  # substring
-        _snapshot(hash=HASH_D, name="Est Amour Fidele"),  # all_tokens
+        _snapshot(hash=HASH_A, name="Linux Lts"),  # exact
+        _snapshot(hash=HASH_B, name="Linux Lts Desktop"),  # prefix
+        _snapshot(hash=HASH_C, name="My Linux Lts Edition"),  # substring
+        _snapshot(hash=HASH_D, name="Lts Linux Stable"),  # all_tokens
     ]
     previous_order: tuple[str, ...] | None = None
     for mode in _S2_MODE_SEQUENCE:
-        results = _search(corpus, "amour est", mode=mode, hash_min_length=8)
+        results = _search(corpus, "linux lts", mode=mode, hash_min_length=8)
         order = _hashes(results)
         if previous_order is not None:
             assert order[: len(previous_order)] == previous_order, (
@@ -431,15 +431,15 @@ _MONOTONY_TIERS_0_5: frozenset[MatchTier] = frozenset(
 
 _MONOTONY_CORPUS = (
     _snapshot(hash=HASH_TARGET, name="Completely Unrelated Title"),
-    _snapshot(hash=HASH_C, name="Amour Est Dans Le Pre"),
-    _snapshot(hash=HASH_D, name="Le Grand Amour Ancien"),
+    _snapshot(hash=HASH_C, name="Linux Lts With The Pre"),
+    _snapshot(hash=HASH_D, name="The Grand Linux Ancient"),
     _snapshot(hash=HASH_E, name="Historic Preface Notes"),
 )
 
 # Piège 1: a hex hash-prefix query journey is *required* in this set --
 # without it, tier 0 never fires and the test below is green on a false
 # invariant.
-_MONOTONY_QUERIES: tuple[str, ...] = ("3f2a1b9c", "amour est dans le pre")
+_MONOTONY_QUERIES: tuple[str, ...] = ("3f2a1b9c", "linux lts with the pre")
 
 
 _FUZZY_TIER: frozenset[MatchTier] = frozenset({"fuzzy"})
@@ -511,12 +511,12 @@ def test_hash_tier_actually_fires_in_the_monotony_corpus() -> None:
 
 def test_all_tokens_tier_alone_is_not_monotone_under_forward_typing() -> None:
     """Piège 2: proves `_prefix_journey_violations` actually catches a
-    violation -- tier 4 alone flickers on "amour est dans le pre"
-    (absent at "amour e"/"amour es", present at "amour est", present at
-    "amour" alone): a disappearance followed by a reappearance."""
+    violation -- tier 4 alone flickers on "linux lts with the pre"
+    (absent at "linux l"/"linux lt", present at "linux lts", present at
+    "linux" alone): a disappearance followed by a reappearance."""
     violations = _prefix_journey_violations(
         _MONOTONY_CORPUS,
-        "amour est dans le pre",
+        "linux lts with the pre",
         tiers=frozenset({"all_tokens"}),
         hash_min_length=1,
     )
@@ -593,9 +593,9 @@ def test_fuzzy_max_token_length_gap_is_the_named_constant() -> None:
 # at the 0.75/2 constants would mean the constants are wrong, not that
 # the case should be adjusted (none did).
 _FUZZY_CALIBRATION_CASES: tuple[tuple[str, str, bool], ...] = (
-    ("amour", "amuor", True),  # transposition
-    ("amour", "amur", True),  # missing letter
-    ("amour", "amourr", True),  # extra doubled letter
+    ("linux", "liunx", True),  # transposition
+    ("linux", "linx", True),  # missing letter
+    ("linux", "linuxx", True),  # extra doubled letter
     ("premiere", "premeire", True),  # transposition, longer word
     ("torrent", "torent", True),  # missing letter
     ("torrent", "torrant", True),  # substitution
@@ -603,7 +603,7 @@ _FUZZY_CALIBRATION_CASES: tuple[tuple[str, str, bool], ...] = (
     ("episode", "epizode", True),  # substitution
     ("matrix", "matriks", True),  # substitution, near threshold (0.769)
     ("cat", "bat", False),  # short word, one substitution -- too destructive
-    ("amour", "haine", False),  # unrelated words
+    ("linux", "gnome", False),  # unrelated words
     ("premiere", "pre", False),  # length gap 5, gated before ratio()
     ("torrent", "torrrrent", True),  # length gap 2, boundary, inclusive
     ("torrent", "torrrrrent", False),  # length gap 3: gate rejects ratio=0.82
@@ -630,14 +630,14 @@ def test_fuzzy_calibration_table(
 def test_fuzzy_requires_every_distinct_query_token_to_match() -> None:
     """Piège 5 of the fuzzy tier: one non-matching token sinks the
     whole match, even when every other token matches well."""
-    corpus = [_snapshot(hash=HASH_A, name="Amour Vrai")]
-    results = _search(corpus, "amuor xyzzyx", mode="fuzzy", hash_min_length=8)
+    corpus = [_snapshot(hash=HASH_A, name="Linux True")]
+    results = _search(corpus, "liunx xyzzyx", mode="fuzzy", hash_min_length=8)
     assert results.matched == 0
 
 
 def test_fuzzy_matches_when_every_distinct_query_token_qualifies() -> None:
-    corpus = [_snapshot(hash=HASH_A, name="Amuor Et")]
-    results = _search(corpus, "amour est", mode="fuzzy", hash_min_length=8)
+    corpus = [_snapshot(hash=HASH_A, name="Liunx Ls")]
+    results = _search(corpus, "linux lts", mode="fuzzy", hash_min_length=8)
     assert _tiers(results) == ("fuzzy",)
 
 
@@ -674,8 +674,8 @@ def test_fuzzy_only_evaluates_each_distinct_query_token_once(
         return original(query_token, name_tokens)
 
     monkeypatch.setattr(search_module, "_best_token_similarity", spy)
-    search_module._match_fuzzy(("amuor", "amuor"), ("amour",))
-    assert calls == ["amuor"]
+    search_module._match_fuzzy(("liunx", "liunx"), ("linux",))
+    assert calls == ["liunx"]
 
 
 def test_fuzzy_only_evaluates_each_distinct_name_token_once(
@@ -689,10 +689,10 @@ def test_fuzzy_only_evaluates_each_distinct_name_token_once(
         original_set_seq1(self, value)
 
     monkeypatch.setattr(SequenceMatcher, "set_seq1", spy_set_seq1)
-    _best_token_similarity("amuor", ("amour", "amour", "amour"))
+    _best_token_similarity("liunx", ("linux", "linux", "linux"))
     # `SequenceMatcher.__init__` itself calls `set_seq1("")` once for its
     # default empty sequence -- filter that construction-time call out.
-    assert [value for value in calls if value != ""] == ["amour"]
+    assert [value for value in calls if value != ""] == ["linux"]
 
 
 # --- Frozen point 1: autojunk=False -----------------------------------
@@ -771,16 +771,16 @@ _S3_MODE_SEQUENCE: tuple[SearchMode, ...] = (
 
 def test_raising_mode_to_fuzzy_only_adds_results_never_reorders() -> None:
     corpus = [
-        _snapshot(hash=HASH_A, name="Amour Est"),  # exact
-        _snapshot(hash=HASH_B, name="Amour Est Toujours"),  # prefix
-        _snapshot(hash=HASH_C, name="Mon Amour Est La"),  # substring
-        _snapshot(hash=HASH_D, name="Est Amour Fidele"),  # all_tokens
-        _snapshot(hash=HASH_F, name="Amoureux Estival Jour"),  # token_prefix
-        _snapshot(hash=HASH_TARGET, name="Amuor Et"),  # fuzzy only
+        _snapshot(hash=HASH_A, name="Linux Lts"),  # exact
+        _snapshot(hash=HASH_B, name="Linux Lts Desktop"),  # prefix
+        _snapshot(hash=HASH_C, name="My Linux Lts Edition"),  # substring
+        _snapshot(hash=HASH_D, name="Lts Linux Stable"),  # all_tokens
+        _snapshot(hash=HASH_F, name="Linuxes Ltsbuild Image"),  # token_prefix
+        _snapshot(hash=HASH_TARGET, name="Liunx Ls"),  # fuzzy only
     ]
     previous_order: tuple[str, ...] | None = None
     for mode in _S3_MODE_SEQUENCE:
-        results = _search(corpus, "amour est", mode=mode, hash_min_length=8)
+        results = _search(corpus, "linux lts", mode=mode, hash_min_length=8)
         order = _hashes(results)
         if previous_order is not None:
             assert order[: len(previous_order)] == previous_order, (

@@ -103,7 +103,7 @@ def test_sabotage_real_home_directory_fails_closed(
 def test_sabotage_non_loopback_host_fails_closed() -> None:
     """A resolved host outside loopback must never be targeted."""
     with pytest.raises(HarnessError, match="disposable"):
-        assert_target_is_disposable("http://192.168.1.50:8080")
+        assert_target_is_disposable("http://192.0.2.50:8080")
 
 
 def test_disposable_loopback_host_passes() -> None:
