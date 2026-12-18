@@ -15,6 +15,7 @@ import pytest
 from qbit_core.errors import (
     ErrorCategory,
     QbitAuthenticationError,
+    QbitBannedError,
     QbitConnectionError,
 )
 from qbit_core.features.torrents import build_torrent_filter
@@ -371,6 +372,80 @@ def test_authentication_failure_on_first_refresh_also_blocks() -> None:
 
     assert controller.state.connection is ConnectionState.AUTH_FAILED
     assert controller.state.status is None
+
+
+class _CountingLogin:
+    """A client factory that counts logins and refuses every one."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.logins = 0
+
+    def __call__(self) -> Any:
+        self.logins += 1
+        raise self.error
+
+
+def _every_remote_path(controller: TuiController) -> None:
+    """Each blocking entry point, as the real TUI's workers call them."""
+    planner = _controller(
+        FakeQbitClient(torrents=[make_torrent(hash="a" * 40)])
+    )
+    planner.refresh()
+    plan = planner.build_bulk_plan("pause", ("a" * 40,))
+    for call in (
+        controller.collect_refresh,
+        controller.collect_transfer_rates,
+        controller.collect_instance_lists,
+        lambda: controller.collect_tracker_details("a" * 40),
+        lambda: controller.apply_bulk_plan(plan),
+    ):
+        with pytest.raises(QbitAuthenticationError):
+            call()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [QbitAuthenticationError("refused"), QbitBannedError("banned")],
+    ids=["credentials", "banned"],
+)
+def test_a_refused_login_is_never_sent_again_by_any_remote_path(
+    error: Exception,
+) -> None:
+    factory = _CountingLogin(error)
+    controller = TuiController(client_factory=factory)
+
+    with pytest.raises(QbitAuthenticationError):
+        controller.collect_refresh()
+    _every_remote_path(controller)
+
+    assert factory.logins == 1
+
+
+def test_an_unreachable_host_is_retried_by_every_remote_path() -> None:
+    factory = _CountingLogin(QbitConnectionError("unreachable"))
+    controller = TuiController(client_factory=factory)
+
+    for _ in range(3):
+        with pytest.raises(QbitConnectionError):
+            controller.collect_refresh()
+
+    assert factory.logins == 3
+
+
+def test_reconfiguring_the_connection_allows_one_new_login() -> None:
+    factory = _CountingLogin(QbitAuthenticationError("refused"))
+    controller = TuiController(client_factory=factory)
+    with pytest.raises(QbitAuthenticationError):
+        controller.collect_refresh()
+
+    controller.reset_connection("http://other")
+    with pytest.raises(QbitAuthenticationError):
+        controller.collect_refresh()
+    with pytest.raises(QbitAuthenticationError):
+        controller.collect_refresh()
+
+    assert factory.logins == 2
 
 
 def test_internal_error_is_not_converted_to_unavailable() -> None:

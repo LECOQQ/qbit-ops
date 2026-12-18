@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal, get_args
 
-from qbit_core.errors import AppError, ErrorCategory
+from qbit_core.errors import AppError, ErrorCategory, QbitAuthenticationError
 from qbit_core.features.explain import (
     ExplanationReport,
     build_torrent_explanation,
@@ -598,6 +598,8 @@ class TuiController:
         self._host = host
         self._client: Any | None = None
         self._client_lock = threading.Lock()
+        self._login_refusal: QbitAuthenticationError | None = None
+        self._connection_generation = 0
         self._remote_lock = threading.Lock()
         self._remote_in_flight = 0
         self._max_concurrent_remote = 0
@@ -630,6 +632,8 @@ class TuiController:
         """
         self._host = host
         self._client = None
+        self._login_refusal = None
+        self._connection_generation += 1
         self._refresh_cache = TuiRefreshCache()
         self.state.rate_history = RateHistory()
 
@@ -678,7 +682,19 @@ class TuiController:
         with self._client_lock:
             client = self._client
             if client is None:
-                client = self._client_factory()
+                if self._login_refusal is not None:
+                    raise self._login_refusal.with_traceback(None)
+                generation = self._connection_generation
+                try:
+                    client = self._client_factory()
+                except QbitAuthenticationError as error:
+                    # Every path that logs in goes through here: a refused
+                    # login (wrong credentials, banned address) is never
+                    # sent again until `reset_connection` -- unless that
+                    # already happened while this login was in flight.
+                    if generation == self._connection_generation:
+                        self._login_refusal = error
+                    raise
                 self._client = client
             return client
 
