@@ -8,12 +8,40 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
+import types
 from pathlib import Path
 from unittest.mock import patch
 
 import check_qbit_matrix_freshness as freshness
 import pytest
+import yaml
+
+
+@pytest.fixture(autouse=True)
+def _no_real_process_from_the_script(monkeypatch) -> None:
+    """The script under test never starts a real process, `gh` included.
+
+    Only the script's own `subprocess` is replaced: this file's shell
+    tests keep the real one. A path that reaches the boundary fails the
+    test instead of calling `gh` with whatever credentials the machine has.
+    """
+
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"the script started a real process: {args!r}")
+
+    monkeypatch.setattr(
+        freshness,
+        "subprocess",
+        types.SimpleNamespace(
+            run=refuse,
+            SubprocessError=subprocess.SubprocessError,
+            CalledProcessError=subprocess.CalledProcessError,
+        ),
+    )
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def _fake_response(payload: dict) -> FakeHTTPResponse:
@@ -65,6 +93,26 @@ def test_fetch_latest_stable_version_raises_on_unparsable_tag() -> None:
     ):
         with pytest.raises(freshness.FreshnessCheckError):
             freshness.fetch_latest_stable_version()
+
+
+@pytest.mark.parametrize("tag_name", [42, ["release-5.3.1"], {"a": 1}, True])
+def test_fetch_latest_stable_version_raises_on_a_non_string_tag(
+    tag_name,
+) -> None:
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_fake_response({"tag_name": tag_name}),
+    ):
+        with pytest.raises(freshness.FreshnessCheckError):
+            freshness.fetch_latest_stable_version()
+
+
+def test_fetch_latest_stable_version_publishes_the_normalized_form() -> None:
+    with patch(
+        "urllib.request.urlopen",
+        return_value=_fake_response({"tag_name": "release-\n\n  9.9.9\n\n"}),
+    ):
+        assert freshness.fetch_latest_stable_version() == "9.9.9"
 
 
 def test_newest_matrix_version_picks_the_highest_expected_version() -> None:
@@ -211,11 +259,20 @@ def test_stale_opens_one_issue_with_the_fixed_title() -> None:
     assert "https://run" in body
 
 
+def _issue(number: int, title: str, login: str = "app/github-actions") -> dict:
+    """An issue as `gh issue list --json number,title,author` renders it."""
+    return {
+        "number": number,
+        "title": title,
+        "author": {"is_bot": login.startswith("app/"), "login": login},
+    }
+
+
 def test_stale_again_updates_the_open_issue_and_never_duplicates() -> None:
     gh = FakeGh(
         [
-            {"number": 12, "title": freshness.STALE_ISSUE_TITLE},
-            {"number": 7, "title": "Something unrelated"},
+            _issue(12, freshness.STALE_ISSUE_TITLE),
+            _issue(7, "Something unrelated"),
         ]
     )
 
@@ -228,14 +285,62 @@ def test_stale_again_updates_the_open_issue_and_never_duplicates() -> None:
 
 
 def test_a_similar_title_does_not_count_as_the_open_issue() -> None:
-    gh = FakeGh(
-        [{"number": 3, "title": freshness.STALE_ISSUE_TITLE + " (old)"}]
-    )
+    gh = FakeGh([_issue(3, freshness.STALE_ISSUE_TITLE + " (old)")])
 
     assert (
         freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
         == "created"
     )
+
+
+def test_the_listing_is_narrowed_to_the_bot_and_asks_for_the_author() -> None:
+    gh = FakeGh()
+
+    freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
+
+    (listing,) = [c for c in gh.calls if c[:2] == ["issue", "list"]]
+    assert "author:app/github-actions" in listing[listing.index("--search") + 1]
+    assert "author" in listing[listing.index("--json") + 1].split(",")
+
+
+@pytest.mark.parametrize(
+    "third_party",
+    [
+        _issue(5, freshness.STALE_ISSUE_TITLE, login="someone"),
+        {"number": 5, "title": freshness.STALE_ISSUE_TITLE},
+        {
+            "number": 5,
+            "title": freshness.STALE_ISSUE_TITLE,
+            "author": {"is_bot": False, "login": "app/github-actions"},
+        },
+    ],
+)
+def test_an_issue_of_someone_else_with_the_same_title_is_left_alone(
+    third_party,
+) -> None:
+    gh = FakeGh([third_party])
+
+    outcome = freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
+
+    assert outcome == "created"
+    (write,) = gh.writes()
+    assert write[:2] == ["issue", "create"]
+
+
+def test_the_bots_issue_is_updated_beside_a_third_party_one() -> None:
+    gh = FakeGh(
+        [
+            _issue(2, freshness.STALE_ISSUE_TITLE, login="someone"),
+            _issue(9, freshness.STALE_ISSUE_TITLE),
+        ]
+    )
+
+    assert (
+        freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
+        == "updated"
+    )
+    (write,) = gh.writes()
+    assert write[:3] == ["issue", "edit", "9"]
 
 
 def test_main_report_issue_files_it_only_when_stale() -> None:
@@ -283,7 +388,9 @@ def test_main_without_the_flag_never_calls_gh() -> None:
 
 def test_a_failing_gh_is_reported_as_exit_3_not_stale(capsys) -> None:
     def broken(args) -> str:
-        raise subprocess.CalledProcessError(1, ["gh", *args])
+        raise subprocess.CalledProcessError(
+            1, ["gh", *args], stderr="HTTP 403: Resource not accessible\n"
+        )
 
     with (
         patch.object(freshness, "_run_gh", broken),
@@ -292,7 +399,15 @@ def test_a_failing_gh_is_reported_as_exit_3_not_stale(capsys) -> None:
         ),
     ):
         assert freshness.main(["--report-issue"]) == 3
-    assert "REPORT FAILED" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "REPORT FAILED" in out
+    assert "HTTP 403: Resource not accessible" in out
+
+
+def test_the_isolation_fixture_refuses_the_real_gh_boundary() -> None:
+    """Without this guard a path that skips the double would call `gh`."""
+    with pytest.raises(AssertionError, match="real process"):
+        freshness._run_gh(["issue", "list"])
 
 
 # --- Workflow wiring ---------------------------------------------------------
@@ -303,40 +418,144 @@ _WORKFLOW = (
     / "workflows"
     / "qbittorrent-matrix.yml"
 ).read_text(encoding="utf-8")
+_FRESHNESS_JOB = "freshness-check"
 
 
-def test_only_the_freshness_job_may_write_issues() -> None:
-    assert _WORKFLOW.count("issues: write") == 1
-    assert _WORKFLOW.index("issues: write") > _WORKFLOW.index(
-        "\n  freshness-check:"
+def _writes_issues(permissions) -> bool:
+    return permissions == "write-all" or (
+        isinstance(permissions, dict) and permissions.get("issues") == "write"
     )
-    assert "\npermissions:\n  contents: read\n\njobs:" in _WORKFLOW
 
 
-def test_the_freshness_step_asks_for_the_issue() -> None:
-    assert "check_qbit_matrix_freshness.py --report-issue" in _WORKFLOW
+def _calls_the_check_with_report_issue(job: dict) -> bool:
+    """A real, uncommented command line of a step runs the script with the
+    flag: the words of a comment do not count."""
+    for step in job.get("steps", []):
+        run = str(step.get("run", "")).replace("\\\n", " ")
+        for line in run.splitlines():
+            words = shlex.split(line, comments=True)
+            if "--report-issue" in words and any(
+                word.endswith("check_qbit_matrix_freshness.py")
+                for word in words
+            ):
+                return True
+    return False
 
 
-def test_no_expression_is_interpolated_inside_a_run_block() -> None:
-    in_run = False
-    run_indent = 0
-    offenders = []
-    for line in _WORKFLOW.splitlines():
-        stripped = line.lstrip()
-        indent = len(line) - len(stripped)
-        if in_run and stripped and indent <= run_indent:
-            in_run = False
-        if in_run and "${{" in line:
-            offenders.append(line)
-        if stripped.startswith("run:"):
-            in_run = stripped.rstrip().endswith("|")
-            run_indent = indent
-            if "${{" in line:
-                offenders.append(line)
-    assert offenders == []
+def _workflow_problems(text: str) -> list[str]:
+    """What the parsed workflow gets wrong, one `kind: detail` per problem."""
+    workflow = yaml.safe_load(text)
+    root = workflow.get("permissions")
+    jobs = workflow["jobs"]
+    problems = []
+
+    if root != {"contents": "read"}:
+        problems.append(f"issues-write: root permissions are {root!r}")
+    for name, job in jobs.items():
+        effective = job.get("permissions", root)
+        if _writes_issues(effective) != (name == _FRESHNESS_JOB):
+            problems.append(f"issues-write: {name} has {effective!r}")
+
+    for name, job in jobs.items():
+        for step in job.get("steps", []):
+            if "${{" in str(step.get("run", "")):
+                problems.append(f"expression-in-run: {name}: {step!r}")
+
+    if not _calls_the_check_with_report_issue(jobs[_FRESHNESS_JOB]):
+        problems.append("no-report-call: the check runs without the flag")
+
+    concurrency = jobs[_FRESHNESS_JOB].get("concurrency")
+    group = concurrency.get("group") if isinstance(concurrency, dict) else None
+    if (
+        not isinstance(group, str)
+        or not group
+        or "${{" in group
+        or concurrency.get("cancel-in-progress") is not False
+    ):
+        problems.append(f"concurrency: {concurrency!r}")
+
+    uses = [
+        ref
+        for node in (
+            *jobs.values(),
+            *(s for j in jobs.values() for s in j.get("steps", [])),
+        )
+        if (ref := node.get("uses"))
+    ]
+    if not uses:
+        problems.append("unpinned: no action found")
+    problems.extend(
+        f"unpinned: {ref}"
+        for ref in uses
+        if not re.fullmatch(r".+@[0-9a-f]{40}", ref)
+    )
+    return problems
 
 
-def test_every_action_is_pinned_by_commit_sha() -> None:
-    uses = re.findall(r"uses:\s*(\S+)", _WORKFLOW)
-    assert uses
-    assert all(re.fullmatch(r".+@[0-9a-f]{40}", ref) for ref in uses), uses
+def test_the_workflow_keeps_its_guarantees() -> None:
+    """Rights, interpolation, the flag, the concurrency group and the pins,
+    read from the parsed YAML (comments and folding change nothing)."""
+    assert _workflow_problems(_WORKFLOW) == []
+
+
+_RUN_LINE = "check_qbit_matrix_freshness.py --report-issue || exit_code=$?"
+
+
+@pytest.mark.parametrize(
+    ("kind", "old", "new"),
+    [
+        (
+            "issues-write",
+            "permissions:\n  contents: read\n\njobs:",
+            "permissions:\n  contents: read\n  issues: write\n\njobs:",
+        ),
+        (
+            "issues-write",
+            "  generate-matrix:\n",
+            "  generate-matrix:\n    permissions:\n      issues: write\n",
+        ),
+        (
+            "issues-write",
+            "      issues: write\n",
+            "      # issues: write\n",
+        ),
+        (
+            "no-report-call",
+            _RUN_LINE,
+            "check_qbit_matrix_freshness.py || exit_code=$? # --report-issue",
+        ),
+        (
+            "expression-in-run",
+            "          exit_code=${exit_code:-0}\n",
+            '          echo "${{ github.run_id }}"\n',
+        ),
+        (
+            "expression-in-run",
+            "          exit_code=${exit_code:-0}\n",
+            "          echo >\n          ${{ github.run_id }}\n",
+        ),
+        (
+            "concurrency",
+            "      cancel-in-progress: false\n",
+            "      cancel-in-progress: true\n",
+        ),
+        (
+            "concurrency",
+            "      group: qbittorrent-matrix-freshness\n",
+            "      group: ${{ github.run_id }}\n",
+        ),
+        (
+            "unpinned",
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "actions/checkout@v7",
+        ),
+    ],
+)
+def test_each_way_to_break_the_workflow_is_caught(kind, old, new) -> None:
+    assert old in _WORKFLOW, "the mutation no longer applies to the workflow"
+    mutated = _WORKFLOW.replace(old, new, 1)
+
+    assert any(
+        problem.startswith(f"{kind}:")
+        for problem in _workflow_problems(mutated)
+    )

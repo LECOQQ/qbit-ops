@@ -178,6 +178,11 @@ jobs:
     permissions:
       contents: read
       issues: write
+    # One run at a time, and a running one is never cancelled: two runs
+    # listing before either writes would each open the issue.
+    concurrency:
+      group: qbittorrent-matrix-freshness
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
