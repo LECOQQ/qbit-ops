@@ -62,7 +62,8 @@ qbit-ops init            # asks, tests, writes ~/.config/qbit-ops/.env
 qbit-ops init --force    # replaces an existing file
 ```
 
-`init` asks for three things -- host, user, password -- tests them
+`init` asks for the host, then an API key (qBittorrent 5.2 or newer; leave
+it empty for a user and password), tests them
 against the instance, and writes them to
 `$XDG_CONFIG_HOME/qbit-ops/.env` (`~/.config/qbit-ops/.env` by default)
 with `0600` permissions.
@@ -97,7 +98,10 @@ When the saved address holds credentials, the form shows it without
 them and says so in one line: put them back in the address if needed.
 `enter` in any field tests and saves, like the button.
 
-`doctor` names `qbit-ops init` when the configuration is missing.
+`doctor` names `qbit-ops init` when the configuration is missing, and its
+`CFG004` check says whether a key or a user and password authenticates (and
+which variables are set but ignored). The setup form has a masked key field
+too; it never shows or prefills a saved key.
 
 ## 📜 Common recipes
 

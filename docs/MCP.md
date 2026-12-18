@@ -70,8 +70,11 @@ in its config file:
 ```
 
 It reads the same configuration the CLI does (`.env`, or
-`QBIT_HOST`/`QBIT_USER`/`QBIT_PASSWORD`), so if `qbit-ops status` works,
-this works.
+`QBIT_HOST` with `QBIT_USER`/`QBIT_PASSWORD` or `QBIT_API_KEY`), so if
+`qbit-ops status` works, this works. A warning about ignored variables goes
+to stderr, never stdout, which carries the protocol. A refused login is sent
+once per tool call, not retried; an outage or an expired session is retried
+once. The key and the password never appear in a tool error or the log.
 
 ## 🧹 Removing it
 

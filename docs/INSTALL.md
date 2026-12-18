@@ -80,6 +80,9 @@ docker run --rm -it \
   ghcr.io/lecoqq/qbit-ops:latest tui
 ```
 
+With an API key (qBittorrent 5.2 or newer), pass `-e QBIT_HOST -e QBIT_API_KEY`
+instead of the user and password.
+
 Each release image carries a signed build provenance. To check that an
 image was built from this repository, by the publishing workflow, from
 the release tag:

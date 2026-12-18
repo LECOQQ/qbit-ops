@@ -100,5 +100,7 @@ QBIT_SECOND_HOST=...
 Names are 1 to 32 characters among `a-z`, `0-9`, `-`, `_`; the variable
 prefix is the name uppercased with `-` as `_`. Without `QBIT_INSTANCES`,
 `QBIT_HOST`, `QBIT_USER` and `QBIT_PASSWORD` give one `default`
-instance. `instances_from_environment` takes the mapping as an argument
+instance. A non-blank `QBIT_<NAME>_API_KEY` (`QBIT_API_KEY` for `default`)
+replaces the user and password of that instance, and needs qBittorrent 5.2
+or newer. `instances_from_environment` takes the mapping as an argument
 and reads nothing itself; errors name variables, never their values.
