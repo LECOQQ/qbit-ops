@@ -10,13 +10,14 @@ from dataclasses import dataclass, field
 from qbit_core.errors import InvalidInputError
 
 __all__ = [
+    "ANY_CREDENTIALS",
     "API_KEY_VARIABLE",
     "CONNECTION_VARIABLES",
     "HOST_VARIABLE",
     "PASSWORD_VARIABLE",
     "QbitConfig",
     "USER_VARIABLE",
-    "credential_variables",
+    "credential_names",
     "normalize_value",
     "validate_api_key",
 ]
@@ -52,11 +53,19 @@ class QbitConfig:
     api_key: str = field(default="", repr=False)
 
 
-def credential_variables(config: QbitConfig) -> tuple[str, ...]:
-    """Name the variables `config` authenticates with."""
+ANY_CREDENTIALS = (
+    f"{API_KEY_VARIABLE} (or {USER_VARIABLE} and {PASSWORD_VARIABLE})"
+)
+"""Both ways to authenticate, for a text that has no configuration to ask."""
+
+
+def credential_names(config: QbitConfig | None) -> str:
+    """Name the variables `config` authenticates with, as a phrase."""
+    if config is None:
+        return ANY_CREDENTIALS
     if config.api_key:
-        return (API_KEY_VARIABLE,)
-    return (USER_VARIABLE, PASSWORD_VARIABLE)
+        return API_KEY_VARIABLE
+    return f"{USER_VARIABLE} and {PASSWORD_VARIABLE}"
 
 
 def _is_latin_1(value: str) -> bool:

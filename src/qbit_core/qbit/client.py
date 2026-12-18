@@ -17,6 +17,7 @@ from qbit_core.config import (
     PASSWORD_VARIABLE,
     USER_VARIABLE,
     QbitConfig,
+    credential_names,
     validate_api_key,
 )
 from qbit_core.errors import (
@@ -35,7 +36,7 @@ _BANNED_MESSAGE = (
     "qBittorrent refused the login: this IP address is banned after too "
     "many refused logins. The ban is lifted after the duration set in "
     "qBittorrent (one hour by default) or when qBittorrent restarts. "
-    "Correct QBIT_USER and QBIT_PASSWORD before trying again."
+    "Correct {names} before trying again."
 )
 
 # The Web API of qBittorrent 5.2, the first to take an API key.
@@ -99,11 +100,13 @@ def create_qbit_client(
             # What qBittorrent answers a login with once it has banned the
             # address. Its text and the library's cause stay out: neither
             # is ours to print.
-            raise QbitBannedError(_BANNED_MESSAGE) from None
+            raise QbitBannedError(
+                _BANNED_MESSAGE.format(names=credential_names(config))
+            ) from None
         if isinstance(error, qbittorrentapi.LoginFailed):
             raise QbitAuthenticationError(
-                "Authentication to qBittorrent failed. Check QBIT_USER and "
-                "QBIT_PASSWORD."
+                "Authentication to qBittorrent failed. Check "
+                f"{credential_names(config)}."
             ) from error
         raise _connection_failure(error, config) from error
 

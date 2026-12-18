@@ -149,6 +149,45 @@ def test_client_construction_exists_in_exactly_two_documented_locations() -> (
     )
 
 
+def test_credential_variable_names_are_written_once_in_the_config_module() -> (
+    None
+):
+    """A text that names the variables the user must set is built from the
+    constants of `qbit_core/config.py`, so it follows when a way to
+    authenticate is added (#64)."""
+    names = ("QBIT_USER", "QBIT_PASSWORD", "QBIT_API_KEY")
+    offenders: list[str] = []
+    for path in _all_production_files():
+        if path == CORE_DIR / "config.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(
+                node,
+                (
+                    ast.Module,
+                    ast.ClassDef,
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                ),
+            )
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+        }
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docstrings
+                and any(name in node.value for name in names)
+            ):
+                offenders.append(f"{path.name}:{node.lineno}")
+
+    assert not offenders, f"hardcoded credential variable names: {offenders}"
+
+
 _REQUEST_OPTION_NAMES = {"requests_args", "requests_params", "REQUESTS_ARGS"}
 
 

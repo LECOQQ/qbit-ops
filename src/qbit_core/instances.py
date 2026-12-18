@@ -31,6 +31,7 @@ DEFAULT_INSTANCE_NAME = "default"
 _NAME_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
 _FIELDS = ("HOST", "USER", "PASSWORD", "API_KEY")
 
+
 @dataclass(frozen=True)
 class QbitInstance:
     """A named qBittorrent connection."""

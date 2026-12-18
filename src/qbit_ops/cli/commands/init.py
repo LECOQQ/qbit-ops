@@ -5,7 +5,7 @@ from typing import Annotated, NoReturn
 
 import typer
 
-from qbit_core.config import QbitConfig
+from qbit_core.config import ANY_CREDENTIALS, HOST_VARIABLE, QbitConfig
 from qbit_core.errors import ErrorCategory, InvalidInputError
 from qbit_core.features.connection_setup import (
     DEFAULT_HOST,
@@ -47,9 +47,8 @@ def register(app: typer.Typer) -> None:
 
         if not rendering.is_interactive_terminal():
             error_boundary.fail(
-                "'init' needs a terminal. Set QBIT_HOST with QBIT_API_KEY "
-                "(or QBIT_USER and QBIT_PASSWORD) in the environment "
-                "instead.",
+                f"'init' needs a terminal. Set {HOST_VARIABLE} with "
+                f"{ANY_CREDENTIALS} in the environment instead.",
                 ErrorCategory.CONFIGURATION,
             )
 
