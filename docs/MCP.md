@@ -74,7 +74,8 @@ It reads the same configuration the CLI does (`.env`, or
 `qbit-ops status` works, this works. A warning about ignored variables goes
 to stderr, never stdout, which carries the protocol. A refused login is sent
 once per tool call, not retried; an outage or an expired session is retried
-once. The key and the password never appear in a tool error or the log.
+once. qbit-ops neither displays nor logs the key or the password itself, and
+masks the key in what the server sends back.
 
 ## 🧹 Removing it
 
