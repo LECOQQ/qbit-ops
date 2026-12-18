@@ -980,7 +980,8 @@ qbit-ops backup diff before.json after.json --format json
   an object with a `torrents` list, a `tags` list of strings per torrent
   when present, and a `tracker_usage` object when present.
 - 🚦 Exit code `0` when identical, `2` when they differ, `1` when a file is
-  unreadable or invalid.
+  missing or not a valid export. A file without read permission is also
+  refused with `2`.
 - 🔑 Tracker identities are shown as `host[:port]` in every format.
   `--reveal-sensitive` shows the raw announce URLs instead, passkeys
   included: keep that output like a password.
