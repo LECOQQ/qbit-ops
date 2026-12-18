@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import qbittorrentapi
 
@@ -32,13 +33,16 @@ def create_qbit_client(
     login) keeps a frozen qBittorrent from blocking a long-running
     consumer; `None` keeps the library default (no timeout).
     """
-    extra: dict[str, Any] = {}
+    requests_args: dict[str, Any] = {
+        "hooks": {"response": [_refuse_downgrade_redirect]}
+    }
     if request_timeout is not None:
         if request_timeout <= 0:
             raise InvalidInputError(
                 "request_timeout must be greater than 0 seconds."
             )
-        extra["REQUESTS_ARGS"] = {"timeout": request_timeout}
+        requests_args["timeout"] = request_timeout
+    extra: dict[str, Any] = {"REQUESTS_ARGS": requests_args}
     if config.host.lower().startswith("https://"):
         # Left alone, the library retries a failed HTTPS handshake over
         # HTTP, so the login could go in clear text to whatever answers
@@ -55,6 +59,8 @@ def create_qbit_client(
     try:
         client.auth_log_in()
     except Exception as error:
+        if isinstance(error, _DowngradeRedirectRefused):
+            raise QbitConnectionError(str(error)) from error
         if isinstance(error, qbittorrentapi.LoginFailed):
             raise QbitAuthenticationError(
                 "Authentication to qBittorrent failed. Check QBIT_USER and "
@@ -71,6 +77,38 @@ def create_qbit_client(
         ) from error
 
     return client
+
+
+class _DowngradeRedirectRefused(qbittorrentapi.APIConnectionError):
+    """An `https://` answer redirected the request to plain `http://`.
+
+    An `APIError`, so the library raises it at once instead of retrying.
+    """
+
+
+def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
+    """Refuse an https-to-http redirect before the next request is sent.
+
+    Runs as a response hook, which `requests` calls on every hop, so a
+    login, any later request and every step of a redirect chain are
+    covered. Left alone, `requests` repeats a 307 or 308 POST over
+    HTTP with its body: the login's username and password.
+    """
+    location = response.headers.get("Location")
+    if not response.is_redirect or not location:
+        return response
+    try:
+        source = urlsplit(response.url)
+        target = urlsplit(urljoin(response.url, location))
+    except ValueError:
+        return response
+    if source.scheme == "https" and target.scheme == "http":
+        shown = _without_credentials(f"http://{target.netloc}")
+        raise _DowngradeRedirectRefused(
+            f"qBittorrent answered an https request with a redirect to "
+            f"{shown}; a redirect to plain HTTP is refused."
+        )
+    return response
 
 
 def _without_credentials(host: str) -> str:
