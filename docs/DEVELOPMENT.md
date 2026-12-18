@@ -394,7 +394,9 @@ python3 scripts/check_qbit_matrix_freshness.py   # flag a STALE matrix (informat
 CI runs `make check-image` and `make check-install-script` (the `image`
 and `installer` jobs of `ci.yml`) on every push to `main` and on the
 merge queue, never on a pull request: a broken image or installer fails
-a run on `main` rather than showing after a publication.
+a run on `main` rather than showing after a publication. They run beside
+the release and do not block it: a version can ship before the `installer`
+job ends.
 `publish-container.yml` builds the image for the runner's architecture
 and runs `--version` on it before it logs in to GHCR.
 

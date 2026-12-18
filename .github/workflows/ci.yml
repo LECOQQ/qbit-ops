@@ -198,7 +198,8 @@ jobs:
         run: make image-scan
 
   # Beside the image job, under the same condition: a pull request does not
-  # pay for Docker, and the release commit is checked here before it ships.
+  # pay for Docker, and the release commit is checked here. This runs beside
+  # the release, not before it: a version can ship before this job ends.
   installer:
     name: Installer (disposable containers)
     runs-on: ubuntu-latest

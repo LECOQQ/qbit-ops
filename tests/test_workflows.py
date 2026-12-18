@@ -146,22 +146,23 @@ def test_the_published_image_is_tried_before_the_login_and_the_push() -> None:
 
 
 @pytest.mark.parametrize(
-    ("reported", "build", "expected"),
+    ("reported", "build", "run", "expected"),
     [
-        ("qbit-ops 1.2.3", "0", 0),
-        ("qbit-ops 1.2.2", "0", 1),
-        ("qbit-ops 1.2.3", "1", 1),
+        ("qbit-ops 1.2.3", "0", "0", 0),
+        ("qbit-ops 1.2.2", "0", "0", 1),
+        ("qbit-ops 1.2.3", "1", "0", 1),
+        ("qbit-ops 1.2.3", "0", "1", 1),
     ],
 )
 def test_the_trial_stops_on_an_image_that_does_not_build_or_report_the_release(
-    tmp_path: Path, reported: str, build: str, expected: int
+    tmp_path: Path, reported: str, build: str, run: str, expected: int
 ) -> None:
     job = _jobs(_read("publish-container.yml"))["publish-container"]
     script = _run_script(job, "Try the image before pushing it")
     docker = tmp_path / "docker"
     docker.write_text(
         '#!/bin/sh\n[ "$1" = build ] && exit "$FAKE_BUILD"\n'
-        'echo "$FAKE_REPORT"\n'
+        'echo "$FAKE_REPORT"\nexit "$FAKE_RUN"\n'
     )
     docker.chmod(0o755)
 
@@ -171,6 +172,7 @@ def test_the_trial_stops_on_an_image_that_does_not_build_or_report_the_release(
         PATH=f"{tmp_path}:/usr/bin:/bin",
         VERSION="1.2.3",
         FAKE_BUILD=build,
+        FAKE_RUN=run,
         FAKE_REPORT=reported,
     )
 
