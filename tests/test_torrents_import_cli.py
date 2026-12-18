@@ -298,6 +298,111 @@ def test_import_api_failure_is_reported_and_exits_non_zero(
     assert result.exit_code == ExitCode.ERROR
 
 
+def test_import_refused_by_qbittorrent_says_so_and_exits_non_zero(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+) -> None:
+    _write_torrent(tmp_path, "sample")
+    client = FakeQbitClient(torrents_add_answer="Fails.")
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["torrents", "import", str(tmp_path), "--no-dry-run", "--yes"]
+    )
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "Import incomplete: 0 of 1" in result.stderr
+    assert "sample.torrent" in result.stderr
+
+
+def test_import_partly_refused_reports_each_status_in_json(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+) -> None:
+    first = _write_torrent(tmp_path, "a")
+    _write_torrent(tmp_path, "b")
+    first_hash = decode_torrent(first.read_bytes()).info_hash
+    answer = {
+        "success_count": 1,
+        "failure_count": 1,
+        "pending_count": 0,
+        "added_torrent_ids": [first_hash],
+    }
+    configure_qbit_backend(client=FakeQbitClient(torrents_add_answer=answer))
+
+    result = runner.invoke(
+        app,
+        [
+            "torrents",
+            "import",
+            str(tmp_path),
+            "--no-dry-run",
+            "--yes",
+            "--format",
+            "json",
+        ],
+    )
+
+    payload = json.loads(result.stdout)
+    statuses = {r["hash"]: r["status"] for r in payload["results"]}
+    assert sorted(statuses.values()) == ["failed", "imported"]
+    assert statuses[first_hash] == "imported"
+    assert all(
+        r["message"] for r in payload["results"] if r["status"] == "failed"
+    )
+    assert result.exit_code == ExitCode.ERROR
+
+
+def test_import_pending_torrents_are_reported_and_exit_non_zero(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+) -> None:
+    _write_torrent(tmp_path, "a")
+    answer = {
+        "success_count": 0,
+        "failure_count": 0,
+        "pending_count": 1,
+        "added_torrent_ids": [],
+    }
+    configure_qbit_backend(client=FakeQbitClient(torrents_add_answer=answer))
+
+    result = runner.invoke(
+        app,
+        [
+            "torrents",
+            "import",
+            str(tmp_path),
+            "--no-dry-run",
+            "--yes",
+            "--format",
+            "json",
+        ],
+    )
+
+    payload = json.loads(result.stdout)
+    assert [r["status"] for r in payload["results"]] == ["pending"]
+    assert result.exit_code == ExitCode.ERROR
+
+
+def test_import_failure_text_shows_control_characters_visibly(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+) -> None:
+    _write_torrent(tmp_path, "a\x1b[31mb")
+    configure_qbit_backend(client=FakeQbitClient(torrents_add_answer="Fails."))
+
+    result = runner.invoke(
+        app, ["torrents", "import", str(tmp_path), "--no-dry-run", "--yes"]
+    )
+
+    assert "\x1b" not in result.stderr
+    assert result.exit_code == ExitCode.ERROR
+
+
 # --- JSON output ------------------------------------------------------------
 
 

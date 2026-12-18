@@ -42,6 +42,7 @@ class FakeQbitClient:
         queueing: bool = False,
         connection_status: str = "connected",
         torrents_add_error: Exception | None = None,
+        torrents_add_answer: str | Mapping[str, Any] = "Ok.",
         torrents_delete_error: Exception | None = None,
         categories: dict[str, dict[str, Any]] | None = None,
         tags: Iterable[str] | None = None,
@@ -98,6 +99,7 @@ class FakeQbitClient:
         self.queueing = queueing
         self.connection_status = connection_status
         self.torrents_add_error = torrents_add_error
+        self.torrents_add_answer = torrents_add_answer
         self.torrents_delete_error = torrents_delete_error
         self.categories = dict(categories or {})
         self.tags: set[str] = set(tags or ())
@@ -432,12 +434,12 @@ class FakeQbitClient:
             raise self.set_limit_error
         self.upload_limits.append((torrent_hashes, limit))
 
-    def torrents_add(self, **kwargs: Any) -> str:
+    def torrents_add(self, **kwargs: Any) -> str | Mapping[str, Any]:
         self._record("torrents_add", **kwargs)
         if self.torrents_add_error is not None:
             raise self.torrents_add_error
         self.added_torrent_files.append(list(kwargs.get("torrent_files") or []))
-        return "Ok."
+        return self.torrents_add_answer
 
 
 def _protocol_methods() -> dict[str, set[str]]:

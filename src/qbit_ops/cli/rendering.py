@@ -2220,6 +2220,45 @@ def print_existing_notice(count: int) -> None:
     )
 
 
+MAX_DISPLAYED_IMPORT_FAILURES = 10
+
+
+def print_import_outcome(result: TorrentImportResult | None) -> None:
+    """Say which torrents qBittorrent did not confirm, after "Applied"."""
+    if result is None or not (result.failed or result.pending_hashes):
+        return
+    total = (
+        len(result.imported_hashes)
+        + len(result.failed)
+        + len(result.pending_hashes)
+    )
+    err_console.print(
+        Text(
+            f"Import incomplete: {len(result.imported_hashes)} of {total} "
+            f"torrent(s) imported, {len(result.failed)} not imported, "
+            f"{len(result.pending_hashes)} pending.",
+            "bold red",
+        )
+    )
+    for failure in result.failed[:MAX_DISPLAYED_IMPORT_FAILURES]:
+        err_console.print(
+            Text.assemble(
+                "  ",
+                literal(failure.source_name),
+                ": ",
+                literal(failure.message),
+            )
+        )
+    hidden = len(result.failed) - MAX_DISPLAYED_IMPORT_FAILURES
+    if hidden > 0:
+        err_console.print(f"  ... and {hidden} more (--format json lists all).")
+    if result.pending_hashes:
+        err_console.print(
+            "Pending torrents are accepted but not yet added by "
+            "qBittorrent; they are not counted as imported."
+        )
+
+
 def import_result_to_dict(
     plan: TorrentImportPlan,
     result: TorrentImportResult | None,
@@ -2234,17 +2273,24 @@ def import_result_to_dict(
     """
     results: list[dict[str, Any]] = []
     if result is not None:
-        results = [
-            {"hash": info_hash, "status": "imported"}
-            for info_hash in result.imported_hashes
-        ] + [
-            {
-                "hash": failure.info_hash,
-                "status": "failed",
-                "message": failure.message,
-            }
-            for failure in result.failed
-        ]
+        results = (
+            [
+                {"hash": info_hash, "status": "imported"}
+                for info_hash in result.imported_hashes
+            ]
+            + [
+                {
+                    "hash": failure.info_hash,
+                    "status": "failed",
+                    "message": failure.message,
+                }
+                for failure in result.failed
+            ]
+            + [
+                {"hash": info_hash, "status": "pending"}
+                for info_hash in result.pending_hashes
+            ]
+        )
 
     return {
         "dry_run": dry_run,

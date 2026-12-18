@@ -11,7 +11,7 @@ inside an otherwise safe source only invalidates that one entry.
 
 import re
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -80,7 +80,7 @@ class TorrentImportPlan:
 
 @dataclass(frozen=True)
 class ImportFailure:
-    """One batch-add call that raised, covering every torrent in it."""
+    """One torrent qBittorrent did not confirm as added."""
 
     info_hash: str
     source_name: str
@@ -89,8 +89,12 @@ class ImportFailure:
 
 @dataclass(frozen=True)
 class TorrentImportResult:
+    """What qBittorrent confirmed: added, refused or not confirmed, and
+    accepted but still pending."""
+
     imported_hashes: tuple[str, ...]
     failed: tuple[ImportFailure, ...]
+    pending_hashes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -366,18 +370,24 @@ def apply_torrent_import(
 ) -> TorrentImportResult:
     """Add `plan.ready` via the WebUI API, chunked into grouped calls.
 
-    A batch that raises marks every torrent in it as failed but never
-    aborts the remaining batches, so one bad batch can't hide the rest
-    of the outcome. "Imported" means the add call succeeded, not that a
-    follow-up read confirmed the torrent's presence.
+    The answer of each call is read. A batch that raises, or that
+    qBittorrent refuses, marks every torrent in it as failed but never
+    aborts the remaining batches. A JSON answer (Web API 2.14+) is
+    matched to the torrents by identifier; when its counts do not say
+    which torrents were refused (a v2 or hybrid torrent is identified
+    differently), those are failed as unconfirmed, never imported.
+    "Ok." (older servers) means at least one torrent of the batch was
+    added: a partial refusal cannot be seen there. Nothing is read back
+    from the instance, since the add is asynchronous.
     """
     imported: list[str] = []
+    pending: list[str] = []
     failed: list[ImportFailure] = []
 
     for start in range(0, len(plan.ready), IMPORT_BATCH_SIZE):
         batch = plan.ready[start : start + IMPORT_BATCH_SIZE]
         try:
-            client.torrents_add(
+            answer = client.torrents_add(
                 torrent_files=[candidate.torrent_bytes for candidate in batch],
                 save_path=save_path,
                 category=category,
@@ -386,18 +396,98 @@ def apply_torrent_import(
                 use_auto_torrent_management=False,
             )
         except Exception as error:
-            message = str(error)
-            failed.extend(
-                ImportFailure(
-                    info_hash=candidate.info_hash,
-                    source_name=candidate.source_name,
-                    message=message,
-                )
-                for candidate in batch
-            )
+            failed.extend(_refused(batch, _error_message(error, len(batch))))
             continue
-        imported.extend(candidate.info_hash for candidate in batch)
+        batch_imported, batch_pending, batch_failed = _read_answer(
+            batch, answer
+        )
+        imported.extend(batch_imported)
+        pending.extend(batch_pending)
+        failed.extend(batch_failed)
 
     return TorrentImportResult(
-        imported_hashes=tuple(imported), failed=tuple(failed)
+        imported_hashes=tuple(imported),
+        failed=tuple(failed),
+        pending_hashes=tuple(pending),
     )
+
+
+def _refused(
+    batch: Sequence[TorrentImportCandidate], message: str
+) -> list[ImportFailure]:
+    return [
+        ImportFailure(
+            info_hash=candidate.info_hash,
+            source_name=candidate.source_name,
+            message=message,
+        )
+        for candidate in batch
+    ]
+
+
+def _error_message(error: Exception, batch_size: int) -> str:
+    if getattr(error, "http_status_code", None) == 409:
+        return "qBittorrent added none of the torrents of this batch (409)"
+    message = str(error).strip() or (
+        f"qBittorrent refused the batch ({type(error).__name__})"
+    )
+    if batch_size > 1:
+        message += "; torrents before the refused one may have been added"
+    return message
+
+
+def _count(answer: Mapping[str, Any], key: str) -> int | None:
+    value = answer.get(key)
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _read_answer(
+    batch: Sequence[TorrentImportCandidate], answer: object
+) -> tuple[list[str], list[str], list[ImportFailure]]:
+    """Classify one batch as (imported, pending, failed) from the answer."""
+    hashes = [candidate.info_hash for candidate in batch]
+    if isinstance(answer, str):
+        text = answer.strip()
+        if text == "Ok.":
+            return hashes, [], []
+        if text == "Fails.":
+            message = "qBittorrent refused every torrent of this batch"
+        else:
+            message = f"unexpected answer from qBittorrent: {text[:80]!r}"
+        return [], [], _refused(batch, message)
+
+    unreadable = "unreadable answer from qBittorrent: not counted as imported"
+    if not isinstance(answer, Mapping):
+        return [], [], _refused(batch, unreadable)
+    success = _count(answer, "success_count")
+    failure = _count(answer, "failure_count")
+    waiting = _count(answer, "pending_count")
+    ids = answer.get("added_torrent_ids")
+    if (
+        success is None
+        or failure is None
+        or waiting is None
+        or not isinstance(ids, list)
+        or not all(isinstance(item, str) for item in ids)
+    ):
+        return [], [], _refused(batch, unreadable)
+
+    if failure == 0 and waiting == 0 and success == len(batch):
+        return hashes, [], []
+
+    added = {item.lower() for item in ids}
+    confirmed = [h for h in hashes if h in added]
+    rest = [c for c in batch if c.info_hash not in added]
+    attributable = len(confirmed) == len(added) == success
+    if attributable and waiting == 0 and len(rest) == failure:
+        return confirmed, [], _refused(rest, "refused by qBittorrent")
+    if attributable and failure == 0 and len(rest) == waiting:
+        return confirmed, [c.info_hash for c in rest], []
+    message = (
+        f"qBittorrent added {success}, refused {failure} and holds "
+        f"{waiting} pending of {len(batch)} torrents, and cannot say "
+        "which: not counted as imported"
+    )
+    return confirmed, [], _refused(rest, message)
