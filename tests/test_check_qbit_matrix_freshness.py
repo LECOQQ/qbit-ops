@@ -7,8 +7,8 @@ All network access is mocked, so this runs in the ordinary offline
 from __future__ import annotations
 
 import json
+import os
 import re
-import shlex
 import subprocess
 import types
 from pathlib import Path
@@ -515,22 +515,72 @@ def _writes_issues(permissions) -> bool:
     )
 
 
-def _calls_the_check_with_report_issue(job: dict) -> bool:
-    """A real, uncommented command line of a step runs the script with the
-    flag: the words of a comment do not count."""
-    for step in job.get("steps", []):
-        run = str(step.get("run", "")).replace("\\\n", " ")
-        for line in run.splitlines():
-            words = shlex.split(line, comments=True)
-            if "--report-issue" in words and any(
-                word.endswith("check_qbit_matrix_freshness.py")
-                for word in words
-            ):
-                return True
-    return False
+_REPORT_CALL = (
+    "run python3 scripts/check_qbit_matrix_freshness.py --report-issue"
+)
+# The exit code of the script -> the exit code the step must end with.
+_STEP_EXIT_CODES = {0: 0, 1: 0, 2: 0, 3: 3, 7: 7}
 
 
-def _workflow_problems(text: str) -> list[str]:
+def _report_step_problems(workflow: dict, tmp_path: Path) -> list[str]:
+    """Run the step that calls the check, as Actions does (`bash -e`), with a
+    `poetry` that records its arguments and exits with a chosen code."""
+    job = workflow["jobs"][_FRESHNESS_JOB]
+    steps = [
+        step
+        for step in job.get("steps", [])
+        if "check_qbit_matrix_freshness.py" in str(step.get("run", ""))
+    ]
+    if len(steps) != 1:
+        return [f"no-report-call: {len(steps)} steps run the check"]
+    (step,) = steps
+
+    problems = []
+    if step.get("if") is not None or job.get("if") is not None:
+        problems.append(
+            f"step-disabled: step if {step.get('if')!r}, "
+            f"job if {job.get('if')!r}"
+        )
+
+    fake_poetry = tmp_path / "poetry"
+    fake_poetry.write_text(
+        '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$FAKE_CALLS"\n'
+        'exit "$FAKE_EXIT"\n',
+        encoding="utf-8",
+    )
+    fake_poetry.chmod(0o755)
+    for script_code, step_code in _STEP_EXIT_CODES.items():
+        calls = tmp_path / f"calls-{script_code}"
+        done = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c"]
+            + [str(step["run"])],
+            env={
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "FAKE_CALLS": str(calls),
+                "FAKE_EXIT": str(script_code),
+            },
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        made = calls.read_text(encoding="utf-8") if calls.exists() else ""
+        if made != _REPORT_CALL + "\n":
+            problems.append(f"no-report-call: poetry received {made!r}")
+        if done.returncode != step_code:
+            problems.append(
+                f"exit-code: the check exiting {script_code} ends the step "
+                f"with {done.returncode}, not {step_code}"
+            )
+    return problems
+
+
+def _concurrency_group(concurrency) -> str | None:
+    if isinstance(concurrency, dict):
+        concurrency = concurrency.get("group")
+    return concurrency if isinstance(concurrency, str) else None
+
+
+def _workflow_problems(text: str, tmp_path: Path) -> list[str]:
     """What the parsed workflow gets wrong, one `kind: detail` per problem."""
     workflow = yaml.safe_load(text)
     root = workflow.get("permissions")
@@ -549,8 +599,7 @@ def _workflow_problems(text: str) -> list[str]:
             if "${{" in str(step.get("run", "")):
                 problems.append(f"expression-in-run: {name}: {step!r}")
 
-    if not _calls_the_check_with_report_issue(jobs[_FRESHNESS_JOB]):
-        problems.append("no-report-call: the check runs without the flag")
+    problems.extend(_report_step_problems(workflow, tmp_path))
 
     concurrency = jobs[_FRESHNESS_JOB].get("concurrency")
     group = concurrency.get("group") if isinstance(concurrency, dict) else None
@@ -561,6 +610,17 @@ def _workflow_problems(text: str) -> list[str]:
         or concurrency.get("cancel-in-progress") is not False
     ):
         problems.append(f"concurrency: {concurrency!r}")
+    else:
+        elsewhere = {
+            name: _concurrency_group(node.get("concurrency"))
+            for name, node in {"(workflow)": workflow, **jobs}.items()
+            if name != _FRESHNESS_JOB
+        }
+        problems.extend(
+            f"concurrency: {name} shares the group {group!r}"
+            for name, other in elsewhere.items()
+            if other == group
+        )
 
     uses = [
         ref
@@ -580,10 +640,11 @@ def _workflow_problems(text: str) -> list[str]:
     return problems
 
 
-def test_the_workflow_keeps_its_guarantees() -> None:
-    """Rights, interpolation, the flag, the concurrency group and the pins,
-    read from the parsed YAML (comments and folding change nothing)."""
-    assert _workflow_problems(_WORKFLOW) == []
+def test_the_workflow_keeps_its_guarantees(tmp_path) -> None:
+    """Rights, interpolation, the concurrency group and the pins, read from
+    the parsed YAML (comments and folding change nothing); and the step that
+    reports, run for real: the call it makes and the exit code it ends with."""
+    assert _workflow_problems(_WORKFLOW, tmp_path) == []
 
 
 _RUN_LINE = "check_qbit_matrix_freshness.py --report-issue || exit_code=$?"
@@ -613,6 +674,40 @@ _RUN_LINE = "check_qbit_matrix_freshness.py --report-issue || exit_code=$?"
             "check_qbit_matrix_freshness.py || exit_code=$? # --report-issue",
         ),
         (
+            "no-report-call",
+            "poetry run python3 scripts/check_qbit_matrix_freshness.py",
+            "echo poetry run python3 scripts/check_qbit_matrix_freshness.py",
+        ),
+        (
+            "no-report-call",
+            _RUN_LINE,
+            "check_qbit_matrix_freshness.py || exit_code=$?\n"
+            "          echo --report-issue",
+        ),
+        (
+            "step-disabled",
+            "        env:\n          GH_TOKEN:",
+            "        if: false\n        env:\n          GH_TOKEN:",
+        ),
+        (
+            "step-disabled",
+            "    name: Check for a newer stable qBittorrent release\n",
+            "    name: Check for a newer stable qBittorrent release\n"
+            "    if: false\n",
+        ),
+        (
+            "exit-code",
+            "            exit 3\n",
+            "            exit 0\n",
+        ),
+        (
+            "concurrency",
+            "  generate-matrix:\n",
+            "  generate-matrix:\n    concurrency:\n"
+            "      group: qbittorrent-matrix-freshness\n"
+            "      cancel-in-progress: false\n",
+        ),
+        (
             "expression-in-run",
             "          exit_code=${exit_code:-0}\n",
             '          echo "${{ github.run_id }}"\n',
@@ -639,11 +734,13 @@ _RUN_LINE = "check_qbit_matrix_freshness.py --report-issue || exit_code=$?"
         ),
     ],
 )
-def test_each_way_to_break_the_workflow_is_caught(kind, old, new) -> None:
+def test_each_way_to_break_the_workflow_is_caught(
+    kind, old, new, tmp_path
+) -> None:
     assert old in _WORKFLOW, "the mutation no longer applies to the workflow"
     mutated = _WORKFLOW.replace(old, new, 1)
 
     assert any(
         problem.startswith(f"{kind}:")
-        for problem in _workflow_problems(mutated)
+        for problem in _workflow_problems(mutated, tmp_path)
     )
