@@ -307,6 +307,7 @@ def test_the_listing_is_narrowed_to_the_bot_and_asks_for_the_author() -> None:
     "third_party",
     [
         _issue(5, freshness.STALE_ISSUE_TITLE, login="someone"),
+        _issue(5, freshness.STALE_ISSUE_TITLE, login="app/another-app"),
         {"number": 5, "title": freshness.STALE_ISSUE_TITLE},
         {
             "number": 5,
@@ -341,6 +342,93 @@ def test_the_bots_issue_is_updated_beside_a_third_party_one() -> None:
     )
     (write,) = gh.writes()
     assert write[:3] == ["issue", "edit", "9"]
+
+
+def _neighbours(count: int) -> list[dict]:
+    """Bot issues whose title only resembles the review issue's."""
+    return [
+        _issue(n, f"{freshness.STALE_ISSUE_TITLE} ({n})")
+        for n in range(1, count + 1)
+    ]
+
+
+def test_a_full_search_without_the_exact_title_creates_nothing(capsys) -> None:
+    gh = FakeGh(_neighbours(freshness.LIST_LIMIT))
+    with (
+        patch.object(freshness, "_run_gh", gh),
+        patch.object(
+            freshness, "fetch_latest_stable_version", return_value="9.9.9"
+        ),
+    ):
+        assert freshness.main(["--report-issue"]) == 3
+
+    assert gh.writes() == []
+    out = capsys.readouterr().out
+    assert "REPORT FAILED" in out
+    assert "past the limit" in out
+
+
+def test_a_full_search_that_holds_the_exact_title_still_updates() -> None:
+    open_issues = _neighbours(freshness.LIST_LIMIT - 1)
+    open_issues.append(_issue(500, freshness.STALE_ISSUE_TITLE))
+    gh = FakeGh(open_issues)
+
+    assert (
+        freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
+        == "updated"
+    )
+    (write,) = gh.writes()
+    assert write[:3] == ["issue", "edit", "500"]
+
+
+def test_a_search_that_is_not_full_may_create() -> None:
+    gh = FakeGh(_neighbours(freshness.LIST_LIMIT - 1))
+
+    assert (
+        freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
+        == "created"
+    )
+
+
+def _main_with_listing(answer) -> tuple[int, list[list[str]]]:
+    """Run `main --report-issue` on a stale matrix; `answer` is the `gh issue
+    list` outcome (a text, or an exception to raise)."""
+    writes: list[list[str]] = []
+
+    def gh(args) -> str:
+        if args[:2] == ["issue", "list"]:
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        writes.append(list(args))
+        return ""
+
+    with (
+        patch.object(freshness, "_run_gh", gh),
+        patch.object(
+            freshness, "fetch_latest_stable_version", return_value="9.9.9"
+        ),
+    ):
+        return freshness.main(["--report-issue"]), writes
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "{}",
+        '""',
+        "0",
+        "null",
+        "",
+        "[1]",
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+    ],
+)
+def test_an_answer_that_is_not_a_list_of_issues_writes_nothing(answer) -> None:
+    code, writes = _main_with_listing(answer)
+
+    assert code == 3
+    assert writes == []
 
 
 def test_main_report_issue_files_it_only_when_stale() -> None:
