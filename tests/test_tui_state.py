@@ -18,7 +18,11 @@ from qbit_core.errors import (
     QbitBannedError,
     QbitConnectionError,
 )
-from qbit_core.features.torrents import build_torrent_filter
+from qbit_core.features.torrents import (
+    BulkTorrentActionPlan,
+    BulkTorrentChange,
+    build_torrent_filter,
+)
 from qbit_core.shared.execution import MutationStatus
 from qbit_core.shared.selection import TorrentFilter
 from qbit_ops.config import ConfigError
@@ -1146,6 +1150,32 @@ def test_build_bulk_plan_refuses_a_delete_action_smuggled_past_typing() -> None:
         controller.build_bulk_plan(smuggled_action, ("a" * 40,))
 
     assert len(client.calls) == calls_before
+
+
+def test_apply_bulk_plan_refuses_a_hand_built_delete_plan() -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha")]
+    )
+    controller = _controller(client)
+    controller.refresh()
+    plan = BulkTorrentActionPlan(
+        action="delete",
+        torrent_hash=None,
+        select_all=True,
+        filters=TorrentFilter(),
+        scanned=1,
+        matched=1,
+        changes=(BulkTorrentChange(hash="a" * 40, name="Alpha"),),
+        skipped=(),
+        delete_files=True,
+    )
+    calls_before = len(client.calls)
+
+    with pytest.raises(ValueError, match="delete"):
+        controller.apply_bulk_plan(plan)
+
+    assert len(client.calls) == calls_before
+    assert not any(name == "torrents_delete" for name, _, _ in client.calls)
 
 
 def test_apply_bulk_plan_mutates_exactly_the_plan_hashes() -> None:

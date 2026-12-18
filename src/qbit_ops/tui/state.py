@@ -1098,7 +1098,16 @@ class TuiController:
         unbounded time -- an earlier check would prove nothing. When
         false: nothing is called, and `False` signals a
         cancelled-before-dispatch outcome.
+
+        Raises `ValueError`, before any call, for a plan whose action
+        the TUI never builds (`delete`): the LOW-only boundary holds on
+        APPLY too, not only on `build_bulk_plan`.
         """
+        if plan.action not in _TUI_BULK_ACTIONS:
+            raise ValueError(
+                f"{plan.action!r} is not a TUI-reachable bulk action -- the "
+                "TUI never applies 'delete'."
+            )
         with self._remote_operation() as client:
             if should_proceed is not None and not should_proceed():
                 return False
