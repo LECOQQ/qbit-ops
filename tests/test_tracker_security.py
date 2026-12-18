@@ -11,6 +11,7 @@ credentials.
 """
 
 import json
+import time
 
 import pytest
 from typer.testing import CliRunner
@@ -683,6 +684,20 @@ def test_trackers_export_has_no_sensitive_opt_in_flag(
 
     assert "--include-sensitive" not in result.output
     assert "--reveal-sensitive" not in result.output
+
+
+@pytest.mark.parametrize("letters", ["a", "a1", "%3a"])
+def test_sanitize_tracker_text_takes_linear_time_on_a_long_run_of_letters(
+    letters: str,
+) -> None:
+    """A long text with no space or address must not freeze the caller:
+    a pattern that restarts from every letter takes quadratic time."""
+    text = letters * (64_000 // len(letters))
+    started = time.perf_counter()
+
+    sanitize_tracker_text(text)
+
+    assert time.perf_counter() - started < 3
 
 
 def test_backup_export_is_the_sole_raw_export_and_is_opt_in_by_command(
