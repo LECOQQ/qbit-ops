@@ -93,7 +93,7 @@ QBIT_PASSWORD=…
 Pointing at several instances is one variable: `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
 takes precedence over a project-local `.env`, which takes precedence over
 the user file. `QBIT_OPS_ENV_FILE` only counts when the shell sets it. Once
-the shell exports a non-empty `QBIT_HOST`, `QBIT_USER` or `QBIT_PASSWORD`,
+the shell exports a non-blank `QBIT_HOST`, `QBIT_USER` or `QBIT_PASSWORD`,
 none of the three is read from the project-local `.env`, and qbit-ops says so
 on stderr: export all three, or use `QBIT_OPS_ENV_FILE`. A project-local
 `.env` whose connection variables are all empty (`QBIT_PASSWORD=`) supplies no

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from qbit_core.config import (
     CONNECTION_VARIABLES,
     QbitConfig,
+    normalize_value,
 )
 from qbit_core.errors import InvalidInputError
 
@@ -107,17 +108,17 @@ def _reject_duplicates(names: list[str]) -> None:
 def _build_instance(
     name: str, variables: tuple[str, ...], environ: Mapping[str, str]
 ) -> QbitInstance:
-    missing = [
-        variable
+    values = {
+        variable: normalize_value(environ.get(variable, ""))
         for variable in variables
-        if environ.get(variable, "").strip() == ""
-    ]
+    }
+    missing = [variable for variable, value in values.items() if not value]
     if missing:
         raise InvalidInputError(
             f"Instance {name!r} is missing {', '.join(missing)}: set each "
-            "to a non-empty value."
+            "to a non-blank value."
         )
-    host, username, password = (environ[variable] for variable in variables)
+    host, username, password = values.values()
     return QbitInstance(
         name=name,
         config=QbitConfig(host=host, username=username, password=password),

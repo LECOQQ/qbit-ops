@@ -13,6 +13,7 @@ from qbit_core.config import (
     PASSWORD_VARIABLE,
     USER_VARIABLE,
     QbitConfig,
+    normalize_value,
 )
 from qbit_core.features.connection_setup import (
     MaskingSource,
@@ -331,7 +332,7 @@ def _read_required_env(
     values: dict[str, str], name: str, missing_variables: list[str]
 ) -> str:
     """Read a resolved value and track missing ones."""
-    value = values.get(name, "").strip()
+    value = normalize_value(values.get(name, ""))
     if not value:
         missing_variables.append(name)
     return value

@@ -13,6 +13,7 @@ __all__ = [
     "PASSWORD_VARIABLE",
     "QbitConfig",
     "USER_VARIABLE",
+    "normalize_value",
 ]
 
 HOST_VARIABLE = "QBIT_HOST"
@@ -23,6 +24,11 @@ CONNECTION_VARIABLES: tuple[str, str, str] = (
     USER_VARIABLE,
     PASSWORD_VARIABLE,
 )
+
+
+def normalize_value(value: str) -> str:
+    """Return a connection value as every reader of the settings takes it."""
+    return value.strip()
 
 
 @dataclass(frozen=True)

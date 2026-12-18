@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+from dataclasses import replace
+from pathlib import Path
+
 import pytest
 
 from qbit_core.config import QbitConfig
@@ -9,8 +13,10 @@ from qbit_core.instances import (
     instances_from_environment,
     validate_instance_name,
 )
+from qbit_ops.config import load_qbit_config
 
 _SECRET = "s3cret-value-never-in-messages"
+_FIELD = {"HOST": "host", "USER": "username", "PASSWORD": "password"}
 
 
 def _env(**extra: str) -> dict[str, str]:
@@ -82,6 +88,23 @@ def test_password_value_never_leaks_into_errors() -> None:
 def test_missing_default_variables_are_named() -> None:
     with pytest.raises(InvalidInputError, match="QBIT_HOST"):
         instances_from_environment({})
+
+
+@pytest.mark.parametrize("variable", ["HOST", "USER", "PASSWORD"])
+def test_both_readers_take_a_value_the_same_way(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, variable: str
+) -> None:
+    for name, value in (("HOST", "h"), ("USER", "u"), ("PASSWORD", "p")):
+        monkeypatch.setenv(f"QBIT_{name}", value)
+    monkeypatch.setenv(f"QBIT_{variable}", f"\t edge {variable} \n")
+    monkeypatch.chdir(tmp_path)
+
+    [instance] = instances_from_environment(os.environ)
+
+    assert instance.config == load_qbit_config()
+    assert instance.config == replace(
+        QbitConfig("h", "u", "p"), **{_FIELD[variable]: f"edge {variable}"}
+    )
 
 
 @pytest.mark.parametrize("declared", ["main,main", "a-b,a_b"])
