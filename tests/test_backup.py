@@ -228,6 +228,36 @@ def test_load_export_file_fails_on_invalid_payload(tmp_path: Path) -> None:
         load_export_file(export_file)
 
 
+@pytest.mark.parametrize(
+    "tags", ["a, b", 3, {"a": 1}, ["a", 2], [["a"]], True, ""]
+)
+def test_load_export_file_refuses_tags_that_are_not_a_list_of_strings(
+    tmp_path: Path, tags: object
+) -> None:
+    export = _sample_export()
+    export["torrents"][0]["tags"] = tags
+    export_file = tmp_path / "tags.json"
+    export_file.write_text(json.dumps(export), encoding="utf-8")
+
+    with pytest.raises(BackupExportError, match="'tags'.*torrent #1.*hash"):
+        load_export_file(export_file)
+
+
+@pytest.mark.parametrize("tags", [None, [], ["a", "b"], "__absent__"])
+def test_load_export_file_keeps_absent_null_and_list_tags(
+    tmp_path: Path, tags: object
+) -> None:
+    export = _sample_export()
+    if tags == "__absent__":
+        export["torrents"][0].pop("tags", None)
+    else:
+        export["torrents"][0]["tags"] = tags
+    export_file = tmp_path / "tags.json"
+    export_file.write_text(json.dumps(export), encoding="utf-8")
+
+    assert load_export_file(export_file) == export
+
+
 def _export_torrent(
     *,
     hash: str = "hash-a",  # noqa: A002
