@@ -1,0 +1,34 @@
+{
+  "_meta": {
+    "architecture": "amd64",
+    "capture_date": "2026-12-18",
+    "description": "Real `transfer_info()` snapshot from the disposable instance.",
+    "expected_architecture": "amd64",
+    "expected_qbittorrent_version": "v5.2.4",
+    "expected_web_api_version": "2.15.1",
+    "fields_normalized": [],
+    "fields_removed": [
+      "last_external_address_v4",
+      "last_external_address_v6"
+    ],
+    "image_digest": "sha256:1ea873647c43d566f251a7122aee330b184509c57ee3257ed19f62dac0f8f24b",
+    "image_reference": "linuxserver/qbittorrent:5.2.4",
+    "limitations": "Rates reflect the disposable instance's idle synthetic corpus, not a real download/upload workload.",
+    "matrix_id": "qbit-5.2.4",
+    "qbittorrent_api_version": "2026.11.0",
+    "qbittorrent_version": "v5.2.4",
+    "sanitization": "The instance's own public address is dropped by key; no other host/credential field exists in this payload shape.",
+    "trust": "captured-container",
+    "web_api_version": "2.15.1"
+  },
+  "payload": {
+    "connection_status": "firewalled",
+    "dht_nodes": 0,
+    "dl_info_data": 0,
+    "dl_info_speed": 0,
+    "dl_rate_limit": 0,
+    "up_info_data": 0,
+    "up_info_speed": 0,
+    "up_rate_limit": 0
+  }
+}

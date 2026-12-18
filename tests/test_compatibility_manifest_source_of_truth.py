@@ -72,6 +72,9 @@ def test_all_current_entries_load_through_the_package_loader() -> None:
         "qbit-5.0.0",
         "qbit-5.1.4",
         "qbit-5.2.3",
+        "qbit-5.2.4",
+        "qbit-5.3.0",
+        "qbit-5.3.1",
     }
 
 

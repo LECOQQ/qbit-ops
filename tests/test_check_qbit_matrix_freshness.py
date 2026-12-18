@@ -66,12 +66,12 @@ def test_fetch_latest_stable_version_raises_on_unparsable_tag() -> None:
 
 
 def test_newest_matrix_version_picks_the_highest_expected_version() -> None:
-    assert freshness.newest_matrix_version() == "5.2.3"
+    assert freshness.newest_matrix_version() == "5.3.1"
 
 
 def test_main_reports_fresh_when_matrix_matches_latest(capsys) -> None:
     with patch.object(
-        freshness, "fetch_latest_stable_version", return_value="5.2.3"
+        freshness, "fetch_latest_stable_version", return_value="5.3.1"
     ):
         exit_code = freshness.main()
     assert exit_code == 0

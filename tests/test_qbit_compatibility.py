@@ -48,13 +48,16 @@ def _entry(entry_id: str = "qbit-1.0.0", digest: str = "abc123") -> str:
 # --- Real packaged manifest -----------------------------------------------
 
 
-def test_loads_all_four_real_entries_with_expected_fields() -> None:
+def test_loads_all_real_entries_with_expected_fields() -> None:
     evidence = load_compatibility_evidence()
     assert evidence.ids == (
         "qbit-4.6.7",
         "qbit-5.0.0",
         "qbit-5.1.4",
         "qbit-5.2.3",
+        "qbit-5.2.4",
+        "qbit-5.3.0",
+        "qbit-5.3.1",
     )
     entry = evidence.entry("qbit-5.2.3")
     assert entry.expected_version == "v5.2.3"
@@ -70,7 +73,7 @@ def test_loads_all_four_real_entries_with_expected_fields() -> None:
 
 def test_latest_returns_the_highest_expected_version() -> None:
     evidence = load_compatibility_evidence()
-    assert evidence.latest().id == "qbit-5.2.3"
+    assert evidence.latest().id == "qbit-5.3.1"
 
 
 def test_oldest_returns_the_lowest_expected_version() -> None:
@@ -107,7 +110,7 @@ def test_entry_for_application_version_does_not_match_a_patch_sibling() -> None:
     match: one patch release is never evidence for its whole line."""
     evidence = load_compatibility_evidence()
     assert evidence.entry_for_application_version("5.2.2") is None
-    assert evidence.entry_for_application_version("5.2.4") is None
+    assert evidence.entry_for_application_version("5.2.5") is None
 
 
 def test_importing_the_module_does_not_parse_the_manifest() -> None:

@@ -1,0 +1,22 @@
+{
+  "_meta": {
+    "architecture": "amd64",
+    "capture_date": "2026-12-18",
+    "description": "Real `app_web_api_version()` string.",
+    "expected_architecture": "amd64",
+    "expected_qbittorrent_version": "v5.3.0",
+    "expected_web_api_version": "2.16.2",
+    "fields_normalized": [],
+    "fields_removed": [],
+    "image_digest": "sha256:a8083a3337a175e84374e3c8cf34ab76566c54502a2e8580e53b6deaa5b2f619",
+    "image_reference": "linuxserver/qbittorrent:5.3.0",
+    "limitations": "n/a",
+    "matrix_id": "qbit-5.3.0",
+    "qbittorrent_api_version": "2026.11.0",
+    "qbittorrent_version": "v5.3.0",
+    "sanitization": "n/a",
+    "trust": "captured-container",
+    "web_api_version": "2.16.2"
+  },
+  "payload": "2.16.2"
+}

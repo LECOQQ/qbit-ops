@@ -97,3 +97,45 @@ webui_port = 18113
 capabilities = ["read_only", "mutations", "tracker_mutations", "capture"]
 limitations = "Current stable release at the time it was added (2026-07-27, verified via the qbittorrent/qBittorrent GitHub releases API, not memory); no known payload-shape difference from qbit-5.1.4 has been observed. image_digest is a multi-architecture index digest (amd64+arm64+more); expected_architecture is asserted separately against the running container, not implied by the digest."
 provenance = "docker pull linuxserver/qbittorrent:5.2.3 + docker inspect, 2026-07-27; latest non-prerelease tag per https://api.github.com/repos/qbittorrent/qBittorrent/releases/latest at capture time. Web API version (2.15.1) observed from a real running container, not assumed from a prior release's value. Architecture confirmed amd64 via docker inspect .Architecture on the local test host, asserted separately from the (multi-architecture index) digest."
+
+[[entry]]
+id = "qbit-5.2.4"
+image_repository = "linuxserver/qbittorrent"
+image_tag = "5.2.4"
+image_digest = "sha256:1ea873647c43d566f251a7122aee330b184509c57ee3257ed19f62dac0f8f24b"
+expected_architecture = "amd64"
+release_line = "5.2.x"
+expected_version = "v5.2.4"
+expected_web_api_version = "2.15.1"
+webui_port = 18114
+capabilities = ["read_only", "mutations", "tracker_mutations", "capture"]
+limitations = "Last 5.2.x patch release at the time it was added (2026-12-18); same Web API as qbit-5.2.3, and no payload-shape difference from it has been observed. image_digest is a multi-architecture index digest (amd64+arm64); expected_architecture is asserted separately against the running container, not implied by the digest."
+provenance = "docker pull linuxserver/qbittorrent:5.2.4 + docker inspect, 2026-12-18; the index digest matches the Docker Hub tags API for that tag on the same day. Version and Web API version observed from a real running container, not assumed from the previous entry. Architecture confirmed amd64 via docker inspect .Architecture on the local test host."
+
+[[entry]]
+id = "qbit-5.3.0"
+image_repository = "linuxserver/qbittorrent"
+image_tag = "5.3.0"
+image_digest = "sha256:a8083a3337a175e84374e3c8cf34ab76566c54502a2e8580e53b6deaa5b2f619"
+expected_architecture = "amd64"
+release_line = "5.3.x"
+expected_version = "v5.3.0"
+expected_web_api_version = "2.16.2"
+webui_port = 18115
+capabilities = ["read_only", "mutations", "tracker_mutations", "capture"]
+limitations = "First 5.3.x release; Web API 2.16.2 adds transfer/getSpeedLimits and transfer/setSpeedLimits, which qbit-ops does not use (see docs/COMPATIBILITY.md). image_digest is a multi-architecture index digest (amd64+arm64); expected_architecture is asserted separately against the running container, not implied by the digest."
+provenance = "docker pull linuxserver/qbittorrent:5.3.0 + docker inspect, 2026-12-18; the index digest matches the Docker Hub tags API for that tag on the same day. Version and Web API version observed from a real running container, not assumed. Architecture confirmed amd64 via docker inspect .Architecture on the local test host."
+
+[[entry]]
+id = "qbit-5.3.1"
+image_repository = "linuxserver/qbittorrent"
+image_tag = "5.3.1"
+image_digest = "sha256:28815c59056685ecaa8a5daa56c632912093f834268f29763bb51c48600167fc"
+expected_architecture = "amd64"
+release_line = "5.3.x"
+expected_version = "v5.3.1"
+expected_web_api_version = "2.16.2"
+webui_port = 18116
+capabilities = ["read_only", "mutations", "tracker_mutations", "capture"]
+limitations = "Current stable release at the time it was added (2026-12-18); same Web API as qbit-5.3.0. image_digest is a multi-architecture index digest (amd64+arm64); expected_architecture is asserted separately against the running container, not implied by the digest."
+provenance = "docker pull linuxserver/qbittorrent:5.3.1 + docker inspect, 2026-12-18; the index digest matches the Docker Hub tags API for that tag on the same day. Version and Web API version observed from a real running container, not assumed. Architecture confirmed amd64 via docker inspect .Architecture on the local test host."

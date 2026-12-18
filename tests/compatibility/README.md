@@ -13,7 +13,7 @@ here are `synthetic`/`official-example` and prove nothing about a real
 running instance on their own -- but `fixtures/captured-container/`
 (added by the Docker version matrix phase, 2026-07-27) now contains
 authentic payloads captured from real, disposable
-`linuxserver/qbittorrent` containers for the 4.6.x/5.0.x/5.1.x/5.2.x
+`linuxserver/qbittorrent` containers for the 4.6.x/5.0.x/5.1.x/5.2.x/5.3.x
 release lines. See
 `tests/compatibility/test_captured_container_payloads.py` for the
 contract tests that exercise them, and `docs/COMPATIBILITY.md` for
@@ -141,7 +141,7 @@ still caught) for:
 
 Any new fixture must pass all of these scans.
 
-## Version-shaped fixture directories (qBittorrent 4.6.x / 5.0.x / 5.1.x / 5.2.x)
+## Version-shaped fixture directories (qBittorrent 4.6.x / 5.0.x / 5.1.x / 5.2.x / 5.3.x)
 
 Per-version fixture directories now exist, but only where a real image
 was pulled, started, version-verified, and captured (2026-07-27) -- see
@@ -154,7 +154,10 @@ exact pinned image references and digests:
 | `fixtures/captured-container/qbit-4.6.7/` | 4.6.x (last maintained tag) | `v4.6.7` | `2.9.3` |
 | `fixtures/captured-container/qbit-5.0.0/` | 5.0.x (first tag) | `v5.0.0` | `2.11.2` |
 | `fixtures/captured-container/qbit-5.1.4/` | 5.1.x (last maintained tag) | `v5.1.4` | `2.11.4` |
-| `fixtures/captured-container/qbit-5.2.3/` | 5.2.x (current stable at capture time) | `v5.2.3` | `2.15.1` |
+| `fixtures/captured-container/qbit-5.2.3/` | 5.2.x (first capture) | `v5.2.3` | `2.15.1` |
+| `fixtures/captured-container/qbit-5.2.4/` | 5.2.x (last patch, captured 2026-12-18) | `v5.2.4` | `2.15.1` |
+| `fixtures/captured-container/qbit-5.3.0/` | 5.3.x (first release, captured 2026-12-18) | `v5.3.0` | `2.16.2` |
+| `fixtures/captured-container/qbit-5.3.1/` | 5.3.x (current stable at capture time, 2026-12-18) | `v5.3.1` | `2.16.2` |
 
 `qbit-5.2.3` was added as the then-current stable release, verified
 against the official `qbittorrent/qBittorrent` GitHub releases API (not
@@ -225,7 +228,7 @@ the capture tool, run via `make capture-qbit-fixtures QBIT_MATRIX_ID=<id>`
   instance from bare payload fixtures alone -- that requires the live
   container tests under `tests/integration/` (`make test-docker`),
   which exercise real HTTP calls, not just captured snapshots.
-- Broad version-range support (e.g. "4.6-5.2 supported"). Each captured
+- Broad version-range support (e.g. "4.6-5.3 supported"). Each captured
   entry is one specific, pinned image digest at one point in time --
   `payload fixture tested` and `container integration tested` are both
   narrower claims than `supported`, and `docs/COMPATIBILITY.md` never

@@ -617,10 +617,10 @@ def test_untested_patch_version_between_entries_is_neutral_pass() -> None:
     assert "not container-integration tested" in message
     assert "no incompatibility" in message
     assert "4.6.7" in message
-    assert "5.2.3" in message
+    assert "5.3.1" in message
 
 
-def test_version_newer_than_5_2_3_warns() -> None:
+def test_version_newer_than_the_latest_tested_warns() -> None:
 
     report = _report_for("6.0.0")
 
@@ -628,7 +628,7 @@ def test_version_newer_than_5_2_3_warns() -> None:
     assert check.status == CheckStatus.WARNING
     message = check.message.lower()
     assert "newer than the latest" in message
-    assert "5.2.3" in message
+    assert "5.3.1" in message
     assert "incompatible" not in message
     assert "unsupported" not in message
 

@@ -48,6 +48,13 @@ VOLATILE_TORRENT_FIELDS = (
 )
 _VOLATILE_FIELD_SENTINEL = 0
 
+# qBittorrent 5.3 reports the real free space of the disk behind the
+# container, a datum of the machine that ran the capture. A negative
+# value is its own "unknown" marker and carries nothing; any other value
+# is replaced by this fixed one.
+FREE_SPACE_FIELD = "free_space_on_disk"
+FREE_SPACE_SENTINEL = 1024**3
+
 
 class CaptureSecurityError(RuntimeError):
     """Report that a captured payload failed the pre-write security scan."""
@@ -85,6 +92,21 @@ def _without_external_address(
     for key in removed:
         del stripped[key]
     return stripped, removed
+
+
+def normalize_free_space(
+    server_state: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Replace a real free-space reading with `FREE_SPACE_SENTINEL`.
+
+    Returns the new payload and the names of the fields it changed.
+    """
+    value = server_state.get(FREE_SPACE_FIELD)
+    if not isinstance(value, int) or value < 0:
+        return server_state, []
+    return {**server_state, FREE_SPACE_FIELD: FREE_SPACE_SENTINEL}, [
+        FREE_SPACE_FIELD
+    ]
 
 
 def _sanitize(value: Any) -> Any:
@@ -293,6 +315,7 @@ def capture_matrix_fixtures(
     server_state, external_address_fields = _without_external_address(
         dict(sync_maindata.get("server_state") or {})
     )
+    server_state, free_space_fields = normalize_free_space(server_state)
     written.append(
         _write_fixture(
             directory,
@@ -308,13 +331,15 @@ def capture_matrix_fixtures(
             sanitization=(
                 "The `torrents`, `categories`, `tags` and `trackers` keys "
                 "are dropped whole rather than scrubbed -- none is read by "
-                "qbit-ops, and dropping beats redacting."
+                "qbit-ops, and dropping beats redacting. A real "
+                "`free_space_on_disk` reading (qBittorrent 5.3) is "
+                "replaced by a fixed value."
             ),
             fields_removed=[
                 key for key in sync_maindata if key != "server_state"
             ]
             + external_address_fields,
-            fields_normalized=[],
+            fields_normalized=free_space_fields,
             limitations=(
                 "Counters reflect a freshly started disposable instance: "
                 "all-time totals are near zero and no ratio has been "

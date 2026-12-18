@@ -36,6 +36,7 @@ from tests.compatibility._captured_loader import (
     load_all_captured_fixtures,
     load_captured_fixtures,
 )
+from tests.integration._capture import FREE_SPACE_SENTINEL
 from tests.integration._matrix import load_matrix
 
 _MATRIX_ENTRIES_BY_ID = {entry.id: entry for entry in load_matrix()}
@@ -375,17 +376,24 @@ def test_a_captured_server_state_builds_complete_instance_stats(
 
 @pytest.mark.parametrize("matrix_id", discover_matrix_ids())
 def test_the_three_sentinels_never_become_a_measure(matrix_id: str) -> None:
-    """A fresh instance reports `-1` free space, `'-'` ratio and a
-    `firewalled` connection on every captured version. None of the three
-    may reach a caller as a number it could format."""
+    """A fresh instance reports `'-'` ratio and a `firewalled`
+    connection on every captured version, and `-1` free space before 5.3
+    (a real reading, normalized at capture, from 5.3 on). None of the
+    three may reach a caller as a number it could format."""
     for fixture in load_captured_fixtures(matrix_id):
         if fixture.name != "sync_maindata_server_state":
             continue
         payload = fixture.payload
         stats = build_instance_stats_from_server_state(payload)
 
-        assert payload["free_space_on_disk"] < 0, fixture.path
-        assert stats.free_space_bytes is None
+        free_space = payload["free_space_on_disk"]
+        if free_space < 0:
+            assert stats.free_space_bytes is None
+        else:
+            # A real reading is the machine's own: only the normalized
+            # value may be committed.
+            assert free_space == FREE_SPACE_SENTINEL, fixture.path
+            assert stats.free_space_bytes == free_space
 
         assert isinstance(payload["global_ratio"], str), fixture.path
         assert stats.all_time_ratio is None
