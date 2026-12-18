@@ -621,6 +621,34 @@ def test_delete_names_are_capped_and_verbose_gives_them_all(
     assert "and 3 more" not in verbose.stdout
 
 
+def test_delete_names_cap_counts_a_single_hidden_torrent(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(10)))
+    exactly_ten = runner.invoke(app, ["torrents", "delete", "--all"])
+    configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(11)))
+    eleven = runner.invoke(app, ["torrents", "delete", "--all"])
+
+    assert "Sample 10" in exactly_ten.stdout
+    assert "more" not in exactly_ten.stdout
+    assert "Sample 10" in eleven.stdout
+    assert "Sample 11" not in eleven.stdout
+    assert "and 1 more" in eleven.stdout
+
+
+def test_delete_verbose_names_each_torrent_once(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(3)))
+
+    result = runner.invoke(app, ["torrents", "delete", "--all", "--verbose"])
+
+    for index in (1, 2, 3):
+        assert result.stdout.count(f"Sample {index:02d}") == 1
+
+
 def test_delete_names_are_shown_with_control_characters_visible(
     runner: CliRunner,
     configure_qbit_backend,

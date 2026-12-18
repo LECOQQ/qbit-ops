@@ -289,7 +289,11 @@ def _client_calls(root: Path) -> dict[str, set[str]]:
 
 def test_every_client_call_in_production_is_declared_by_a_protocol() -> None:
     """A mutation is what a protocol says it is, so a call no protocol
-    declares is a mutation the other guards cannot see."""
+    declares is a mutation the other guards cannot see.
+
+    The scan only sees calls on a receiver named `client` or `_client`: a
+    call through any other name (an alias, an attribute, a wrapper) is not
+    seen."""
     calls = {}
     for root in (
         Path(qbit_core.__file__).parent,
