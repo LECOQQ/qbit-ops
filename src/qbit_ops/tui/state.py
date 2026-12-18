@@ -912,8 +912,9 @@ class TuiController:
     def set_search(self, text: str) -> int:
         """Apply the shared search engine's `tokens` ladder (tiers 0-5).
 
-        `hash_min_length=1`, `limit=0`. Zero API calls; a no-longer-matching focus is cleared. Returns
-        the number of selected hashes hidden and dropped. Unlike
+        `hash_min_length=1`, `limit=0`. Zero API calls; a
+        no-longer-matching focus is cleared. Returns the number of
+        selected hashes hidden and dropped. Unlike
         `set_filters()`, reconciles the selection live on every
         keystroke: the invariant holds because *every* active tier is
         monotonic under a forward-typed prefix -- tier 0 (hash) included,

@@ -1,9 +1,9 @@
 """Disk-backed cache of live vocabularies for shell completion.
 
-This module owns *storage* only: where the cache file lives, how it is read and merge-written, and
-the cold-start probe outcome. Building the Typer `autocompletion`
-callback that decides *when* to read, probe or skip is
-`qbit_ops.cli.completion_live`.
+This module owns *storage* only: where the cache file lives, how it is
+read and merge-written, and the cold-start probe outcome. Building the
+Typer `autocompletion` callback that decides *when* to read, probe or
+skip is `qbit_ops.cli.completion_live`.
 
 The cache lives next to whichever `.env` file
 `qbit_ops.config.get_active_env_file_path()` currently resolves to --

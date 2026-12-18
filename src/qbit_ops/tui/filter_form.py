@@ -1,8 +1,9 @@
 """`FiltersDraft` -- the filters modal's model, entirely free of Textual.
 
 The modal commits on `Apply` rather than filtering live, so what a
-user has typed and what is actually applied are two different values that must be able to disagree -- a plain dataclass of strings
-compared against another is what makes that comparison possible without
+user has typed and what is actually applied are two different values
+that must be able to disagree -- a plain dataclass of strings compared
+against another is what makes that comparison possible without
 touching a single widget.
 
 Every one of `TorrentFilter`'s 27 fields is reachable here except the
