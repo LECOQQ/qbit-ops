@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 
 from qbit_ops.cli import completion_live
 from qbit_ops.cli.app import app
-from qbit_ops.config import _forget_project_env_history
+from qbit_ops.config import ConfigError, _forget_project_env_history
 
 SECRET_HOST = "http://host-in-the-project-file.invalid:1"
 SECRET_PASSWORD = "password-in-the-project-file"
@@ -56,6 +56,29 @@ def test_an_ignored_connection_variable_is_named_on_stderr(
     assert SECRET_HOST not in result.stderr + result.stdout
     assert SECRET_PASSWORD not in result.stderr + result.stdout
     assert "exported-user" not in result.stderr + result.stdout
+
+
+def test_the_mcp_server_says_the_ignored_variables_on_stderr_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The notice as the server prints it, from a real working-directory
+    `.env`, not a stand-in: the protocol runs on stdout."""
+    pytest.importorskip("mcp")
+    import qbit_ops.mcp.server as server
+
+    monkeypatch.setattr(server, "_cached_client", None)
+
+    with pytest.raises(ConfigError):  # the host in the file was not read
+        server._client()
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("qbit-ops: ")
+    named = captured.err.split(" in the .env")[0]
+    assert "QBIT_HOST" in named
+    assert "QBIT_PASSWORD" in named
+    assert SECRET_HOST not in captured.err
+    assert SECRET_PASSWORD not in captured.err
 
 
 def test_the_notice_does_not_touch_stdout(runner: CliRunner) -> None:

@@ -27,6 +27,7 @@ from qbit_ops.config import (
     load_qbit_config,
     load_small_caps_titles_preference,
     take_ignored_connection_variables,
+    unused_credential_variables,
 )
 
 
@@ -650,6 +651,28 @@ def test_a_blank_key_is_an_absent_key(
 
     assert config.api_key == ""
     assert (config.username, config.password) == ("admin", "change-me")
+
+
+def test_a_blank_key_alone_authenticates_nothing_and_ignores_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alone = _key_env(tmp_path, "QBIT_HOST=http://h:1", "QBIT_API_KEY=   ")
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(alone))
+
+    with pytest.raises(ConfigError, match="QBIT_USER"):
+        load_qbit_config()
+
+    monkeypatch.delenv(APP_ENV_FILE_VARIABLE)
+    for name, value in (
+        ("QBIT_HOST", "http://h:1"),
+        ("QBIT_USER", "admin"),
+        ("QBIT_PASSWORD", "pw"),
+        ("QBIT_API_KEY", " \t "),
+    ):
+        monkeypatch.setenv(name, value)
+
+    assert unused_credential_variables() == ()
+    assert load_qbit_config().username == "admin"
 
 
 def test_nothing_complete_names_both_ways_to_authenticate(
