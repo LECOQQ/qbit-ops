@@ -1981,6 +1981,39 @@ def bulk_delete_confirmation_message(plan: BulkTorrentActionPlan) -> str:
     )
 
 
+MAX_DISPLAYED_DELETE_NAMES = 10
+
+
+def print_bulk_delete_listing(
+    plan: BulkTorrentActionPlan,
+    *,
+    applied: bool,
+    verbose: bool,
+) -> None:
+    """Name the torrents a delete plan removes, before and after the removal.
+
+    The first `MAX_DISPLAYED_DELETE_NAMES` names, then a count of the
+    rest; `verbose` gives the whole Details table instead.
+    """
+    if verbose:
+        print_bulk_torrent_details(plan, applied=applied)
+        return
+    if not plan.changes:
+        return
+
+    count = len(plan.changes)
+    console.print(
+        f"Deleted {count} torrent(s):"
+        if applied
+        else f"Torrents to delete ({count}):"
+    )
+    for change in plan.changes[:MAX_DISPLAYED_DELETE_NAMES]:
+        console.print(Text.assemble("  ", literal(change.name)))
+    hidden = count - MAX_DISPLAYED_DELETE_NAMES
+    if hidden > 0:
+        console.print(f"  ... and {hidden} more (--verbose lists all).")
+
+
 def print_bulk_torrent_details(
     plan: BulkTorrentActionPlan,
     *,

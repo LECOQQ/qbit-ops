@@ -1,6 +1,7 @@
 """Test hash-centric torrent selection at the CLI level."""
 
 import json
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -552,6 +553,111 @@ def test_delete_interactive_confirmation_message_warns_with_data(
 
     assert "downloaded data" in result.stderr
     assert "kept on disk" not in result.stderr
+
+
+def _many_torrents(count: int) -> list[dict[str, object]]:
+    return [
+        make_torrent(hash=f"{index:040x}", name=f"Sample {index:02d}")
+        for index in range(1, count + 1)
+    ]
+
+
+def test_delete_lists_names_before_the_question_and_after_the_removal(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    _make_interactive(monkeypatch)
+    configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(2)))
+    on_screen_at_question: list[str] = []
+
+    def _ask(prompt: str) -> bool:
+        sys.stdout.flush()
+        stream: Any = sys.stdout.buffer
+        on_screen_at_question.append(stream.getvalue().decode())
+        return True
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.confirm", _ask)
+
+    result = runner.invoke(app, ["torrents", "delete", "--all", "--no-dry-run"])
+
+    assert "Sample 01" in on_screen_at_question[0]
+    assert "Sample 02" in on_screen_at_question[0]
+    assert "Deleted 2 torrent(s):" not in on_screen_at_question[0]
+    assert "Deleted 2 torrent(s):" in result.stdout
+    assert "Sample 01" in result.stdout.split("Deleted 2 torrent(s):")[1]
+
+
+def test_delete_last_table_no_longer_says_preview_once_applied(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _make_interactive(monkeypatch)
+    configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(1)))
+
+    result = runner.invoke(
+        app, ["torrents", "delete", "--all", "--no-dry-run"], input="y\n"
+    )
+
+    assert result.stdout.rindex("APPLIED") > result.stdout.rindex("PREVIEW")
+
+
+def test_delete_names_are_capped_and_verbose_gives_them_all(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(13)))
+
+    capped = runner.invoke(app, ["torrents", "delete", "--all"])
+    verbose = runner.invoke(app, ["torrents", "delete", "--all", "--verbose"])
+
+    assert "Sample 10" in capped.stdout
+    assert "Sample 11" not in capped.stdout
+    assert "and 3 more" in capped.stdout
+    assert "Sample 13" in verbose.stdout
+    assert "and 3 more" not in verbose.stdout
+
+
+def test_delete_names_are_shown_with_control_characters_visible(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=TORRENT_A_HASH, name="a\x1b[31mb\nDeleted 99 torrent(s):"
+            )
+        ]
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["torrents", "delete", "--all", "--no-dry-run", "--yes"]
+    )
+
+    assert "\x1b" not in result.stdout
+    assert "Deleted 1 torrent(s):" in result.stdout
+    assert not any(
+        line.startswith("Deleted 99") for line in result.stdout.splitlines()
+    )
+
+
+def test_delete_json_output_carries_no_name_listing(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(2)))
+
+    result = runner.invoke(
+        app, ["torrents", "delete", "--all", "--format", "json"]
+    )
+
+    payload = json.loads(result.stdout)
+    assert payload["matched"] == 2
+    assert len(payload["hashes"]) == 2
 
 
 def test_delete_with_unique_hash_prefix_selects_one_torrent(
