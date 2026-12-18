@@ -284,21 +284,22 @@ def test_a_trusted_source_may_still_set_a_proxy(
 ) -> None:
     """The user file and the file the shell names are the operator's own:
     a proxy or a private CA that comes from them stays honoured."""
-    _start_from_unset(monkeypatch, "HTTP_PROXY")
-    line = "HTTP_PROXY=http://127.0.0.1:9"
+    _start_from_unset(monkeypatch, "HTTP_PROXY", "REQUESTS_CA_BUNDLE")
+    lines = ("HTTP_PROXY=http://127.0.0.1:9", "REQUESTS_CA_BUNDLE=/ca.pem")
     if trusted == "user_file":
-        _user_env_file(tmp_path, monkeypatch, line)
+        _user_env_file(tmp_path, monkeypatch, *lines)
     else:
         explicit = tmp_path / "explicit.env"
         _write_env_file(explicit)
         with explicit.open("a", encoding="utf-8") as handle:
-            handle.write(f"{line}\n")
+            handle.write("".join(f"{line}\n" for line in lines))
         monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(explicit))
     monkeypatch.chdir(tmp_path)
 
     load_qbit_config()
 
     assert os.environ["HTTP_PROXY"] == "http://127.0.0.1:9"
+    assert os.environ["REQUESTS_CA_BUNDLE"] == "/ca.pem"
 
 
 def test_a_project_env_keeps_the_documented_qbit_ops_variables(
@@ -507,6 +508,34 @@ def test_exported_credentials_shut_out_a_project_env_host(
     assert seen == []
 
 
+def test_a_nul_byte_in_the_project_env_is_refused_on_every_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A value that cannot be used is refused before anything is read from
+    it, the same way each time: the first refusal must not leave the host
+    behind for the next load to take as the shell's, with the user file's
+    credentials sent to it."""
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    _start_from_unset(monkeypatch, "HTTP_PROXY", "http_proxy")
+    _user_env_file(tmp_path, monkeypatch)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    with _recording_listener() as (port, seen):
+        (project / ".env").write_bytes(
+            f"QBIT_HOST=http://127.0.0.1:{port}\n".encode()
+            + b"QBIT_USER=fake\x00user\n"
+        )
+        for _ in range(2):
+            with pytest.raises(ConfigError, match="QBIT_USER") as refusal:
+                load_qbit_config()
+            _login()
+            assert "fake" not in str(refusal.value)
+
+    assert seen == []
+    assert "QBIT_HOST" not in os.environ
+
+
 def test_an_exported_host_shuts_out_the_project_env_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -530,11 +559,10 @@ def test_a_blank_exported_variable_does_not_shut_the_project_env_out(
     monkeypatch.chdir(tmp_path)
     _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_PASSWORD")
 
-    # the blank user stays blank (setdefault keeps it), the rest is read
-    with pytest.raises(ConfigError, match="QBIT_USER"):
+    # the blank user stays blank, the host and the password are read
+    with pytest.raises(ConfigError, match=r"variable\(s\): QBIT_USER\. Run"):
         load_qbit_config()
 
-    assert os.environ["QBIT_HOST"] == "http://localhost:8080"
     assert take_ignored_connection_variables() == ()
 
 
@@ -556,10 +584,9 @@ def test_the_user_file_still_fills_in_next_to_exported_variables(
 def test_loading_twice_does_not_mistake_project_values_for_exports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_load_env_files` runs more than once per process and the first pass
-    writes the project file's values into `os.environ`: on the second pass
-    they must not count as exported, or the file would shut itself out and
-    warn about itself."""
+    """`_load_env_files` runs more than once per process: the second pass
+    must not shut the project file out, or warn about it, as if its values
+    were exported."""
     _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
     monkeypatch.setenv("HOME", str(tmp_path))
     _write_env_file(tmp_path / ".env")

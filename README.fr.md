@@ -1,4 +1,4 @@
-<!-- translates: README.md 2488309f4136 -->
+<!-- translates: README.md 2fdc1a3428a4 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -100,11 +100,12 @@ QBIT_PASSWORD=…
 Viser plusieurs instances tient en une variable : `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
 passe avant un `.env` local au projet, qui passe avant le fichier de
 l'utilisateur. `QBIT_OPS_ENV_FILE` ne compte que s'il vient du shell. Dès que
-le shell exporte l'une de `QBIT_HOST`, `QBIT_USER` ou `QBIT_PASSWORD`, aucune
-des trois n'est lue dans le `.env` local au projet, et qbit-ops le dit sur
-stderr : exporter les trois, ou passer par `QBIT_OPS_ENV_FILE`. Un `.env` local
-au projet dont les variables de connexion sont toutes vides (`QBIT_PASSWORD=`)
-n'est lu pour rien et le fichier de l'utilisateur s'applique en entier ;
+le shell exporte une `QBIT_HOST`, `QBIT_USER` ou `QBIT_PASSWORD` non vide,
+aucune des trois n'est lue dans le `.env` local au projet, et qbit-ops le dit
+sur stderr : exporter les trois, ou passer par `QBIT_OPS_ENV_FILE`. Un `.env`
+local au projet dont les variables de connexion sont toutes vides
+(`QBIT_PASSWORD=`) ne fournit aucune variable de connexion, donc le fichier de
+l'utilisateur s'applique en entier ; son réglage d'affichage reste utilisé.
 `qbit-ops doctor` nomme le fichier qui a fourni une valeur, et aucun quand le
 shell les a toutes fournies.
 
