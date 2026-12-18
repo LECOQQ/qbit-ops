@@ -1058,6 +1058,40 @@ def test_a_config_file_that_is_not_utf8_is_a_config_error_naming_it(
     assert "Internal error" not in result.stdout + result.stderr
 
 
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root reads a file whatever its mode"
+)
+@pytest.mark.parametrize("place", ["explicit", "user", "project"])
+def test_a_config_file_that_cannot_be_read_is_a_config_error_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    if place == "explicit":
+        target = tmp_path / "explicit.env"
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(target))
+    elif place == "user":
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        target = get_user_env_file()
+    else:
+        monkeypatch.chdir(tmp_path)
+        target = tmp_path / ".env"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("QBIT_HOST=http://h:1\n", encoding="utf-8")
+    target.chmod(0)
+
+    with pytest.raises(ConfigError) as caught:
+        load_qbit_config()
+    result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+    masking = collect_masking_sources(tmp_path / "written.env")
+
+    assert str(target) in str(caught.value)
+    assert caught.value.__cause__ is None
+    checks = {c["code"]: c for c in json.loads(result.stdout)["checks"]}
+    assert checks["CFG001"]["status"] == "fail"
+    assert str(target) in checks["CFG001"]["detail"]
+    assert "Internal error" not in result.stdout + result.stderr
+    assert isinstance(masking, tuple)
+
+
 def _write_env_file(path: Path) -> None:
     """Write a complete qbit-ops env file."""
     path.parent.mkdir(parents=True, exist_ok=True)
