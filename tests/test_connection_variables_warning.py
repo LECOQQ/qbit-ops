@@ -94,7 +94,9 @@ def test_an_empty_ignored_variable_is_still_named(
     result = runner.invoke(app, ["version", "--format", "json"])
 
     assert result.stderr.count(NOTICE_MARK) == 1
-    assert "QBIT_PASSWORD" in result.stderr
+    # The advice that follows always cites the three names: only the
+    # part before it says which variable the file carried.
+    assert "QBIT_PASSWORD" in result.stderr.split(" in the .env")[0]
 
 
 def test_a_line_without_a_value_carries_no_variable(
