@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+      # The head of the merge queue: its suite verifies the tree the queue merges.
+      - queue/current
   pull_request:
     branches:
       - main
@@ -111,6 +113,52 @@ jobs:
           for result in $RESULTS; do
             [ "$result" = success ] || { echo "::error::A required job ended '$result'."; exit 1; }
           done
+
+  # After a green `Check` on the head of the merge queue (`queue/current`) or a
+  # manual run: write the verification of the checked-out tree to the registry
+  # (a Git note in `refs/notes/verified`, keyed by the tree), which the merge
+  # queue reads before it merges. The only job that can write, and it never
+  # runs on a pull request. A failure here never fails the run: it only costs
+  # a replay of the suite.
+  record:
+    name: Record the verified tree
+    needs: check-required
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/queue/current')) && needs.check-required.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GIT_AUTHOR_NAME: CI
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: CI
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+    steps:
+      # The credentials stay: this job pushes the registry.
+      - name: Checkout repository # zizmor: ignore[artipacked]
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Record and push the verification
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          tree="$(git rev-parse "HEAD^{tree}")"
+          commit="$(git rev-parse HEAD)"
+          at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git fetch --quiet origin +refs/notes/verified:refs/notes/verified || echo "No registry on the forge yet."
+          git notes --ref=verified append -m "suite=ci-full result=pass source=ci run=${RUN_ID} commit=${commit} at=${at}" "${tree}"
+          for attempt in 1 2 3; do
+            if git push --quiet origin refs/notes/verified:refs/notes/verified; then
+              echo "Verification recorded on the forge."
+              exit 0
+            fi
+            # A race with another run: merge its notes (union) and try again.
+            if [ "${attempt}" -eq 3 ]; then break; fi
+            git fetch --quiet origin +refs/notes/verified:refs/notes/verified-incoming
+            git notes --ref=verified merge -s union refs/notes/verified-incoming
+            git update-ref -d refs/notes/verified-incoming
+          done
+          echo "::warning::The verification was not recorded; the queue will replay the suite."
 
   image:
     name: Image (not pushed)
