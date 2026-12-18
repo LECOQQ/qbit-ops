@@ -82,6 +82,8 @@ def copy_to_system_clipboard(
     )
     for command in commands:
         try:
+            # DEVNULL both streams: clipboard tools should stay
+            # silent, and stray output would corrupt the TUI screen.
             result = runner(
                 command,
                 input=text,

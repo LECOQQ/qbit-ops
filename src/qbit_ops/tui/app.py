@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Any, cast
 
 from textual import events
@@ -266,8 +267,8 @@ class QbitOpsTuiApp(App[None]):
         # Injected so tests never touch a real clipboard; the
         # default decides from platform/SSH/available commands
         # and reports whether the copy was confirmed (issue #106).
-        self._system_clipboard_copy = system_clipboard_copy or (
-            lambda text: copy_to_system_clipboard(text, platform=platform)
+        self._system_clipboard_copy = system_clipboard_copy or partial(
+            copy_to_system_clipboard, platform=platform
         )
         self._hash_by_row: dict[int, str] = {}
         self._rebuilding_table = False
