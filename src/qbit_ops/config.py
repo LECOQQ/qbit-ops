@@ -92,9 +92,13 @@ def load_qbit_config() -> QbitConfig:
         raise ConfigError(
             "Missing required environment variable(s): "
             f"{variables}. Run 'qbit-ops init' to create "
-            f"{get_user_env_file()}, or set them in the environment. "
-            f"{API_KEY_VARIABLE} can stand in for {USER_VARIABLE} and "
-            f"{PASSWORD_VARIABLE}."
+            f"{get_user_env_file()}, or set them in the environment."
+            + (
+                ""
+                if api_key
+                else f" {API_KEY_VARIABLE} can stand in for {USER_VARIABLE} "
+                f"and {PASSWORD_VARIABLE}."
+            )
         )
 
     return QbitConfig(

@@ -103,6 +103,37 @@ def test_load_qbit_config_fails_when_required_values_are_missing(
         load_qbit_config()
 
 
+def test_a_missing_host_with_a_key_does_not_advise_the_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("QBIT_API_KEY", "qbt_" + "unit" + "-test-" + "marker")
+    runner = CliRunner()
+
+    with pytest.raises(ConfigError) as caught:
+        load_qbit_config()
+    status = runner.invoke(app, ["status"])
+    doctor = runner.invoke(app, ["doctor", "--format", "json"])
+
+    assert "QBIT_HOST" in str(caught.value)
+    for shown in (str(caught.value), status.output, doctor.output):
+        assert "can stand in" not in shown
+    assert "qbt_unit-test-marker" not in status.output + doctor.output
+
+
+def test_a_missing_host_without_a_key_still_advises_the_key(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    with pytest.raises(ConfigError, match="QBIT_API_KEY can stand in"):
+        load_qbit_config()
+
+
 def test_load_qbit_config_does_not_compose_a_hostile_cwd_env_with_the_user_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
