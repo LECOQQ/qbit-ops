@@ -79,6 +79,19 @@ jobs:
         # GHCR rejects uppercase; the owner is `LECOQQ`.
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
+      - name: Try the image before pushing it
+        # The runner's own architecture, built and run before any login or
+        # push: an image that does not start never reaches GHCR.
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          docker build --tag qbit-ops:try .
+          reported="$(docker run --rm qbit-ops:try --version)"
+          if [ "$reported" != "qbit-ops $VERSION" ]; then
+            echo "::error::The image reports '$reported', expected 'qbit-ops $VERSION'."
+            exit 1
+          fi
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 

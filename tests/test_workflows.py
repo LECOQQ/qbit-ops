@@ -126,6 +126,57 @@ def test_ci_keeps_the_four_checks_the_ruleset_requires() -> None:
     assert '["3.12", "3.13", "3.14", "3.15"]' in check
 
 
+def test_the_installer_check_runs_wherever_the_image_check_runs() -> None:
+    """Both need Docker: neither runs on a pull request, both on `main`."""
+    jobs = _jobs(_read("ci.yml"))
+    condition = re.search(r"^    if: .+$", jobs["image"], re.MULTILINE)
+
+    assert condition
+    assert condition.group(0) in jobs["installer"]
+    assert "run: make check-image" in jobs["image"]
+    assert "run: make check-install-script" in jobs["installer"]
+
+
+def test_the_published_image_is_tried_before_the_login_and_the_push() -> None:
+    job = _jobs(_read("publish-container.yml"))["publish-container"]
+    trial = job.index("- name: Try the image before pushing it")
+
+    assert trial < job.index("- name: Log in to GHCR")
+    assert trial < job.index("- name: Build and push the multi-platform image")
+
+
+@pytest.mark.parametrize(
+    ("reported", "build", "expected"),
+    [
+        ("qbit-ops 1.2.3", "0", 0),
+        ("qbit-ops 1.2.2", "0", 1),
+        ("qbit-ops 1.2.3", "1", 1),
+    ],
+)
+def test_the_trial_stops_on_an_image_that_does_not_build_or_report_the_release(
+    tmp_path: Path, reported: str, build: str, expected: int
+) -> None:
+    job = _jobs(_read("publish-container.yml"))["publish-container"]
+    script = _run_script(job, "Try the image before pushing it")
+    docker = tmp_path / "docker"
+    docker.write_text(
+        '#!/bin/sh\n[ "$1" = build ] && exit "$FAKE_BUILD"\n'
+        'echo "$FAKE_REPORT"\n'
+    )
+    docker.chmod(0o755)
+
+    # The runner's default shell: `bash -eo pipefail`.
+    result = _run(
+        f"set -eo pipefail\n{script}",
+        PATH=f"{tmp_path}:/usr/bin:/bin",
+        VERSION="1.2.3",
+        FAKE_BUILD=build,
+        FAKE_REPORT=reported,
+    )
+
+    assert result.returncode == expected, result.stdout
+
+
 def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:
     aggregate = _jobs(_read("ci.yml"))["check-required"]
 

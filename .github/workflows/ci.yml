@@ -196,3 +196,35 @@ jobs:
 
       - name: Lint the Dockerfile and report image vulnerabilities
         run: make image-scan
+
+  # Beside the image job, under the same condition: a pull request does not
+  # pay for Docker, and the release commit is checked here before it ships.
+  installer:
+    name: Installer (disposable containers)
+    runs-on: ubuntu-latest
+    needs: check
+    if: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .python-version
+
+      - name: Read the Poetry version
+        id: poetry
+        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Poetry
+        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
+        with:
+          version: ${{ steps.poetry.outputs.version }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Run the installer in disposable containers
+        run: make check-install-script
