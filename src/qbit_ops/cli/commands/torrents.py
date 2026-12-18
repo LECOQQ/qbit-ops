@@ -443,8 +443,9 @@ def list_qbit_torrents(
     """List torrents, optionally restricted by one or more filters.
 
     Different filter types combine with AND; repeated `--category`/
-    `--state` values combine with OR. No filter means every torrent. See docs/COMMANDS.md ("Filters") for the full
-    vocabulary and combination rules.
+    `--state` values combine with OR. No filter means every torrent. See
+    docs/COMMANDS.md ("Filters") for the full vocabulary and combination
+    rules.
 
     `--limit` caps the rows rendered, `0` meaning no limit -- the same
     vocabulary `torrents search` uses. It never changes what is
