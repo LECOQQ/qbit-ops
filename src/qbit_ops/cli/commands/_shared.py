@@ -58,6 +58,7 @@ def run_mutation(
     summary_rows: Callable[[MutationStatus], dict[str, Any]],
     confirmation_message: str | None = None,
     quiet: bool = False,
+    details: Callable[[bool], None] | None = None,
 ) -> bool:
     """Run the shared confirm/apply/refuse flow for an already-built plan.
 
@@ -68,7 +69,10 @@ def run_mutation(
     whether the plan was applied; exits via `typer.Exit` on a
     non-interactive refusal or a declined confirmation. `quiet` skips
     the Rich summary table -- for a command that also offers `--format
-    json`, so stdout carries only the JSON payload.
+    json`, so stdout carries only the JSON payload. `details(applied)`
+    lists what the plan touches: it runs after the preview summary, so
+    it is on screen before any question, and again after the changes
+    were made.
     """
     policy = ExecutionPolicy(
         dry_run=dry_run,
@@ -102,9 +106,13 @@ def run_mutation(
     if decision is ExecutionDecision.APPLY_WITHOUT_PROMPT:
         apply_fn()
         _print(MutationStatus.APPLIED)
+        if details is not None and not quiet:
+            details(True)
         return True
 
     _print(MutationStatus.PREVIEW)
+    if details is not None and not quiet:
+        details(False)
 
     if decision is ExecutionDecision.PREVIEW_ONLY:
         return False
@@ -117,6 +125,9 @@ def run_mutation(
 
     apply_fn()
     if not quiet:
+        _print(MutationStatus.APPLIED)
+        if details is not None:
+            details(True)
         rendering.print_applied()
     return True
 

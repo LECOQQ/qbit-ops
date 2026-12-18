@@ -324,10 +324,17 @@ def _run_bulk_torrent_action(
     # as it renders keeps one source of truth rather than re-deriving the
     # same decision here, where it could drift.
     captured: dict[str, MutationStatus] = {}
+    listed: list[bool] = []
 
     def _summary_rows(status: MutationStatus) -> dict[str, Any]:
         captured["status"] = status
         return rendering.bulk_torrent_summary_rows(plan, status=status)
+
+    def _delete_details(applied: bool) -> None:
+        listed.append(applied)
+        rendering.print_bulk_delete_listing(
+            plan, applied=applied, verbose=verbose
+        )
 
     applied = run_mutation(
         operation=operation,
@@ -343,6 +350,7 @@ def _run_bulk_torrent_action(
             if action == "delete"
             else None
         ),
+        details=_delete_details if action == "delete" else None,
     )
 
     if machine_readable:
@@ -354,7 +362,7 @@ def _run_bulk_torrent_action(
                 applied=applied,
             )
         )
-    elif verbose:
+    elif verbose and not listed:
         rendering.print_bulk_torrent_details(plan, applied=applied)
     exit_if_no_targeted_matches(plan.matched)
 

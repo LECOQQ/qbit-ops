@@ -769,6 +769,10 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
   from qBittorrent.
 - ❓ Interactive confirmation states plainly whether data will be kept
   or deleted, so the two outcomes are never confused at the prompt.
+- 📋 The torrents are named before the question and again once they
+  are deleted: the first ten, then "and N more" (`--verbose` gives the
+  whole table, with hashes). The summary shown after the deletion says
+  `APPLIED`, not `PREVIEW`. `--format json` is unchanged.
 - Selection follows the same `--hash`/filters/`--all` rules as every
   other bulk torrent command -- no selector ever silently means "all".
 
