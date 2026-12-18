@@ -172,9 +172,8 @@ def validate_sort_option[SortFieldT](
     Returns `None` when `--sort` is absent -- the caller renders its
     existing default order unchanged. `--desc` alone is refused: there
     is no sort to reverse. `--sort` combined with a machine format is
-    refused too: sorting is a rendering concern (see
-    `.agents/specs/list-sort.md`), and a machine format always renders
-    the selection's own order, so the two flags together would
+    refused too: sorting is a rendering concern, and a machine format
+    always renders the selection's own order, so the two flags together would
     silently mean two different things depending on `--format`.
     """
     if sort is None:

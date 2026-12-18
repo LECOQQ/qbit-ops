@@ -1,9 +1,7 @@
 """Value-action modals -- one patron, four instantiations.
 
 `category set`/`tag add`/`tag remove`/`throttle` all fill the same
-four slots, in the same order (see `.agents/features/tui-filters/SPEC.md`,
-"Les actions à valeur -- un seul patron, quatre instanciations"):
-scope, input, consequence, context. `enter` goes to `PreviewScreen`
+four slots, in the same order: scope, input, consequence, context. `enter` goes to `PreviewScreen`
 without mutating anything -- the CLI's own `--dry-run` default has the
 same shape here.
 

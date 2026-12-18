@@ -97,11 +97,21 @@ def test_a_human_co_author_stays_legitimate(repo: Path) -> None:
     assert _identifiers(repo) == []
 
 
-def test_source_may_cite_the_control_plane(repo: Path) -> None:
-    """The leak rule protects published docs, not the code itself."""
+def test_source_may_not_cite_the_control_plane(repo: Path) -> None:
+    """A docstring or comment is published with the package: it must not
+    point at a file the repository does not ship."""
     _track(repo, "src/mod.py", '"""Documented in `.agents/DECISIONS.md`."""\n')
 
-    assert _identifiers(repo) == []
+    assert "control-plane-leak" in _identifiers(repo)
+
+
+@pytest.mark.parametrize("path", ["docs/GUIDE.md", "src/mod.py"])
+def test_the_untracked_instructions_file_may_not_be_cited(
+    repo: Path, path: str
+) -> None:
+    _track(repo, path, "# See AGENTS.md for the rule.\n")
+
+    assert "control-plane-leak" in _identifiers(repo)
 
 
 def test_a_binary_file_is_skipped_rather_than_crashing(repo: Path) -> None:
@@ -132,7 +142,7 @@ def test_a_spec_heading_quoted_on_its_own_line_is_a_citation(
         '"""See `.agents/features/x/SPEC.md`, "un texte cité ici".\n"""\n',
     )
 
-    assert _identifiers(repo) == []
+    assert "french-in-src" not in _identifiers(repo)
 
 
 def test_a_spec_citation_wrapped_across_two_lines_is_still_a_citation(
@@ -147,13 +157,13 @@ def test_a_spec_citation_wrapped_across_two_lines_is_still_a_citation(
         'x.md`, "Hors périmètre").\n"""\n',
     )
 
-    assert _identifiers(repo) == []
+    assert "french-in-src" not in _identifiers(repo)
 
 
 def test_french_prose_outside_src_is_not_this_rules_concern(
     repo: Path,
 ) -> None:
-    """AGENTS.md only requires English inside `src/`; this rule must
+    """English is only required inside `src/`; this rule must
     not reach into `tests/` or `scripts/`."""
     _track(repo, "tests/test_mod.py", '"""The "sélection" slot."""\n')
 

@@ -3,7 +3,7 @@
 
 This repository's commit bodies are short bullets, one line per change.
 Enforced mechanically, for the same reason the provenance trailer is:
-a rule that lives only in the history, never in `AGENTS.md` and never
+a rule that lives only in the history, never written down and never
 in a hook, is a rule an agent reading the last few commits can infer
 as drift instead of convention -- and each prose commit that slips
 through makes the next one likelier.

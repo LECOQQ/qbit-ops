@@ -1,9 +1,7 @@
 """`FiltersDraft` -- the filters modal's model, entirely free of Textual.
 
-The modal commits on `Apply` rather than filtering live (see
-`.agents/features/tui-filters/SPEC.md`, "Le filtrage n'est plus en direct"), so
-what a user has typed and what is actually applied are two different
-values that must be able to disagree -- a plain dataclass of strings
+The modal commits on `Apply` rather than filtering live, so what a
+user has typed and what is actually applied are two different values that must be able to disagree -- a plain dataclass of strings
 compared against another is what makes that comparison possible without
 touching a single widget.
 

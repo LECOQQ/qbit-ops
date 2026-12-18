@@ -554,9 +554,7 @@ class TuiState:
     """Every category/tag declared on the instance, including one no
     torrent currently carries -- read once (`TuiController.
     collect_instance_lists`) and reinvalidated only by our own
-    category-creating/tag-adding mutations, never by a TTL (see
-    `.agents/features/tui-filters/SPEC.md`, "un cache a durée de vie est la
-    mauvaise forme")."""
+    category-creating/tag-adding mutations, never by a TTL."""
 
     def focused_torrent(self) -> TorrentSnapshot | None:
         """Look up the focused torrent's live fields from `visible`.
@@ -707,11 +705,9 @@ class TuiController:
         """Apply a successful periodic refresh. UI-thread only.
 
         Reconciles the selection unconditionally: filters now commit
-        only on `FiltersScreen`'s `Apply` (see
-        `.agents/features/tui-filters/SPEC.md`, "Le filtrage n'est plus en
-        direct"), so a draft being edited never touches
-        `self.state.filters` in the first place -- there is nothing
-        for a periodic tick landing mid-edit to disturb.
+        only on `FiltersScreen`'s `Apply`, so a draft being edited never
+        touches `self.state.filters` in the first place -- there is
+        nothing for a periodic tick landing mid-edit to disturb.
         """
         self._raw_torrents = result.raw_torrents
         self._refresh_cache = result.cache
@@ -916,8 +912,7 @@ class TuiController:
     def set_search(self, text: str) -> int:
         """Apply the shared search engine's `tokens` ladder (tiers 0-5).
 
-        `hash_min_length=1`, `limit=0` -- see `.agents/features/search/SPEC.md`.
-        Zero API calls; a no-longer-matching focus is cleared. Returns
+        `hash_min_length=1`, `limit=0`. Zero API calls; a no-longer-matching focus is cleared. Returns
         the number of selected hashes hidden and dropped. Unlike
         `set_filters()`, reconciles the selection live on every
         keystroke: the invariant holds because *every* active tier is

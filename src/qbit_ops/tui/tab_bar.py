@@ -12,13 +12,11 @@ active tab is the last thing ever cut -- never the reverse (down to a
 `MODAL_WIDTHS`-scale width; see `render_tab_strip`'s own docstring for
 the floor below that).
 
-Degrading a *string*, not a layout: the four levels mirror
-`.agents/features/tui-filters/wireframes/filters_modal.py`'s `tab_strip`
-exactly (title kept?, inactive tabs abbreviated?, only the active tab
-left?). The seven widths a test checks that ladder against come from
-that same generator's `--emit-invariants`, into a fixture Git tracks --
-not transcribed, because a number that exists by hand in two places
-drifts (`tests/fixtures/tui_filters_invariants.json`,
+Degrading a *string*, not a layout: the four levels are title kept?,
+inactive tabs abbreviated?, only the active tab left? The seven widths a
+test checks that ladder against come from a fixture Git tracks -- not
+transcribed, because a number that exists by hand in two places drifts
+(`tests/fixtures/tui_filters_invariants.json`,
 `tests/test_tui_tab_bar.py`).
 """
 

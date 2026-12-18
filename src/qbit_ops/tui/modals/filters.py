@@ -39,8 +39,7 @@ class FiltersScreen(QbitModal):
     draft and *stays open*; `esc` closes without undoing anything
     already applied; `ctrl+r` empties the draft without applying. No
     `Button` widgets: Apply/Clear/Cancel are these bottom-border key
-    gestures, not buttons to click. See
-    `.agents/features/tui-filters/SPEC.md`, "Les trois gestes, tranchés".
+    gestures, not buttons to click.
 
     `enter`/`escape` are not bound here: both are `priority=True` on
     `QbitOpsTuiApp`, which always wins over a same-key Screen binding,

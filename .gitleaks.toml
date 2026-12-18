@@ -5,8 +5,8 @@
 # moment a new credential format appears, and nobody notices.
 #
 # A secret scanner is heuristic by nature, which is why `make secrets`
-# is its own target rather than part of the blocking `make check` gate
-# (see AGENTS.md, "Rien de probabiliste"). It reports; a human judges.
+# is its own target rather than part of the blocking `make check` gate:
+# a heuristic has no place in a blocking gate. It reports; a human judges.
 
 [extend]
 useDefault = true

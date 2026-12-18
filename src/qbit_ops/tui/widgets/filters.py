@@ -8,10 +8,8 @@ only ever toggles `display` -- never remounts. Two things this buys:
   contract for `filters`) never grows with the pane switched to, since
   there is only ever one row container, not one per pane;
 - each pane always contributes exactly `PANE_HEIGHT` rows (padded with
-  blank spacer rows the same way
-  `.agents/features/tui-filters/wireframes/filters_modal.py`'s `build()`
-  centres a short pane), so the dialog never resizes when `alt+left`/
-  `alt+right` changes the active pane.
+  blank spacer rows that centre a short pane), so the dialog never
+  resizes when `alt+left`/`alt+right` changes the active pane.
 
 Building the whole `TorrentFilter` vocabulary in memory only, never
 touching qBittorrent (see `FiltersDraft`).

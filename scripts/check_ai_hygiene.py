@@ -18,7 +18,7 @@ allowlist. That is how a genuine use survives -- the TUI renders an em
 dash as the glyph for an inactive rate cell, and no style rule should
 change user-visible output.
 
-New rules go through the governance AGENTS.md describes, never
+New rules need a stated reason and an escape hatch, and are never added
 opportunistically.
 """
 
@@ -95,14 +95,16 @@ RULES: tuple[Rule, ...] = (
         identifier="control-plane-leak",
         category="generated-artifacts",
         reason=(
-            "Published documentation must not point at the gitignored "
-            "control-plane: a reader who clones this repository will never "
-            "have those files, so the reference is dead on arrival."
+            "Published documentation and source must not point at the "
+            "gitignored control-plane or its instructions file: a reader "
+            "who clones this repository will never have those files, so "
+            "the reference is dead on arrival."
         ),
         remedy=(
-            "State the rule in the public document, or cite a tracked file."
+            "State the rule in the public document or comment, or cite a "
+            "tracked file such as one under docs/."
         ),
-        pattern=re.compile(r"`?\.agents/"),
+        pattern=re.compile(r"`?(\.agents/|AGENTS\.md)"),
         suffixes=(),
         names=(),
     ),
@@ -124,10 +126,10 @@ RULES: tuple[Rule, ...] = (
         identifier="french-in-src",
         category="style",
         reason=(
-            "AGENTS.md, § Langue requires English for src/ comments "
-            "and docstrings: conversation is French, code is not. A "
-            "reader of the product's source should never need French to "
-            "follow a comment."
+            "Comments and docstrings under src/ are written in English: "
+            "conversation is French, code is not. A reader of the "
+            "product's source should never need French to follow a "
+            "comment."
         ),
         remedy=(
             "Translate the line, or add the pragma when the accented "
@@ -152,9 +154,15 @@ _FRENCH_LOANWORDS = re.compile(r"façades?", re.IGNORECASE)
 _SPEC_CITATION_MARKER = ".agents/"
 _SPEC_CITATION_LOOKBACK = 2
 
-# Documentation published to users. `control-plane-leak` applies here and
-# nowhere else: source code may legitimately name the control-plane.
-PUBLIC_DOC_PREFIXES = ("docs/", "README.md", "PHILOSOPHY.md", "CONTRIBUTING.md")
+# Documentation and source published to users. `control-plane-leak`
+# applies here and nowhere else.
+PUBLIC_DOC_PREFIXES = (
+    "docs/",
+    "README.md",
+    "PHILOSOPHY.md",
+    "CONTRIBUTING.md",
+    "src/",
+)
 
 PRAGMA = "ai-hygiene: allow-"
 
