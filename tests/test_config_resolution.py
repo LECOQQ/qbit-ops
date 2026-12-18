@@ -8,6 +8,7 @@ changed must equal a first pass in a process that starts from the changed
 world.
 """
 
+import contextlib
 import json
 import os
 import subprocess
@@ -26,6 +27,7 @@ from qbit_ops.config import (
     describe_connection_config_source,
     get_user_env_file,
     load_qbit_config,
+    load_small_caps_titles_preference,
     take_ignored_connection_variables,
 )
 
@@ -384,41 +386,115 @@ def test_a_pass_after_a_change_says_what_a_fresh_process_says(
     assert second["loaded"] == loaded
 
 
-class _RecordingEnvironment(dict[str, str]):
-    """A copy of the environment that records what is written or removed."""
-
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
-        self.writes: list[tuple[str, str | None]] = []
-
-    def __setitem__(self, name: str, value: str) -> None:
-        self.writes.append((name, value))
-        super().__setitem__(name, value)
-
-    def __delitem__(self, name: str) -> None:
-        self.writes.append((name, None))
-        super().__delitem__(name)
-
-    def pop(self, name: str, *default: str) -> str:  # type: ignore[override]
-        self.writes.append((name, None))
-        return super().pop(name, *default)
+CAPS = "QBIT_OPS_SMALL_CAPS_TITLES"
+ALIAS = "RESOLUTION_ALIAS"
 
 
-def test_a_pass_writes_only_the_differences_to_the_environment(
+def _unset(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """Unset `names` now, and again after the test whatever put them back."""
+    for name in names:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+@pytest.mark.parametrize(
+    "world",
+    [
+        World(project=PROJECT + f"{CAPS}=1\n"),
+        World(user=USER + f"{CAPS}=1\n"),
+        World(named=NAMED + f"{CAPS}=1\n"),
+        World(shell=ONE, project=PROJECT + f"{CAPS}=1\n", user=USER),
+    ],
+    ids=["project", "user", "named", "project next to an export"],
+)
+def test_the_four_names_are_never_written_to_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: World
+) -> None:
+    """For them `os.environ` is the shell's, whichever file supplies them."""
+    _unset(monkeypatch, CAPS)
+    _arrange(tmp_path, monkeypatch, world, {})
+    names = (*CONNECTION, CAPS)
+    before = {name: os.environ.get(name) for name in names}
+
+    for _ in range(2):
+        with contextlib.suppress(ConfigError):
+            load_qbit_config()
+        assert load_small_caps_titles_preference() is True
+
+    assert {name: os.environ.get(name) for name in names} == before
+
+
+def test_the_named_file_is_read_as_the_shell_outranks_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The TUI loads the configuration while other threads read the
-    environment: a value the files keep is not removed and put back."""
-    _arrange(tmp_path, monkeypatch, World(project=PROJECT), {})
-    load_qbit_config()
-    environment = _RecordingEnvironment(os.environ)
-    monkeypatch.setattr(os, "environ", environment)
-
-    load_qbit_config()
-    assert environment.writes == []
-
-    (tmp_path / "project" / ".env").write_text(
-        PROJECT.replace("project-host", "other-host"), encoding="utf-8"
+    """In interpolation the shell's variable wins over the file's own, for
+    the connection values and for what stays in the environment."""
+    _unset(monkeypatch, "HTTP_PROXY", "REQUESTS_CA_BUNDLE")
+    named = (
+        f"{ALIAS}=file.invalid\n"
+        f"QBIT_HOST=https://${{{ALIAS}}}\nQBIT_USER=u\nQBIT_PASSWORD=p\n"
+        f"HTTP_PROXY=http://${{{ALIAS}}}:8888\n"
+        f"REQUESTS_CA_BUNDLE=/${{{ALIAS}}}/ca.pem\n"
     )
+    world = World(shell={ALIAS: "shell.invalid"}, named=named)
+    _arrange(tmp_path, monkeypatch, world, {})
+
+    assert load_qbit_config().host == "https://shell.invalid"
+    assert os.environ["HTTP_PROXY"] == "http://shell.invalid:8888"
+    assert os.environ["REQUESTS_CA_BUNDLE"] == "/shell.invalid/ca.pem"
+
+
+def test_the_named_file_is_not_read_when_dotenv_is_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _arrange(
+        tmp_path,
+        monkeypatch,
+        World(shell={"PYTHON_DOTENV_DISABLED": "1"}, named=NAMED),
+        {},
+    )
+
+    with pytest.raises(ConfigError, match=ALL_THREE):
+        load_qbit_config()
+
+
+def test_a_user_file_cannot_move_the_user_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file read does not depend on how many loads came before."""
+    _arrange(tmp_path, monkeypatch, World(), {})
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    other = tmp_path / "other"
+    for config_home, text in (
+        (tmp_path / "home" / ".config", USER + f"XDG_CONFIG_HOME={other}\n"),
+        (other, _file("other")),
+    ):
+        (config_home / "qbit-ops").mkdir(parents=True)
+        (config_home / "qbit-ops" / ".env").write_text(text, "utf-8")
+
+    first = load_qbit_config()
+    second = load_qbit_config()
+
+    assert first == second
+    assert first.host == "http://user-host:1"
+    assert "XDG_CONFIG_HOME" not in os.environ
+
+
+def test_the_user_file_does_not_interpolate_project_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A value of the project `.env` is not in the environment, so the
+    user file cannot splice it in; the project's own setting still counts."""
+    _unset(monkeypatch, CAPS, ALIAS)
+    _arrange(
+        tmp_path,
+        monkeypatch,
+        World(project=f"{CAPS}=1\n", user=USER + f"{ALIAS}=${{{CAPS}}}\n"),
+        {},
+    )
+
     load_qbit_config()
-    assert environment.writes == [("QBIT_HOST", "http://other-host:1")]
+
+    assert os.environ[ALIAS] == ""
+    assert load_small_caps_titles_preference() is True
