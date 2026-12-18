@@ -27,11 +27,18 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
-from qbit_core.qbit.client import create_qbit_client, is_qbit_error
+from qbit_core.qbit.client import (
+    _refuse_downgrade_redirect,
+    create_qbit_client,
+    is_qbit_error,
+)
 
 _CONFIG = QbitConfig(
     host="http://qbit.example:8080", username="someone", password="s3cret"
 )
+# What every client is built with, besides the timeout: the whole of it,
+# so a stray `verify=False` added next to the hook is seen.
+_GUARD_ARGS = {"hooks": {"response": [_refuse_downgrade_redirect]}}
 
 
 class _FakeClient:
@@ -279,8 +286,8 @@ def test_request_timeout_is_forwarded_as_requests_args(
     create_qbit_client(_CONFIG, request_timeout=7.5)
     create_qbit_client(_CONFIG)
 
-    assert received[0]["REQUESTS_ARGS"]["timeout"] == 7.5
-    assert "timeout" not in received[1]["REQUESTS_ARGS"]
+    assert received[0]["REQUESTS_ARGS"] == {"timeout": 7.5, **_GUARD_ARGS}
+    assert received[1]["REQUESTS_ARGS"] == _GUARD_ARGS
 
 
 @pytest.mark.parametrize(
@@ -313,13 +320,12 @@ def test_https_host_is_forced_and_other_hosts_keep_detection(
         QbitConfig(host=host, username="someone", password="s3cret")
     )
 
-    hooks = received[0].pop("REQUESTS_ARGS")["hooks"]
-    assert len(hooks["response"]) == 1
     assert received == [
         {
             "host": host,
             "username": "someone",
             "password": "s3cret",
+            "REQUESTS_ARGS": _GUARD_ARGS,
             **expected_flags,
         }
     ]
@@ -703,6 +709,30 @@ def test_request_after_login_redirected_to_http_is_refused(
     assert fakes.plain_target.requests == []
     # Refused, not retried: once per call above, no replay inside the library.
     assert fakes.tls.requests.count((method, path)) == 2
+
+
+def test_an_unreadable_redirect_target_from_https_is_refused_not_retried(
+    fakes: _Fakes,
+) -> None:
+    """A `Location` that cannot be parsed could be a redirect to http: it is
+    refused the same way, once, without naming the target or the path the
+    client was configured with."""
+    login = f"/PRIVATE-SOURCE{_LOGIN}"
+    fakes.tls.routes[("POST", login)] = (307, "http://name:fake@[invalid/X?Q=1")
+    config = QbitConfig(
+        host=f"https://127.0.0.1:{fakes.tls.port}/PRIVATE-SOURCE",
+        username="fake-user",
+        password="fake-password-never-sent",
+    )
+
+    with pytest.raises(QbitConnectionError) as raised:
+        create_qbit_client(config, request_timeout=5.0)
+
+    message = str(raised.value)
+    assert "redirect" in message
+    for leaked in ("PRIVATE", "invalid", "name", "fake", "Q=1", "/X"):
+        assert leaked not in message
+    assert fakes.tls.requests == [("POST", login)]
 
 
 def test_login_redirected_from_http_to_https_still_works(

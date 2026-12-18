@@ -32,6 +32,10 @@ def create_qbit_client(
     `request_timeout` (seconds, applied to every request including the
     login) keeps a frozen qBittorrent from blocking a long-running
     consumer; `None` keeps the library default (no timeout).
+
+    The https-to-http redirect guard is a response hook set here; a caller
+    that passes its own `requests_args={"hooks": ...}` to a request
+    replaces it, by its own choice.
     """
     requests_args: dict[str, Any] = {
         "hooks": {"response": [_refuse_downgrade_redirect]}
@@ -97,12 +101,17 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
     location = response.headers.get("Location")
     if not response.is_redirect or not location:
         return response
-    try:
-        source = urlsplit(response.url)
-        target = urlsplit(urljoin(response.url, location))
-    except ValueError:
+    if urlsplit(response.url).scheme != "https":
         return response
-    if source.scheme == "https" and target.scheme == "http":
+    try:
+        target = urlsplit(urljoin(response.url, location))
+    except ValueError as error:
+        # Not knowing where it leads is not a reason to follow it.
+        raise _DowngradeRedirectRefused(
+            "qBittorrent answered an https request with a redirect that "
+            "cannot be read; it is refused."
+        ) from error
+    if target.scheme == "http":
         shown = _without_credentials(f"http://{target.netloc}")
         raise _DowngradeRedirectRefused(
             f"qBittorrent answered an https request with a redirect to "
