@@ -16,6 +16,7 @@ from rich.text import Text
 from textual.binding import Binding
 from textual.keys import format_key
 
+from qbit_core.config import ANY_CREDENTIALS
 from qbit_core.errors import ErrorCategory
 from qbit_core.features.explain import (
     Evidence,
@@ -1077,7 +1078,7 @@ _ERROR_HEADINGS: dict[ErrorCategory, tuple[str, str]] = {
     ),
     ErrorCategory.AUTHENTICATION: (
         "[bold red]Authentication failed[/bold red]",
-        "Check QBIT_USER/QBIT_PASSWORD. Nothing was submitted.",
+        f"Check {ANY_CREDENTIALS}. Nothing was submitted.",
     ),
     ErrorCategory.UNAVAILABLE: (
         "[bold yellow]Unavailable[/bold yellow]",

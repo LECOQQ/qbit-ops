@@ -7,6 +7,7 @@ import pytest
 
 import qbit_core.features.doctor as doctor_module
 import qbit_core.qbit.compatibility as compat_module
+from qbit_core.config import QbitConfig
 from qbit_core.features.doctor import (
     CheckStatus,
     ConnectionOutcome,
@@ -255,6 +256,33 @@ def test_a_banned_address_is_told_apart_from_bad_credentials() -> None:
     assert banned.status == refused.status == CheckStatus.FAIL
     assert banned.message != refused.message
     assert banned.remediation != refused.remediation
+
+
+@pytest.mark.parametrize(
+    ("config", "named", "not_named"),
+    [
+        (CLEAN_CONFIG, "QBIT_USER and QBIT_PASSWORD", "QBIT_API_KEY"),
+        (QbitConfig("http://h:1", api_key="k"), "QBIT_API_KEY", "QBIT_USER"),
+    ],
+)
+def test_the_remediation_names_the_variables_the_configuration_employs(
+    config: QbitConfig, named: str, not_named: str
+) -> None:
+    for outcome in (
+        ConnectionOutcome.AUTHENTICATION_FAILED,
+        ConnectionOutcome.IP_BANNED,
+    ):
+        report = collect_doctor_report(
+            config=config,
+            config_error=None,
+            connection_outcome=outcome,
+            connection_error=RuntimeError("refused"),
+            client=None,
+        )
+
+        remediation = _checks_by_code(report)["CONN002"].remediation or ""
+        assert named in remediation
+        assert not_named not in remediation
 
 
 @pytest.mark.parametrize(

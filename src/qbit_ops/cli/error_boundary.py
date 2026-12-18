@@ -14,6 +14,7 @@ from typing import Any, NoReturn
 
 import typer
 
+from qbit_core.config import ANY_CREDENTIALS, HOST_VARIABLE
 from qbit_core.errors import (
     AppError,
     ErrorCategory,
@@ -30,6 +31,7 @@ from qbit_ops.cli.rendering import (
     print_warning,
 )
 from qbit_ops.config import (
+    APP_ENV_FILE_VARIABLE,
     ConfigError,
     load_qbit_config,
     take_ignored_connection_variables,
@@ -110,8 +112,8 @@ def _warn_about_ignored_connection_variables() -> None:
         print_warning(
             f"{', '.join(names)} in the .env of the current directory "
             "was not read: the environment already provides a connection "
-            "variable. Export QBIT_HOST with QBIT_API_KEY (or QBIT_USER and "
-            "QBIT_PASSWORD) together, or point QBIT_OPS_ENV_FILE at a file."
+            f"variable. Export {HOST_VARIABLE} with {ANY_CREDENTIALS} "
+            f"together, or point {APP_ENV_FILE_VARIABLE} at a file."
         )
 
 

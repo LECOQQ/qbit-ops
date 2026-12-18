@@ -18,7 +18,12 @@ from urllib.parse import urlsplit
 
 from packaging.version import InvalidVersion, Version
 
-from qbit_core.config import QbitConfig
+from qbit_core.config import (
+    ANY_CREDENTIALS,
+    HOST_VARIABLE,
+    QbitConfig,
+    credential_names,
+)
 from qbit_core.qbit.compatibility import (
     CompatibilityEvidence,
     CompatibilityManifestError,
@@ -304,8 +309,8 @@ def _configuration_checks(
                 detail=str(config_error) if config_error else None,
                 remediation=(
                     "Run 'qbit-ops init' to create the configuration "
-                    "file, or set QBIT_HOST/QBIT_USER/QBIT_PASSWORD in "
-                    "the environment."
+                    f"file, or set {HOST_VARIABLE} with {ANY_CREDENTIALS} "
+                    "in the environment."
                 ),
             )
         )
@@ -373,7 +378,7 @@ def _configuration_checks(
                 status=CheckStatus.WARNING,
                 message=(
                     "QBIT_HOST embeds userinfo credentials, which qbit-ops "
-                    "ignores in favor of QBIT_USER/QBIT_PASSWORD."
+                    f"ignores in favor of {credential_names(config)}."
                 ),
                 remediation=(
                     "Remove the embedded user:pass@ segment from QBIT_HOST."
@@ -459,11 +464,11 @@ def _connectivity_checks(
                 ),
                 detail=(None if banned else _redact(connection_error, config)),
                 remediation=(
-                    "Correct QBIT_USER and QBIT_PASSWORD, then wait for the "
+                    f"Correct {credential_names(config)}, then wait for the "
                     "ban to lift (one hour by default, set in qBittorrent) "
                     "or restart qBittorrent."
                     if banned
-                    else "Verify QBIT_USER and QBIT_PASSWORD."
+                    else f"Verify {credential_names(config)}."
                 ),
             ),
         ]
