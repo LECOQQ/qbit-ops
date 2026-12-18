@@ -7,7 +7,9 @@ All network access is mocked, so this runs in the ordinary offline
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import check_qbit_matrix_freshness as freshness
@@ -168,3 +170,173 @@ def test_freshness_check_never_writes_to_the_matrix_manifest(tmp_path) -> None:
         freshness.main()
     after = MATRIX_MANIFEST_PATH.read_text(encoding="utf-8")
     assert before == after
+
+
+# --- Review issue (a stale matrix must be visible) --------------------------
+
+
+class FakeGh:
+    """Record `gh` calls and answer the issue listing from `open_issues`."""
+
+    def __init__(self, open_issues: list[dict] | None = None) -> None:
+        self.open_issues = open_issues or []
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args) -> str:
+        self.calls.append(list(args))
+        if args[:2] == ["issue", "list"]:
+            return json.dumps(self.open_issues)
+        return ""
+
+    def writes(self) -> list[list[str]]:
+        return [c for c in self.calls if c[:2] != ["issue", "list"]]
+
+
+def test_stale_opens_one_issue_with_the_fixed_title() -> None:
+    gh = FakeGh()
+
+    outcome = freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
+
+    assert outcome == "created"
+    (write,) = gh.writes()
+    assert write[:4] == [
+        "issue",
+        "create",
+        "--title",
+        freshness.STALE_ISSUE_TITLE,
+    ]
+    body = write[write.index("--body") + 1]
+    assert "9.9.9" in body
+    assert "5.3.1" in body
+    assert "https://run" in body
+
+
+def test_stale_again_updates_the_open_issue_and_never_duplicates() -> None:
+    gh = FakeGh(
+        [
+            {"number": 12, "title": freshness.STALE_ISSUE_TITLE},
+            {"number": 7, "title": "Something unrelated"},
+        ]
+    )
+
+    outcome = freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
+
+    assert outcome == "updated"
+    (write,) = gh.writes()
+    assert write[:3] == ["issue", "edit", "12"]
+    assert "9.9.9" in write[write.index("--body") + 1]
+
+
+def test_a_similar_title_does_not_count_as_the_open_issue() -> None:
+    gh = FakeGh(
+        [{"number": 3, "title": freshness.STALE_ISSUE_TITLE + " (old)"}]
+    )
+
+    assert (
+        freshness.report_stale_issue("9.9.9", "5.3.1", "https://run", gh)
+        == "created"
+    )
+
+
+def test_main_report_issue_files_it_only_when_stale() -> None:
+    gh = FakeGh()
+    with (
+        patch.object(freshness, "_run_gh", gh),
+        patch.object(
+            freshness, "fetch_latest_stable_version", return_value="9.9.9"
+        ),
+    ):
+        assert freshness.main(["--report-issue"]) == 1
+    assert len(gh.writes()) == 1
+
+    gh = FakeGh()
+    with (
+        patch.object(freshness, "_run_gh", gh),
+        patch.object(
+            freshness, "fetch_latest_stable_version", return_value="5.3.1"
+        ),
+    ):
+        assert freshness.main(["--report-issue"]) == 0
+    with (
+        patch.object(freshness, "_run_gh", gh),
+        patch.object(
+            freshness,
+            "fetch_latest_stable_version",
+            side_effect=freshness.FreshnessCheckError("network down"),
+        ),
+    ):
+        assert freshness.main(["--report-issue"]) == 2
+    assert gh.calls == []
+
+
+def test_main_without_the_flag_never_calls_gh() -> None:
+    gh = FakeGh()
+    with (
+        patch.object(freshness, "_run_gh", gh),
+        patch.object(
+            freshness, "fetch_latest_stable_version", return_value="9.9.9"
+        ),
+    ):
+        assert freshness.main() == 1
+    assert gh.calls == []
+
+
+def test_a_failing_gh_is_reported_as_exit_3_not_stale(capsys) -> None:
+    def broken(args) -> str:
+        raise subprocess.CalledProcessError(1, ["gh", *args])
+
+    with (
+        patch.object(freshness, "_run_gh", broken),
+        patch.object(
+            freshness, "fetch_latest_stable_version", return_value="9.9.9"
+        ),
+    ):
+        assert freshness.main(["--report-issue"]) == 3
+    assert "REPORT FAILED" in capsys.readouterr().out
+
+
+# --- Workflow wiring ---------------------------------------------------------
+
+_WORKFLOW = (
+    Path(__file__).resolve().parent.parent
+    / ".github"
+    / "workflows"
+    / "qbittorrent-matrix.yml"
+).read_text(encoding="utf-8")
+
+
+def test_only_the_freshness_job_may_write_issues() -> None:
+    assert _WORKFLOW.count("issues: write") == 1
+    assert _WORKFLOW.index("issues: write") > _WORKFLOW.index(
+        "\n  freshness-check:"
+    )
+    assert "\npermissions:\n  contents: read\n\njobs:" in _WORKFLOW
+
+
+def test_the_freshness_step_asks_for_the_issue() -> None:
+    assert "check_qbit_matrix_freshness.py --report-issue" in _WORKFLOW
+
+
+def test_no_expression_is_interpolated_inside_a_run_block() -> None:
+    in_run = False
+    run_indent = 0
+    offenders = []
+    for line in _WORKFLOW.splitlines():
+        stripped = line.lstrip()
+        indent = len(line) - len(stripped)
+        if in_run and stripped and indent <= run_indent:
+            in_run = False
+        if in_run and "${{" in line:
+            offenders.append(line)
+        if stripped.startswith("run:"):
+            in_run = stripped.rstrip().endswith("|")
+            run_indent = indent
+            if "${{" in line:
+                offenders.append(line)
+    assert offenders == []
+
+
+def test_every_action_is_pinned_by_commit_sha() -> None:
+    uses = re.findall(r"uses:\s*(\S+)", _WORKFLOW)
+    assert uses
+    assert all(re.fullmatch(r".+@[0-9a-f]{40}", ref) for ref in uses), uses
