@@ -427,6 +427,13 @@ def _configuration_checks(
     return checks
 
 
+def _attempt(config: QbitConfig | None) -> str:
+    """What the connection test sent: a key has no login, only a request."""
+    return (
+        "request" if config is not None and config.api_key else "login attempt"
+    )
+
+
 def _connectivity_checks(
     *,
     config: QbitConfig | None,
@@ -479,7 +486,7 @@ def _connectivity_checks(
                 status=CheckStatus.PASS,
                 message=(
                     "qBittorrent host is reachable "
-                    "(the login attempt received a response)."
+                    f"(the {_attempt(config)} received a response)."
                 ),
             ),
             DoctorCheck(
@@ -497,7 +504,15 @@ def _connectivity_checks(
                     "ban to lift (one hour by default, set in qBittorrent) "
                     "or restart qBittorrent."
                     if banned
-                    else f"Verify {credential_names(config)}."
+                    else (
+                        f"Verify {credential_names(config)}."
+                        + (
+                            " A key needs qBittorrent 5.2 or newer; an older "
+                            "one takes QBIT_USER and QBIT_PASSWORD."
+                            if config is not None and config.api_key
+                            else ""
+                        )
+                    )
                 ),
             ),
         ]
@@ -509,8 +524,8 @@ def _connectivity_checks(
             section="connectivity",
             status=CheckStatus.FAIL,
             message=(
-                "Could not establish a connection or complete a login "
-                "attempt with qBittorrent."
+                "Could not establish a connection or complete a "
+                f"{_attempt(config)} with qBittorrent."
             ),
             detail=_redact(connection_error, config),
             remediation=(
