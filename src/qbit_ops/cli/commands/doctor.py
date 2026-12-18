@@ -4,7 +4,7 @@ from typing import Annotated, Any
 
 import typer
 
-from qbit_core.errors import QbitAuthenticationError
+from qbit_core.errors import QbitAuthenticationError, QbitBannedError
 from qbit_core.features.doctor import (
     ConnectionOutcome,
     DoctorReport,
@@ -37,6 +37,9 @@ def _collect_doctor_report() -> DoctorReport:
         try:
             client = error_boundary.create_qbit_client()
             connection_outcome = ConnectionOutcome.OK
+        except QbitBannedError as error:
+            connection_outcome = ConnectionOutcome.IP_BANNED
+            connection_error = error
         except QbitAuthenticationError as error:
             connection_outcome = ConnectionOutcome.AUTHENTICATION_FAILED
             connection_error = error

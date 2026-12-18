@@ -10,6 +10,7 @@ import qbit_core.qbit.compatibility as compat_module
 from qbit_core.features.doctor import (
     CheckStatus,
     ConnectionOutcome,
+    DoctorCheck,
     collect_doctor_report,
     doctor_exit_code,
     doctor_report_to_csv_rows,
@@ -235,6 +236,25 @@ def test_authentication_failure_passes_reachability_but_fails_auth() -> None:
     assert checks["CONN002"].status == CheckStatus.FAIL
     for code in ("CONN003", "CONN004", "RUNTIME001", "RUNTIME002"):
         assert checks[code].status == CheckStatus.SKIPPED
+
+
+def test_a_banned_address_is_told_apart_from_bad_credentials() -> None:
+    def conn002(outcome: ConnectionOutcome) -> DoctorCheck:
+        report = collect_doctor_report(
+            config=CLEAN_CONFIG,
+            config_error=None,
+            connection_outcome=outcome,
+            connection_error=RuntimeError("refused"),
+            client=None,
+        )
+        return _checks_by_code(report)["CONN002"]
+
+    banned = conn002(ConnectionOutcome.IP_BANNED)
+    refused = conn002(ConnectionOutcome.AUTHENTICATION_FAILED)
+
+    assert banned.status == refused.status == CheckStatus.FAIL
+    assert banned.message != refused.message
+    assert banned.remediation != refused.remediation
 
 
 @pytest.mark.parametrize(

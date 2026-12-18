@@ -13,6 +13,7 @@ __all__ = [
     "ErrorCategory",
     "InvalidInputError",
     "QbitAuthenticationError",
+    "QbitBannedError",
     "QbitConnectionError",
     "require_non_blank",
 ]
@@ -62,6 +63,10 @@ class QbitConnectionError(QbitCoreError, RuntimeError):
 
 class QbitAuthenticationError(QbitCoreError, RuntimeError):
     """Report that qBittorrent rejected the configured credentials."""
+
+
+class QbitBannedError(QbitAuthenticationError):
+    """Report that qBittorrent refused the login: the IP address is banned."""
 
 
 def require_non_blank(value: str, *, field_name: str) -> str:
