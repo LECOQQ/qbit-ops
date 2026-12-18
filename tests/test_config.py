@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from qbit_core.errors import QbitConnectionError
 from qbit_core.features.connection_setup import MaskingKind
 from qbit_ops import app_services
 from qbit_ops.cli.app import app
@@ -706,6 +707,37 @@ def test_doctor_names_the_project_env_only_when_it_was_read(
 
     assert "Configuration loaded successfully" in result.stdout
     assert (str(project / ".env") in result.stdout) is (not exported)
+
+
+def test_doctor_names_a_project_env_whose_values_stay_literal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`${NAME}` in the project `.env` is not interpolated by the loading,
+    so `doctor` must read it the same way: the file is the source, even
+    with a complete user file next to it."""
+    _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    _write_env_file(tmp_path / "config" / "qbit-ops" / ".env")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(
+        "QBIT_HOST=${UNDEFINED_HOST}\n"
+        "QBIT_USER=${UNDEFINED_USER}\n"
+        "QBIT_PASSWORD=${UNDEFINED_PASSWORD}\n"
+    )
+    monkeypatch.chdir(project)
+
+    def _offline(*_: object, **__: object) -> None:
+        raise QbitConnectionError("fake offline")
+
+    monkeypatch.setattr(
+        "qbit_ops.cli.error_boundary.create_qbit_client", _offline
+    )
+
+    result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+
+    assert str(project / ".env") in result.stdout
+    assert str(tmp_path / "config") not in result.stdout
 
 
 def _write_env_file(path: Path) -> None:

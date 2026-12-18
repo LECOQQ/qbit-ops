@@ -116,24 +116,15 @@ def _load_env_files() -> None:
         if not env_file.is_file():
             continue
         is_project_file = env_file != user_env_file
-        # `${NAME}` in the project file would splice the shell's own
-        # variables into a value this process then sends credentials to.
-        values = dotenv_values(env_file, interpolate=not is_project_file)
         if is_project_file:
-            # A working-directory `.env` belongs to whatever project the
-            # shell happens to be in. It may only set qbit-ops variables:
-            # `HTTP_PROXY`, `REQUESTS_CA_BUNDLE` or the certificate
-            # opt-out would otherwise steer where the login is sent.
-            values = {
-                variable: value
-                for variable, value in values.items()
-                if variable in PROJECT_ENV_VARIABLES
-            }
+            values = _read_project_env(env_file)
             if environment_provides_connection:
                 for variable in CONNECTION_VARIABLES:
-                    if (values.pop(variable, None) or "").strip():
+                    # A line without `=` carries nothing; `QBIT_USER=` does.
+                    if values.pop(variable, None) is not None:
                         _ignored_from_project.add(variable)
         else:
+            values = dotenv_values(env_file)
             # Only the shell may name another env file (see above).
             values.pop(APP_ENV_FILE_VARIABLE, None)
         skip_connection_variables = connection_variables_claimed
@@ -151,6 +142,25 @@ def _load_env_files() -> None:
                 if variable not in os.environ:
                     _taken_from_project[variable] = value
             os.environ.setdefault(variable, value)
+
+
+def _read_project_env(env_file: Path) -> dict[str, str | None]:
+    """The values of the working-directory `.env` that may be used.
+
+    A working-directory `.env` belongs to whatever project the shell
+    happens to be in. It may only set qbit-ops variables: `HTTP_PROXY`,
+    `REQUESTS_CA_BUNDLE` or the certificate opt-out would otherwise steer
+    where the login is sent. `${NAME}` in it would splice the shell's own
+    variables into a value this process then sends credentials to, so it
+    stays literal. Loading, `doctor` and `init` all read it through here.
+    """
+    return {
+        variable: value
+        for variable, value in dotenv_values(
+            env_file, interpolate=False
+        ).items()
+        if variable in PROJECT_ENV_VARIABLES
+    }
 
 
 def _environment_provides_connection() -> bool:
@@ -253,16 +263,25 @@ def describe_connection_config_source() -> Path | None:
     user_env_file = get_user_env_file()
     project_is_read = not _environment_provides_connection()
     for env_file in _get_default_env_files():
-        if env_file != user_env_file and not project_is_read:
+        is_project_file = env_file != user_env_file
+        if is_project_file and not project_is_read:
             continue
-        if env_file.is_file() and _defines_a_connection_variable(env_file):
+        if env_file.is_file() and _defines_a_connection_variable(
+            env_file, is_project_file=is_project_file
+        ):
             return env_file
 
     return None
 
 
-def _defines_a_connection_variable(env_file: Path) -> bool:
-    values = dotenv_values(env_file)
+def _defines_a_connection_variable(
+    env_file: Path, *, is_project_file: bool = False
+) -> bool:
+    values = (
+        _read_project_env(env_file)
+        if is_project_file
+        else dotenv_values(env_file)
+    )
     return any(
         (values.get(variable) or "").strip()
         for variable in CONNECTION_VARIABLES
@@ -288,7 +307,7 @@ def collect_masking_sources(target: Path) -> tuple[MaskingSource, ...]:
     ):
         candidate = Path.cwd() / PROJECT_ENV_FILE
         if candidate.is_file():
-            values = dotenv_values(candidate)
+            values = _read_project_env(candidate)
             project_env_file = candidate
             project_env_variables = tuple(
                 variable
