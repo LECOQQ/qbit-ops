@@ -1880,3 +1880,122 @@ def test_a_refused_login_is_sent_once_by_the_mcp_server_and_by_watch(
     for _cycle in range(3):
         _collect_status_snapshot_for_watch(login_server.config.host, watched)
     assert login_server.requests == [("POST", _LOGIN)]
+
+
+# --- a key revoked mid-way, a Web API too old, and the watch's memory -------
+
+
+def test_a_key_revoked_mid_way_is_sent_once_more_by_watch_then_kept(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from qbit_ops.cli.commands.status import (
+        _collect_status_snapshot_for_watch,
+        _WatchClient,
+    )
+
+    fake = fakes.plain_front
+    monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{fake.port}")
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+    watched = _WatchClient()
+    watched.get()  # the key is accepted and the session is open
+    fake.revoked = True
+    fake.received.clear()
+    sent: list[int] = []
+
+    for _cycle in range(4):
+        _collect_status_snapshot_for_watch(
+            f"http://127.0.0.1:{fake.port}", watched
+        )
+        sent.append(len(_non_probe(fake)))
+
+    # the request that finds the key revoked, then the one check that refuses
+    # it again: the next cycles send nothing
+    assert sent[0] > 0
+    assert sent[1] == sent[0] + 1
+    assert sent[2:] == [sent[1]] * 2
+    assert _no_login(fake)
+
+
+def test_a_key_revoked_mid_way_is_sent_once_more_by_the_mcp_server(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mcp")
+    import qbit_ops.mcp.server as mcp_server
+
+    fake = fakes.plain_front
+    monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{fake.port}")
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+    mcp_server._client()  # the key is accepted and the client is cached
+    fake.revoked = True
+    fake.received.clear()
+
+    with pytest.raises(Exception, match="Error executing tool"):
+        asyncio.run(mcp_server.server.call_tool("library_summary", {}))
+    # the tool's own requests, then the one check that refuses the key again
+    first = len(_non_probe(fake))
+    assert _non_probe(fake)[-1] == _VERSION
+
+    with pytest.raises(Exception, match="Error executing tool"):
+        asyncio.run(mcp_server.server.call_tool("library_summary", {}))
+    assert len(_non_probe(fake)) == first + 1  # the check, nothing else
+    assert _no_login(fake)
+
+
+def test_the_watch_keeps_a_refusal_without_piling_up_its_traceback(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from qbit_ops.cli.commands.status import _WatchClient
+
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (403, b"Forbidden")
+    monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{fake.port}")
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+    watched = _WatchClient()
+    depths: list[int] = []
+
+    for _cycle in range(5):
+        with pytest.raises(QbitAuthenticationError) as raised:
+            watched.get()
+        depths.append(len(traceback.extract_tb(raised.value.__traceback__)))
+
+    assert depths[1:] == [depths[1]] * 4
+    assert len(_non_probe(fake)) == 1
+
+
+def test_the_watch_keeps_only_a_refusal_and_retries_a_failed_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from qbit_ops.cli.commands.status import _WatchClient
+
+    client = object()
+    attempts: list[int] = []
+
+    def create() -> object:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise QbitConnectionError("Unable to connect")
+        return client
+
+    monkeypatch.setattr(error_boundary, "create_qbit_client", create)
+    watched = _WatchClient()
+
+    with pytest.raises(QbitConnectionError):
+        watched.get()
+
+    assert watched.get() is client
+    assert len(attempts) == 2
+
+
+def test_a_web_api_just_below_the_minimum_is_refused(fakes: _Fakes) -> None:
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, b"2.14.0")
+
+    error = _refusal(_key_config(fake))
+
+    assert type(error) is QbitAuthenticationError
+    assert "2.14.0" in str(error)
+    assert "QBIT_USER" in str(error)
+    assert "QBIT_PASSWORD" in str(error)
+    assert len(_non_probe(fake)) == 1
+    assert _no_login(fake)

@@ -83,7 +83,9 @@ class _WatchClient:
 
     def get(self) -> Any:
         if self._refusal is not None:
-            raise self._refusal
+            # Without the frames of the earlier raises, which would pile up
+            # on the stored object at every cycle.
+            raise self._refusal.with_traceback(None)
         if self._client is None:
             try:
                 self._client = error_boundary.create_qbit_client()
