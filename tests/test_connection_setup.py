@@ -307,15 +307,39 @@ def test_a_symlinked_env_file_stays_a_symlink_and_its_target_is_written(
     assert _file_mode(real) == ENV_FILE_MODE
 
 
+@pytest.mark.parametrize("shape", ["itself", "pair"])
 def test_a_symlink_that_loops_is_an_os_error_not_a_crash(
+    tmp_path: Path, shape: str
+) -> None:
+    """Both front ends catch `OSError` to report a write that failed. The
+    refusal is the same on every Python version, and the link is left as is."""
+    loop = tmp_path / ".env"
+    if shape == "itself":
+        loop.symlink_to(loop)
+    else:
+        other = tmp_path / "other.env"
+        loop.symlink_to(other)
+        other.symlink_to(loop)
+
+    with pytest.raises(OSError, match="loop of symbolic links"):
+        write_connection_env_file(loop, _config(), force=True)
+
+    assert loop.is_symlink()
+    assert not loop.is_file()
+
+
+def test_a_symlink_to_a_file_that_does_not_exist_yet_is_written(
     tmp_path: Path,
 ) -> None:
-    """Both front ends catch `OSError` to report a write that failed."""
-    loop = tmp_path / ".env"
-    loop.symlink_to(loop)
+    real = tmp_path / "dotfiles" / "qbit.env"
+    real.parent.mkdir()
+    link = tmp_path / ".env"
+    link.symlink_to(real)
 
-    with pytest.raises(OSError):
-        write_connection_env_file(loop, _config(), force=True)
+    write_connection_env_file(link, _config(host="http://new:1"), force=True)
+
+    assert link.is_symlink()
+    assert "http://new:1" in real.read_text(encoding="utf-8")
 
 
 # --- overwrite protection ------------------------------------------------
