@@ -1,4 +1,4 @@
-<!-- translates: README.md e631d5dd29e4 -->
+<!-- translates: README.md fc07f8bbe1da -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
