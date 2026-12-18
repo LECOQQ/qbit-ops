@@ -27,6 +27,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, cast
 
+from rich.markup import escape
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -55,6 +56,7 @@ from qbit_core.features.connection_setup import (
     write_connection_env_file,
 )
 from qbit_core.features.explain import ExplanationReport
+from qbit_core.features.status import redact_host
 from qbit_core.features.torrents import BulkTorrentActionPlan
 from qbit_core.shared.execution import MutationStatus
 from qbit_core.shared.selection import (
@@ -67,7 +69,12 @@ from qbit_ops.app_services import (
     TuiRefreshResult,
     create_qbit_client,
 )
-from qbit_ops.config import collect_masking_sources, get_user_env_file
+from qbit_ops.config import (
+    ConfigError,
+    collect_masking_sources,
+    get_user_env_file,
+    load_qbit_config,
+)
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.formatting import (
     _COLUMN_WIDTHS,
@@ -298,6 +305,10 @@ class QbitOpsTuiApp(App[None]):
         after the first successful refresh, and again only after a
         mutation that can widen it (see `_on_mutation_worker_state_
         changed`) -- never on the periodic refresh timer."""
+        self._login_form_offered = False
+        """One-shot latch: the connection form opens by itself once per
+        refusal, never again until a refresh succeeds -- after that the
+        banner names `ctrl+o` and the operator decides."""
         self._sample_timer: Timer | None = None
         self._search_debounce_timer: Timer | None = None
         self._pending_search_text: str = ""
@@ -539,12 +550,31 @@ class QbitOpsTuiApp(App[None]):
             else:
                 assert result is not None
                 self.controller.apply_refresh_success(result)
+                self._login_form_offered = False
                 if not self._instance_lists_requested:
                     self._instance_lists_requested = True
                     self._start_instance_lists_refresh()
             self._render_all()
+            if error is not None:
+                self._offer_login_form()
         finally:
             self._refresh_preview_freshness(refresh_failed=error is not None)
+
+    def _offer_login_form(self) -> None:
+        """Open the connection form once after a refused login.
+
+        Nothing retries a refusal (`TuiController` keeps it), so the
+        operator is the only way out. A modal already open is never
+        replaced: the banner names `ctrl+o` for later."""
+        if (
+            self.controller.state.connection is not ConnectionState.AUTH_FAILED
+            or self._login_form_offered
+        ):
+            return
+        self._login_form_offered = True
+        if len(self.screen_stack) > 1:
+            return
+        self._open_setup_form()
 
     def _start_instance_lists_refresh(self) -> None:
         """Dispatch one `collect_instance_lists()` -- see
@@ -613,9 +643,10 @@ class QbitOpsTuiApp(App[None]):
             return
 
         if state.connection is ConnectionState.AUTH_FAILED:
+            detail = state.last_error.message if state.last_error else ""
             message = (
-                "[bold red]Authentication failed[/bold red] -- check "
-                "QBIT_USER/QBIT_PASSWORD and restart."
+                f"[bold red]Login refused[/bold red] -- {escape(detail)} "
+                "Press ctrl+o to enter the connection again."
             )
         elif state.connection is ConnectionState.CONFIG_FAILED:
             message = (
@@ -1925,7 +1956,19 @@ class QbitOpsTuiApp(App[None]):
         modal open (`check_action`'s default), so it can never race a
         mutation applying from `PreviewScreen`.
         """
-        self.push_screen(SetupScreen())
+        self._open_setup_form()
+
+    def _open_setup_form(self) -> None:
+        """Push the form, host and user of the active configuration
+        filled in -- never the password, which the cursor waits for."""
+        host = username = None
+        try:
+            config = load_qbit_config()
+        except ConfigError:
+            pass
+        else:
+            host, username = redact_host(config.host), config.username
+        self.push_screen(SetupScreen(host=host, username=username))
         self.refresh_bindings()
 
     def action_toggle_help(self) -> None:

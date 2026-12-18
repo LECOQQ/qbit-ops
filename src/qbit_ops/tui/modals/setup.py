@@ -57,9 +57,17 @@ class SetupScreen(QbitModal):
             return self.MODAL_KEYS
         return (*self.MODAL_KEYS, KeyHint(("escape",), "Cancel"))
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, host: str | None = None, username: str | None = None
+    ) -> None:
+        """`host` and `username`, when given, are the active
+        configuration: the cursor then starts on the password, which is
+        never prefilled."""
         super().__init__()
         self._confirming = False
+        self._prefilled = host is not None
+        self._host = DEFAULT_HOST if host is None else host
+        self._username = DEFAULT_USERNAME if username is None else username
 
     def compose_dialog(self) -> ComposeResult:
         yield Static(
@@ -67,9 +75,9 @@ class SetupScreen(QbitModal):
             classes="setup-label",
         )
         yield Static("Host", classes="setup-label")
-        yield Input(value=DEFAULT_HOST, id="setup-host")
+        yield Input(value=self._host, id="setup-host")
         yield Static("User", classes="setup-label")
-        yield Input(value=DEFAULT_USERNAME, id="setup-user")
+        yield Input(value=self._username, id="setup-user")
         yield Static("Password", classes="setup-label")
         yield Input(password=True, id="setup-password")
         yield Static("", id="setup-status")
@@ -77,7 +85,8 @@ class SetupScreen(QbitModal):
         yield Button("Quit", id="setup-quit")
 
     def on_mount(self) -> None:
-        self.query_one("#setup-host", Input).focus()
+        field = "#setup-password" if self._prefilled else "#setup-host"
+        self.query_one(field, Input).focus()
 
     @property
     def confirming(self) -> bool:
