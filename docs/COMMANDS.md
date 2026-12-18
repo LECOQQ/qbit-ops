@@ -93,6 +93,9 @@ address), the TUI stops logging in, names the cause in its banner and
 opens the same form once, with the host and user filled in and the
 cursor on the password. Closing it with `esc` leaves the banner, and
 `ctrl+o` opens the form again. An unreachable host is still retried.
+When the saved address holds credentials, the form shows it without
+them and says so in one line: put them back in the address if needed.
+`enter` in any field tests and saves, like the button.
 
 `doctor` names `qbit-ops init` when the configuration is missing.
 
