@@ -1,7 +1,6 @@
 """Test `torrents throttle`, the per-torrent rate-limit bulk action.
 
-See `.agents/features/bulk-throttle/SPEC.md`. Three layers:
-`parse_rate`, which owns the mandatory-unit rule; domain planning and
+Three layers: `parse_rate`, which owns the mandatory-unit rule; domain planning and
 applying; and the CLI command, routed through
 `_run_bulk_torrent_action` exactly like the other bulk actions.
 

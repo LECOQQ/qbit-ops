@@ -630,8 +630,7 @@ def test_inspect_rejects_the_removed_name_option(
     runner: CliRunner,
     configure_qbit_backend,
 ) -> None:
-    """`--name` is gone (S8, `.agents/features/search/SPEC.md`'s breaking-change
-    table): the fuzzy search now lives at `torrents search`, a
+    """`--name` is gone (a breaking change): the fuzzy search now lives at `torrents search`, a
     read-only, ranked cul-de-sac, never a selector for `inspect`."""
     configure_qbit_backend(client=FakeQbitClient(torrents=[]))
 

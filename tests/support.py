@@ -469,7 +469,7 @@ def without_comments(text: str) -> str:
     """Drop whole-line `#` comments from a Makefile, YAML or Dockerfile.
 
     Tests must assert on what a file *does*, never on how it describes
-    itself (AGENTS.md, "Asserter le comportement, jamais la prose").
+    itself.
     These files routinely document the very rule under test, so raw-text
     assertions can pass on a comment, or fail because one was reworded.
 

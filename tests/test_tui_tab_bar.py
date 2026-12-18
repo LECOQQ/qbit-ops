@@ -1,18 +1,11 @@
 """`qbit_ops.tui.tab_bar` -- the filters modal's `border_title` strip.
 
-The seven widths below are *imported*, not transcribed: the wireframe
-generator (`.agents/features/tui-filters/wireframes/filters_modal.py`)
-computes them from the same `tab_strip` this module mirrors and writes
-them to `tests/fixtures/tui_filters_invariants.json` (tracked by Git)
-via
-
-    python3 filters_modal.py --emit-invariants <path>
-
-run from `.agents/features/tui-filters/wireframes/`. A number that
-existed by hand in this file and in the wireframe drifted four times on
-one work-item (`W74`, `.harness/workflow-history/`); a tracked, imported
-fixture closes that gap instead of relying on the two staying in sync
-by discipline.
+The seven widths below are *imported*, not transcribed: they are computed
+from the same `tab_strip` this module mirrors and stored in
+`tests/fixtures/tui_filters_invariants.json` (tracked by Git). A number
+that existed by hand in this file and in a design mock-up drifted four
+times on one work-item; a tracked, imported fixture closes that gap
+instead of relying on the two staying in sync by discipline.
 """
 
 from __future__ import annotations

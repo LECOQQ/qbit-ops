@@ -1,7 +1,5 @@
 """Test bulk `category`/`tag` assignment.
 
-See `.agents/features/bulk-category-tag/SPEC.md`.
-
 Domain-level (`plan_bulk_torrent_action`/`apply_bulk_torrent_action`/
 `resolve_category_availability`) and CLI-level coverage for the four new
 commands, all routed through `_run_bulk_torrent_action` exactly like

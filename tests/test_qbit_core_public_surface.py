@@ -17,7 +17,7 @@ one-off audit count does):
   undeclared dependency creeping into the surface).
 
 `qbit_core.features.trackers` is excluded: it belongs to a parallel
-work-item this round (tracker domain, see `.agents/DECISIONS.md`) and
+work-item this round (tracker domain) and
 is deliberately left out of scope here.
 """
 

@@ -856,8 +856,7 @@ def test_list_adds_only_the_tracker_health_filter_and_sorting() -> None:
     different per command: `status` uses it to print each tracker's
     representative message, `list` uses it to render all nine columns
     instead of the five-column default. `--sort`/`--desc` are `list`'s
-    own addition too: `status` reports health, not a rendering order
-    (see `.agents/specs/list-sort.md`).
+    own addition too: `status` reports health, not a rendering order.
     """
     assert _trackers_command_options("list") - _trackers_command_options(
         "status"
