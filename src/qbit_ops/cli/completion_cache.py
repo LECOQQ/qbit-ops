@@ -5,14 +5,13 @@ read and merge-written, and the cold-start probe outcome. Building the
 Typer `autocompletion` callback that decides *when* to read, probe or
 skip is `qbit_ops.cli.completion_live`.
 
-The cache lives next to whichever `.env` file
-`qbit_ops.config.get_active_env_file_path()` currently resolves to --
-same precedence `QBIT_OPS_ENV_FILE` already governs everywhere else, so
-two instances never share a cache file. Inside that file, entries are
-additionally indexed by the redacted instance host (`status.host`'s own
-form, via `qbit_core.features.status.redact_host`): a second guard for
-the case two differently-located `.env` files still name the same
-instance, or vice versa.
+The cache is one file in `$XDG_CACHE_HOME/qbit-ops/` (`~/.cache/qbit-ops/`
+when that variable is empty or not an absolute path), written for its
+owner only. Entries are indexed by the redacted instance host
+(`status.host`'s own form, via `qbit_core.features.status.redact_host`),
+taken from the resolved configuration: two instances never share an
+entry, and no credential reaches the file. Nothing is written next to a
+`.env`.
 
 Every read is exception-safe by construction: a missing, truncated or
 otherwise unreadable file reads back exactly like an empty cache, never
@@ -25,14 +24,13 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from qbit_core.features.status import redact_host as _redact_status_host
-from qbit_ops.config import get_active_env_file_path
+from qbit_core.shared.private_file import write_private_text
 
 __all__ = [
     "InstanceVocabulary",
@@ -44,7 +42,8 @@ __all__ = [
     "record_cold_start_probe",
 ]
 
-CACHE_FILENAME = ".qbit-ops-completion-cache.json"
+CACHE_DIRECTORY = "qbit-ops"
+CACHE_FILENAME = "completion.json"
 SCHEMA_VERSION = 1
 
 
@@ -75,8 +74,10 @@ def redact_host(host: str) -> str:
 
 
 def cache_file_path() -> Path:
-    """Return the completion cache file for the currently active `.env`."""
-    return get_active_env_file_path().parent / CACHE_FILENAME
+    """Return the completion cache file, in the user's cache directory."""
+    configured = Path(os.environ.get("XDG_CACHE_HOME", ""))
+    root = configured if configured.is_absolute() else Path.home() / ".cache"
+    return root / CACHE_DIRECTORY / CACHE_FILENAME
 
 
 def read_instance_vocabulary(host: str) -> InstanceVocabulary:
@@ -211,32 +212,25 @@ def _read_cache_document() -> dict[str, Any]:
 def _write_cache_document(document: dict[str, Any]) -> None:
     """Write `document` to the cache file, tolerating a write failure.
 
-    Atomic: written to a temporary file in the same directory, then
-    `os.replace()`d over the real path -- the rename is what keeps a
-    concurrent reader from ever observing a half-written file (POSIX
-    `rename(2)` is atomic within one filesystem, which is why the
-    temporary file is created *in* the cache's own directory rather
-    than the platform temp dir). Writing the cache is a side effect of
-    a command that already succeeded at its real purpose, so any I/O
-    failure here (a full disk, a read-only directory) is swallowed
-    rather than surfaced as a command failure.
+    The file is written by `write_private_text` (`0600`, atomic, no
+    leftover); the directory is created `0700` when it is missing.
+    Writing the cache is a side effect of a command that already
+    succeeded at its real purpose, so any I/O failure here (a full
+    disk, a read-only directory, a file where the directory should be)
+    is swallowed rather than surfaced as a command failure.
     """
     path = cache_file_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temp_name = tempfile.mkstemp(
-            dir=str(path.parent), prefix=".completion-cache-", suffix=".tmp"
-        )
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump(document, handle, indent=2, sort_keys=True)
-                handle.write("\n")
-            os.replace(temp_name, path)
-        except BaseException:
-            try:
-                os.unlink(temp_name)
-            except OSError:
-                pass
-            raise
+            path.parent.mkdir(parents=True, mode=0o700)
+        except FileExistsError:
+            pass
+        else:
+            path.parent.chmod(0o700)
+        write_private_text(
+            path,
+            json.dumps(document, indent=2, sort_keys=True) + "\n",
+            temp_prefix=".completion-",
+        )
     except OSError:
         return
