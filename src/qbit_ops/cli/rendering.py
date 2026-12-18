@@ -12,7 +12,7 @@ import csv
 import io
 import json
 import sys
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,7 +22,7 @@ from typing import Any
 import typer
 from rich.console import Console, Group, RenderableType
 from rich.live import Live
-from rich.markup import escape
+from rich.markup import escape as escape_markup
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
@@ -32,6 +32,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 from rich.prompt import Confirm, Prompt
+from rich.segment import Segment
 from rich.table import Table
 
 from qbit_core.features.backup import BackupRestorePlan, BackupRestoreResult
@@ -77,6 +78,7 @@ from qbit_core.features.trackers import (
     TrackerAdditionPlan,
     TrackerRemovalPlan,
     TrackerReplacementPlan,
+    make_control_characters_visible,
     redact_tracker_identity,
     sanitize_tracker_text,
 )
@@ -95,11 +97,59 @@ from qbit_core.shared.selection import (
 )
 from qbit_core.shared.torrent_states import TorrentSnapshot
 
-console = Console()
+
+class _SafeConsole(Console):
+    """A Console whose output never carries a control character.
+
+    Rich only strips BEL, BS, VT, FF and CR from text and escapes markup,
+    so an ESC or a C1 character inside a torrent name or a tracker message
+    would reach the terminal as a command. Every character of Rich's own
+    output passes through `_render_buffer` after styling is decided and
+    before it is written, so this is the one place that sees all of it,
+    stdout and stderr alike. Rich's own style codes are produced inside
+    that call, and its control segments are left alone. Line breaks and
+    tabs stay: text that qbit-ops wrote itself may use them. Third-party
+    text is neutralized earlier, in `escape`, line breaks included.
+    """
+
+    def _render_buffer(self, buffer: Iterable[Segment]) -> str:
+        return super()._render_buffer(
+            (
+                segment
+                if segment.control
+                else Segment(
+                    make_control_characters_visible(
+                        segment.text, keep_layout=True
+                    ),
+                    segment.style,
+                )
+            )
+            for segment in buffer
+        )
+
+
+console = _SafeConsole()
 # soft_wrap keeps each error on one line when stderr is a pipe or a
 # file, where Rich would otherwise hard-wrap at 80 columns and break
 # paths and lists mid-sentence.
-err_console = Console(stderr=True, soft_wrap=True)
+err_console = _SafeConsole(stderr=True, soft_wrap=True)
+
+
+def escape(text: str) -> str:
+    """Escape third-party text for Rich: markup and control characters.
+
+    Line breaks and tabs become visible too, so a torrent name or a
+    tracker message cannot start a line of its own.
+    """
+    return escape_markup(make_control_characters_visible(text))
+
+
+def _escape_message(text: str) -> str:
+    """Escape a message qbit-ops composed, keeping its own line breaks."""
+    return escape_markup(
+        make_control_characters_visible(text, keep_layout=True)
+    )
+
 
 ProgressCallback = Callable[[int, int], None]
 
@@ -251,7 +301,7 @@ def print_notice(message: str) -> None:
     Escaped: these lines carry paths and hosts, and Rich reads `[...]`
     as markup and swallows it silently.
     """
-    console.print(escape(message))
+    console.print(_escape_message(message))
 
 
 def print_warning(message: str) -> None:
@@ -262,7 +312,9 @@ def print_warning(message: str) -> None:
     a warning exists to name. Escaped for the same reason as
     `print_notice`.
     """
-    err_console.print(f"[bold yellow]⚠[/bold yellow] {escape(message)}")
+    err_console.print(
+        f"[bold yellow]⚠[/bold yellow] {_escape_message(message)}"
+    )
 
 
 def print_cancelled() -> None:
@@ -286,7 +338,7 @@ def print_error(message: str) -> None:
     """
     err_console.print(
         f"[bold red]✗ ERROR[/bold red] "
-        f"{escape(sanitize_tracker_text(message))}"
+        f"{_escape_message(sanitize_tracker_text(message))}"
     )
 
 
