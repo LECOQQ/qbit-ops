@@ -27,7 +27,6 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, cast
 
-from rich.markup import escape
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -91,6 +90,7 @@ from qbit_ops.tui.formatting import (
     _shorten_hash,
     _torrent_row_values,
     resolve_key_display,
+    shown,
     sort_order_label,
 )
 from qbit_ops.tui.modals.actions import ActionsScreen
@@ -604,7 +604,8 @@ class QbitOpsTuiApp(App[None]):
         banner = self.query_one("#banner", ConnectionBanner)
         banner.update(
             f"[bold red]Internal error[/bold red]: {type(error).__name__}: "
-            f"{error} -- the TUI stopped refreshing. Restart to recover."
+            f"{shown(error)} -- the TUI stopped refreshing. Restart to "
+            "recover."
         )
         banner.add_class("visible")
 
@@ -645,7 +646,7 @@ class QbitOpsTuiApp(App[None]):
         if state.connection is ConnectionState.AUTH_FAILED:
             detail = state.last_error.message if state.last_error else ""
             message = (
-                f"[bold red]Login refused[/bold red] -- {escape(detail)} "
+                f"[bold red]Login refused[/bold red] -- {shown(detail)} "
                 "Press ctrl+o to enter the connection again."
             )
         elif state.connection is ConnectionState.CONFIG_FAILED:
@@ -657,7 +658,7 @@ class QbitOpsTuiApp(App[None]):
             detail = state.last_error.message if state.last_error else ""
             message = (
                 f"[bold yellow]Reconnecting to qBittorrent...[/bold yellow] "
-                f"{detail}"
+                f"{shown(detail)}"
             )
         banner.update(message)
         banner.add_class("visible")
@@ -1370,10 +1371,10 @@ class QbitOpsTuiApp(App[None]):
             return
         self.copy_to_clipboard(torrent_hash)
         if self._system_clipboard_copy(torrent_hash):
-            self.notify(f"Copied hash {_shorten_hash(torrent_hash)}")
+            self.notify(f"Copied hash {shown(_shorten_hash(torrent_hash))}")
         else:
             self.notify(
-                f"Copy unconfirmed -- hash: {torrent_hash}",
+                f"Copy unconfirmed -- hash: {shown(torrent_hash)}",
                 severity="warning",
             )
 
@@ -1928,11 +1929,11 @@ class QbitOpsTuiApp(App[None]):
         self._instance_lists_requested = False
         self.needs_setup = False
         self.pop_screen()
-        self.notify(f"Wrote {written} (0600).")
+        self.notify(f"Wrote {shown(written)} (0600).")
         if reconfiguring:
-            self.notify(f"Reconnecting to {config.host}...")
+            self.notify(f"Reconnecting to {shown(config.host)}...")
         for source in collect_masking_sources(written):
-            self.notify(source.message, severity="warning")
+            self.notify(shown(source.message), severity="warning")
         self.refresh_bindings()
         self._begin_refreshing()
 

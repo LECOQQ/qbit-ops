@@ -21,6 +21,7 @@ from textual.widgets import Checkbox, Input, Static
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.formatting import shown
 from qbit_ops.tui.modals.actions import ActionsScreen
 from qbit_ops.tui.modals.base import KeyHint, QbitModal
 from qbit_ops.tui.state import TuiBulkAction
@@ -62,7 +63,8 @@ class ValueActionScreen(QbitModal):
         self._names = names
 
     def compose_dialog(self) -> ComposeResult:
-        yield Static(format_scope(self._names), classes="v-scope")
+        scope = format_scope([shown(name) for name in self._names])
+        yield Static(scope, classes="v-scope")
         yield from self.compose_fields()
         yield Static("", classes="v-verdict")
         yield Static(id="v-source-label", classes="v-source-label")
@@ -81,7 +83,7 @@ class ValueActionScreen(QbitModal):
     def _render_source(self) -> None:
         label, value = self.source_text()
         self.query_one("#v-source-label", Static).update(label)
-        self.query_one("#v-source", Static).update(value)
+        self.query_one("#v-source", Static).update(shown(value))
 
     def source_text(self) -> tuple[str, str]:
         """The "contexte" slot: a `(label, value)` pair, styled as two
@@ -92,7 +94,9 @@ class ValueActionScreen(QbitModal):
         raise NotImplementedError
 
     def _render_verdict(self) -> None:
-        self.query_one(".v-verdict", Static).update(self.verdict_text())
+        self.query_one(".v-verdict", Static).update(
+            shown(self.verdict_text(), keep_layout=True)
+        )
 
     def verdict_text(self) -> str:
         raise NotImplementedError
@@ -134,7 +138,7 @@ class ValueActionScreen(QbitModal):
         try:
             kwargs = self.plan_kwargs()
         except (InvalidInputError, ValueError) as error:
-            self.query_one(".v-verdict", Static).update(f"✕ {error}")
+            self.query_one(".v-verdict", Static).update(f"✕ {shown(error)}")
             return
         app = cast("QbitOpsTuiApp", self.app)
         hashes = tuple(torrent.hash for torrent in self.selected)

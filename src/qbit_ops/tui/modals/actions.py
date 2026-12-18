@@ -12,7 +12,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.widgets import Button, Static
 
-from qbit_ops.tui.formatting import _truncate
+from qbit_ops.tui.formatting import _truncate, shown
 from qbit_ops.tui.modals.base import KeyHint, QbitModal
 from qbit_ops.tui.state import TuiBulkAction
 
@@ -68,7 +68,9 @@ class ActionsScreen(QbitModal):
 
     def compose_dialog(self) -> ComposeResult:
         yield Static(f"{len(self.selected_hashes)} selected")
-        preview = ", ".join(_truncate(name, 24) for name in self._names[:3])
+        preview = ", ".join(
+            shown(_truncate(name, 24)) for name in self._names[:3]
+        )
         extra = len(self._names) - 3
         if extra > 0:
             preview += f" (+{extra} more)"

@@ -15,7 +15,6 @@ from rich.cells import cell_len
 from rich.text import Text
 from textual.binding import Binding
 from textual.keys import format_key
-from textual.markup import escape
 
 from qbit_core.errors import ErrorCategory
 from qbit_core.features.explain import (
@@ -489,7 +488,7 @@ def _highlighted_name_cell(name: str, search: str, width: int) -> Text:
     `search` is empty, has no literal occurrence, or that occurrence
     falls outside the truncated/visible portion of a long name.
     """
-    truncated = _truncate(make_control_characters_visible(name), width)
+    truncated = _truncate(visible(name), width)
     text = Text(truncated)
     if not search:
         return text
@@ -516,7 +515,7 @@ def _torrent_row_values(
         "Progress": _progress_cell(torrent.progress, bar=bar),
         "Rate": _format_rate_cell(torrent.download_rate, torrent.upload_rate),
         "Ratio": f"{torrent.ratio:.2f}",
-        "Category": _visible(format_category_label(torrent.category)),
+        "Category": Text(visible(format_category_label(torrent.category))),
     }
 
 
@@ -644,16 +643,12 @@ def _format_details_identity(
     The raw qBittorrent state stays visible, but only as a dim
     secondary line -- never the primary rendering (see
     `describe_torrent_state_label`).
-    `torrent.name` is third-party text (set by whoever built the
-    `.torrent`) and is escaped right before interpolation -- wrapping
-    happens on the raw name first so its own `[`/`]` break points are
-    unaffected by the escape's backslashes.
+    `torrent.name` and the raw state are third-party text: they are
+    quoted right before interpolation -- wrapping happens on the visible
+    name first so its own `[`/`]` break points are unaffected by the
+    quoting's backslashes, and its line breaks stay line breaks.
     """
-    name = escape(
-        _wrap_name_at_separators(
-            make_control_characters_visible(torrent.name), name_width
-        )
-    )
+    name = quoted(_wrap_name_at_separators(visible(torrent.name), name_width))
     label = describe_torrent_state_label(torrent.state)
     style = _STATE_STYLES.get(label, "")
     status = (
@@ -667,7 +662,7 @@ def _format_details_identity(
         f"[bold]{name}[/bold]",
         "",
         f"[{style}]{status}[/{style}]",
-        f"[dim]{torrent.state}[/dim]",
+        f"[dim]{shown(torrent.state)}[/dim]",
         "",
         f"{bar} {percent}",
     ]
@@ -681,8 +676,9 @@ def _format_details_metric_row(pairs: tuple[tuple[str, str], ...]) -> str:
     under its own label regardless of neighbouring columns' widths.
 
     Column widths/centering are computed on the plain label/value text
-    *before* Rich markup is added (never on a markup-bearing string --
-    markup tags are zero-width once rendered, but not under `len()`).
+    *before* markup is added (never on a markup-bearing string --
+    markup tags are zero-width once rendered, but not under `len()`);
+    each finished line is quoted, since a value is server text.
     """
     widths = [max(len(label), len(value)) for label, value in pairs]
     label_line = _METRIC_COLUMN_GAP.join(
@@ -693,7 +689,10 @@ def _format_details_metric_row(pairs: tuple[tuple[str, str], ...]) -> str:
         value.center(width)
         for (_label, value), width in zip(pairs, widths, strict=True)
     )
-    return f"[dim]{label_line}[/dim]\n[bold]{value_line}[/bold]"
+    return (
+        f"[dim]{quoted(label_line)}[/dim]\n"
+        f"[bold]{quoted(value_line)}[/bold]"
+    )
 
 
 def _format_details_metrics(torrent: TorrentSnapshot) -> str:
@@ -701,14 +700,16 @@ def _format_details_metrics(torrent: TorrentSnapshot) -> str:
     row1 = (
         ("Progress", _progress_percent_text(torrent.progress)),
         ("Ratio", f"{torrent.ratio:.2f}"),
-        ("Category", _visible(format_category_label(torrent.category))),
+        ("Category", visible(format_category_label(torrent.category))),
     )
     row2 = (
         ("Download", _format_byte_rate(torrent.download_rate)),
         ("Upload", _format_byte_rate(torrent.upload_rate)),
         ("Size", _format_bytes(torrent.size)),
     )
-    hash_line = f"[dim]Hash[/dim]  [bold]{_shorten_hash(torrent.hash)}[/bold]"
+    hash_line = (
+        f"[dim]Hash[/dim]  [bold]{shown(_shorten_hash(torrent.hash))}[/bold]"
+    )
     return "\n\n".join(
         (
             _format_details_metric_row(row1),
@@ -728,13 +729,12 @@ def _format_details_tracker_line(endpoint: dict[str, Any]) -> str:
 
     Never a raw URL, path, query value, userinfo, or passkey.
     `DISABLED` mechanisms (DHT/PeX/LSD) render muted, not as an error.
-    `identity` is host-derived (`describe_tracker_url` degrades an
-    unparsable value to `"unknown"` rather than embedding raw text), but
-    `message` is the tracker's own announce response text --
-    `sanitize_tracker_text` strips URLs/userinfo from it, not markup, so
-    it is escaped here, right before it joins the line.
+    `identity` is host-derived but still server text (it keeps whatever
+    characters the host holds) and `message` is the tracker's own
+    announce response text: both are quoted right before they join the
+    line.
     """
-    identity = _truncate(str(endpoint["tracker"]), 24)
+    identity = shown(_truncate(str(endpoint["tracker"]), 24))
     health = str(endpoint["health"])
     glyph = _TRACKER_GLYPHS.get(health, "○")
     style = _TRACKER_STYLES.get(health, "dim")
@@ -745,7 +745,7 @@ def _format_details_tracker_line(endpoint: dict[str, Any]) -> str:
     )
     message = endpoint.get("message")
     if message and health != "disabled":
-        line += f"\n  [dim]{escape(_visible(str(message)))}[/dim]"
+        line += f"\n  [dim]{shown(message)}[/dim]"
     return line
 
 
@@ -866,7 +866,7 @@ def _format_command_value_entry(label: str, value: str) -> str:
     `: value`."""
     return (
         f"[dim]|[/dim][{_BRAND_ACCENT}]{label}:[/{_BRAND_ACCENT}]"
-        f"[dim] {value}|[/dim]"
+        f"[dim] {shown(value)}|[/dim]"
     )
 
 
@@ -894,8 +894,9 @@ def _format_explain_text(
     or hidden reasoning beyond what `report` itself carries. `report`
     being `None` means tracker data is still being fetched in the
     background -- shown as a concise loading line, not a blank modal.
-    `torrent_name` is third-party text and is escaped after truncation,
-    the last step before it joins the markup string.
+    `torrent_name` and every text of the report are third-party text
+    and go through `shown`, the last step before they join the markup
+    string.
     """
     freshness_lines = []
     if state.last_successful_refresh is not None:
@@ -914,7 +915,7 @@ def _format_explain_text(
             "unreachable; this explanation uses last-known data."
         )
 
-    header = [f"[bold]Explain[/bold] · {escape(_truncate(torrent_name, 60))}"]
+    header = [f"[bold]Explain[/bold] · {shown(_truncate(torrent_name, 60))}"]
     header.extend(freshness_lines)
 
     if report is None:
@@ -932,7 +933,7 @@ def _format_explain_text(
     # first finding block does not already say.
     if not report.findings or report.summary != report.findings[0].explanation:
         header.append("")
-        header.append(report.summary)
+        header.append(shown(report.summary))
 
     blocks = ["\n".join(header)]
 
@@ -942,9 +943,28 @@ def _format_explain_text(
     return "\n\n".join(blocks)
 
 
-_visible = make_control_characters_visible
-"""Text from the server is shown with control characters made visible,
-never passed to the terminal."""
+def visible(value: object, *, keep_layout: bool = False) -> str:
+    """Text from the server, with its control characters spelled out so
+    none reaches the terminal. Nothing else changes: this is the form for
+    a `Text` object or a table cell, which no markup parser reads.
+    `keep_layout` leaves the line breaks of a message qbit-ops composed."""
+    return make_control_characters_visible(str(value), keep_layout=keep_layout)
+
+
+def quoted(text: str) -> str:
+    """`text` made safe to join into a markup string: every opening
+    bracket is escaped, so no tag, color, link or variable can be read
+    out of it. A text ending in a backslash would escape the bracket
+    that follows it in the template, so an invisible character is put
+    after it."""
+    text = text.replace("[", "\\[")
+    return text + "\u200b" if text.endswith("\\") else text
+
+
+def shown(value: object, *, keep_layout: bool = False) -> str:
+    """The single way a server text enters a markup string: its control
+    characters spelled out, then quoted."""
+    return quoted(visible(value, keep_layout=keep_layout))
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -1027,9 +1047,10 @@ def _format_preview_text(
         lines.append("  (none)")
     else:
         for change in plan.changes[:_MAX_PREVIEW_ROWS]:
-            name = _truncate(_visible(change.name), 40)
+            name = quoted(f"{_truncate(visible(change.name), 40):<40}")
             lines.append(
-                f"  {_SELECTED_MARK} {name:<40} {_shorten_hash(change.hash)}"
+                f"  {_SELECTED_MARK} {name} "
+                f"{shown(_shorten_hash(change.hash))}"
             )
         remaining = len(plan.changes) - _MAX_PREVIEW_ROWS
         if remaining > 0:
@@ -1039,9 +1060,8 @@ def _format_preview_text(
         lines.append("")
         lines.append("[bold]Skipped[/bold]")
         for skip in plan.skipped[:_MAX_SKIPPED_ROWS]:
-            lines.append(
-                f"  - {_truncate(_visible(skip.name), 40):<40} ({skip.reason})"
-            )
+            name = quoted(f"{_truncate(visible(skip.name), 40):<40}")
+            lines.append(f"  - {name} ({shown(skip.reason)})")
         remaining_skips = len(plan.skipped) - _MAX_SKIPPED_ROWS
         if remaining_skips > 0:
             lines.append(f"  … and {remaining_skips} more")
@@ -1081,7 +1101,7 @@ def _format_result_text(outcome: MutationUiResult) -> str:
     """
     if outcome.error_category is not None:
         heading, explanation = _ERROR_HEADINGS[outcome.error_category]
-        message = _visible(outcome.error_message or "")
+        message = shown(outcome.error_message or "")
         planned = len(outcome.planned_hashes)
         return (
             f"{heading}\n\n{message}\n\n{explanation}\n\n"
@@ -1187,7 +1207,7 @@ def _format_result_notification(outcome: MutationUiResult) -> str:
         return (
             f"{outcome.action.title()} failed "
             f"({outcome.error_category.value}): "
-            f"{_visible(outcome.error_message or 'no detail available')}"
+            f"{shown(outcome.error_message or 'no detail available')}"
         )
     if outcome.status is MutationStatus.APPLIED:
         return (
@@ -1209,8 +1229,8 @@ def _format_finding(finding: ExplanationFinding) -> str:
     style = _SEVERITY_STYLES[finding.severity]
     lines = [
         f"[{style}]{finding.severity.value.upper()}[/{style}] "
-        f"[bold]{finding.title}[/bold]",
-        finding.explanation,
+        f"[bold]{shown(finding.title)}[/bold]",
+        shown(finding.explanation),
     ]
 
     if finding.evidence:
@@ -1221,12 +1241,14 @@ def _format_finding(finding: ExplanationFinding) -> str:
     if finding.limitations:
         lines.append("")
         lines.append("[bold]Limitations[/bold]")
-        lines.extend(f"  - {item}" for item in finding.limitations)
+        lines.extend(f"  - {shown(item)}" for item in finding.limitations)
 
     if finding.next_commands:
         lines.append("")
         lines.append("[bold]Consider[/bold]")
-        lines.extend(f"  $ {command}" for command in finding.next_commands)
+        lines.extend(
+            f"  $ {shown(command)}" for command in finding.next_commands
+        )
 
     return "\n".join(lines)
 
@@ -1244,20 +1266,17 @@ def _format_evidence(evidence: Evidence) -> str:
     `Evidence`/JSON model or invents a value it doesn't already have.
     """
     label = f"{evidence.label}:"
-    return f"  {label:<15} {_format_evidence_value(evidence)}"
+    return f"  {shown(label):<15} {_format_evidence_value(evidence)}"
 
 
 def _format_evidence_value(evidence: Evidence) -> str:
-    """Humanize `evidence.value`, escaping the generic fallback.
+    """Humanize `evidence.value`, quoting every text of the server.
 
-    Every typed branch above it produces a program-generated string
-    (a percentage, a byte rate, a title-cased health enum, yes/no,
-    `(none)`) with no third-party text in it. The fallback is the one
-    that isn't: it also carries `evidence.code == "name"` (the
-    torrent's own name) and `"tracker_message"` (the tracker's raw
-    announce response text, only URL/userinfo-sanitized) -- both
-    third-party text that must not be interpreted as markup once
-    joined into the block `Static.update()` parses.
+    The percentage, byte rate, yes/no and `(none)` are program-generated;
+    the title-cased health and the generic fallback are not (the fallback
+    also carries `evidence.code == "name"` and `"tracker_message"`), so
+    both go through `shown`: the block is parsed as markup by
+    `Static.update()`.
     """
     value = evidence.value
     if evidence.code == "progress" and isinstance(value, int | float):
@@ -1265,9 +1284,9 @@ def _format_evidence_value(evidence: Evidence) -> str:
     if evidence.code in _RATE_EVIDENCE_CODES and isinstance(value, int | float):
         return _format_byte_rate(int(value))
     if evidence.code == "tracker_health" and isinstance(value, str):
-        return value.title()
+        return shown(value.title())
     if isinstance(value, bool):
         return "yes" if value else "no"
     if value is None:
         return "(none)"
-    return escape(str(value))
+    return shown(value)
