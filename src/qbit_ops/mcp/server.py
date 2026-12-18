@@ -12,6 +12,7 @@ to forget to guard, because none is registered.
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 import threading
 from collections.abc import Callable
@@ -186,8 +187,14 @@ def explain_torrent(torrent_hash: str) -> dict[str, Any] | None:
     return _call(tools.explain, torrent_hash=torrent_hash)
 
 
+def quiet_http_logs() -> None:
+    """Keep the HTTP library from copying addresses and headers to the log."""
+    logging.getLogger("urllib3").setLevel(logging.ERROR)
+
+
 def main() -> None:
     """Run the server on stdio -- the transport an MCP host launches."""
+    quiet_http_logs()
     asyncio.run(server.run_stdio_async())
 
 

@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import re
+import ssl
+from http.client import responses
 from typing import Any
 from urllib.parse import urlsplit
 
 import qbittorrentapi
 from requests import RequestException, Session
 from requests.auth import AuthBase
-from requests.exceptions import (
-    ChunkedEncodingError,
-    ContentDecodingError,
-    SSLError,
-)
+from requests.exceptions import ChunkedEncodingError, ContentDecodingError
 from requests.models import PreparedRequest, Response
 
 from qbit_core.config import (
@@ -48,6 +47,8 @@ _BANNED_MESSAGE = (
 # The Web API of qBittorrent 5.2, the first to take an API key.
 _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
+_LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
+_LOGIN_PATH = "/auth/login"
 
 
 def create_qbit_client(
@@ -67,9 +68,8 @@ def create_qbit_client(
     that passes its own `requests_args={"hooks": ...}` to a request
     replaces it, by its own choice.
     """
-    requests_args: dict[str, Any] = {
-        "hooks": {"response": [_refuse_downgrade_redirect]}
-    }
+    hooks: list[Any] = [_refuse_downgrade_redirect]
+    requests_args: dict[str, Any] = {"hooks": {"response": hooks}}
     if request_timeout is not None:
         if request_timeout <= 0:
             raise InvalidInputError(
@@ -86,7 +86,10 @@ def create_qbit_client(
     if config.api_key:
         api_key = validate_api_key(config.api_key)
         requests_args["auth"] = _ApiKeyAuth(api_key)
-        requests_args["hooks"]["response"].append(_masking_hook(api_key))
+        # Before the redirect guard, so a refused redirect is masked too.
+        hooks.insert(0, _masking_hook(api_key))
+    else:
+        hooks.insert(0, _blank_login_error)
     client = qbittorrentapi.Client(
         host=config.host,
         username=config.username,
@@ -95,13 +98,19 @@ def create_qbit_client(
     )
     # Set here, not passed, so the library's own read of
     # `QBITTORRENTAPI_API_KEY` never turns a password login into a keyless one.
-    if config.api_key and not hasattr(client, "_api_key"):
-        # Without the attribute the assignment below would do nothing and
-        # the library would send a password login instead.
-        raise QbitConnectionError(
-            "The installed qbittorrent-api does not take an API key the way "
-            "qbit-ops sets it. Install the version qbit-ops requires."
-        )
+    if config.api_key or os.environ.get(_LIBRARY_KEY_VARIABLE):
+        # Without the attribute the assignment below would do nothing: a key
+        # would not be sent, and one the library reads itself could not be
+        # kept out of a password login.
+        if not hasattr(client, "_api_key"):
+            raise QbitConnectionError(
+                "The installed qbittorrent-api does not take an API key the "
+                "way qbit-ops sets it. Install the version qbit-ops requires."
+                if config.api_key
+                else f"{_LIBRARY_KEY_VARIABLE} is set, and the installed "
+                "qbittorrent-api cannot be kept from using it. Unset it, or "
+                "install the version qbit-ops requires."
+            )
     client._api_key = config.api_key
 
     if config.api_key:
@@ -133,33 +142,48 @@ def _masking_hook(secret: str) -> Any:
 
     A server that echoes the request puts the key in the body, the reason
     or a header, and every error text and report is built from them. The
-    one place they all enter is the response. A read that fails here fails
-    as it would in the library, which then retries as before; for a
-    redirect, whose body `requests` reads with a fallback, the hook steps
-    aside so the fallback still applies. A streamed response is left alone.
+    one place they all enter is the response. The reason and the headers are
+    masked before the body is read. A body that cannot be read fails as it
+    would in the library, which then retries as before; for a redirect,
+    whose body `requests` reads with a fallback, the hook steps aside so the
+    fallback still applies.
     """
-    needles = {secret.encode(enc) for enc in ("latin-1", "utf-8")}
+    needle = secret.encode("latin-1")  # a valid key is Latin-1
 
-    def hook(response: Any, *_: Any, stream: bool = False, **__: Any) -> Any:
-        if stream:
-            return response
+    def hook(response: Any, *_: Any, **__: Any) -> Any:
+        if response.reason:
+            response.reason = response.reason.replace(secret, "***")
+        for name, value in list(response.headers.items()):
+            if secret in value:
+                response.headers[name] = value.replace(secret, "***")
         try:
             body = response.content
         except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
             if response.is_redirect:
                 return response
             raise
-        for needle in needles:
-            body = body.replace(needle, b"***")
-        response._content = body
-        if response.reason:
-            response.reason = response.reason.replace(secret, "***")
-        for name, value in list(response.headers.items()):
-            if secret in value:
-                response.headers[name] = value.replace(secret, "***")
+        response._content = body.replace(needle, b"***")
         return response
 
     return hook
+
+
+def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
+    """Drop the body of a refused login, and keep the status.
+
+    The library signs in again by itself after a `403`, and its error text
+    quotes the answer. A server that copies the login it received into an
+    error answer would put the password in it. The status says what the
+    library and qbit-ops read: a ban, a refusal. The body of an answer
+    below 400 is left alone: `Ok.` and `Fails.` are read as they are.
+    """
+    if response.status_code >= 400 and urlsplit(response.url).path.endswith(
+        _LOGIN_PATH
+    ):
+        response.content  # noqa: B018 -- read, so the connection is freed
+        response._content = b""
+        response.reason = responses.get(response.status_code, "")
+    return response
 
 
 class _ApiKeyAuth(AuthBase):
@@ -226,7 +250,7 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
         return QbitConnectionError(str(error))
     if isinstance(error, qbittorrentapi.APIConnectionError):
         shown = _without_credentials(config.host)
-        if isinstance(error.__context__, SSLError):
+        if _certificate_refused(error):
             return QbitConnectionError(
                 f"The certificate of qBittorrent at {shown} was not accepted."
             )
@@ -236,6 +260,22 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
     return QbitConnectionError(
         f"Unable to initialize qBittorrent client: {error}"
     )
+
+
+def _certificate_refused(error: BaseException) -> bool:
+    """Whether the chain behind `error` holds a refused certificate.
+
+    Another TLS failure (a handshake, a protocol mismatch) is not one, and
+    must not be reported as one.
+    """
+    seen: set[int] = set()
+    link: BaseException | None = error
+    while link is not None and id(link) not in seen:
+        if isinstance(link, ssl.SSLCertVerificationError):
+            return True
+        seen.add(id(link))
+        link = link.__cause__ or link.__context__
+    return False
 
 
 class _DowngradeRedirectRefused(qbittorrentapi.APIConnectionError):
