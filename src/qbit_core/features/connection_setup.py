@@ -234,7 +234,7 @@ def detect_masking_sources(
         )
 
     for variable in CONNECTION_VARIABLES:
-        if (environment.get(variable) or "").strip():
+        if variable in environment:
             sources.append(
                 MaskingSource(
                     kind=MaskingKind.ENVIRONMENT,

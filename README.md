@@ -95,7 +95,10 @@ takes precedence over a project-local `.env`, which takes precedence over
 the user file. `QBIT_OPS_ENV_FILE` only counts when the shell sets it. Once
 the shell exports any of `QBIT_HOST`, `QBIT_USER` or `QBIT_PASSWORD`, none of
 the three is read from the project-local `.env`, and qbit-ops says so on
-stderr: export all three, or use `QBIT_OPS_ENV_FILE`.
+stderr: export all three, or use `QBIT_OPS_ENV_FILE`. A project-local `.env`
+whose connection variables are all empty (`QBIT_PASSWORD=`) is read for
+nothing and the user file applies in full; `qbit-ops doctor` names the file
+that supplied a value, and none when the shell supplied them all.
 
 Then:
 

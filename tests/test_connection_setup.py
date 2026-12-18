@@ -262,16 +262,16 @@ def test_an_exported_variable_is_reported_and_named(variable: str) -> None:
     assert variable in sources[0].message
 
 
-def test_a_blank_exported_variable_does_not_mask_anything() -> None:
-    """`load_qbit_config` treats a blank value as missing, so it wins
-    over nothing."""
+def test_a_blank_exported_variable_is_reported_too() -> None:
+    """A file never overrides an exported variable, blank or not: the
+    blank one is what `load_qbit_config` sees, and reports as missing."""
     sources = detect_masking_sources(
         Path("/home/x/.config/qbit-ops/.env"),
         environment={"QBIT_HOST": "   "},
         explicit_env_file_variable=APP_ENV_FILE_VARIABLE,
     )
 
-    assert sources == ()
+    assert [source.variable for source in sources] == ["QBIT_HOST"]
 
 
 def test_a_project_env_file_is_reported_and_named() -> None:
