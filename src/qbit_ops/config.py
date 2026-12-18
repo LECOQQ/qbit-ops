@@ -1,9 +1,10 @@
 """Load qBittorrent connection settings from the environment."""
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import dotenv_values, load_dotenv
+from dotenv import dotenv_values
 
 from qbit_core.config import (
     CONNECTION_VARIABLES,
@@ -26,12 +27,12 @@ APP_CONFIG_DIR = "qbit-ops"
 # so a project file naming one would have it loaded unfiltered next time.
 PROJECT_ENV_VARIABLES = (*CONNECTION_VARIABLES, SMALL_CAPS_TITLES_VARIABLE)
 
-# What earlier `_load_env_files` passes of this process recorded about the
-# working-directory `.env`: the connection values it put into `os.environ`
-# (so a later pass does not take them for the shell's), and the names it
-# left unread because the shell already provided some.
-_taken_from_project: dict[str, str] = {}
-_ignored_from_project: set[str] = set()
+# What the last `_load_env_files` pass put into `os.environ` (name -> value),
+# so the next pass can tell it from what the shell exported; the connection
+# names of the working-directory `.env` it left unread because the shell
+# provides some; whether `take_ignored_connection_variables` said so already.
+_applied: dict[str, str] = {}
+_ignored_from_project: tuple[str, ...] = ()
 _ignored_reported = False
 
 __all__ = [
@@ -84,64 +85,111 @@ def load_small_caps_titles_preference() -> bool:
     return value in {"1", "true", "yes", "on"}
 
 
-def _load_env_files() -> None:
-    """Load env files without overriding existing environment values.
+@dataclass(frozen=True)
+class _Resolution:
+    """What the shell and the env files add up to."""
+
+    shell: dict[str, str]  # the environment, minus what a file put there
+    added: dict[str, str]  # what the files add to it
+    source: Path | None  # the file that supplied a connection value
+    project_file: Path | None  # the `.env` of the current directory
+    project_names: tuple[str, ...]  # connection names it supplied
+    ignored: tuple[str, ...]  # connection names it carried, left unread
+
+
+def _resolve() -> _Resolution:
+    """Resolve the configuration; loading, `doctor` and `init` read this.
+
+    The starting point is the environment as the shell left it: what an
+    earlier pass put there is taken out, so every pass gives what a fresh
+    process would, whatever changed in between. `os.environ` is not touched.
 
     Only the user file and `QBIT_OPS_ENV_FILE` (set by the shell) may set
     any variable, and only the shell may set `QBIT_OPS_ENV_FILE`; the
     working-directory `.env` is cut to `PROJECT_ENV_VARIABLES`, is not
     interpolated, and is not read for the three connection variables once
-    the environment provides any of them (see
-    `take_ignored_connection_variables`).
+    the shell provides any of them (see `take_ignored_connection_variables`).
 
     The three connection variables are claimed atomically by the first
-    default file that defines any of them; a later file never fills in
-    the rest. Composing them key-by-key would let an incidental `.env`
-    in the working directory redefine QBIT_HOST alone and have the real
-    QBIT_USER/QBIT_PASSWORD filled in from the trusted user file --
-    silently redirecting real credentials to an attacker-chosen host.
+    default file with a non-empty value for any of them; a later file never
+    fills in the rest, and a file with only empty ones takes nothing.
+    Composing them key-by-key would let an incidental `.env` in the working
+    directory redefine QBIT_HOST alone and have the real QBIT_USER and
+    QBIT_PASSWORD filled in from the trusted user file -- silently
+    redirecting real credentials to another host.
     """
-    explicit_env_file = os.getenv(APP_ENV_FILE_VARIABLE)
+    shell = {k: v for k, v in os.environ.items() if _applied.get(k) != v}
+    added: dict[str, str] = {}
+    origin: dict[str, Path] = {}
+    project_file: Path | None = None
+    ignored: list[str] = []
+    explicit_env_file = shell.get(APP_ENV_FILE_VARIABLE)
     if explicit_env_file:
-        load_dotenv(
-            dotenv_path=Path(explicit_env_file).expanduser(),
-            override=False,
+        env_file = Path(explicit_env_file).expanduser()
+        for name, value in dotenv_values(env_file).items():
+            if value is not None and name not in shell:
+                added[name], origin[name] = value, env_file
+    else:
+        claimed = False
+        user_env_file = get_user_env_file()
+        shell_provides_connection = any(
+            (shell.get(name) or "").strip() for name in CONNECTION_VARIABLES
         )
-        return
-
-    connection_variables_claimed = False
-    user_env_file = get_user_env_file()
-    environment_provides_connection = _environment_provides_connection()
-    for env_file in _get_default_env_files():
-        if not env_file.is_file():
-            continue
-        is_project_file = env_file != user_env_file
-        if is_project_file:
-            values = _read_project_env(env_file)
-            if environment_provides_connection:
-                for variable in CONNECTION_VARIABLES:
+        for env_file in _get_default_env_files():
+            if not env_file.is_file():
+                continue
+            if env_file == user_env_file:
+                values = dotenv_values(env_file)
+                # Only the shell may name another env file (see above).
+                values.pop(APP_ENV_FILE_VARIABLE, None)
+            else:
+                project_file = env_file
+                values = _read_project_env(env_file)
+                if shell_provides_connection:
                     # A line without `=` carries nothing; `QBIT_USER=` does.
-                    if values.pop(variable, None) is not None:
-                        _ignored_from_project.add(variable)
-        else:
-            values = dotenv_values(env_file)
-            # Only the shell may name another env file (see above).
-            values.pop(APP_ENV_FILE_VARIABLE, None)
-        skip_connection_variables = connection_variables_claimed
-        if not connection_variables_claimed and any(
-            (values.get(variable) or "").strip()
-            for variable in CONNECTION_VARIABLES
-        ):
-            connection_variables_claimed = True
-        for variable, value in values.items():
-            if value is None:
-                continue
-            if skip_connection_variables and variable in CONNECTION_VARIABLES:
-                continue
-            if is_project_file and variable in CONNECTION_VARIABLES:
-                if variable not in os.environ:
-                    _taken_from_project[variable] = value
-            os.environ.setdefault(variable, value)
+                    ignored += [
+                        name
+                        for name in CONNECTION_VARIABLES
+                        if values.pop(name, None) is not None
+                    ]
+            claims = not claimed and any(
+                (values.get(name) or "").strip()
+                for name in CONNECTION_VARIABLES
+            )
+            claimed = claimed or claims
+            for name, value in values.items():
+                if value is None or name in shell or name in added:
+                    continue
+                if name in CONNECTION_VARIABLES and not claims:
+                    continue
+                added[name], origin[name] = value, env_file
+    supplied = [name for name in CONNECTION_VARIABLES if name in added]
+    return _Resolution(
+        shell=shell,
+        added=added,
+        source=next((origin[n] for n in supplied if added[n].strip()), None),
+        project_file=project_file,
+        project_names=tuple(n for n in supplied if origin[n] == project_file),
+        ignored=tuple(ignored),
+    )
+
+
+def _load_env_files() -> None:
+    """Resolve the configuration and bring `os.environ` to it.
+
+    Only the differences are written, so a variable a thread reads while
+    this runs is never missing; a variable the shell set is never touched.
+    """
+    global _applied, _ignored_from_project
+    resolution = _resolve()
+    for name, value in resolution.added.items():
+        if os.environ.get(name) != value:
+            os.environ[name] = value
+    for name, value in _applied.items():
+        if name not in resolution.added and os.environ.get(name) == value:
+            del os.environ[name]
+    _applied = dict(resolution.added)
+    _ignored_from_project = resolution.ignored
 
 
 def _read_project_env(env_file: Path) -> dict[str, str | None]:
@@ -163,19 +211,6 @@ def _read_project_env(env_file: Path) -> dict[str, str | None]:
     }
 
 
-def _environment_provides_connection() -> bool:
-    """Whether the shell exported any connection variable.
-
-    A value this process took from the project `.env` on an earlier pass
-    sits in `os.environ` too, but the shell did not provide it.
-    """
-    return any(
-        (os.environ.get(variable) or "").strip()
-        and _taken_from_project.get(variable) != os.environ[variable]
-        for variable in CONNECTION_VARIABLES
-    )
-
-
 def take_ignored_connection_variables() -> tuple[str, ...]:
     """Names of the connection variables the project `.env` carried and
     that were not read because the environment already provides some.
@@ -186,16 +221,15 @@ def take_ignored_connection_variables() -> tuple[str, ...]:
     global _ignored_reported
     if _ignored_reported:
         return ()
-    names = tuple(v for v in CONNECTION_VARIABLES if v in _ignored_from_project)
-    _ignored_reported = bool(names)
-    return names
+    _ignored_reported = bool(_ignored_from_project)
+    return _ignored_from_project
 
 
 def _forget_project_env_history() -> None:
     """Reset what earlier passes recorded; for tests."""
-    global _ignored_reported
-    _taken_from_project.clear()
-    _ignored_from_project.clear()
+    global _applied, _ignored_from_project, _ignored_reported
+    _applied = {}
+    _ignored_from_project = ()
     _ignored_reported = False
 
 
@@ -246,81 +280,30 @@ def get_active_env_file_path() -> Path:
 
 
 def describe_connection_config_source() -> Path | None:
-    """Name the file `load_qbit_config()` sources connection variables from.
+    """Name the file that supplied a connection value `load_qbit_config()`
+    uses: the first of the files `_resolve` reads that did.
 
-    Read-only mirror of `_load_env_files`'s precedence -- an explicit
-    `QBIT_OPS_ENV_FILE` if it exists and defines a connection variable,
-    else the first default file that does. `None` means the values (if
-    any) came from already-exported process variables, not a file.
+    `None` means no file did: the values (if any) all came from the
+    shell, even when a complete file exists.
     """
-    explicit_env_file = os.getenv(APP_ENV_FILE_VARIABLE)
-    if explicit_env_file:
-        candidate = Path(explicit_env_file).expanduser()
-        if candidate.is_file() and _defines_a_connection_variable(candidate):
-            return candidate
-        return None
-
-    user_env_file = get_user_env_file()
-    project_is_read = not _environment_provides_connection()
-    for env_file in _get_default_env_files():
-        is_project_file = env_file != user_env_file
-        if is_project_file and not project_is_read:
-            continue
-        if env_file.is_file() and _defines_a_connection_variable(
-            env_file, is_project_file=is_project_file
-        ):
-            return env_file
-
-    return None
-
-
-def _defines_a_connection_variable(
-    env_file: Path, *, is_project_file: bool = False
-) -> bool:
-    values = (
-        _read_project_env(env_file)
-        if is_project_file
-        else dotenv_values(env_file)
-    )
-    return any(
-        (values.get(variable) or "").strip()
-        for variable in CONNECTION_VARIABLES
-    )
+    return _resolve().source
 
 
 def collect_masking_sources(target: Path) -> tuple[MaskingSource, ...]:
     """Report which live configuration sources outrank `target`.
 
-    The observation half of the precedence contract: reads the process
-    environment and the current directory's `.env` (the two sources
-    `_load_env_files` resolves before the user file), then hands the
-    facts to `detect_masking_sources` for classification. A snapshot,
-    not a prediction -- a shell opened later with different exports is
-    not covered.
+    What `_resolve` finds in the shell and in the current directory's
+    `.env` is handed to `detect_masking_sources` for classification. A
+    snapshot, not a prediction -- a shell opened later with different
+    exports is not covered.
     """
-    project_env_file: Path | None = None
-    project_env_variables: tuple[str, ...] = ()
-
-    if (
-        not (os.getenv(APP_ENV_FILE_VARIABLE) or "").strip()
-        and not _environment_provides_connection()
-    ):
-        candidate = Path.cwd() / PROJECT_ENV_FILE
-        if candidate.is_file():
-            values = _read_project_env(candidate)
-            project_env_file = candidate
-            project_env_variables = tuple(
-                variable
-                for variable in CONNECTION_VARIABLES
-                if (values.get(variable) or "").strip()
-            )
-
+    resolution = _resolve()
     return detect_masking_sources(
         target,
-        environment=os.environ,
+        environment=resolution.shell,
         explicit_env_file_variable=APP_ENV_FILE_VARIABLE,
-        project_env_file=project_env_file,
-        project_env_variables=project_env_variables,
+        project_env_file=resolution.project_file,
+        project_env_variables=resolution.project_names,
     )
 
 

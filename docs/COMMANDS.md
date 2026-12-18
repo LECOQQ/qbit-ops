@@ -80,7 +80,8 @@ with `0600` permissions.
 - ⚠️ **It says what will actually win.** A `.env` in the current
   directory and an exported variable both take precedence over the file
   `init` writes, so `init` names whichever one masks it instead of
-  reporting a success that lies.
+  reporting a success that lies. A variable is named once, as exported
+  (even empty) or as set in the `.env`, never as both.
 
 `qbit-ops tui` shows the same form when qbit-ops is not configured yet,
 writes through the same path, then opens on the library. `ctrl+o`

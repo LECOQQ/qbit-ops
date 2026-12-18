@@ -740,6 +740,34 @@ def test_doctor_names_a_project_env_whose_values_stay_literal(
     assert str(tmp_path / "config") not in result.stdout
 
 
+def test_doctor_names_no_file_when_the_shell_supplied_every_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two complete files next to three exported variables: no file
+    supplied a value, so `doctor` names none."""
+    monkeypatch.setenv("QBIT_HOST", "http://exported:1")
+    monkeypatch.setenv("QBIT_USER", "exported-user")
+    monkeypatch.setenv("QBIT_PASSWORD", "exported-password")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    _write_env_file(tmp_path / "config" / "qbit-ops" / ".env")
+    project = tmp_path / "project"
+    project.mkdir()
+    _write_env_file(project / ".env")
+    monkeypatch.chdir(project)
+
+    def _offline(*_: object, **__: object) -> None:
+        raise QbitConnectionError("fake offline")
+
+    monkeypatch.setattr(
+        "qbit_ops.cli.error_boundary.create_qbit_client", _offline
+    )
+
+    result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+
+    assert "Configuration loaded successfully." in result.stdout
+    assert ".env" not in result.stdout
+
+
 def _write_env_file(path: Path) -> None:
     """Write a complete qbit-ops env file."""
     path.parent.mkdir(parents=True, exist_ok=True)

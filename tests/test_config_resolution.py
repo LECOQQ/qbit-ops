@@ -1,0 +1,424 @@
+"""The configuration, as the shell and the env files add up to it.
+
+Loading, `doctor` and `init` read one resolution. Each scenario below
+checks what they say in one go -- the connection loaded, the file `doctor`
+names, what `init` says masks the file it writes, the connection names left
+unread -- and that a second pass says the same. A pass after the world
+changed must equal a first pass in a process that starts from the changed
+world.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from qbit_ops import config as config_module
+from qbit_ops.config import (
+    APP_ENV_FILE_VARIABLE,
+    ConfigError,
+    _forget_project_env_history,
+    collect_masking_sources,
+    describe_connection_config_source,
+    get_user_env_file,
+    load_qbit_config,
+    take_ignored_connection_variables,
+)
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+ALL_THREE = "QBIT_HOST, QBIT_USER, QBIT_PASSWORD"
+CONNECTION = ("QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+UNSET_NAMES = (*CONNECTION, APP_ENV_FILE_VARIABLE, "XDG_CONFIG_HOME")
+
+
+@pytest.fixture(autouse=True)
+def _start_from_a_clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    _forget_project_env_history()
+    for name in UNSET_NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def _file(prefix: str) -> str:
+    return (
+        f"QBIT_HOST=http://{prefix}-host:1\n"
+        f"QBIT_USER={prefix}-user\n"
+        f"QBIT_PASSWORD={prefix}-pass\n"
+    )
+
+
+PROJECT = _file("project")
+USER = _file("user")
+NAMED = _file("named")
+HOST_ONLY = "QBIT_HOST=http://project-host:1\n"
+EMPTY_PASSWORD = "QBIT_PASSWORD=\n"
+ONE = {"QBIT_USER": "shell-user"}
+ALL = {
+    "QBIT_HOST": "http://shell-host:1",
+    "QBIT_USER": "shell-user",
+    "QBIT_PASSWORD": "shell-pass",
+}
+
+
+@dataclass(frozen=True)
+class World:
+    """What a process starts from: its shell and the files around it."""
+
+    shell: dict[str, str] = field(default_factory=dict)
+    project: str | None = None
+    user: str | None = None
+    named: str | None = None  # a file the shell names, or none
+
+
+def _observe(tmp_path: Path) -> dict[str, object]:
+    """What this process says now, in terms a table can spell out."""
+    try:
+        config = load_qbit_config()
+        loaded: object = [config.host, config.username, config.password]
+    except ConfigError as error:
+        missing = str(error).split(": ", 1)[1].split(". Run")[0]
+        loaded = f"missing {missing}"
+    labels = {
+        tmp_path / "project" / ".env": "project",
+        get_user_env_file(): "user",
+        tmp_path / "named.env": "named",
+    }
+    source = describe_connection_config_source()
+    masking = [
+        f"{found.variable}:{found.kind.value}"
+        for found in collect_masking_sources(get_user_env_file())
+    ]
+    return json.loads(
+        json.dumps(
+            {
+                "loaded": loaded,
+                "source": labels.get(source) if source else None,
+                "masking": masking,
+                "ignored": [
+                    name
+                    for name in CONNECTION
+                    if name in config_module._ignored_from_project
+                ],
+            }
+        )
+    )
+
+
+def _arrange(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    world: World,
+    shell_before: dict[str, str],
+) -> dict[str, str]:
+    """Make the files and the shell what `world` says, from where the
+    previous `world` left them; what the code put in the environment stays."""
+    project = tmp_path / "project"
+    project.mkdir(exist_ok=True)
+    user_file = tmp_path / "config" / "qbit-ops" / ".env"
+    user_file.parent.mkdir(parents=True, exist_ok=True)
+    named = tmp_path / "named.env"
+    for path, text in (
+        (project / ".env", world.project),
+        (user_file, world.user),
+        (named, world.named),
+    ):
+        if text is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_text(text, encoding="utf-8")
+    shell = dict(world.shell)
+    if world.named is not None:
+        shell[APP_ENV_FILE_VARIABLE] = str(named)
+    for name in shell_before.keys() - shell.keys():
+        monkeypatch.delenv(name, raising=False)
+    for name, value in shell.items():
+        monkeypatch.setenv(name, value.replace("{tmp}", str(tmp_path)))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.chdir(project)
+    return shell
+
+
+def _observe_in_a_fresh_process(tmp_path: Path, world: World) -> object:
+    """A first pass of a new process, which starts from `world` alone."""
+    shell = dict(world.shell)
+    if world.named is not None:
+        shell[APP_ENV_FILE_VARIABLE] = str(tmp_path / "named.env")
+    environment = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "XDG_CONFIG_HOME": str(tmp_path / "config"),
+        "PYTHONPATH": os.pathsep.join(
+            (str(REPOSITORY), str(REPOSITORY / "src"))
+        ),
+        **shell,
+    }
+    script = (
+        "import json, sys; from pathlib import Path\n"
+        "from tests.test_config_resolution import _observe\n"
+        "print(json.dumps(_observe(Path(sys.argv[1]))))"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)],
+        cwd=tmp_path / "project",
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(run.stdout)
+
+
+def _expected(
+    loaded: object,
+    source: str | None,
+    masking: list[str],
+    ignored: list[str] | None = None,
+) -> dict[str, object]:
+    return {
+        "loaded": loaded,
+        "source": source,
+        "masking": masking,
+        "ignored": ignored or [],
+    }
+
+
+PROJECT_VALUES = ["http://project-host:1", "project-user", "project-pass"]
+USER_VALUES = ["http://user-host:1", "user-user", "user-pass"]
+NAMED_VALUES = ["http://named-host:1", "named-user", "named-pass"]
+SHELL_VALUES = ["http://shell-host:1", "shell-user", "shell-pass"]
+PROJECT_MASKS = [f"{name}:project_env_file" for name in CONNECTION]
+SHELL_MASKS = [f"{name}:environment" for name in CONNECTION]
+EXPLICIT = f"{APP_ENV_FILE_VARIABLE}:explicit_env_file"
+
+SCENARIOS = {
+    "nothing anywhere": (
+        World(),
+        _expected(f"missing {ALL_THREE}", None, []),
+    ),
+    "user file alone": (
+        World(user=USER),
+        _expected(USER_VALUES, "user", []),
+    ),
+    "complete project file beats the user file": (
+        World(project=PROJECT, user=USER),
+        _expected(PROJECT_VALUES, "project", PROJECT_MASKS),
+    ),
+    "a project file with one variable keeps the whole claim": (
+        World(project=HOST_ONLY, user=USER),
+        _expected(
+            "missing QBIT_USER, QBIT_PASSWORD",
+            "project",
+            ["QBIT_HOST:project_env_file"],
+        ),
+    ),
+    "an empty password in the project file masks nothing": (
+        World(project=EMPTY_PASSWORD, user=USER),
+        _expected(USER_VALUES, "user", []),
+    ),
+    "an empty password in the project file, no user file": (
+        World(project=EMPTY_PASSWORD),
+        _expected(f"missing {ALL_THREE}", None, []),
+    ),
+    "one exported variable shuts the project file out": (
+        World(shell=ONE, project=PROJECT, user=USER),
+        _expected(
+            ["http://user-host:1", "shell-user", "user-pass"],
+            "user",
+            ["QBIT_USER:environment"],
+            list(CONNECTION),
+        ),
+    ),
+    "one exported variable, no user file": (
+        World(shell=ONE, project=PROJECT),
+        _expected(
+            "missing QBIT_HOST, QBIT_PASSWORD",
+            None,
+            ["QBIT_USER:environment"],
+            list(CONNECTION),
+        ),
+    ),
+    "three exported variables, two complete files": (
+        World(shell=ALL, project=PROJECT, user=USER),
+        _expected(SHELL_VALUES, None, SHELL_MASKS, list(CONNECTION)),
+    ),
+    "three exported variables, a user file": (
+        World(shell=ALL, user=USER),
+        _expected(SHELL_VALUES, None, SHELL_MASKS),
+    ),
+    "three exported variables, a project file with a host": (
+        World(shell=ALL, project=HOST_ONLY, user=USER),
+        _expected(SHELL_VALUES, None, SHELL_MASKS, ["QBIT_HOST"]),
+    ),
+    "three exported variables, a project file with an empty password": (
+        World(shell=ALL, project=EMPTY_PASSWORD),
+        _expected(SHELL_VALUES, None, SHELL_MASKS, ["QBIT_PASSWORD"]),
+    ),
+    "an empty export does not shut the project file out": (
+        World(shell={"QBIT_USER": ""}, project=PROJECT, user=USER),
+        _expected(
+            "missing QBIT_USER",
+            "project",
+            [
+                "QBIT_USER:environment",
+                "QBIT_HOST:project_env_file",
+                "QBIT_PASSWORD:project_env_file",
+            ],
+        ),
+    ),
+    "an empty export keeps the user file's value out": (
+        World(shell={"QBIT_PASSWORD": ""}, user=USER),
+        _expected(
+            "missing QBIT_PASSWORD", "user", ["QBIT_PASSWORD:environment"]
+        ),
+    ),
+    "a named file beats both files": (
+        World(project=PROJECT, user=USER, named=NAMED),
+        _expected(NAMED_VALUES, "named", [EXPLICIT]),
+    ),
+    "three exported variables beat the named file": (
+        World(shell=ALL, project=PROJECT, user=USER, named=NAMED),
+        _expected(SHELL_VALUES, None, [EXPLICIT, *SHELL_MASKS]),
+    ),
+    "the named file completes an exported variable": (
+        World(shell=ONE, project=HOST_ONLY, user=USER, named=NAMED),
+        _expected(
+            ["http://named-host:1", "shell-user", "named-pass"],
+            "named",
+            [EXPLICIT, "QBIT_USER:environment"],
+        ),
+    ),
+    "a named file that does not exist": (
+        World(
+            shell={APP_ENV_FILE_VARIABLE: "{tmp}/nowhere.env"},
+            project=PROJECT,
+            user=USER,
+        ),
+        _expected(f"missing {ALL_THREE}", None, [EXPLICIT]),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("world", "expected"), SCENARIOS.values(), ids=SCENARIOS.keys()
+)
+def test_each_pass_says_what_a_first_pass_says(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    world: World,
+    expected: dict[str, object],
+) -> None:
+    _arrange(tmp_path, monkeypatch, world, {})
+
+    first = _observe(tmp_path)
+    warned = take_ignored_connection_variables()
+    second = _observe(tmp_path)
+
+    assert first == expected
+    assert second == expected
+    assert list(warned) == expected["ignored"]
+
+
+CHANGES = {
+    "the shell completes what the project file started": (
+        World(project=HOST_ONLY),
+        World(
+            shell={"QBIT_USER": "shell-user", "QBIT_PASSWORD": "shell-pass"},
+            project=HOST_ONLY,
+        ),
+        "missing QBIT_HOST",
+    ),
+    "the shell completes a project file whose password is empty": (
+        World(project=PROJECT.replace("project-pass", "")),
+        World(shell=ALL, project=PROJECT),
+        SHELL_VALUES,
+    ),
+    "the project file goes away after a first pass": (
+        World(project=HOST_ONLY, user=USER),
+        World(user=USER),
+        USER_VALUES,
+    ),
+    "the project file changes": (
+        World(project=PROJECT, user=USER),
+        World(project=HOST_ONLY, user=USER),
+        "missing QBIT_USER, QBIT_PASSWORD",
+    ),
+    "the user file is rewritten": (
+        World(user=USER),
+        World(user=_file("other")),
+        ["http://other-host:1", "other-user", "other-pass"],
+    ),
+    "the shell exports everything after a first pass": (
+        World(project=PROJECT, user=USER),
+        World(shell=ALL, project=PROJECT, user=USER),
+        SHELL_VALUES,
+    ),
+    "the shell stops exporting": (
+        World(shell=ONE, project=PROJECT, user=USER),
+        World(project=PROJECT, user=USER),
+        PROJECT_VALUES,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "loaded"), CHANGES.values(), ids=CHANGES.keys()
+)
+def test_a_pass_after_a_change_says_what_a_fresh_process_says(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    before: World,
+    after: World,
+    loaded: object,
+) -> None:
+    shell = _arrange(tmp_path, monkeypatch, before, {})
+    _observe(tmp_path)
+
+    _arrange(tmp_path, monkeypatch, after, shell)
+    second = _observe(tmp_path)
+
+    fresh = _observe_in_a_fresh_process(tmp_path, after)
+    assert second == fresh
+    assert second["loaded"] == loaded
+
+
+class _RecordingEnvironment(dict[str, str]):
+    """A copy of the environment that records what is written or removed."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.writes: list[tuple[str, str | None]] = []
+
+    def __setitem__(self, name: str, value: str) -> None:
+        self.writes.append((name, value))
+        super().__setitem__(name, value)
+
+    def __delitem__(self, name: str) -> None:
+        self.writes.append((name, None))
+        super().__delitem__(name)
+
+    def pop(self, name: str, *default: str) -> str:  # type: ignore[override]
+        self.writes.append((name, None))
+        return super().pop(name, *default)
+
+
+def test_a_pass_writes_only_the_differences_to_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The TUI loads the configuration while other threads read the
+    environment: a value the files keep is not removed and put back."""
+    _arrange(tmp_path, monkeypatch, World(project=PROJECT), {})
+    load_qbit_config()
+    environment = _RecordingEnvironment(os.environ)
+    monkeypatch.setattr(os, "environ", environment)
+
+    load_qbit_config()
+    assert environment.writes == []
+
+    (tmp_path / "project" / ".env").write_text(
+        PROJECT.replace("project-host", "other-host"), encoding="utf-8"
+    )
+    load_qbit_config()
+    assert environment.writes == [("QBIT_HOST", "http://other-host:1")]
