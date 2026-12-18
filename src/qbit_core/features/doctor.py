@@ -137,6 +137,7 @@ def collect_doctor_report(
     connection_error: Exception | None,
     client: Any | None,
     config_source: Path | None = None,
+    ignored_credentials: tuple[str, ...] = (),
 ) -> DoctorReport:
     """Build a full diagnostic report from already-attempted collection.
 
@@ -146,10 +147,13 @@ def collect_doctor_report(
     downstream rather than raising, so unrelated checks still run.
     `config_source` names the file `config` was read from, if any --
     purely informational, never used to re-derive `config` itself.
+    `ignored_credentials` names the user and password variables that are
+    set next to an API key, which wins over them.
     """
     checks: list[DoctorCheck] = []
 
     checks.extend(_configuration_checks(config, config_error, config_source))
+    checks.append(_authentication_check(config, ignored_credentials))
     checks.append(_small_caps_coverage_check())
     config_ok = config is not None
 
@@ -288,6 +292,31 @@ def _small_caps_coverage_check() -> DoctorCheck:
             "than its neighbours, the font is substituting and the "
             "default is the better look on this terminal."
         ),
+    )
+
+
+def _authentication_check(
+    config: QbitConfig | None, ignored: tuple[str, ...]
+) -> DoctorCheck:
+    """Say which way the connection authenticates; never a value."""
+    if config is None:
+        return DoctorCheck(
+            code="CFG004",
+            section="configuration",
+            status=CheckStatus.SKIPPED,
+            message="Authentication method not checked: configuration "
+            "did not load.",
+        )
+    way = "an API key" if config.api_key else "a username and password"
+    message = f"Authenticating with {way} ({credential_names(config)})."
+    if ignored and config.api_key:
+        verb = "is" if len(ignored) == 1 else "are"
+        message += f" {' and '.join(ignored)} {verb} set and ignored."
+    return DoctorCheck(
+        code="CFG004",
+        section="configuration",
+        status=CheckStatus.PASS,
+        message=message,
     )
 
 
@@ -970,7 +999,8 @@ def _torrent_states_check(torrents: list[Any] | None) -> DoctorCheck:
 
 
 def _redact(error: Exception | None, config: QbitConfig | None) -> str | None:
-    """Strip URL userinfo and the configured password from error text.
+    """Strip URL userinfo, the configured password and the API key from
+    error text.
 
     The single funnel every check must use before a `detail` field.
     """
@@ -978,6 +1008,8 @@ def _redact(error: Exception | None, config: QbitConfig | None) -> str | None:
         return None
 
     text = _URL_USERINFO_PATTERN.sub("://", str(error))
-    if config is not None and config.password:
-        text = text.replace(config.password, "***")
+    if config is not None:
+        for secret in (config.password, config.api_key):
+            if secret:
+                text = text.replace(secret, "***")
     return text

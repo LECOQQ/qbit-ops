@@ -33,6 +33,7 @@ EXPECTED_CHECK_ORDER = (
     "CFG001",
     "CFG002",
     "CFG003",
+    "CFG004",
     "TUI001",
     "CONN001",
     "CONN002",
@@ -513,6 +514,66 @@ def test_no_secret_anywhere_in_json_or_csv_serialization() -> None:
 
     csv_rows = doctor_report_to_csv_rows(report)
     assert "secret-password" not in str(csv_rows)
+
+
+_DOCTOR_KEY = "qbt_" + "doctor" + "-key-" + "0123456789"
+
+
+def _key_report(
+    error: Exception | None = None, ignored: tuple[str, ...] = ()
+) -> Any:
+    return collect_doctor_report(
+        config=QbitConfig(host="http://localhost:8080", api_key=_DOCTOR_KEY),
+        config_error=None,
+        connection_outcome=(
+            ConnectionOutcome.OK
+            if error is None
+            else ConnectionOutcome.CONNECTION_FAILED
+        ),
+        connection_error=error,
+        client=_healthy_client() if error is None else None,
+        ignored_credentials=ignored,
+    )
+
+
+def test_cfg004_says_which_method_authenticates() -> None:
+    by_password = _checks_by_code(
+        collect_doctor_report(
+            config=CLEAN_CONFIG,
+            config_error=None,
+            connection_outcome=ConnectionOutcome.OK,
+            connection_error=None,
+            client=_healthy_client(),
+        )
+    )["CFG004"]
+    by_key = _checks_by_code(_key_report())["CFG004"]
+
+    assert by_password.status == by_key.status == CheckStatus.PASS
+    assert "username and password" in by_password.message
+    assert "QBIT_USER" in by_password.message
+    assert "API key" in by_key.message
+    assert "QBIT_API_KEY" in by_key.message
+
+
+def test_cfg004_says_the_other_method_is_ignored_when_both_are_set() -> None:
+    message = _checks_by_code(
+        _key_report(ignored=("QBIT_USER", "QBIT_PASSWORD"))
+    )["CFG004"].message
+
+    assert "QBIT_USER and QBIT_PASSWORD are set and ignored" in message
+    assert "ignored" not in _checks_by_code(_key_report())["CFG004"].message
+
+
+def test_the_api_key_appears_in_no_doctor_output_even_inside_an_error() -> None:
+    report = _key_report(
+        error=RuntimeError(f"Request refused with key {_DOCTOR_KEY}."),
+        ignored=("QBIT_USER",),
+    )
+
+    rendered = str(report) + str(doctor_report_to_json_dict(report))
+    rendered += str(doctor_report_to_csv_rows(report))
+    assert _DOCTOR_KEY not in rendered
+    assert "***" in (_checks_by_code(report)["CONN001"].detail or "")
 
 
 def test_overall_status_ignores_skipped_severity() -> None:

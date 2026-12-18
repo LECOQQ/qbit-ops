@@ -72,7 +72,7 @@ def export_instance_state(
             "exported_at": datetime.now(UTC).isoformat(),
             "qbit_ops_version": qbit_ops_version,
             "qbit_host": redact_tracker_identity(config.host),
-            "qbit_user": config.username,
+            "qbit_user": config.username or None,
             "qbittorrent_version": qbittorrent_version,
             "web_api_version": web_api_version,
             "tracker_match": match_mode,
