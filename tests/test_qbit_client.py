@@ -11,6 +11,7 @@ import datetime
 import ipaddress
 import ssl
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -550,6 +551,8 @@ class _FakeQbit:
         self.requests: list[tuple[str, str]] = []
         self.seen: list[tuple[str, bytes, str | None]] = []
         """Every `(path, body, Cookie header)` received."""
+        self.cut_short = 0
+        """How many redirect answers stop before the end of their body."""
         fake = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -564,6 +567,14 @@ class _FakeQbit:
                 if route is not None:
                     self.send_response(route[0])
                     self.send_header("Location", route[1])
+                    if fake.cut_short:
+                        fake.cut_short -= 1
+                        self.send_header("Content-Length", "50")
+                        self.end_headers()
+                        self.wfile.write(b"cut")
+                        self.wfile.flush()
+                        time.sleep(1.0)  # past the client's read timeout
+                        return
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
@@ -881,6 +892,63 @@ def test_a_followed_redirect_keeps_the_body_cookies_and_history(
         ("/two", b"fake-body", "SID=fake-session"),
         ("/three", b"fake-body", "SID=fake-session"),
     ]
+
+
+def test_a_redirect_whose_body_cannot_be_read_is_still_retried(
+    fakes: _Fakes,
+) -> None:
+    """Reading the body of a 307 times out: the library retries the login,
+    as it does without the guard, and the second answer is followed."""
+    fakes.tls.routes[("POST", _LOGIN)] = (307, fakes.tls.url("https", "/hop"))
+    fakes.tls.cut_short = 1
+
+    create_qbit_client(_config(fakes.tls, "https"), request_timeout=0.5)
+
+    assert fakes.tls.requests == [
+        ("POST", _LOGIN),
+        ("POST", _LOGIN),
+        ("POST", "/hop"),
+    ]
+
+
+class _BodyThatMustNotBeRead:
+    closed = False
+
+    def stream(self, *_: Any, **__: Any) -> Any:
+        raise AssertionError("the guard read the body")
+
+    read = stream
+
+    def close(self) -> None:
+        self.closed = True
+
+    release_conn = close
+
+
+@pytest.mark.parametrize("location", ["/hop", "http://127.0.0.1:1/x"])
+def test_the_guard_leaves_the_real_response_untouched(location: str) -> None:
+    """Whatever the guard decides, the body is not read, the connection
+    is not released and the history is the one the library built."""
+    request = requests.Request(
+        "POST", "https://127.0.0.1:1/login", data=b"credentials"
+    ).prepare()
+    response = Response()
+    response.status_code = 307
+    response.url = str(request.url)
+    response.headers["Location"] = location
+    response.request = request
+    response.raw = _BodyThatMustNotBeRead()
+    earlier = Response()
+    response.history = [earlier]
+
+    try:
+        _refuse_downgrade_redirect(response)
+    except _DowngradeRedirectRefused:
+        assert location.startswith("http://")
+
+    assert response._content_consumed is False
+    assert response.history == [earlier]
+    assert response.raw.closed is False
 
 
 def test_login_redirected_from_http_to_https_still_works(

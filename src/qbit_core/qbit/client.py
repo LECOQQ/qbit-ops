@@ -6,8 +6,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import qbittorrentapi
-from requests import Session
-from requests.models import PreparedRequest
+from requests import RequestException, Session
+from requests.models import PreparedRequest, Response
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import (
@@ -115,7 +115,7 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
             return response
         if url.lower().startswith("http://"):
             shown = _without_credentials(f"http://{urlsplit(url).netloc}")
-    except Exception as error:
+    except (RequestException, ValueError) as error:
         # Not knowing where it leads is not a reason to follow it.
         raise _unreadable_redirect() from error
     if shown is None:
@@ -143,13 +143,23 @@ def _next_request_url(response: Any) -> str:
 
     Asked of `requests` itself, so the guard judges what would be sent and
     not its own reading of the `Location`. The session is a throwaway
-    that reads no environment and sends nothing.
+    that reads no environment and sends nothing. `requests` reads and
+    closes the response it is given, so it gets a detached copy with an
+    empty body already read: the real body is left to the library, which
+    retries a read that fails.
     """
+    detached = Response()
+    detached.status_code = response.status_code
+    detached.url = response.url
+    detached.headers = response.headers.copy()
+    detached.request = response.request
+    detached._content = b""
+    detached._content_consumed = True
     session = Session()
     session.trust_env = False
     try:
         redirects = session.resolve_redirects(
-            response, response.request, yield_requests=True
+            detached, response.request, yield_requests=True
         )
         return str(next(redirects).url)
     finally:
