@@ -288,13 +288,16 @@ def _read_project_env(env_file: Path) -> dict[str, str | None]:
 
 @contextmanager
 def _readable(env_file: Path) -> Iterator[None]:
-    """Turn a file that is not UTF-8 text into a `ConfigError` naming it.
+    """Turn a file that is not UTF-8 text, or cannot be read, into a
+    `ConfigError` naming it.
 
     What the file holds stays out of the message: it may be a secret."""
     try:
         yield
     except UnicodeDecodeError:
         raise ConfigError(f"{env_file} is not valid UTF-8 text.") from None
+    except OSError:
+        raise ConfigError(f"{env_file} cannot be read.") from None
 
 
 def take_ignored_connection_variables() -> tuple[str, ...]:
