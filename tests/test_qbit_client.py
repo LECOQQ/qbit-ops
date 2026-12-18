@@ -7,14 +7,23 @@ from the environment is `qbit_ops.app_services.create_qbit_client`'s job
 
 from __future__ import annotations
 
+import datetime
+import ipaddress
+import ssl
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
 import qbittorrentapi
+import typer
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
@@ -28,7 +37,9 @@ _CONFIG = QbitConfig(
 class _FakeClient:
     """Minimal stand-in for `qbittorrentapi.Client` construction only."""
 
-    def __init__(self, *, host: str, username: str, password: str) -> None:
+    def __init__(
+        self, *, host: str, username: str, password: str, **_: Any
+    ) -> None:
         self.host = host
         self.username = username
         self.password = password
@@ -44,7 +55,9 @@ def test_create_qbit_client_passes_configuration_unchanged(
     """Configuration values reach `qbittorrentapi.Client` unmodified."""
     calls: list[dict[str, Any]] = []
 
-    def _fake_client(*, host: str, username: str, password: str) -> _FakeClient:
+    def _fake_client(
+        *, host: str, username: str, password: str, **_: Any
+    ) -> _FakeClient:
         calls.append({"host": host, "username": username, "password": password})
         return _FakeClient(host=host, username=username, password=password)
 
@@ -266,8 +279,8 @@ def test_request_timeout_is_forwarded_as_requests_args(
     create_qbit_client(_CONFIG, request_timeout=7.5)
     create_qbit_client(_CONFIG)
 
-    assert received[0]["REQUESTS_ARGS"] == {"timeout": 7.5}
-    assert "REQUESTS_ARGS" not in received[1]
+    assert received[0]["REQUESTS_ARGS"]["timeout"] == 7.5
+    assert "timeout" not in received[1]["REQUESTS_ARGS"]
 
 
 @pytest.mark.parametrize(
@@ -300,6 +313,8 @@ def test_https_host_is_forced_and_other_hosts_keep_detection(
         QbitConfig(host=host, username="someone", password="s3cret")
     )
 
+    hooks = received[0].pop("REQUESTS_ARGS")["hooks"]
+    assert len(hooks["response"]) == 1
     assert received == [
         {
             "host": host,
@@ -412,3 +427,299 @@ def test_https_host_never_falls_back_to_plain_http_for_the_login(
     # Nothing reached the listener in clear text: no POST, no credentials.
     assert plain_http_listener.requests == []
     assert isinstance(error, QbitConnectionError)
+
+
+# --- transport: an https answer never moves the client to plain HTTP
+
+_LOGIN = "/api/v2/auth/login"
+_REDIRECT_STATUSES = [301, 302, 303, 307, 308]
+
+
+def _issue_test_certificates(directory: Path) -> tuple[Path, Path, Path]:
+    """Make a CA and a `127.0.0.1` server certificate now.
+
+    Returns the CA bundle, the server certificate and its key. Nothing
+    here is stored in the repository: each run signs its own, short-lived.
+    """
+    now = datetime.datetime.now(datetime.UTC)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name(
+        [x509.NameAttribute(NameOID.COMMON_NAME, "qbit-ops test CA")]
+    )
+    ca_certificate = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            True,
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()),
+            False,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    server_key = ec.generate_private_key(ec.SECP256R1())
+    server_certificate = (
+        x509.CertificateBuilder()
+        .subject_name(
+            x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+        )
+        .issuer_name(ca_name)
+        .public_key(server_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), True)
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+            ),
+            False,
+        )
+        .add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(server_key.public_key()),
+            False,
+        )
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                ca_key.public_key()
+            ),
+            False,
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    ca_path = directory / "ca.pem"
+    certificate_path = directory / "server.pem"
+    key_path = directory / "server.key"
+    ca_path.write_bytes(ca_certificate.public_bytes(pem))
+    certificate_path.write_bytes(server_certificate.public_bytes(pem))
+    key_path.write_bytes(
+        server_key.private_bytes(
+            pem,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return ca_path, certificate_path, key_path
+
+
+class _FakeQbit:
+    """A loopback qBittorrent stand-in that records and redirects on demand.
+
+    Answers `Ok.` to any POST and a version string to any GET, unless
+    `routes` maps `(method, path)` to `(status, location)`, in which case
+    it answers that redirect. `requests` lists every `(method, path)` seen.
+    """
+
+    def __init__(self, context: ssl.SSLContext | None = None) -> None:
+        self.routes: dict[tuple[str, str], tuple[int, str]] = {}
+        self.requests: list[tuple[str, str]] = []
+        fake = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            timeout = 2.0
+
+            def _answer(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                fake.requests.append((self.command, self.path))
+                route = fake.routes.get((self.command, self.path))
+                if route is not None:
+                    self.send_response(route[0])
+                    self.send_header("Location", route[1])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = b"Ok." if self.command == "POST" else b"v5.2.0"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                if self.path == _LOGIN:
+                    self.send_header("Set-Cookie", "SID=fake-session; Path=/")
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = _answer
+
+            def log_message(self, format: str, *args: object) -> None:
+                """Keep per-request log lines out of the test output."""
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        if context is not None:
+            self._server.socket = context.wrap_socket(
+                self._server.socket, server_side=True
+            )
+        self.port = self._server.server_port
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.01},
+            daemon=True,
+        )
+        self._thread.start()
+
+    def url(self, scheme: str, path: str = _LOGIN) -> str:
+        return f"{scheme}://127.0.0.1:{self.port}{path}"
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+
+@dataclass
+class _Fakes:
+    tls: _FakeQbit
+    """An https qBittorrent whose certificate the client trusts."""
+    plain_front: _FakeQbit
+    """An http qBittorrent, to start from."""
+    plain_target: _FakeQbit
+    """An http listener nothing may ever reach, after a redirect."""
+
+
+@pytest.fixture
+def fakes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Fakes]:
+    ca_path, certificate_path, key_path = _issue_test_certificates(tmp_path)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate_path, key_path)
+    for variable in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "QBITTORRENTAPI_API_KEY",
+        "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+    ):
+        monkeypatch.delenv(variable, raising=False)
+        monkeypatch.delenv(variable.lower(), raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(ca_path))
+    world = _Fakes(
+        tls=_FakeQbit(context),
+        plain_front=_FakeQbit(),
+        plain_target=_FakeQbit(),
+    )
+    try:
+        yield world
+    finally:
+        for fake in (world.tls, world.plain_front, world.plain_target):
+            fake.close()
+
+
+def _config(fake: _FakeQbit, scheme: str) -> QbitConfig:
+    return QbitConfig(
+        host=f"{scheme}://127.0.0.1:{fake.port}",
+        username="fake-user",
+        password="fake-password-never-sent",
+    )
+
+
+@pytest.mark.parametrize("status", _REDIRECT_STATUSES)
+def test_login_redirected_from_https_to_http_is_refused(
+    fakes: _Fakes, status: int
+) -> None:
+    """On 307 and 308 `requests` repeats the POST, body included, at the
+    new address. The refusal comes before that second request, names the
+    redirect and its target, and leaves the credentials out."""
+    fakes.tls.routes[("POST", _LOGIN)] = (
+        status,
+        fakes.plain_target.url("http", f"{_LOGIN}?sid=secret").replace(
+            "//127", "//evil:pw@127"
+        ),
+    )
+
+    with pytest.raises(QbitConnectionError) as raised:
+        create_qbit_client(_config(fakes.tls, "https"), request_timeout=5.0)
+
+    message = str(raised.value)
+    assert "redirect" in message
+    assert f"http://127.0.0.1:{fakes.plain_target.port}" in message
+    for leaked in ("evil", "pw", "secret", "fake-", _LOGIN, "?"):
+        assert leaked not in message
+    assert fakes.plain_target.requests == []
+    # The library's retry must not replay it either: one login, then stop.
+    assert fakes.tls.requests == [("POST", _LOGIN)]
+
+
+def test_login_redirected_through_https_to_http_is_refused(
+    fakes: _Fakes,
+) -> None:
+    """https to https to http: the second hop is the one that downgrades."""
+    fakes.tls.routes[("POST", _LOGIN)] = (307, fakes.tls.url("https", "/hop"))
+    fakes.tls.routes[("POST", "/hop")] = (
+        308,
+        fakes.plain_target.url("http"),
+    )
+
+    with pytest.raises(QbitConnectionError, match="redirect"):
+        create_qbit_client(_config(fakes.tls, "https"), request_timeout=5.0)
+
+    assert fakes.plain_target.requests == []
+
+
+@pytest.mark.parametrize("status", _REDIRECT_STATUSES)
+@pytest.mark.parametrize(
+    ("method", "path", "call"),
+    [
+        ("GET", "/api/v2/app/version", lambda client: client.app_version()),
+        ("POST", "/api/v2/auth/logout", lambda client: client.auth_log_out()),
+    ],
+)
+def test_request_after_login_redirected_to_http_is_refused(
+    fakes: _Fakes, status: int, method: str, path: str, call: Any
+) -> None:
+    """The session cookie, and a body, must not follow a redirect to http
+    either; the error leaves through the usual CLI path, with no trace."""
+    from qbit_ops.cli.error_boundary import qbit_error_boundary
+
+    client = create_qbit_client(
+        _config(fakes.tls, "https"), request_timeout=5.0
+    )
+    fakes.tls.routes[(method, path)] = (status, fakes.plain_target.url("http"))
+
+    with pytest.raises(qbittorrentapi.APIConnectionError, match="redirect"):
+        call(client)
+    with pytest.raises(typer.Exit), qbit_error_boundary():
+        call(client)
+
+    assert fakes.plain_target.requests == []
+    # Refused, not retried: once per call above, no replay inside the library.
+    assert fakes.tls.requests.count((method, path)) == 2
+
+
+def test_login_redirected_from_http_to_https_still_works(
+    fakes: _Fakes,
+) -> None:
+    fakes.plain_front.routes[("POST", _LOGIN)] = (307, fakes.tls.url("https"))
+
+    create_qbit_client(_config(fakes.plain_front, "http"), request_timeout=5.0)
+
+    assert fakes.tls.requests == [("POST", _LOGIN)]
+
+
+def test_login_redirected_from_https_to_https_still_works(
+    fakes: _Fakes,
+) -> None:
+    fakes.tls.routes[("POST", _LOGIN)] = (307, fakes.tls.url("https", "/hop"))
+
+    create_qbit_client(_config(fakes.tls, "https"), request_timeout=5.0)
+
+    assert fakes.tls.requests == [("POST", _LOGIN), ("POST", "/hop")]
