@@ -12,8 +12,7 @@ proves is worse than none:
   fake instance, and neither the repository's own `.env` nor a
   user-level config can be loaded;
 - **not proven**: that an arbitrary Python or shell command run outside
-  `pytest` is isolated. Nothing here constrains that path -- see
-  `.harness/WORKFLOW.md`.
+  `pytest` is isolated. Nothing here constrains that path.
 """
 
 from __future__ import annotations
