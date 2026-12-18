@@ -30,6 +30,7 @@ from qbit_core.errors import (
 __all__ = [
     "create_qbit_client",
     "is_qbit_error",
+    "is_request_refused",
 ]
 
 _BANNED_MESSAGE = (
@@ -283,3 +284,14 @@ def is_qbit_error(error: Exception) -> bool:
     `QbitAuthenticationError`/`QbitConnectionError`/`OSError` themselves.
     """
     return isinstance(error, qbittorrentapi.APIError)
+
+
+def is_request_refused(error: Exception) -> bool:
+    """Return whether qBittorrent answered a request 401 or 403.
+
+    On a session already open (a key revoked, a login expired for good) that
+    is a refusal of the credentials, not an unreachable host.
+    """
+    return isinstance(
+        error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
+    )

@@ -110,12 +110,20 @@ def _form(app: QbitOpsTuiApp) -> SetupScreen:
 
 
 async def _fill_form(
-    app: QbitOpsTuiApp, pilot: Pilot, *, password: str = PASSWORD
+    app: QbitOpsTuiApp,
+    pilot: Pilot,
+    *,
+    password: str = PASSWORD,
+    api_key: str = "",
 ) -> None:
+    """A key replaces the user and the password, as the form takes it."""
     screen = _form(app)
     screen.query_one("#setup-host", Input).value = HOST
-    screen.query_one("#setup-user", Input).value = USER
-    screen.query_one("#setup-password", Input).value = password
+    screen.query_one("#setup-user", Input).value = "" if api_key else USER
+    screen.query_one("#setup-password", Input).value = (
+        "" if api_key else password
+    )
+    screen.query_one("#setup-api-key", Input).value = api_key
     await pilot.pause()
 
 
@@ -205,6 +213,53 @@ async def test_the_file_the_form_writes_is_owner_only(
         await _press_save(app, pilot)
 
     assert stat.S_IMODE(isolated_target.stat().st_mode) == ENV_FILE_MODE
+
+
+API_KEY = "qbt_" + "form" + "-test-" + "marker"
+
+
+async def test_a_form_with_a_key_tests_once_and_writes_only_the_key(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = _connection(monkeypatch)
+    app = _app(needs_setup=True)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot, api_key=API_KEY)
+        assert _form(app).query_one("#setup-api-key", Input).password is True
+        await _press_save(app, pilot)
+
+        assert attempts == [QbitConfig(host=HOST, api_key=API_KEY)]
+        assert app._setup_screen() is None
+
+    written = isolated_target.read_text(encoding="utf-8")
+    assert written == render_env_file(attempts[0])
+    assert "QBIT_API_KEY" in written
+    assert "QBIT_USER" not in written and "QBIT_PASSWORD" not in written
+    assert stat.S_IMODE(isolated_target.stat().st_mode) == ENV_FILE_MODE
+
+
+async def test_the_form_never_shows_or_prefills_the_key_it_reopens_on(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    isolated_target.parent.mkdir(parents=True, exist_ok=True)
+    isolated_target.write_text(
+        f'QBIT_HOST="{HOST}"\nQBIT_API_KEY="{API_KEY}"\n', encoding="utf-8"
+    )
+    app = _app(needs_setup=False)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+
+        form = _form(app)
+        key = form.query_one("#setup-api-key", Input)
+        assert key.value == ""
+        assert app.focused is key
+        assert form.query_one("#setup-user", Input).value == ""
+        shown = "".join(str(w.content) for w in form.query(Static))
+        assert API_KEY not in shown
 
 
 async def test_the_written_host_becomes_the_reported_instance(

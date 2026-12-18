@@ -73,14 +73,20 @@ def _fail_already_exists(path: Path) -> NoReturn:
 
 
 def _prompt_for_config() -> QbitConfig:
-    """Ask the three questions, re-asking on a locally invalid answer."""
+    """Ask for the host and a way to authenticate, re-asking on a locally
+    invalid answer. An empty API key means a user and a password."""
     while True:
         host = rendering.prompt_line("Host", default=DEFAULT_HOST)
-        user = rendering.prompt_line("User", default=DEFAULT_USERNAME)
-        password = rendering.prompt_secret("Password")
+        api_key = rendering.prompt_secret(
+            "API key (qBittorrent 5.2+; leave empty for a user and password)"
+        )
+        user = password = ""
+        if not api_key.strip():
+            user = rendering.prompt_line("User", default=DEFAULT_USERNAME)
+            password = rendering.prompt_secret("Password")
         try:
             return build_connection_config(
-                host=host, username=user, password=password
+                host=host, username=user, password=password, api_key=api_key
             )
         except InvalidInputError as error:
             rendering.print_warning(str(error))

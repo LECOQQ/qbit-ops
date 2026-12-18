@@ -66,9 +66,10 @@ class SetupScreen(QbitModal):
         note: str = "",
     ) -> None:
         """`host` and `username`, when given, are the active
-        configuration: the cursor then starts on the password, which is
-        never prefilled. `note` is a line of ours shown under the fields
-        until the first message replaces it."""
+        configuration: the cursor then starts on the password (on the API
+        key when the configuration has no user), neither ever prefilled.
+        `note` is a line of ours shown under the fields until the first
+        message replaces it."""
         super().__init__()
         self._confirming = False
         self._prefilled = host is not None
@@ -87,12 +88,22 @@ class SetupScreen(QbitModal):
         yield Input(value=self._username, id="setup-user")
         yield Static("Password", classes="setup-label")
         yield Input(password=True, id="setup-password")
+        yield Static(
+            "API key (qBittorrent 5.2+, instead of user and password)",
+            classes="setup-label",
+        )
+        yield Input(password=True, id="setup-api-key")
         yield Static(self._note, id="setup-status")
         yield Button(_SAVE_LABEL, id="setup-save")
         yield Button("Quit", id="setup-quit")
 
     def on_mount(self) -> None:
-        field = "#setup-password" if self._prefilled else "#setup-host"
+        if not self._prefilled:
+            field = "#setup-host"
+        elif self._username:
+            field = "#setup-password"
+        else:
+            field = "#setup-api-key"
         self.query_one(field, Input).focus()
 
     @property
@@ -131,5 +142,6 @@ class SetupScreen(QbitModal):
             host=self.query_one("#setup-host", Input).value,
             username=self.query_one("#setup-user", Input).value,
             password=self.query_one("#setup-password", Input).value,
+            api_key=self.query_one("#setup-api-key", Input).value,
             force=force,
         )

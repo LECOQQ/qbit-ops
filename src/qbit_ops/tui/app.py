@@ -1849,7 +1849,13 @@ class QbitOpsTuiApp(App[None]):
     # -- connection setup: first run and reconfigure ----------------------
 
     def submit_setup(
-        self, *, host: str, username: str, password: str, force: bool
+        self,
+        *,
+        host: str,
+        username: str,
+        password: str,
+        api_key: str = "",
+        force: bool,
     ) -> None:
         """Validate the form, then test the connection off the UI thread.
 
@@ -1863,7 +1869,10 @@ class QbitOpsTuiApp(App[None]):
             return
         try:
             config = build_connection_config(
-                host=host, username=username, password=password
+                host=host,
+                username=username,
+                password=password,
+                api_key=api_key,
             )
         except InvalidInputError as error:
             screen.show_message(str(error))
