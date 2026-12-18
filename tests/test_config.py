@@ -1,6 +1,7 @@
 """Test qBittorrent configuration loading."""
 
 import contextlib
+import json
 import os
 import threading
 from collections.abc import Iterator
@@ -993,6 +994,14 @@ def test_a_config_file_that_is_not_utf8_is_a_config_error_naming_it(
     assert str(target) in str(caught.value)
     assert secret not in str(caught.value)
     assert caught.value.__cause__ is None
+
+    result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+
+    checks = {c["code"]: c for c in json.loads(result.stdout)["checks"]}
+    assert checks["CFG001"]["status"] == "fail"
+    assert str(target) in checks["CFG001"]["detail"]
+    assert secret not in result.stdout
+    assert "Internal error" not in result.stdout + result.stderr
 
 
 def _write_env_file(path: Path) -> None:
