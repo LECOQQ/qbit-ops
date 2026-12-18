@@ -84,6 +84,29 @@ def test_there_is_no_notice_without_an_ignored_variable(
     assert NOTICE_MARK not in result.stderr
 
 
+def test_an_empty_ignored_variable_is_still_named(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    """`QBIT_PASSWORD=` is a variable the file carries and that was not
+    read, as much as one with a value."""
+    (tmp_path / "project" / ".env").write_text("QBIT_PASSWORD=\n")
+
+    result = runner.invoke(app, ["version", "--format", "json"])
+
+    assert result.stderr.count(NOTICE_MARK) == 1
+    assert "QBIT_PASSWORD" in result.stderr
+
+
+def test_a_line_without_a_value_carries_no_variable(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    (tmp_path / "project" / ".env").write_text("QBIT_PASSWORD\n")
+
+    result = runner.invoke(app, ["version", "--format", "json"])
+
+    assert NOTICE_MARK not in result.stderr
+
+
 def test_shell_completion_stays_silent(
     capsys: pytest.CaptureFixture[str], runner: CliRunner
 ) -> None:

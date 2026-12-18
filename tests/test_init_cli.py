@@ -397,6 +397,31 @@ def test_a_project_env_file_is_named_as_taking_precedence(
     assert "takes precedence" in result.stderr
 
 
+def test_a_project_env_with_literal_values_is_named_as_taking_precedence(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The loading keeps `${NAME}` of the project `.env` literal, so a file
+    made of such values still takes precedence over the one `init` writes."""
+    project_env_file = tmp_path / "cwd" / PROJECT_ENV_FILE
+    project_env_file.write_text(
+        "QBIT_HOST=${UNDEFINED_HOST}\n"
+        "QBIT_USER=${UNDEFINED_USER}\n"
+        "QBIT_PASSWORD=${UNDEFINED_PASSWORD}\n",
+        encoding="utf-8",
+    )
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert str(project_env_file) in result.stderr
+    assert "takes precedence" in result.stderr
+
+
 def test_the_repository_notice_is_printed_last_after_any_warning(
     runner: CliRunner,
     isolated_target: Path,
