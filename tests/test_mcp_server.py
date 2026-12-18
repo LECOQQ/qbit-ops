@@ -8,6 +8,7 @@ when the `mcp` extra is absent.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 
 import pytest
@@ -193,6 +194,21 @@ def test_call_does_not_retry_a_non_recoverable_error(
         len(created) == 1
     ), "a non-recoverable error must not trigger a relogin"
     assert server._cached_client is created[0], "the cache must survive"
+
+
+def test_the_server_keeps_the_http_library_from_logging_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """urllib3 logs addresses and headers at DEBUG; the host's log is not
+    the place for them."""
+    http_log = logging.getLogger("urllib3")
+    monkeypatch.setattr(http_log, "level", logging.NOTSET)
+    monkeypatch.setattr(asyncio, "run", lambda _coroutine: None)
+    monkeypatch.setattr(server.server, "run_stdio_async", lambda: None)
+
+    server.main()
+
+    assert http_log.level == logging.ERROR
 
 
 # --- vocabulary, derived not copied --------------------------------------

@@ -35,7 +35,7 @@ from requests.adapters import BaseAdapter
 from requests.exceptions import InvalidURL
 from requests.models import Response
 from typer.testing import CliRunner
-from urllib3.exceptions import LocationValueError
+from urllib3.exceptions import LocationValueError, ProtocolError
 from urllib3.util import parse_url
 
 from qbit_core.config import QbitConfig
@@ -47,7 +47,10 @@ from qbit_core.errors import (
     QbitConnectionError,
 )
 from qbit_core.qbit.client import (
+    _blank_login_error,
+    _connection_failure,
     _DowngradeRedirectRefused,
+    _masking_hook,
     _refuse_downgrade_redirect,
     create_qbit_client,
     is_qbit_error,
@@ -61,7 +64,9 @@ _CONFIG = QbitConfig(
 )
 # What every client is built with, besides the timeout: the whole of it,
 # so a stray `verify=False` added next to the hook is seen.
-_GUARD_ARGS = {"hooks": {"response": [_refuse_downgrade_redirect]}}
+_GUARD_ARGS = {
+    "hooks": {"response": [_blank_login_error, _refuse_downgrade_redirect]}
+}
 
 
 class _FakeClient:
@@ -579,6 +584,15 @@ class _FakeQbit:
         but the scheme probe and the `echo_skip` paths is answered with this
         status, the received headers as body, as a header and as reason."""
         self.echo_skip: set[str] = set()
+        self.forbid_gets = False
+        """Once set, every `GET` is answered 403: the library signs in again."""
+        self.echo_login: tuple[int, int] | None = None
+        """`(status, answered_first)`: once `answered_first` logins went
+        through, a login is answered with this status and what it sent, as
+        body and as reason."""
+        self.logins = 0
+        self.cut_by_close = False
+        """A cut answer ends by closing the connection, not by a silence."""
         fake = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -599,6 +613,21 @@ class _FakeQbit:
                 answered = fake.answers.get((self.command, self.path))
                 if fake.revoked and self.command != "HEAD":
                     answered = (403, b"Forbidden")
+                if fake.forbid_gets and self.command == "GET":
+                    answered = (403, b"Forbidden")
+                if self.command == "POST" and self.path == _LOGIN:
+                    fake.logins += 1
+                    if (
+                        fake.echo_login is not None
+                        and fake.logins > fake.echo_login[1]
+                    ):
+                        self.send_response(
+                            fake.echo_login[0], body.decode().replace("\n", " ")
+                        )
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                 if (
                     fake.echo is not None
                     and self.command != "HEAD"
@@ -631,7 +660,8 @@ class _FakeQbit:
                         self.end_headers()
                         self.wfile.write(b"cut")
                         self.wfile.flush()
-                        time.sleep(1.0)  # past the client's read timeout
+                        if not fake.cut_by_close:
+                            time.sleep(1.0)  # past the client's read timeout
                         return
                     self.send_header("Content-Length", "0")
                     self.end_headers()
@@ -974,18 +1004,17 @@ def test_a_redirect_whose_body_cannot_be_read_is_still_retried_with_a_key(
     fakes: _Fakes,
 ) -> None:
     """The masking hook reads the body before the library does: a read that
-    fails there must reach the library's own handling, not stop it."""
+    fails there must reach the library's own handling, not stop it. The
+    body is cut by a closed connection every time, so only a hook that
+    steps aside lets the redirect be followed at the first answer."""
     fakes.tls.routes[_VERSION] = (307, fakes.tls.url("https", "/hop"))
-    fakes.tls.cut_short = 1
+    fakes.tls.cut_short = 99
+    fakes.tls.cut_by_close = True
     config = _key_config(fakes.tls, f"https://127.0.0.1:{fakes.tls.port}")
 
     create_qbit_client(config, request_timeout=0.5)
 
-    assert fakes.tls.requests == [
-        ("GET", _VERSION[1]),
-        ("GET", _VERSION[1]),
-        ("GET", "/hop"),
-    ]
+    assert fakes.tls.requests == [("GET", _VERSION[1]), ("GET", "/hop")]
 
 
 class _BodyThatMustNotBeRead:
@@ -1999,3 +2028,180 @@ def test_a_web_api_just_below_the_minimum_is_refused(fakes: _Fakes) -> None:
     assert "QBIT_PASSWORD" in str(error)
     assert len(_non_probe(fake)) == 1
     assert _no_login(fake)
+
+
+# --- round 2: a login copied back, the order of the hooks, the library ------
+
+_PASSWORD = "pw" + "-unit-" + "marker"
+
+
+@pytest.mark.parametrize(
+    ("status", "answered_first"), [(400, 1), (404, 1), (500, 1), (200, 0)]
+)
+def test_a_server_that_copies_the_login_back_returns_the_password_nowhere(
+    fakes: _Fakes,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+    status: int,
+    answered_first: int,
+) -> None:
+    """After a 403 the library signs in again by itself, and a server that
+    puts the login it received into its error answer would hand the password
+    to every text built from it."""
+    pytest.importorskip("mcp")
+    import qbit_ops.mcp.server as mcp_server
+
+    fake = fakes.plain_front
+    fake.forbid_gets = True
+    fake.echo_login = (status, answered_first)
+    host = f"http://127.0.0.1:{fake.port}"
+    monkeypatch.setenv("QBIT_HOST", host)
+    monkeypatch.setenv("QBIT_USER", "someone")
+    monkeypatch.setenv("QBIT_PASSWORD", _PASSWORD)
+    monkeypatch.delenv("QBIT_API_KEY", raising=False)
+    seen: list[str] = []
+
+    for command in (
+        ["torrents", "list"],
+        ["status"],
+        ["status", "--format", "json"],
+        ["doctor"],
+        ["doctor", "--format", "json"],
+    ):
+        fake.logins = 0
+        result = runner.invoke(app, command)
+        seen += [result.stdout, result.stderr, _chain(result.exception)]
+        seen.append(repr(error_boundary.last_app_error))
+
+    fake.logins = 0
+    config = QbitConfig(host=host, username="someone", password=_PASSWORD)
+    try:
+        client = create_qbit_client(config, request_timeout=5.0)
+        client.torrents_info()
+    except Exception as error:  # noqa: BLE001
+        seen.append(_chain(error))
+
+    fake.logins = 0
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+    with pytest.raises(Exception, match="Error executing tool") as raised:
+        asyncio.run(mcp_server.server.call_tool("library_summary", {}))
+    seen += [_chain(raised.value), caplog.text, capfd.readouterr().err]
+
+    assert "".join(seen) != ""
+    assert _PASSWORD not in "\n".join(seen)
+
+
+def test_the_masking_hook_masks_headers_before_an_unreadable_body() -> None:
+    class _Unreadable:
+        def stream(self, *_: Any, **__: Any) -> Any:
+            raise ProtocolError("cut")
+
+        def close(self) -> None: ...
+
+        release_conn = close
+
+    def answer(status: int) -> Response:
+        response = Response()
+        response.status_code = status
+        response.reason = f"echo {_KEY}"
+        response.headers["Location"] = "/hop"
+        response.headers["X-Echo"] = f"Bearer {_KEY}"
+        response.raw = _Unreadable()
+        return response
+
+    hook = _masking_hook(_KEY)
+    redirect = answer(307)
+    assert hook(redirect) is redirect
+    failing = answer(500)
+    with pytest.raises(requests.exceptions.ChunkedEncodingError):
+        hook(failing)
+
+    for response in (redirect, failing):
+        assert _KEY not in response.reason
+        assert _KEY not in str(dict(response.headers))
+
+
+def test_the_key_is_masked_before_the_redirect_guard_looks_at_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received: list[dict[str, Any]] = []
+
+    class _KeyClient(_FakeClient):
+        _api_key = None
+
+        def app_web_api_version(self) -> str:
+            return "v5.2.0"
+
+    def _fake_client(**kwargs: Any) -> _KeyClient:
+        received.append(kwargs)
+        return _KeyClient(host=kwargs["host"], username="", password="")
+
+    monkeypatch.setattr("qbittorrentapi.Client", _fake_client)
+
+    create_qbit_client(QbitConfig(host="http://qbit.example", api_key=_KEY))
+
+    hooks = received[0]["REQUESTS_ARGS"]["hooks"]["response"]
+    assert len(hooks) == 2
+    assert hooks[-1] is _refuse_downgrade_redirect
+
+
+def test_a_library_environment_key_it_cannot_ignore_is_refused_before_sending(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _WithoutKey(qbittorrentapi.Client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            del self._api_key
+
+    monkeypatch.setattr(qbittorrentapi, "Client", _WithoutKey)
+    monkeypatch.setenv("QBITTORRENTAPI_API_KEY", "env" + "-unit-" + "marker")
+
+    error = _refusal(_config(fakes.plain_front, "http"))
+
+    assert type(error) is QbitConnectionError
+    assert "QBITTORRENTAPI_API_KEY" in str(error)
+    assert fakes.plain_front.received == []
+
+
+def test_a_library_without_the_key_attribute_still_takes_a_password(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _WithoutKey(qbittorrentapi.Client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            del self._api_key
+
+    monkeypatch.setattr(qbittorrentapi, "Client", _WithoutKey)
+
+    create_qbit_client(_config(fakes.plain_front, "http"), request_timeout=5.0)
+
+    assert ("POST", _LOGIN) in fakes.plain_front.requests
+
+
+def test_a_tls_failure_that_is_not_a_refused_certificate_is_not_named_so(
+    fakes: _Fakes,
+) -> None:
+    """An http server reached over https fails the handshake: that is no
+    certificate, so the message does not say one was refused."""
+    fake = fakes.plain_front
+
+    error = _refusal(_key_config(fake, f"https://127.0.0.1:{fake.port}"))
+
+    assert type(error) is QbitConnectionError
+    assert "Unable to connect" in str(error)
+    assert "certificate" not in str(error)
+
+
+def test_a_tls_error_on_an_http_host_is_a_failure_to_connect() -> None:
+    try:
+        try:
+            raise requests.exceptions.SSLError("handshake")
+        except requests.exceptions.SSLError:
+            raise qbittorrentapi.APIConnectionError("failed") from None
+    except qbittorrentapi.APIConnectionError as error:
+        failure = _connection_failure(error, _CONFIG)
+
+    assert "Unable to connect" in str(failure)
+    assert "certificate" not in str(failure)
