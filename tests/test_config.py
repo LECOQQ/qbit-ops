@@ -8,12 +8,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from qbit_core.features.connection_setup import MaskingKind
 from qbit_ops import app_services
+from qbit_ops.cli.app import app
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     ConfigError,
     _forget_project_env_history,
+    collect_masking_sources,
     describe_connection_config_source,
     get_active_env_file_path,
     get_user_env_file,
@@ -600,6 +604,108 @@ def test_nothing_is_reported_when_the_project_env_has_no_connection_variable(
         load_qbit_config()
 
     assert take_ignored_connection_variables() == ()
+
+
+def test_a_project_env_that_is_not_read_is_not_named_as_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_USER", "fake-user")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(_project_env_with_host(tmp_path))
+
+    assert describe_connection_config_source() is None
+
+
+def test_a_project_env_that_is_read_stays_named_after_a_first_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first load puts the project file's values into `os.environ`;
+    they are not the shell's, so the file is still the source."""
+    _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _write_env_file(tmp_path / ".env")
+    monkeypatch.chdir(tmp_path)
+    assert describe_connection_config_source() == tmp_path / ".env"
+
+    load_qbit_config()
+
+    assert describe_connection_config_source() == tmp_path / ".env"
+
+
+def test_user_file_values_do_not_change_the_source_after_a_first_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+    user_file = _user_env_file(tmp_path, monkeypatch)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text("QBIT_OPS_SMALL_CAPS_TITLES=1\n")
+    monkeypatch.chdir(project)
+    before = describe_connection_config_source()
+    masking_before = collect_masking_sources(tmp_path / "written.env")
+
+    load_qbit_config()
+
+    assert before == user_file
+    assert describe_connection_config_source() == before
+    assert [
+        s
+        for s in collect_masking_sources(tmp_path / "written.env")
+        if s.kind is MaskingKind.PROJECT_ENV_FILE
+    ] == [s for s in masking_before if s.kind is MaskingKind.PROJECT_ENV_FILE]
+
+
+def test_a_project_env_that_is_not_read_does_not_outrank_a_written_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_USER", "fake-user")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(_project_env_with_host(tmp_path))
+
+    sources = collect_masking_sources(tmp_path / "written.env")
+
+    assert MaskingKind.PROJECT_ENV_FILE not in {s.kind for s in sources}
+
+
+def test_a_project_env_that_is_read_still_outranks_after_a_first_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _write_env_file(tmp_path / ".env")
+    monkeypatch.chdir(tmp_path)
+    load_qbit_config()
+
+    sources = collect_masking_sources(tmp_path / "written.env")
+
+    assert MaskingKind.PROJECT_ENV_FILE in {s.kind for s in sources}
+
+
+@pytest.mark.parametrize("exported", [False, True])
+def test_doctor_names_the_project_env_only_when_it_was_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exported: bool
+) -> None:
+    """`doctor` against a fake: with the three variables exported the
+    project `.env` is not read, so it is not the source it reports."""
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _start_from_unset(monkeypatch, "HTTP_PROXY", "http_proxy")
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    with _recording_listener() as (port, _seen):
+        (project / ".env").write_text(
+            f"QBIT_HOST=http://127.0.0.1:{port}/project\n"
+            "QBIT_USER=fake-user\nQBIT_PASSWORD=fake-password\n"
+        )
+        if exported:
+            monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{port}")
+            monkeypatch.setenv("QBIT_USER", "fake-user")
+            monkeypatch.setenv("QBIT_PASSWORD", "fake-password")
+        result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+
+    assert "Configuration loaded successfully" in result.stdout
+    assert (str(project / ".env") in result.stdout) is (not exported)
 
 
 def _write_env_file(path: Path) -> None:
