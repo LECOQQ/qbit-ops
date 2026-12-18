@@ -508,6 +508,11 @@ def _report_step_problems(workflow: dict, tmp_path: Path) -> list[str]:
         # A path with a slash is never looked up in the PATH: it would reach
         # a program of the machine the bench does not hold.
         problems.append("absolute-path: the step runs a command by its path")
+    if problems:
+        # A finding drawn from the text alone is returned before anything
+        # runs: a step that is off, or that names a program by its path,
+        # must not be executed.
+        return problems
 
     # The bench is closed: bash by its absolute path, an environment built
     # from nothing, a PATH that holds the test folder alone (where only the
@@ -724,11 +729,6 @@ _CALL_LINE = "poetry run python3 scripts/" + _RUN_LINE
             f"python3 -c pass || true\n          {_CALL_LINE}",
         ),
         (
-            "absolute-path",
-            _CALL_LINE,
-            f"/usr/bin/gh issue create || true\n          {_CALL_LINE}",
-        ),
-        (
             "exit-code",
             "--report-issue || exit_code=$?",
             "--report-issue",
@@ -793,3 +793,24 @@ def test_each_way_to_break_the_workflow_is_caught(
         problem.startswith(f"{kind}:")
         for problem in _workflow_problems(mutated, tmp_path)
     )
+
+
+def test_a_command_run_by_its_path_is_caught_and_never_launched(
+    tmp_path,
+) -> None:
+    bash = shutil.which("bash")
+    assert bash is not None
+    marker = tmp_path / "witness-launched"
+    witness = tmp_path / "witness" / "gh"
+    witness.parent.mkdir()
+    witness.write_text(f"#!{bash}\n: > {marker}\n", encoding="utf-8")
+    witness.chmod(0o755)
+    mutated = _WORKFLOW.replace(
+        _CALL_LINE, f"{witness} issue create || true\n          {_CALL_LINE}", 1
+    )
+    assert mutated != _WORKFLOW
+
+    problems = _workflow_problems(mutated, tmp_path)
+
+    assert any(problem.startswith("absolute-path:") for problem in problems)
+    assert not marker.exists(), "the step was run: the witness was launched"
