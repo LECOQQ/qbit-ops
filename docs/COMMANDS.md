@@ -883,7 +883,19 @@ qbit-ops torrents import archive.zip --no-dry-run --yes   # actually import
 - 🔑 A `.torrent` file's announce URL can carry a tracker passkey. Its
   torrent name may be shown; the announce URL itself is never printed
   by this command, in any format.
-- Exit code is non-zero if nothing is importable, an API call fails, or
+- 🔎 The answer of the add call is read, never assumed. A batch
+  qBittorrent refuses (answer `Fails.`, HTTP 409, or an error) is reported
+  as not imported, with the reason. With Web API 2.14 or later the answer
+  names the torrents it added: the others are reported as not imported,
+  and a count that cannot be matched to the files (a v2 or hybrid torrent
+  is identified differently) is said so and never counted as imported.
+  A torrent qBittorrent accepts but still holds pending is shown as
+  `pending`. The result is not read back from the instance, since the add
+  is asynchronous. Limit: before 2.14, qBittorrent answers `Ok.` as soon
+  as one torrent of a batch (20 files) is added, so a partly refused
+  batch cannot be seen there and its torrents are reported as imported.
+- Exit code is non-zero if nothing is importable, an API call fails,
+  qBittorrent refuses or leaves pending any torrent of the import, or
   any invalid file was found -- even in dry-run, so a broken input is
   visible before `--yes` is ever used.
 

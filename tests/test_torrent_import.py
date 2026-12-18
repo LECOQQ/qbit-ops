@@ -50,22 +50,24 @@ class _FakeImportClient:
         *,
         existing_hashes: list[str] | None = None,
         add_error_for: dict[str, Exception] | None = None,
+        answers: list[Any] | None = None,
     ) -> None:
         self._existing = [{"hash": h} for h in (existing_hashes or [])]
         self._add_error_for = add_error_for or {}
+        self._answers = list(answers or [])
         self.add_calls: list[dict[str, Any]] = []
 
     def torrents_info(self) -> list[dict[str, Any]]:
         return self._existing
 
-    def torrents_add(self, **kwargs: Any) -> str:
+    def torrents_add(self, **kwargs: Any) -> Any:
         self.add_calls.append(kwargs)
         batch_files: list[bytes] = kwargs["torrent_files"]
         for data in batch_files:
             info_hash = _info_hash(data)
             if info_hash in self._add_error_for:
                 raise self._add_error_for[info_hash]
-        return "Ok."
+        return self._answers.pop(0) if self._answers else "Ok."
 
 
 # --- bencode decoding ----------------------------------------------------
@@ -512,6 +514,191 @@ def test_apply_import_one_bad_batch_does_not_hide_the_rest(
 
     assert result.imported_hashes == (_info_hash(good),)
     assert [f.info_hash for f in result.failed] == [bad_hash]
+
+
+class _Conflict(Exception):
+    """A 409 as the client library raises it, with no text."""
+
+    http_status_code = 409
+
+
+def _plan_of(tmp_path: Path, count: int) -> tuple[Any, Any, list[str]]:
+    for index in range(count):
+        (tmp_path / f"t{index:02d}.torrent").write_bytes(
+            _build_torrent(f"t{index:02d}")
+        )
+    client = _FakeImportClient()
+    plan = plan_torrent_import(client, tmp_path)
+    return client, plan, [c.info_hash for c in plan.ready]
+
+
+def _answer(
+    success: Any, failure: int, pending: int, ids: Any
+) -> dict[str, Any]:
+    return {
+        "success_count": success,
+        "failure_count": failure,
+        "pending_count": pending,
+        "added_torrent_ids": ids,
+    }
+
+
+def test_apply_import_reads_a_fails_answer_as_a_refused_batch(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 2)
+    client._answers = ["Fails."]
+
+    result = apply_torrent_import(client, plan)
+
+    assert not result.imported_hashes
+    assert [f.info_hash for f in result.failed] == hashes
+    assert all(f.message for f in result.failed)
+
+
+def test_apply_import_reads_an_ok_answer_as_imported(tmp_path: Path) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 2)
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == tuple(hashes)
+    assert not result.failed
+
+
+@pytest.mark.parametrize(
+    "error", [_Conflict(), RuntimeError(""), RuntimeError("   ")]
+)
+def test_apply_import_gives_a_refused_batch_a_message_even_without_text(
+    tmp_path: Path, error: Exception
+) -> None:
+    data = _build_torrent("t")
+    (tmp_path / "t.torrent").write_bytes(data)
+    client = _FakeImportClient(add_error_for={_info_hash(data): error})
+    plan = plan_torrent_import(client, tmp_path)
+
+    result = apply_torrent_import(client, plan)
+
+    assert not result.imported_hashes
+    assert result.failed[0].message.strip()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "",
+        "Something else.",
+        None,
+        42,
+        ["success_count"],
+        {},
+        {"success_count": 1},
+        _answer(True, 0, 0, []),
+        _answer(-1, 0, 0, []),
+        _answer(1, 0, 0, "abc"),
+        _answer(1, 0, 0, [7]),
+    ],
+)
+def test_apply_import_never_counts_an_unknown_answer_as_imported(
+    tmp_path: Path, answer: Any
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 1)
+    client._answers = [answer]
+
+    result = apply_torrent_import(client, plan)
+
+    assert not result.imported_hashes
+    assert [f.info_hash for f in result.failed] == hashes
+
+
+def test_apply_import_reads_a_complete_json_answer_as_imported(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 3)
+    client._answers = [_answer(3, 0, 0, hashes)]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == tuple(hashes)
+    assert not result.failed and not result.pending_hashes
+
+
+def test_apply_import_splits_a_partly_refused_json_answer_by_identifier(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 3)
+    client._answers = [_answer(2, 1, 0, [hashes[0].upper(), hashes[2]])]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == (hashes[0], hashes[2])
+    assert [f.info_hash for f in result.failed] == [hashes[1]]
+
+
+def test_apply_import_does_not_guess_when_identifiers_do_not_match(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 3)
+    truncated_sha256 = "f" * 40
+    client._answers = [_answer(2, 1, 0, [hashes[0], truncated_sha256])]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == (hashes[0],)
+    assert [f.info_hash for f in result.failed] == [hashes[1], hashes[2]]
+    assert all("cannot say which" in f.message for f in result.failed)
+
+
+def test_apply_import_trusts_the_counts_when_every_torrent_was_added(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 2)
+    client._answers = [_answer(2, 0, 0, ["a" * 40, "b" * 40])]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == tuple(hashes)
+
+
+def test_apply_import_reports_pending_torrents_as_neither_imported_nor_failed(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 3)
+    client._answers = [_answer(2, 0, 1, hashes[:2])]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == tuple(hashes[:2])
+    assert result.pending_hashes == (hashes[2],)
+    assert not result.failed
+
+
+def test_apply_import_does_not_guess_between_refused_and_pending(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 3)
+    client._answers = [_answer(1, 1, 1, [hashes[0]])]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == (hashes[0],)
+    assert not result.pending_hashes
+    assert [f.info_hash for f in result.failed] == hashes[1:]
+
+
+def test_apply_import_reads_the_answer_of_every_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "qbit_core.features.torrent_import.IMPORT_BATCH_SIZE", 2
+    )
+    client, plan, hashes = _plan_of(tmp_path, 4)
+    client._answers = ["Fails.", "Ok."]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == tuple(hashes[2:])
+    assert [f.info_hash for f in result.failed] == hashes[:2]
+    assert len(client.add_calls) == 2
 
 
 def test_import_batch_size_is_a_module_constant() -> None:

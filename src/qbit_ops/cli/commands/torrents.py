@@ -2303,8 +2303,12 @@ def import_torrents(
                 plan, result, dry_run=not applied, source=str(source)
             )
         )
+    else:
+        rendering.print_import_outcome(result)
 
     exit_if_no_targeted_matches(len(plan.ready))
 
-    if (result is not None and result.failed) or plan.invalid_entries:
+    if (
+        result is not None and (result.failed or result.pending_hashes)
+    ) or plan.invalid_entries:
         raise typer.Exit(code=ExitCode.ERROR)
