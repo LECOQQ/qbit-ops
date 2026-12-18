@@ -394,6 +394,11 @@ def test_the_three_sentinels_never_become_a_measure(matrix_id: str) -> None:
             # value may be committed.
             assert free_space == FREE_SPACE_SENTINEL, fixture.path
             assert stats.free_space_bytes == free_space
+            # The replacement is declared, so a reader of the capture
+            # knows the value is not a measure.
+            assert (
+                "free_space_on_disk" in fixture.fields_normalized
+            ), fixture.path
 
         assert isinstance(payload["global_ratio"], str), fixture.path
         assert stats.all_time_ratio is None

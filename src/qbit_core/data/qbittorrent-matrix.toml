@@ -123,7 +123,7 @@ expected_version = "v5.3.0"
 expected_web_api_version = "2.16.2"
 webui_port = 18115
 capabilities = ["read_only", "mutations", "tracker_mutations", "capture"]
-limitations = "First 5.3.x release; Web API 2.16.2 adds transfer/getSpeedLimits and transfer/setSpeedLimits, which qbit-ops does not use (see docs/COMPATIBILITY.md). image_digest is a multi-architecture index digest (amd64+arm64); expected_architecture is asserted separately against the running container, not implied by the digest."
+limitations = "First 5.3.x release (Web API 2.16.2); transfer/getSpeedLimits and transfer/setSpeedLimits date from Web API 2.16.0 and qbit-ops does not use them (see docs/COMPATIBILITY.md). image_digest is a multi-architecture index digest (amd64+arm64); expected_architecture is asserted separately against the running container, not implied by the digest."
 provenance = "docker pull linuxserver/qbittorrent:5.3.0 + docker inspect, 2026-12-18; the index digest matches the Docker Hub tags API for that tag on the same day. Version and Web API version observed from a real running container, not assumed. Architecture confirmed amd64 via docker inspect .Architecture on the local test host."
 
 [[entry]]
