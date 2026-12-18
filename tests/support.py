@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from qbit_core.qbit import protocols
 from qbit_ops.config import QbitConfig
 
 
@@ -437,6 +438,38 @@ class FakeQbitClient:
             raise self.torrents_add_error
         self.added_torrent_files.append(list(kwargs.get("torrent_files") or []))
         return "Ok."
+
+
+def _protocol_methods() -> dict[str, set[str]]:
+    """Public methods each protocol of `qbit_core.qbit.protocols` declares."""
+    return {
+        name: {
+            method
+            for method, value in vars(protocol).items()
+            if not method.startswith("_") and callable(value)
+        }
+        for name, protocol in vars(protocols).items()
+        if isinstance(protocol, type)
+        and getattr(protocol, "_is_protocol", False)
+        and protocol.__module__ == protocols.__name__
+    }
+
+
+def declared_client_methods() -> set[str]:
+    """Every client method some protocol declares."""
+    return set().union(*_protocol_methods().values())
+
+
+def mutating_client_methods() -> set[str]:
+    """What the protocols define as a mutation: what a `*Mutator` declares
+    and no other protocol does (a mutator may restate a read it needs)."""
+    declared = _protocol_methods()
+    mutating = set().union(
+        *(m for name, m in declared.items() if name.endswith("Mutator"))
+    )
+    return mutating.difference(
+        *(m for name, m in declared.items() if not name.endswith("Mutator"))
+    )
 
 
 def make_config(**overrides: Any) -> QbitConfig:

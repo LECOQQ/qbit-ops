@@ -16,6 +16,7 @@ import qbit_core
 import qbit_ops
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
+from tests.support import mutating_client_methods
 
 CORE_DIR = Path(qbit_core.__file__).parent
 PACKAGE_DIR = Path(qbit_ops.__file__).parent
@@ -302,7 +303,7 @@ def test_search_torrents_uses_the_client_free_selection_helper() -> None:
 # `pause_torrents_by_hash` and `_apply_bulk_action_to_hashes` both do.
 #
 # `qbit_core.qbit.protocols` is the business source of truth for what
-# mutation *is*: three Protocols declare every client method that
+# mutation *is*: the `*Mutator` Protocols declare every client method that
 # changes qBittorrent state. A function calling one of them mutates, by
 # definition rather than by naming.
 #
@@ -317,19 +318,7 @@ def test_search_torrents_uses_the_client_free_selection_helper() -> None:
 
 def _mutating_client_methods() -> set[str]:
     """Every client method declared by a mutator Protocol."""
-    from qbit_core.qbit import protocols
-
-    methods: set[str] = set()
-    for name in dir(protocols):
-        if not name.endswith("Mutator"):
-            continue
-        protocol = getattr(protocols, name)
-        methods.update(
-            attribute
-            for attribute in vars(protocol)
-            if attribute.startswith("torrents_")
-        )
-    return methods
+    return mutating_client_methods()
 
 
 def test_the_mutator_protocols_are_a_usable_source_of_truth() -> None:
@@ -339,6 +328,7 @@ def test_the_mutator_protocols_are_a_usable_source_of_truth() -> None:
 
     assert "torrents_pause" in methods
     assert "torrents_delete" in methods
+    assert "torrents_add" in methods
     assert len(methods) >= 5
 
 

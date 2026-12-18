@@ -11,13 +11,18 @@ not only nominally.
 
 from __future__ import annotations
 
+import ast
 import inspect
+from pathlib import Path
 
+import qbit_core
+import qbit_ops
 from qbit_core.qbit.protocols import (
     QbitAppInfoReader,
     QbitBulkTorrentMutator,
     QbitClient,
     QbitDestructiveMutator,
+    QbitTorrentImportMutator,
     QbitTorrentMutator,
     QbitTorrentReader,
     QbitTrackerMutator,
@@ -25,7 +30,15 @@ from qbit_core.qbit.protocols import (
     QbitTransferSettingsMutator,
     QbitTransferSettingsReader,
 )
-from tests.support import FakeQbitClient
+from tests.support import (
+    FakeQbitClient,
+    declared_client_methods,
+    mutating_client_methods,
+)
+
+# The module that builds the real library client: it calls the library's
+# own login, which no protocol declares.
+_CLIENT_ADAPTER = Path("qbit_core") / "qbit" / "client.py"
 
 # Static (pyright-checked) structural conformance: never executed, but
 # `make check`'s `pyright` step fails to type-check this module if
@@ -44,6 +57,7 @@ _typed_as_app_info_reader: QbitAppInfoReader = FakeQbitClient()
 _typed_as_torrent_mutator: QbitTorrentMutator = FakeQbitClient()
 _typed_as_destructive_mutator: QbitDestructiveMutator = FakeQbitClient()
 _typed_as_tracker_mutator: QbitTrackerMutator = FakeQbitClient()
+_typed_as_import_mutator: QbitTorrentImportMutator = FakeQbitClient()
 _typed_as_bulk_torrent_mutator: QbitBulkTorrentMutator = FakeQbitClient()
 _typed_as_full_client: QbitClient = FakeQbitClient()
 
@@ -60,6 +74,7 @@ def test_fake_qbit_client_conforms_to_every_focused_protocol() -> None:
     assert isinstance(fake, QbitTorrentMutator)
     assert isinstance(fake, QbitDestructiveMutator)
     assert isinstance(fake, QbitTrackerMutator)
+    assert isinstance(fake, QbitTorrentImportMutator)
     assert isinstance(fake, QbitBulkTorrentMutator)
     assert isinstance(fake, QbitClient)
 
@@ -153,6 +168,7 @@ def test_protocols_contain_only_methods_actually_consumed() -> None:
         "torrents_add_trackers",
         "torrents_remove_trackers",
         "torrents_edit_tracker",
+        "torrents_add",
         "transfer_speed_limits_mode",
         "transfer_set_speed_limits_mode",
         "app_preferences",
@@ -168,6 +184,7 @@ def test_protocols_contain_only_methods_actually_consumed() -> None:
         QbitAppInfoReader,
         QbitTorrentMutator,
         QbitDestructiveMutator,
+        QbitTorrentImportMutator,
         QbitTrackerMutator,
     ):
         declared_methods.update(
@@ -240,3 +257,49 @@ def test_transfer_settings_reader_cannot_write() -> None:
     for write in ("transfer_set_speed_limits_mode", "app_set_preferences"):
         assert not hasattr(QbitTransferSettingsReader, write)
         assert not hasattr(QbitTorrentMutator, write)
+
+
+def _client_calls(root: Path) -> dict[str, set[str]]:
+    """Method names called on a `client` or `.client`/`._client` object,
+    by source file under `root`, adapter module excluded."""
+    calls: dict[str, set[str]] = {}
+    for path in sorted(root.rglob("*.py")):
+        if str(path).endswith(str(_CLIENT_ADAPTER)):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+            ):
+                continue
+            receiver = node.func.value
+            name = (
+                receiver.id
+                if isinstance(receiver, ast.Name)
+                else (
+                    receiver.attr
+                    if isinstance(receiver, ast.Attribute)
+                    else None
+                )
+            )
+            if name in {"client", "_client"}:
+                calls.setdefault(node.func.attr, set()).add(path.name)
+    return calls
+
+
+def test_every_client_call_in_production_is_declared_by_a_protocol() -> None:
+    """A mutation is what a protocol says it is, so a call no protocol
+    declares is a mutation the other guards cannot see."""
+    calls = {}
+    for root in (
+        Path(qbit_core.__file__).parent,
+        Path(qbit_ops.__file__).parent,
+    ):
+        for method, files in _client_calls(root).items():
+            calls.setdefault(method, set()).update(files)
+
+    declared = declared_client_methods()
+    assert {"torrents_info", "torrents_add"} <= calls.keys(), "vacuous scan"
+    undeclared = {m: f for m, f in calls.items() if m not in declared}
+    assert not undeclared, f"client calls no protocol declares: {undeclared}"
+    assert {"torrents_add", "torrents_delete"} <= mutating_client_methods()

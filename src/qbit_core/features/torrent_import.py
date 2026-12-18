@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.qbit.fields import get_field_as_string
+from qbit_core.qbit.protocols import QbitTorrentImportMutator
 from qbit_core.shared.bencode import BencodeError, decode_torrent
 
 __all__ = [
@@ -355,7 +356,7 @@ def plan_torrent_import(
 
 
 def apply_torrent_import(
-    client: Any,
+    client: QbitTorrentImportMutator,
     plan: TorrentImportPlan,
     *,
     save_path: str | None = None,

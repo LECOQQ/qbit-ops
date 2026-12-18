@@ -12,14 +12,9 @@ import json
 
 import pytest
 
-from qbit_core.qbit.protocols import (
-    QbitDestructiveMutator,
-    QbitTorrentMutator,
-    QbitTrackerMutator,
-)
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.mcp import tools
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_torrent, mutating_client_methods
 
 SECRET_PASSKEY = "SUPER_SECRET_PASSKEY_918273"
 PASSKEY_URL = f"https://tracker.example/announce/{SECRET_PASSKEY}"
@@ -165,17 +160,8 @@ def test_no_mcp_tool_can_mutate() -> None:
     define what mutation *is* -- not against a list of method names
     someone has to remember to update.
     """
-    mutating = {
-        name
-        for protocol in (
-            QbitTorrentMutator,
-            QbitDestructiveMutator,
-            QbitTrackerMutator,
-        )
-        for name in dir(protocol)
-        if not name.startswith("_")
-    }
-    assert mutating, "expected mutator protocols to expose methods"
+    mutating = mutating_client_methods()
+    assert {"torrents_add", "app_set_preferences"} <= mutating
 
     source = (tools.__file__,)
     for path in source:
