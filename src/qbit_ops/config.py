@@ -25,9 +25,14 @@ APP_ENV_FILE_VARIABLE = "QBIT_OPS_ENV_FILE"
 APP_CONFIG_DIR = "qbit-ops"
 # The only names a working-directory `.env` may set.
 PROJECT_ENV_VARIABLES = (*CONNECTION_VARIABLES, SMALL_CAPS_TITLES_VARIABLE)
-# The names that pick the file to read: no file may set them, or the file
-# read would change from one pass to the next.
-_FILE_CHOOSERS = (APP_ENV_FILE_VARIABLE, "XDG_CONFIG_HOME", "HOME")
+# The names that decide which file is read, or whether: no file may set
+# them, or what is read would change from one pass to the next.
+_FILE_CHOOSERS = (
+    APP_ENV_FILE_VARIABLE,
+    "XDG_CONFIG_HOME",
+    "HOME",
+    "PYTHON_DOTENV_DISABLED",
+)
 _DOTENV_OFF = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED
 
 # The connection names of the working-directory `.env` the last pass left
