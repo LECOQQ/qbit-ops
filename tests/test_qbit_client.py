@@ -574,6 +574,11 @@ class _FakeQbit:
         """`(method, path)` to the `(status, body)` it is answered with."""
         self.revoked = False
         """Once set, every request but the scheme probe is answered 403."""
+        self.echo: int | None = None
+        """Once set, a server that sends back what it received: every request
+        but the scheme probe and the `echo_skip` paths is answered with this
+        status, the received headers as body, as a header and as reason."""
+        self.echo_skip: set[str] = set()
         fake = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -594,6 +599,22 @@ class _FakeQbit:
                 answered = fake.answers.get((self.command, self.path))
                 if fake.revoked and self.command != "HEAD":
                     answered = (403, b"Forbidden")
+                if (
+                    fake.echo is not None
+                    and self.command != "HEAD"
+                    and self.path not in fake.echo_skip
+                ):
+                    sent = self.headers.get("Authorization") or ""
+                    echoed = "\n".join(
+                        f"{name}: {value}"
+                        for name, value in self.headers.items()
+                    ).encode()
+                    self.send_response(fake.echo, sent.replace("\n", " "))
+                    self.send_header("X-Echo", sent)
+                    self.send_header("Content-Length", str(len(echoed)))
+                    self.end_headers()
+                    self.wfile.write(echoed)
+                    return
                 if answered is not None:
                     self.send_response(answered[0])
                     self.send_header("Content-Length", str(len(answered[1])))
@@ -949,6 +970,24 @@ def test_a_redirect_whose_body_cannot_be_read_is_still_retried(
     ]
 
 
+def test_a_redirect_whose_body_cannot_be_read_is_still_retried_with_a_key(
+    fakes: _Fakes,
+) -> None:
+    """The masking hook reads the body before the library does: a read that
+    fails there must reach the library's own handling, not stop it."""
+    fakes.tls.routes[_VERSION] = (307, fakes.tls.url("https", "/hop"))
+    fakes.tls.cut_short = 1
+    config = _key_config(fakes.tls, f"https://127.0.0.1:{fakes.tls.port}")
+
+    create_qbit_client(config, request_timeout=0.5)
+
+    assert fakes.tls.requests == [
+        ("GET", _VERSION[1]),
+        ("GET", _VERSION[1]),
+        ("GET", "/hop"),
+    ]
+
+
 class _BodyThatMustNotBeRead:
     closed = False
 
@@ -1157,6 +1196,21 @@ def test_a_refused_login_shows_nothing_of_the_server_or_the_credentials(
     trace = "".join(traceback.format_exception(error))
     assert expected.__name__ in trace
     assert _MARK not in trace
+
+
+@pytest.mark.parametrize("status", [400, 404, 500])
+def test_a_login_that_fails_otherwise_keeps_the_server_body_out_of_the_trace(
+    login_server: _LoginServer, status: int
+) -> None:
+    """The password is not masked in a response (a common word would damage
+    valid data), so the cause that carries the received body is dropped."""
+    login_server.status = status
+    login_server.body = f"echo body-{_MARK}".encode()
+
+    error = _refusal(login_server.config)
+
+    assert isinstance(error, QbitConnectionError)
+    assert _MARK not in "".join(traceback.format_exception(error))
 
 
 @pytest.mark.parametrize(
@@ -1424,6 +1478,61 @@ def test_a_version_that_takes_a_key_is_accepted(
     assert [(m, p) for m, p, _ in fake.received if m != "HEAD"] == [_VERSION]
 
 
+@pytest.mark.parametrize("version", [b" 2.14.1\n", b"\t2.17 "])
+def test_a_version_with_whitespace_around_it_is_a_version(
+    fakes: _Fakes, version: bytes
+) -> None:
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, version)
+
+    create_qbit_client(_key_config(fake), request_timeout=5.0)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"   ",
+        b"<html><body>Welcome to nginx 1.2</body></html>",
+        b"nginx 1.2",
+        b"2.14.1 and more",
+        b"Ok.",
+    ],
+)
+def test_an_answer_that_is_not_a_version_is_not_a_good_key(
+    fakes: _Fakes, body: bytes
+) -> None:
+    """A proxy page or an empty answer proves nothing about the key, and a
+    number inside a page is not the Web API version."""
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, body)
+
+    error = _refusal(_key_config(fake))
+
+    assert type(error) is QbitConnectionError
+    assert "did not answer like qBittorrent" in str(error)
+    assert "QBIT_HOST" in str(error)
+    assert not any(word in str(error) for word in ("nginx", "html", "2.14.1"))
+    assert _no_login(fake)
+
+
+def test_a_client_library_without_the_key_attribute_fails_before_sending(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _WithoutKey(qbittorrentapi.Client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            del self._api_key
+
+    monkeypatch.setattr(qbittorrentapi, "Client", _WithoutKey)
+
+    error = _refusal(_key_config(fakes.plain_front))
+
+    assert type(error) is QbitConnectionError
+    assert "qbittorrent-api" in str(error)
+    assert fakes.plain_front.received == []
+
+
 def test_an_unreachable_server_is_a_connection_failure_with_a_key() -> None:
     config = _closed_port_config()
     config = QbitConfig(host=config.host, api_key=_KEY)
@@ -1563,6 +1672,81 @@ def test_the_key_is_in_no_output_whatever_refuses_it(
     ]
     assert stored == [], "the key reached a cache or a state file"
     assert _no_login(fakes.plain_front) and _no_login(fakes.tls)
+
+
+_ECHOES = [
+    # (status, from the opening?) -- a server that sends back what it got.
+    (200, True),
+    (400, True),
+    (401, True),
+    (403, True),
+    (404, True),
+    (500, True),
+    (200, False),
+    (500, False),
+]
+
+
+@pytest.mark.parametrize(("status", "from_opening"), _ECHOES)
+def test_a_server_that_echoes_what_it_received_gets_the_key_back_nowhere(
+    fakes: _Fakes,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    status: int,
+    from_opening: bool,
+) -> None:
+    """The key is masked where the response enters, so no text built from
+    it (an error, a doctor report, the MCP server's log, the TUI) carries
+    it, whether the server answers the opening or only what comes after."""
+    pytest.importorskip("mcp")
+    import qbit_ops.mcp.server as mcp_server
+
+    fake = fakes.plain_front
+    fake.echo = status
+    if not from_opening:
+        fake.echo_skip = {_VERSION[1]}
+    monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{fake.port}")
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+    seen: list[str] = []
+
+    for command in (
+        ["torrents", "list"],
+        ["status"],
+        ["status", "--format", "json"],
+        ["backup", "export"],
+        ["doctor"],
+        ["doctor", "--format", "json"],
+        ["doctor", "--format", "csv"],
+    ):
+        result = runner.invoke(app, command)
+        seen += [result.stdout, result.stderr, _chain(result.exception)]
+        seen.append(repr(error_boundary.last_app_error))
+
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+    with pytest.raises(Exception, match="Error executing tool") as raised:
+        asyncio.run(mcp_server.server.call_tool("library_summary", {}))
+    seen += [_chain(raised.value), caplog.text, capfd.readouterr().err]
+
+    controller = _tui_controller(_key_config(fake))
+    try:
+        controller.refresh()
+    except Exception as unclassified:  # noqa: BLE001
+        seen.append(_chain(unclassified))
+    seen.append(repr(controller.state))
+    if from_opening:
+        seen.append(_chain(_refusal(_key_config(fake))))
+    else:
+        client = create_qbit_client(_key_config(fake), request_timeout=5.0)
+        with pytest.raises(Exception) as later:  # noqa: B017
+            client.torrents_info()
+        seen.append(_chain(later.value))
+
+    assert "".join(seen) != ""
+    assert _KEY not in "\n".join(seen)
+    assert _no_login(fake)
 
 
 @pytest.mark.parametrize(
