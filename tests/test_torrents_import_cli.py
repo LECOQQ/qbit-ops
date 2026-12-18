@@ -447,7 +447,7 @@ def test_import_server_text_reaches_neither_text_nor_json_unsafe(
     assert result.exit_code == ExitCode.ERROR
 
 
-@pytest.mark.parametrize("answer_kind", ["fails", "partial"])
+@pytest.mark.parametrize("answer_kind", ["fails", "partial", "pending"])
 @pytest.mark.parametrize("assume_yes", [True, False])
 def test_import_refused_screen_never_says_applied(
     runner: CliRunner,
@@ -460,11 +460,12 @@ def test_import_refused_screen_never_says_applied(
     first = _write_torrent(tmp_path, "a")
     _write_torrent(tmp_path, "b")
     answer: Any = "Fails."
-    if answer_kind == "partial":
+    if answer_kind != "fails":
+        # "partial": one added, one refused; "pending": one added, one held.
         answer = {
             "success_count": 1,
-            "failure_count": 1,
-            "pending_count": 0,
+            "failure_count": int(answer_kind == "partial"),
+            "pending_count": int(answer_kind == "pending"),
             "added_torrent_ids": [decode_torrent(first.read_bytes()).info_hash],
         }
     configure_qbit_backend(client=FakeQbitClient(torrents_add_answer=answer))

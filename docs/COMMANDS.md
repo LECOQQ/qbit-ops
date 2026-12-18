@@ -899,8 +899,9 @@ qbit-ops torrents import archive.zip --no-dry-run --yes   # actually import
   as one torrent of a batch (20 files) is added, so a partly refused
   batch cannot be seen there and its torrents are reported as imported.
   When not every torrent is imported, the summary reads `INCOMPLETE`
-  instead of `APPLIED`, and the error text of the server is shown with
-  addresses removed and cut to a short length.
+  instead of `APPLIED`. The reason of an HTTP refusal is shown with
+  addresses removed and cut to a short length; a connection that was
+  cut or timed out is shown by its error type only.
 - Exit code is non-zero if nothing is importable, an API call fails,
   qBittorrent refuses or leaves pending any torrent of the import, or
   any invalid file was found -- even in dry-run, so a broken input is
