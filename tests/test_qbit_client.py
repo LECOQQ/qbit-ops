@@ -711,14 +711,25 @@ def test_request_after_login_redirected_to_http_is_refused(
     assert fakes.tls.requests.count((method, path)) == 2
 
 
+@pytest.mark.parametrize(
+    "location",
+    [
+        "http://name:fake@[invalid/X?Q=1",  # malformed host
+        "/caf\xe9/X?Q=1",  # not UTF-8 once the bytes are read
+        "https://invalid:99999/X?Q=1",  # port out of range
+        "https://invalid:name/X?Q=1",  # port that is not a number
+        "ftp://invalid/X?Q=1",  # a scheme `requests` cannot send
+    ],
+)
 def test_an_unreadable_redirect_target_from_https_is_refused_not_retried(
-    fakes: _Fakes,
+    fakes: _Fakes, location: str
 ) -> None:
-    """A `Location` that cannot be parsed could be a redirect to http: it is
-    refused the same way, once, without naming the target or the path the
-    client was configured with."""
+    """A `Location` that `requests` cannot read could be a redirect to http,
+    and its failure would be retried as an outage: it is refused the same
+    way, once, without naming the target or the path the client was
+    configured with."""
     login = f"/PRIVATE-SOURCE{_LOGIN}"
-    fakes.tls.routes[("POST", login)] = (307, "http://name:fake@[invalid/X?Q=1")
+    fakes.tls.routes[("POST", login)] = (307, location)
     config = QbitConfig(
         host=f"https://127.0.0.1:{fakes.tls.port}/PRIVATE-SOURCE",
         username="fake-user",
