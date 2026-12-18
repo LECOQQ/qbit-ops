@@ -1398,6 +1398,51 @@ def test_a_key_that_cannot_be_a_header_is_refused_before_sending(
     assert fakes.plain_front.received == []
 
 
+@pytest.mark.parametrize("bad", ["qbt_a\nb", "qbt_\u4e2dx"])
+def test_a_key_that_cannot_be_sent_is_a_configuration_error_everywhere(
+    fakes: _Fakes,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    caplog: pytest.LogCaptureFixture,
+    bad: str,
+) -> None:
+    """Found at load, before anything is sent, and said as a configuration
+    error (exit code 3) by the commands, the TUI and the MCP server, never
+    as an internal error, and without the key."""
+    pytest.importorskip("mcp")
+    import qbit_ops.mcp.server as mcp_server
+
+    monkeypatch.setenv(
+        "QBIT_HOST", f"http://127.0.0.1:{fakes.plain_front.port}"
+    )
+    monkeypatch.setenv("QBIT_API_KEY", bad)
+    seen: list[str] = []
+
+    for command in (["status"], ["torrents", "list"], ["doctor"]):
+        result = runner.invoke(app, command)
+        seen += [result.stdout, result.stderr, _chain(result.exception)]
+        shown = result.stdout + result.stderr
+        # Each command keeps its own code for a configuration error, as
+        # for a missing host: 3 for `status`, 2 for `doctor`, 1 otherwise.
+        assert result.exit_code == {"status": 3, "doctor": 2}.get(command[0], 1)
+        assert "QBIT_API_KEY" in shown
+        assert "Internal error" not in shown
+
+    controller = TuiController()
+    controller.refresh()
+    assert controller.state.connection is ConnectionState.CONFIG_FAILED
+    seen.append(repr(controller.state.last_error))
+
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+    with pytest.raises(Exception, match="Error executing tool") as raised:
+        asyncio.run(mcp_server.server.call_tool("library_summary", {}))
+    seen += [_chain(raised.value), caplog.text]
+
+    assert "QBIT_API_KEY" in "\n".join(seen)
+    assert "qbt_" not in "\n".join(seen)
+    assert fakes.plain_front.received == []
+
+
 def test_a_redirect_to_http_never_gets_the_key(fakes: _Fakes) -> None:
     fakes.tls.routes[_VERSION] = (307, fakes.plain_target.url("http", "/hop"))
 
