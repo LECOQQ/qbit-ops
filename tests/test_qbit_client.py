@@ -52,6 +52,7 @@ from qbit_core.qbit.client import (
 )
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
+from qbit_ops.tui.state import ConnectionState, TuiController
 
 _CONFIG = QbitConfig(
     host="http://qbit.example:8080", username="someone", password="s3cret"
@@ -569,6 +570,8 @@ class _FakeQbit:
         """Every `(method, path, lowercased headers)` received."""
         self.answers: dict[tuple[str, str], tuple[int, bytes]] = {}
         """`(method, path)` to the `(status, body)` it is answered with."""
+        self.revoked = False
+        """Once set, every request but the scheme probe is answered 403."""
         fake = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -587,6 +590,8 @@ class _FakeQbit:
                 )
                 fake.seen.append((self.path, body, self.headers.get("Cookie")))
                 answered = fake.answers.get((self.command, self.path))
+                if fake.revoked and self.command != "HEAD":
+                    answered = (403, b"Forbidden")
                 if answered is not None:
                     self.send_response(answered[0])
                     self.send_header("Content-Length", str(len(answered[1])))
@@ -1440,3 +1445,52 @@ def test_an_untrusted_certificate_is_named_apart_from_an_unreachable_host(
     assert type(error) is QbitConnectionError
     assert "certificate" in str(error)
     assert fakes.tls.received == []
+
+
+def _tui_controller(config: QbitConfig) -> TuiController:
+    return TuiController(
+        client_factory=lambda: create_qbit_client(config, request_timeout=5.0)
+    )
+
+
+def _non_probe(fake: _FakeQbit) -> list[tuple[str, str]]:
+    return [(m, p) for m, p, _ in fake.received if m != "HEAD"]
+
+
+def test_the_tui_sends_a_refused_key_once_and_never_logs_in(
+    fakes: _Fakes,
+) -> None:
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (403, b"Forbidden")
+    controller = _tui_controller(_key_config(fake))
+
+    for _ in range(3):
+        controller.refresh()
+    with pytest.raises(QbitAuthenticationError):
+        controller.collect_instance_lists()
+    with pytest.raises(QbitAuthenticationError):
+        controller.collect_transfer_rates()
+
+    assert controller.state.connection is ConnectionState.AUTH_FAILED
+    assert _non_probe(fake) == [_VERSION]
+
+
+def test_a_key_revoked_on_an_open_session_stops_the_tui_at_one_refusal(
+    fakes: _Fakes,
+) -> None:
+    fake = fakes.plain_front
+    controller = _tui_controller(_key_config(fake))
+    with controller._remote_operation():
+        pass  # the key is accepted and the session is open
+    fake.revoked = True
+    before = len(fake.received)
+
+    for _ in range(3):
+        controller.refresh()
+
+    assert controller.state.connection is ConnectionState.AUTH_FAILED
+    assert controller.state.last_error is not None
+    assert controller.state.last_error.category is ErrorCategory.AUTHENTICATION
+    refused = fake.received[before:]
+    assert len(refused) == 1
+    assert _no_login(fake)

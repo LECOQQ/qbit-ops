@@ -404,9 +404,11 @@ async def test_the_internal_error_banner_is_painted_as_written(
     assert make_control_characters_visible(text) in painted
 
 
+@pytest.mark.parametrize("api_key", ["", "qbt_" + "text" + "-test-" + "marker"])
 @pytest.mark.parametrize("kind", sorted(VALUES))
 async def test_the_connection_form_paints_a_server_reply_as_written(
     kind: str,
+    api_key: str,
     monkeypatch: pytest.MonkeyPatch,
     isolated_target: Path,  # noqa: F811
 ) -> None:
@@ -416,7 +418,7 @@ async def test_the_connection_form_paints_a_server_reply_as_written(
 
     async with app.run_test(size=(140, 40)) as pilot:
         await _settle(app, pilot)
-        await _fill_form(app, pilot)
+        await _fill_form(app, pilot, api_key=api_key)
         await _press_save(app, pilot)
         painted = _painted(app, _form(app))
 

@@ -22,6 +22,7 @@ from qbit_ops.config import (
     _forget_project_env_history,
     collect_masking_sources,
     describe_connection_config_source,
+    get_user_env_file,
     load_qbit_config,
     load_small_caps_titles_preference,
     take_ignored_connection_variables,
@@ -964,6 +965,34 @@ def test_doctor_names_no_file_when_the_shell_supplied_every_value(
 
     assert "Configuration loaded successfully." in result.stdout
     assert ".env" not in result.stdout
+
+
+@pytest.mark.parametrize("place", ["explicit", "user", "project"])
+def test_a_config_file_that_is_not_utf8_is_a_config_error_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    secret = "sécret"
+    content = f"QBIT_HOST=http://h:1\nQBIT_PASSWORD={secret}\n".encode(
+        "latin-1"
+    )
+    if place == "explicit":
+        target = tmp_path / "explicit.env"
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(target))
+    elif place == "user":
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        target = get_user_env_file()
+    else:
+        monkeypatch.chdir(tmp_path)
+        target = tmp_path / ".env"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+
+    with pytest.raises(ConfigError) as caught:
+        load_qbit_config()
+
+    assert str(target) in str(caught.value)
+    assert secret not in str(caught.value)
+    assert caught.value.__cause__ is None
 
 
 def _write_env_file(path: Path) -> None:

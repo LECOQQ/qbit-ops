@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from qbit_core.config import ANY_CREDENTIALS
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.status import (
     InstanceStats,
@@ -21,6 +22,7 @@ from qbit_core.features.status import (
     collect_instance_stats_delta,
 )
 from qbit_core.qbit.client import create_qbit_client as _create_qbit_client
+from qbit_core.qbit.client import is_request_refused
 from qbit_ops.config import load_qbit_config
 
 __all__ = [
@@ -64,6 +66,12 @@ def classify_recoverable_qbit_failure(
     """
     if isinstance(error, QbitAuthenticationError):
         return RecoverableFailure("authentication_failed", str(error))
+    if is_request_refused(error):
+        # The library's text is the server's to word; ours names the variables.
+        return RecoverableFailure(
+            "authentication_failed",
+            f"qBittorrent refused the request. Check {ANY_CREDENTIALS}.",
+        )
     if isinstance(error, QbitConnectionError | OSError):
         return RecoverableFailure("qbittorrent_unavailable", str(error))
     return None

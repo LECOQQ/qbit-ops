@@ -1,6 +1,8 @@
 """Load qBittorrent connection settings from the environment."""
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -162,7 +164,9 @@ def _resolve() -> _Resolution:
         env_file = Path(explicit_env_file).expanduser()
         off = os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold()
         read = DotEnv(env_file, encoding="utf-8", override=False)
-        take(env_file, {} if off in _DOTENV_OFF else read.dict(), True)
+        with _readable(env_file):
+            values = {} if off in _DOTENV_OFF else read.dict()
+        take(env_file, values, True)
     else:
         claimed = False
         user_env_file = get_user_env_file()
@@ -174,7 +178,8 @@ def _resolve() -> _Resolution:
             if not env_file.is_file():
                 continue
             if env_file == user_env_file:
-                values = dotenv_values(env_file)
+                with _readable(env_file):
+                    values = dotenv_values(env_file)
             else:
                 project_file = env_file
                 values = _read_project_env(env_file)
@@ -241,13 +246,24 @@ def _read_project_env(env_file: Path) -> dict[str, str | None]:
     variables into a value this process then sends credentials to, so it
     stays literal. Loading, `doctor` and `init` all read it through here.
     """
+    with _readable(env_file):
+        values = dotenv_values(env_file, interpolate=False)
     return {
         variable: value
-        for variable, value in dotenv_values(
-            env_file, interpolate=False
-        ).items()
+        for variable, value in values.items()
         if variable in PROJECT_ENV_VARIABLES
     }
+
+
+@contextmanager
+def _readable(env_file: Path) -> Iterator[None]:
+    """Turn a file that is not UTF-8 text into a `ConfigError` naming it.
+
+    What the file holds stays out of the message: it may be a secret."""
+    try:
+        yield
+    except UnicodeDecodeError:
+        raise ConfigError(f"{env_file} is not valid UTF-8 text.") from None
 
 
 def take_ignored_connection_variables() -> tuple[str, ...]:

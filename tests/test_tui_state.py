@@ -11,6 +11,7 @@ import dataclasses
 from typing import Any, cast
 
 import pytest
+import qbittorrentapi
 
 from qbit_core.errors import (
     ErrorCategory,
@@ -364,6 +365,41 @@ def test_authentication_failure_becomes_blocking() -> None:
     assert controller.state.connection is ConnectionState.AUTH_FAILED
     assert controller.state.last_error is not None
     assert controller.state.last_error.category is ErrorCategory.AUTHENTICATION
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_key_refused_on_an_open_session_is_a_refusal_not_an_outage(
+    status: int,
+) -> None:
+    """A key revoked mid-session answers a read 401 or 403, with no login
+    to refuse: it must stop the refresh, not read as an unreachable host
+    retried for ever."""
+    server_text = "the server's own words"
+    refused = {
+        401: qbittorrentapi.HTTP401Error,
+        403: qbittorrentapi.HTTP403Error,
+    }[status](server_text)
+    client = FlakyQbitClient(torrents=[make_torrent()])
+    logins = 0
+
+    def factory() -> Any:
+        nonlocal logins
+        logins += 1
+        return client
+
+    controller = TuiController(client_factory=factory)
+    controller.refresh()
+    client.next_torrents_info_error = refused
+
+    controller.refresh()
+    controller.refresh()
+
+    assert controller.state.connection is ConnectionState.AUTH_FAILED
+    assert controller.state.last_error is not None
+    assert controller.state.last_error.category is ErrorCategory.AUTHENTICATION
+    assert "QBIT_API_KEY" in controller.state.last_error.message
+    assert server_text not in controller.state.last_error.message
+    assert logins == 1
 
 
 def test_authentication_failure_on_first_refresh_also_blocks() -> None:

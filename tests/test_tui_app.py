@@ -5573,7 +5573,7 @@ async def test_down_from_the_last_setup_control_wraps_to_the_first() -> None:
         await pilot.pause()
 
         seen: list[str | None] = []
-        for _ in range(5):
+        for _ in range(6):
             await pilot.press("down")
             await pilot.pause()
             seen.append(_focused_id(app))

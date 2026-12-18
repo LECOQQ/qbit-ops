@@ -62,11 +62,13 @@ def _answer_prompts(
     hosts: list[str] | None = None,
     users: list[str] | None = None,
     passwords: list[str] | None = None,
+    keys: list[str] | None = None,
 ) -> None:
     queues = {
         "line": list(hosts or [HOST]),
         "user": list(users or [USER]),
         "password": list(passwords or [PASSWORD]),
+        "key": list(keys or [""] * 10),
     }
 
     def _prompt_line(label: str, *, default: str | None = None) -> str:
@@ -74,6 +76,8 @@ def _answer_prompts(
         return queue.pop(0)
 
     def _prompt_secret(label: str) -> str:
+        if label.startswith("API key"):
+            return queues["key"].pop(0)
         return queues["password"].pop(0)
 
     monkeypatch.setattr("qbit_ops.cli.rendering.prompt_line", _prompt_line)
@@ -235,6 +239,81 @@ def test_init_writes_the_three_answers_at_the_user_config_path(
         "a star helps other people find it."
     )
     assert expected_notice in result.stdout
+
+
+_KEY = "qbt_" + "init" + "-test-" + "marker"
+
+
+def test_init_with_a_key_asks_for_no_user_and_writes_only_the_key(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _answer_prompts(monkeypatch, keys=[_KEY], users=[], passwords=[])
+    attempts = _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert attempts == [QbitConfig(host=HOST, api_key=_KEY)]
+    assert load_qbit_config() == QbitConfig(host=HOST, api_key=_KEY)
+    assert stat.S_IMODE(isolated_target.stat().st_mode) == ENV_FILE_MODE
+    assert _KEY not in result.stdout + result.stderr
+
+
+def test_switching_to_a_password_with_force_drops_the_old_key(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _answer_prompts(monkeypatch, keys=[_KEY])
+    _connection(monkeypatch)
+    runner.invoke(app, ["init"])
+    _answer_prompts(monkeypatch)
+
+    result = runner.invoke(app, ["init", "--force"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert _KEY not in isolated_target.read_text()
+    assert load_qbit_config() == QbitConfig(
+        host=HOST, username=USER, password=PASSWORD
+    )
+
+
+def test_a_key_that_cannot_be_a_header_is_asked_again(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _answer_prompts(
+        monkeypatch,
+        hosts=[HOST, HOST],
+        keys=["qbt_a\u4e2db", _KEY],
+        users=[],
+        passwords=[],
+    )
+    attempts = _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert attempts == [QbitConfig(host=HOST, api_key=_KEY)]
+    assert "qbt_a" not in result.stdout + result.stderr
+
+
+def test_an_exported_key_is_named_as_beating_the_saved_password(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+
+    result = runner.invoke(app, ["init"])
+
+    assert "QBIT_API_KEY" in result.stderr
+    assert _KEY not in result.stdout + result.stderr
 
 
 def test_the_written_file_is_owner_only(
