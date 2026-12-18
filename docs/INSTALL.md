@@ -107,7 +107,11 @@ qbit-ops --install-completion
 For bash, zsh, fish or PowerShell. Commands, options, and the options
 whose values are a fixed set all complete; an upgrade needs no
 reinstall. Your own categories, tags and tracker hosts complete too,
-from a cache that fills as you use the tool.
+from a cache that fills as you use the tool. It is one file,
+`completion.json`, in `$XDG_CACHE_HOME/qbit-ops/` (`~/.cache/qbit-ops/`
+by default), readable by you only. An older
+`.qbit-ops-completion-cache.json` next to a `.env` is no longer read:
+delete it by hand.
 
 ## ⬆️ Upgrading
 

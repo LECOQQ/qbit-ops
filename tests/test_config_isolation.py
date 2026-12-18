@@ -78,3 +78,15 @@ def test_the_env_file_override_points_at_a_path_that_cannot_exist() -> None:
 
     assert override is not None
     assert not Path(override).exists()
+
+
+def test_the_completion_cache_cannot_reach_a_real_cache_directory() -> None:
+    """An operator's own `XDG_CACHE_HOME` would otherwise take the cache
+    the suite writes into their real home."""
+    import os
+
+    from qbit_ops.cli.completion_cache import cache_file_path
+
+    isolated_home = Path(os.environ["HOME"])
+
+    assert cache_file_path().is_relative_to(isolated_home)

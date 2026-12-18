@@ -28,11 +28,11 @@ from qbit_core.errors import QbitConnectionError
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
 from qbit_ops.cli.completion_cache import (
+    cache_file_path,
     mark_cold_start_probe_failed,
     merge_instance_vocabulary,
     read_instance_vocabulary,
 )
-from qbit_ops.config import APP_ENV_FILE_VARIABLE
 from tests.support import FakeQbitClient, make_config, make_torrent
 from tests.test_cli_completion import _complete
 
@@ -48,10 +48,10 @@ def _isolated_cache_location(
     """Give every test in this file its own cache file.
 
     Without this, all tests would share the one cache file the
-    session-wide isolation fixture points `QBIT_OPS_ENV_FILE` at for
-    the whole suite.
+    session-wide isolation fixture points `XDG_CACHE_HOME` at for the
+    whole suite.
     """
-    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(tmp_path / ".env"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
 
 
 # --- acceptance: cache hit never touches the network --------------------------
@@ -275,24 +275,15 @@ def test_a_successful_command_clears_a_prior_probe_witness(
 # --- acceptance criterion 5: per-instance isolation ---------------------------
 
 
-def test_two_env_files_never_share_completions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configure_qbit_backend
-) -> None:
-    seedbox_env = tmp_path / "seedbox" / ".env"
-    nas_env = tmp_path / "nas" / ".env"
-
-    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(seedbox_env))
+def test_two_hosts_never_share_completions(configure_qbit_backend) -> None:
     merge_instance_vocabulary(
         "http://seedbox.example:8080", categories=["Linux"]
     )
-
-    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(nas_env))
     merge_instance_vocabulary("http://nas.example:8080", categories=["Movies"])
 
     configure_qbit_backend(config=make_config(host="http://nas.example:8080"))
     assert _complete("qbit-ops torrents list --category ", 4) == ["Movies"]
 
-    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(seedbox_env))
     configure_qbit_backend(
         config=make_config(host="http://seedbox.example:8080")
     )
@@ -303,9 +294,10 @@ def test_two_env_files_never_share_completions(
 
 
 def test_a_corrupted_cache_file_completes_as_if_empty(
-    tmp_path: Path, configure_qbit_backend
+    configure_qbit_backend,
 ) -> None:
-    (tmp_path / ".qbit-ops-completion-cache.json").write_text("{not json")
+    cache_file_path().parent.mkdir(parents=True)
+    cache_file_path().write_text("{not json")
     calls = configure_qbit_backend(
         config=make_config(host=HOST),
         client_error=QbitConnectionError("unreachable"),
@@ -321,7 +313,7 @@ def test_a_corrupted_cache_file_completes_as_if_empty(
 
 
 def test_trackers_list_cache_never_carries_a_full_announce_url(
-    tmp_path: Path, runner, configure_qbit_backend
+    runner, configure_qbit_backend
 ) -> None:
     passkey_url = "https://tracker.example/announce/UNMISTAKABLE-PASSKEY123"
     client = FakeQbitClient(
@@ -333,9 +325,7 @@ def test_trackers_list_cache_never_carries_a_full_announce_url(
     result = runner.invoke(app, ["trackers", "list"])
     assert result.exit_code == 0
 
-    raw = (tmp_path / ".qbit-ops-completion-cache.json").read_text(
-        encoding="utf-8"
-    )
+    raw = cache_file_path().read_text(encoding="utf-8")
     assert "UNMISTAKABLE-PASSKEY123" not in raw
     for pattern in _gitleaks_tracker_passkey_patterns():
         assert not pattern.search(raw)

@@ -500,7 +500,7 @@ def test_export_output_failure_keeps_the_previous_export_and_leaves_no_temp(
     def _refuse(*_args: Any, **_kwargs: Any) -> None:
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    monkeypatch.setattr("qbit_core.features.backup.os.replace", _refuse)
+    monkeypatch.setattr("qbit_core.shared.private_file.os.replace", _refuse)
 
     result = runner.invoke(app, ["backup", "export", "--output", str(target)])
 
@@ -526,7 +526,7 @@ def test_export_output_qbittorrent_failure_keeps_the_previous_export(
 
 # --- write_export_file: temporary file ---------------------------------
 
-BACKUP_MODULE = "qbit_core.features.backup"
+PRIVATE_FILE_MODULE = "qbit_core.shared.private_file"
 TEMP_PREFIX = ".backup-export-"
 
 
@@ -558,7 +558,7 @@ class _WriteSpy:
 
 def _spy_on_writes(monkeypatch: pytest.MonkeyPatch, on_write: Any) -> None:
     monkeypatch.setattr(
-        f"{BACKUP_MODULE}.open",
+        f"{PRIVATE_FILE_MODULE}.open",
         lambda *args, **kwargs: _WriteSpy(
             builtins.open(*args, **kwargs), on_write
         ),
@@ -587,14 +587,14 @@ def _interrupt_before_creation(monkeypatch: pytest.MonkeyPatch) -> None:
     def _interrupt(*_args: Any, **_kwargs: Any) -> int:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(f"{BACKUP_MODULE}.os.open", _interrupt)
+    monkeypatch.setattr(f"{PRIVATE_FILE_MODULE}.os.open", _interrupt)
 
 
 def _interrupt_after_creation(monkeypatch: pytest.MonkeyPatch) -> None:
     def _interrupt(*_args: Any, **_kwargs: Any) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(f"{BACKUP_MODULE}.os.fchmod", _interrupt)
+    monkeypatch.setattr(f"{PRIVATE_FILE_MODULE}.os.fchmod", _interrupt)
 
 
 def _interrupt_during_write(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -608,7 +608,7 @@ def _interrupt_before_replace(monkeypatch: pytest.MonkeyPatch) -> None:
     def _interrupt(*_args: Any, **_kwargs: Any) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(f"{BACKUP_MODULE}.os.replace", _interrupt)
+    monkeypatch.setattr(f"{PRIVATE_FILE_MODULE}.os.replace", _interrupt)
 
 
 @pytest.mark.parametrize(
@@ -642,7 +642,9 @@ def test_interrupted_export_leaves_no_temp_and_keeps_the_previous_export(
 def test_export_with_a_taken_temp_name_fails_and_removes_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(f"{BACKUP_MODULE}.secrets.token_hex", lambda _n: "same")
+    monkeypatch.setattr(
+        f"{PRIVATE_FILE_MODULE}.secrets.token_hex", lambda _n: "same"
+    )
     foreign = tmp_path / f"{TEMP_PREFIX}same.tmp"
     foreign.write_text("someone else's", encoding="utf-8")
 

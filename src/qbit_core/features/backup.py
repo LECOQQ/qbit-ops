@@ -1,9 +1,6 @@
 """Export and restore qBittorrent instance state."""
 
 import json
-import os
-import secrets
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +22,7 @@ from qbit_core.qbit.fields import (
     get_field_as_tag_list,
     is_disabled_tracker,
 )
+from qbit_core.shared.private_file import write_private_text
 
 __all__ = [
     "BackupExportError",
@@ -94,32 +92,15 @@ def write_export_file(
 ) -> None:
     """Write an export to `path`, readable by `load_export_file`.
 
-    The export holds raw tracker announce URLs, so a temporary file with
-    a random name is created exclusively in the destination directory,
-    forced to `0600` before the first byte whatever the umask, then
-    `os.replace()`d over `path`: a failure or an interruption removes
-    the temporary file and keeps any previous export. A symlink at
-    `path` is replaced, never followed. A temporary name already taken
-    is an ordinary error and removes nothing.
+    The export holds raw tracker announce URLs, so it is written by
+    `write_private_text`: `0600` before the first byte, replaced
+    atomically, no leftover, and a temporary name already taken is an
+    ordinary error that removes nothing.
     """
     text = json.dumps(state, sort_keys=True, indent=None if compact else 2)
-    temp_path = path.parent / f".backup-export-{secrets.token_hex(16)}.tmp"
     try:
-        with open(
-            temp_path,
-            "x",
-            encoding="utf-8",
-            opener=lambda name, flags: os.open(name, flags, 0o600),
-        ) as handle:
-            os.fchmod(handle.fileno(), 0o600)
-            handle.write(text + "\n")
-        os.replace(temp_path, path)
-    except BaseException as error:
-        if not isinstance(error, FileExistsError):
-            with suppress(OSError):
-                temp_path.unlink()
-        if not isinstance(error, OSError):
-            raise
+        write_private_text(path, text + "\n", temp_prefix=".backup-export-")
+    except OSError as error:
         raise BackupExportError(
             f"Unable to write export file {path}: {error.strerror or error}"
         ) from error

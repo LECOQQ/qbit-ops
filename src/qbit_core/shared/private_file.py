@@ -1,0 +1,37 @@
+"""Write a text file only its owner can read."""
+
+import os
+import secrets
+from contextlib import suppress
+from pathlib import Path
+
+__all__ = ["write_private_text"]
+
+
+def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:
+    """Write `text` to `path`, readable by its owner only.
+
+    A temporary file with a random name is created exclusively in the
+    destination directory, forced to `0600` before the first byte
+    whatever the umask, then `os.replace()`d over `path`: a failure or an
+    interruption removes the temporary file and keeps any previous
+    content. A symlink at `path` is replaced, never followed. A
+    temporary name already taken raises `FileExistsError` and removes
+    nothing. Any `OSError` is raised as it is.
+    """
+    temp_path = path.parent / f"{temp_prefix}{secrets.token_hex(16)}.tmp"
+    try:
+        with open(
+            temp_path,
+            "x",
+            encoding="utf-8",
+            opener=lambda name, flags: os.open(name, flags, 0o600),
+        ) as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(text)
+        os.replace(temp_path, path)
+    except BaseException as error:
+        if not isinstance(error, FileExistsError):
+            with suppress(OSError):
+                temp_path.unlink()
+        raise

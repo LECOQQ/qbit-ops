@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+.qbit-ops-completion-cache.json
 .vscode
 AGENTS.md
 CLAUDE.md
