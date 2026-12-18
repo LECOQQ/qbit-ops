@@ -26,7 +26,7 @@ def _client() -> FakeQbitClient:
         torrents=[
             make_torrent(
                 hash=TORRENT_HASH,
-                name="Amour Est Dans Le Pre",
+                name="Linux Lts With The Pre",
                 category="tv",
                 state="stalledUP",
                 progress=1.0,
@@ -47,12 +47,12 @@ def test_search_ranks_and_reports_the_tier_name(
 ) -> None:
     configure_qbit_backend(client=_client())
 
-    result = runner.invoke(app, ["torrents", "search", "amour est"])
+    result = runner.invoke(app, ["torrents", "search", "linux lts"])
 
     assert result.exit_code == ExitCode.SUCCESS
-    assert "Amour Est Dans Le Pre" in result.stdout
+    assert "Linux Lts With The Pre" in result.stdout
     assert "Completely Unrelated" not in result.stdout
-    # The tier name reaches the table's Match column -- "amour est"
+    # The tier name reaches the table's Match column -- "linux lts"
     # prefixes the normalized name, so it must read "prefix".
     assert "prefix" in result.stdout
 
@@ -63,7 +63,7 @@ def test_search_json_matches_the_documented_contract_shape(
     configure_qbit_backend(client=_client())
 
     result = runner.invoke(
-        app, ["torrents", "search", "amour", "--format", "json"]
+        app, ["torrents", "search", "linux", "--format", "json"]
     )
 
     assert result.exit_code == ExitCode.SUCCESS
@@ -114,9 +114,9 @@ def test_search_matched_counts_before_truncation(
 ) -> None:
     client = FakeQbitClient(
         torrents=[
-            make_torrent(hash="a" * 40, name="Amour Un"),
-            make_torrent(hash="b" * 40, name="Amour Deux"),
-            make_torrent(hash="c" * 40, name="Amour Trois"),
+            make_torrent(hash="a" * 40, name="Linux One"),
+            make_torrent(hash="b" * 40, name="Linux Two"),
+            make_torrent(hash="c" * 40, name="Linux Three"),
         ]
     )
     configure_qbit_backend(client=client)
@@ -126,7 +126,7 @@ def test_search_matched_counts_before_truncation(
         [
             "torrents",
             "search",
-            "amour",
+            "linux",
             "--mode",
             "tokens",
             "--limit",
@@ -160,8 +160,8 @@ def test_category_filter_narrows_matches_before_ranking(
 ) -> None:
     client = FakeQbitClient(
         torrents=[
-            make_torrent(hash="a" * 40, name="Amour Un", category="tv"),
-            make_torrent(hash="b" * 40, name="Amour Deux", category="film"),
+            make_torrent(hash="a" * 40, name="Linux One", category="tv"),
+            make_torrent(hash="b" * 40, name="Linux Two", category="film"),
         ]
     )
     configure_qbit_backend(client=client)
@@ -171,7 +171,7 @@ def test_category_filter_narrows_matches_before_ranking(
         [
             "torrents",
             "search",
-            "amour",
+            "linux",
             "--category",
             "tv",
             "--format",
@@ -181,7 +181,7 @@ def test_category_filter_narrows_matches_before_ranking(
 
     assert result.exit_code == ExitCode.SUCCESS
     payload = json.loads(result.stdout)
-    assert [match["name"] for match in payload["matches"]] == ["Amour Un"]
+    assert [match["name"] for match in payload["matches"]] == ["Linux One"]
 
 
 def test_ratio_min_filter_narrows_matches_before_ranking(
@@ -189,8 +189,8 @@ def test_ratio_min_filter_narrows_matches_before_ranking(
 ) -> None:
     client = FakeQbitClient(
         torrents=[
-            make_torrent(hash="a" * 40, name="Amour Un", ratio=3.0),
-            make_torrent(hash="b" * 40, name="Amour Deux", ratio=0.1),
+            make_torrent(hash="a" * 40, name="Linux One", ratio=3.0),
+            make_torrent(hash="b" * 40, name="Linux Two", ratio=0.1),
         ]
     )
     configure_qbit_backend(client=client)
@@ -200,7 +200,7 @@ def test_ratio_min_filter_narrows_matches_before_ranking(
         [
             "torrents",
             "search",
-            "amour",
+            "linux",
             "--ratio-min",
             "1",
             "--format",
@@ -210,7 +210,7 @@ def test_ratio_min_filter_narrows_matches_before_ranking(
 
     assert result.exit_code == ExitCode.SUCCESS
     payload = json.loads(result.stdout)
-    assert [match["name"] for match in payload["matches"]] == ["Amour Un"]
+    assert [match["name"] for match in payload["matches"]] == ["Linux One"]
 
 
 def test_search_rejects_blank_query_before_any_api_call(
@@ -296,7 +296,7 @@ def test_search_rejects_every_inspection_only_filter(
     client = _client()
     configure_qbit_backend(client=client)
 
-    result = runner.invoke(app, ["torrents", "search", "amour", *argv_fragment])
+    result = runner.invoke(app, ["torrents", "search", "linux", *argv_fragment])
 
     assert result.exit_code == ExitCode.ERROR
     assert "torrents list" in result.stderr
@@ -324,23 +324,23 @@ def test_search_verbose_shows_similarity_only_for_fuzzy_hits(
     leaked value from a neighbouring row."""
     client = FakeQbitClient(
         torrents=[
-            make_torrent(hash="a" * 40, name="Amuor Est La"),
-            make_torrent(hash="b" * 40, name="Amour Est La"),
+            make_torrent(hash="a" * 40, name="Liunx Lts La"),
+            make_torrent(hash="b" * 40, name="Linux Lts La"),
         ]
     )
     configure_qbit_backend(client=client)
 
     result = runner.invoke(
         app,
-        ["torrents", "search", "amour est la", "--mode", "fuzzy", "--verbose"],
+        ["torrents", "search", "linux lts la", "--mode", "fuzzy", "--verbose"],
     )
 
     assert result.exit_code == ExitCode.SUCCESS
     assert "Similarity" in result.stdout
     lines = result.stdout.splitlines()
-    fuzzy_row = next(line for line in lines if "Amuor Est La" in line)
+    fuzzy_row = next(line for line in lines if "Liunx Lts La" in line)
     exact_row = next(
-        line for line in lines if "Amour Est La" in line and "Amuor" not in line
+        line for line in lines if "Linux Lts La" in line and "Liunx" not in line
     )
     # Not just the header: the rendered value itself must reach the
     # table, or a column that stays permanently blank would pass too.
@@ -354,12 +354,12 @@ def test_search_similarity_never_appears_without_verbose(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
     client = FakeQbitClient(
-        torrents=[make_torrent(hash="a" * 40, name="Amuor Est La")]
+        torrents=[make_torrent(hash="a" * 40, name="Liunx Lts La")]
     )
     configure_qbit_backend(client=client)
 
     result = runner.invoke(
-        app, ["torrents", "search", "amour est la", "--mode", "fuzzy"]
+        app, ["torrents", "search", "linux lts la", "--mode", "fuzzy"]
     )
 
     assert result.exit_code == ExitCode.SUCCESS
@@ -376,7 +376,7 @@ def test_search_csv_never_carries_a_similarity_column(
         [
             "torrents",
             "search",
-            "amour",
+            "linux",
             "--format",
             "csv",
             "--verbose",

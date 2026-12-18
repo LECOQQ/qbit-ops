@@ -468,7 +468,7 @@ search result into a target. Copy the hash you want and pass it to the
 command that acts on it:
 
 ```bash
-qbit-ops torrents search "amour est dnas le pre"   # discover -> a hash
+qbit-ops torrents search "linux lts wtih the pre"   # discover -> a hash
 qbit-ops torrents pause --hash 3f2a1b               # target -> mutate
 ```
 
@@ -476,7 +476,7 @@ That hand-off is a deliberate human checkpoint, not friction to remove.
 
 ```bash
 qbit-ops torrents search ubuntu
-qbit-ops torrents search "amour est dnas le pre"          # typo-tolerant
+qbit-ops torrents search "linux lts wtih the pre"          # typo-tolerant
 qbit-ops torrents search debian --mode contains --limit 5
 qbit-ops torrents search sonarr --category tv --format json
 qbit-ops torrents search dead --verbose                    # show similarity
@@ -536,10 +536,10 @@ floor instead, since it never turns a match into a mutation target.
 
 ```json
 {
-  "query": "amour est dnas le pre",
-  "normalized_query": "amour est dnas le pre",
+  "query": "linux lts wtih the pre",
+  "normalized_query": "linux lts wtih the pre",
   "mode": "fuzzy",
-  "summary": {"scanned": 1105, "matched": 3, "returned": 3,
+  "summary": {"scanned": 1100, "matched": 3, "returned": 3,
               "limit": 20, "truncated": false},
   "matches": [
     {"hash": "3f2a1b...", "name": "...", "match": "fuzzy",

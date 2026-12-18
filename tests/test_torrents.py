@@ -1323,10 +1323,10 @@ def test_search_torrents_calls_torrents_info_once_never_trackers() -> None:
     conditionally calls `torrents_trackers()` per surviving candidate,
     an INSPECT pass this read-only command must never pay for."""
     client = FakeQbitClient(
-        torrents=[_torrent(hash="a" * 40, name="Amour Est")],
+        torrents=[_torrent(hash="a" * 40, name="Linux Lts")],
     )
 
-    search_torrents(client, "amour")
+    search_torrents(client, "linux")
 
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 0
@@ -1359,7 +1359,7 @@ def test_search_torrents_rejects_inspection_only_filters_before_api_call() -> (
     filters = TorrentFilter(tracker_health=("healthy",))
 
     with pytest.raises(InvalidInputError, match="torrents list"):
-        search_torrents(client, "amour", filters=filters)
+        search_torrents(client, "linux", filters=filters)
 
     assert client.torrents_info_calls == 0
 
@@ -1394,7 +1394,7 @@ def test_search_torrents_rejects_every_inspection_only_field(
     client = FakeQbitClient(torrents=[_torrent()])
 
     with pytest.raises(InvalidInputError):
-        search_torrents(client, "amour", filters=filters)
+        search_torrents(client, "linux", filters=filters)
 
     assert client.torrents_info_calls == 0
 
@@ -1402,12 +1402,12 @@ def test_search_torrents_rejects_every_inspection_only_field(
 def test_search_torrents_delegates_ranking_to_the_shared_engine() -> None:
     client = FakeQbitClient(
         torrents=[
-            _torrent(hash="a" * 40, name="Amour Est Dans Le Pre"),
+            _torrent(hash="a" * 40, name="Linux Lts With The Pre"),
             _torrent(hash="b" * 40, name="Something Else Entirely"),
         ],
     )
 
-    results = search_torrents(client, "amour est", mode="tokens")
+    results = search_torrents(client, "linux lts", mode="tokens")
 
     assert results.matched == 1
     assert results.hits[0].torrent.hash == "a" * 40
@@ -1419,13 +1419,13 @@ def test_search_torrents_scanned_reports_the_full_library_before_filters() -> (
 ):
     client = FakeQbitClient(
         torrents=[
-            _torrent(hash="a" * 40, name="Amour Sonarr", category="sonarr"),
-            _torrent(hash="b" * 40, name="Amour Radarr", category="radarr"),
+            _torrent(hash="a" * 40, name="Linux Sonarr", category="sonarr"),
+            _torrent(hash="b" * 40, name="Linux Radarr", category="radarr"),
         ],
     )
     filters = build_torrent_filter(categories=["sonarr"])
 
-    results = search_torrents(client, "amour", filters=filters)
+    results = search_torrents(client, "linux", filters=filters)
 
     assert results.scanned == 2
     assert results.matched == 1
@@ -1438,13 +1438,13 @@ def test_search_torrents_applies_composable_filters_before_scoring() -> None:
     well it would otherwise match the query."""
     client = FakeQbitClient(
         torrents=[
-            _torrent(hash="a" * 40, name="Amour Sonarr", category="sonarr"),
-            _torrent(hash="b" * 40, name="Amour Radarr", category="radarr"),
+            _torrent(hash="a" * 40, name="Linux Sonarr", category="sonarr"),
+            _torrent(hash="b" * 40, name="Linux Radarr", category="radarr"),
         ],
     )
     filters = build_torrent_filter(categories=["sonarr"])
 
-    results = search_torrents(client, "amour", filters=filters)
+    results = search_torrents(client, "linux", filters=filters)
 
     assert [hit.torrent.hash for hit in results.hits] == ["a" * 40]
 

@@ -2,7 +2,7 @@
 
 ## 🌱 Why `qbit-ops` exists
 
-Everything started with a very ordinary problem: I had more than 1150 torrents in qBittorrent, and managing them by hand had stopped being practical.
+Everything started with a very ordinary problem: I had more than 1000 torrents in qBittorrent, and managing them by hand had stopped being practical.
 
 The WebUI is great when you need to inspect or change a few torrents. At a thousand-plus torrents, the problem changes - you start wanting to:
 - find very specific subsets;
