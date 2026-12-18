@@ -14,6 +14,7 @@ from qbit_core.features.backup import (
     has_backup_diff,
     load_export_file,
     plan_backup_restore,
+    write_export_file,
 )
 from qbit_ops.config import QbitConfig
 
@@ -104,6 +105,28 @@ def test_export_instance_state_includes_metadata_and_trackers() -> None:
             ],
         }
     ]
+
+
+def test_an_export_made_with_an_api_key_keeps_the_user_field(
+    tmp_path: Path,
+) -> None:
+    key = "qbt_" + "export" + "-test-" + "marker"
+    state = export_instance_state(
+        client=FakeQbitClient(torrents=[], trackers_by_hash={}),
+        config=QbitConfig(host="http://localhost:8080", api_key=key),
+        qbit_ops_version="0.1.0",
+        qbittorrent_version="v5.2.0",
+        web_api_version="2.14.1",
+        match_mode="without-query",
+    )
+    target = tmp_path / "export.json"
+
+    write_export_file(target, state)
+
+    assert "qbit_user" in state["metadata"]
+    assert state["metadata"]["qbit_user"] is None
+    assert key not in target.read_text(encoding="utf-8")
+    assert load_export_file(target) == state
 
 
 def _sample_export(

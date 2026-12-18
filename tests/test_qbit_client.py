@@ -7,9 +7,11 @@ from the environment is `qbit_ops.app_services.create_qbit_client`'s job
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import ipaddress
 import json
+import os
 import socket
 import ssl
 import threading
@@ -1494,3 +1496,158 @@ def test_a_key_revoked_on_an_open_session_stops_the_tui_at_one_refusal(
     refused = fake.received[before:]
     assert len(refused) == 1
     assert _no_login(fake)
+
+
+# --- the key leaves no trace, by cause and by surface -----------------------
+
+
+_LEAK_CAUSES = ["401", "403", "pre-5.2", "unreachable", "certificate"]
+
+
+def _leak_host(
+    cause: str, fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """Point at the server that fails for `cause`, and return its host. A
+    server that answers is `plain_front`; the certificate cause is the https
+    one, its authority no longer trusted."""
+    if cause == "certificate":
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+        return f"https://127.0.0.1:{fakes.tls.port}"
+    if cause == "unreachable":
+        return _closed_port_config().host
+    fakes.plain_front.answers[_VERSION] = {
+        "401": (401, b"Unauthorized"),
+        "403": (403, b"Forbidden"),
+        "pre-5.2": (200, b"2.11.4"),
+    }[cause]
+    return f"http://127.0.0.1:{fakes.plain_front.port}"
+
+
+def _chain(error: BaseException | None) -> str:
+    """The error as a trace shows it, `__cause__` and `__context__` included."""
+    if error is None:
+        return ""
+    return "".join(traceback.format_exception(error)) + repr(error)
+
+
+@pytest.mark.parametrize("cause", _LEAK_CAUSES)
+def test_the_key_is_in_no_output_whatever_refuses_it(
+    fakes: _Fakes,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    cause: str,
+) -> None:
+    host = _leak_host(cause, fakes, monkeypatch)
+    monkeypatch.setenv("QBIT_HOST", host)
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+    seen: list[str] = []
+
+    for command in (
+        ["torrents", "list"],
+        ["status"],
+        ["connection", "check"],
+        ["doctor"],
+        ["doctor", "--format", "json"],
+        ["doctor", "--format", "csv"],
+    ):
+        result = runner.invoke(app, command)
+        seen += [result.stdout, result.stderr, _chain(result.exception)]
+        seen.append(repr(error_boundary.last_app_error))
+    seen.append(_chain(_refusal(QbitConfig(host=host, api_key=_KEY))))
+
+    assert _KEY not in "\n".join(seen)
+    stored = [
+        path
+        for path in Path(os.environ["HOME"]).rglob("*")
+        if path.is_file() and _KEY.encode() in path.read_bytes()
+    ]
+    assert stored == [], "the key reached a cache or a state file"
+    assert _no_login(fakes.plain_front) and _no_login(fakes.tls)
+
+
+@pytest.mark.parametrize(
+    ("cause", "sent"),
+    [("401", 1), ("403", 1), ("pre-5.2", 1), ("unreachable", 0)],
+)
+def test_a_refused_key_is_sent_once_by_a_command_and_by_the_mcp_server(
+    fakes: _Fakes,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    caplog: pytest.LogCaptureFixture,
+    cause: str,
+    sent: int,
+) -> None:
+    pytest.importorskip("mcp")
+    import qbit_ops.mcp.server as mcp_server
+
+    fake = fakes.plain_front
+    monkeypatch.setenv("QBIT_HOST", _leak_host(cause, fakes, monkeypatch))
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+
+    runner.invoke(app, ["torrents", "list"])
+    from_a_command = len(_non_probe(fake))
+    fake.received.clear()
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+    with pytest.raises(Exception) as raised:
+        asyncio.run(mcp_server.server.call_tool("library_summary", {}))
+
+    assert from_a_command == sent
+    assert len(_non_probe(fake)) == sent
+    assert _no_login(fake)
+    assert "Error executing tool library_summary" in str(raised.value)
+    assert _KEY not in _chain(raised.value) + caplog.text
+
+
+def test_doctor_names_the_method_and_the_variables_it_ignores(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    monkeypatch.setenv(
+        "QBIT_HOST", f"http://127.0.0.1:{fakes.plain_front.port}"
+    )
+    monkeypatch.setenv("QBIT_API_KEY", _KEY)
+    monkeypatch.setenv("QBIT_USER", "someone")
+    monkeypatch.setenv("QBIT_PASSWORD", "s3cret")
+
+    both = runner.invoke(app, ["doctor", "--format", "json"])
+    monkeypatch.delenv("QBIT_USER")
+    monkeypatch.delenv("QBIT_PASSWORD")
+    alone = runner.invoke(app, ["doctor", "--format", "json"])
+
+    def message(result: Any) -> str:
+        checks = {c["code"]: c for c in json.loads(result.stdout)["checks"]}
+        return checks["CFG004"]["message"]
+
+    assert "API key" in message(both)
+    assert "QBIT_USER and QBIT_PASSWORD are set and ignored" in message(both)
+    assert "ignored" not in message(alone)
+
+
+@pytest.mark.parametrize(("status", "body", "_"), _REFUSALS)
+def test_a_refused_login_is_sent_once_by_the_mcp_server_and_by_watch(
+    login_server: _LoginServer,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    body: bytes,
+    _: type,
+) -> None:
+    pytest.importorskip("mcp")
+    import qbit_ops.mcp.server as mcp_server
+    from qbit_ops.cli.commands.status import (
+        _collect_status_snapshot_for_watch,
+        _WatchClient,
+    )
+
+    login_server.status, login_server.body = status, body
+    monkeypatch.setenv("QBIT_HOST", login_server.config.host)
+    monkeypatch.delenv("QBIT_API_KEY", raising=False)
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+
+    with pytest.raises(Exception, match="Error executing tool"):
+        asyncio.run(mcp_server.server.call_tool("library_summary", {}))
+    assert login_server.requests == [("POST", _LOGIN)]
+
+    login_server.requests.clear()
+    watched = _WatchClient()
+    for _cycle in range(3):
+        _collect_status_snapshot_for_watch(login_server.config.host, watched)
+    assert login_server.requests == [("POST", _LOGIN)]

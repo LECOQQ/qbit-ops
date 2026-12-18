@@ -6,6 +6,7 @@ from typing import Annotated, Any
 
 import typer
 
+from qbit_core.errors import QbitAuthenticationError
 from qbit_core.features.status import (
     StatusSnapshot,
     build_unavailable_snapshot,
@@ -71,14 +72,24 @@ class _WatchClient:
     most expensive qBittorrent call, on every tick. Dropped on any
     recoverable failure so the next cycle reconnects with a fresh
     login instead of reusing a client whose session may have expired.
+    A refused login (credentials, key, banned address) is kept and
+    raised again without another login: retrying it every cycle would
+    only add refused logins, and qBittorrent bans the address on them.
     """
 
     def __init__(self) -> None:
         self._client: Any | None = None
+        self._refusal: QbitAuthenticationError | None = None
 
     def get(self) -> Any:
+        if self._refusal is not None:
+            raise self._refusal
         if self._client is None:
-            self._client = error_boundary.create_qbit_client()
+            try:
+                self._client = error_boundary.create_qbit_client()
+            except QbitAuthenticationError as error:
+                self._refusal = error
+                raise
         return self._client
 
     def drop(self) -> None:

@@ -10,6 +10,7 @@ from dotenv import dotenv_values
 from dotenv.main import DotEnv
 
 from qbit_core.config import (
+    ANY_CREDENTIALS,
     API_KEY_VARIABLE,
     CONNECTION_VARIABLES,
     HOST_VARIABLE,
@@ -54,6 +55,8 @@ __all__ = [
     "describe_connection_config_source",
     "load_small_caps_titles_preference",
     "take_ignored_connection_variables",
+    "take_ignored_connection_warning",
+    "unused_credential_variables",
 ]
 
 
@@ -87,6 +90,21 @@ def load_qbit_config() -> QbitConfig:
 
     return QbitConfig(
         host=host, username=username, password=password, api_key=api_key
+    )
+
+
+def unused_credential_variables() -> tuple[str, ...]:
+    """The user and password variables that are set while a key is used.
+
+    The key wins over them; names only, never a value.
+    """
+    values = _load_env_files()
+    if not normalize_value(values.get(API_KEY_VARIABLE, "")):
+        return ()
+    return tuple(
+        name
+        for name in (USER_VARIABLE, PASSWORD_VARIABLE)
+        if normalize_value(values.get(name, ""))
     )
 
 
@@ -278,6 +296,20 @@ def take_ignored_connection_variables() -> tuple[str, ...]:
         return ()
     _ignored_reported = bool(_ignored_from_project)
     return _ignored_from_project
+
+
+def take_ignored_connection_warning() -> str | None:
+    """The sentence that says, once, the working directory's `.env` was not
+    read; `None` when there is nothing to say. Names only, never a value."""
+    names = take_ignored_connection_variables()
+    if not names:
+        return None
+    return (
+        f"{', '.join(names)} in the .env of the current directory "
+        "was not read: the environment already provides a connection "
+        f"variable. Export {HOST_VARIABLE} with {ANY_CREDENTIALS} "
+        f"together, or point {APP_ENV_FILE_VARIABLE} at a file."
+    )
 
 
 def _forget_project_env_history() -> None:

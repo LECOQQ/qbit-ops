@@ -12,12 +12,14 @@ to forget to guard, because none is registered.
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from collections.abc import Callable
 from typing import Any
 
 from mcp.server import MCPServer
 
+from qbit_core.errors import QbitAuthenticationError
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_ops.mcp import tools
 
@@ -77,8 +79,15 @@ def _client() -> Any:
     with _client_lock:
         if _cached_client is None:
             from qbit_ops.app_services import create_qbit_client
+            from qbit_ops.config import take_ignored_connection_warning
 
-            _cached_client = create_qbit_client()
+            try:
+                _cached_client = create_qbit_client()
+            finally:
+                # stdout carries the protocol: a warning goes to stderr.
+                warning = take_ignored_connection_warning()
+                if warning:
+                    print(f"qbit-ops: {warning}", file=sys.stderr)
         return _cached_client
 
 
@@ -102,14 +111,21 @@ def _call(tool: Callable[..., Any], **kwargs: Any) -> Any:
     Every `@server.tool()` wrapper goes through this instead of calling
     `tools.<fn>` directly, so the retry-on-expiry policy lives in
     exactly one place. A second failure of the same kind is a real
-    outage, not an expired session, and propagates.
+    outage, not an expired session, and propagates. A login that is
+    refused (credentials, key, banned address) is no lost session: it
+    propagates at once, so a refusal is sent once, not twice.
     """
     from qbit_ops.app_services import classify_recoverable_qbit_failure
 
+    client = None
     try:
-        return tool(_client(), **kwargs)
+        client = _client()
+        return tool(client, **kwargs)
     except Exception as error:
-        if classify_recoverable_qbit_failure(error) is None:
+        refused_login = client is None and isinstance(
+            error, QbitAuthenticationError
+        )
+        if refused_login or classify_recoverable_qbit_failure(error) is None:
             raise
         _drop_client()
         return tool(_client(), **kwargs)

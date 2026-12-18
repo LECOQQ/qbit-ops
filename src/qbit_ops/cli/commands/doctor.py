@@ -18,14 +18,17 @@ from qbit_ops.config import (
     ConfigError,
     QbitConfig,
     describe_connection_config_source,
+    unused_credential_variables,
 )
 
 
 def _collect_doctor_report() -> DoctorReport:
     config: QbitConfig | None = None
     config_error: Exception | None = None
+    ignored_credentials: tuple[str, ...] = ()
     try:
         config = error_boundary.load_qbit_config()
+        ignored_credentials = unused_credential_variables()
     except ConfigError as error:
         config_error = error
 
@@ -54,6 +57,7 @@ def _collect_doctor_report() -> DoctorReport:
         connection_error=connection_error,
         client=client,
         config_source=describe_connection_config_source(),
+        ignored_credentials=ignored_credentials,
     )
 
 

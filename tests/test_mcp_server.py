@@ -16,7 +16,7 @@ pytest.importorskip("mcp")
 
 import qbit_ops.app_services as app_services
 import qbit_ops.mcp.server as server
-from qbit_core.errors import QbitAuthenticationError
+from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from tests.support import FakeQbitClient, make_torrent
 
@@ -113,6 +113,63 @@ def test_call_retries_once_after_a_dropped_session(
     assert result == "ok"
     assert len(created) == 2, "exactly one relogin after the drop"
     assert attempts == created, "the retry must use the freshly built client"
+
+
+def test_call_retries_a_network_outage_met_while_building_the_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a refused login is final; an outage at login still gets the
+    one retry it always had."""
+    attempts = 0
+
+    def _flaky_factory():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise QbitConnectionError("Unable to connect to qBittorrent.")
+        return object()
+
+    monkeypatch.setattr(app_services, "create_qbit_client", _flaky_factory)
+
+    assert server._call(lambda client: "ok") == "ok"
+    assert attempts == 2
+
+
+def test_call_sends_a_refused_login_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    def _refusing_factory():
+        nonlocal attempts
+        attempts += 1
+        raise QbitAuthenticationError("refused")
+
+    monkeypatch.setattr(app_services, "create_qbit_client", _refusing_factory)
+
+    with pytest.raises(QbitAuthenticationError):
+        server._call(lambda client: "unreached")
+
+    assert attempts == 1
+
+
+def test_the_ignored_variables_warning_goes_to_stderr_never_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The protocol runs on stdout: a stray line there breaks the host."""
+    monkeypatch.setenv("QBIT_API_KEY", "qbt_" + "stderr" + "-test")
+    monkeypatch.setattr(app_services, "create_qbit_client", object)
+    monkeypatch.setattr(
+        "qbit_ops.config.take_ignored_connection_warning",
+        lambda: "QBIT_USER is ignored.",
+    )
+
+    server._client()
+
+    captured = capsys.readouterr()
+    assert "QBIT_USER is ignored." in captured.err
+    assert captured.out == ""
 
 
 def test_call_does_not_retry_a_non_recoverable_error(
