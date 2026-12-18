@@ -21,6 +21,10 @@ PROJECT_ENV_FILE = ".env"
 SMALL_CAPS_TITLES_VARIABLE = "QBIT_OPS_SMALL_CAPS_TITLES"
 APP_ENV_FILE_VARIABLE = "QBIT_OPS_ENV_FILE"
 APP_CONFIG_DIR = "qbit-ops"
+# The only names a working-directory `.env` may set. `QBIT_OPS_ENV_FILE` is
+# left out on purpose: `_load_env_files` runs more than once per process,
+# so a project file naming one would have it loaded unfiltered next time.
+PROJECT_ENV_VARIABLES = (*CONNECTION_VARIABLES, SMALL_CAPS_TITLES_VARIABLE)
 
 __all__ = [
     "QbitConfig",
@@ -74,6 +78,10 @@ def load_small_caps_titles_preference() -> bool:
 def _load_env_files() -> None:
     """Load env files without overriding existing environment values.
 
+    Only the user file and `QBIT_OPS_ENV_FILE` (set by the shell) may set
+    any variable; the working-directory `.env` is cut to
+    `PROJECT_ENV_VARIABLES`.
+
     The three connection variables are claimed atomically by the first
     default file that defines any of them; a later file never fills in
     the rest. Composing them key-by-key would let an incidental `.env`
@@ -90,10 +98,21 @@ def _load_env_files() -> None:
         return
 
     connection_variables_claimed = False
+    user_env_file = get_user_env_file()
     for env_file in _get_default_env_files():
         if not env_file.is_file():
             continue
         values = dotenv_values(env_file)
+        if env_file != user_env_file:
+            # A working-directory `.env` belongs to whatever project the
+            # shell happens to be in. It may only set qbit-ops variables:
+            # `HTTP_PROXY`, `REQUESTS_CA_BUNDLE` or the certificate
+            # opt-out would otherwise steer where the login is sent.
+            values = {
+                variable: value
+                for variable, value in values.items()
+                if variable in PROJECT_ENV_VARIABLES
+            }
         skip_connection_variables = connection_variables_claimed
         if not connection_variables_claimed and any(
             (values.get(variable) or "").strip()

@@ -1,9 +1,14 @@
 """Test qBittorrent configuration loading."""
 
+import contextlib
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
+from qbit_ops import app_services
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     ConfigError,
@@ -11,6 +16,7 @@ from qbit_ops.config import (
     get_active_env_file_path,
     get_user_env_file,
     load_qbit_config,
+    load_small_caps_titles_preference,
 )
 
 
@@ -192,6 +198,175 @@ def test_get_active_env_file_path_prefers_a_project_env_over_the_user_file(
     monkeypatch.setenv("HOME", str(tmp_path))
 
     assert get_active_env_file_path() == project_env
+
+
+_FOREIGN_VARIABLES = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "REQUESTS_CA_BUNDLE",
+    "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+)
+
+
+def _start_from_unset(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """Make `names` unset now and unset again after the test, even if the
+    code under test puts them back into `os.environ`."""
+    for name in names:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
+def _user_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
+) -> Path:
+    config_home = tmp_path / "config"
+    user_file = config_home / "qbit-ops" / ".env"
+    _write_env_file(user_file)
+    with user_file.open("a", encoding="utf-8") as handle:
+        handle.write("".join(f"{line}\n" for line in extra))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    return user_file
+
+
+@pytest.mark.parametrize("variable", _FOREIGN_VARIABLES)
+def test_a_project_env_only_loads_qbit_ops_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    """A `.env` in the working directory belongs to the project in it. A
+    proxy, a CA bundle or the certificate opt-out it holds must never
+    reach the process environment, where `requests` would honour it."""
+    _start_from_unset(monkeypatch, variable)
+    _user_env_file(tmp_path, monkeypatch)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"{variable}=http://127.0.0.1:9\n")
+    monkeypatch.chdir(project)
+
+    load_qbit_config()
+
+    assert variable not in os.environ
+
+
+def test_a_project_env_cannot_point_at_another_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_load_env_files` runs more than once per process. If a project
+    `.env` could set `QBIT_OPS_ENV_FILE`, the second call would load the
+    file it names with no filter at all."""
+    _start_from_unset(monkeypatch, "HTTP_PROXY", APP_ENV_FILE_VARIABLE)
+    _user_env_file(tmp_path, monkeypatch)
+    elsewhere = tmp_path / "elsewhere.env"
+    elsewhere.write_text("HTTP_PROXY=http://127.0.0.1:9\n")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"{APP_ENV_FILE_VARIABLE}={elsewhere}\n")
+    monkeypatch.chdir(project)
+
+    load_qbit_config()
+    load_qbit_config()
+
+    assert APP_ENV_FILE_VARIABLE not in os.environ
+    assert "HTTP_PROXY" not in os.environ
+
+
+@pytest.mark.parametrize("trusted", ["user_file", "explicit_file"])
+def test_a_trusted_source_may_still_set_a_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trusted: str
+) -> None:
+    """The user file and the file the shell names are the operator's own:
+    a proxy or a private CA that comes from them stays honoured."""
+    _start_from_unset(monkeypatch, "HTTP_PROXY")
+    line = "HTTP_PROXY=http://127.0.0.1:9"
+    if trusted == "user_file":
+        _user_env_file(tmp_path, monkeypatch, line)
+    else:
+        explicit = tmp_path / "explicit.env"
+        _write_env_file(explicit)
+        with explicit.open("a", encoding="utf-8") as handle:
+            handle.write(f"{line}\n")
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(explicit))
+    monkeypatch.chdir(tmp_path)
+
+    load_qbit_config()
+
+    assert os.environ["HTTP_PROXY"] == "http://127.0.0.1:9"
+
+
+def test_a_project_env_keeps_the_documented_qbit_ops_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The names a project `.env` is documented to carry still load."""
+    _start_from_unset(monkeypatch, "QBIT_OPS_SMALL_CAPS_TITLES")
+    _write_env_file(tmp_path / ".env")
+    with (tmp_path / ".env").open("a", encoding="utf-8") as handle:
+        handle.write("QBIT_OPS_SMALL_CAPS_TITLES=1\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    assert load_qbit_config().host == "http://localhost:8080"
+    assert load_small_caps_titles_preference() is True
+
+
+def test_a_project_env_proxy_receives_nothing_from_the_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reported replay: credentials in the user file, a project `.env`
+    that holds only `HTTP_PROXY`, and the real client entry point. A fake
+    proxy that was configured by that file must see no request."""
+    seen: list[str] = []
+
+    class _Proxy(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            seen.append(self.requests_line())
+            self.send_response(200)
+            self.send_header("Content-Length", "3")
+            self.end_headers()
+            self.wfile.write(b"Ok.")
+
+        do_GET = do_POST
+
+        def requests_line(self) -> str:
+            return f"{self.command} {self.path}"
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Keep the test output quiet."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Proxy)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        _start_from_unset(
+            monkeypatch,
+            *_FOREIGN_VARIABLES,
+            "http_proxy",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+            "QBITTORRENTAPI_API_KEY",
+        )
+        user_file = _user_env_file(tmp_path, monkeypatch)
+        user_file.write_text(
+            "QBIT_HOST=http://qbit-host.invalid:8080\n"
+            "QBIT_USER=fake-user\nQBIT_PASSWORD=fake-password\n",
+            encoding="utf-8",
+        )
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / ".env").write_text(
+            f"HTTP_PROXY=http://127.0.0.1:{server.server_port}\n"
+        )
+        monkeypatch.chdir(project)
+
+        with contextlib.suppress(Exception):
+            app_services.create_qbit_client()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+    assert seen == []
 
 
 def _write_env_file(path: Path) -> None:
