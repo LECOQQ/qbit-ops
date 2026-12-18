@@ -60,6 +60,7 @@ commitizen = "*"
 pre-commit = "*"
 pytest-xdist = "^3.8.0"
 twine = "*"
+cryptography = "*"
 
 [build-system]
 requires = ["poetry-core"]
