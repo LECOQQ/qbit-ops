@@ -152,7 +152,14 @@ def _make_client() -> FakeQbitClient:
     )
 
 
-@pytest.mark.parametrize("command_id", sorted(COMMAND_PATH))
+# `backup export` owns a file `--output`, unrelated to the removed
+# format-selecting option; `tests/test_backup_restore_cli.py` covers it.
+_WRITES_AN_OUTPUT_FILE = {"backup_export"}
+
+
+@pytest.mark.parametrize(
+    "command_id", sorted(set(COMMAND_PATH) - _WRITES_AN_OUTPUT_FILE)
+)
 def test_command_help_exposes_format_not_output(
     runner: CliRunner,
     command_id: str,
@@ -164,7 +171,9 @@ def test_command_help_exposes_format_not_output(
     assert "--output" not in result.stdout
 
 
-@pytest.mark.parametrize("command_id", sorted(COMMAND_ARGV))
+@pytest.mark.parametrize(
+    "command_id", sorted(set(COMMAND_ARGV) - _WRITES_AN_OUTPUT_FILE)
+)
 def test_command_rejects_removed_output_option(
     runner: CliRunner,
     command_id: str,
@@ -384,14 +393,53 @@ def test_backup_diff_json_is_valid_and_silent(
     assert "Connected to qBittorrent" not in result.stdout
 
 
+# The only documented lines that carry `--output`: `backup export` takes
+# a file `--output`. Any other line mentioning it is flagged, chained
+# commands and comments included.
+_PERMITTED_OUTPUT_LINES = frozenset(
+    {"qbit-ops backup export --output export.json"}
+)
+
+
+def _leftover_output_examples(lines: list[str]) -> list[str]:
+    """Return example lines using the removed format-selecting `--output`."""
+    return [
+        line
+        for line in lines
+        if "qbit-ops" in line
+        and "--output" in line
+        and line not in _PERMITTED_OUTPUT_LINES
+    ]
+
+
 def test_docs_commands_reference_has_no_leftover_output_examples() -> None:
     lines = COMMANDS_DOC.read_text(encoding="utf-8").splitlines()
 
-    offending_lines = [
-        line for line in lines if "qbit-ops" in line and "--output" in line
-    ]
+    assert _leftover_output_examples(lines) == []
 
-    assert offending_lines == []
+
+def test_every_permitted_output_line_is_still_in_the_docs() -> None:
+    lines = set(COMMANDS_DOC.read_text(encoding="utf-8").splitlines())
+
+    assert _PERMITTED_OUTPUT_LINES <= lines
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "qbit-ops status --output json # see backup export --output FILE",
+        "qbit-ops backup export --format json && qbit-ops status --output json",
+        "qbit-ops backup export --output export.json # then status --output",
+    ],
+)
+def test_output_example_guard_flags_any_line_outside_the_permitted_set(
+    line: str,
+) -> None:
+    assert _leftover_output_examples([line]) == [line]
+
+
+def test_output_example_guard_lets_the_permitted_lines_through() -> None:
+    assert _leftover_output_examples(sorted(_PERMITTED_OUTPUT_LINES)) == []
 
 
 @pytest.mark.parametrize("command_id", sorted(FORMAT_SUPPORT))

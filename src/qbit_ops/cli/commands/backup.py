@@ -5,6 +5,7 @@ from typing import Annotated, Any
 
 import typer
 
+from qbit_core.errors import ErrorCategory
 from qbit_core.features.backup import (
     BackupExportError,
     BackupRestoreResult,
@@ -15,6 +16,7 @@ from qbit_core.features.backup import (
     load_export_file,
     plan_backup_restore,
     redact_backup_diff,
+    write_export_file,
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_ops import __version__
@@ -53,12 +55,15 @@ def _exit_if_backup_diff(report: dict[str, Any]) -> None:
 @error_boundary.catch_internal_errors
 def export_backup(
     output_format: Annotated[
-        OutputFormat,
+        OutputFormat | None,
         typer.Option(
             "--format",
-            help="Output format.",
+            help=(
+                "Output format (table by default; json with --output, "
+                "where only json and jsonl apply)."
+            ),
         ),
-    ] = OutputFormat.table,
+    ] = None,
     match: Annotated[
         TrackerMatchModeOption,
         typer.Option(
@@ -66,9 +71,34 @@ def export_backup(
             help="Tracker normalization mode for exported identities.",
         ),
     ] = TrackerMatchModeOption.exact,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            help=(
+                "Write the export to this file (created 0600, replaced "
+                "atomically) instead of printing it. Only a summary "
+                "reaches stdout."
+            ),
+        ),
+    ] = None,
 ) -> None:
-    """Export torrents, trackers and metadata for backup or audit."""
-    validate_format_support("backup_export", output_format)
+    """Export torrents, trackers and metadata for backup or audit.
+
+    The export holds the raw tracker announce URLs, including your
+    personal tracker keys (passkeys): keep the file like a password.
+    Prefer `--output FILE` over redirecting stdout, which would create
+    the file with your default permissions.
+    """
+    if output is not None and output_format == OutputFormat.table:
+        error_boundary.fail(
+            "--output writes json or jsonl, not a table. "
+            "Use --format json or --format jsonl, or drop --format.",
+            ErrorCategory.INVALID_INPUT,
+        )
+    validate_format_support(
+        "backup_export", output_format or OutputFormat.table
+    )
     enabled = rendering.progress_enabled(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
@@ -94,6 +124,32 @@ def export_backup(
                 match_mode=match.value,
             )
 
+    summary = state["summary"]
+    metadata = state["metadata"]
+    summary_rows = {
+        "exported_at": metadata["exported_at"],
+        "torrents": summary["torrents"],
+        "unique_trackers": summary["unique_trackers"],
+        "tracker_match": summary["tracker_match"],
+    }
+
+    if output is not None:
+        try:
+            write_export_file(
+                output, state, compact=output_format == OutputFormat.jsonl
+            )
+        except BackupExportError as error:
+            error_boundary.fail(str(error))
+        report = {"output": str(output), "summary": summary_rows}
+        if output_format == OutputFormat.json:
+            rendering.print_json_output(report)
+        elif output_format == OutputFormat.jsonl:
+            rendering.print_jsonl_output(report)
+        else:
+            rendering.print_summary(summary_rows, title="Backup Export")
+            rendering.print_notice(f"Wrote {output} (0600)")
+        return
+
     if output_format == OutputFormat.json:
         rendering.print_json_output(state)
         return
@@ -102,17 +158,7 @@ def export_backup(
         rendering.print_jsonl_output(state)
         return
 
-    summary = state["summary"]
-    metadata = state["metadata"]
-    rendering.print_summary(
-        {
-            "exported_at": metadata["exported_at"],
-            "torrents": summary["torrents"],
-            "unique_trackers": summary["unique_trackers"],
-            "tracker_match": summary["tracker_match"],
-        },
-        title="Backup Export",
-    )
+    rendering.print_summary(summary_rows, title="Backup Export")
     typer.echo("Use --format json for the full backup payload.")
 
 
