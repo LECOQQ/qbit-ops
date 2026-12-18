@@ -1356,3 +1356,87 @@ def test_a_config_shows_neither_the_key_nor_the_password() -> None:
 
     assert _KEY not in shown
     assert "pw" not in shown
+
+
+# --- the key is proved by one request, and a refusal names its cause --------
+
+_AUTH_PATHS = ("/api/v2/auth/login", "/api/v2/auth/logout")
+
+
+def _no_login(fake: _FakeQbit) -> bool:
+    return not any(path in _AUTH_PATHS for _, path, _ in fake.received)
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(401, b"Unauthorized"), (403, b"Forbidden")],
+)
+def test_a_refused_key_is_an_authentication_failure_not_a_ban(
+    fakes: _Fakes, status: int, body: bytes
+) -> None:
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (status, body)
+
+    error = _refusal(_key_config(fake))
+
+    assert type(error) is QbitAuthenticationError
+    assert "API key" in str(error)
+    assert "5.2" in str(error)
+    assert _KEY not in str(error)
+    assert [(m, p) for m, p, _ in fake.received if m != "HEAD"] == [_VERSION]
+    assert _no_login(fake)
+
+
+def test_a_pre_5_2_answer_names_the_version_and_points_to_the_password(
+    fakes: _Fakes,
+) -> None:
+    """qBittorrent 5.1 ignores the bearer: when it dispenses the login, it
+    answers the request with its own Web API version."""
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, b"2.11.4")
+
+    error = _refusal(_key_config(fake))
+
+    assert type(error) is QbitAuthenticationError
+    assert "2.11.4" in str(error)
+    assert "QBIT_USER" in str(error)
+    assert "QBIT_PASSWORD" in str(error)
+    assert [(m, p) for m, p, _ in fake.received if m != "HEAD"] == [_VERSION]
+    assert _no_login(fake)
+
+
+@pytest.mark.parametrize("version", [b"2.14.1", b"2.17", b"v2.17.0"])
+def test_a_version_that_takes_a_key_is_accepted(
+    fakes: _Fakes, version: bytes
+) -> None:
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, version)
+
+    create_qbit_client(_key_config(fake), request_timeout=5.0)
+
+    assert [(m, p) for m, p, _ in fake.received if m != "HEAD"] == [_VERSION]
+
+
+def test_an_unreachable_server_is_a_connection_failure_with_a_key() -> None:
+    config = _closed_port_config()
+    config = QbitConfig(host=config.host, api_key=_KEY)
+
+    error = _refusal(config)
+
+    assert type(error) is QbitConnectionError
+    assert "Unable to connect" in str(error)
+    assert _KEY not in str(error)
+
+
+def test_an_untrusted_certificate_is_named_apart_from_an_unreachable_host(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE")
+
+    error = _refusal(
+        _key_config(fakes.tls, f"https://127.0.0.1:{fakes.tls.port}")
+    )
+
+    assert type(error) is QbitConnectionError
+    assert "certificate" in str(error)
+    assert fakes.tls.received == []

@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
 import qbittorrentapi
 from requests import RequestException, Session
 from requests.auth import AuthBase
+from requests.exceptions import SSLError
 from requests.models import PreparedRequest, Response
 
-from qbit_core.config import API_KEY_VARIABLE, QbitConfig, validate_api_key
+from qbit_core.config import (
+    API_KEY_VARIABLE,
+    PASSWORD_VARIABLE,
+    USER_VARIABLE,
+    QbitConfig,
+    validate_api_key,
+)
 from qbit_core.errors import (
     InvalidInputError,
     QbitAuthenticationError,
@@ -29,6 +37,10 @@ _BANNED_MESSAGE = (
     "qBittorrent (one hour by default) or when qBittorrent restarts. "
     "Correct QBIT_USER and QBIT_PASSWORD before trying again."
 )
+
+# The Web API of qBittorrent 5.2, the first to take an API key.
+_MINIMUM_WEB_API = (2, 14, 1)
+_WEB_API_VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
 
 
 def create_qbit_client(
@@ -121,9 +133,15 @@ class _ApiKeyAuth(AuthBase):
 
 
 def _check_api_key(client: Any, config: QbitConfig) -> None:
-    """Prove the key with one authenticated request; a key has no login."""
+    """Prove the key with one authenticated request; a key has no login.
+
+    A refused key is `QbitAuthenticationError` and never a ban: a 401 or a
+    403 on a key counts no failed login. qBittorrent before 5.2 ignores the
+    key, so its answer is a 403, or a readable old version when it
+    dispenses the login; neither falls back to the password.
+    """
     try:
-        client.app_web_api_version()
+        version = client.app_web_api_version()
     except Exception as error:
         if isinstance(
             error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
@@ -133,6 +151,16 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
                 f"{API_KEY_VARIABLE}; a key needs qBittorrent 5.2 or newer."
             ) from None
         raise _connection_failure(error, config) from error
+    found = _WEB_API_VERSION.search(str(version))
+    if found is None:
+        return
+    read = tuple(int(part or 0) for part in found.groups())
+    if read < _MINIMUM_WEB_API:
+        raise QbitAuthenticationError(
+            f"qBittorrent reports Web API {'.'.join(map(str, read))}, which "
+            "does not take an API key (qBittorrent 5.2 or newer does). Use "
+            f"{USER_VARIABLE} and {PASSWORD_VARIABLE} instead."
+        )
 
 
 def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
@@ -141,6 +169,10 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
         return QbitConnectionError(str(error))
     if isinstance(error, qbittorrentapi.APIConnectionError):
         shown = _without_credentials(config.host)
+        if isinstance(error.__context__, SSLError):
+            return QbitConnectionError(
+                f"The certificate of qBittorrent at {shown} was not accepted."
+            )
         return QbitConnectionError(
             f"Unable to connect to qBittorrent at {shown}."
         )
