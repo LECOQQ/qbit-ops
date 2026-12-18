@@ -2635,6 +2635,35 @@ async def test_late_periodic_result_is_ignored_after_shutdown() -> None:
         assert client.torrents_info_calls == calls_before
 
 
+async def test_search_debounce_due_during_shutdown_does_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+    due: list[Any] = []
+
+    class _HeldTimer:
+        def stop(self) -> None:
+            pass
+
+    def hold(delay: float, callback: Any) -> _HeldTimer:
+        due.append(callback)
+        return _HeldTimer()
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        monkeypatch.setattr(app, "set_timer", hold)
+        app._schedule_search("debian")
+        assert len(due) == 1
+
+        await app.action_quit()
+        await pilot.pause()
+        assert app.is_running is False
+
+        due[0]()
+        assert app.controller.state.search == ""
+
+
 async def test_stale_detail_fetch_never_overwrites_a_newer_focus() -> None:
     """A slow tracker-detail fetch (dispatched by an earlier modal-open
     or refresh) for a torrent the user has since focused away from must
