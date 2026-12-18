@@ -8,7 +8,6 @@ Prompting and rendering stay in the two façades.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -32,6 +31,7 @@ from qbit_core.errors import (
     require_non_blank,
 )
 from qbit_core.qbit.client import create_qbit_client
+from qbit_core.shared.private_file import write_private_text
 
 __all__ = [
     "ConnectionAttempt",
@@ -165,21 +165,20 @@ def write_connection_env_file(
 ) -> Path:
     """Write `config` to `target` at `0600`, refusing to clobber.
 
-    Raises `EnvFileExistsError` unless `force`. The explicit `chmod` is
-    not redundant: `O_CREAT`'s mode only applies to a file being
-    created, so an overwritten file would otherwise keep whatever
-    permissions it already had.
+    Raises `EnvFileExistsError` unless `force`. The text goes to a `0600`
+    temporary file that then replaces the target: a file that was
+    readable by others never holds the key, and a failed write keeps the
+    old content. A target that is a symlink stays one: its destination is
+    written.
     """
     if target.exists() and not force:
         raise EnvFileExistsError(target)
 
     target.parent.mkdir(mode=ENV_DIRECTORY_MODE, parents=True, exist_ok=True)
-    descriptor = os.open(
-        target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, ENV_FILE_MODE
+    destination = target.resolve() if target.is_symlink() else target
+    write_private_text(
+        destination, render_env_file(config), temp_prefix=".qbit-ops-env-"
     )
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        stream.write(render_env_file(config))
-    os.chmod(target, ENV_FILE_MODE)
     return target
 
 

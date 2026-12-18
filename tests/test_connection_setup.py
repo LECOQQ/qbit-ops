@@ -232,6 +232,81 @@ def test_overwriting_a_world_readable_file_restores_owner_only_permissions(
     assert _file_mode(target) == ENV_FILE_MODE
 
 
+def test_the_key_never_lands_in_a_file_others_can_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new text is written to a `0600` temporary file; the old
+    world-readable file holds the old content until it is replaced."""
+    target = tmp_path / ".env"
+    target.write_text("QBIT_HOST=old\n", encoding="utf-8")
+    os.chmod(target, 0o644)
+    during: list[tuple[int, str, str]] = []
+    real_replace = os.replace
+
+    def spy(source: Path, destination: Path) -> None:
+        during.append(
+            (
+                _file_mode(Path(source)),
+                Path(source).read_text(encoding="utf-8"),
+                target.read_text(encoding="utf-8"),
+            )
+        )
+        real_replace(source, destination)
+
+    monkeypatch.setattr("qbit_core.shared.private_file.os.replace", spy)
+
+    write_connection_env_file(
+        target,
+        build_connection_config(host="http://h:1", api_key=_KEY),
+        force=True,
+    )
+
+    assert during == [
+        (
+            ENV_FILE_MODE,
+            f'QBIT_HOST="http://h:1"\nQBIT_API_KEY="{_KEY}"\n',
+            "QBIT_HOST=old\n",
+        )
+    ]
+    assert _file_mode(target) == ENV_FILE_MODE
+
+
+def test_a_failed_write_keeps_the_old_file_and_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / ".env"
+    target.write_text("QBIT_HOST=old\n", encoding="utf-8")
+
+    def fail(*_: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("qbit_core.shared.private_file.os.replace", fail)
+
+    with pytest.raises(OSError, match="disk full"):
+        write_connection_env_file(target, _config(), force=True)
+
+    assert target.read_text(encoding="utf-8") == "QBIT_HOST=old\n"
+    assert [path.name for path in tmp_path.iterdir()] == [".env"]
+
+
+def test_a_symlinked_env_file_stays_a_symlink_and_its_target_is_written(
+    tmp_path: Path,
+) -> None:
+    real = tmp_path / "dotfiles" / "qbit.env"
+    real.parent.mkdir()
+    real.write_text("QBIT_HOST=old\n", encoding="utf-8")
+    os.chmod(real, 0o644)
+    link = tmp_path / ".env"
+    link.symlink_to(real)
+
+    write_connection_env_file(link, _config(host="http://new:1"), force=True)
+
+    assert link.is_symlink()
+    assert link.resolve() == real.resolve()
+    assert "http://new:1" in real.read_text(encoding="utf-8")
+    assert _file_mode(real) == ENV_FILE_MODE
+
+
 # --- overwrite protection ------------------------------------------------
 
 
