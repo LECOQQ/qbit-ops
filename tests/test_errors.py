@@ -485,3 +485,173 @@ def test_error_to_a_pipe_is_not_hard_wrapped() -> None:
     lines = [line for line in result.stderr.splitlines() if line.strip()]
     assert len(lines) == 1
     assert message in lines[0]
+
+
+# --- 11: control characters from third-party text never reach a stream ----
+
+# ESC sequences (cursor move, screen clear, OSC 52 clipboard write ended by
+# ST and by BEL), the C1 forms of CSI and OSC, DEL, and a forged line.
+_HOSTILE_TEXT = (
+    "a\x1b[1A\x1b[2K b\x1b[2J c\x1b]52;c;ZXZpbA==\x1b\\ d"
+    "\x1b]52;c;ZXZpbA==\x07 e\x9b2J f\x9d52;c;ZXZpbA==\x9c g\x7f h"
+    "\nFORGED LINE"
+)
+_FORBIDDEN_CHARACTERS = (
+    {chr(code) for code in range(0x20)} - {"\n", "\t"}
+    | {chr(0x7F)}
+    | {chr(code) for code in range(0x80, 0xA0)}
+)
+
+
+def _assert_no_control_characters(stream: str) -> None:
+    leaked = sorted(set(stream) & _FORBIDDEN_CHARACTERS)
+    assert leaked == [], f"control characters leaked: {leaked!r}"
+
+
+def _assert_no_forged_line(stream: str) -> None:
+    assert not any(
+        line.startswith("FORGED LINE") for line in stream.splitlines()
+    )
+
+
+def test_torrent_name_control_characters_do_not_reach_stdout(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(torrents=[make_torrent(name=_HOSTILE_TEXT)])
+    )
+
+    result = runner.invoke(app, ["torrents", "list"])
+
+    assert result.exit_code == 0
+    _assert_no_control_characters(result.stdout)
+    assert "\\x1b" in result.stdout
+    _assert_no_forged_line(result.stdout)
+
+
+def test_tracker_message_control_characters_do_not_reach_stdout(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    torrent = make_torrent()
+    client = FakeQbitClient(
+        torrents=[torrent],
+        trackers_by_hash={
+            torrent["hash"]: [
+                {
+                    "url": "https://tracker.example/announce",
+                    "status": 4,
+                    "msg": _HOSTILE_TEXT,
+                }
+            ]
+        },
+    )
+    configure_qbit_backend(client=client)
+
+    for argv in (
+        ["torrents", "inspect", "--hash", torrent["hash"]],
+        [
+            "trackers",
+            "inspect",
+            "--tracker",
+            "https://tracker.example/announce",
+        ],
+    ):
+        result = runner.invoke(app, argv)
+
+        _assert_no_control_characters(result.stdout)
+        assert "\\x1b" in result.stdout, argv
+        _assert_no_forged_line(result.stdout)
+
+
+def test_server_error_and_torrent_name_do_not_reach_stderr_raw(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(name=_HOSTILE_TEXT)],
+        trackers_by_hash={
+            make_torrent()["hash"]: [
+                {"url": "https://tracker.example/announce", "status": 2}
+            ]
+        },
+        add_trackers_error=RuntimeError(_HOSTILE_TEXT),
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [
+            "trackers",
+            "add-if-present",
+            "--source",
+            "https://tracker.example/announce",
+            "--target",
+            "https://other.example/announce",
+            "--no-dry-run",
+            "--yes",
+        ],
+    )
+
+    assert "Failed to add tracker" in result.stderr
+    _assert_no_control_characters(result.stderr)
+    assert "\\x9b" in result.stderr
+    _assert_no_forged_line(result.stderr)
+
+
+def test_ambiguous_hash_error_does_not_write_raw_names_to_stderr(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[
+                make_torrent(hash="ab" + "0" * 38, name=_HOSTILE_TEXT),
+                make_torrent(hash="ab" + "1" * 38, name=_HOSTILE_TEXT),
+            ]
+        )
+    )
+
+    result = runner.invoke(app, ["torrents", "inspect", "--hash", "ab"])
+
+    assert "matches multiple torrents" in result.stderr
+    _assert_no_control_characters(result.stderr)
+    _assert_no_forged_line(result.stderr)
+
+
+def test_print_error_neutralizes_controls_but_keeps_its_own_lines() -> None:
+    script = (
+        "from qbit_ops.cli.rendering import print_error\n"
+        "print_error('first\\nsecond\\tcolumn \\x1b[2J \\x9b2J')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parent.parent,
+        env={**os.environ, "COLUMNS": "80"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    _assert_no_control_characters(result.stderr)
+    assert "first\nsecond" in result.stderr
+
+
+@pytest.mark.parametrize("output_format", ["json", "jsonl"])
+def test_json_output_keeps_the_exact_name_and_escapes_controls(
+    runner: CliRunner,
+    configure_qbit_backend,
+    output_format: str,
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(torrents=[make_torrent(name=_HOSTILE_TEXT)])
+    )
+
+    result = runner.invoke(app, ["torrents", "list", "--format", output_format])
+
+    _assert_no_control_characters(result.stdout)
+    payload = json.loads(result.stdout)
+    assert [torrent["name"] for torrent in payload["torrents"]] == [
+        _HOSTILE_TEXT
+    ]

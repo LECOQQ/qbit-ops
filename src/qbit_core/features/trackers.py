@@ -43,6 +43,39 @@ _BARE_USERINFO_PATTERN = re.compile(
 )
 
 
+# C0 (including ESC), DEL and C1 (U+0080 to U+009F): what a terminal reads as
+# a command (cursor moves, screen clears, OSC clipboard writes).
+_CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def make_control_characters_visible(
+    text: str, *, keep_layout: bool = False
+) -> str:
+    """Replace C0, DEL and C1 characters with a visible `\\xNN` form.
+
+    The one neutralization applied to third-party text (a torrent name, a
+    tracker message, a server error) before it can reach a terminal.
+    `keep_layout` leaves line breaks and tabs alone, for a message that
+    qbit-ops wrote itself and that may span several lines.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        character = match.group()
+        if keep_layout and character in "\n\t":
+            return character
+        return f"\\x{ord(character):02x}"
+
+    return _CONTROL_CHARACTER_PATTERN.sub(replace, text)
+
+
+_visible = make_control_characters_visible
+
+
+def _failure_text(error: Exception) -> str:
+    """Return a server error as one safe line, fit for a failure message."""
+    return make_control_characters_visible(sanitize_tracker_text(str(error)))
+
+
 def sanitize_tracker_text(text: str) -> str:
     """Strip URLs, percent-encoded URLs, and bare userinfo from free text.
 
@@ -716,8 +749,8 @@ def apply_tracker_addition(client: Any, plan: TrackerAdditionPlan) -> None:
             )
         except Exception as error:
             raise RuntimeError(
-                f"Failed to add tracker to torrent '{change.name}' "
-                f"({change.hash}): {sanitize_tracker_text(str(error))}"
+                f"Failed to add tracker to torrent '{_visible(change.name)}' "
+                f"({change.hash}): {_failure_text(error)}"
             ) from error
 
 
@@ -774,8 +807,9 @@ def apply_tracker_removal(client: Any, plan: TrackerRemovalPlan) -> None:
             )
         except Exception as error:
             raise RuntimeError(
-                f"Failed to remove tracker from torrent '{change.name}' "
-                f"({change.hash}): {sanitize_tracker_text(str(error))}"
+                "Failed to remove tracker from torrent "
+                f"'{_visible(change.name)}' "
+                f"({change.hash}): {_failure_text(error)}"
             ) from error
 
 
@@ -874,8 +908,9 @@ def apply_tracker_replacement(
                 )
         except Exception as error:
             raise RuntimeError(
-                f"Failed to replace tracker on torrent '{change.name}' "
-                f"({change.hash}): {sanitize_tracker_text(str(error))}"
+                "Failed to replace tracker on torrent "
+                f"'{_visible(change.name)}' "
+                f"({change.hash}): {_failure_text(error)}"
             ) from error
 
 
@@ -1163,8 +1198,8 @@ def apply_tracker_passkey_replacement(
         except Exception as error:
             raise RuntimeError(
                 "Failed to update tracker passkey on torrent "
-                f"'{change.name}' ({change.hash}): "
-                f"{sanitize_tracker_text(str(error))}"
+                f"'{_visible(change.name)}' ({change.hash}): "
+                f"{_failure_text(error)}"
             ) from error
 
 
@@ -1327,8 +1362,7 @@ def _ambiguous_source_message(
     )
     lines.append("")
     lines.append(
-        "Choose one with --source-index, or narrow the selection with a "
-        "filter."
+        "Choose one with --source-index, or narrow the selection with a filter."
     )
     return "\n".join(lines)
 
