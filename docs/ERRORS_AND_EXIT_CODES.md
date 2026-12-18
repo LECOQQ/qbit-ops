@@ -32,3 +32,11 @@ On a fatal error:
 `version` follows the same derogation: an unreachable instance is expected there, so the remote versions are reported as `unavailable`/`null` on stdout, stderr stays empty, and the command still exits `0`.
 
 Tracker credentials and announce URLs are redacted from ordinary errors and reports.
+
+## 🔐 A refused login
+
+Three failures stay distinct. A one-shot command sends one login.
+
+- **Wrong credentials** (qBittorrent answers `Fails.` or `401`): authentication error; correct `QBIT_USER` and `QBIT_PASSWORD`.
+- **Banned address** (qBittorrent answers `403` to the login): also an authentication error, with the same exit code, and `doctor` fails its authentication check with the same cause. qBittorrent bans an IP address after repeated refused logins and lifts the ban after the duration set in its Web UI options (one hour by default) or when it restarts. Correct the credentials first, then wait or restart; another attempt does not end the ban. A `403` from a reverse proxy in front of qBittorrent reads the same.
+- **Unreachable host** (nothing answers): connection error; check `QBIT_HOST`.

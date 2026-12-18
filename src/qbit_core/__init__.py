@@ -39,6 +39,7 @@ from qbit_core.config import QbitConfig
 from qbit_core.errors import (
     InvalidInputError,
     QbitAuthenticationError,
+    QbitBannedError,
     QbitConnectionError,
     QbitCoreError,
 )
@@ -62,4 +63,5 @@ __all__ = [
     "InvalidInputError",
     "QbitConnectionError",
     "QbitAuthenticationError",
+    "QbitBannedError",
 ]

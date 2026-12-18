@@ -87,6 +87,7 @@ class ConnectionOutcome(StrEnum):
     OK = "ok"
     CONNECTION_FAILED = "connection_failed"
     AUTHENTICATION_FAILED = "authentication_failed"
+    IP_BANNED = "ip_banned"
 
 
 @dataclass(frozen=True)
@@ -432,7 +433,11 @@ def _connectivity_checks(
             ),
         ]
 
-    if connection_outcome == ConnectionOutcome.AUTHENTICATION_FAILED:
+    if connection_outcome in (
+        ConnectionOutcome.AUTHENTICATION_FAILED,
+        ConnectionOutcome.IP_BANNED,
+    ):
+        banned = connection_outcome == ConnectionOutcome.IP_BANNED
         return [
             DoctorCheck(
                 code="CONN001",
@@ -447,9 +452,19 @@ def _connectivity_checks(
                 code="CONN002",
                 section="connectivity",
                 status=CheckStatus.FAIL,
-                message="Authentication failed.",
-                detail=_redact(connection_error, config),
-                remediation="Verify QBIT_USER and QBIT_PASSWORD.",
+                message=(
+                    "Login refused: this IP address is banned."
+                    if banned
+                    else "Authentication failed."
+                ),
+                detail=(None if banned else _redact(connection_error, config)),
+                remediation=(
+                    "Correct QBIT_USER and QBIT_PASSWORD, then wait for the "
+                    "ban to lift (one hour by default, set in qBittorrent) "
+                    "or restart qBittorrent."
+                    if banned
+                    else "Verify QBIT_USER and QBIT_PASSWORD."
+                ),
             ),
         ]
 

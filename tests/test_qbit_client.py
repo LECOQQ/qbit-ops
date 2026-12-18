@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import datetime
 import ipaddress
+import json
+import socket
 import ssl
 import threading
 import time
+import traceback
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,17 +32,25 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from requests.adapters import BaseAdapter
 from requests.exceptions import InvalidURL
 from requests.models import Response
+from typer.testing import CliRunner
 from urllib3.exceptions import LocationValueError
 from urllib3.util import parse_url
 
 from qbit_core.config import QbitConfig
-from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
+from qbit_core.errors import (
+    ErrorCategory,
+    QbitAuthenticationError,
+    QbitBannedError,
+    QbitConnectionError,
+)
 from qbit_core.qbit.client import (
     _DowngradeRedirectRefused,
     _refuse_downgrade_redirect,
     create_qbit_client,
     is_qbit_error,
 )
+from qbit_ops.cli import error_boundary
+from qbit_ops.cli.app import app
 
 _CONFIG = QbitConfig(
     host="http://qbit.example:8080", username="someone", password="s3cret"
@@ -969,3 +980,232 @@ def test_login_redirected_from_https_to_https_still_works(
     create_qbit_client(_config(fakes.tls, "https"), request_timeout=5.0)
 
     assert fakes.tls.requests == [("POST", _LOGIN), ("POST", "/hop")]
+
+
+# --- a refused login: wrong credentials, a banned address, nobody there
+
+# What qBittorrent answers a login from a banned address with.
+_BAN_BODY = (
+    b"Your IP address has been banned after too many failed "
+    b"authentication attempts."
+)
+_REFUSALS = [
+    pytest.param(403, _BAN_BODY, QbitBannedError, id="banned"),
+    pytest.param(200, b"Fails.", QbitAuthenticationError, id="fails-text"),
+    pytest.param(401, b"Unauthorized", QbitAuthenticationError, id="401"),
+]
+# Marks what a message or a trace must never carry.
+_MARK = "ZQX"
+
+
+@dataclass
+class _LoginServer:
+    port: int
+    status: int = 200
+    body: bytes = b"Ok."
+    requests: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def config(self) -> QbitConfig:
+        return QbitConfig(
+            host=f"http://127.0.0.1:{self.port}",
+            username=f"ident-{_MARK}",
+            password=f"secret-{_MARK}",
+        )
+
+
+@pytest.fixture
+def login_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_LoginServer]:
+    """A loopback qBittorrent answering every request with one fixed
+    status and body, and listing the requests it received."""
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.delenv("QBITTORRENTAPI_API_KEY", raising=False)
+    answer = _LoginServer(port=0)
+
+    class _Handler(BaseHTTPRequestHandler):
+        timeout = 2.0
+
+        def _answer(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            answer.requests.append((self.command, self.path))
+            self.send_response(answer.status)
+            self.send_header("Content-Length", str(len(answer.body)))
+            self.end_headers()
+            self.wfile.write(answer.body)
+
+        do_GET = do_POST = _answer
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Keep per-request log lines out of the test output."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    answer.port = server.server_port
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
+    thread.start()
+    try:
+        yield answer
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _closed_port_config() -> QbitConfig:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return QbitConfig(
+        host=f"http://127.0.0.1:{port}", username="someone", password="s3cret"
+    )
+
+
+def _refusal(config: QbitConfig) -> Exception:
+    with pytest.raises(Exception) as raised:
+        create_qbit_client(config, request_timeout=5.0)
+    return raised.value
+
+
+@pytest.mark.parametrize(("status", "body", "expected"), _REFUSALS)
+def test_a_refused_login_is_classified_and_sent_once(
+    login_server: _LoginServer, status: int, body: bytes, expected: type
+) -> None:
+    login_server.status, login_server.body = status, body
+
+    error = _refusal(login_server.config)
+
+    assert type(error) is expected
+    assert login_server.requests == [("POST", _LOGIN)]
+
+
+def test_a_403_after_an_accepted_login_is_not_a_ban(
+    login_server: _LoginServer,
+) -> None:
+    client = create_qbit_client(login_server.config, request_timeout=5.0)
+    login_server.status, login_server.body = 403, _BAN_BODY
+
+    # The library logs in again on this 403 and gets a 403 as well; the
+    # ban reading belongs to the first login only.
+    with pytest.raises(qbittorrentapi.HTTP403Error) as raised:
+        client.app_version()
+
+    assert not isinstance(raised.value, QbitAuthenticationError)
+
+
+def test_a_ban_is_an_authentication_failure_for_every_consumer() -> None:
+    assert issubclass(QbitBannedError, QbitAuthenticationError)
+
+
+def test_bad_credentials_a_ban_and_no_server_say_three_different_things(
+    login_server: _LoginServer,
+) -> None:
+    messages = {}
+    for name, status, body in (
+        ("banned", 403, _BAN_BODY),
+        ("credentials", 200, b"Fails."),
+    ):
+        login_server.status, login_server.body = status, body
+        messages[name] = str(_refusal(login_server.config))
+    unreachable = _refusal(_closed_port_config())
+    messages["unreachable"] = str(unreachable)
+
+    assert isinstance(unreachable, QbitConnectionError)
+    assert len(set(messages.values())) == 3
+    assert "banned" in messages["banned"]
+    assert "one hour" in messages["banned"]
+    assert "banned" not in messages["credentials"]
+    assert "banned" not in messages["unreachable"]
+
+
+@pytest.mark.parametrize(("status", "body", "expected"), _REFUSALS)
+def test_a_refused_login_shows_nothing_of_the_server_or_the_credentials(
+    login_server: _LoginServer, status: int, body: bytes, expected: type
+) -> None:
+    login_server.status = status
+    login_server.body = body + f" body-{_MARK}".encode()
+
+    error = _refusal(login_server.config)
+
+    trace = "".join(traceback.format_exception(error))
+    assert expected.__name__ in trace
+    assert _MARK not in trace
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        f"http://ident-{_MARK}:pw-{_MARK}@[bad/path-{_MARK}?query-{_MARK}=1",
+        f"https://ident-{_MARK}@host:99999/path-{_MARK}?query-{_MARK}=1",
+        f"/caf\xe9/path-{_MARK}?query-{_MARK}=1",
+        f"ftp://ident-{_MARK}/path-{_MARK}?query-{_MARK}=1",
+    ],
+)
+def test_an_unreadable_redirect_leaves_nothing_of_its_target_in_the_trace(
+    fakes: _Fakes, location: str
+) -> None:
+    fakes.tls.routes[("POST", _LOGIN)] = (307, location)
+
+    error = _refusal(_config(fakes.tls, "https"))
+
+    assert isinstance(error, QbitConnectionError)
+    trace = "".join(traceback.format_exception(error))
+    assert _DowngradeRedirectRefused.__name__ in trace
+    assert _MARK not in trace
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["doctor", "--format", "json"],
+        ["status"],
+        ["version"],
+        ["connection", "check"],
+        ["torrents", "list"],
+    ],
+    ids=lambda command: command[0],
+)
+@pytest.mark.parametrize(("status", "body", "_"), _REFUSALS)
+def test_a_command_sends_one_login_when_it_is_refused(
+    login_server: _LoginServer,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    command: list[str],
+    status: int,
+    body: bytes,
+    _: type,
+) -> None:
+    login_server.status, login_server.body = status, body
+    monkeypatch.setenv("QBIT_HOST", login_server.config.host)
+
+    runner.invoke(app, command)
+
+    assert login_server.requests == [("POST", _LOGIN)]
+
+
+def test_a_ban_exits_like_bad_credentials_and_doctor_names_it(
+    login_server: _LoginServer,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+) -> None:
+    monkeypatch.setenv("QBIT_HOST", login_server.config.host)
+    outcomes = []
+    for status, body in ((403, _BAN_BODY), (200, b"Fails.")):
+        login_server.status, login_server.body = status, body
+        listed = runner.invoke(app, ["torrents", "list"])
+        failure = error_boundary.last_app_error
+        assert failure is not None
+        diagnosed = runner.invoke(app, ["doctor", "--format", "json"])
+        check = {c["code"]: c for c in json.loads(diagnosed.stdout)["checks"]}[
+            "CONN002"
+        ]
+        outcomes.append(
+            (listed.exit_code, failure.category, diagnosed.exit_code, check)
+        )
+
+    banned, refused = outcomes
+    assert banned[:3] == refused[:3]
+    assert banned[1] is ErrorCategory.AUTHENTICATION
+    assert banned[3]["status"] == refused[3]["status"] == "fail"
+    assert "banned" in banned[3]["message"]
+    assert banned[3]["remediation"] != refused[3]["remediation"]

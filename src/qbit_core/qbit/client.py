@@ -13,6 +13,7 @@ from qbit_core.config import QbitConfig
 from qbit_core.errors import (
     InvalidInputError,
     QbitAuthenticationError,
+    QbitBannedError,
     QbitConnectionError,
 )
 
@@ -20,6 +21,13 @@ __all__ = [
     "create_qbit_client",
     "is_qbit_error",
 ]
+
+_BANNED_MESSAGE = (
+    "qBittorrent refused the login: this IP address is banned after too "
+    "many refused logins. The ban is lifted after the duration set in "
+    "qBittorrent (one hour by default) or when qBittorrent restarts. "
+    "Correct QBIT_USER and QBIT_PASSWORD before trying again."
+)
 
 
 def create_qbit_client(
@@ -67,6 +75,11 @@ def create_qbit_client(
     except Exception as error:
         if isinstance(error, _DowngradeRedirectRefused):
             raise QbitConnectionError(str(error)) from error
+        if isinstance(error, qbittorrentapi.HTTP403Error):
+            # What qBittorrent answers a login with once it has banned the
+            # address. Its text and the library's cause stay out: neither
+            # is ours to print.
+            raise QbitBannedError(_BANNED_MESSAGE) from None
         if isinstance(error, qbittorrentapi.LoginFailed):
             raise QbitAuthenticationError(
                 "Authentication to qBittorrent failed. Check QBIT_USER and "
@@ -115,9 +128,10 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
             return response
         if url.lower().startswith("http://"):
             shown = _without_credentials(f"http://{urlsplit(url).netloc}")
-    except (RequestException, ValueError) as error:
-        # Not knowing where it leads is not a reason to follow it.
-        raise _unreadable_redirect() from error
+    except (RequestException, ValueError):
+        # Not knowing where it leads is not a reason to follow it. The
+        # cause is dropped: it quotes the address the server sent.
+        raise _unreadable_redirect() from None
     if shown is None:
         raise _unreadable_redirect()
     raise _DowngradeRedirectRefused(
