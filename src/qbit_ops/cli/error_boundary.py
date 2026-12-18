@@ -110,8 +110,8 @@ def _warn_about_ignored_connection_variables() -> None:
         print_warning(
             f"{', '.join(names)} in the .env of the current directory "
             "was not read: the environment already provides a connection "
-            "variable. Export QBIT_HOST, QBIT_USER and QBIT_PASSWORD "
-            "together, or point QBIT_OPS_ENV_FILE at a file."
+            "variable. Export QBIT_HOST with QBIT_API_KEY (or QBIT_USER and "
+            "QBIT_PASSWORD) together, or point QBIT_OPS_ENV_FILE at a file."
         )
 
 

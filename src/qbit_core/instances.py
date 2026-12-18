@@ -29,8 +29,7 @@ INSTANCES_VARIABLE = "QBIT_INSTANCES"
 DEFAULT_INSTANCE_NAME = "default"
 
 _NAME_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
-_FIELDS = ("HOST", "USER", "PASSWORD")
-
+_FIELDS = ("HOST", "USER", "PASSWORD", "API_KEY")
 
 @dataclass(frozen=True)
 class QbitInstance:
@@ -58,9 +57,10 @@ def instances_from_environment(
     `QBIT_INSTANCES="main,second"` reads `QBIT_MAIN_HOST/USER/PASSWORD`
     and `QBIT_SECOND_*` (name uppercased, `-` becomes `_`). A blank or
     absent `QBIT_INSTANCES` yields one `default` instance read from
-    `QBIT_HOST/QBIT_USER/QBIT_PASSWORD`. Raises `InvalidInputError` for a
-    bad or duplicate name, or any variable missing or blank; messages
-    name variables, never their values.
+    `QBIT_HOST/QBIT_USER/QBIT_PASSWORD`. A non-blank `API_KEY` replaces
+    `USER` and `PASSWORD`. Raises `InvalidInputError` for a bad or
+    duplicate name, or any variable missing or blank; messages name
+    variables, never their values.
     """
     declared = environ.get(INSTANCES_VARIABLE, "")
     if declared.strip() == "":
@@ -112,13 +112,22 @@ def _build_instance(
         variable: normalize_value(environ.get(variable, ""))
         for variable in variables
     }
-    missing = [variable for variable, value in values.items() if not value]
+    host, username, password, api_key = values.values()
+    missing = [
+        variable
+        for variable, value in list(values.items())[: 1 if api_key else 3]
+        if not value
+    ]
     if missing:
         raise InvalidInputError(
             f"Instance {name!r} is missing {', '.join(missing)}: set each "
-            "to a non-blank value."
+            f"to a non-blank value, or set {variables[3]} instead of the "
+            "user and password."
         )
-    host, username, password = values.values()
+    if api_key:
+        return QbitInstance(
+            name=name, config=QbitConfig(host=host, api_key=api_key)
+        )
     return QbitInstance(
         name=name,
         config=QbitConfig(host=host, username=username, password=password),

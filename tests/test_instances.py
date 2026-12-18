@@ -71,6 +71,32 @@ def test_missing_variables_are_all_named_without_values() -> None:
     assert "QBIT_MAIN_HOST" not in message
 
 
+def test_an_instance_can_use_a_key_instead_of_the_user_and_password() -> None:
+    key = "qbt_" + "instance" + "-test-" + "marker"
+    env = _env(
+        QBIT_INSTANCES="main,other",
+        QBIT_MAIN_HOST="http://a",
+        QBIT_MAIN_API_KEY=key,
+        QBIT_MAIN_USER="ignored",
+        QBIT_OTHER_HOST="http://b",
+        QBIT_OTHER_USER="u",
+        QBIT_OTHER_PASSWORD="p",
+    )
+
+    main, other = instances_from_environment(env)
+
+    assert main.config == QbitConfig("http://a", api_key=key)
+    assert other.config == QbitConfig("http://b", "u", "p")
+    assert key not in repr(main)
+
+
+def test_a_missing_credential_names_the_key_as_the_other_way() -> None:
+    env = _env(QBIT_INSTANCES="main", QBIT_MAIN_HOST="http://a")
+
+    with pytest.raises(InvalidInputError, match="QBIT_MAIN_API_KEY"):
+        instances_from_environment(env)
+
+
 def test_password_value_never_leaks_into_errors() -> None:
     env = _env(
         QBIT_INSTANCES="main,main",

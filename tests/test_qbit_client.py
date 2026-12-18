@@ -39,6 +39,7 @@ from urllib3.util import parse_url
 from qbit_core.config import QbitConfig
 from qbit_core.errors import (
     ErrorCategory,
+    InvalidInputError,
     QbitAuthenticationError,
     QbitBannedError,
     QbitConnectionError,
@@ -564,6 +565,10 @@ class _FakeQbit:
         """Every `(path, body, Cookie header)` received."""
         self.cut_short = 0
         """How many redirect answers stop before the end of their body."""
+        self.received: list[tuple[str, str, dict[str, str]]] = []
+        """Every `(method, path, lowercased headers)` received."""
+        self.answers: dict[tuple[str, str], tuple[int, bytes]] = {}
+        """`(method, path)` to the `(status, body)` it is answered with."""
         fake = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -573,7 +578,21 @@ class _FakeQbit:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length)
                 fake.requests.append((self.command, self.path))
+                fake.received.append(
+                    (
+                        self.command,
+                        self.path,
+                        {k.lower(): v for k, v in self.headers.items()},
+                    )
+                )
                 fake.seen.append((self.path, body, self.headers.get("Cookie")))
+                answered = fake.answers.get((self.command, self.path))
+                if answered is not None:
+                    self.send_response(answered[0])
+                    self.send_header("Content-Length", str(len(answered[1])))
+                    self.end_headers()
+                    self.wfile.write(answered[1])
+                    return
                 route = fake.routes.get((self.command, self.path))
                 if route is not None:
                     self.send_response(route[0])
@@ -595,9 +614,10 @@ class _FakeQbit:
                 if self.path == _LOGIN:
                     self.send_header("Set-Cookie", "SID=fake-session; Path=/")
                 self.end_headers()
-                self.wfile.write(body)
+                if self.command != "HEAD":
+                    self.wfile.write(body)
 
-            do_GET = do_POST = _answer
+            do_GET = do_POST = do_HEAD = _answer
 
             def log_message(self, format: str, *args: object) -> None:
                 """Keep per-request log lines out of the test output."""
@@ -1209,3 +1229,130 @@ def test_a_ban_exits_like_bad_credentials_and_doctor_names_it(
     assert banned[3]["status"] == refused[3]["status"] == "fail"
     assert "banned" in banned[3]["message"]
     assert banned[3]["remediation"] != refused[3]["remediation"]
+
+
+# --- API key ---------------------------------------------------------------
+
+# Built here, never written whole, so no scanner reads it as a real key.
+_KEY = "qbt_" + "unit" + "-test-" + "marker"
+_VERSION = ("GET", "/api/v2/app/webapiVersion")
+
+
+def _key_config(fake: _FakeQbit, host: str | None = None) -> QbitConfig:
+    return QbitConfig(
+        host=host or f"http://127.0.0.1:{fake.port}", api_key=_KEY
+    )
+
+
+def _authorizations(fake: _FakeQbit) -> list[tuple[str, str | None]]:
+    """`(method, Authorization)` of every request but the scheme probe."""
+    return [
+        (method, headers.get("authorization"))
+        for method, _, headers in fake.received
+        if method != "HEAD"
+    ]
+
+
+def _probe_authorizations(fake: _FakeQbit) -> list[str | None]:
+    return [
+        headers.get("authorization")
+        for method, _, headers in fake.received
+        if method == "HEAD"
+    ]
+
+
+def test_a_key_is_sent_as_a_bearer_and_never_logs_in(fakes: _Fakes) -> None:
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, b"2.14.1")
+
+    client = create_qbit_client(_key_config(fake), request_timeout=5.0)
+    client.app_version()
+    client.auth_log_out()
+
+    assert [(m, p) for m, p, _ in fake.received if m != "HEAD"] == [
+        _VERSION,
+        ("GET", "/api/v2/app/version"),
+    ]
+    assert {value for _, value in _authorizations(fake)} == {f"Bearer {_KEY}"}
+
+
+def test_the_scheme_probe_never_carries_the_key(fakes: _Fakes) -> None:
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, b"2.14.1")
+
+    create_qbit_client(
+        _key_config(fake, host=f"127.0.0.1:{fake.port}"), request_timeout=5.0
+    )
+
+    assert _probe_authorizations(fake) == [None]
+    assert _authorizations(fake) == [("GET", f"Bearer {_KEY}")]
+
+
+def test_the_library_environment_key_has_no_effect(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = "qbt_" + "from-the-library-environment"
+    monkeypatch.setenv("QBITTORRENTAPI_API_KEY", other)
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, b"2.14.1")
+
+    create_qbit_client(_key_config(fake), request_timeout=5.0)
+    create_qbit_client(_config(fake, "http"), request_timeout=5.0)
+
+    assert _authorizations(fake) == [
+        ("GET", f"Bearer {_KEY}"),
+        ("POST", None),
+    ]
+    assert _LOGIN in [path for _, path, _ in fake.received]
+
+
+def test_a_netrc_entry_does_not_replace_the_key(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    netrc = tmp_path / ".netrc"
+    netrc.write_text("machine 127.0.0.1 login someone password other\n")
+    netrc.chmod(0o600)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("NETRC", raising=False)
+    fake = fakes.plain_front
+    fake.answers[_VERSION] = (200, b"2.14.1")
+
+    create_qbit_client(_key_config(fake), request_timeout=5.0)
+
+    assert _authorizations(fake) == [("GET", f"Bearer {_KEY}")]
+
+
+@pytest.mark.parametrize(
+    "bad", ["qbt_a\nb", "qbt_a\rb", "qbt_a\x00b", "qbt_a\x7fb", "qbt_\u4e2d"]
+)
+def test_a_key_that_cannot_be_a_header_is_refused_before_sending(
+    fakes: _Fakes, bad: str
+) -> None:
+    with pytest.raises(InvalidInputError) as raised:
+        create_qbit_client(
+            QbitConfig(host=fakes.plain_front.url("http", ""), api_key=bad)
+        )
+
+    assert "qbt_" not in str(raised.value)
+    assert fakes.plain_front.received == []
+
+
+def test_a_redirect_to_http_never_gets_the_key(fakes: _Fakes) -> None:
+    fakes.tls.routes[_VERSION] = (307, fakes.plain_target.url("http", "/hop"))
+
+    with pytest.raises(QbitConnectionError, match="redirect"):
+        create_qbit_client(
+            _key_config(fakes.tls, f"https://127.0.0.1:{fakes.tls.port}"),
+            request_timeout=5.0,
+        )
+
+    assert fakes.plain_target.received == []
+
+
+def test_a_config_shows_neither_the_key_nor_the_password() -> None:
+    shown = repr(
+        QbitConfig(host="http://h", username="u", password="pw", api_key=_KEY)
+    )
+
+    assert _KEY not in shown
+    assert "pw" not in shown

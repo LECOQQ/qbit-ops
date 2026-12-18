@@ -5,24 +5,31 @@ The variable *names* live here anyway, so the reader and the writer of
 the user env file cannot disagree about what they are called.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from qbit_core.errors import InvalidInputError
 
 __all__ = [
+    "API_KEY_VARIABLE",
     "CONNECTION_VARIABLES",
     "HOST_VARIABLE",
     "PASSWORD_VARIABLE",
     "QbitConfig",
     "USER_VARIABLE",
+    "credential_variables",
     "normalize_value",
+    "validate_api_key",
 ]
 
 HOST_VARIABLE = "QBIT_HOST"
 USER_VARIABLE = "QBIT_USER"
 PASSWORD_VARIABLE = "QBIT_PASSWORD"
-CONNECTION_VARIABLES: tuple[str, str, str] = (
+API_KEY_VARIABLE = "QBIT_API_KEY"
+CONNECTION_VARIABLES: tuple[str, str, str, str] = (
     HOST_VARIABLE,
     USER_VARIABLE,
     PASSWORD_VARIABLE,
+    API_KEY_VARIABLE,
 )
 
 
@@ -33,8 +40,43 @@ def normalize_value(value: str) -> str:
 
 @dataclass(frozen=True)
 class QbitConfig:
-    """Store qBittorrent connection settings."""
+    """Store qBittorrent connection settings.
+
+    A non-empty `api_key` is the credential and `username` and `password`
+    are not used; `repr` shows neither secret.
+    """
 
     host: str
-    username: str
-    password: str
+    username: str = ""
+    password: str = field(default="", repr=False)
+    api_key: str = field(default="", repr=False)
+
+
+def credential_variables(config: QbitConfig) -> tuple[str, ...]:
+    """Name the variables `config` authenticates with."""
+    if config.api_key:
+        return (API_KEY_VARIABLE,)
+    return (USER_VARIABLE, PASSWORD_VARIABLE)
+
+
+def _is_latin_1(value: str) -> bool:
+    try:
+        value.encode("latin-1")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def validate_api_key(api_key: str) -> str:
+    """Return `api_key`, or raise when it cannot travel in an HTTP header.
+
+    A line break, a control character or a character outside Latin-1 is
+    refused before anything is sent. The message never quotes the key.
+    """
+    if not api_key.isprintable() or not _is_latin_1(api_key):
+        raise InvalidInputError(
+            f"{API_KEY_VARIABLE} holds a line break, a control character or "
+            "a character that cannot be sent in an HTTP header. Copy the "
+            "key again from the qBittorrent WebUI."
+        )
+    return api_key

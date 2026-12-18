@@ -8,6 +8,7 @@ from dotenv import dotenv_values
 from dotenv.main import DotEnv
 
 from qbit_core.config import (
+    API_KEY_VARIABLE,
     CONNECTION_VARIABLES,
     HOST_VARIABLE,
     PASSWORD_VARIABLE,
@@ -64,18 +65,27 @@ def load_qbit_config() -> QbitConfig:
 
     missing_variables: list[str] = []
     host = _read_required_env(values, HOST_VARIABLE, missing_variables)
-    username = _read_required_env(values, USER_VARIABLE, missing_variables)
-    password = _read_required_env(values, PASSWORD_VARIABLE, missing_variables)
+    api_key = normalize_value(values.get(API_KEY_VARIABLE, ""))
+    username = password = ""
+    if not api_key:
+        username = _read_required_env(values, USER_VARIABLE, missing_variables)
+        password = _read_required_env(
+            values, PASSWORD_VARIABLE, missing_variables
+        )
 
     if missing_variables:
         variables = ", ".join(missing_variables)
         raise ConfigError(
             "Missing required environment variable(s): "
             f"{variables}. Run 'qbit-ops init' to create "
-            f"{get_user_env_file()}, or set them in the environment."
+            f"{get_user_env_file()}, or set them in the environment. "
+            f"{API_KEY_VARIABLE} can stand in for {USER_VARIABLE} and "
+            f"{PASSWORD_VARIABLE}."
         )
 
-    return QbitConfig(host=host, username=username, password=password)
+    return QbitConfig(
+        host=host, username=username, password=password, api_key=api_key
+    )
 
 
 def load_small_caps_titles_preference() -> bool:
@@ -109,21 +119,28 @@ def _resolve() -> _Resolution:
     Only the user file and `QBIT_OPS_ENV_FILE` (set by the shell) may set
     any variable; the working-directory `.env` is cut to
     `PROJECT_ENV_VARIABLES`, is not interpolated, and is not read for the
-    three connection variables once the shell provides any of them (see
+    four connection variables once the shell provides any of them (see
     `take_ignored_connection_variables`).
 
-    The three connection variables are claimed atomically by the first
+    The four connection variables are claimed atomically by the first
     default file with a non-empty value for any of them; a later file never
     fills in the rest, and a file with only empty ones takes nothing.
     Composing them key-by-key would let an incidental `.env` in the working
-    directory redefine QBIT_HOST alone and have the real QBIT_USER and
-    QBIT_PASSWORD filled in from the trusted user file -- silently
-    redirecting real credentials to another host.
+    directory redefine QBIT_HOST alone and have the real credentials
+    (QBIT_API_KEY, or QBIT_USER and QBIT_PASSWORD) filled in from the
+    trusted user file -- silently redirecting them to another host.
     """
     added: dict[str, str] = {}
     origin: dict[str, Path] = {}
     project_file: Path | None = None
     ignored: list[str] = []
+
+    # A key from a file never wins over a username or password the shell
+    # provides: the shell outranks every file.
+    shell_credentials = any(
+        (os.environ.get(name) or "").strip()
+        for name in (USER_VARIABLE, PASSWORD_VARIABLE)
+    )
 
     def take(env_file: Path, values: dict[str, str | None], connection: bool):
         for name, value in values.items():
@@ -133,6 +150,7 @@ def _resolve() -> _Resolution:
                 or name in added
                 or name in _FILE_CHOOSERS
                 or (name in CONNECTION_VARIABLES and not connection)
+                or (name == API_KEY_VARIABLE and shell_credentials)
             ):
                 continue
             added[name], origin[name] = value, env_file
@@ -187,7 +205,7 @@ def _resolve() -> _Resolution:
 def _load_env_files() -> dict[str, str]:
     """Resolve the configuration; return the values of `PROJECT_ENV_VARIABLES`.
 
-    Those four names are never written to `os.environ`, so for them it is
+    Those five names are never written to `os.environ`, so for them it is
     always the shell's. The other variables of the trusted files (a proxy,
     a certificate bundle...) are added to it unless the shell has them.
     A NUL byte in a value to use is refused before anything is written.

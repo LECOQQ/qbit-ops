@@ -147,3 +147,27 @@ def test_client_construction_exists_in_exactly_two_documented_locations() -> (
             str(PACKAGE_DIR / "app_services.py"),
         ]
     )
+
+
+_REQUEST_OPTION_NAMES = {"requests_args", "requests_params", "REQUESTS_ARGS"}
+
+
+def test_request_options_are_set_only_in_the_client_module() -> None:
+    """A request-level `auth=` is what keeps the API key off the scheme
+    probe and off a netrc lookup. A second place that sets the request
+    options (`requests_args`, `requests_params`) could drop it again."""
+    offenders: list[str] = []
+    for path in _all_production_files():
+        if path == BOUNDARY_DIR / "client.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = {
+                getattr(node, "id", None),
+                getattr(node, "arg", None),
+                getattr(node, "attr", None),
+                node.value if isinstance(node, ast.Constant) else None,
+            }
+            if names & _REQUEST_OPTION_NAMES:
+                offenders.append(str(path))
+
+    assert not offenders, f"request options set outside client.py: {offenders}"
