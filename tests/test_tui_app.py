@@ -90,6 +90,7 @@ from qbit_ops.tui.formatting import (
     _INACTIVE_TAB_ACCENT,
     _format_byte_rate,
     _format_local_time,
+    _highlighted_name_cell,
     _indicator_cell,
     _truncate,
     resolve_key_display,
@@ -2662,6 +2663,78 @@ async def test_search_debounce_due_during_shutdown_does_nothing(
 
         due[0]()
         assert app.controller.state.search == ""
+
+
+async def test_table_shows_control_characters_of_a_name() -> None:
+    name = "a\x1b[2J\x9b2Jb"
+    client = FakeQbitClient(torrents=[make_torrent(name=name)])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        table = app.query_one("#torrents", DataTable)
+        painted = "\n".join(
+            table.render_line(y).text for y in range(table.size.height)
+        )
+
+    assert "\x1b" not in painted
+    assert "\x9b" not in painted
+    assert "a\\x1b[2J\\x9b2Jb" in painted
+
+
+def test_search_highlight_follows_the_visible_form_of_a_name() -> None:
+    cell = _highlighted_name_cell("a\x1b[2JZ", "Z", 40)
+
+    assert cell.plain == "a\\x1b[2JZ"
+    assert [(s.start, s.end) for s in cell.spans] == [
+        (len(cell.plain) - 1, len(cell.plain))
+    ]
+
+
+def test_other_server_text_shows_control_characters_too() -> None:
+    from datetime import UTC, datetime
+
+    from qbit_core.errors import ErrorCategory
+    from qbit_core.shared.execution import MutationStatus
+    from qbit_core.shared.torrent_states import build_torrent_snapshot
+    from qbit_ops.tui.formatting import (
+        _format_details_identity,
+        _format_details_tracker_line,
+        _format_result_notification,
+        _format_result_text,
+    )
+    from qbit_ops.tui.state import MutationUiResult
+
+    hostile = "x\x1b[2J\x9b2Jy"
+    shown = "x\\x1b[2J\\x9b2Jy"
+    outcome = MutationUiResult(
+        operation_id=1,
+        action="pause",
+        status=MutationStatus.CANCELLED,
+        planned_hashes=("a" * 40,),
+        submitted_hashes=(),
+        satisfied_hashes=(),
+        not_found_hashes=(),
+        completed_at=datetime.now(UTC),
+        error_category=ErrorCategory.UNAVAILABLE,
+        error_message=hostile,
+    )
+    texts = [
+        _format_details_identity(
+            build_torrent_snapshot(make_torrent(name=hostile)), name_width=40
+        ),
+        _format_details_tracker_line(
+            {"tracker": "t", "health": "error", "message": hostile}
+        ),
+        _format_result_text(outcome),
+        _format_result_notification(outcome),
+    ]
+
+    for text in texts:
+        assert "\x1b" not in text
+        assert "\x9b" not in text
+        assert shown in text.replace("\\[", "[")
 
 
 async def test_stale_detail_fetch_never_overwrites_a_newer_focus() -> None:
