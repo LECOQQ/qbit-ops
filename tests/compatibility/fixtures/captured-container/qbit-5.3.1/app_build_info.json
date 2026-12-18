@@ -1,0 +1,30 @@
+{
+  "_meta": {
+    "architecture": "amd64",
+    "capture_date": "2026-12-18",
+    "description": "Real `app_build_info()` snapshot, where the endpoint exists.",
+    "expected_architecture": "amd64",
+    "expected_qbittorrent_version": "v5.3.1",
+    "expected_web_api_version": "2.16.2",
+    "fields_normalized": [],
+    "fields_removed": [],
+    "image_digest": "sha256:28815c59056685ecaa8a5daa56c632912093f834268f29763bb51c48600167fc",
+    "image_reference": "linuxserver/qbittorrent:5.3.1",
+    "limitations": "qbit-ops never calls this endpoint itself (see docs/COMPATIBILITY.md #3); captured for reference only.",
+    "matrix_id": "qbit-5.3.1",
+    "qbittorrent_api_version": "2026.11.0",
+    "qbittorrent_version": "v5.3.1",
+    "sanitization": "n/a -- build info carries no host/credential fields.",
+    "trust": "captured-container",
+    "web_api_version": "2.16.2"
+  },
+  "payload": {
+    "bitness": 64,
+    "boost": "1.93.0",
+    "libtorrent": "2.1.3.0",
+    "openssl": "4.1.1",
+    "platform": "linux",
+    "qt": "6.12.1",
+    "zlib": "1.4"
+  }
+}

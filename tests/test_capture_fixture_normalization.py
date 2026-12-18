@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 
 from tests.integration._capture import (
+    FREE_SPACE_SENTINEL,
     VOLATILE_TORRENT_FIELDS,
     _write_fixture,
+    normalize_free_space,
     normalize_volatile_torrent_fields,
 )
 from tests.integration._harness import RunningQbitContainer
@@ -52,6 +54,24 @@ def test_normalize_replaces_only_present_volatile_fields() -> None:
     assert set(normalized) == set(payload)
     assert normalized["hash"] == payload["hash"]
     assert normalized["progress"] == payload["progress"]
+
+
+def test_free_space_reading_is_replaced_and_reported() -> None:
+    state = {"free_space_on_disk": 24_539_287_552, "dht_nodes": 0}
+
+    normalized, changed = normalize_free_space(state)
+
+    assert normalized == {
+        "free_space_on_disk": FREE_SPACE_SENTINEL,
+        "dht_nodes": 0,
+    }
+    assert changed == ["free_space_on_disk"]
+    assert state["free_space_on_disk"] == 24_539_287_552
+
+
+def test_free_space_unknown_marker_and_absence_are_left_alone() -> None:
+    for state in ({"free_space_on_disk": -1}, {"dht_nodes": 0}):
+        assert normalize_free_space(state) == (state, [])
 
 
 def test_normalize_does_not_mutate_the_input_payload() -> None:

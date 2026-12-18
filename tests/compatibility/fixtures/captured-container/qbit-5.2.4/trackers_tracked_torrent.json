@@ -1,0 +1,67 @@
+{
+  "_meta": {
+    "architecture": "amd64",
+    "capture_date": "2026-12-18",
+    "description": "Real `torrents_trackers()` entries (DHT/PeX/LSD pseudo-trackers plus the disposable in-network tracker) for the tracked synthetic torrent.",
+    "expected_architecture": "amd64",
+    "expected_qbittorrent_version": "v5.2.4",
+    "expected_web_api_version": "2.15.1",
+    "fields_normalized": [],
+    "fields_removed": [],
+    "image_digest": "sha256:1ea873647c43d566f251a7122aee330b184509c57ee3257ed19f62dac0f8f24b",
+    "image_reference": "linuxserver/qbittorrent:5.2.4",
+    "limitations": "The disposable tracker returns a minimal bencode response; real-world tracker messages may vary.",
+    "matrix_id": "qbit-5.2.4",
+    "qbittorrent_api_version": "2026.11.0",
+    "qbittorrent_version": "v5.2.4",
+    "sanitization": "Tracker hostname replaced with 'tracker.example'; no passkey was ever present.",
+    "trust": "captured-container",
+    "web_api_version": "2.15.1"
+  },
+  "payload": [
+    {
+      "msg": "",
+      "num_downloaded": 0,
+      "num_leeches": 0,
+      "num_peers": 0,
+      "num_seeds": 0,
+      "status": 0,
+      "tier": -1,
+      "url": "** [DHT] **"
+    },
+    {
+      "msg": "",
+      "num_downloaded": 0,
+      "num_leeches": 0,
+      "num_peers": 0,
+      "num_seeds": 0,
+      "status": 0,
+      "tier": -1,
+      "url": "** [PeX] **"
+    },
+    {
+      "msg": "",
+      "num_downloaded": 0,
+      "num_leeches": 0,
+      "num_peers": 0,
+      "num_seeds": 0,
+      "status": 0,
+      "tier": -1,
+      "url": "** [LSD] **"
+    },
+    {
+      "endpoints": [],
+      "min_announce": 0,
+      "msg": "",
+      "next_announce": 0,
+      "num_downloaded": -1,
+      "num_leeches": -1,
+      "num_peers": -1,
+      "num_seeds": -1,
+      "status": 1,
+      "tier": 0,
+      "updating": false,
+      "url": "http://tracker.example:6969/announce"
+    }
+  ]
+}
