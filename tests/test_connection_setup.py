@@ -307,6 +307,17 @@ def test_a_symlinked_env_file_stays_a_symlink_and_its_target_is_written(
     assert _file_mode(real) == ENV_FILE_MODE
 
 
+def test_a_symlink_that_loops_is_an_os_error_not_a_crash(
+    tmp_path: Path,
+) -> None:
+    """Both front ends catch `OSError` to report a write that failed."""
+    loop = tmp_path / ".env"
+    loop.symlink_to(loop)
+
+    with pytest.raises(OSError):
+        write_connection_env_file(loop, _config(), force=True)
+
+
 # --- overwrite protection ------------------------------------------------
 
 
