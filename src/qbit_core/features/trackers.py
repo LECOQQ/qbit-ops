@@ -28,18 +28,24 @@ from qbit_core.shared.selection import SelectionRequest
 TrackerMatchMode = Literal["exact", "without-query"]
 
 # Matches a scheme-prefixed URL (`https://...`, `udp://...`), the primary
-# shape a raw announce URL takes inside an otherwise-safe message.
-_URL_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
+# shape a raw announce URL takes inside an otherwise-safe message. The
+# scheme is bounded: an open-ended one restarts from every letter of a long
+# run of letters, which takes quadratic time. A scheme longer than the bound
+# leaves its first letters, never anything after the `://`.
+_URL_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]{0,30}://\S+")
 
 # Matches the same shape percent-encoded, as an HTTP client's exception
-# text can echo a request URL that itself embeds a tracker announce URL.
-_PERCENT_ENCODED_URL_PATTERN = re.compile(r"[a-zA-Z0-9]*%3[Aa]%2[Ff]%2[Ff]\S+")
+# text can echo a request URL that itself embeds a tracker announce URL
+# (bounded for the same reason).
+_PERCENT_ENCODED_URL_PATTERN = re.compile(
+    r"[a-zA-Z0-9]{0,30}%3[Aa]%2[Ff]%2[Ff]\S+"
+)
 
 # Matches a bare `userinfo@host[:port]` fragment with no scheme prefix,
 # narrower than a generic `\S+:\S+@\S+` so it doesn't fire on ordinary
 # prose containing a colon and an "@".
 _BARE_USERINFO_PATTERN = re.compile(
-    r"\b[\w.%+-]+:[\w.%+-]+@[\w.-]+(?::\d+)?\S*"
+    r"(?<![\w.%+-])[\w.%+-]+:[\w.%+-]+@[\w.-]+(?::\d+)?\S*"
 )
 
 
