@@ -6,6 +6,8 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import qbittorrentapi
+from requests.models import PreparedRequest
+from requests.utils import requote_uri
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import (
@@ -104,9 +106,12 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
     if urlsplit(response.url).scheme != "https":
         return response
     try:
-        target = urlsplit(urljoin(response.url, location))
+        target = urlsplit(_resolve_like_requests(response.url, location))
+        if target.scheme not in ("http", "https"):
+            raise ValueError("unsupported scheme")
     except ValueError as error:
-        # Not knowing where it leads is not a reason to follow it.
+        # Not knowing where it leads is not a reason to follow it, and
+        # `requests` failing on it later would be retried as an outage.
         raise _DowngradeRedirectRefused(
             "qBittorrent answered an https request with a redirect that "
             "cannot be read; it is refused."
@@ -118,6 +123,20 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
             f"{shown}; a redirect to plain HTTP is refused."
         )
     return response
+
+
+def _resolve_like_requests(base: str, location: str) -> str:
+    """The URL `requests` would follow, or a `ValueError` where it fails.
+
+    It reads the header as latin-1 then UTF-8, quotes the result and
+    validates the address when it sends the next request; an error
+    there is taken by the library for an outage and retried.
+    """
+    target = urljoin(
+        base, requote_uri(location.encode("latin1").decode("utf-8"))
+    )
+    PreparedRequest().prepare_url(target, None)
+    return target
 
 
 def _without_credentials(host: str) -> str:
