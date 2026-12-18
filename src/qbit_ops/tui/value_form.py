@@ -79,10 +79,9 @@ class TagsDraft:
 
 @dataclass
 class ThrottleDraft:
-    """`throttle`'s two independent fields -- never a selector (see
-    `.agents/features/tui-filters/SPEC.md`, "throttle porte les deux
-    directions"): the CLI already lets `--up`/`--down` differ, and a
-    radio would say less than the command it represents."""
+    """`throttle`'s two independent fields -- never a selector: the CLI
+    already lets `--up`/`--down` differ, and a radio would say less than
+    the command it represents."""
 
     upload: str = ""
     download: str = ""

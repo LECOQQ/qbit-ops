@@ -504,11 +504,10 @@ def list_trackers(
     _fill_completion_cache_from_report(report)
 
     # Busiest tracker first by default -- a replacement for the
-    # previous hostname-ascending order, not a new one; see
-    # `.agents/specs/list-sort.md`. `collect_tracker_status`'s own
-    # order stays hostname-ascending: `trackers status` renders that
-    # same report unsorted, and must not inherit this command's
-    # default.
+    # previous hostname-ascending order, not a new one.
+    # `collect_tracker_status`'s own order stays hostname-ascending:
+    # `trackers status` renders that same report unsorted, and must not
+    # inherit this command's default.
     sort_field, sort_direction = resolved_sort or (
         TrackerSortField.TORRENTS,
         SortDirection.DESCENDING,

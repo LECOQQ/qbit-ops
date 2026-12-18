@@ -2,8 +2,7 @@
 # Deliberately the legacy Poetry layout, with no PEP 621 `[project]`
 # table: Release Please's `python` release type updates
 # `[tool.poetry].version`, and `[project.optional-dependencies]` is
-# silently ignored by poetry-core while this file stays fully legacy
-# (see .agents/DECISIONS.md, 2026-07-25, TUI packaging).
+# silently ignored by poetry-core while this file stays fully legacy.
 name = "qbit-ops"
 version = "0.7.2"
 description = "Bulk torrent and tracker operations for qBittorrent, from a CLI or a TUI, showing exactly what a change will touch before it touches anything."

@@ -1486,8 +1486,7 @@ class QbitOpsTuiApp(App[None]):
         Zero API calls: `TorrentSnapshot`s come from the already-
         fetched raw listing (`TuiController.snapshots_for`), and
         `categories_available`/`tags_available` are the cached
-        instance-wide lists `collect_instance_lists` last read (see
-        `.agents/features/tui-filters/SPEC.md`, "Ce que ça coûte en appels").
+        instance-wide lists `collect_instance_lists` last read.
         """
         selected = self.controller.snapshots_for(hashes)
         state = self.controller.state
@@ -1694,10 +1693,10 @@ class QbitOpsTuiApp(App[None]):
             self._start_periodic_refresh()
             if plan.action in ("category_set", "tag_add"):
                 # The only two actions that can *widen*
-                # categories_available/tags_available -- see
-                # `.agents/features/tui-filters/SPEC.md`, "réinvalidées par nos
-                # propres mutations". tag_remove/category_clear only
-                # narrow usage, never the instance's declared set.
+                # categories_available/tags_available, which are
+                # re-read only after our own mutations. tag_remove and
+                # category_clear only narrow usage, never the instance's
+                # declared set.
                 self._start_instance_lists_refresh()
 
         if preview_is_active:

@@ -60,7 +60,7 @@ _MODE_TIERS: dict[SearchMode, frozenset[MatchTier]] = {
     "fuzzy": frozenset(_TIER_ORDER),
 }
 
-# The fuzzy tier's two figured points (see `.agents/features/search/SPEC.md`):
+# The fuzzy tier's two figured points:
 # never a `_score_name_match`-style parameter default, since the floor
 # lives with the caller, not the callee.
 FUZZY_SIMILARITY_THRESHOLD = 0.75
@@ -122,7 +122,8 @@ class SearchResults:
 
     `matched` counts every match *before* truncation; `truncated` is
     `matched > len(hits)`. Deliberately exposes no hash set and no
-    `to_selection_request()` -- see `.agents/features/search/SPEC.md`.
+    `to_selection_request()`, so a search can never become a selector
+    (see "Finding a torrent by name" in `docs/COMMANDS.md`).
     """
 
     query: str

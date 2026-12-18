@@ -1,7 +1,6 @@
 """Disk-backed cache of live vocabularies for shell completion.
 
-See `.agents/specs/completion-cache.md`. This module owns *storage*
-only: where the cache file lives, how it is read and merge-written, and
+This module owns *storage* only: where the cache file lives, how it is read and merge-written, and
 the cold-start probe outcome. Building the Typer `autocompletion`
 callback that decides *when* to read, probe or skip is
 `qbit_ops.cli.completion_live`.

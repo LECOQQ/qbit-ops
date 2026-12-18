@@ -74,8 +74,7 @@ def register(app: typer.Typer) -> None:
             #
             # Every install route is listed rather than guessed at: the
             # fix has a different *shape* per tool, and qbit-ops
-            # deliberately does not detect how it was installed (see
-            # .agents/features/version/SPEC.md, non-objectives).
+            # deliberately does not detect how it was installed.
             error_boundary.fail(
                 "The TUI requires the optional 'tui' extra, which is not "
                 "installed.\n\n"
