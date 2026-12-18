@@ -82,8 +82,10 @@ def copy_to_system_clipboard(
     )
     for command in commands:
         try:
-            # DEVNULL both streams: clipboard tools should stay
-            # silent, and stray output would corrupt the TUI screen.
+            # DEVNULL, not capture: xclip leaves a child serving
+            # the selection, and that child inherits stdout/stderr,
+            # so pipes would stay open and the copy would hang
+            # until the timeout instead of confirming at once.
             result = runner(
                 command,
                 input=text,
