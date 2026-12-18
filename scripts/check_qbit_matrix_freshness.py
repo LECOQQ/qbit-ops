@@ -19,7 +19,8 @@ Exit codes:
                      parsed. Distinguished from `stale` on purpose: a
                      network failure must never be reported as staleness.
     3  report      -- `--report-issue` found the matrix stale but could not
-                     open or update the review issue.
+                     open or update the review issue (including when the
+                     search is full and cannot tell whether it is open).
 
 With `--report-issue`, a `stale` result also opens the review issue (fixed
 title), or refreshes the one already open -- never a second one -- through
@@ -59,12 +60,17 @@ STALE_ISSUE_TITLE = "qBittorrent matrix review required"
 # has bot issues, where the search qualifier below finds them.
 BOT_LOGIN = "app/github-actions"
 GH_TIMEOUT_SECONDS = 60
+LIST_LIMIT = 100
 
 GhRunner = Callable[[Sequence[str]], str]
 
 
 class FreshnessCheckError(RuntimeError):
     """Report that the authoritative source could not be reached or parsed."""
+
+
+class ReportError(RuntimeError):
+    """The review issue cannot be told apart from what `gh` answered."""
 
 
 def fetch_latest_stable_version(url: str = RELEASES_API_URL) -> str:
@@ -160,7 +166,10 @@ def report_stale_issue(
     instead of adding another. Only issues opened by the Actions bot are
     looked at: an issue of a third party with the same title is neither
     read nor edited, and the search is narrowed to the bot so the listing
-    limit cannot hide the open issue. Returns `"created"` or `"updated"`.
+    limit rarely hides the open issue. When the search is full and none of
+    its results has the exact title, the open issue may be past the limit:
+    nothing is created and `ReportError` is raised. Returns `"created"` or
+    `"updated"`.
     """
     run_gh = run_gh or _run_gh
     body = (
@@ -184,10 +193,14 @@ def report_stale_issue(
                 "--json",
                 "number,title,author",
                 "--limit",
-                "100",
+                str(LIST_LIMIT),
             ]
         )
     )
+    if not isinstance(listing, list):
+        raise ReportError(
+            f"gh answered a {type(listing).__name__}, not a list of issues"
+        )
     open_numbers = sorted(
         issue["number"]
         for issue in listing
@@ -196,6 +209,12 @@ def report_stale_issue(
     if open_numbers:
         run_gh(["issue", "edit", str(open_numbers[0]), "--body", body])
         return "updated"
+    if len(listing) >= LIST_LIMIT:
+        raise ReportError(
+            f"the search returned {LIST_LIMIT} issues, the most it is asked "
+            "for, and none has the exact title: the open issue may be past "
+            "the limit, so none is created"
+        )
     run_gh(["issue", "create", "--title", STALE_ISSUE_TITLE, "--body", body])
     return "created"
 
@@ -247,6 +266,8 @@ def main(argv: Sequence[str] = ()) -> int:
                 OSError,
                 subprocess.SubprocessError,
                 json.JSONDecodeError,
+                UnicodeDecodeError,
+                ReportError,
                 KeyError,
                 TypeError,
             ) as error:
