@@ -43,8 +43,12 @@ def test_an_ignored_connection_variable_is_named_on_stderr(
 
     assert result.exit_code == 0
     assert result.stderr.count(NOTICE_MARK) == 1
-    assert "QBIT_HOST" in result.stderr
-    assert "QBIT_PASSWORD" in result.stderr
+    # The advice that follows cites the three names whatever the file
+    # carried: only the part before it says which ones were ignored.
+    named = result.stderr.split(" in the .env")[0]
+    assert "QBIT_HOST" in named
+    assert "QBIT_PASSWORD" in named
+    assert "QBIT_USER" not in named
     # the two ways out
     assert "QBIT_USER" in result.stderr
     assert "QBIT_OPS_ENV_FILE" in result.stderr
