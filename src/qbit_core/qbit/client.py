@@ -9,11 +9,16 @@ from urllib.parse import urlsplit
 import qbittorrentapi
 from requests import RequestException, Session
 from requests.auth import AuthBase
-from requests.exceptions import SSLError
+from requests.exceptions import (
+    ChunkedEncodingError,
+    ContentDecodingError,
+    SSLError,
+)
 from requests.models import PreparedRequest, Response
 
 from qbit_core.config import (
     API_KEY_VARIABLE,
+    HOST_VARIABLE,
     PASSWORD_VARIABLE,
     USER_VARIABLE,
     QbitConfig,
@@ -42,7 +47,7 @@ _BANNED_MESSAGE = (
 
 # The Web API of qBittorrent 5.2, the first to take an API key.
 _MINIMUM_WEB_API = (2, 14, 1)
-_WEB_API_VERSION = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?")
+_WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 
 
 def create_qbit_client(
@@ -79,7 +84,9 @@ def create_qbit_client(
         # which can only move them from HTTP to HTTPS.
         extra["FORCE_SCHEME_FROM_HOST"] = True
     if config.api_key:
-        requests_args["auth"] = _ApiKeyAuth(validate_api_key(config.api_key))
+        api_key = validate_api_key(config.api_key)
+        requests_args["auth"] = _ApiKeyAuth(api_key)
+        requests_args["hooks"]["response"].append(_masking_hook(api_key))
     client = qbittorrentapi.Client(
         host=config.host,
         username=config.username,
@@ -88,6 +95,13 @@ def create_qbit_client(
     )
     # Set here, not passed, so the library's own read of
     # `QBITTORRENTAPI_API_KEY` never turns a password login into a keyless one.
+    if config.api_key and not hasattr(client, "_api_key"):
+        # Without the attribute the assignment below would do nothing and
+        # the library would send a password login instead.
+        raise QbitConnectionError(
+            "The installed qbittorrent-api does not take an API key the way "
+            "qbit-ops sets it. Install the version qbit-ops requires."
+        )
     client._api_key = config.api_key
 
     if config.api_key:
@@ -108,10 +122,44 @@ def create_qbit_client(
             raise QbitAuthenticationError(
                 "Authentication to qBittorrent failed. Check "
                 f"{credential_names(config)}."
-            ) from error
-        raise _connection_failure(error, config) from error
+            ) from None
+        raise _connection_failure(error, config) from _shown_cause(error)
 
     return client
+
+
+def _masking_hook(secret: str) -> Any:
+    """A response hook that replaces `secret` in what the server sent back.
+
+    A server that echoes the request puts the key in the body, the reason
+    or a header, and every error text and report is built from them. The
+    one place they all enter is the response. A read that fails here fails
+    as it would in the library, which then retries as before; for a
+    redirect, whose body `requests` reads with a fallback, the hook steps
+    aside so the fallback still applies. A streamed response is left alone.
+    """
+    needles = {secret.encode(enc) for enc in ("latin-1", "utf-8")}
+
+    def hook(response: Any, *_: Any, stream: bool = False, **__: Any) -> Any:
+        if stream:
+            return response
+        try:
+            body = response.content
+        except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
+            if response.is_redirect:
+                return response
+            raise
+        for needle in needles:
+            body = body.replace(needle, b"***")
+        response._content = body
+        if response.reason:
+            response.reason = response.reason.replace(secret, "***")
+        for name, value in list(response.headers.items()):
+            if secret in value:
+                response.headers[name] = value.replace(secret, "***")
+        return response
+
+    return hook
 
 
 class _ApiKeyAuth(AuthBase):
@@ -154,10 +202,15 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
                 "qBittorrent refused the API key. Check "
                 f"{API_KEY_VARIABLE}; a key needs qBittorrent 5.2 or newer."
             ) from None
-        raise _connection_failure(error, config) from error
-    found = _WEB_API_VERSION.search(str(version))
+        raise _connection_failure(error, config) from _shown_cause(error)
+    found = _WEB_API_VERSION.fullmatch(str(version).strip())
     if found is None:
-        return
+        # A proxy page, an empty answer: not qBittorrent, so not a verdict
+        # on the key either. The answer is not quoted.
+        raise QbitConnectionError(
+            f"{_without_credentials(config.host)} did not answer like "
+            f"qBittorrent. Check {HOST_VARIABLE}."
+        )
     read = tuple(int(part or 0) for part in found.groups())
     if read < _MINIMUM_WEB_API:
         raise QbitAuthenticationError(
@@ -190,6 +243,15 @@ class _DowngradeRedirectRefused(qbittorrentapi.APIConnectionError):
 
     An `APIError`, so the library raises it at once instead of retrying.
     """
+
+
+def _shown_cause(error: Exception) -> Exception | None:
+    """The cause a failure to connect keeps in its trace.
+
+    Only our own refusal, whose text is ours. Any other cause carries what
+    the server answered, which a password is not masked from.
+    """
+    return error if isinstance(error, _DowngradeRedirectRefused) else None
 
 
 def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
