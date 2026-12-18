@@ -510,7 +510,8 @@ def _connectivity_checks(
                         f"Verify {credential_names(config)}."
                         + (
                             " A key needs qBittorrent 5.2 or newer; an older "
-                            f"one takes {USER_VARIABLE} and {PASSWORD_VARIABLE}."
+                            f"one takes {USER_VARIABLE} and "
+                            f"{PASSWORD_VARIABLE}."
                             if config is not None and config.api_key
                             else ""
                         )
