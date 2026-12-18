@@ -97,6 +97,19 @@ def test_a_missing_credential_names_the_key_as_the_other_way() -> None:
         instances_from_environment(env)
 
 
+def test_a_missing_host_with_a_key_does_not_advise_the_key() -> None:
+    key = "qbt_" + "instance" + "-test-" + "marker"
+    env = _env(QBIT_INSTANCES="main", QBIT_MAIN_API_KEY=key)
+
+    with pytest.raises(InvalidInputError) as caught:
+        instances_from_environment(env)
+
+    message = str(caught.value)
+    assert "QBIT_MAIN_HOST" in message
+    assert "QBIT_MAIN_API_KEY" not in message
+    assert key not in message
+
+
 def test_password_value_never_leaks_into_errors() -> None:
     env = _env(
         QBIT_INSTANCES="main,main",

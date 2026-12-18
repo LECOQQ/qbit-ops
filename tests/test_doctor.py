@@ -283,7 +283,41 @@ def test_the_remediation_names_the_variables_the_configuration_employs(
 
         remediation = _checks_by_code(report)["CONN002"].remediation or ""
         assert named in remediation
-        assert not_named not in remediation
+        if (
+            outcome is ConnectionOutcome.IP_BANNED
+            or not_named == "QBIT_API_KEY"
+        ):
+            assert not_named not in remediation
+
+
+def test_a_refused_key_advises_the_password_for_an_old_server() -> None:
+    config = QbitConfig("http://h:1", api_key="k")
+    report = collect_doctor_report(
+        config=config,
+        config_error=None,
+        connection_outcome=ConnectionOutcome.AUTHENTICATION_FAILED,
+        connection_error=RuntimeError("refused"),
+        client=None,
+    )
+
+    checks = _checks_by_code(report)
+    remediation = checks["CONN002"].remediation or ""
+    for named in ("QBIT_API_KEY", "5.2", "QBIT_USER", "QBIT_PASSWORD"):
+        assert named in remediation
+    assert "login attempt" not in checks["CONN001"].message
+    assert "request" in checks["CONN001"].message
+
+
+def test_a_password_that_is_refused_still_speaks_of_a_login_attempt() -> None:
+    report = collect_doctor_report(
+        config=CLEAN_CONFIG,
+        config_error=None,
+        connection_outcome=ConnectionOutcome.AUTHENTICATION_FAILED,
+        connection_error=RuntimeError("refused"),
+        client=None,
+    )
+
+    assert "login attempt" in _checks_by_code(report)["CONN001"].message
 
 
 @pytest.mark.parametrize(

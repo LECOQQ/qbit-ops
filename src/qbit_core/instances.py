@@ -119,6 +119,11 @@ def _build_instance(
         for variable, value in list(values.items())[: 1 if api_key else 3]
         if not value
     ]
+    if missing and api_key:
+        raise InvalidInputError(
+            f"Instance {name!r} is missing {', '.join(missing)}: set it to "
+            "a non-blank value."
+        )
     if missing:
         raise InvalidInputError(
             f"Instance {name!r} is missing {', '.join(missing)}: set each "
