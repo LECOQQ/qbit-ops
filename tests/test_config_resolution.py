@@ -458,27 +458,59 @@ def test_the_named_file_is_not_read_when_dotenv_is_disabled(
         load_qbit_config()
 
 
-def test_a_user_file_cannot_move_the_user_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "name",
+    [
+        APP_ENV_FILE_VARIABLE,
+        "XDG_CONFIG_HOME",
+        "HOME",
+        "PYTHON_DOTENV_DISABLED",
+    ],
+)
+def test_the_names_that_choose_the_file_come_from_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    """The file read does not depend on how many loads came before."""
+    """The file read, and whether it is read, do not depend on how many
+    loads came before: a file cannot set the name that picks the file."""
     _arrange(tmp_path, monkeypatch, World(), {})
     monkeypatch.delenv("XDG_CONFIG_HOME")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    if name == "HOME":
+        # `HOME` is always set in a shell, which wins over any file: unset
+        # it, with the home directory the system would give in its place.
+        monkeypatch.delenv("HOME")
+        monkeypatch.setattr(
+            Path,
+            "home",
+            lambda: Path(os.environ.get("HOME", str(tmp_path / "home"))),
+        )
+    else:
+        _unset(monkeypatch, name)
     other = tmp_path / "other"
-    for config_home, text in (
-        (tmp_path / "home" / ".config", USER + f"XDG_CONFIG_HOME={other}\n"),
-        (other, _file("other")),
-    ):
+    for config_home in (other, other / ".config"):
         (config_home / "qbit-ops").mkdir(parents=True)
-        (config_home / "qbit-ops" / ".env").write_text(text, "utf-8")
+        (config_home / "qbit-ops" / ".env").write_text(_file("other"), "utf-8")
+    if name == "PYTHON_DOTENV_DISABLED":
+        named = tmp_path / "named.env"
+        named.write_text(NAMED + f"{name}=1\n", encoding="utf-8")
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(named))
+        expected = "http://named-host:1"
+    else:
+        value = other
+        if name == APP_ENV_FILE_VARIABLE:
+            value = other / "qbit-ops" / ".env"
+        user_file = tmp_path / "home" / ".config" / "qbit-ops" / ".env"
+        user_file.parent.mkdir(parents=True)
+        user_file.write_text(USER + f"{name}={value}\n", encoding="utf-8")
+        expected = "http://user-host:1"
+    before = os.environ.get(name)
 
     first = load_qbit_config()
     second = load_qbit_config()
 
     assert first == second
-    assert first.host == "http://user-host:1"
-    assert "XDG_CONFIG_HOME" not in os.environ
+    assert first.host == expected
+    assert os.environ.get(name) == before
 
 
 def test_the_user_file_does_not_interpolate_project_values(
