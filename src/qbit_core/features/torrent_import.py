@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from qbit_core.features.trackers import safe_server_text
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitTorrentImportMutator
 from qbit_core.shared.bencode import BencodeError, decode_torrent
@@ -34,6 +35,7 @@ MAX_ZIP_TOTAL_UNCOMPRESSED = 200 * 1024 * 1024
 MAX_ZIP_COMPRESSION_RATIO = 100
 MAX_ZIP_PATH_DEPTH = 12
 IMPORT_BATCH_SIZE = 20
+MAX_SERVER_TEXT_LENGTH = 200
 
 _WINDOWS_DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
@@ -425,12 +427,25 @@ def _refused(
     ]
 
 
+def _bounded_server_text(text: str) -> str:
+    """Make server text safe first, then cut it: a cut URL would pass."""
+    safe = safe_server_text(text)
+    if len(safe) > MAX_SERVER_TEXT_LENGTH:
+        return safe[: MAX_SERVER_TEXT_LENGTH - 3] + "..."
+    return safe
+
+
 def _error_message(error: Exception, batch_size: int) -> str:
     if getattr(error, "http_status_code", None) == 409:
         return "qBittorrent added none of the torrents of this batch (409)"
-    message = str(error).strip() or (
-        f"qBittorrent refused the batch ({type(error).__name__})"
-    )
+    if isinstance(error, OSError):
+        # A cut connection: the library's text names the host, and the
+        # connection errors of the other commands never print it.
+        message = f"qBittorrent could not be reached ({type(error).__name__})"
+    else:
+        message = _bounded_server_text(str(error)) or (
+            f"qBittorrent refused the batch ({type(error).__name__})"
+        )
     if batch_size > 1:
         message += "; torrents before the refused one may have been added"
     return message
@@ -455,7 +470,10 @@ def _read_answer(
         if text == "Fails.":
             message = "qBittorrent refused every torrent of this batch"
         else:
-            message = f"unexpected answer from qBittorrent: {text[:80]!r}"
+            message = (
+                "unexpected answer from qBittorrent: "
+                f'"{_bounded_server_text(text)}"'
+            )
         return [], [], _refused(batch, message)
 
     unreadable = "unreadable answer from qBittorrent: not counted as imported"

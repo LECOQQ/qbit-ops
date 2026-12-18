@@ -9,6 +9,7 @@ import pytest
 
 from qbit_core.features.torrent_import import (
     IMPORT_BATCH_SIZE,
+    MAX_SERVER_TEXT_LENGTH,
     MAX_ZIP_ENTRIES,
     MAX_ZIP_PATH_DEPTH,
     TorrentImportError,
@@ -67,7 +68,10 @@ class _FakeImportClient:
             info_hash = _info_hash(data)
             if info_hash in self._add_error_for:
                 raise self._add_error_for[info_hash]
-        return self._answers.pop(0) if self._answers else "Ok."
+        answer = self._answers.pop(0) if self._answers else "Ok."
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 # --- bencode decoding ----------------------------------------------------
@@ -699,6 +703,166 @@ def test_apply_import_reads_the_answer_of_every_batch(
     assert result.imported_hashes == tuple(hashes[2:])
     assert [f.info_hash for f in result.failed] == hashes[:2]
     assert len(client.add_calls) == 2
+
+
+def test_apply_import_reads_an_ok_answer_with_surrounding_whitespace(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 1)
+    client._answers = [" Ok.\n"]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == tuple(hashes)
+
+
+@pytest.mark.parametrize(
+    ("success", "failure", "pending"),
+    [(1, 1, 0), (1, 0, 1), (1, 1, 1)],
+)
+def test_apply_import_does_not_trust_the_batch_size_when_others_are_counted(
+    tmp_path: Path, success: int, failure: int, pending: int
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 1)
+    client._answers = [_answer(success, failure, pending, [])]
+
+    result = apply_torrent_import(client, plan)
+
+    assert not result.imported_hashes
+    assert [f.info_hash for f in result.failed] == hashes
+
+
+def test_apply_import_refuses_a_negative_count_even_when_ids_match(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 1)
+    client._answers = [_answer(1, -1, 0, hashes)]
+
+    result = apply_torrent_import(client, plan)
+
+    assert not result.imported_hashes
+    assert [f.info_hash for f in result.failed] == hashes
+
+
+def test_apply_import_says_it_cannot_tell_when_an_extra_id_comes_back(
+    tmp_path: Path,
+) -> None:
+    client, plan, hashes = _plan_of(tmp_path, 2)
+    client._answers = [_answer(1, 1, 0, [hashes[0], "f" * 40])]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == (hashes[0],)
+    assert [f.info_hash for f in result.failed] == [hashes[1]]
+    assert "cannot say which" in result.failed[0].message
+
+
+def test_apply_import_names_a_409_and_tells_it_from_another_status(
+    tmp_path: Path,
+) -> None:
+    class _Other(Exception):
+        http_status_code = 500
+
+    data = _build_torrent("t")
+    (tmp_path / "t.torrent").write_bytes(data)
+    key = _info_hash(data)
+    plan = plan_torrent_import(_FakeImportClient(), tmp_path)
+
+    conflict = apply_torrent_import(
+        _FakeImportClient(add_error_for={key: _Conflict()}), plan
+    )
+    other = apply_torrent_import(
+        _FakeImportClient(add_error_for={key: _Other()}), plan
+    )
+
+    assert "none of the torrents" in conflict.failed[0].message
+    assert "409" in conflict.failed[0].message
+    assert "none of the torrents" not in other.failed[0].message
+
+
+def test_apply_import_warns_that_earlier_torrents_of_a_batch_may_be_added(
+    tmp_path: Path,
+) -> None:
+    client, plan, _ = _plan_of(tmp_path, 2)
+    client._answers = [RuntimeError("unreadable file")]
+    many = apply_torrent_import(client, plan)
+    single_dir = tmp_path / "single"
+    single_dir.mkdir()
+    client, plan, _ = _plan_of(single_dir, 1)
+    client._answers = [RuntimeError("unreadable file")]
+    single = apply_torrent_import(client, plan)
+
+    assert "may have been added" in many.failed[0].message
+    assert "may have been added" not in single.failed[0].message
+
+
+def _hostile_text() -> str:
+    # Built here, never a real value: a key in an announce address, an
+    # address with credentials, an escape sequence and a line break.
+    secret = "k" + "e" * 3 + "y9"
+    return (
+        f"bad http://tracker.example/announce?passkey={secret} and "
+        f"http://user:{secret}@host.example/x \x1b[31mred\nforged"
+    )
+
+
+def _assert_safe(message: str) -> None:
+    assert "tracker.example" not in message
+    assert "keeey9" not in message
+    assert "host.example" not in message
+    assert "\x1b" not in message
+    assert "\n" not in message
+    assert "forged" in message
+
+
+def test_apply_import_makes_an_exception_text_safe(tmp_path: Path) -> None:
+    client, plan, _ = _plan_of(tmp_path, 1)
+    client._answers = [RuntimeError(_hostile_text())]
+
+    result = apply_torrent_import(client, plan)
+
+    _assert_safe(result.failed[0].message)
+
+
+def test_apply_import_makes_an_unexpected_answer_safe(tmp_path: Path) -> None:
+    client, plan, _ = _plan_of(tmp_path, 1)
+    client._answers = [_hostile_text()]
+
+    result = apply_torrent_import(client, plan)
+
+    _assert_safe(result.failed[0].message)
+
+
+def test_apply_import_cuts_server_text_after_making_it_safe(
+    tmp_path: Path,
+) -> None:
+    client, plan, _ = _plan_of(tmp_path, 1)
+    # The credentials end exactly at the cut, the "@" lies after it: cut
+    # first and what is left no longer looks like credentials.
+    credentials = " user:keeey9"
+    padding = "x" * (MAX_SERVER_TEXT_LENGTH - len(credentials))
+    client._answers = [RuntimeError(f"{padding}{credentials}@host.example/x")]
+
+    result = apply_torrent_import(client, plan)
+
+    message = result.failed[0].message
+    assert len(message) <= MAX_SERVER_TEXT_LENGTH
+    assert "keeey9" not in message
+    assert "host.example" not in message
+
+
+def test_apply_import_does_not_print_the_host_of_a_cut_connection(
+    tmp_path: Path,
+) -> None:
+    client, plan, _ = _plan_of(tmp_path, 1)
+    client._answers = [
+        ConnectionError("HTTPConnectionPool(host='nas.example', port=8080)")
+    ]
+
+    result = apply_torrent_import(client, plan)
+
+    assert "nas.example" not in result.failed[0].message
+    assert result.failed[0].message.strip()
 
 
 def test_import_batch_size_is_a_module_constant() -> None:
