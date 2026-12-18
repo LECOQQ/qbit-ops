@@ -169,6 +169,12 @@ class MainScreen(Screen[None]):
         self.app._render_table()
 
 
+_CREDENTIALS_DROPPED_NOTE = (
+    "The address held credentials: they are not kept. "
+    "Put them back in the address if you need them."
+)
+
+
 class QbitOpsTuiApp(App[None]):
     """The Overview-first operator dashboard."""
 
@@ -1311,8 +1317,9 @@ class QbitOpsTuiApp(App[None]):
         (see its class docstring). On a value-action modal (`category
         set`/`tag add`/`tag remove`/`throttle`), `enter` collects the
         argument and opens `PreviewScreen` -- there is no `Button` to
-        press there either. Every other modal dispatches by active
-        workspace instead.
+        press there either. In the connection form, `enter` in a field
+        tests and saves, while a focused button is pressed as usual.
+        Every other modal dispatches by active workspace instead.
         """
         if len(self.screen_stack) > 1:
             if isinstance(self.screen, FiltersScreen):
@@ -1322,6 +1329,11 @@ class QbitOpsTuiApp(App[None]):
                 self.screen.action_preview()
                 return
             focused = self.focused
+            if isinstance(self.screen, SetupScreen) and isinstance(
+                focused, Input
+            ):
+                self.screen.submit()
+                return
             if isinstance(focused, Button):
                 focused.press()
             return
@@ -1961,15 +1973,22 @@ class QbitOpsTuiApp(App[None]):
 
     def _open_setup_form(self) -> None:
         """Push the form, host and user of the active configuration
-        filled in -- never the password, which the cursor waits for."""
+        filled in -- never the password, which the cursor waits for. A
+        configuration that cannot be read (missing, invalid, or a file
+        this user may not open) leaves the form empty, as on a first
+        run. Credentials held in the address are not shown, so the form
+        says they will not be kept."""
         host = username = None
+        note = ""
         try:
             config = load_qbit_config()
-        except ConfigError:
+        except (ConfigError, OSError):
             pass
         else:
             host, username = redact_host(config.host), config.username
-        self.push_screen(SetupScreen(host=host, username=username))
+            if host != config.host:
+                note = _CREDENTIALS_DROPPED_NOTE
+        self.push_screen(SetupScreen(host=host, username=username, note=note))
         self.refresh_bindings()
 
     def action_toggle_help(self) -> None:

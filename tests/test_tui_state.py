@@ -448,6 +448,36 @@ def test_reconfiguring_the_connection_allows_one_new_login() -> None:
     assert factory.logins == 2
 
 
+@pytest.mark.parametrize("refused", [False, True], ids=["accepted", "refused"])
+def test_a_login_that_ends_after_a_reconfigure_leaves_nothing_behind(
+    refused: bool,
+) -> None:
+    """The reconfigure lands while the first login is in flight: its
+    outcome (a client, or a refusal) belongs to the old configuration and
+    must not be the state the new one starts from."""
+    logins = 0
+
+    def factory() -> FakeQbitClient:
+        nonlocal logins
+        logins += 1
+        if logins == 1:
+            controller.reset_connection("http://other")
+            if refused:
+                raise QbitAuthenticationError("refused")
+        return FakeQbitClient()
+
+    controller = TuiController(client_factory=factory)
+
+    if refused:
+        with pytest.raises(QbitAuthenticationError):
+            controller.collect_refresh()
+    else:
+        controller.collect_refresh()
+    controller.collect_refresh()
+
+    assert logins == 2
+
+
 def test_internal_error_is_not_converted_to_unavailable() -> None:
     client = FlakyQbitClient(torrents=[make_torrent()])
     controller = _controller(client)

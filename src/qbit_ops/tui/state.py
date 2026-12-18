@@ -695,7 +695,10 @@ class TuiController:
                     if generation == self._connection_generation:
                         self._login_refusal = error
                     raise
-                self._client = client
+                # A login that finished after `reset_connection` belongs to
+                # the old configuration: this call may use it, none after.
+                if generation == self._connection_generation:
+                    self._client = client
             return client
 
     # -- periodic refresh -------------------------------------------------

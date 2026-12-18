@@ -59,16 +59,22 @@ class SetupScreen(QbitModal):
         return (*self.MODAL_KEYS, KeyHint(("escape",), "Cancel"))
 
     def __init__(
-        self, *, host: str | None = None, username: str | None = None
+        self,
+        *,
+        host: str | None = None,
+        username: str | None = None,
+        note: str = "",
     ) -> None:
         """`host` and `username`, when given, are the active
         configuration: the cursor then starts on the password, which is
-        never prefilled."""
+        never prefilled. `note` is a line of ours shown under the fields
+        until the first message replaces it."""
         super().__init__()
         self._confirming = False
         self._prefilled = host is not None
         self._host = DEFAULT_HOST if host is None else host
         self._username = DEFAULT_USERNAME if username is None else username
+        self._note = note
 
     def compose_dialog(self) -> ComposeResult:
         yield Static(
@@ -81,7 +87,7 @@ class SetupScreen(QbitModal):
         yield Input(value=self._username, id="setup-user")
         yield Static("Password", classes="setup-label")
         yield Input(password=True, id="setup-password")
-        yield Static("", id="setup-status")
+        yield Static(self._note, id="setup-status")
         yield Button(_SAVE_LABEL, id="setup-save")
         yield Button("Quit", id="setup-quit")
 
@@ -110,21 +116,20 @@ class SetupScreen(QbitModal):
         save.label = _CONFIRM_LABEL
         save.focus()
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        self._submit()
-
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "setup-quit":
             self.app.exit()
             return
         if event.button.id == "setup-save":
-            self._submit()
+            self.submit(force=self._confirming)
 
-    def _submit(self) -> None:
+    def submit(self, *, force: bool = False) -> None:
+        """Test the fields, then save. Only the button offered after a
+        failed test passes `force`; `enter` in a field always tests."""
         app = cast("QbitOpsTuiApp", self.app)
         app.submit_setup(
             host=self.query_one("#setup-host", Input).value,
             username=self.query_one("#setup-user", Input).value,
             password=self.query_one("#setup-password", Input).value,
-            force=self._confirming,
+            force=force,
         )

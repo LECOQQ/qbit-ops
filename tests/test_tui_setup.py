@@ -9,6 +9,7 @@ through one domain path rather than each having its own.
 
 from __future__ import annotations
 
+import os
 import stat
 import threading
 import time
@@ -27,9 +28,13 @@ from qbit_core.errors import (
     QbitBannedError,
     QbitConnectionError,
 )
-from qbit_core.features.connection_setup import ENV_FILE_MODE, render_env_file
+from qbit_core.features.connection_setup import (
+    DEFAULT_HOST,
+    ENV_FILE_MODE,
+    render_env_file,
+)
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
-from qbit_ops.tui.app import QbitOpsTuiApp
+from qbit_ops.tui.app import _CREDENTIALS_DROPPED_NOTE, QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
 from tests.support import FakeQbitClient
@@ -809,3 +814,153 @@ async def test_a_failed_test_waits_and_save_anyway_sends_no_second_login(
         assert factory.logins == 2
         assert app._setup_screen() is None
         assert "ctrl+o" in _banner(app)
+
+
+class _Expiring(_Logins):
+    """Logins that work until `expire()`; from then on every login is
+    refused and the clients already handed out report their session as
+    ended."""
+
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.expired = False
+
+    def __call__(self) -> FakeQbitClient:
+        super().__call__()
+        return _ExpiringClient(self)
+
+    def expire(self) -> None:
+        self.expired = True
+        self.error = QbitAuthenticationError(REFUSED)
+
+
+class _ExpiringClient(FakeQbitClient):
+    def __init__(self, session: _Expiring) -> None:
+        super().__init__()
+        self._session = session
+
+    def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+        if self._session.expired:
+            raise QbitAuthenticationError("session ended")
+        return super().torrents_info(*args, **kwargs)
+
+
+async def test_a_session_that_ends_and_is_then_refused_logs_in_once_more(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _Expiring()
+    app, ticks = _timed_app(monkeypatch, session)
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: app.controller.state.status is not None)
+        assert session.logins == 1
+
+        session.expire()
+        await _wait_for(pilot, lambda: _form_ready(app))
+        await _after_ticks(app, pilot, ticks)
+
+        assert session.logins == 2, "the refused login, then nothing"
+        assert str(REFUSED) in _banner(app)
+        assert "ctrl+o" in _banner(app)
+
+
+async def test_reconfiguring_with_an_unreadable_file_opens_an_empty_form(
+    isolated_target: Path,
+) -> None:
+    _write_existing_env_file(isolated_target)
+    isolated_target.chmod(0)
+    if os.access(isolated_target, os.R_OK):
+        pytest.skip("this user reads any file")
+    app, _ = _running_app([FakeQbitClient()])
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+
+        host = _form(app).query_one("#setup-host", Input)
+        assert host.value == DEFAULT_HOST
+        assert app.focused is host
+
+
+@pytest.mark.parametrize(
+    ("address", "noted"),
+    [("http://alice:pw0rd@qbit.example:8080", True), (HOST, False)],
+    ids=["credentials-in-the-address", "plain-address"],
+)
+async def test_the_form_says_when_the_address_lost_its_credentials(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    address: str,
+    noted: bool,
+) -> None:
+    monkeypatch.setenv("QBIT_HOST", address)
+    monkeypatch.setenv("QBIT_USER", "alice")
+    monkeypatch.setenv("QBIT_PASSWORD", "hunter2")
+    app, _ = _running_app([FakeQbitClient()])
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+
+        status = str(_form(app).query_one("#setup-status", Static).content)
+        assert status == (_CREDENTIALS_DROPPED_NOTE if noted else "")
+        assert "pw0rd" not in status
+
+
+async def test_enter_in_a_field_tests_and_saves(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = _connection(monkeypatch)
+    app = _app(needs_setup=True)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        _form(app).query_one("#setup-password", Input).focus()
+        await pilot.press("enter")
+        await _wait_for(pilot, lambda: app._setup_screen() is None)
+
+        assert len(attempts) == 1
+
+
+async def test_enter_on_the_quit_button_quits_instead_of_saving(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = _connection(monkeypatch)
+    app = _app(needs_setup=True)
+    exits: list[bool] = []
+    monkeypatch.setattr(app, "exit", lambda *a, **k: exits.append(True))
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        _form(app).query_one("#setup-quit", Button).focus()
+        await pilot.press("enter")
+        await _wait_for(pilot, lambda: bool(exits))
+
+        assert attempts == []
+        assert app._setup_screen() is not None
+
+
+async def test_enter_in_a_field_tests_even_after_a_failed_test(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = _connection(monkeypatch, error=QbitAuthenticationError(REFUSED))
+    app = _app(needs_setup=True)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot, password="typo")
+        await _press_save(app, pilot)
+        assert _form(app).confirming is True
+        assert len(attempts) == 1
+
+        _form(app).query_one("#setup-password", Input).value = "corrected"
+        _form(app).query_one("#setup-password", Input).focus()
+        await pilot.press("enter")
+        await _wait_for(pilot, lambda: len(attempts) == 2)
+        await _settle(app, pilot)
+
+        assert attempts[1].password == "corrected"
+        assert _form(app).confirming is True
+        assert not isolated_target.exists()
