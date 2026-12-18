@@ -250,7 +250,11 @@ def describe_connection_config_source() -> Path | None:
             return candidate
         return None
 
+    user_env_file = get_user_env_file()
+    project_is_read = not _environment_provides_connection()
     for env_file in _get_default_env_files():
+        if env_file != user_env_file and not project_is_read:
+            continue
         if env_file.is_file() and _defines_a_connection_variable(env_file):
             return env_file
 
@@ -278,7 +282,10 @@ def collect_masking_sources(target: Path) -> tuple[MaskingSource, ...]:
     project_env_file: Path | None = None
     project_env_variables: tuple[str, ...] = ()
 
-    if not (os.getenv(APP_ENV_FILE_VARIABLE) or "").strip():
+    if (
+        not (os.getenv(APP_ENV_FILE_VARIABLE) or "").strip()
+        and not _environment_provides_connection()
+    ):
         candidate = Path.cwd() / PROJECT_ENV_FILE
         if candidate.is_file():
             values = dotenv_values(candidate)
