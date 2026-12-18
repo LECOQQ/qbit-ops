@@ -170,11 +170,14 @@ jobs:
     name: Check for a newer stable qBittorrent release
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Informational only: a "stale" result means "matrix review
-    # required", not "qbit-ops is broken" -- this job's own exit code
-    # is therefore never allowed to fail the workflow (see
-    # scripts/check_qbit_matrix_freshness.py). It never edits the
-    # matrix and needs no repository secret (public GitHub API).
+    # A "stale" result means "matrix review required", not "qbit-ops is
+    # broken" -- it never fails the workflow (see
+    # scripts/check_qbit_matrix_freshness.py); it opens, or refreshes,
+    # one issue with a fixed title. It never edits the matrix. This is
+    # the only job with write access to issues.
+    permissions:
+      contents: read
+      issues: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -208,14 +211,21 @@ jobs:
         # a non-zero exit, and the assignment's own success keeps `-e`
         # from aborting either way; `${exit_code:-0}` supplies the
         # success case, where the right-hand side never ran at all.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          poetry run python3 scripts/check_qbit_matrix_freshness.py || exit_code=$?
+          poetry run python3 scripts/check_qbit_matrix_freshness.py --report-issue || exit_code=$?
           exit_code=${exit_code:-0}
           if [ "$exit_code" -eq 1 ]; then
-            echo "::warning::qBittorrent matrix review required -- a newer stable release exists. This does not mean qbit-ops is incompatible."
+            echo "::warning::qBittorrent matrix review required -- a newer stable release exists (review issue opened or updated). This does not mean qbit-ops is incompatible."
           elif [ "$exit_code" -eq 2 ]; then
             echo "::warning::qBittorrent matrix freshness could not be determined this run (network/source issue) -- not evidence of staleness."
+          elif [ "$exit_code" -eq 3 ]; then
+            echo "::error::the matrix is stale but the review issue could not be opened or updated."
+            exit 3
           elif [ "$exit_code" -ne 0 ]; then
-            echo "::error::freshness check exited $exit_code, an unexpected value (expected 0, 1, or 2) -- treating as a script defect."
+            echo "::error::freshness check exited $exit_code, an unexpected value (expected 0, 1, 2, or 3) -- treating as a script defect."
             exit "$exit_code"
           fi

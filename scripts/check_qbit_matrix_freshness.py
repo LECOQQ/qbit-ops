@@ -18,16 +18,28 @@ Exit codes:
     2  unknown     -- the authoritative source could not be reached or
                      parsed. Distinguished from `stale` on purpose: a
                      network failure must never be reported as staleness.
+    3  report      -- `--report-issue` found the matrix stale but could not
+                     open or update the review issue.
 
-Uses the public, unauthenticated GitHub releases API for
-`qbittorrent/qBittorrent` -- no token or repository secret required.
+With `--report-issue`, a `stale` result also opens the review issue (fixed
+title), or refreshes the one already open -- never a second one -- through
+the `gh` CLI, which reads its token and repository from `GH_TOKEN` and
+`GH_REPO`. `unknown` never touches an issue.
+
+Reading the latest release uses the public, unauthenticated GitHub releases
+API for `qbittorrent/qBittorrent` -- no token or repository secret required.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
+import subprocess
+import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Sequence
 
 from packaging.version import InvalidVersion, Version
 
@@ -40,6 +52,10 @@ RELEASES_API_URL = (
     "https://api.github.com/repos/qbittorrent/qBittorrent/releases/latest"
 )
 REQUEST_TIMEOUT_SECONDS = 10
+STALE_ISSUE_TITLE = "qBittorrent matrix review required"
+GH_TIMEOUT_SECONDS = 60
+
+GhRunner = Callable[[Sequence[str]], str]
 
 
 class FreshnessCheckError(RuntimeError):
@@ -103,7 +119,76 @@ def newest_matrix_version() -> str:
     return evidence.latest().expected_version.removeprefix("v")
 
 
-def main() -> int:
+def _run_gh(args: Sequence[str]) -> str:
+    return subprocess.run(
+        ["gh", *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=GH_TIMEOUT_SECONDS,
+    ).stdout
+
+
+def report_stale_issue(
+    latest_stable: str,
+    matrix_version: str,
+    run_url: str,
+    run_gh: GhRunner | None = None,
+) -> str:
+    """Open the review issue, or refresh the one already open.
+
+    The title is fixed, so a second stale week updates the same issue
+    instead of adding another. Returns `"created"` or `"updated"`.
+    """
+    run_gh = run_gh or _run_gh
+    body = (
+        f"qBittorrent {latest_stable} is available; the newest matrix entry "
+        f"is {matrix_version}.\n\n"
+        "This is a review request, not evidence that qbit-ops is "
+        "incompatible: the release has not yet been container-integration "
+        "tested. The pull request that adds it to the matrix closes this "
+        "issue.\n\n"
+        f"Latest check: {run_url}"
+    )
+    listing = json.loads(
+        run_gh(
+            [
+                "issue",
+                "list",
+                "--state",
+                "open",
+                "--search",
+                f'"{STALE_ISSUE_TITLE}" in:title',
+                "--json",
+                "number,title",
+                "--limit",
+                "100",
+            ]
+        )
+    )
+    open_numbers = sorted(
+        issue["number"]
+        for issue in listing
+        if issue["title"] == STALE_ISSUE_TITLE
+    )
+    if open_numbers:
+        run_gh(["issue", "edit", str(open_numbers[0]), "--body", body])
+        return "updated"
+    run_gh(["issue", "create", "--title", STALE_ISSUE_TITLE, "--body", body])
+    return "created"
+
+
+def main(argv: Sequence[str] = ()) -> int:
+    parser = argparse.ArgumentParser(
+        description="Check the compatibility matrix against the latest release."
+    )
+    parser.add_argument(
+        "--report-issue",
+        action="store_true",
+        help="when stale, open or refresh the review issue (needs gh)",
+    )
+    args = parser.parse_args(argv)
+
     try:
         matrix_version = newest_matrix_version()
     except FreshnessCheckError as error:
@@ -129,6 +214,23 @@ def main() -> int:
             "compatibility manifest (qbit_core/data/qbittorrent-matrix.toml) "
             "was not modified by this check."
         )
+        if args.report_issue:
+            try:
+                outcome = report_stale_issue(
+                    latest_stable,
+                    matrix_version,
+                    os.environ.get("RUN_URL", "(run link unavailable)"),
+                )
+            except (
+                OSError,
+                subprocess.SubprocessError,
+                json.JSONDecodeError,
+                KeyError,
+                TypeError,
+            ) as error:
+                print(f"REPORT FAILED: could not update the issue: {error}")
+                return 3
+            print(f"Review issue {outcome}.")
         return 1
 
     print(
@@ -139,4 +241,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
