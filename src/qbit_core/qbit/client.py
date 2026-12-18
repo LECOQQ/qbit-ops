@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 import qbittorrentapi
+from requests import Session
 from requests.models import PreparedRequest
-from requests.utils import requote_uri
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import (
@@ -100,43 +100,60 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
     covered. Left alone, `requests` repeats a 307 or 308 POST over
     HTTP with its body: the login's username and password.
     """
-    location = response.headers.get("Location")
-    if not response.is_redirect or not location:
+    if not response.is_redirect or not response.headers.get("Location"):
         return response
-    if urlsplit(response.url).scheme != "https":
+    if not _is_https(response.url):
         return response
+    shown: str | None = None
     try:
-        target = urlsplit(_resolve_like_requests(response.url, location))
-        if target.scheme not in ("http", "https"):
-            raise ValueError("unsupported scheme")
-    except ValueError as error:
-        # Not knowing where it leads is not a reason to follow it, and
-        # `requests` failing on it later would be retried as an outage.
-        raise _DowngradeRedirectRefused(
-            "qBittorrent answered an https request with a redirect that "
-            "cannot be read; it is refused."
-        ) from error
-    if target.scheme == "http":
-        shown = _without_credentials(f"http://{target.netloc}")
-        raise _DowngradeRedirectRefused(
-            f"qBittorrent answered an https request with a redirect to "
-            f"{shown}; a redirect to plain HTTP is refused."
-        )
-    return response
-
-
-def _resolve_like_requests(base: str, location: str) -> str:
-    """The URL `requests` would follow, or a `ValueError` where it fails.
-
-    It reads the header as latin-1 then UTF-8, quotes the result and
-    validates the address when it sends the next request; an error
-    there is taken by the library for an outage and retried.
-    """
-    target = urljoin(
-        base, requote_uri(location.encode("latin1").decode("utf-8"))
+        url = _next_request_url(response)
+        if _is_https(url):
+            # Not a verdict: an address `requests` cannot send is refused
+            # here once, instead of failing later and being retried as an
+            # outage.
+            PreparedRequest().prepare_url(url, None)
+            return response
+        if url.lower().startswith("http://"):
+            shown = _without_credentials(f"http://{urlsplit(url).netloc}")
+    except Exception as error:
+        # Not knowing where it leads is not a reason to follow it.
+        raise _unreadable_redirect() from error
+    if shown is None:
+        raise _unreadable_redirect()
+    raise _DowngradeRedirectRefused(
+        f"qBittorrent answered an https request with a redirect to "
+        f"{shown}; a redirect to plain HTTP is refused."
     )
-    PreparedRequest().prepare_url(target, None)
-    return target
+
+
+def _is_https(url: str) -> bool:
+    """`Session.get_adapter`'s test for the https adapter."""
+    return url.lower().startswith("https://")
+
+
+def _unreadable_redirect() -> _DowngradeRedirectRefused:
+    return _DowngradeRedirectRefused(
+        "qBittorrent answered an https request with a redirect that "
+        "cannot be read; it is refused."
+    )
+
+
+def _next_request_url(response: Any) -> str:
+    """The address of the request `requests` prepares after `response`.
+
+    Asked of `requests` itself, so the guard judges what would be sent and
+    not its own reading of the `Location`. The session is a throwaway
+    that reads no environment and sends nothing.
+    """
+    session = Session()
+    session.trust_env = False
+    try:
+        redirects = session.resolve_redirects(
+            response, response.request, yield_requests=True
+        )
+        return str(next(redirects).url)
+    finally:
+        session.close()
 
 
 def _without_credentials(host: str) -> str:

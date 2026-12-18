@@ -19,15 +19,22 @@ from typing import Any
 
 import pytest
 import qbittorrentapi
+import requests
 import typer
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from requests.adapters import BaseAdapter
+from requests.exceptions import InvalidURL
+from requests.models import Response
+from urllib3.exceptions import LocationValueError
+from urllib3.util import parse_url
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.qbit.client import (
+    _DowngradeRedirectRefused,
     _refuse_downgrade_redirect,
     create_qbit_client,
     is_qbit_error,
@@ -541,6 +548,8 @@ class _FakeQbit:
     def __init__(self, context: ssl.SSLContext | None = None) -> None:
         self.routes: dict[tuple[str, str], tuple[int, str]] = {}
         self.requests: list[tuple[str, str]] = []
+        self.seen: list[tuple[str, bytes, str | None]] = []
+        """Every `(path, body, Cookie header)` received."""
         fake = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -548,8 +557,9 @@ class _FakeQbit:
 
             def _answer(self) -> None:
                 length = int(self.headers.get("Content-Length") or 0)
-                self.rfile.read(length)
+                body = self.rfile.read(length)
                 fake.requests.append((self.command, self.path))
+                fake.seen.append((self.path, body, self.headers.get("Cookie")))
                 route = fake.routes.get((self.command, self.path))
                 if route is not None:
                     self.send_response(route[0])
@@ -744,6 +754,133 @@ def test_an_unreadable_redirect_target_from_https_is_refused_not_retried(
     for leaked in ("PRIVATE", "invalid", "name", "fake", "Q=1", "/X"):
         assert leaked not in message
     assert fakes.tls.requests == [("POST", login)]
+
+
+class _RecordingAdapter(BaseAdapter):
+    """Answers the first request with a redirect to `location`, then 200,
+    and records `(method, url, body)` of everything sent. `location` is
+    written as it would reach `requests` from the wire."""
+
+    def __init__(self, location: str) -> None:
+        super().__init__()
+        self.location = location.encode("utf-8", "surrogateescape").decode(
+            "latin-1"
+        )
+        self.sent: list[tuple[str, str, bytes | None]] = []
+
+    def send(self, request: Any, **_: Any) -> Response:  # type: ignore[override]
+        try:
+            # What the real adapter does first: an address urllib3 cannot
+            # parse fails here, before anything is sent.
+            parse_url(request.url)
+        except LocationValueError as error:
+            raise InvalidURL(error, request=request) from error
+        self.sent.append((request.method, request.url, request.body))
+        response = Response()
+        response.url = request.url
+        response.request = request
+        response._content = b""
+        response._content_consumed = True
+        if len(self.sent) == 1:
+            response.status_code = 307
+            response.headers["Location"] = self.location
+        else:
+            response.status_code = 200
+        return response
+
+    def close(self) -> None:
+        """Nothing to release."""
+
+
+_SENT_TO = "127.0.0.1:1"
+# (Location, followed by `requests` over https)
+_REDIRECT_TARGETS = [
+    (f"https://{_SENT_TO}/x", True),
+    (f"HTTPS://{_SENT_TO}/x", True),
+    (f"https://{_SENT_TO}/x#fragment", True),
+    ("https://[::1]\t:443/hop", True),
+    (f"//{_SENT_TO}/x", True),
+    ("/hop", True),
+    ("hop", True),
+    ("/hop#fragment", True),
+    (f"http://{_SENT_TO}/x", False),
+    (f"HTTP://{_SENT_TO}/x", False),
+    (f"ht\ttp://{_SENT_TO}/x", False),
+    (f"http\t://{_SENT_TO}/x", False),
+    (f" http://{_SENT_TO}/x", False),
+    ("http:/x", False),
+    (f"ftp://{_SENT_TO}/x", False),
+    ("/caf\udce9", False),  # a byte that is not UTF-8
+    ("https://[::1]:99999/x", False),
+    ("https://host\uff1a80/x", False),
+]
+
+
+def _post_through(
+    location: str, *, guarded: bool
+) -> tuple[_RecordingAdapter, Exception | None]:
+    session = requests.Session()
+    session.trust_env = False
+    if guarded:
+        session.hooks["response"].append(_refuse_downgrade_redirect)
+    adapter = _RecordingAdapter(location)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    try:
+        session.post(f"https://{_SENT_TO}/login", data=b"credentials")
+    except Exception as error:
+        return adapter, error
+    return adapter, None
+
+
+@pytest.mark.parametrize(("location", "followed"), _REDIRECT_TARGETS)
+def test_the_guard_accepts_what_requests_sends_over_https_and_no_more(
+    location: str, followed: bool
+) -> None:
+    """The guard judges the request `requests` prepares: what it lets
+    through is exactly what the session then sends over https, and when
+    it refuses, nothing more is sent, over http or otherwise."""
+    unguarded, _ = _post_through(location, guarded=False)
+    sends_over_https = len(unguarded.sent) == 2 and unguarded.sent[1][
+        1
+    ].lower().startswith("https://")
+    assert sends_over_https is followed
+
+    guarded, error = _post_through(location, guarded=True)
+
+    if followed:
+        assert error is None
+        assert guarded.sent == unguarded.sent
+        assert guarded.sent[1][2] == b"credentials"
+    else:
+        assert isinstance(error, _DowngradeRedirectRefused)
+        assert len(guarded.sent) == 1
+        assert all(url.startswith("https://") for _, url, _ in guarded.sent)
+
+
+def test_a_followed_redirect_keeps_the_body_cookies_and_history(
+    fakes: _Fakes,
+) -> None:
+    """Asking `requests` for the next request must not spoil the real one:
+    the body arrives intact on every hop, the session's cookies go along,
+    and the history is that of the chain."""
+    fakes.tls.routes[("POST", "/one")] = (307, fakes.tls.url("https", "/two"))
+    fakes.tls.routes[("POST", "/two")] = (308, "/three")
+    session = requests.Session()
+    session.hooks["response"].append(_refuse_downgrade_redirect)
+    session.cookies.set("SID", "fake-session")
+
+    response = session.post(
+        fakes.tls.url("https", "/one"), data=b"fake-body", timeout=5
+    )
+
+    assert response.status_code == 200
+    assert [r.status_code for r in response.history] == [307, 308]
+    assert fakes.tls.seen == [
+        ("/one", b"fake-body", "SID=fake-session"),
+        ("/two", b"fake-body", "SID=fake-session"),
+        ("/three", b"fake-body", "SID=fake-session"),
+    ]
 
 
 def test_login_redirected_from_http_to_https_still_works(
