@@ -68,9 +68,14 @@ def make_control_characters_visible(
     return _CONTROL_CHARACTER_PATTERN.sub(replace, text)
 
 
+def safe_server_text(text: str) -> str:
+    """Return text a server wrote with its URLs and control characters gone."""
+    return make_control_characters_visible(sanitize_tracker_text(text))
+
+
 def _failure_text(error: Exception) -> str:
     """Return a server error as one safe line, fit for a failure message."""
-    return make_control_characters_visible(sanitize_tracker_text(str(error)))
+    return safe_server_text(str(error))
 
 
 def sanitize_tracker_text(text: str) -> str:
