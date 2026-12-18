@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import stat
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -21,11 +22,16 @@ from textual.pilot import Pilot
 from textual.widgets import Button, Input, Static
 
 from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
-from qbit_core.errors import QbitConnectionError
+from qbit_core.errors import (
+    QbitAuthenticationError,
+    QbitBannedError,
+    QbitConnectionError,
+)
 from qbit_core.features.connection_setup import ENV_FILE_MODE, render_env_file
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
 from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
+from qbit_ops.tui.widgets.status_bar import ConnectionBanner
 from tests.support import FakeQbitClient
 
 pytestmark = pytest.mark.tui
@@ -567,3 +573,239 @@ async def test_the_setup_border_offers_escape_only_where_it_works() -> None:
             str(screen.query_one(f"#{screen.DIALOG_ID}").border_subtitle)
         ).plain
         assert "esc" in plain, plain
+
+
+# --- a refused login: no retry, the cause, the form ------------------------
+#
+# The factory counts every login the TUI would send; both timers run on
+# short intervals so several ticks of each fit in one test. Waits are on
+# the number of ticks seen, never on a fixed delay.
+
+REFUSED = "refused: the credentials are wrong"
+BANNED = "refused: this address is banned"
+UNREACHABLE = "unreachable: nobody answers"
+
+
+class _Logins:
+    """A client factory that counts logins and fails them while `error`
+    is set, then hands out a working client."""
+
+    def __init__(self, error: Exception | None) -> None:
+        self.error = error
+        self.logins = 0
+        self.gate: threading.Event | None = None
+
+    def __call__(self) -> FakeQbitClient:
+        self.logins += 1
+        if self.gate is not None:
+            assert self.gate.wait(WAIT_TIMEOUT)
+        if self.error is not None:
+            raise self.error
+        return FakeQbitClient()
+
+
+def _timed_app(
+    monkeypatch: pytest.MonkeyPatch, factory: _Logins
+) -> tuple[QbitOpsTuiApp, dict[str, int]]:
+    monkeypatch.setattr("qbit_ops.tui.app.GRAPH_SAMPLE_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setenv("QBIT_HOST", "http://alice:pw0rd@qbit.example:8080")
+    monkeypatch.setenv("QBIT_USER", "alice")
+    monkeypatch.setenv("QBIT_PASSWORD", "hunter2")
+    app = QbitOpsTuiApp(
+        client_factory=factory,
+        host=HOST,
+        refresh_interval=0.02,
+        needs_setup=False,
+    )
+    ticks = {"refresh": 0, "sample": 0}
+    for name, key in (
+        ("_start_periodic_refresh", "refresh"),
+        ("_start_rate_sample", "sample"),
+    ):
+        setattr(app, name, _counted(getattr(app, name), ticks, key))
+    return app, ticks
+
+
+def _counted(original: Any, ticks: dict[str, int], key: str) -> Any:
+    def counted() -> None:
+        ticks[key] += 1
+        original()
+
+    return counted
+
+
+async def _wait_for(pilot: Pilot, condition: Any) -> None:
+    deadline = time.monotonic() + WAIT_TIMEOUT
+    while not condition():
+        assert time.monotonic() < deadline, "the awaited state never came"
+        await pilot.pause(0.01)
+
+
+async def _after_ticks(
+    app: QbitOpsTuiApp, pilot: Pilot, ticks: dict[str, int], count: int = 4
+) -> None:
+    """Let both timers fire `count` more times, then let workers end."""
+    goal = {key: seen + count for key, seen in ticks.items()}
+    await _wait_for(pilot, lambda: all(ticks[k] >= goal[k] for k in goal))
+    # Not `wait_for_complete`: it raises on the sampler's own failures
+    # while the host is unreachable.
+    await _wait_for(pilot, lambda: not any(w.is_running for w in app.workers))
+    await pilot.pause()
+
+
+def _form_ready(app: QbitOpsTuiApp) -> bool:
+    """The form is open and its cursor has landed on a field."""
+    screen = app._setup_screen()
+    return (
+        screen is not None
+        and bool(screen.query("#setup-password"))
+        and app.focused is not None
+    )
+
+
+def _banner(app: QbitOpsTuiApp) -> str:
+    return str(app.query_one("#banner", ConnectionBanner).content)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [QbitAuthenticationError(REFUSED), QbitBannedError(BANNED)],
+    ids=["credentials", "ban"],
+)
+async def test_a_refused_login_is_sent_once_and_the_form_opens(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    factory = _Logins(error)
+    app, ticks = _timed_app(monkeypatch, factory)
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: _form_ready(app))
+        await _after_ticks(app, pilot, ticks)
+
+        assert factory.logins == 1
+        assert str(error) in _banner(app)
+        assert "restart" not in _banner(app).lower()
+        assert "ctrl+o" in _banner(app)
+        form = _form(app)
+        assert form.query_one("#setup-host", Input).value == (
+            "http://qbit.example:8080"
+        )
+        assert form.query_one("#setup-user", Input).value == "alice"
+        password = form.query_one("#setup-password", Input)
+        assert password.value == ""
+        assert app.focused is password
+        shown = "".join(str(w.content) for w in form.query(Static))
+        assert "hunter2" not in shown and "pw0rd" not in shown
+
+
+async def test_an_unreachable_host_is_retried_and_opens_no_form(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = _Logins(QbitConnectionError(UNREACHABLE))
+    app, ticks = _timed_app(monkeypatch, factory)
+
+    async with app.run_test() as pilot:
+        await _after_ticks(app, pilot, ticks)
+
+        assert factory.logins >= 3
+        assert app._setup_screen() is None
+        assert UNREACHABLE in _banner(app)
+
+
+async def test_escape_closes_the_form_and_nothing_reopens_or_retries(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = _Logins(QbitAuthenticationError(REFUSED))
+    app, ticks = _timed_app(monkeypatch, factory)
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: _form_ready(app))
+        await pilot.press("escape")
+        await _after_ticks(app, pilot, ticks)
+
+        assert app._setup_screen() is None
+        assert factory.logins == 1
+        assert "ctrl+o" in _banner(app)
+
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert _form(app).query_one("#setup-user", Input).value == "alice"
+
+
+async def test_an_open_modal_is_not_replaced_by_the_form(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = _Logins(QbitAuthenticationError(REFUSED))
+    factory.gate = threading.Event()
+    app, ticks = _timed_app(monkeypatch, factory)
+
+    async with app.run_test() as pilot:
+        app.action_toggle_help()
+        await pilot.pause()
+        help_screen = app.screen
+        factory.gate.set()
+        await _wait_for(pilot, lambda: "ctrl+o" in _banner(app))
+        await _after_ticks(app, pilot, ticks)
+
+        assert app.screen is help_screen
+        assert app._setup_screen() is None
+        await pilot.press("escape")
+        await _after_ticks(app, pilot, ticks)
+        assert app._setup_screen() is None, "the form was already offered"
+        assert factory.logins == 1
+
+
+async def test_the_form_sends_one_login_and_the_refresh_restarts(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = _connection(monkeypatch)
+    factory = _Logins(QbitAuthenticationError(REFUSED))
+    app, ticks = _timed_app(monkeypatch, factory)
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: _form_ready(app))
+        _form(app).query_one("#setup-password", Input).value = "new-secret"
+        factory.error = None
+        await _press_save(app, pilot)
+        await _wait_for(pilot, lambda: app.controller.state.status is not None)
+        await _after_ticks(app, pilot, ticks)
+
+        assert len(attempts) == 1, "the form's own login, sent once"
+        # One refused, one after the save. A refusal still in flight when
+        # the form saved lands afterwards and drops the new client
+        # (`apply_refresh_failure`): at most one more login, no loop.
+        assert 2 <= factory.logins <= 3
+        assert app._setup_screen() is None
+        assert "visible" not in app.query_one("#banner").classes
+
+
+async def test_a_failed_test_waits_and_save_anyway_sends_no_second_login(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = _connection(monkeypatch, error=QbitAuthenticationError(REFUSED))
+    factory = _Logins(QbitAuthenticationError(REFUSED))
+    app, ticks = _timed_app(monkeypatch, factory)
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: _form_ready(app))
+        _form(app).query_one("#setup-password", Input).value = "typo"
+        await _press_save(app, pilot)
+
+        screen = _form(app)
+        assert screen.confirming is True
+        assert REFUSED in str(screen.query_one("#setup-status", Static).content)
+        assert len(attempts) == 1
+        await _after_ticks(app, pilot, ticks)
+        assert len(attempts) == 1, "a failure waits for a new action"
+
+        await _press_save(app, pilot)
+        assert len(attempts) == 1, "Save anyway tests nothing"
+
+        # The saved value is masked by an exported variable (the factory
+        # keeps being refused): one more login, never a loop of forms.
+        await _after_ticks(app, pilot, ticks)
+        assert factory.logins == 2
+        assert app._setup_screen() is None
+        assert "ctrl+o" in _banner(app)
