@@ -6,6 +6,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.widgets import Static
 
+from qbit_ops import REPOSITORY_NOTICE
 from qbit_ops.tui.modals.base import KeyHint, QbitModal
 
 # `{select_all}`/`{deselect_all}` are filled in at compose time, through
@@ -46,7 +47,8 @@ Selected = marked with ✔ for bulk actions (any number).
 Visible = shown after the current filter/search.
 Copy/Explain/Refresh always act on the focused torrent only,
 never the selection.[/dim]
-"""
+
+[dim]{repository_notice}[/dim]"""
 
 
 class HelpScreen(QbitModal):
@@ -73,6 +75,7 @@ class HelpScreen(QbitModal):
             select_all=self._app_key_display("ctrl+a").ljust(11),
             deselect_all=self._app_key_display("ctrl+d").ljust(11),
             reset_view=self._app_key_display("ctrl+r").ljust(11),
+            repository_notice=REPOSITORY_NOTICE,
         )
 
     def _app_key_display(self, key: str) -> str:

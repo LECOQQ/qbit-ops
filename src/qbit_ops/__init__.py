@@ -20,3 +20,9 @@ def _resolve_version() -> str:
 
 
 __version__ = _resolve_version()
+
+REPOSITORY_URL = "https://github.com/LECOQQ/qbit-ops"
+REPOSITORY_NOTICE = (
+    f"qbit-ops lives at {REPOSITORY_URL} - if you find it useful, "
+    "a star helps other people find it."
+)

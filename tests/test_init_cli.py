@@ -18,8 +18,8 @@ from typer.testing import CliRunner
 from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
 from qbit_core.errors import QbitConnectionError
 from qbit_core.features.connection_setup import ENV_FILE_MODE
+from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.cli.app import app
-from qbit_ops.cli.commands.init import REPOSITORY_URL
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
@@ -234,11 +234,7 @@ def test_init_writes_the_three_answers_at_the_user_config_path(
         host=HOST, username=USER, password=PASSWORD
     )
     assert str(isolated_target) in result.stdout
-    expected_notice = (
-        f"qbit-ops lives at {REPOSITORY_URL} - if you find it useful, "
-        "a star helps other people find it."
-    )
-    assert expected_notice in result.stdout
+    assert REPOSITORY_NOTICE in result.stdout
 
 
 _KEY = "qbt_" + "init" + "-test-" + "marker"
