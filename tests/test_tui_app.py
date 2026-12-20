@@ -3961,10 +3961,12 @@ async def test_help_is_readable_at_80x24() -> None:
         text = _static_text(dialog)
         assert "Global" in text
         assert "Torrents workspace" in text
-        # No line should be so long it cannot fit an 80-column terminal
-        # with room for the dialog's own border/padding.
-        for line in text.splitlines():
-            assert len(line) < 80
+        # No rendered line should exceed the 80-column terminal or overflow
+        # the dialog's wrapped width.
+        for static in dialog.query(Static):
+            assert static.virtual_size.width <= static.size.width < 80
+            for y in range(static.virtual_size.height):
+                assert len(static.render_line(y).text.rstrip()) < 80
 
         await pilot.press("escape")
         await pilot.pause()
@@ -8547,6 +8549,45 @@ async def test_help_screen_ctrl_a_is_os_aware_and_stays_aligned(
         assert select_all_line.startswith(select_all_key.ljust(11))
         assert deselect_all_line.startswith(deselect_all_key.ljust(11))
         assert reset_view_line.startswith(reset_view_key.ljust(11))
+
+
+async def test_help_screen_names_the_repository_at_the_bottom() -> None:
+    """Issue #164: the URL appears at the bottom of `?`, never in the
+    main Overview or Torrents views."""
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = QbitOpsTuiApp(
+        client_factory=lambda: client,
+        host="http://localhost:8080",
+        refresh_interval=LARGE_INTERVAL,
+    )
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        overview_text = "".join(
+            str(widget.content) for widget in app.screen.query(Static)
+        )
+        assert qbit_ops.REPOSITORY_URL not in overview_text
+
+        await _goto_torrents(app, pilot)
+        torrents_text = "".join(
+            str(widget.content) for widget in app.screen.query(Static)
+        )
+        assert qbit_ops.REPOSITORY_URL not in torrents_text
+
+        await pilot.press("question_mark")
+        await pilot.pause()
+        assert isinstance(app.screen, HelpScreen)
+        help_text = cast(HelpScreen, app.screen)._help_text()
+        assert qbit_ops.REPOSITORY_URL in help_text
+        collapsed = " ".join(help_text.split())
+        assert qbit_ops.REPOSITORY_NOTICE in collapsed
+        assert collapsed.removesuffix("[/dim]").endswith(
+            qbit_ops.REPOSITORY_NOTICE
+        )
+        rendered = "".join(
+            str(widget.content) for widget in app.screen.query(Static)
+        )
+        assert qbit_ops.REPOSITORY_URL in rendered
 
 
 async def test_ctrl_r_resets_filters_sort_and_selection() -> None:

@@ -33,6 +33,7 @@ from qbit_core.features.connection_setup import (
     ENV_FILE_MODE,
     render_env_file,
 )
+from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
 from qbit_ops.tui.app import _CREDENTIALS_DROPPED_NOTE, QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
@@ -1019,3 +1020,80 @@ async def test_enter_in_a_field_tests_even_after_a_failed_test(
         assert attempts[1].password == "corrected"
         assert _form(app).confirming is True
         assert not isolated_target.exists()
+
+
+async def test_first_setup_includes_repository_notice_in_write_notification(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _connection(monkeypatch)
+    app = _app(needs_setup=True)
+    notifications: list[str] = []
+    monkeypatch.setattr(
+        app, "notify", lambda message, **kwargs: notifications.append(message)
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        await _press_save(app, pilot)
+
+        assert app._setup_screen() is None
+        assert len(notifications) == 1
+        assert f"Wrote {isolated_target} (0600)." in notifications[0]
+        assert REPOSITORY_NOTICE in notifications[0]
+
+
+async def test_reconfigure_omits_repository_notice_from_notifications(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_existing_env_file(isolated_target)
+    _connection(monkeypatch)
+    app, _ = _running_app([FakeQbitClient(), FakeQbitClient()])
+    notifications: list[str] = []
+    monkeypatch.setattr(
+        app, "notify", lambda message, **kwargs: notifications.append(message)
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+        screen = _form(app)
+        screen.query_one("#setup-host", Input).value = NEW_HOST
+        screen.query_one("#setup-user", Input).value = NEW_USER
+        screen.query_one("#setup-password", Input).value = NEW_PASSWORD
+        await pilot.pause()
+        await _press_save(app, pilot)
+        await _press_save(app, pilot)
+
+        assert app._setup_screen() is None
+        assert notifications
+        assert all(REPOSITORY_URL not in msg for msg in notifications)
+
+
+async def test_a_write_failure_omits_repository_notice(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _connection(monkeypatch)
+
+    def _fail_write(*args: Any, **kwargs: Any) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(
+        "qbit_ops.tui.app.write_connection_env_file", _fail_write
+    )
+    app = _app(needs_setup=True)
+    notifications: list[str] = []
+    monkeypatch.setattr(
+        app, "notify", lambda message, **kwargs: notifications.append(message)
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        await _press_save(app, pilot)
+
+        screen = _form(app)
+        status = str(screen.query_one("#setup-status", Static).content)
+        assert "disk full" in status
+        assert REPOSITORY_URL not in status
+        assert all(REPOSITORY_URL not in msg for msg in notifications)

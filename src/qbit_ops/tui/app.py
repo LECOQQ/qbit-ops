@@ -63,7 +63,7 @@ from qbit_core.shared.selection import (
     describe_torrent_filter,
 )
 from qbit_core.shared.sorting import SortOrder
-from qbit_ops import __version__
+from qbit_ops import REPOSITORY_NOTICE, __version__
 from qbit_ops.app_services import (
     TuiRefreshResult,
     create_qbit_client,
@@ -1950,9 +1950,12 @@ class QbitOpsTuiApp(App[None]):
         self._instance_lists_requested = False
         self.needs_setup = False
         self.pop_screen()
-        self.notify(f"Wrote {shown(written)} (0600).")
+        wrote = f"Wrote {shown(written)} (0600)."
         if reconfiguring:
+            self.notify(wrote)
             self.notify(f"Reconnecting to {shown(config.host)}...")
+        else:
+            self.notify(f"{wrote}\n{REPOSITORY_NOTICE}")
         for source in collect_masking_sources(written):
             self.notify(shown(source.message), severity="warning")
         self.refresh_bindings()

@@ -17,11 +17,10 @@ from qbit_core.features.connection_setup import (
     try_connection,
     write_connection_env_file,
 )
+from qbit_ops import REPOSITORY_NOTICE
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.config import collect_masking_sources, get_user_env_file
-
-REPOSITORY_URL = "https://github.com/LECOQQ/qbit-ops"
 
 
 def register(app: typer.Typer) -> None:
@@ -123,7 +122,4 @@ def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
     rendering.print_notice(f"Wrote {written} ({ENV_FILE_MODE:04o})")
     for source in collect_masking_sources(written):
         rendering.print_warning(source.message)
-    rendering.print_notice(
-        f"qbit-ops lives at {REPOSITORY_URL} - if you find it useful, "
-        "a star helps other people find it."
-    )
+    rendering.print_notice(REPOSITORY_NOTICE)
