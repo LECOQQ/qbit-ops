@@ -8,7 +8,7 @@ set -euo pipefail
 
 SAST_ENGINE="${SAST_ENGINE:-semgrep}"
 OPENGREP_VERSION="v2.2.0"
-SEMGREP_VERSION="1.189.0"
+SEMGREP_VERSION="1.190.0"
 OPENGREP_ASSET="opengrep_linux_x86"
 SAST_HOME="${SAST_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/sast}"
 SOURCES_FILE="${SAST_SOURCES:-.sast/sources}"
