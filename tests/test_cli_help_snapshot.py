@@ -15,6 +15,7 @@ so this file's parametrization cannot drift from the actual CLI surface.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import typer
@@ -232,7 +233,7 @@ def test_a_group_that_can_change_torrents_says_so(
     group: str,
     changes: list[str],
 ) -> None:
-    command = typer.main.get_command(app)
+    command: Any = typer.main.get_command(app)
     summary = command.commands[group].help
 
     for verb in changes:
