@@ -77,7 +77,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         Health InstanceStats ServerStateCache StatusSnapshot TransferRates
         build_status_snapshot_from_data build_unavailable_snapshot
         collect_instance_stats collect_instance_stats_delta
-        collect_status_snapshot redact_host snapshot_to_csv_rows
+        collect_status_snapshot redact_host shown_host snapshot_to_csv_rows
         snapshot_to_json_dict status_exit_code watch_status
     """,
     "qbit_core.features.torrent_import": """

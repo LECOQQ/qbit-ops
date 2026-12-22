@@ -192,6 +192,8 @@ _SECRET = "UNMISTAKABLE-host-secret"
         ("h.test://qbit.example", None),
         ("ftp://qbit.example", None),
         (f"someone://{_SECRET}@qbit.example", None),
+        (f"https:someone:{_SECRET}@qbit.example", None),
+        (f"http://someone:1/{_SECRET}\uff20qbit.example", None),
     ],
     # Ids built from the addresses would reach the test cache, where the
     # repository's secret scan reads one of them as a passkey.
@@ -224,6 +226,8 @@ _SECRET = "UNMISTAKABLE-host-secret"
         "dotted-scheme",
         "ftp-scheme",
         "other-scheme-with-userinfo",
+        "scheme-without-slashes",
+        "fullwidth-at-after-slash",
     ],
 )
 def test_connection_error_names_the_host_tried_and_nothing_else(
