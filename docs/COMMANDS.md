@@ -955,7 +955,8 @@ qbit-ops backup restore export.json --no-dry-run --yes
   `--format table` with `--output` is refused.
 - 🖥️ `backup export --format json` still prints the full export to
   stdout; redirecting it creates the file with your default
-  permissions, so prefer `--output`.
+  permissions, so prefer `--output` (on Windows, either way the file
+  takes its folder's permissions).
 
 - 🧪 Dry-run by default; real execution needs `--no-dry-run` and
   (non-interactively) `--yes`, like every other medium-risk mutation.

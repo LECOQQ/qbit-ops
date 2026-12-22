@@ -46,7 +46,6 @@ PowerShell:
 ```powershell
 qbit-ops init
 qbit-ops status
-qbit-ops --install-completion
 ```
 
 The install script below is a POSIX shell script and Homebrew does not
@@ -56,11 +55,13 @@ run on Windows. The Docker commands below are written for a POSIX shell.
 `%USERPROFILE%\.config\qbit-ops\.env`, or under `XDG_CONFIG_HOME` when
 that variable is set. It holds your password or API key in plain text.
 Windows has no file mode `0600`, and qbit-ops sets no permission on the
-file: who can read it depends on the permissions of its folder, which
-by default come from your user folder. The same holds for the
-completion cache, and for a `backup export --output` file, which
-contains your tracker passkeys and takes the permissions of the folder
-you write it to.
+file: who can read it depends on the permissions of its folder. With
+Python 3.12.4 or newer, a `qbit-ops` folder that qbit-ops creates, for
+the connection or for the completion cache, is limited to your user and
+administrators. A folder that already exists keeps its permissions, and
+so does the folder you write a `backup export --output` file to, which
+contains your tracker passkeys. To restrict access, protect the folder,
+not the file: the file is replaced at each write.
 
 ## 📥 With the install script
 
@@ -142,6 +143,10 @@ from a cache that fills as you use the tool. It is one file,
 by default), readable by you only (not so [on Windows](#-on-windows)).
 An older `.qbit-ops-completion-cache.json` next to a `.env` is no longer
 read: delete it by hand.
+
+In PowerShell, `--install-completion` also runs
+`Set-ExecutionPolicy Unrestricted -Scope CurrentUser`, which relaxes
+your user's script execution policy: check that you want that first.
 
 ## ⬆️ Upgrading
 
