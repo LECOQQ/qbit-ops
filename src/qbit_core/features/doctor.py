@@ -264,6 +264,7 @@ def _compute_overall_status(checks: list[DoctorCheck]) -> CheckStatus:
 # worst case in the whole interface and is listed first for that reason:
 # it needs all three blocks at once, three of its letters from Latin
 # Extended-D (the least covered by terminal fonts) and one from IPA.
+# tests/test_tui_overview_windows.py compares them with the titles drawn.
 _SMALL_CAPS_TITLES: tuple[str, ...] = ("Session", "Trackers", "Transfer")
 
 
