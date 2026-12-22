@@ -12,11 +12,14 @@ rejected input, because these are typed by a human at a shell prompt.
 
 import math
 import re
+from datetime import datetime, timedelta
 
 from qbit_core.errors import InvalidInputError
 
 __all__ = [
+    "format_exact_duration",
     "parse_duration",
+    "parse_duration_window",
     "parse_percentage",
     "parse_rate",
     "parse_ratio",
@@ -55,6 +58,15 @@ _DURATION_UNITS: dict[str, int] = {
     "d": 86400,
     "w": 604800,
 }
+
+# Largest first. Weeks are read but never written.
+_WRITTEN_DURATION_UNITS = ("d", "h", "m", "s")
+
+# Python refuses to convert more than 4300 digits between `str` and
+# `int`: every integer count stays under it, on the way in and, once
+# multiplied by its unit, on the way back out.
+_MAX_DURATION_DIGITS = 4000
+_DURATION_CEILING = 10**_MAX_DURATION_DIGITS
 
 # Calendar units are deliberately absent: a month has no fixed length
 # and a year has two plausible ones, so `1y` would look precise while
@@ -175,12 +187,30 @@ def _zero_rate_error(value: str) -> InvalidInputError:
 
 
 def parse_duration(value: str) -> int:
-    """Parse a duration such as `30m`, `12h` or `90d`, in seconds.
+    """Parse a duration such as `30m`, `12h`, `90d` or `47d 7h`, in seconds.
 
-    Exactly one unit per value: `1d12h` is rejected, since a compound
-    form invites silently dropping a component. Calendar units are
+    One unit per value, or several spelled exactly as
+    `format_exact_duration` writes them: `d`, `h`, `m`, `s` in that
+    order, one space apart, no zero component and no carry left over
+    (`25h 1m` is refused). `1d12h` stays rejected. Calendar units are
     rejected too -- see `_CALENDAR_DURATION_UNITS`.
     """
+    compound = _read_compound_duration(value.strip().lower())
+    if compound is not None:
+        return compound
+
+    # `7 d` falls through to "remove the spaces", advice that works for
+    # it; any other spaced value would still be refused once joined.
+    words = value.split()
+    if len(words) > 1:
+        joined = _DURATION_PATTERN.match("".join(words).lower())
+        if joined is None or joined.group("unit") not in _DURATION_UNITS:
+            raise InvalidInputError(
+                f"Invalid duration '{value}'. Use one unit ('90d'), or "
+                "several in the order d, h, m, s, one space apart, with no "
+                "zero part and nothing left to carry ('47d 7h')."
+            )
+
     normalized = _require_compact(value, field_name="duration")
     match = _DURATION_PATTERN.match(normalized.lower())
     if match is None:
@@ -201,7 +231,85 @@ def parse_duration(value: str) -> int:
             "s, m, h, d, w."
         )
 
-    return round(float(match.group("number")) * _DURATION_UNITS[unit])
+    number = match.group("number")
+    if number.isdigit():
+        # Integer arithmetic: a float would round a very large count.
+        return _count_in_seconds(number, unit)
+    return round(float(number) * _DURATION_UNITS[unit])
+
+
+def format_exact_duration(seconds: int) -> str:
+    """Write a duration so that `parse_duration` reads the same value back.
+
+    Every non-zero component is kept, largest first (`47d 7h`, `1m 30s`,
+    `0s`). A surface that wants a shorter label shortens it itself.
+    """
+    if seconds < 0:
+        raise InvalidInputError("A duration must not be negative.")
+
+    remaining = seconds
+    parts: list[str] = []
+    for unit in _WRITTEN_DURATION_UNITS:
+        amount, remaining = divmod(remaining, _DURATION_UNITS[unit])
+        if amount:
+            parts.append(f"{amount}{unit}")
+    return " ".join(parts) if parts else "0s"
+
+
+def _read_compound_duration(value: str) -> int | None:
+    """The seconds a several-unit `value` names, or `None`.
+
+    `None` for anything `format_exact_duration` would not write itself,
+    which is what keeps the accepted grammar no wider than its output.
+    """
+    parts = value.split(" ")
+    if len(parts) < 2:
+        return None
+
+    seconds = 0
+    for part in parts:
+        match = _DURATION_PATTERN.match(part)
+        if match is None:
+            return None
+        number, unit = match.group("number", "unit")
+        if unit not in _WRITTEN_DURATION_UNITS or not number.isdigit():
+            return None
+        seconds += _count_in_seconds(number, unit)
+
+    return seconds if format_exact_duration(seconds) == value else None
+
+
+def _count_in_seconds(number: str, unit: str) -> int:
+    """An integer count of `unit`, refused as input when too large."""
+    digits = number.lstrip("0") or "0"
+    if len(digits) <= _MAX_DURATION_DIGITS:
+        seconds = int(digits) * _DURATION_UNITS[unit]
+        if seconds < _DURATION_CEILING:
+            return seconds
+    raise InvalidInputError("Invalid duration: the number is too large.")
+
+
+def parse_duration_window(
+    at_least_ago: str | None, within: str | None, *, now: datetime
+) -> tuple[datetime | None, datetime | None]:
+    """Turn two relative durations into an absolute `(min, max)` window.
+
+    "At least N ago" bounds the window's *upper* end (must be older
+    than that instant); "within N" bounds its lower end. `None` leaves
+    that end open.
+    """
+    return (
+        (
+            None
+            if within is None
+            else now - timedelta(seconds=parse_duration(within))
+        ),
+        (
+            None
+            if at_least_ago is None
+            else now - timedelta(seconds=parse_duration(at_least_ago))
+        ),
+    )
 
 
 def parse_percentage(value: str) -> float:

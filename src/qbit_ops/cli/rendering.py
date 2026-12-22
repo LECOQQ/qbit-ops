@@ -87,6 +87,7 @@ from qbit_core.features.version import (
     version_report_to_json_dict,
 )
 from qbit_core.shared.execution import MutationStatus
+from qbit_core.shared.parsers import format_exact_duration
 from qbit_core.shared.search import SearchHit, SearchMode, SearchResults
 from qbit_core.shared.selection import (
     ResolvedTorrent,
@@ -496,34 +497,15 @@ def format_byte_rate(bytes_per_second: int) -> str:
     return f"{format_bytes(bytes_per_second)}/s"
 
 
-_DURATION_UNITS: tuple[tuple[str, int], ...] = (
-    ("d", 86400),
-    ("h", 3600),
-    ("m", 60),
-    ("s", 1),
-)
-
-
 def format_duration(seconds: int) -> str:
     """Format a duration with the two most significant units, e.g. '47d 6h'.
 
-    Deliberately limited to the `d`/`h`/`m`/`s` vocabulary
-    `qbit_core.shared.parsers.parse_duration` accepts: a rendered `47d`
-    can be typed straight back as `--seeded-for 47d`, while a calendar
-    unit could not -- months and years have no fixed length, which is
-    why the parser refuses them.
+    `format_exact_duration` cut to two components for the screen, so a
+    rendered label can be typed back as `--seeded-for 47d` or
+    `--seeded-for "47d 6h"`; what was cut off is not recovered.
     """
-    remaining = max(seconds, 0)
-    parts: list[str] = []
-
-    for label, unit_seconds in _DURATION_UNITS:
-        amount, remaining = divmod(remaining, unit_seconds)
-        if amount:
-            parts.append(f"{amount}{label}")
-        if len(parts) == 2:
-            break
-
-    return " ".join(parts) if parts else "0s"
+    written = format_exact_duration(max(seconds, 0))
+    return " ".join(written.split()[:2])
 
 
 # Conventional display lengths, fixed here so the rendering never

@@ -18,11 +18,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.shared.parsers import (
+    format_exact_duration,
     parse_duration,
+    parse_duration_window,
     parse_percentage,
     parse_ratio,
     parse_size,
@@ -46,26 +48,11 @@ def _maybe[T](parser: Callable[[str], T], value: str) -> T | None:
 def _duration_ago_range(
     since_at_least: str, since_at_most: str, *, now: datetime
 ) -> tuple[datetime | None, datetime | None]:
-    """Two "N ago" durations into an absolute `(min, max)` window.
-
-    `since_at_least` is the *older* edge -- "added at least this long
-    ago" bounds how recent a match may be, so it becomes the window's
-    `max`. `since_at_most` is the *newer* edge -- "no older than this"
-    -- and becomes `min`. Kept local rather than imported from
-    `qbit_ops.cli`: the TUI never imports the CLI package (see
-    `qbit_ops.tui.app`'s security-boundary docstring).
-    """
-    return (
-        (
-            None
-            if since_at_most.strip() == ""
-            else now - timedelta(seconds=parse_duration(since_at_most))
-        ),
-        (
-            None
-            if since_at_least.strip() == ""
-            else now - timedelta(seconds=parse_duration(since_at_least))
-        ),
+    """`parse_duration_window` over two text fields: blank means unset."""
+    return parse_duration_window(
+        since_at_least if since_at_least.strip() else None,
+        since_at_most if since_at_most.strip() else None,
+        now=now,
     )
 
 
@@ -252,13 +239,17 @@ class FiltersDraft:
             last_activity_max=_format_ago(
                 filters.last_activity.min, now=moment
             ),
-            seeded_for=_str(filters.seeding_time.min),
+            seeded_for=_duration_str(filters.seeding_time.min),
             no_trackers=filters.has_trackers is False,
         )
 
 
 def _str(value: object | None) -> str:
     return "" if value is None else str(value)
+
+
+def _duration_str(seconds: int | None) -> str:
+    return "" if seconds is None else format_exact_duration(seconds)
 
 
 def _percent_str(value: float | None) -> str:
