@@ -55,7 +55,6 @@ from qbit_core.qbit.client import is_refused_login
 from qbit_core.qbit.fields import (
     get_field_as_int,
     get_field_as_string,
-    get_field_as_tag_list,
     get_transfer_rates,
 )
 from qbit_core.qbit.protocols import QbitClient
@@ -70,7 +69,6 @@ from qbit_core.shared.sorting import SortOrder, sort_torrent_snapshots
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
-    classify_torrent_state,
     is_stopped_state,
 )
 from qbit_ops.app_services import (
@@ -233,11 +231,11 @@ def build_tracker_breakdown(raw_torrents: list[Any]) -> TrackerBreakdown:
         key, label = _tracker_identity(torrent)
         labels.setdefault(key, label)
         bucket = rates.setdefault(key, [0, 0])
-        bucket[0] += get_field_as_int(torrent, "dlspeed")
-        bucket[1] += get_field_as_int(torrent, "upspeed")
+        snapshot = build_torrent_snapshot(torrent)
+        bucket[0] += snapshot.download_rate
+        bucket[1] += snapshot.upload_rate
         torrents[key] = torrents.get(key, 0) + 1
-        state = get_field_as_string(torrent, "state")
-        if classify_torrent_state(state) == "errored":
+        if snapshot.state_group == "errored":
             errored[key] = errored.get(key, 0) + 1
 
         tracker_count = get_field_as_int(torrent, "trackers_count")
@@ -324,10 +322,11 @@ def build_library_breakdown(raw_torrents: list[Any]) -> LibraryBreakdown:
     untagged = 0
 
     for torrent in raw_torrents:
-        total_size += get_field_as_int(torrent, "size")
-        label = format_category_label(get_field_as_string(torrent, "category"))
+        snapshot = build_torrent_snapshot(torrent)
+        total_size += snapshot.size
+        label = format_category_label(snapshot.category)
         categories[label] = categories.get(label, 0) + 1
-        torrent_tags = get_field_as_tag_list(torrent)
+        torrent_tags = snapshot.tags
         if not torrent_tags:
             untagged += 1
         for tag in torrent_tags:

@@ -1593,7 +1593,11 @@ def print_torrent_details(report: dict[str, Any]) -> None:
             "size": report["size"],
             "save_path": report["save_path"],
             "category": report["category"],
-            "added_on": report["added_on"],
+            "added_on": (
+                UNKNOWN_METRIC_LABEL
+                if report["added_on"] is None
+                else report["added_on"]
+            ),
             "active_trackers": report["active_tracker_count"],
         },
         title=f"Torrent: {report['name']} ({report['hash']})",

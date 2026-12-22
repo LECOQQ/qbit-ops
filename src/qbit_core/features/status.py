@@ -16,7 +16,6 @@ from urllib.parse import urlsplit, urlunsplit
 
 from qbit_core.qbit.fields import (
     get_field,
-    get_field_as_float,
     get_field_as_int,
     get_field_as_string,
     get_optional_bool,
@@ -25,6 +24,7 @@ from qbit_core.qbit.fields import (
 )
 from qbit_core.shared.torrent_states import (
     TorrentStateGroup,
+    build_torrent_snapshot,
     classify_torrent_direction,
     classify_torrent_state,
     is_completed_torrent,
@@ -510,20 +510,18 @@ def _count_torrents(
     unexplained_stalled = 0
 
     for torrent in torrents:
-        state = get_field_as_string(torrent, "state")
+        snapshot = build_torrent_snapshot(torrent)
+        state = snapshot.state
         group = classify_torrent_state(state)
         # The counters keep a stopped torrent in its direction.
         group_totals[classify_torrent_direction(state)] += 1
         if group == "unknown" and state != "":
             unknown_states.add(state)
 
-        if group == "stalled":
-            downloaded = get_field_as_int(torrent, "downloaded")
-            progress = get_field_as_float(torrent, "progress")
-            if not is_stalled_up_without_network_load(
-                state, downloaded, progress
-            ):
-                unexplained_stalled += 1
+        if group == "stalled" and not is_stalled_up_without_network_load(
+            state, snapshot.downloaded, snapshot.progress
+        ):
+            unexplained_stalled += 1
 
         if is_completed_torrent(torrent):
             completed += 1
