@@ -178,6 +178,8 @@ _SECRET = "UNMISTAKABLE-host-secret"
         (f"qbit.example#x://{_SECRET}", "qbit.example"),
         (f"qbit.example\\x://{_SECRET}", "qbit.example"),
         ("HTTP://qbit.example", "qbit.example"),
+        # A host named like a scheme, behind a real one.
+        ("http://http:8080", "http:8080"),
         # Forms that cannot be split safely name the setting instead.
         (f"127.0.0.1://{_SECRET}", None),
         (f"//someone:{_SECRET}@qbit.example", None),
@@ -215,6 +217,7 @@ _SECRET = "UNMISTAKABLE-host-secret"
         "url-in-fragment",
         "url-after-backslash",
         "uppercase-scheme",
+        "host-named-like-a-scheme",
         "url-after-address",
         "double-slash-with-userinfo",
         "encoded-userinfo",
