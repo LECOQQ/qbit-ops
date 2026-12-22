@@ -45,7 +45,7 @@ enter      Apply / press the focused button
 [dim]Focused = the highlighted row (one at a time).
 Selected = marked with ✔ for bulk actions (any number).
 Visible = shown after the current filter/search.
-Copy/Explain/Refresh always act on the focused torrent only,
+Copy/Explain/Refresh always act on the focused torrent only, \
 never the selection.[/dim]
 
 [dim]{repository_notice}[/dim]"""
