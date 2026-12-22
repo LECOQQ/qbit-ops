@@ -19,15 +19,28 @@ Counts calls, never durations: this is a hermetic fake, so a timing
 here would measure the test machine, not the instance.
 """
 
+import ast
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any, get_args
 
 import pytest
 
+from qbit_core.config import QbitConfig
+from qbit_core.features.backup import (
+    export_instance_state,
+    plan_backup_restore,
+)
 from qbit_core.features.torrents import (
     TorrentBulkAction,
     apply_bulk_torrent_action,
+    inspect_filtered_torrents,
+    inspect_torrent,
     plan_bulk_torrent_action,
+    select_torrents,
 )
+from qbit_core.features.tracker_status import collect_tracker_status
+from qbit_core.shared.selection import TorrentFilter
 from tests.support import FakeQbitClient, make_torrent
 
 # Library scans (`torrents_info`) one planning pass is allowed.
@@ -194,3 +207,170 @@ def test_applying_batches_rather_than_calling_once_per_torrent(
     ]
 
     assert len(mutations) == APPLY_CALL_BUDGET[action], mutations
+
+
+# --- Tracker reads --------------------------------------------------------
+
+_ANNOUNCE = "https://tracker.example/announce"
+_BY_TRACKER = TorrentFilter(trackers=("tracker.example",))
+
+
+def _export_file(client: FakeQbitClient, *, trackers: bool) -> dict[str, Any]:
+    """A backup of the client's own torrents, with or without trackers."""
+    wanted = [{"url": _ANNOUNCE, "disabled": False}] if trackers else []
+    return {
+        "torrents": [
+            {"hash": torrent["hash"], "trackers": wanted}
+            for torrent in client.torrents
+        ]
+    }
+
+
+# Every path that needs the trackers of many torrents.
+TRACKER_READS: dict[str, Callable[[FakeQbitClient], Any]] = {
+    "backup export": lambda client: export_instance_state(
+        client, QbitConfig(host="http://localhost:8080"), "0", "0", "0"
+    ),
+    "backup restore": lambda client: plan_backup_restore(
+        client, _export_file(client, trackers=True)
+    ),
+    "torrents inspect": lambda client: inspect_filtered_torrents(
+        client, TorrentFilter()
+    ),
+    "torrents list --tracker": lambda client: select_torrents(
+        client, _BY_TRACKER
+    ),
+    "trackers list and status": lambda client: collect_tracker_status(
+        client, TorrentFilter()
+    ),
+}
+
+
+def _library(*, torrents: int, embeds_trackers: bool) -> FakeQbitClient:
+    hashes = [f"{index:040x}" for index in range(torrents)]
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=value, name=value, private=False)
+            for value in hashes
+        ],
+        trackers_by_hash={
+            value: [{"url": _ANNOUNCE, "status": 2}] for value in hashes
+        },
+        include_trackers_supported=embeds_trackers,
+    )
+    client.preferences.update({"dht": True, "pex": True, "lsd": True})
+    return client
+
+
+@pytest.mark.parametrize("path", TRACKER_READS)
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_a_tracker_path_reads_the_library_once(
+    path: str, torrents: int
+) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+
+    TRACKER_READS[path](client)
+
+    assert client.torrents_info_calls == 1
+    assert client.torrents_trackers_calls == 0
+
+
+@pytest.mark.parametrize("path", TRACKER_READS)
+def test_a_server_embedding_no_tracker_is_asked_once_per_torrent(
+    path: str,
+) -> None:
+    client = _library(torrents=60, embeds_trackers=False)
+
+    TRACKER_READS[path](client)
+
+    assert client.torrents_info_calls == 1
+    assert client.torrents_trackers_calls == 60
+
+
+def test_a_restore_asking_for_no_tracker_reads_none() -> None:
+    client = _library(torrents=60, embeds_trackers=False)
+
+    plan_backup_restore(client, _export_file(client, trackers=False))
+
+    assert client.torrents_trackers_calls == 0
+    assert not any(
+        kwargs.get("include_trackers") for _, _, kwargs in client.calls
+    )
+
+
+def test_inspecting_one_torrent_costs_one_lookup() -> None:
+    client = _library(torrents=60, embeds_trackers=True)
+
+    inspect_torrent(client, f"{1:040x}")
+
+    assert client.torrents_info_calls == 1
+    assert client.torrents_trackers_calls == 1
+
+
+# --- No new per-torrent read ----------------------------------------------
+
+_SOURCES = Path(__file__).resolve().parent.parent / "src"
+_INSPECTION = "qbit_core/shared/inspection.py"
+
+# Every other place naming `torrents_trackers`, as (file, function).
+PER_TORRENT_READS: dict[tuple[str, str], str] = {
+    ("qbit_core/features/torrents.py", "inspect_torrent"): (
+        "one torrent, resolved from a prefix"
+    ),
+    ("qbit_core/features/explain.py", "explain_torrent"): (
+        "one torrent, resolved from a prefix"
+    ),
+    ("qbit_ops/mcp/tools.py", "explain"): "one torrent, named by its hash",
+    ("qbit_ops/tui/state.py", "TuiController.collect_tracker_details"): (
+        "the one torrent whose details are open"
+    ),
+}
+
+
+def _functions_naming_torrents_trackers(
+    node: ast.AST, scope: tuple[str, ...] = ()
+) -> set[str]:
+    """Name each function reading `.torrents_trackers`, or its name as a
+    `getattr` string."""
+    found: set[str] = set()
+    for child in ast.iter_child_nodes(node):
+        direct = (
+            isinstance(child, ast.Attribute)
+            and child.attr == "torrents_trackers"
+        )
+        indirect = (
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "getattr"
+            and any(
+                isinstance(argument, ast.Constant)
+                and argument.value == "torrents_trackers"
+                for argument in child.args
+            )
+        )
+        if direct or indirect:
+            found.add(".".join(scope))
+        is_scope = isinstance(
+            child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+        )
+        found |= _functions_naming_torrents_trackers(
+            child, (*scope, child.name) if is_scope else scope
+        )
+    return found
+
+
+def test_torrents_trackers_is_only_read_where_listed() -> None:
+    """A per-torrent read belongs to `shared/inspection.py`, which skips
+    it when the library read already carried the trackers. A new site
+    fails here, and so does an entry that no longer reads."""
+    found = {
+        (path.relative_to(_SOURCES).as_posix(), function)
+        for path in _SOURCES.rglob("*.py")
+        if path.relative_to(_SOURCES).as_posix() != _INSPECTION
+        for function in _functions_naming_torrents_trackers(
+            ast.parse(path.read_text(encoding="utf-8"))
+        )
+    }
+
+    assert found - set(PER_TORRENT_READS) == set(), "new per-torrent read"
+    assert set(PER_TORRENT_READS) - found == set(), "exception to remove"

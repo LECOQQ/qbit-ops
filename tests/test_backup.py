@@ -542,6 +542,28 @@ def test_apply_backup_restore_sanitizes_tracker_failure_messages() -> None:
     assert "SECRET-PASSKEY" not in result.failures[0].message
 
 
+def test_a_restore_plan_hides_passkeys_from_its_repr() -> None:
+    url = "https://tracker.example/announce/SECRET-PASSKEY"
+    client = FakeQbitClient(
+        torrents=[{"hash": "hash-a", "name": "A"}],
+        trackers_by_hash={"hash-a": []},
+    )
+    export = {
+        "torrents": [
+            _export_torrent(
+                hash="hash-a",
+                name="A",
+                trackers=[{"url": url, "disabled": False}],
+            )
+        ]
+    }
+
+    plan = plan_backup_restore(client, export)
+
+    assert plan.tracker_changes[0].added_trackers == (url,)
+    assert "SECRET-PASSKEY" not in repr(plan)
+
+
 class FakeQbitClient:
     """Provide the qBittorrent methods needed by backup tests."""
 
