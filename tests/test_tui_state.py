@@ -415,9 +415,15 @@ def test_a_login_overtaken_by_a_new_configuration_is_not_reused(
     with contextlib.suppress(QbitAuthenticationError):
         controller.collect_refresh()
 
-    controller.collect_refresh()
+    controller.apply_refresh_success(controller.collect_refresh())
 
     assert len(logins) == 2
+
+    # The new session ends: an old refusal does not take its login away.
+    controller.apply_refresh_failure(QbitAuthenticationError("ended"))
+    assert controller.login_owed
+    controller.collect_refresh()
+    assert len(logins) == 3
 
 
 def test_authentication_failure_becomes_blocking() -> None:

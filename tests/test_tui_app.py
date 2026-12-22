@@ -3000,6 +3000,9 @@ async def test_a_queued_apply_is_dropped_when_the_connection_changes(
         await _settle(app, pilot)
 
         assert client.paused_hashes == []
+        assert isinstance(app.screen, ResultScreen)
+        result = app.screen.query_one("#result-content", Static)
+        assert "connection changed" in str(result.content)
 
 
 async def test_an_internal_error_banner_drops_the_address_it_quotes() -> None:
@@ -8587,7 +8590,7 @@ async def test_a_tick_that_asks_nothing_still_advances_the_trace() -> None:
 
         # A worker is still in flight, so this tick dispatches nothing.
         app._sample_worker = app.run_worker(
-            lambda: sleep(0.4) or TransferRates(0, 0),
+            lambda: sleep(0.4) or (0, TransferRates(0, 0)),
             group="qbit-sample",
             thread=True,
             exit_on_error=False,

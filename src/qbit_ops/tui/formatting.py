@@ -1136,9 +1136,9 @@ def _format_result_text(outcome: MutationUiResult) -> str:
     if outcome.cancelled_before_dispatch:
         return (
             "[bold]Cancelled before dispatch[/bold]\n\n"
-            "qbit-ops shut down while this action was queued behind "
-            "another qBittorrent operation, so it was abandoned before "
-            "being sent.\n\n"
+            "While this action was queued behind another qBittorrent "
+            "operation, the connection changed or qbit-ops was shutting "
+            "down, so it was abandoned before being sent.\n\n"
             f"No request reached qBittorrent: 0 of "
             f"{len(outcome.planned_hashes)} planned torrent(s) were "
             "submitted, and nothing was changed."
