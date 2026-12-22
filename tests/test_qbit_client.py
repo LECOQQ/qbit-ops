@@ -18,7 +18,7 @@ import ssl
 import threading
 import time
 import traceback
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1400,6 +1400,10 @@ class _LoginServer:
     status: int = 200
     body: bytes = b"Ok."
     location: str | None = None
+    # A lost session: every request but the login answers 403 until a login
+    # is accepted.
+    expired: bool = False
+    login_delay: float = 0.0
     requests: list[tuple[str, str]] = field(default_factory=list)
 
     @property
@@ -1425,12 +1429,19 @@ def login_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_LoginServer]:
         def _answer(self) -> None:
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
             answer.requests.append((self.command, self.path))
-            self.send_response(answer.status)
+            status, body = answer.status, answer.body
+            if self.path == _LOGIN:
+                time.sleep(answer.login_delay)
+                if body == b"Ok.":
+                    answer.expired = False
+            elif answer.expired:
+                status, body = 403, b"Forbidden"
+            self.send_response(status)
             if answer.location:
                 self.send_header("Location", answer.location)
-            self.send_header("Content-Length", str(len(answer.body)))
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(answer.body)
+            self.wfile.write(body)
 
         do_GET = do_POST = _answer
 
@@ -1489,6 +1500,79 @@ def test_a_ban_met_by_the_librarys_own_login_is_reported_as_one(
         client.app_version()
 
     assert is_refused_login(raised.value)
+    assert login_server.requests.count(("POST", _LOGIN)) == 2
+
+
+def _at_once(count: int, call: Callable[[], object]) -> list[object]:
+    """Run `call` on `count` threads released together: what each one got."""
+    barrier = threading.Barrier(count)
+    outcomes: list[object] = []
+
+    def run() -> None:
+        barrier.wait(timeout=10)
+        try:
+            outcomes.append(call())
+        except Exception as error:
+            outcomes.append(error)
+
+    threads = [threading.Thread(target=run, daemon=True) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert len(outcomes) == count, "a call is still waiting"
+    return outcomes
+
+
+def test_calls_losing_the_session_together_send_one_refused_login(
+    login_server: _LoginServer,
+) -> None:
+    client = create_qbit_client(login_server.config, request_timeout=5.0)
+    login_server.expired, login_server.body = True, b"Fails."
+    login_server.login_delay = 0.3
+
+    outcomes = _at_once(5, client.app_version)
+
+    assert [type(o) for o in outcomes] == [QbitAuthenticationError] * 5
+    # the accepted login that built the client, then the refused one
+    assert login_server.requests.count(("POST", _LOGIN)) == 2
+
+
+def test_calls_losing_the_session_together_all_get_it_back(
+    login_server: _LoginServer,
+) -> None:
+    client = create_qbit_client(login_server.config, request_timeout=5.0)
+    login_server.expired, login_server.login_delay = True, 0.05
+
+    assert _at_once(5, client.app_version) == ["Ok."] * 5
+
+
+def test_parallel_mcp_calls_losing_the_session_send_one_refused_login(
+    login_server: _LoginServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mcp")
+    from mcp import Client
+
+    import qbit_ops.mcp.server as mcp_server
+
+    config = login_server.config
+    monkeypatch.setenv("QBIT_HOST", config.host)
+    monkeypatch.setenv("QBIT_USER", config.username)
+    monkeypatch.setenv("QBIT_PASSWORD", config.password)
+    monkeypatch.delenv("QBIT_API_KEY", raising=False)
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+    mcp_server._client()  # the login is accepted and the client is cached
+    login_server.expired, login_server.body = True, b"Fails."
+    login_server.login_delay = 0.3
+
+    async def five() -> list[Any]:
+        async with Client(mcp_server.server) as client:
+            calls = [client.call_tool("library_summary", {}) for _ in range(5)]
+            return await asyncio.gather(*calls)
+
+    results = asyncio.run(five())
+
+    assert [result.is_error for result in results] == [True] * 5
     assert login_server.requests.count(("POST", _LOGIN)) == 2
 
 
