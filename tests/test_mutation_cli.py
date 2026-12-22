@@ -7,6 +7,9 @@ and passkey redaction in prompts and
 verbose output.
 """
 
+import json
+import re
+
 import pytest
 from typer.testing import CliRunner
 
@@ -142,6 +145,111 @@ def test_yes_alone_still_only_previews(
 
 
 # --- Low risk: no confirmation ever, no --yes flag exposed ---------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (
+            ["torrents", "delete"],
+            {"would modify": "1", "with data": "no"},
+        ),
+        (
+            ["torrents", "delete", "--with-data", "--no-dry-run", "--yes"],
+            {"modified": "1", "with data": "yes"},
+        ),
+        (
+            ["torrents", "category", "set", "fresh", "--create"],
+            {"would modify": "1", "would create category": "yes"},
+        ),
+        (
+            [
+                "torrents",
+                "category",
+                "set",
+                "fresh",
+                "--create",
+                "--no-dry-run",
+            ],
+            {"modified": "1", "category created": "yes"},
+        ),
+        (["torrents", "tag", "add", "one", "two"], {"tags": "one, two"}),
+        (
+            ["torrents", "throttle", "--down", "1MiB"],
+            {"download limit": "1048576", "upload limit": "-"},
+        ),
+    ],
+)
+def test_a_mutation_summary_reads_in_plain_words(
+    runner: CliRunner,
+    configure_qbit_backend,
+    argv: list[str],
+    expected: dict[str, str],
+) -> None:
+    configure_qbit_backend(
+        client=_client_with_tracker("https://tracker.example/announce")
+    )
+
+    result = runner.invoke(app, [*argv, "--hash", TORRENT_HASH])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    for label, value in expected.items():
+        row = rf"^{label}\s+{value}\s*$"
+        assert re.search(row, result.stdout, re.MULTILINE), result.stdout
+
+
+@pytest.mark.parametrize(
+    ("apply", "expected"),
+    [
+        (
+            [],
+            {
+                "matched tracker": "1",
+                "would modify": "1",
+                "would remove URLs": "1",
+            },
+        ),
+        (
+            ["--no-dry-run", "--yes"],
+            {"matched tracker": "1", "modified": "1", "removed URLs": "1"},
+        ),
+    ],
+)
+def test_a_tracker_summary_says_would_only_in_a_preview(
+    runner: CliRunner,
+    configure_qbit_backend,
+    apply: list[str],
+    expected: dict[str, str],
+) -> None:
+    url = "https://tracker.example/announce"
+    configure_qbit_backend(client=_client_with_tracker(url))
+
+    result = runner.invoke(
+        app, ["trackers", "remove", "--tracker", url, *apply]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    for label, value in expected.items():
+        row = rf"^{label}\s+{value}\s*$"
+        assert re.search(row, result.stdout, re.MULTILINE), result.stdout
+
+
+def test_the_json_summary_keeps_its_keys_and_types(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(
+        client=_client_with_tracker("https://tracker.example/announce")
+    )
+
+    result = runner.invoke(
+        app,
+        ["torrents", "delete", "--hash", TORRENT_HASH, "--format", "json"],
+    )
+
+    payload = json.loads(result.stdout)
+    assert payload["modified"] == 1
+    assert payload["with_data"] is False
 
 
 @pytest.mark.parametrize("command", ["pause", "resume", "start", "reannounce"])

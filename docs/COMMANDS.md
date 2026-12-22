@@ -445,8 +445,8 @@ qbit-ops trackers remove --tracker old.example --category sonarr
 ```
 
 Their summaries read left to right: `scanned` is the whole instance,
-`matched` what the filters kept, and `matched_tracker` /
-`matched_source` what actually uses the tracker.
+`matched` what the filters kept, and `matched tracker` /
+`matched source` what actually uses the tracker.
 
 `trackers list` and `trackers status` are one more exception: they
 inspect every selected torrent to aggregate their trackers, so
