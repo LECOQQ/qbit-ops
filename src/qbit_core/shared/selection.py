@@ -580,6 +580,8 @@ def validate_selection_request(request: SelectionRequest) -> None:
 def select_from_items(
     torrents: Sequence[Any],
     request: SelectionRequest,
+    *,
+    snapshots: Sequence[TorrentSnapshot] | None = None,
 ) -> Selection:
     """Apply the cheap, `torrents_info()`-shaped criteria in memory.
 
@@ -589,16 +591,26 @@ def select_from_items(
     ambiguous prefix raises `AmbiguousTorrentHashError` before anything
     can be planned). Cannot resolve a `tracker` criterion -- that needs
     the INSPECT stage; callers must narrow afterwards.
+
+    `snapshots`, when given, are `torrents` already built, in the same
+    order: the criteria then pick among them instead of building again.
     """
     if request.torrent_hash is not None:
         return _select_by_hash(torrents, request)
 
     effective = EMPTY_TORRENT_FILTER if request.select_all else request.filters
-    matched = [
-        build_torrent_snapshot(torrent)
-        for torrent in torrents
-        if matches_cheap_filters(torrent, effective)
-    ]
+    if snapshots is None:
+        matched = [
+            build_torrent_snapshot(torrent)
+            for torrent in torrents
+            if matches_cheap_filters(torrent, effective)
+        ]
+    else:
+        matched = [
+            snapshot
+            for torrent, snapshot in zip(torrents, snapshots, strict=True)
+            if matches_cheap_filters(torrent, effective)
+        ]
 
     return Selection(
         scanned=len(torrents),

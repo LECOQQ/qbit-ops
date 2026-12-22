@@ -27,6 +27,10 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.shared.execution import MutationStatus
 from qbit_core.shared.selection import TorrentFilter
+from qbit_core.shared.torrent_states import (
+    TorrentSnapshot,
+    build_torrent_snapshot,
+)
 from qbit_ops.config import ConfigError
 from qbit_ops.tui.state import (
     ConnectionState,
@@ -67,6 +71,41 @@ def test_refresh_performs_exactly_one_torrents_info_call() -> None:
     controller.refresh()
 
     assert client.torrents_info_calls == 1
+
+
+def test_a_refresh_builds_each_snapshot_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[str] = []
+
+    def counting(torrent: Any) -> TorrentSnapshot:
+        built.append(torrent["hash"])
+        return build_torrent_snapshot(torrent)
+
+    for module in (
+        "qbit_core.features.status",
+        "qbit_core.shared.selection",
+        "qbit_ops.app_services",
+        "qbit_ops.tui.state",
+    ):
+        monkeypatch.setattr(
+            f"{module}.build_torrent_snapshot", counting, raising=False
+        )
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash="a" * 40, category="one"),
+            make_torrent(hash="b" * 40, category="two"),
+        ]
+    )
+    controller = _controller(client)
+
+    controller.refresh()
+    controller.set_filters(build_torrent_filter(categories=["two"]))
+
+    assert sorted(built) == ["a" * 40, "b" * 40]
+    visible = controller.state.visible
+    assert visible is not None
+    assert [torrent.hash for torrent in visible.matched] == ["b" * 40]
 
 
 def test_first_refresh_uses_the_documented_five_call_budget() -> None:
