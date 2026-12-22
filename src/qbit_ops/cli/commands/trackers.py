@@ -750,7 +750,6 @@ def inspect_tracker_usage(
                 ]
                 for torrent in report["torrents"]
             ],
-            fold_columns={"Hash"},
         )
 
     rendering.print_summary(
