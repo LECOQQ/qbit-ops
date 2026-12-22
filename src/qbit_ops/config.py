@@ -120,10 +120,10 @@ def shell_host_contradicts(host: str) -> bool:
 
 def _instance(host: str) -> tuple[str, ...]:
     """`host` as compared: the case of its name, a trailing slash, spaces
-    around it and credentials in it do not tell two instances apart. An
-    address with a character that libraries read differently is compared
-    as written, and so is one whose host, port or path holds a character
-    whose case they do not all fold alike (non-ASCII, `%`)."""
+    around it and credentials in it do not tell two instances apart. A
+    host, port or path holding a character whose case libraries do not all
+    fold alike (non-ASCII, `%`) keeps the case of the name, and an address
+    with a character that they read differently is compared as written."""
     spelled = normalize_value(host)
     if any(character in spelled for character in "\\\t\r\n?#"):
         return (spelled,)
@@ -133,9 +133,9 @@ def _instance(host: str) -> tuple[str, ...]:
         return (spelled,)
     server = parts.netloc.rpartition("@")[2]
     reached = server + parts.path
-    if not reached.isascii() or "%" in reached:
-        return (spelled,)
-    return (parts.scheme, server.lower(), parts.path.rstrip("/"))
+    if reached.isascii() and "%" not in reached:
+        server = server.lower()
+    return (parts.scheme, server, parts.path.rstrip("/"))
 
 
 def unused_credential_variables() -> tuple[str, ...]:
