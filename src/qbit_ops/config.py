@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from dotenv.main import DotEnv
@@ -56,6 +57,7 @@ __all__ = [
     "collect_masking_sources",
     "describe_connection_config_source",
     "load_small_caps_titles_preference",
+    "shell_host_contradicts",
     "take_ignored_connection_variables",
     "take_ignored_connection_warning",
     "unused_credential_variables",
@@ -103,6 +105,31 @@ def load_qbit_config() -> QbitConfig:
 
     return QbitConfig(
         host=host, username=username, password=password, api_key=api_key
+    )
+
+
+def shell_host_contradicts(host: str) -> bool:
+    """Whether an exported `QBIT_HOST` names another instance than `host`.
+
+    The shell wins over every file, so a connection to `host` could not be
+    kept. An empty export names nothing.
+    """
+    exported = normalize_value(os.environ.get(HOST_VARIABLE, ""))
+    return bool(exported) and _instance(exported) != _instance(host)
+
+
+def _instance(host: str) -> tuple[str, ...]:
+    """`host` as compared: the case of its name, a trailing slash, spaces
+    around it and credentials in it do not tell two instances apart."""
+    spelled = normalize_value(host)
+    try:
+        parts = urlsplit(spelled if "://" in spelled else f"//{spelled}")
+    except ValueError:
+        return (spelled,)
+    return (
+        parts.scheme,
+        parts.netloc.rpartition("@")[2].lower(),
+        parts.path.rstrip("/"),
     )
 
 
