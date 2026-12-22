@@ -237,7 +237,7 @@ def test_replace_passkey_never_logs_the_real_passkey_value(
                 "replace-passkey",
                 "--tracker",
                 "http://qbit-ops-tracker:6969/announce-passkey?passkey={passkey}",
-                "--new-passkey-stdin",
+                "--passkey-stdin",
                 "--no-dry-run",
                 "--yes",
             ],

@@ -212,7 +212,7 @@ confirmation cannot read your answer there too.
 ```bash
 pass show tracker/passkey | qbit-ops trackers replace-passkey \
   --tracker "https://tracker.example/announce/{passkey}" \
-  --new-passkey-stdin --no-dry-run --yes
+  --passkey-stdin --no-dry-run --yes
 ```
 
 **Follow a tracker that changed address.**

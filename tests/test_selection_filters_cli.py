@@ -913,7 +913,7 @@ def test_replace_passkey_accepts_filters_without_leaking_the_new_passkey(
             "replace-passkey",
             "--tracker",
             "https://old.example/announce/{passkey}",
-            "--new-passkey-stdin",
+            "--passkey-stdin",
             "--category",
             "sonarr",
         ],

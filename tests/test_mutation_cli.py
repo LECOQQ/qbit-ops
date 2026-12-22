@@ -64,7 +64,7 @@ def _make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
             "replace-passkey",
             "--tracker",
             "https://tracker.example/announce/{passkey}",
-            "--new-passkey-stdin",
+            "--passkey-stdin",
         ],
     ],
 )
@@ -95,6 +95,47 @@ def test_mutation_defaults_to_dry_run_and_performs_no_mutation(
     assert client.resumed_hashes == []
     assert client.started_hashes == []
     assert client.reannounced_hashes == []
+    assert client.added_trackers == []
+    assert client.removed_trackers == []
+    assert client.edited_trackers == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["torrents", "delete", "--all"],
+        ["trackers", "remove", "--tracker", "https://tracker.example/announce"],
+        [
+            "trackers",
+            "replace",
+            "--source",
+            "https://tracker.example/announce",
+            "--target",
+            "https://other.example/announce",
+        ],
+        [
+            "trackers",
+            "add-if-present",
+            "--source",
+            "https://tracker.example/announce",
+            "--target",
+            "https://other.example/announce",
+        ],
+    ],
+)
+def test_yes_alone_still_only_previews(
+    runner: CliRunner,
+    configure_qbit_backend,
+    argv: list[str],
+) -> None:
+    client = _client_with_tracker("https://tracker.example/announce")
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, [*argv, "--yes"])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert "PREVIEW" in result.stdout
+    assert client.deleted_hashes == []
     assert client.added_trackers == []
     assert client.removed_trackers == []
     assert client.edited_trackers == []
@@ -401,7 +442,7 @@ def test_no_match_plan_does_not_prompt_or_refuse(
                 "replace-passkey",
                 "--tracker",
                 "https://nonexistent.example/announce/{passkey}",
-                "--new-passkey-stdin",
+                "--passkey-stdin",
                 "--no-dry-run",
                 "--yes",
             ],
@@ -509,7 +550,7 @@ def test_replace_passkey_already_current_reports_no_changes(
             "replace-passkey",
             "--tracker",
             "https://tracker.example/announce/{passkey}",
-            "--new-passkey-stdin",
+            "--passkey-stdin",
             "--no-dry-run",
             "--yes",
         ],
@@ -581,7 +622,7 @@ def test_replace_passkey_dry_run_never_shows_the_passkey(
             "replace-passkey",
             "--tracker",
             "https://tracker.example/announce/{passkey}",
-            "--new-passkey-stdin",
+            "--passkey-stdin",
             "--verbose",
         ],
         input=f"{NEW_PASSKEY_MARKER}\n",
@@ -598,7 +639,7 @@ def test_replace_passkey_stdin_apply_without_yes_refuses_before_prompting(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Once --new-passkey-stdin has consumed stdin, the confirmation
+    """Once --passkey-stdin has consumed stdin, the confirmation
     prompt cannot read it again -- refuse instead of hanging or reading
     garbage, and never touch the client."""
     _make_interactive(monkeypatch)
@@ -612,7 +653,7 @@ def test_replace_passkey_stdin_apply_without_yes_refuses_before_prompting(
             "replace-passkey",
             "--tracker",
             "https://tracker.example/announce/{passkey}",
-            "--new-passkey-stdin",
+            "--passkey-stdin",
             "--no-dry-run",
         ],
         input=f"{NEW_PASSKEY_MARKER}\n",
