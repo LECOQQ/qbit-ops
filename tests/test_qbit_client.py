@@ -178,6 +178,27 @@ _SECRET = "UNMISTAKABLE-host-secret"
         (f"http://someone {_SECRET}", None),
         (f"http://someone:{_SECRET}", None),
     ],
+    # Ids built from the addresses would reach the test cache, where the
+    # repository's secret scan reads one of them as a passkey.
+    ids=[
+        "plain",
+        "no-scheme",
+        "userinfo",
+        "userinfo-no-scheme-with-path",
+        "percent-in-password",
+        "path",
+        "query",
+        "fragment",
+        "backslash",
+        "ipv6",
+        "ipv6-zone-with-userinfo",
+        "encoded-userinfo",
+        "slash-in-password",
+        "question-mark-in-password",
+        "at-sign-in-query",
+        "space",
+        "secret-as-port",
+    ],
 )
 def test_connection_error_names_the_host_tried_and_nothing_else(
     monkeypatch: pytest.MonkeyPatch, host: str, shown: str | None
