@@ -1,4 +1,4 @@
-<!-- translates: README.md cfcf4e645808 -->
+<!-- translates: README.md 018cf7051c9e -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -85,9 +85,11 @@ qbit-ops init
 
 La commande demande l'hôte, l'utilisateur et le mot de passe, **les teste
 avant de les écrire**, et les enregistre dans `~/.config/qbit-ops/.env`
-avec le mode `0600`. `qbit-ops tui` ouvre le même formulaire tant que rien
-n'est configuré, et `ctrl+o` le rouvre ensuite pour viser une autre
-instance sans redémarrer.
+avec le mode `0600` (pas
+[sous Windows](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md#-on-windows)).
+`qbit-ops tui` ouvre le même formulaire tant que rien n'est configuré, et
+`ctrl+o` le rouvre ensuite pour viser une autre instance sans
+redémarrer.
 
 Sans terminal, dans un script ou un conteneur, définissez plutôt les
 trois variables, sans passer par `init` :

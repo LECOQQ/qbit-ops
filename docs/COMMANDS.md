@@ -66,7 +66,7 @@ qbit-ops init --force    # replaces an existing file
 it empty for a user and password), tests them
 against the instance, and writes them to
 `$XDG_CONFIG_HOME/qbit-ops/.env` (`~/.config/qbit-ops/.env` by default)
-with `0600` permissions.
+with `0600` permissions (not [on Windows](INSTALL.md#-on-windows)).
 
 - 🔎 **The test informs, it does not forbid.** A failed connection is
   reported and the write is offered anyway: an instance that is not
@@ -948,10 +948,11 @@ qbit-ops backup restore export.json --no-dry-run --yes
 - 🔑 The export holds the raw tracker announce URLs, including your
   personal tracker keys (passkeys): keep it like a password.
 - 📝 `--output FILE` writes JSON (or JSONL with `--format jsonl`) to
-  `FILE`, created `0600` and replaced atomically; an existing file or
-  symlink at that path is replaced, and a failure leaves no partial
-  file. Only the counts and the path go to stdout. A table cannot be
-  written to a file, so `--format table` with `--output` is refused.
+  `FILE`, created `0600` (not [on Windows](INSTALL.md#-on-windows)) and
+  replaced atomically; an existing file or symlink at that path is
+  replaced, and a failure leaves no partial file. Only the counts and
+  the path go to stdout. A table cannot be written to a file, so
+  `--format table` with `--output` is refused.
 - 🖥️ `backup export --format json` still prints the full export to
   stdout; redirecting it creates the file with your default
   permissions, so prefer `--output`.

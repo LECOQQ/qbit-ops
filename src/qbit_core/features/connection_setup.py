@@ -1,7 +1,7 @@
 """Guided qBittorrent connection setup, shared by the CLI and the TUI.
 
 Owns the whole contract behind `qbit-ops init` and the TUI's first-run
-form: validating three values, testing them, writing them at `0600`, and
+form: validating three values, testing them, writing them privately, and
 naming whatever already takes precedence over the file just written.
 Prompting and rendering stay in the two façades.
 """
@@ -169,7 +169,7 @@ def write_connection_env_file(
     temporary file that then replaces the target: a file that was
     readable by others never holds the key, and a failed write keeps the
     old content. A target that is a symlink stays one: its destination is
-    written.
+    written. On Windows the mode restricts nobody (`write_private_text`).
     """
     if target.exists() and not force:
         raise EnvFileExistsError(target)
