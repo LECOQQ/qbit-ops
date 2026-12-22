@@ -98,7 +98,7 @@ class SetupScreen(QbitModal):
         yield Button("Quit", id="setup-quit")
 
     def on_mount(self) -> None:
-        if not self._prefilled:
+        if not self._prefilled or not self._host:
             field = "#setup-host"
         elif self._username:
             field = "#setup-password"

@@ -208,6 +208,18 @@ def test_lookup_by_the_raw_and_redacted_host_agree() -> None:
     ).categories == ("Movies",)
 
 
+def test_an_address_that_cannot_be_shown_has_no_entry() -> None:
+    first = "http://user:UNMISTAKABLE/pw@first.example"
+    second = "http://user:UNMISTAKABLE/pw@second.example"
+
+    merge_instance_vocabulary(first, categories=["Movies"])
+    mark_cold_start_probe_failed(first)
+
+    assert read_instance_vocabulary(second) == InstanceVocabulary()
+    assert read_instance_vocabulary(first) == InstanceVocabulary()
+    assert not cache_file_path().exists()
+
+
 # --- the cold-start witness ---------------------------------------------------
 
 

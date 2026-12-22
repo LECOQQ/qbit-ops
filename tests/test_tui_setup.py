@@ -1228,6 +1228,78 @@ async def test_the_form_says_when_the_address_lost_its_credentials(
         assert "pw0rd" not in status
 
 
+@pytest.mark.parametrize(
+    ("configured", "offered"),
+    [
+        ("//user:UNMISTAKABLE-pw@qbit.example:8080", "//qbit.example:8080"),
+        ("//user:UNMISTAKABLE-pw@qbit.example", "//qbit.example"),
+        ("user:UNMISTAKABLE-pw@qbit.example", "qbit.example"),
+        (
+            "http://user:UNMISTAKABLE-pw@[fe80::1%eth0]:8080",
+            "http://[fe80::1%eth0]:8080",
+        ),
+        ("http://qbit.example:8080/a@b", ""),
+        ("http://user:UNMISTAKABLE-pw@qbit.example/a@b", ""),
+        ("https:user:UNMISTAKABLE-pw@qbit.example:8080", ""),
+        ("http://user:UNMISTAKABLE/pw@qbit.example", ""),
+        ("http://user:UNMISTAKABLE-pw@[", ""),
+        ("http://user:UNMISTAKABLE\uff20qbit.example", ""),
+        ("http://user:1/UNMISTAKABLE\uff20qbit.example", ""),
+    ],
+    ids=[
+        "double-slash-with-port",
+        "double-slash",
+        "no-scheme",
+        "ipv6-zone",
+        "at-in-path",
+        "userinfo-and-at-in-path",
+        "scheme-without-slashes",
+        "slash-in-password",
+        "bracket",
+        "fullwidth-at",
+        "fullwidth-at-after-slash",
+    ],
+)
+async def test_saving_an_untouched_host_never_writes_a_display_text(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    configured: str,
+    offered: str,
+) -> None:
+    _connection(monkeypatch)
+    isolated_target.parent.mkdir(parents=True)
+    before = (
+        f'QBIT_HOST="{configured}"\nQBIT_USER="alice"\n'
+        'QBIT_PASSWORD="UNMISTAKABLE-old"\n'
+    )
+    isolated_target.write_text(before, encoding="utf-8")
+    app, _ = _running_app([FakeQbitClient()])
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+        screen = _form(app)
+        host_field = screen.query_one("#setup-host", Input)
+        prefilled = host_field.value
+        if not offered:
+            # Nothing to keep: the cursor waits on the host, and the note
+            # does not claim the address held credentials.
+            assert app.focused is host_field
+            note = str(screen.query_one("#setup-status", Static).content)
+            assert note != _CREDENTIALS_DROPPED_NOTE
+        screen.query_one("#setup-password", Input).value = PASSWORD
+        await _press_save(app, pilot)
+        if app._setup_screen() is not None and screen.confirming:
+            await _press_save(app, pilot)
+
+        written = isolated_target.read_text(encoding="utf-8")
+        if offered:
+            assert f'QBIT_HOST="{offered}"\n' in written
+        else:
+            assert written == before
+        assert prefilled == offered
+
+
 async def test_enter_in_a_field_tests_and_saves(
     isolated_target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
