@@ -46,7 +46,7 @@ from textual.widgets.data_table import (
 from textual.worker import Worker, WorkerState
 
 from qbit_core.config import QbitConfig
-from qbit_core.errors import InvalidInputError
+from qbit_core.errors import AppError, ErrorCategory, InvalidInputError
 from qbit_core.features.connection_setup import (
     ConnectionAttempt,
     EnvFileExistsError,
@@ -118,6 +118,7 @@ from qbit_ops.tui.state import (
     TuiController,
     Workspace,
     _classify_mutation_error,
+    connection_policy,
 )
 from qbit_ops.tui.theme import (
     BRAND_CSS_VARIABLES,
@@ -316,6 +317,9 @@ class QbitOpsTuiApp(App[None]):
         refusal, never again until a refresh succeeds -- after that the
         banner names `ctrl+o` and the operator decides."""
         self._sample_timer: Timer | None = None
+        self._refresh_timer: Timer | None = None
+        self._refresh_generation = 0
+        """`connection_generation` the refresh in flight was started under."""
         self._search_debounce_timer: Timer | None = None
         self._pending_search_text: str = ""
         # Nothing may reach qBittorrent before the first-run form is
@@ -394,7 +398,9 @@ class QbitOpsTuiApp(App[None]):
             self._start_periodic_refresh()
             return
         self._refreshing_started = True
-        self.set_interval(self.refresh_interval, self._start_periodic_refresh)
+        self._refresh_timer = self.set_interval(
+            self.refresh_interval, self._start_periodic_refresh
+        )
         self._start_periodic_refresh()
         self._start_sampling()
 
@@ -433,10 +439,7 @@ class QbitOpsTuiApp(App[None]):
         """
         if not self.is_running:
             return
-        if self.controller.state.connection in (
-            ConnectionState.AUTH_FAILED,
-            ConnectionState.CONFIG_FAILED,
-        ):
+        if not connection_policy(self.controller.state.connection).logs_in:
             return
 
         # The column is opened first, on the clock, whatever happens
@@ -496,7 +499,11 @@ class QbitOpsTuiApp(App[None]):
         ):
             return
 
-        self.controller.state.refreshing = True
+        policy = connection_policy(self.controller.state.connection)
+        if not (policy.logs_in or self.controller.login_owed):
+            return
+
+        self._refresh_generation = self.controller.connection_generation
         self._refresh_worker = self.run_worker(
             self._refresh_worker_body,
             group=REFRESH_WORKER_GROUP,
@@ -544,6 +551,14 @@ class QbitOpsTuiApp(App[None]):
 
         assert event.worker.result is not None
         result, error = event.worker.result
+        if self.controller.state.connection is ConnectionState.HALTED:
+            return
+        if self._refresh_generation != self.controller.connection_generation:
+            # Asked of the configuration just left: dropped, and the new
+            # one is read now rather than an interval from now.
+            self._refresh_worker = None
+            self._start_periodic_refresh()
+            return
         # finally ensures preview freshness fails closed even on an
         # unclassifiable exception, not just a recognized failure.
         try:
@@ -585,8 +600,13 @@ class QbitOpsTuiApp(App[None]):
     def _start_instance_lists_refresh(self) -> None:
         """Dispatch one `collect_instance_lists()` -- see
         `_instance_lists_requested`'s docstring for when this runs."""
+        generation = self.controller.connection_generation
+
+        def collect() -> tuple[int, tuple[str, ...], tuple[str, ...]]:
+            return (generation, *self.controller.collect_instance_lists())
+
         self.run_worker(
-            self.controller.collect_instance_lists,
+            collect,
             group=INSTANCE_LISTS_WORKER_GROUP,
             thread=True,
             exit_on_error=False,
@@ -603,17 +623,25 @@ class QbitOpsTuiApp(App[None]):
         if not self.is_running:
             return
         assert event.worker.result is not None
-        categories, tags = event.worker.result
-        self.controller.apply_instance_lists_success(categories, tags)
+        generation, categories, tags = event.worker.result
+        if generation == self.controller.connection_generation:
+            self.controller.apply_instance_lists_success(categories, tags)
 
     def _show_fatal(self, error: Exception) -> None:
-        banner = self.query_one("#banner", ConnectionBanner)
-        banner.update(
-            f"[bold red]Internal error[/bold red]: {type(error).__name__}: "
-            f"{shown(error)} -- the TUI stopped refreshing. Restart to "
-            "recover."
+        self.controller.mark_halted(
+            AppError(
+                category=ErrorCategory.INTERNAL,
+                code="internal_error",
+                message=f"{type(error).__name__}: {error}",
+            )
         )
-        banner.add_class("visible")
+        for timer in (self._refresh_timer, self._sample_timer):
+            if timer is not None:
+                timer.stop()
+        self._refresh_preview_freshness()
+        self.refresh_bindings()
+        self._render_banner()
+        self._render_overview()
 
     # -- rendering -----------------------------------------------------
 
@@ -645,27 +673,11 @@ class QbitOpsTuiApp(App[None]):
     def _render_banner(self) -> None:
         banner = self.query_one("#banner", ConnectionBanner)
         state = self.controller.state
-        if state.connection is ConnectionState.CONNECTED:
+        detail = shown(state.last_error.message) if state.last_error else ""
+        message = connection_policy(state.connection, detail).banner
+        if message is None:
             banner.remove_class("visible")
             return
-
-        if state.connection is ConnectionState.AUTH_FAILED:
-            detail = state.last_error.message if state.last_error else ""
-            message = (
-                f"[bold red]Login refused[/bold red] -- {shown(detail)} "
-                "Press ctrl+o to enter the connection again."
-            )
-        elif state.connection is ConnectionState.CONFIG_FAILED:
-            message = (
-                "[bold red]Configuration invalid[/bold red] -- fix .env "
-                "and restart."
-            )
-        else:
-            detail = state.last_error.message if state.last_error else ""
-            message = (
-                f"[bold yellow]Reconnecting to qBittorrent...[/bold yellow] "
-                f"{shown(detail)}"
-            )
         banner.update(message)
         banner.add_class("visible")
 
@@ -943,6 +955,9 @@ class QbitOpsTuiApp(App[None]):
         if len(self.screen_stack) > 1:
             return False
         state = self.controller.state
+        if action == "reconfigure":
+            # Nothing restarts a halted TUI but a restart of the process.
+            return state.connection is not ConnectionState.HALTED
         if action == "show_overview":
             return state.workspace is Workspace.TORRENTS
         if action == "show_torrents":
@@ -1605,12 +1620,13 @@ class QbitOpsTuiApp(App[None]):
     def _snapshot_is_fresh(self) -> bool:
         """Whether the current torrent snapshot may ground an Apply.
 
-        Requires a live connection *and* a non-stale snapshot: any of
-        RECONNECTING/AUTH_FAILED/CONFIG_FAILED, or a stale flag set by a
-        failed refresh, withdraws Apply.
+        Requires a state that offers Apply (see `connection_policy`)
+        *and* a non-stale snapshot.
         """
         state = self.controller.state
-        return state.connection is ConnectionState.CONNECTED and not state.stale
+        return (
+            connection_policy(state.connection).offers_apply and not state.stale
+        )
 
     def _refresh_preview_freshness(
         self, *, refresh_failed: bool = False
@@ -1940,7 +1956,13 @@ class QbitOpsTuiApp(App[None]):
             return
 
         reconfiguring = not self.needs_setup
-        self.controller.reset_connection(config.host)
+        # What the next refresh reaches: the shell or `QBIT_OPS_ENV_FILE`
+        # may outrank the file just written.
+        try:
+            host = load_qbit_config().host
+        except (ConfigError, OSError):
+            host = config.host
+        self.controller.reset_connection(host)
         # The instance-wide category/tag read is otherwise a one-shot
         # latch (`_instance_lists_requested`'s own docstring): reopen
         # it so the next successful refresh re-reads them from whatever
@@ -1951,14 +1973,19 @@ class QbitOpsTuiApp(App[None]):
         self.needs_setup = False
         self.pop_screen()
         wrote = f"Wrote {shown(written)} (0600)."
-        if reconfiguring:
+        if self.controller.state.connection is ConnectionState.HALTED:
+            self.notify(f"{wrote} Restart qbit-ops to use it.")
+        elif reconfiguring:
             self.notify(wrote)
-            self.notify(f"Reconnecting to {shown(config.host)}...")
+            self.notify(f"Reconnecting to {shown(host)}...")
         else:
             self.notify(f"{wrote}\n{REPOSITORY_NOTICE}")
         for source in collect_masking_sources(written):
             self.notify(shown(source.message), severity="warning")
         self.refresh_bindings()
+        # A sample still in flight belongs to the instance just left.
+        self._sample_tick = None
+        self._render_all()
         self._begin_refreshing()
 
     def _setup_screen(self) -> SetupScreen | None:

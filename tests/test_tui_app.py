@@ -106,6 +106,7 @@ from qbit_ops.tui.state import (
     ConnectionState,
     RateHistory,
     Workspace,
+    connection_policy,
 )
 from qbit_ops.tui.tab_bar import BORDER_LABEL_MARGIN
 from qbit_ops.tui.theme import QBIT_OPS_THEME
@@ -2303,14 +2304,7 @@ async def test_overview_rail_shows_connection_identity_not_transfer_rates() -> (
 
 
 @pytest.mark.parametrize(
-    "connection",
-    [
-        ConnectionState.CONNECTED,
-        ConnectionState.RECONNECTING,
-        ConnectionState.AUTH_FAILED,
-        ConnectionState.CONFIG_FAILED,
-    ],
-    ids=["connected", "reconnecting", "auth_failed", "config_failed"],
+    "connection", list(ConnectionState), ids=lambda state: state.value
 )
 async def test_overview_rail_stays_readable_across_connection_states(
     connection: ConnectionState,
@@ -2849,6 +2843,181 @@ async def test_internal_error_shows_distinct_fatal_state() -> None:
         assert "internal error" in str(banner.content).lower()
         assert "unavailable" not in str(banner.content).lower()
         assert app.controller.state.connection != ConnectionState.RECONNECTING
+
+
+# For each connection state: is a login attempted, is Apply offered.
+CONNECTION_TABLE = {
+    ConnectionState.CONNECTING: (True, False),
+    ConnectionState.CONNECTED: (True, True),
+    ConnectionState.RECONNECTING: (True, False),
+    ConnectionState.AUTH_FAILED: (False, False),
+    ConnectionState.CONFIG_FAILED: (False, False),
+    ConnectionState.HALTED: (False, False),
+}
+
+
+def test_every_connection_state_but_connected_has_its_own_banner() -> None:
+    assert set(CONNECTION_TABLE) == set(ConnectionState)
+    banners = {
+        state: connection_policy(state).banner for state in ConnectionState
+    }
+    assert banners.pop(ConnectionState.CONNECTED) is None
+    assert None not in banners.values()
+    assert len(set(banners.values())) == len(banners)
+
+
+@pytest.mark.parametrize(
+    "state", list(ConnectionState), ids=lambda state: state.value
+)
+async def test_the_state_decides_what_the_app_reads_shows_and_offers(
+    state: ConnectionState,
+) -> None:
+    logs_in, offers_apply = CONNECTION_TABLE[state]
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        app.controller.state.connection = state
+        app._render_banner()
+
+        banner = app.query_one("#banner", ConnectionBanner)
+        assert ("visible" in banner.classes) is (
+            state is not ConnectionState.CONNECTED
+        )
+        assert app._snapshot_is_fresh() is offers_apply
+
+        reads = client.torrents_info_calls
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+        assert (client.torrents_info_calls > reads) is logs_in
+
+
+async def test_ctrl_o_drops_what_was_in_flight_toward_the_old_instance() -> (
+    None
+):
+    old = BlockingClient(torrents=[make_torrent(name="Alpha")])
+    new = FakeQbitClient(torrents=[make_torrent(hash="b" * 40, name="Beta")])
+    old.release.set()
+    clients: list[FakeQbitClient] = [old]
+    app = QbitOpsTuiApp(
+        client_factory=lambda: clients[0],
+        host="http://old.example",
+        refresh_interval=LARGE_INTERVAL,
+    )
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        old.release.clear()
+        old.entered.clear()
+        app._start_periodic_refresh()
+        await asyncio_wait_for_event(old.entered)
+
+        clients[0] = new
+        app.controller.reset_connection("http://new.example")
+        assert app.controller.state.connection is ConnectionState.CONNECTING
+        old.release.set()
+        await _settle(app, pilot)
+        await _settle(app, pilot)
+
+        status = app.controller.state.status
+        assert status is not None
+        assert status.host == "http://new.example"
+        assert _visible_names(app) == ["Beta"]
+
+
+async def test_instance_lists_of_the_old_instance_are_not_offered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app(FakeQbitClient(torrents=[make_torrent()]))
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+
+        def reconfigured_meanwhile() -> tuple[tuple[str], tuple[str]]:
+            app.controller.reset_connection("http://new.example")
+            return ("old-category",), ("old-tag",)
+
+        monkeypatch.setattr(
+            app.controller, "collect_instance_lists", reconfigured_meanwhile
+        )
+        app._start_instance_lists_refresh()
+        await _settle(app, pilot)
+
+        assert app.controller.state.categories_available == ()
+        assert app.controller.state.tags_available == ()
+
+
+@pytest.mark.parametrize(
+    "tick", ["_start_periodic_refresh", "_start_rate_sample"]
+)
+async def test_an_internal_error_stops_the_timers(
+    monkeypatch: pytest.MonkeyPatch, tick: str
+) -> None:
+    ticks: list[None] = []
+    original = getattr(QbitOpsTuiApp, tick)
+
+    def counted(self: QbitOpsTuiApp) -> None:
+        ticks.append(None)
+        original(self)
+
+    monkeypatch.setattr(QbitOpsTuiApp, tick, counted)
+    monkeypatch.setattr(qbit_ops.tui.app, "GRAPH_SAMPLE_INTERVAL_SECONDS", 0.05)
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = QbitOpsTuiApp(
+        client_factory=lambda: client,
+        host="http://localhost:8080",
+        refresh_interval=0.05,
+    )
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await pilot.pause(0.3)
+        assert ticks
+
+        app._show_fatal(TypeError("a real programming defect"))
+        await pilot.pause()
+        seen = len(ticks)
+        await pilot.pause(0.3)
+
+        assert len(ticks) == seen
+
+
+async def test_a_halted_app_keeps_apply_and_ctrl_o_withdrawn() -> None:
+    client = BlockingClient(torrents=[make_torrent(name="Alpha")])
+    client.release.set()
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("space")
+        await pilot.press("a")
+        await pilot.pause()
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await pilot.pause()
+        apply_button = app.screen.query_one("#preview-apply", Button)
+        assert apply_button.disabled is False
+
+        client.release.clear()
+        client.entered.clear()
+        app._start_periodic_refresh()
+        await asyncio_wait_for_event(client.entered)
+        app._show_fatal(TypeError("a real programming defect"))
+        await pilot.pause()
+        assert apply_button.disabled is True
+
+        client.release.set()
+        await _settle(app, pilot)
+
+        assert app.controller.state.connection is ConnectionState.HALTED
+        banner = app.query_one("#banner", ConnectionBanner)
+        assert "visible" in banner.classes
+        assert str(banner.content)
+        await pilot.press("escape")
+        await pilot.pause()
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert len(app.screen_stack) == 1
 
 
 # --- 12. Visual-polish + Explain phase ---------------------------------------

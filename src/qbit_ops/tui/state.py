@@ -20,9 +20,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Literal, get_args
+from typing import Any, Literal, assert_never, get_args
 
-from qbit_core.errors import AppError, ErrorCategory, QbitAuthenticationError
+from qbit_core.errors import (
+    AppError,
+    ErrorCategory,
+    QbitAuthenticationError,
+    QbitConnectionError,
+)
 from qbit_core.features.explain import (
     ExplanationReport,
     build_torrent_explanation,
@@ -484,6 +489,69 @@ class ConnectionState(StrEnum):
     RECONNECTING = "reconnecting"
     AUTH_FAILED = "auth_failed"
     CONFIG_FAILED = "config_failed"
+    HALTED = "halted"
+    """An internal error stopped the TUI; only a restart leaves it."""
+
+
+@dataclass(frozen=True)
+class ConnectionPolicy:
+    """What one `ConnectionState` lets the TUI do, and what it says."""
+
+    logs_in: bool
+    """Whether a refresh or a sample may go out, logging in if needed."""
+    offers_apply: bool
+    """Whether a snapshot that is not stale may ground an Apply."""
+    banner: str | None
+    """Markup for the banner; `None` hides it."""
+
+
+def connection_policy(
+    connection: ConnectionState, detail: str = ""
+) -> ConnectionPolicy:
+    """The one table of connection states. `detail` is the last error,
+    already made safe for markup."""
+    match connection:
+        case ConnectionState.CONNECTING:
+            return ConnectionPolicy(
+                logs_in=True,
+                offers_apply=False,
+                banner="[bold yellow]Connecting to qBittorrent..."
+                "[/bold yellow]",
+            )
+        case ConnectionState.CONNECTED:
+            return ConnectionPolicy(
+                logs_in=True, offers_apply=True, banner=None
+            )
+        case ConnectionState.RECONNECTING:
+            return ConnectionPolicy(
+                logs_in=True,
+                offers_apply=False,
+                banner="[bold yellow]Reconnecting to qBittorrent..."
+                f"[/bold yellow] {detail}",
+            )
+        case ConnectionState.AUTH_FAILED:
+            return ConnectionPolicy(
+                logs_in=False,
+                offers_apply=False,
+                banner=f"[bold red]Login refused[/bold red] -- {detail} "
+                "Press ctrl+o to enter the connection again.",
+            )
+        case ConnectionState.CONFIG_FAILED:
+            return ConnectionPolicy(
+                logs_in=False,
+                offers_apply=False,
+                banner="[bold red]Configuration invalid[/bold red] -- fix "
+                ".env and restart.",
+            )
+        case ConnectionState.HALTED:
+            return ConnectionPolicy(
+                logs_in=False,
+                offers_apply=False,
+                banner=f"[bold red]Internal error[/bold red]: {detail} -- "
+                "the TUI stopped refreshing. Restart to recover.",
+            )
+        case _:
+            assert_never(connection)
 
 
 class Workspace(StrEnum):
@@ -532,7 +600,6 @@ class TuiState:
     never trackers, so they are neither listed nor counted as one."""
     focused_details_fetched_at: datetime | None = None
     focused_tracker_fetch_failed: bool = False
-    refreshing: bool = False
     stale: bool = False
     last_successful_refresh: datetime | None = None
     last_error: AppError | None = None
@@ -599,6 +666,7 @@ class TuiController:
         self._client: Any | None = None
         self._client_lock = threading.Lock()
         self._login_refusal: QbitAuthenticationError | None = None
+        self._login_owed = False
         self._connection_generation = 0
         self._remote_lock = threading.Lock()
         self._remote_in_flight = 0
@@ -629,13 +697,41 @@ class TuiController:
         continuous trace -- unlike every other authoritative `TuiState`
         field, which the next successful refresh already replaces
         wholesale.
+
+        The state goes back to `CONNECTING`, so a refused or invalid
+        configuration is tried again, and the snapshot on screen is stale
+        until the new instance answers. `HALTED` is left alone.
         """
         self._host = host
         self._client = None
         self._login_refusal = None
+        self._login_owed = False
         self._connection_generation += 1
+        self._detail_request_id += 1
         self._refresh_cache = TuiRefreshCache()
         self.state.rate_history = RateHistory()
+        if self.state.connection is not ConnectionState.HALTED:
+            self.state.connection = ConnectionState.CONNECTING
+            self.state.stale = self.state.status is not None
+            self.state.last_error = None
+
+    @property
+    def login_owed(self) -> bool:
+        """A session ended and its login was not tried again: the
+        periodic refresh still has that one login to send."""
+        return self._login_owed
+
+    @property
+    def connection_generation(self) -> int:
+        """Changes on every `reset_connection`: a result asked for under
+        an earlier value belongs to the configuration just left."""
+        return self._connection_generation
+
+    def mark_halted(self, error: AppError) -> None:
+        """Enter the state only a restart leaves, after an internal error."""
+        self.state.connection = ConnectionState.HALTED
+        self.state.stale = self.state.status is not None
+        self.state.last_error = error
 
     @property
     def max_concurrent_remote_operations(self) -> int:
@@ -684,6 +780,10 @@ class TuiController:
             if client is None:
                 if self._login_refusal is not None:
                     raise self._login_refusal.with_traceback(None)
+                if self.state.connection is ConnectionState.HALTED:
+                    raise QbitConnectionError(
+                        "The TUI stopped after an internal error."
+                    )
                 generation = self._connection_generation
                 try:
                     client = self._client_factory()
@@ -728,6 +828,9 @@ class TuiController:
         touches `self.state.filters` in the first place -- there is
         nothing for a periodic tick landing mid-edit to disturb.
         """
+        if self.state.connection is ConnectionState.HALTED:
+            return
+        self._login_owed = False
         self._raw_torrents = result.raw_torrents
         self._refresh_cache = result.cache
         self.state.status = result.status
@@ -750,7 +853,6 @@ class TuiController:
         self.state.stale = False
         self.state.last_error = None
         self.state.last_successful_refresh = result.status.generated_at
-        self.state.refreshing = False
         self._recompute_visible()
         self._reconcile_focus()
         self.reconcile_selection()
@@ -817,7 +919,8 @@ class TuiController:
         "unavailable" forever, per
         `qbit_ops.app_services.classify_recoverable_qbit_failure`'s contract.
         """
-        self.state.refreshing = False
+        if self.state.connection is ConnectionState.HALTED:
+            return
         if isinstance(error, ConfigError):
             self.mark_config_failed(
                 AppError(
@@ -838,6 +941,12 @@ class TuiController:
         # -- see the matching comment on `reset_connection`.
         self._client = None
         self._refresh_cache = TuiRefreshCache()
+        # A request refused on an open session has not had its login
+        # refused yet: one more login decides (see `login_owed`).
+        self._login_owed = (
+            failure.code == "authentication_failed"
+            and self._login_refusal is None
+        )
         self.state.connection = (
             ConnectionState.AUTH_FAILED
             if failure.code == "authentication_failed"
@@ -857,21 +966,16 @@ class TuiController:
     def refresh(self) -> None:
         """Perform one periodic refresh tick synchronously.
 
-        A no-op once `connection` has reached a terminal blocking state
-        (`AUTH_FAILED`/`CONFIG_FAILED`), since neither can self-heal
-        without a restart. A synchronous convenience composing
+        A no-op in a state whose `connection_policy` does not log in. A
+        synchronous convenience composing
         `collect_refresh()` and `apply_refresh_success()`/`_failure()`;
         the real TUI never calls this directly, instead running
         `collect_refresh()` on a thread worker and applying the result
         on the UI thread so I/O never blocks the event loop.
         """
-        if self.state.connection in (
-            ConnectionState.AUTH_FAILED,
-            ConnectionState.CONFIG_FAILED,
-        ):
+        if not connection_policy(self.state.connection).logs_in:
             return
 
-        self.state.refreshing = True
         try:
             result = self.collect_refresh()
         except Exception as error:

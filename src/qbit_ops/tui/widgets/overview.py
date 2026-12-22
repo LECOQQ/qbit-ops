@@ -41,6 +41,7 @@ _CONNECTION_LABELS: dict[ConnectionState, str] = {
     ConnectionState.RECONNECTING: "reconnecting",
     ConnectionState.AUTH_FAILED: "unavailable (authentication failed)",
     ConnectionState.CONFIG_FAILED: "unavailable (configuration invalid)",
+    ConnectionState.HALTED: "stopped (internal error)",
 }
 
 # Same semantic vocabulary as `_HEALTH_STYLES` (never the brand
@@ -52,6 +53,7 @@ _CONNECTION_STYLES: dict[ConnectionState, str] = {
     ConnectionState.RECONNECTING: "bold yellow",
     ConnectionState.AUTH_FAILED: "bold red",
     ConnectionState.CONFIG_FAILED: "bold red",
+    ConnectionState.HALTED: "bold red",
 }
 
 
