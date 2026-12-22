@@ -83,6 +83,13 @@ def clear_qbit_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         # Credentials never tell instances apart, however they are spelled.
         ("http://me:p%40ss@a.example", "http://a.example", False),
         ("http://me:pässe@a.example", "http://a.example", False),
+        ("http://me:pw@bücher.invalid", "http://bücher.invalid", False),
+        ("http://bücher.invalid/", "http://bücher.invalid", False),
+        (
+            "http://[fe80::1%25eth0]",
+            "http://me:pw@[fe80::1%25eth0]",
+            False,
+        ),
     ],
 )
 def test_the_shell_host_contradicts_only_another_instance(
