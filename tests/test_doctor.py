@@ -215,7 +215,8 @@ def test_embedded_credentials_in_host_warn() -> None:
         ("https:user:UNMISTAKABLE-pw@qbit.example:1", CheckStatus.SKIPPED),
         ("http://user:UNMISTAKABLE/pw@qbit.example", CheckStatus.SKIPPED),
         ("http://user:UNMISTAKABLE-pw@[", CheckStatus.SKIPPED),
-        # Not shown, yet `urlsplit` reads userinfo in the authority.
+        # Userinfo in the authority warns, whether the address is shown (a
+        # user named `http`) or not.
         (
             "http://user:UNMISTAKABLE-pw@qbit.example:8080/a@b",
             CheckStatus.WARNING,
