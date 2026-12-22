@@ -91,15 +91,14 @@
     },
     {
       "customType": "regex",
-      "description": "Rule sources are pinned to a commit in .sast/sources",
+      "description": "Rule sources are pinned to a commit in .sast/sources, each preceded by a '# renovate:' comment naming its branch",
       "managerFilePatterns": [
         "/^\\.sast/sources$/"
       ],
       "matchStrings": [
-        "(?:^|\\n)(?<depName>[\\w.-]+/[\\w.-]+) (?<currentDigest>[a-f0-9]{40}) "
+        "# renovate: branch=(?<currentValue>\\S+)\\n(?<depName>[\\w.-]+/[\\w.-]+) (?<currentDigest>[a-f0-9]{40}) "
       ],
       "packageNameTemplate": "https://github.com/{{{depName}}}",
-      "currentValueTemplate": "main",
       "datasourceTemplate": "git-refs"
     },
     {

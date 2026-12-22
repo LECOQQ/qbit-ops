@@ -74,22 +74,33 @@ def test_every_pattern_finds_a_dependency_in_its_real_file(
 
 
 def test_each_sast_rule_source_is_found_and_nothing_else() -> None:
-    """The comments and the `exclude` line carry the same words as a source."""
+    """The comments and the `exclude` line carry the same words as a source.
+
+    Renovate looks the digest up on the captured branch, so a branch the
+    repository does not have means no update, ever.
+    """
     text = SAST_SOURCES.read_text(encoding="utf-8")
-    expected = [
+    commits = [
         tuple(line.split()[:2])
         for line in text.splitlines()
         if line and not line.startswith(("#", "exclude "))
     ]
+    # The default branch of each upstream repository: semgrep-rules has no
+    # `main`.
+    branches = {
+        "semgrep/semgrep-rules": "develop",
+        "trailofbits/semgrep-rules": "main",
+    }
     manager = next(
         m for m in MANAGERS if "/^\\.sast/sources$/" in m["managerFilePatterns"]
     )
+    assert "currentValueTemplate" not in manager
 
     found = [
-        (match["depName"], match["currentDigest"])
+        (match["depName"], match["currentDigest"], match["currentValue"])
         for pattern in manager["matchStrings"]
         for match in _regex(pattern).finditer(text)
     ]
 
-    assert expected
-    assert found == expected
+    assert commits
+    assert found == [(name, sha, branches[name]) for name, sha in commits]
