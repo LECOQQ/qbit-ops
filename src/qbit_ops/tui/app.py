@@ -1953,11 +1953,25 @@ class QbitOpsTuiApp(App[None]):
     def _on_setup_worker_state_changed(
         self, event: Worker.StateChanged
     ) -> None:
-        if event.state is not WorkerState.SUCCESS or not self.is_running:
+        if not self.is_running:
             return
         screen = self._setup_screen()
+        if event.state is WorkerState.ERROR:
+            # A defect, not an instance out of reach: the form must not stay
+            # on "Testing".
+            error = cast(Exception, event.worker.error)
+            self._show_fatal(error)
+            if screen is not None:
+                screen.show_message(
+                    f"Internal error: {type(error).__name__}. Restart qbit-ops."
+                )
+            return
         config = self._setup_config
-        if screen is None or config is None:
+        if (
+            event.state is not WorkerState.SUCCESS
+            or screen is None
+            or config is None
+        ):
             return
 
         attempt = cast(ConnectionAttempt, event.worker.result)

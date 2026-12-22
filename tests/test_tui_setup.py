@@ -1637,6 +1637,33 @@ async def test_a_first_run_refuses_a_host_the_shell_contradicts(
         await _expect_refusal(app, pilot)
 
 
+async def test_a_defect_during_the_connection_test_halts_the_form(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _request(*_: Any, **__: Any) -> Any:
+        raise TypeError("a real programming defect")
+
+    monkeypatch.setattr("requests.Session.request", _request)
+    app = _app(needs_setup=True)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        # Not `_press_save`: it raises on the failed worker.
+        _form(app).query_one("#setup-save", Button).press()
+        await _wait_for(
+            pilot,
+            lambda: app.controller.state.connection is ConnectionState.HALTED,
+        )
+        await pilot.pause()
+
+        status = str(_form(app).query_one("#setup-status", Static).content)
+        assert "Testing" not in status
+        assert "TypeError" in status
+        assert "TypeError" in _banner(app)
+        assert not isolated_target.exists()
+
+
 async def test_a_form_saved_after_an_internal_error_restarts_nothing(
     isolated_target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
