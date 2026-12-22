@@ -1246,7 +1246,7 @@ def resume(
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
-    """Resume torrents matching a hash, one or more filters, or all."""
+    """Resume stopped or errored torrents matching a hash, filters, or all."""
     _run_bulk_torrent_action(
         operation=MutationOperation.TORRENTS_RESUME,
         action="resume",
@@ -1348,7 +1348,7 @@ def start(
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
-    """Start stopped torrents matching a hash, one or more filters, or all."""
+    """Start stopped or errored torrents matching a hash, filters, or all."""
     _run_bulk_torrent_action(
         operation=MutationOperation.TORRENTS_START,
         action="start",

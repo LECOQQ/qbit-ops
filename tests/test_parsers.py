@@ -7,16 +7,24 @@ belong to neither, calendar units with no fixed length, and the bare
 number that could be read as both a fraction and a percentage.
 """
 
+import re
+from collections.abc import Callable
+from datetime import UTC, datetime
+
 import pytest
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.parsers import (
     format_exact_duration,
     parse_duration,
+    parse_duration_window,
     parse_percentage,
+    parse_rate,
     parse_ratio,
     parse_size,
 )
+
+_NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 # --- sizes ------------------------------------------------------------------
 
@@ -403,6 +411,40 @@ def test_parse_ratio_rejects_malformed_values(value: str) -> None:
 
 
 # --- shared guarantees ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "parse",
+    [
+        lambda huge: parse_duration(f"{huge}.5d"),
+        lambda huge: parse_duration(f"{huge * 20}d"),
+        lambda huge: parse_size(f"{huge}TiB"),
+        lambda huge: parse_rate(f"{huge}TiB"),
+        lambda huge: parse_duration_window(f"{huge}d", None, now=_NOW),
+        lambda huge: parse_duration_window(None, "800000d", now=_NOW),
+    ],
+    ids=["decimal", "integer", "size", "rate", "older", "within"],
+)
+def test_a_value_out_of_range_is_refused_as_input(
+    parse: Callable[[str], object],
+) -> None:
+    """Both types: a surface that refuses bad input handles it, and one
+    that tells the two apart can."""
+    with pytest.raises(InvalidInputError) as error:
+        parse("9" * 400)
+
+    assert isinstance(error.value, OverflowError)
+
+
+@pytest.mark.parametrize(
+    "value", ["abc", "5x", "1y", "25h 1m", f"{'9' * 400}.5d"]
+)
+def test_a_refused_duration_shows_an_example_first(value: str) -> None:
+    """A narrow surface cuts the message after one line."""
+    with pytest.raises(InvalidInputError) as error:
+        parse_duration(value)
+
+    assert re.search(r"'\d+d'", str(error.value)[:45])
 
 
 def test_every_parser_raises_the_same_local_input_error() -> None:

@@ -137,8 +137,9 @@ def fail(
     code: str | None = None,
     target: str | None = None,
     keep_layout: bool = False,
+    exit_code: ExitCode = ExitCode.ERROR,
 ) -> NoReturn:
-    """Build an `AppError`, print its message, and exit with a failure code.
+    """Build an `AppError`, print its message, and exit with `exit_code`.
 
     `code` defaults to `category.value` when omitted. `target` is a
     safe identity (a hash prefix, a normalized tracker host) -- never a
@@ -156,7 +157,7 @@ def fail(
         ),
         keep_layout=keep_layout,
     )
-    raise typer.Exit(code=ExitCode.ERROR)
+    raise typer.Exit(code=exit_code)
 
 
 def fail_status_usage(

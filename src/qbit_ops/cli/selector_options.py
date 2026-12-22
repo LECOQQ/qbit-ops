@@ -26,6 +26,7 @@ from typing import Annotated
 
 import typer
 
+from qbit_core.errors import ErrorCategory
 from qbit_core.features.torrents import (
     TRACKER_HEALTH_FILTER_VALUES,
     build_torrent_filter,
@@ -38,8 +39,10 @@ from qbit_core.shared.parsers import (
     parse_size,
 )
 from qbit_core.shared.selection import STATE_FILTER_VALUES, Range, TorrentFilter
+from qbit_ops.cli import error_boundary
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_live import complete_live_choices
+from qbit_ops.cli.exit_codes import ExitCode
 
 CATEGORY_FILTER_HELP = (
     "Restrict to a category (repeatable; combines with OR). Use "
@@ -69,7 +72,10 @@ SIZE_VALUE_HELP = (
     "Accepts bytes, or a binary (KiB/MiB/GiB/TiB) or decimal "
     "(KB/MB/GB/TB) unit; the suffix decides the multiplier."
 )
-DURATION_VALUE_HELP = "Accepts a number followed by s, m, h, d or w."
+DURATION_VALUE_HELP = (
+    "Accepts a number followed by s, m, h, d or w, or several units such as "
+    "'47d 7h'."
+)
 
 
 def _hash_help(verb: str) -> str:
@@ -194,10 +200,10 @@ PauseAllOption = Annotated[
     bool, typer.Option("--all", help="Pause all torrents.")
 ]
 ResumeAllOption = Annotated[
-    bool, typer.Option("--all", help="Resume all stopped torrents.")
+    bool, typer.Option("--all", help="Resume all stopped or errored torrents.")
 ]
 StartAllOption = Annotated[
-    bool, typer.Option("--all", help="Start all stopped torrents.")
+    bool, typer.Option("--all", help="Start all stopped or errored torrents.")
 ]
 ReannounceAllOption = Annotated[
     bool, typer.Option("--all", help="Reannounce all torrents.")
@@ -576,61 +582,70 @@ def build_filter_from_options(
     """Parse raw option values and assemble one validated `TorrentFilter`.
 
     Raises `InvalidInputError` (a `ValueError`) on any unparsable value
-    or contradictory combination, always before a qBittorrent call.
+    or contradictory combination, always before a qBittorrent call. A
+    value out of range exits as a usage error instead.
 
     `now` is injectable so a test can pin the moment `--older-than`
     resolves against; production always passes the real clock.
     """
     moment = now or datetime.now(tz=UTC)
 
-    return build_torrent_filter(
-        categories=category,
-        categories_excluded=exclude_category,
-        tags_any=tag,
-        tags_all=tag_all,
-        tags_excluded=exclude_tag,
-        save_paths=save_path,
-        save_paths_excluded=exclude_save_path,
-        name_contains=name_contains,
-        name_excluded=exclude_name,
-        name_regex=name_regex,
-        states=state,
-        states_excluded=exclude_state,
-        trackers=tracker,
-        trackers_excluded=exclude_tracker,
-        has_trackers=False if no_tracker else None,
-        tracker_health=tracker_health,
-        completed=completed,
-        incomplete=incomplete,
-        active=active,
-        inactive=inactive,
-        stalled=stalled,
-        errored=errored,
-        private=private,
-        ratio=Range(
-            min=_maybe(parse_ratio, ratio_min),
-            max=_maybe(parse_ratio, ratio_max),
-        ),
-        size=Range(
-            min=_maybe(parse_size, size_min), max=_maybe(parse_size, size_max)
-        ),
-        progress=Range(
-            min=_maybe(parse_percentage, progress_min),
-            max=_maybe(parse_percentage, progress_max),
-        ),
-        uploaded=Range(
-            min=_maybe(parse_size, uploaded_min),
-            max=_maybe(parse_size, uploaded_max),
-        ),
-        seeding_time=Range(min=_maybe(parse_duration, seeded_for)),
-        added=_resolve_added_window(older_than, newer_than, moment),
-        completed_at=_resolve_relative_window(
-            completed_before, completed_within, moment
-        ),
-        last_activity=_resolve_relative_window(
-            inactive_for, active_within, moment
-        ),
-    )
+    try:
+        return build_torrent_filter(
+            categories=category,
+            categories_excluded=exclude_category,
+            tags_any=tag,
+            tags_all=tag_all,
+            tags_excluded=exclude_tag,
+            save_paths=save_path,
+            save_paths_excluded=exclude_save_path,
+            name_contains=name_contains,
+            name_excluded=exclude_name,
+            name_regex=name_regex,
+            states=state,
+            states_excluded=exclude_state,
+            trackers=tracker,
+            trackers_excluded=exclude_tracker,
+            has_trackers=False if no_tracker else None,
+            tracker_health=tracker_health,
+            completed=completed,
+            incomplete=incomplete,
+            active=active,
+            inactive=inactive,
+            stalled=stalled,
+            errored=errored,
+            private=private,
+            ratio=Range(
+                min=_maybe(parse_ratio, ratio_min),
+                max=_maybe(parse_ratio, ratio_max),
+            ),
+            size=Range(
+                min=_maybe(parse_size, size_min),
+                max=_maybe(parse_size, size_max),
+            ),
+            progress=Range(
+                min=_maybe(parse_percentage, progress_min),
+                max=_maybe(parse_percentage, progress_max),
+            ),
+            uploaded=Range(
+                min=_maybe(parse_size, uploaded_min),
+                max=_maybe(parse_size, uploaded_max),
+            ),
+            seeding_time=Range(min=_maybe(parse_duration, seeded_for)),
+            added=_resolve_added_window(older_than, newer_than, moment),
+            completed_at=_resolve_relative_window(
+                completed_before, completed_within, moment
+            ),
+            last_activity=_resolve_relative_window(
+                inactive_for, active_within, moment
+            ),
+        )
+    except OverflowError as error:
+        error_boundary.fail(
+            str(error),
+            ErrorCategory.INVALID_INPUT,
+            exit_code=ExitCode.INVALID_USAGE,
+        )
 
 
 def _resolve_added_window(

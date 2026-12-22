@@ -65,6 +65,39 @@ def test_a_command_line_that_does_not_parse_is_invalid_usage(
     assert result.exit_code == 4, result.output
 
 
+_HUGE = "9" * 400
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["torrents", "list", "--older-than", "999999999999d"],
+        ["torrents", "list", "--newer-than", "800000d"],
+        ["torrents", "list", "--completed-before", f"{_HUGE}d"],
+        ["torrents", "list", "--active-within", f"{_HUGE}.5d"],
+        ["torrents", "list", "--seeded-for", f"{_HUGE}.5d"],
+        ["torrents", "pause", "--inactive-for", "9999999999.5d"],
+        ["torrents", "list", "--size-min", f"{_HUGE}TiB"],
+        ["torrents", "throttle", "--all", "--down", f"{_HUGE}TiB"],
+        ["trackers", "list", "--uploaded-max", f"{_HUGE}.5GB"],
+    ],
+    ids=lambda arguments: " ".join(arguments[:-1]),
+)
+def test_a_value_out_of_range_is_invalid_usage(
+    runner: CliRunner, arguments: list[str]
+) -> None:
+    result = runner.invoke(app, arguments)
+
+    assert result.exit_code == 4, result.output
+    assert not result.stdout
+
+
+def test_a_malformed_duration_keeps_its_exit_code(runner: CliRunner) -> None:
+    result = runner.invoke(app, ["torrents", "list", "--older-than", "abc"])
+
+    assert result.exit_code == 1, result.output
+
+
 def test_version_still_exits_zero(runner: CliRunner) -> None:
     assert runner.invoke(app, ["--version"]).exit_code == 0
 
