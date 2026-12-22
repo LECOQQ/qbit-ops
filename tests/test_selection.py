@@ -1,16 +1,19 @@
 """Test the hash-centric torrent selector."""
 
 from dataclasses import dataclass
+from typing import get_args
 
 import pytest
 
 from qbit_core.shared.selection import (
+    STATE_FILTER_VALUES,
     AmbiguousTorrentHashError,
     InvalidTorrentSelectorError,
     ResolvedTorrent,
     TorrentNotFoundError,
     resolve_torrent_hash,
 )
+from qbit_core.shared.torrent_states import TorrentStateGroup
 
 TORRENTS = [
     {"hash": "abc123def456", "name": "Debian ISO"},
@@ -103,3 +106,7 @@ def test_resolve_torrent_hash_supports_attribute_based_objects() -> None:
 
     assert resolved.hash == "feedface0001"
     assert resolved.name == "Attribute torrent"
+
+
+def test_state_filter_accepts_every_state_group() -> None:
+    assert STATE_FILTER_VALUES == frozenset(get_args(TorrentStateGroup))
