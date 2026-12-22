@@ -213,6 +213,14 @@ _READERS = _NUMERIC_READERS | frozenset(
 def _raw_measure_reads(source: str) -> list[tuple[str, str]]:
     """`(function, expression)` for every read of a torrent measure."""
     reads: list[tuple[str, str]] = []
+    tree = ast.parse(source)
+    aliases = {
+        alias.asname: alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.asname
+    }
 
     def is_read(node: ast.AST) -> bool:
         if isinstance(node, ast.Attribute):
@@ -226,16 +234,23 @@ def _raw_measure_reads(source: str) -> list[tuple[str, str]]:
             return False
         func = node.func
         name = getattr(func, "id", getattr(func, "attr", None))
+        name = aliases.get(name, name)
         if name not in _READERS:
             return False
+        keywords = [
+            keyword.value
+            for keyword in node.keywords
+            if keyword.arg == "field_name"
+        ]
         if any(
             isinstance(arg, ast.Constant) and arg.value in _MEASURES
-            for arg in node.args
+            for arg in [*node.args, *keywords]
         ):
             return True
         # A numeric reader whose field cannot be read here is refused.
-        return name in _NUMERIC_READERS and not (
-            len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
+        field = keywords or node.args[1:2]
+        return name in _NUMERIC_READERS and not any(
+            isinstance(value, ast.Constant) for value in field
         )
 
     def visit(node: ast.AST, function: str) -> None:
@@ -246,7 +261,7 @@ def _raw_measure_reads(source: str) -> list[tuple[str, str]]:
         for child in ast.iter_child_nodes(node):
             visit(child, function)
 
-    visit(ast.parse(source), "<module>")
+    visit(tree, "<module>")
     return reads
 
 
@@ -351,6 +366,9 @@ def test_torrent_measures_are_read_through_the_snapshot() -> None:
         'torrent["completion_on"]',
         'itemgetter("seeding_time")',
         "torrent.upspeed",
+        'get_field_as_int(torrent, field_name="size")',
+        'get_field(item=torrent, field_name="size", default=0)',
+        'from fields import get_field_as_int as read; read(torrent, "size")',
     ],
 )
 def test_every_form_of_raw_measure_read_is_seen(read: str) -> None:
