@@ -1,5 +1,6 @@
 """Test tracker management helpers."""
 
+import time
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from qbit_core.features.trackers import (
     plan_tracker_passkey_replacement,
     plan_tracker_removal,
     plan_tracker_replacement,
+    sanitize_tracker_text,
 )
 from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.selection import SelectionRequest
@@ -1090,6 +1092,28 @@ def test_plan_tracker_replacement_matches_nothing() -> None:
 
     assert plan.matched_source == 0
     assert plan.changes == ()
+
+
+def _sanitizing_time(text: str) -> float:
+    """Best CPU time of three runs, so a busy machine weighs little."""
+    timings = []
+    for _ in range(3):
+        started = time.process_time()
+        sanitize_tracker_text(text)
+        timings.append(time.process_time() - started)
+    return min(timings)
+
+
+@pytest.mark.parametrize("letters", ["a", "a1", "%3a"])
+def test_sanitizing_eight_times_the_text_costs_eight_times_the_time(
+    letters: str,
+) -> None:
+    """Linear work takes 8 times as long, quadratic work 64 times."""
+    short = letters * (8_000 // len(letters))
+
+    ratio = _sanitizing_time(short * 8) / _sanitizing_time(short)
+
+    assert ratio < 32
 
 
 def _inspection(client: "FakeQbitClient") -> Inspection:

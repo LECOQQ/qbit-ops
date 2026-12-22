@@ -6,8 +6,14 @@ True)` call, or one `torrents_trackers()` call per torrent. Which path
 ran must never be visible in the *result* -- only in the call count.
 """
 
+import pytest
+
 from qbit_core.qbit.fields import get_field_as_string, get_raw_tracker_status
-from qbit_core.shared.inspection import inspect_trackers, select_and_inspect
+from qbit_core.shared.inspection import (
+    inspect_trackers,
+    read_trackers_with_discovery,
+    select_and_inspect,
+)
 from qbit_core.shared.selection import SelectionRequest, select_from_items
 from tests.support import FakeQbitClient, make_torrent
 
@@ -171,3 +177,98 @@ def test_reading_the_embedded_field_never_triggers_a_live_property() -> None:
     assert result[HASH_A] == (
         {"url": "https://one.example/announce", "status": 2},
     )
+
+
+# --- Peer discovery, absent from the embedded list --------------------------
+
+_REAL_ENTRY = {"url": "https://one.example/announce", "status": 2}
+
+
+class _QbittorrentLike(FakeQbitClient):
+    """A server as qBittorrent behaves: `torrents/trackers` opens with the
+    DHT/PeX/LSD entries, the list embedded in `torrents/info` does not."""
+
+    def torrents_trackers(self, torrent_hash: str) -> list[dict[str, object]]:
+        real = super().torrents_trackers(torrent_hash)
+        torrent = next(t for t in self.torrents if t["hash"] == torrent_hash)
+        entries = [
+            {
+                "url": f"** [{name}] **",
+                "status": (
+                    2
+                    if self.preferences.get(key) and not torrent.get("private")
+                    else 0
+                ),
+            }
+            for name, key in (("DHT", "dht"), ("PeX", "pex"), ("LSD", "lsd"))
+        ]
+        return entries + real
+
+
+def _discovering_client(
+    *, private: bool | None, preferences: dict[str, bool]
+) -> _QbittorrentLike:
+    client = _QbittorrentLike(
+        torrents=[make_torrent(hash=HASH_A, name="A", private=private)],
+        trackers_by_hash={HASH_A: [_REAL_ENTRY]},
+        include_trackers_supported=True,
+    )
+    client.preferences.update(preferences)
+    return client
+
+
+@pytest.mark.parametrize("private", [True, False, None])
+@pytest.mark.parametrize("dht", [True, False])
+def test_rebuilt_discovery_matches_the_per_torrent_endpoint(
+    private: bool | None, dht: bool
+) -> None:
+    client = _discovering_client(
+        private=private,
+        preferences={"dht": dht, "pex": True, "lsd": False},
+    )
+    items = client.torrents_info(include_trackers=True)
+
+    [(_, rebuilt)] = read_trackers_with_discovery(client, items)
+
+    assert client.torrents_trackers_calls == 0
+    assert list(rebuilt) == client.torrents_trackers(HASH_A)
+
+
+@pytest.mark.parametrize("missing", ["private", "preferences"])
+def test_discovery_that_cannot_be_rebuilt_is_read_per_torrent(
+    missing: str,
+) -> None:
+    switches = {"dht": True, "pex": True, "lsd": True}
+    client = _discovering_client(
+        private=False,
+        preferences={} if missing == "preferences" else switches,
+    )
+    if missing == "private":
+        del client.torrents[0]["private"]
+    items = client.torrents_info(include_trackers=True)
+
+    [(_, rebuilt)] = read_trackers_with_discovery(client, items)
+
+    assert client.torrents_trackers_calls == 1
+    assert rebuilt[0]["url"] == "** [DHT] **"
+
+
+def test_inspection_hides_passkeys_from_its_repr() -> None:
+    passkey = "0123456789abcdef0123456789abcdef"
+    url = f"https://one.example/{passkey}/announce"
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=HASH_A, name="A"),
+            make_torrent(hash=HASH_B, name="B"),
+        ],
+        trackers_by_hash={HASH_A: [{"url": url, "status": 2}]},
+        tracker_error_hashes={HASH_B},
+    )
+
+    inspection = select_and_inspect(
+        client, SelectionRequest(), tolerate_lookup_errors=True
+    )
+
+    assert inspection.torrents[0].raw_trackers[0]["url"] == url
+    assert inspection.lookup_failures == 1
+    assert passkey not in repr(inspection)
