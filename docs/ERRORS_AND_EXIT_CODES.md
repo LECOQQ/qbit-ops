@@ -13,6 +13,8 @@ Fatal command errors are written to **stderr**. Successful or operational report
 
 Exact meanings vary for health-style commands such as `status`, `doctor`, `trackers status`, and `explain`. Use the command's `--help` and structured output when scripting.
 
+A command line that does not parse (unknown option or subcommand, missing argument or value, value outside the choices) exits `4` on every command, so it never reads as a `2`.
+
 ## 📤 Structured output
 
 On a successful machine-readable invocation:
@@ -31,7 +33,7 @@ On a fatal error:
 
 `version` follows the same derogation: an unreachable instance is expected there, so the remote versions are reported as `unavailable`/`null` on stdout, stderr stays empty, and the command still exits `0`.
 
-Without `--watch`, `status` writes an unreachable instance or an invalid configuration to stderr and exits `3`. Its table does not repeat the message; JSON, JSONL and CSV also carry it as an alert of the report.
+Without `--watch`, `status` writes an unreachable instance or an invalid configuration to stderr. It exits `3` for the first and `4` for the second, as `status --watch` does for a missing configuration. Its table does not repeat the message; JSON, JSONL and CSV also carry it as an alert of the report.
 
 Tracker credentials and announce URLs are redacted from ordinary errors and reports.
 

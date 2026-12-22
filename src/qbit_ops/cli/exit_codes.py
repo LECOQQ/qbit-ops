@@ -14,6 +14,7 @@ class ExitCode(IntEnum):
     SUCCESS = 0
     ERROR = 1
     NO_MATCH = 2
+    INVALID_USAGE = 4
     INTERNAL = 70
 
 

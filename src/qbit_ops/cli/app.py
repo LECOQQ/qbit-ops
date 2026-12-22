@@ -1,6 +1,6 @@
 """The canonical root Typer application: the CLI composition root."""
 
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 import typer
 
@@ -18,6 +18,11 @@ from qbit_ops.cli.commands.trackers import trackers_app
 from qbit_ops.cli.exit_codes import ExitCode
 
 PROJECT_NAME = "qbit-ops"
+
+# Click exits 2 on a usage error, which here means "no match" or "critical".
+# Set on the base of the class Typer raises: recent releases carry their own
+# copy of Click.
+cast(Any, typer.BadParameter.__bases__[0]).exit_code = ExitCode.INVALID_USAGE
 
 app = typer.Typer(add_completion=True, help="Administer qBittorrent.")
 app.add_typer(connection_app, name="connection")

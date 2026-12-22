@@ -15,7 +15,7 @@ from qbit_core.features.status import (
     watch_status,
 )
 from qbit_ops.cli import error_boundary, rendering
-from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.config import ConfigError
@@ -268,4 +268,6 @@ def register(app: typer.Typer) -> None:
         if not quiet:
             rendering.render_status(snapshot, output_format)
 
+        if any(a.code == "configuration_invalid" for a in snapshot.alerts):
+            raise typer.Exit(code=StatusExitCode.INVALID_USAGE)
         raise typer.Exit(code=status_exit_code(snapshot.health))
