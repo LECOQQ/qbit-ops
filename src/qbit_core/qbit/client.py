@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import ssl
+import threading
 from dataclasses import dataclass
 from http.client import responses
 from typing import Any
@@ -155,36 +156,41 @@ def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
     """Report a refused login as such, and never send another.
 
     The library signs in again by itself after a `403`: wrapping the method
-    covers that login as well as the first one.
+    covers that login as well as the first one. Logins take their turn, so
+    calls that lose the session together send one refused login between
+    them. The lock is reentrant: with its unsupported-version check on, the
+    library logs in again from inside a login.
     """
     log_in = client.auth_log_in
     refusal: QbitAuthenticationError | None = None
+    turn = threading.RLock()
 
     def guarded(*args: Any, **kwargs: Any) -> None:
         nonlocal refusal
-        if refusal is not None:
-            # Without the frames of the earlier raises, which would pile up
-            # on the stored object.
-            raise refusal.with_traceback(None)
-        try:
-            log_in(*args, **kwargs)
-        except qbittorrentapi.HTTP403Error:
-            # What qBittorrent answers a login with once it has banned the
-            # address. Its text and the library's cause stay out: neither
-            # is ours to print.
-            refusal = QbitBannedError(
-                _BANNED_MESSAGE.format(names=credential_names(config))
-            )
-        except qbittorrentapi.LoginFailed:
-            refusal = QbitAuthenticationError(
-                "Authentication to qBittorrent failed. Check "
-                f"{credential_names(config)}."
-            )
-        else:
-            return
-        # A mark, not a subclass: callers match the two classes exactly.
-        vars(refusal)["refused_login"] = True
-        raise refusal from None
+        with turn:
+            if refusal is not None:
+                # Without the frames of the earlier raises, which would pile
+                # up on the stored object.
+                raise refusal.with_traceback(None)
+            try:
+                log_in(*args, **kwargs)
+            except qbittorrentapi.HTTP403Error:
+                # What qBittorrent answers a login with once it has banned
+                # the address. Its text and the library's cause stay out:
+                # neither is ours to print.
+                refusal = QbitBannedError(
+                    _BANNED_MESSAGE.format(names=credential_names(config))
+                )
+            except qbittorrentapi.LoginFailed:
+                refusal = QbitAuthenticationError(
+                    "Authentication to qBittorrent failed. Check "
+                    f"{credential_names(config)}."
+                )
+            else:
+                return
+            # A mark, not a subclass: callers match the two classes exactly.
+            vars(refusal)["refused_login"] = True
+            raise refusal from None
 
     client.auth_log_in = guarded
 
