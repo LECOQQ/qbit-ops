@@ -1,7 +1,8 @@
 """Export and restore qBittorrent instance state."""
 
 import json
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,6 @@ from qbit_core.features.trackers import (
     TrackerMatchMode,
     describe_tracker_url,
     is_pseudo_tracker_marker,
-    list_tracker_usage,
     normalize_tracker_url,
     redact_tracker_identity,
     sanitize_tracker_text,
@@ -22,6 +22,7 @@ from qbit_core.qbit.fields import (
     get_field_as_tag_list,
     is_disabled_tracker,
 )
+from qbit_core.shared.inspection import read_item_trackers
 from qbit_core.shared.private_file import write_private_text
 
 __all__ = [
@@ -65,7 +66,14 @@ def export_instance_state(
         list_torrents_with_trackers(client),
         match_mode,
     )
-    tracker_usage = list_tracker_usage(client, match_mode)
+    # Counted from the torrents just read: a second library read could
+    # describe another moment than the entries beside it.
+    usage = Counter(
+        tracker
+        for torrent in torrents
+        for tracker in torrent["normalized_trackers"]
+    )
+    tracker_usage = dict(sorted(usage.items()))
 
     return {
         "metadata": {
@@ -497,12 +505,13 @@ class BackupRestoreTagChange:
 @dataclass(frozen=True)
 class BackupRestoreTrackerChange:
     """`added_trackers` holds raw announce URLs (may carry a passkey) --
-    needed by `apply_backup_restore`, but never meant to be rendered.
-    Callers must only ever display `len(added_trackers)`."""
+    needed by `apply_backup_restore`, but never meant to be rendered, so
+    it is left out of `repr`. Callers must only ever display
+    `len(added_trackers)`."""
 
     hash: str
     name: str
-    added_trackers: tuple[str, ...]
+    added_trackers: tuple[str, ...] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -582,9 +591,19 @@ def plan_backup_restore(
     never adds a torrent absent locally, never overwrites an existing
     category, and never removes a tag or tracker.
     """
+    wants_trackers = any(
+        _real_tracker_urls_from_export(entry.get("trackers"))
+        for entry in export.get("torrents", [])
+        if isinstance(entry, dict)
+    )
+    live_items = (
+        client.torrents_info(include_trackers=True)
+        if wants_trackers
+        else client.torrents_info()
+    )
     live_torrents = {
         get_field_as_string(torrent, "hash").lower(): torrent
-        for torrent in client.torrents_info()
+        for torrent in live_items
     }
     existing_categories = set(client.torrents_categories().keys())
 
@@ -635,8 +654,10 @@ def plan_backup_restore(
             )
 
         desired_trackers = _real_tracker_urls_from_export(entry.get("trackers"))
+        if not desired_trackers:
+            continue
         current_trackers = _real_tracker_urls_live(
-            client.torrents_trackers(torrent_hash)
+            read_item_trackers(client, live_torrent)
         )
         missing_trackers = sorted(desired_trackers - current_trackers)
         if missing_trackers:

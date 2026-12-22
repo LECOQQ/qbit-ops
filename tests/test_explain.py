@@ -672,9 +672,7 @@ def test_tracker_explanation_reuses_tracker_status_collection() -> None:
 
     explain_tracker(client, "tracker.example")
 
-    # 1 SELECT + 1 bulk `include_trackers` probe this fake ignores --
-    # see `qbit_core.shared.inspection._fetch_trackers_in_bulk`.
-    assert client.torrents_info_calls == 2
+    assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 2
 
 

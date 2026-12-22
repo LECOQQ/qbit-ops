@@ -36,14 +36,16 @@ and its callers, which is also what keeps `shared/` free of any
 dependency on `features/`.
 """
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 
 from qbit_core.qbit.fields import (
     get_active_tracker_urls,
+    get_field,
     get_field_as_string,
     get_optional_field,
+    is_pseudo_tracker_marker,
 )
 from qbit_core.shared.selection import (
     Selection,
@@ -55,6 +57,11 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 __all__ = [
     "select_and_inspect",
 ]
+
+_ABSENT = object()
+
+# In the order `torrents/trackers` lists them.
+_DISCOVERY_URLS = ("** [DHT] **", "** [PeX] **", "** [LSD] **")
 
 
 @dataclass(frozen=True)
@@ -70,7 +77,9 @@ class InspectedTorrent:
     """
 
     snapshot: TorrentSnapshot
-    raw_trackers: tuple[Any, ...]
+    # Full announce URLs, passkey included: kept out of `repr` so that
+    # an inspection can be printed or logged.
+    raw_trackers: tuple[Any, ...] = field(repr=False)
     lookup_failed: bool = False
 
     @property
@@ -101,6 +110,74 @@ class Inspection:
     def lookup_failures(self) -> int:
         """Count torrents whose tracker lookup failed and was tolerated."""
         return sum(1 for torrent in self.torrents if torrent.lookup_failed)
+
+
+def read_item_trackers(reader: Any, item: Any) -> tuple[Any, ...]:
+    """Return the trackers of one already-read torrent item.
+
+    `item` comes from `torrents_info(include_trackers=True)`: its
+    embedded list is used as it is, and `torrents_trackers()` is called
+    only when the server did not embed one. The embedded list holds no
+    DHT/PeX/LSD entry; use `read_trackers_with_discovery` to get them.
+    """
+    embedded = get_optional_field(item, "trackers")
+    if embedded is not None:
+        return tuple(embedded)
+    return tuple(reader.torrents_trackers(get_field_as_string(item, "hash")))
+
+
+def read_trackers_with_discovery(
+    reader: Any, items: Iterable[Any]
+) -> Iterator[tuple[Any, tuple[Any, ...]]]:
+    """Pair each item with what `torrents_trackers()` would report for it.
+
+    qBittorrent embeds a torrent's trackers but not its DHT/PeX/LSD
+    entries, which only `torrents/trackers` adds. Each of those is
+    working when the instance enables the mechanism and the torrent is
+    not private, so they are rebuilt from one `app_preferences()` call
+    and the item's `private` field. A server giving neither an embedded
+    list nor those two is asked torrent by torrent.
+    """
+    switches: tuple[bool, ...] | None = None
+    preferences_read = False
+
+    for item in items:
+        embedded = get_optional_field(item, "trackers")
+        private = get_field(item, "private", _ABSENT)
+        if embedded is not None and any(
+            is_pseudo_tracker_marker(get_field_as_string(tracker, "url"))
+            for tracker in embedded
+        ):
+            yield item, tuple(embedded)
+            continue
+
+        if embedded is not None and private is not _ABSENT:
+            if not preferences_read:
+                switches = _read_discovery_switches(reader)
+                preferences_read = True
+            if switches is not None:
+                discovery = tuple(
+                    {"url": url, "status": 2 if on and not private else 0}
+                    for url, on in zip(_DISCOVERY_URLS, switches, strict=True)
+                )
+                yield item, discovery + tuple(embedded)
+                continue
+
+        yield (
+            item,
+            tuple(reader.torrents_trackers(get_field_as_string(item, "hash"))),
+        )
+
+
+def _read_discovery_switches(reader: Any) -> tuple[bool, ...] | None:
+    """Read the instance's DHT, PeX and LSD switches, `None` if unknown."""
+    preferences = reader.app_preferences()
+    switches = tuple(
+        get_optional_field(preferences, name) for name in ("dht", "pex", "lsd")
+    )
+    if all(isinstance(switch, bool) for switch in switches):
+        return switches
+    return None
 
 
 def _extract_bulk_trackers(items: Iterable[Any]) -> dict[str, tuple[Any, ...]]:
