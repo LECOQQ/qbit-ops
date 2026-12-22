@@ -426,7 +426,9 @@ def test_a_recognised_failure_is_answered_with_its_reason_and_no_secret(
     "env_file", [None, "", b"\xff"], ids=["absent", "unreadable", "not-utf-8"]
 )
 def test_a_configuration_failure_shows_no_local_path(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env_file: bytes | str | None
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env_file: bytes | str | None,
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv(APP_ENV_FILE_VARIABLE, raising=False)
