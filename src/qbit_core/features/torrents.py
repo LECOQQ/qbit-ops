@@ -36,7 +36,10 @@ from qbit_core.qbit.fields import (
     pseudo_tracker_label,
 )
 from qbit_core.qbit.protocols import QbitBulkTorrentMutator
-from qbit_core.shared.inspection import inspect_trackers
+from qbit_core.shared.inspection import (
+    read_trackers_with_discovery,
+    select_and_inspect,
+)
 from qbit_core.shared.search import (
     SearchMode,
     SearchResults,
@@ -287,30 +290,31 @@ def select_torrents(
 ) -> tuple[Selection, dict[str, int] | None]:
     """Select torrents by structured filter criteria.
 
-    Loads once via `torrents_info()`, applies every cheap filter first,
-    and only then calls `client.torrents_trackers()` -- at most once per
-    surviving candidate, and only when a tracker host filter is set.
-    `on_progress` reports real progress over the calls actually made.
+    Loads once via `torrents_info()` and applies every cheap filter
+    first. A tracker filter reads the trackers from that same call
+    (`select_and_inspect`), with one `torrents_trackers()` per surviving
+    candidate only on a server that does not embed them.
+    `on_progress` reports real progress over the candidates.
 
     Returns the selection plus, when the INSPECT stage ran, the active
     tracker count per infohash. `None` means no inspection happened at
     all -- never confuse it with an empty mapping, which would mean
     "inspected, nothing found".
     """
-    all_torrents = list(client.torrents_info())
-
     if not filters.requires_inspection:
+        all_torrents = list(client.torrents_info())
         selection = select_torrents_from_items(all_torrents, filters)
         if on_progress is not None:
             on_progress(selection.scanned, selection.scanned)
         return selection, None
 
     # SELECT on the cheap criteria first, INSPECT only the survivors:
-    # this ordering is what bounds the `torrents_trackers()` call count.
-    candidates = select_torrents_from_items(
-        all_torrents, without_inspection_criteria(filters)
+    # this ordering is what bounds the per-torrent fallback.
+    inspection = select_and_inspect(
+        client,
+        SelectionRequest(filters=without_inspection_criteria(filters)),
+        on_progress=on_progress,
     )
-    inspection = inspect_trackers(client, candidates, on_progress=on_progress)
 
     matched = [
         torrent
@@ -325,7 +329,7 @@ def select_torrents(
 
     return (
         Selection(
-            scanned=candidates.scanned,
+            scanned=inspection.selection.scanned,
             matched=tuple(torrent.snapshot for torrent in matched),
             request=SelectionRequest(filters=filters),
         ),
@@ -514,17 +518,18 @@ def list_torrents_with_trackers(
 ) -> list[dict[str, Any]]:
     """List torrents with tracker details for export and audit.
 
-    Calls `client.torrents_trackers()` once per torrent, so
-    `on_progress(completed, total)` reports real, known progress through
-    that per-torrent work.
+    Reads the trackers from the one `torrents_info()` call, with one
+    `torrents_trackers()` per torrent only on a server that does not
+    embed them. `on_progress(completed, total)` fires once per torrent.
     """
-    all_torrents = list(client.torrents_info())
+    all_torrents = list(client.torrents_info(include_trackers=True))
     total = len(all_torrents)
     torrents: list[dict[str, Any]] = []
 
-    for index, torrent in enumerate(all_torrents, start=1):
+    for index, (torrent, raw_trackers) in enumerate(
+        read_trackers_with_discovery(client, all_torrents), start=1
+    ):
         torrent_hash = get_field_as_string(torrent, "hash")
-        raw_trackers = list(client.torrents_trackers(torrent_hash))
         trackers = _get_tracker_details(raw_trackers)
         active_tracker_count = sum(
             1 for tracker in trackers if not tracker["disabled"]
@@ -1309,11 +1314,12 @@ def inspect_filtered_torrents(
     selector could target different torrents depending on the command
     consuming it.
 
-    Costs one `torrents_info()` plus one `torrents_trackers()` per
-    torrent surviving the cheap filters. Results are ordered by
-    canonical name, like every other selection.
+    Reads the trackers from the one `torrents_info()` call, with one
+    `torrents_trackers()` per candidate only on a server that does not
+    embed them. Results are ordered by canonical name, like every other
+    selection.
     """
-    all_torrents = list(client.torrents_info())
+    all_torrents = list(client.torrents_info(include_trackers=True))
     candidates = [
         torrent
         for torrent in all_torrents
@@ -1324,9 +1330,10 @@ def inspect_filtered_torrents(
     )
 
     reports: list[dict[str, Any]] = []
-    for index, torrent in enumerate(candidates, start=1):
+    for index, (torrent, raw_trackers) in enumerate(
+        read_trackers_with_discovery(client, candidates), start=1
+    ):
         torrent_hash = get_field_as_string(torrent, "hash")
-        raw_trackers = list(client.torrents_trackers(torrent_hash))
         if on_progress is not None:
             on_progress(index, len(candidates))
 

@@ -20,10 +20,7 @@ from typing import Any
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.stats import aggregate_measure_totals
-from qbit_core.features.torrents import (
-    matches_tracker_health,
-    select_torrents,
-)
+from qbit_core.features.torrents import matches_tracker_health
 from qbit_core.features.trackers import (
     TrackerHealth,
     classify_raw_tracker_status,
@@ -32,8 +29,9 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
 )
 from qbit_core.qbit.fields import get_field_as_string, get_raw_tracker_status
-from qbit_core.shared.inspection import inspect_trackers
+from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import (
+    SelectionRequest,
     TorrentFilter,
     torrent_filter_to_dict,
     without_inspection_criteria,
@@ -271,7 +269,7 @@ def collect_tracker_status(
     """Collect a filter-aware tracker status report.
 
     Applies every cheap filter first, then collects tracker data for
-    every surviving torrent via `inspect_trackers` -- one bulk
+    every surviving torrent via `select_and_inspect` -- one
     `torrents_info(include_trackers=True)` call on a server that
     supports it (Web API >= 2.11.4), falling back to
     `client.torrents_trackers()` per torrent otherwise (see
@@ -300,10 +298,9 @@ def collect_tracker_status(
     # the aggregates below, not as a selection criterion -- so it is
     # removed from the cheap pass on purpose, not silently dropped.
     cheap_filters = without_inspection_criteria(filters)
-    selection, _ = select_torrents(client, cheap_filters)
-    inspection = inspect_trackers(
+    inspection = select_and_inspect(
         client,
-        selection,
+        SelectionRequest(filters=cheap_filters),
         on_progress=on_progress,
         tolerate_lookup_errors=True,
     )
@@ -393,7 +390,7 @@ def collect_tracker_status(
     # list`, which has no health-driven exit code.
     overall_health = _compute_overall_health(
         trackers,
-        matched_torrents=len(selection.matched),
+        matched_torrents=len(inspection.selection.matched),
         collection_errors=collection_errors,
     )
 
@@ -401,7 +398,7 @@ def collect_tracker_status(
         schema_version=SCHEMA_VERSION,
         generated_at=datetime.now(UTC),
         filters=filters,
-        scanned_torrents=selection.scanned,
+        scanned_torrents=inspection.selection.scanned,
         matched_torrents=len(retained),
         trackers=trackers,
         collection_errors=collection_errors,

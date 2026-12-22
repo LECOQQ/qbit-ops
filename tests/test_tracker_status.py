@@ -490,9 +490,8 @@ def test_no_calls_for_torrents_filtered_out_by_cheap_filters() -> None:
 
 def test_at_most_one_lookup_per_surviving_torrent() -> None:
     """On a server that does not honor `include_trackers` (the default
-    fake), the bulk attempt costs exactly one extra, bounded
-    `torrents_info()` call -- never a per-torrent one -- before falling
-    back to one `torrents_trackers()` per surviving torrent."""
+    fake), the one library read is followed by one `torrents_trackers()`
+    per surviving torrent."""
     client = FakeQbitClient(
         torrents=[
             make_torrent(hash=HASH_A, name="T1"),
@@ -506,13 +505,11 @@ def test_at_most_one_lookup_per_surviving_torrent() -> None:
 
     collect_tracker_status(client, build_torrent_filter())
 
-    # 1 SELECT (`select_torrents`) + 1 bulk `include_trackers` probe that
-    # this fake ignores -- see `_fetch_trackers_in_bulk`.
-    assert client.torrents_info_calls == 2
+    assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 2
 
 
-def test_a_capable_server_collapses_the_scan_to_two_calls() -> None:
+def test_a_capable_server_collapses_the_scan_to_one_call() -> None:
     """The whole point of `include_trackers`: on a server that honors it
     (Web API >= 2.11.4), the bulk `torrents_info(include_trackers=True)`
     call returns every tracker directly, and no per-torrent
@@ -533,8 +530,8 @@ def test_a_capable_server_collapses_the_scan_to_two_calls() -> None:
 
     report = collect_tracker_status(client, build_torrent_filter())
 
-    # 1 SELECT + 1 bulk INSPECT call, whatever the library size.
-    assert client.torrents_info_calls == 2
+    # One read for both SELECT and INSPECT, whatever the library size.
+    assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 0
     assert report.matched_torrents == 2
     assert report.collection_errors == 0
@@ -729,8 +726,7 @@ def test_volume_costs_no_call_beyond_the_health_collection() -> None:
     ]
 
     assert aggregate.downloaded_bytes == 40
-    # 1 SELECT + 1 bulk `include_trackers` probe this fake ignores.
-    assert client.torrents_info_calls == 2
+    assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 2
 
 
