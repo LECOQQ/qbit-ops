@@ -142,22 +142,35 @@ def test_create_qbit_client_classifies_connection_error_as_unavailable(
         create_qbit_client(_CONFIG)
 
 
+_SECRET = "UNMISTAKABLE-host-secret"
+
+
 @pytest.mark.parametrize(
     ("host", "shown"),
     [
-        (
-            "https://someone:s3cret@qbit.example:8080",
-            "https://qbit.example:8080",
-        ),
-        ("someone:s3cret@qbit.example:8080/sub", "qbit.example:8080/sub"),
-        ("http://qbit.example:8080", "http://qbit.example:8080"),
+        ("http://qbit.example:8080", "qbit.example:8080"),
+        ("qbit.example", "qbit.example"),
+        (f"https://someone:{_SECRET}@qbit.example:8080", "qbit.example:8080"),
+        (f"someone:{_SECRET}@qbit.example:8080/sub", "qbit.example:8080"),
+        (f"http://someone:p%40{_SECRET}@qbit.example", "qbit.example"),
+        (f"http://qbit.example:8080/{_SECRET}", "qbit.example:8080"),
+        (f"http://qbit.example?passkey={_SECRET}", "qbit.example"),
+        (f"http://qbit.example#{_SECRET}", "qbit.example"),
+        (f"http://qbit.example\\{_SECRET}", "qbit.example"),
+        ("http://[::1]:8080", "[::1]:8080"),
+        (f"http://{_SECRET}@[fe80::1%25eth0]:80", "[fe80::1%25eth0]:80"),
+        # Forms that cannot be split safely name the setting instead.
+        (f"http://someone%3A{_SECRET}%40qbit.example", None),
+        (f"http://someone:{_SECRET}/x@qbit.example", None),
+        (f"http://someone:12?{_SECRET}@qbit.example", None),
+        (f"http://qbit.example/?user={_SECRET}@x", None),
+        (f"http://someone {_SECRET}", None),
+        (f"http://someone:{_SECRET}", None),
     ],
 )
-def test_connection_error_message_never_shows_credentials_in_the_host(
-    monkeypatch: pytest.MonkeyPatch, host: str, shown: str
+def test_connection_error_names_the_host_tried_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch, host: str, shown: str | None
 ) -> None:
-    """A host that carries `user:password@` is shown without it."""
-
     class _RaisingClient(_FakeClient):
         def __init__(
             self, *, host: str, username: str, password: str, **_: Any
@@ -165,7 +178,8 @@ def test_connection_error_message_never_shows_credentials_in_the_host(
             super().__init__(host=host, username=username, password=password)
 
         def auth_log_in(self) -> None:
-            raise qbittorrentapi.APIConnectionError("unreachable")
+            # The library's own text copies the whole address.
+            raise qbittorrentapi.APIConnectionError(f"failed: {self.host}")
 
     monkeypatch.setattr("qbittorrentapi.Client", _RaisingClient)
 
@@ -174,8 +188,37 @@ def test_connection_error_message_never_shows_credentials_in_the_host(
             QbitConfig(host=host, username="someone", password="other")
         )
 
-    assert str(raised.value) == f"Unable to connect to qBittorrent at {shown}."
-    assert "s3cret" not in str(raised.value)
+    message = str(raised.value)
+    assert "UNMISTAKABLE" not in message
+    assert "someone" not in message
+    if shown is None:
+        assert "QBIT_HOST" in message
+        assert "qbit.example" not in message
+    else:
+        assert message.endswith(f" {shown}.")
+
+
+@pytest.mark.parametrize("failure", ["ConnectTimeout", "ReadTimeout"])
+def test_a_timeout_reads_differently_from_a_refusal(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    messages = []
+    for name in ("ConnectionError", failure):
+        error = getattr(requests.exceptions, name)
+
+        def _request(*_: Any, error: type[Exception] = error, **__: Any) -> Any:
+            raise error("no answer")
+
+        monkeypatch.setattr("requests.Session.request", _request)
+        with pytest.raises(QbitConnectionError) as raised:
+            create_qbit_client(
+                QbitConfig("http://127.0.0.1:1", "someone", "other")
+            )
+        messages.append(str(raised.value))
+
+    refused, timed_out = messages
+    assert refused != timed_out
+    assert "127.0.0.1:1" in refused and "127.0.0.1:1" in timed_out
 
 
 _DEFECTS = [TypeError, AttributeError, KeyError, RuntimeError, AssertionError]
@@ -2330,3 +2373,31 @@ async def test_a_programming_error_at_login_is_internal_on_every_surface(
     with pytest.raises(Exception, match="Error executing tool") as raised:
         await mcp_server.server.call_tool("library_summary", {})
     assert isinstance(raised.value.__cause__, TypeError)
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1:1", "[::1]:1"])
+async def test_the_host_tried_stays_readable_on_the_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    address: str,
+) -> None:
+    monkeypatch.setenv(
+        "QBIT_HOST",
+        f"http://someone:{_SECRET}@{address}/{_SECRET}?passkey={_SECRET}",
+    )
+    monkeypatch.setenv("QBIT_USER", "someone")
+    monkeypatch.setenv("QBIT_PASSWORD", "other")
+
+    listed = await asyncio.to_thread(runner.invoke, app, ["torrents", "list"])
+    assert listed.exit_code == ExitCode.ERROR
+    assert address in listed.stderr
+    assert "UNMISTAKABLE" not in listed.stdout + listed.stderr
+
+    tui = QbitOpsTuiApp(refresh_interval=3600)
+    async with tui.run_test(size=(100, 30)) as pilot:
+        assert tui._refresh_worker is not None
+        await tui._refresh_worker.wait()
+        await pilot.pause()
+        banner = str(tui.query_one("#banner").render())
+        assert address in banner
+        assert "UNMISTAKABLE" not in banner
