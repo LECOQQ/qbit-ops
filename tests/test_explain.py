@@ -148,6 +148,35 @@ def test_stalled_upload_with_downloaded_bytes_stays_a_warning() -> None:
     )
 
 
+@pytest.mark.parametrize("raw", [{}, {"downloaded": None}, {"downloaded": -1}])
+def test_an_unknown_downloaded_count_is_not_read_as_zero(
+    raw: dict[str, int | None],
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=HASH_A,
+                name="T1",
+                state="stalledUP",
+                progress=1.0,
+                upspeed=0,
+                **raw,
+            )
+        ],
+        trackers_by_hash={HASH_A: []},
+    )
+
+    report = explain_torrent(client, HASH_A)
+    status = collect_status_snapshot(client)
+
+    assert report is not None
+    finding = report.findings[0]
+    assert finding.severity is ExplanationSeverity.WARNING
+    assert not any(item.code == "downloaded" for item in finding.evidence)
+    # The library-wide verdict agrees with the per-torrent one.
+    assert [alert.code for alert in status.alerts] == ["torrents_stalled"]
+
+
 def test_stopped_up_with_the_same_arithmetic_is_unaffected() -> None:
     """AC7: `stoppedUP` satisfying the same arithmetic is out of scope --
     it keeps `TORRENT_STOPPED`, untouched by the `stalledUP` rule."""

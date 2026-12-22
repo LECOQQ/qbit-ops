@@ -27,11 +27,7 @@ from qbit_core.features.tracker_status import (
     collect_tracker_status,
 )
 from qbit_core.features.trackers import TrackerHealth
-from qbit_core.qbit.fields import (
-    get_field_as_float,
-    get_field_as_int,
-    get_field_as_string,
-)
+from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.shared.selection import (
     ResolvedTorrent,
     TorrentNotFoundError,
@@ -39,7 +35,7 @@ from qbit_core.shared.selection import (
 )
 from qbit_core.shared.torrent_states import (
     TorrentStateGroup,
-    classify_torrent_state,
+    build_torrent_snapshot,
     is_stalled_up_without_network_load,
 )
 
@@ -209,27 +205,18 @@ def build_torrent_explanation(
     obtained (an explicit limitation is attached); `[]` means it was
     obtained and the torrent has no tracker endpoints.
     """
-    resolved = ResolvedTorrent(
-        hash=get_field_as_string(torrent_item, "hash"),
-        name=get_field_as_string(torrent_item, "name"),
-    )
-    state = get_field_as_string(torrent_item, "state")
-    group = classify_torrent_state(state)
-    progress = get_field_as_float(torrent_item, "progress")
-    download_rate = get_field_as_int(torrent_item, "dlspeed")
-    upload_rate = get_field_as_int(torrent_item, "upspeed")
-    downloaded = get_field_as_int(torrent_item, "downloaded")
-    category = get_field_as_string(torrent_item, "category")
+    snapshot = build_torrent_snapshot(torrent_item)
+    resolved = ResolvedTorrent(hash=snapshot.hash, name=snapshot.name)
 
     finding = _build_torrent_finding(
         resolved=resolved,
-        state=state,
-        group=group,
-        progress=progress,
-        download_rate=download_rate,
-        upload_rate=upload_rate,
-        downloaded=downloaded,
-        category=category,
+        state=snapshot.state,
+        group=snapshot.state_group,
+        progress=snapshot.progress,
+        download_rate=snapshot.download_rate,
+        upload_rate=snapshot.upload_rate,
+        downloaded=snapshot.downloaded,
+        category=snapshot.category,
         endpoints=(
             safe_tracker_details if safe_tracker_details is not None else []
         ),
@@ -326,7 +313,7 @@ def _build_torrent_finding(
     progress: float,
     download_rate: int,
     upload_rate: int,
-    downloaded: int,
+    downloaded: int | None,
     category: str,
     endpoints: list[dict[str, Any]],
     tracker_collection_failed: bool,

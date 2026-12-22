@@ -545,7 +545,9 @@ def list_torrents_with_trackers(
                 "save_path": get_field_as_string(torrent, "save_path"),
                 "category": get_field_as_string(torrent, "category"),
                 "tags": get_field_as_tag_list(torrent),
-                "added_on": get_field_as_int(torrent, "added_on"),
+                "added_on": _epoch_seconds(
+                    build_torrent_snapshot(torrent).added_at
+                ),
                 "trackers": trackers,
                 "peer_discovery": get_peer_discovery_details(raw_trackers),
                 "active_tracker_count": active_tracker_count,
@@ -881,6 +883,7 @@ def build_bulk_action_plan_from_snapshot(
 
         name = get_field_as_string(torrent, "name")
         state = get_field_as_string(torrent, "state")
+        snapshot = build_torrent_snapshot(torrent)
         skip_reason = _bulk_action_skip_reason(
             action,
             state,
@@ -888,10 +891,7 @@ def build_bulk_action_plan_from_snapshot(
             target_category=category,
             current_tags=tuple(get_field_as_tag_list(torrent)),
             target_tags=normalized_tags,
-            current_limits=(
-                get_field_as_int(torrent, "dl_limit"),
-                get_field_as_int(torrent, "up_limit"),
-            ),
+            current_limits=(snapshot.download_limit, snapshot.upload_limit),
             target_download_limit=download_limit,
             target_upload_limit=upload_limit,
         )
@@ -1281,21 +1281,26 @@ def _build_torrent_details(
     """
     trackers = get_safe_tracker_details(raw_trackers)
     active_tracker_count = sum(1 for tracker in trackers if tracker["enabled"])
+    snapshot = build_torrent_snapshot(torrent)
 
     return {
         "peer_discovery": get_peer_discovery_details(raw_trackers),
         "hash": torrent_hash,
-        "name": get_field_as_string(torrent, "name"),
-        "state": get_field_as_string(torrent, "state"),
-        "size": get_field_as_int(torrent, "size"),
-        "progress": get_field_as_float(torrent, "progress"),
-        "ratio": get_field_as_float(torrent, "ratio"),
+        "name": snapshot.name,
+        "state": snapshot.state,
+        "size": snapshot.size,
+        "progress": snapshot.progress,
+        "ratio": snapshot.ratio,
         "save_path": get_field_as_string(torrent, "save_path"),
-        "category": get_field_as_string(torrent, "category"),
-        "added_on": get_field_as_int(torrent, "added_on"),
+        "category": snapshot.category,
+        "added_on": _epoch_seconds(snapshot.added_at),
         "trackers": trackers,
         "active_tracker_count": active_tracker_count,
     }
+
+
+def _epoch_seconds(moment: datetime | None) -> int | None:
+    return None if moment is None else int(moment.timestamp())
 
 
 def inspect_filtered_torrents(

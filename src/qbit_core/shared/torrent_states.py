@@ -78,7 +78,7 @@ def is_completed_torrent(torrent: Any) -> bool:
 
 
 def is_stalled_up_without_network_load(
-    state: str, downloaded: int, progress: float
+    state: str, downloaded: int | None, progress: float
 ) -> bool:
     """Whether a `stalledUP` torrent was completed from local data alone.
 
@@ -274,7 +274,12 @@ def _timestamp_field(torrent: Any, field_name: str) -> datetime | None:
     the model reports is exactly a moment a bounded filter can match.
     """
     seconds = get_optional_int(torrent, field_name, sentinels=UNSET_TIMESTAMP)
-    return None if seconds is None else datetime.fromtimestamp(seconds, tz=UTC)
+    if seconds is None:
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 # Downloading/seeding are the two "active" groups a torrent spends most

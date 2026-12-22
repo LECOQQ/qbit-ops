@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.torrents import (
@@ -32,6 +33,7 @@ from qbit_core.shared.selection import (
     describe_torrent_filter,
     torrent_filter_to_dict,
 )
+from qbit_ops.cli.app import app
 
 
 class FakeQbitClient:
@@ -1695,3 +1697,45 @@ def test_snapshot_plan_starts_an_errored_torrent(
     apply_bulk_torrent_action(client, plan)
 
     assert client.started_hashes == [["a" * 40]]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [{}, {"added_on": None}, {"added_on": 0}, {"added_on": -1}]
+    + [{"added_on": -2}, {"added_on": "never"}, {"added_on": 10**20}],
+)
+def test_an_unknown_added_date_is_null_in_inspection_and_export(
+    raw: dict[str, Any],
+) -> None:
+    client = FakeQbitClient(
+        torrents=[{"hash": "hash-a", "name": "A", "state": "uploading", **raw}],
+        trackers_by_hash={"hash-a": []},
+    )
+
+    inspected = inspect_torrent(client, "hash-a")
+    exported = list_torrents_with_trackers(client)
+
+    assert inspected is not None
+    assert inspected["added_on"] is None
+    assert exported[0]["added_on"] is None
+
+
+def test_the_inspection_table_names_an_unknown_added_date(
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[{"hash": "a" * 40, "name": "A", "state": "uploading"}],
+            trackers_by_hash={"a" * 40: []},
+        )
+    )
+
+    result = CliRunner().invoke(
+        app, ["torrents", "inspect", "--hash", "a" * 40]
+    )
+
+    assert result.exit_code == 0, result.output
+    row = next(
+        line for line in result.output.splitlines() if "added_on" in line
+    )
+    assert "unknown" in row
