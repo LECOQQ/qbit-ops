@@ -993,10 +993,10 @@ def replace_tracker_passkey_command(
             "a full path segment (e.g. '/announce/{passkey}').",
         ),
     ],
-    new_passkey_stdin: Annotated[
+    passkey_stdin: Annotated[
         bool,
         typer.Option(
-            "--new-passkey-stdin",
+            "--passkey-stdin",
             help="Read the new passkey from stdin (one line), like "
             "'docker login --password-stdin'. Without it, the passkey "
             "is asked for interactively with the input hidden. "
@@ -1063,19 +1063,19 @@ def replace_tracker_passkey_command(
     """Replace a tracker's passkey on every torrent using that tracker.
 
     The new passkey never appears on the command line: it is piped via
-    `--new-passkey-stdin` or typed at a hidden prompt.
+    `--passkey-stdin` or typed at a hidden prompt.
     """
     try:
         tracker = require_non_blank(tracker, field_name="--tracker")
     except InvalidInputError as error:
         error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
 
-    if new_passkey_stdin:
+    if passkey_stdin:
         if not assume_yes and not dry_run:
             # The confirmation prompt reads from the same stdin the
             # passkey already consumed -- refuse before either read.
             error_boundary.fail(
-                "--new-passkey-stdin with --no-dry-run also needs --yes: "
+                "--passkey-stdin with --no-dry-run also needs --yes: "
                 "the confirmation prompt cannot read stdin a second time.",
                 ErrorCategory.INVALID_INPUT,
             )
@@ -1083,7 +1083,7 @@ def replace_tracker_passkey_command(
     elif not rendering.is_interactive_terminal():
         error_boundary.fail(
             "No terminal to prompt for the new passkey. Pipe it instead "
-            "with --new-passkey-stdin.",
+            "with --passkey-stdin.",
             ErrorCategory.INVALID_INPUT,
         )
     else:

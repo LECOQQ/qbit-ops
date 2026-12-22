@@ -45,7 +45,7 @@ def _run_and_capture_calls(
     argv: list[str],
     *,
     interactive: bool,
-    # A harmless default: only replace-passkey's --new-passkey-stdin
+    # A harmless default: only replace-passkey's --passkey-stdin
     # ever reads it, and --yes already covers its apply-mode rows, so
     # no command here also needs a confirmation "y".
     input: str | None = "new\n",
@@ -114,7 +114,7 @@ MUTATION_PREVIEW_ARGV: list[list[str]] = [
         "replace-passkey",
         "--tracker",
         f"{TRACKER_URL}",
-        "--new-passkey-stdin",
+        "--passkey-stdin",
     ],
 ]
 
@@ -150,7 +150,7 @@ MUTATION_APPLY_ARGV: list[list[str]] = [
         "replace-passkey",
         "--tracker",
         f"{TRACKER_URL}",
-        "--new-passkey-stdin",
+        "--passkey-stdin",
         "--no-dry-run",
         "--yes",
     ],
