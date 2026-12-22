@@ -142,7 +142,10 @@ from a cache that fills as you use the tool. It is one file,
 `completion.json`, in `$XDG_CACHE_HOME/qbit-ops/` (`~/.cache/qbit-ops/`
 by default), readable by you only (not so [on Windows](#-on-windows)).
 An older `.qbit-ops-completion-cache.json` next to a `.env` is no longer
-read: delete it by hand.
+read: delete it by hand. With a `QBIT_HOST` that cannot be shown
+(`status` prints `the address in QBIT_HOST` instead), nothing is cached
+and completion never asks the instance: your categories, tags and
+tracker hosts do not complete.
 
 In PowerShell, `--install-completion` also runs
 `Set-ExecutionPolicy Unrestricted -Scope CurrentUser`, which relaxes

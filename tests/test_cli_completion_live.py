@@ -233,6 +233,28 @@ def test_cold_start_failure_is_never_retried(configure_qbit_backend) -> None:
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("host", "probes"),
+    [
+        ("http://qbit.example:8080", 1),
+        # No cache key for it: a failure could not be remembered.
+        ("http://qbit.example:8080/a@b", 0),
+    ],
+)
+def test_repeated_completion_probes_at_most_once(
+    host: str, probes: int, configure_qbit_backend
+) -> None:
+    calls = configure_qbit_backend(
+        config=make_config(host=host),
+        client_error=QbitConnectionError("unreachable"),
+    )
+
+    for _ in range(3):
+        assert _complete("qbit-ops torrents list --category ", 4) == []
+
+    assert len(calls) == probes
+
+
 def test_cold_start_abandons_a_hung_connection_within_the_budget(
     monkeypatch: pytest.MonkeyPatch, configure_qbit_backend
 ) -> None:
