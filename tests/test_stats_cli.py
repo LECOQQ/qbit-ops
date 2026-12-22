@@ -384,7 +384,8 @@ def test_stats_never_looks_up_trackers_unless_a_filter_asks(
     result = runner.invoke(app, ["torrents", "stats"])
 
     assert result.exit_code == ExitCode.SUCCESS
-    assert client.torrents_info_calls == 1
+    assert client.torrents_info_calls == 0
+    assert client.sync_maindata_calls == 1
     assert client.torrents_trackers_calls == 0
 
 

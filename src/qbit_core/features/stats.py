@@ -19,8 +19,12 @@ from datetime import UTC, datetime
 from statistics import median
 from typing import Any
 
-from qbit_core.features.status import InstanceStats, collect_instance_stats
+from qbit_core.features.status import (
+    InstanceStats,
+    build_instance_stats_from_server_state,
+)
 from qbit_core.features.torrents import select_torrents
+from qbit_core.qbit.fields import get_field
 from qbit_core.shared.selection import (
     EMPTY_TORRENT_FILTER,
     Selection,
@@ -199,19 +203,45 @@ def collect_torrent_stats(
 ) -> TorrentStatsReport:
     """Collect the statistics a `SelectionRequest` describes.
 
-    Read-only, and bounded: one listing call, plus the tracker lookups a
-    tracker filter already imposes on any selection, plus one all-time
-    counters read *only* when nothing was selected. Selecting therefore
-    makes this command cheaper, never more expensive.
+    Read-only, and bounded: with no selector, one `sync_maindata()` call
+    carries both the all-time counters and the torrents; with one, a
+    listing call plus the tracker lookups a tracker filter already
+    imposes on any selection.
     """
     validate_stats_request(request)
 
-    instance = None if request.has_selector else collect_instance_stats(client)
+    if request.has_selector:
+        return build_stats_report(
+            _resolve_selection(client, request, on_progress=on_progress),
+            instance=None,
+        )
+
+    instance, torrents = _read_instance_and_library(client)
+    if on_progress is not None:
+        on_progress(len(torrents), len(torrents))
 
     return build_stats_report(
-        _resolve_selection(client, request, on_progress=on_progress),
-        instance=instance,
+        select_from_items(torrents, request), instance=instance
     )
+
+
+def _read_instance_and_library(
+    client: Any,
+) -> tuple[InstanceStats, list[dict[str, Any]]]:
+    """Read the counters and every torrent from one full `sync_maindata()`.
+
+    `torrents` is keyed by hash, its values carry no `hash` field, and
+    the key is absent for an empty library.
+    """
+    maindata = client.sync_maindata()
+    instance = build_instance_stats_from_server_state(
+        get_field(maindata, "server_state", {})
+    )
+    torrents = [
+        {**torrent, "hash": torrent_hash}
+        for torrent_hash, torrent in get_field(maindata, "torrents", {}).items()
+    ]
+    return instance, torrents
 
 
 def _resolve_selection(
@@ -223,9 +253,8 @@ def _resolve_selection(
     """Resolve a request through the one existing selection pipeline.
 
     A hash selector needs no filter pass, so it reads the listing
-    directly; everything else -- including "no selector at all", which
-    means every torrent -- goes through `select_torrents`, tracker
-    inspection included.
+    directly; every other selector, `--all` included, goes through
+    `select_torrents`, tracker inspection included.
     """
     if request.torrent_hash is not None:
         torrents = list(client.torrents_info())

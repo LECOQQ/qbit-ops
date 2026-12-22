@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
+from qbit_core.features import stats as stats_module
 from qbit_core.features.stats import (
     MeasureTotals,
     aggregate_library_stats,
@@ -15,6 +18,7 @@ from qbit_core.features.stats import (
 )
 from qbit_core.shared.selection import (
     Range,
+    Selection,
     SelectionRequest,
     TorrentFilter,
 )
@@ -157,13 +161,71 @@ def test_no_selector_reads_the_all_time_counters_once() -> None:
 
     report = collect_torrent_stats(client, SelectionRequest())
 
-    assert client.torrents_info_calls == 1
+    assert client.torrents_info_calls == 0
     assert client.sync_maindata_calls == 1
     assert client.torrents_trackers_calls == 0
     assert report.instance is not None
     assert report.instance.all_time_downloaded_bytes == 8_000
     assert report.instance.all_time_uploaded_bytes == 24_000
     assert report.instance.all_time_ratio == 3.0
+
+
+def _library() -> list[dict[str, Any]]:
+    return [
+        make_torrent(
+            hash=f"{index:040x}",
+            size=index * 1_000,
+            downloaded=index * 10,
+            uploaded=index * 30,
+            seeding_time=index * 60,
+            added_on=1_700_000_000 + index,
+        )
+        for index in (3, 1, 2)
+    ]
+
+
+def test_no_selector_reports_the_library_a_listing_would_report() -> None:
+    client = FakeQbitClient(torrents=_library())
+    progress: list[tuple[int, int]] = []
+
+    unfiltered = collect_torrent_stats(
+        client,
+        SelectionRequest(),
+        on_progress=lambda done, total: progress.append((done, total)),
+    )
+    listed = collect_torrent_stats(client, SelectionRequest(select_all=True))
+
+    assert unfiltered.library == listed.library
+    assert unfiltered.library.torrents == unfiltered.library.scanned == 3
+    assert progress == [(3, 3)]
+
+
+def test_every_torrent_read_without_a_selector_keeps_its_hash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`sync_maindata` carries the hash as the key only."""
+    selections: list[Selection] = []
+    build = stats_module.build_stats_report
+
+    def spy(selection: Selection, **kwargs: Any) -> Any:
+        selections.append(selection)
+        return build(selection, **kwargs)
+
+    monkeypatch.setattr(stats_module, "build_stats_report", spy)
+    library = _library()
+
+    collect_torrent_stats(FakeQbitClient(torrents=library), SelectionRequest())
+
+    assert {snapshot.hash for snapshot in selections[0].matched} == {
+        torrent["hash"] for torrent in library
+    }
+
+
+def test_no_selector_on_an_empty_library_reports_no_torrent() -> None:
+    """qBittorrent then omits `torrents` altogether."""
+    report = collect_torrent_stats(FakeQbitClient(), SelectionRequest())
+
+    assert report.library.torrents == report.library.scanned == 0
 
 
 def test_a_selector_without_a_tracker_filter_costs_one_listing() -> None:

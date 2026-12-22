@@ -226,6 +226,10 @@ class FakeQbitClient:
         two `sync_maindata()` calls and see only that key in the second
         payload. `self._maindata_rid` increments every call, so a test
         can assert the exact `rid` a caller echoes back.
+
+        A full response also carries `torrents`, keyed by hash without a
+        `hash` field, and omits the key for an empty library. Torrent
+        deltas are not modelled.
         """
         self.sync_maindata_calls += 1
         self._record("sync_maindata", rid=rid)
@@ -245,16 +249,27 @@ class FakeQbitClient:
             "connection_status": self.connection_status,
         }
         self._maindata_rid += 1
-        if rid == 0 or self._maindata_last_state is None:
+        previous = None if rid == 0 else self._maindata_last_state
+        if previous is None:
             payload = dict(full_state)
         else:
             payload = {
                 key: value
                 for key, value in full_state.items()
-                if self._maindata_last_state.get(key) != value
+                if previous.get(key) != value
             }
         self._maindata_last_state = full_state
-        return {"server_state": payload, "rid": self._maindata_rid}
+        response = {"server_state": payload, "rid": self._maindata_rid}
+        if previous is None and self.torrents:
+            response["torrents"] = {
+                torrent["hash"]: {
+                    key: value
+                    for key, value in torrent.items()
+                    if key != "hash"
+                }
+                for torrent in self.torrents
+            }
+        return response
 
     def torrents_info(
         self,

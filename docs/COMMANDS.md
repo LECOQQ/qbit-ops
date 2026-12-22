@@ -757,9 +757,9 @@ rule removes the possibility instead of documenting the trap.
   month has no fixed length. Machine output is unaffected:
   `seeding_time_total_seconds` and `seeding_time_median_seconds` stay
   in seconds.
-- 💸 Cost: one listing call, plus one all-time counters read when there
-  is no selector, plus the tracker lookups a `--tracker` filter already
-  implies. Selecting makes this command cheaper, never dearer.
+- 💸 Cost: with no selector, one `sync/maindata` call carries both the
+  all-time counters and the torrents. With one, one listing call, plus
+  the tracker lookups a `--tracker` filter already implies.
 
 `csv` uses the long `section,key,value` shape `status` already uses, so
 an absent `instance` block is simply absent instead of leaving empty
