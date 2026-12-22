@@ -78,6 +78,11 @@ def clear_qbit_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         # Lower-casing these joins two names that are not reached alike.
         ("http://ΑΣ.GR", "http://ασ.gr", True),
         ("http://[fe80::1%25eth0]", "http://[fe80::1%25ETH0]", True),
+        ("http://me:pw@ΑΣ.GR", "http://ασ.gr", True),
+        ("http://me:pw@[fe80::1%25eth0]", "http://[fe80::1%25ETH0]", True),
+        # Credentials never tell instances apart, however they are spelled.
+        ("http://me:p%40ss@a.example", "http://a.example", False),
+        ("http://me:pässe@a.example", "http://a.example", False),
     ],
 )
 def test_the_shell_host_contradicts_only_another_instance(
