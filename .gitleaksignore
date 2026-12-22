@@ -1,4 +1,5 @@
 # Each line silences one exact finding: commit, file, rule, line.
+# Without a commit, the line matches that finding in any commit.
 # Add a line only for a value that is provably not a credential, and say why
 # in a comment above it.
 
@@ -6,3 +7,8 @@
 # stub of `cryptography` (an X25519 key type annotation), kept on purpose as
 # the fixture that trips the default `generic-api-key` rule.
 dc61e6178ec100dc8ef93049b36f909394d96336:tests/test_gitleaks_config.py:generic-api-key:34
+
+# Not a credential: the hexadecimal digits written twice, in a test fixture
+# since rewritten. No commit on the line, because a rebase merge changes the
+# hash of the commit that added it.
+tests/test_shared_inspection.py:generic-api-key:257
