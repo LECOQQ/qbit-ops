@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 import qbit_ops.cli.commands.status as status_module
 import qbit_ops.cli.error_boundary as error_boundary
 import qbit_ops.cli.rendering as rendering
+from qbit_core.errors import QbitAuthenticationError
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
@@ -224,6 +225,23 @@ def test_table_watch_updates_the_display_instead_of_appending(
     assert update_calls == sorted(update_calls)
     assert len(update_calls) >= 3
     assert update_calls == list(range(1, len(update_calls) + 1))
+
+
+def test_table_watch_names_a_lost_connection_in_its_display(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_qbit_backend(
+        client_error=QbitAuthenticationError("Login refused.")
+    )
+    _stop_after_n_sleeps(monkeypatch, 1)
+
+    result = runner.invoke(app, ["status", "--watch"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert "Login refused." in result.stdout
+    assert result.stderr == ""
 
 
 def test_table_watch_never_uses_transient_spinner_or_progress(

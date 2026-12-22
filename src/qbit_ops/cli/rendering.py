@@ -604,23 +604,20 @@ def build_status_renderable(
     }
     if snapshot.counts.unknown:
         transfer_rows["Unknown"] = snapshot.counts.unknown
+    rate_rows = {
+        "Download": format_byte_rate(snapshot.rates.download_bytes_per_second),
+        "Upload": format_byte_rate(snapshot.rates.upload_bytes_per_second),
+    }
+    if not snapshot.connected:
+        # Nothing was read: the zeros of the model are not measures.
+        transfer_rows = dict.fromkeys(transfer_rows, "unavailable")
+        rate_rows = dict.fromkeys(rate_rows, "unavailable")
     parts.append(_build_summary_table(transfer_rows, title="Transfers"))
+    parts.append(_build_summary_table(rate_rows, title="Rates"))
 
-    parts.append(
-        _build_summary_table(
-            {
-                "Download": format_byte_rate(
-                    snapshot.rates.download_bytes_per_second
-                ),
-                "Upload": format_byte_rate(
-                    snapshot.rates.upload_bytes_per_second
-                ),
-            },
-            title="Rates",
-        )
-    )
-
-    if snapshot.alerts:
+    # Without a connection, `status` has already written the failure to
+    # stderr; a watch writes nothing there.
+    if snapshot.alerts and (snapshot.connected or watch is not None):
         parts.append("")
         parts.append("[bold]Alerts[/bold]")
         for alert in snapshot.alerts:

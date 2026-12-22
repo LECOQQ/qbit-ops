@@ -5,11 +5,13 @@ import io
 import json
 import re
 
+import pytest
 from typer.testing import CliRunner
 
 from qbit_core.errors import QbitAuthenticationError
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import StatusExitCode
+from qbit_ops.config import ConfigError
 from tests.support import FakeQbitClient, make_torrent
 
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
@@ -115,6 +117,92 @@ def test_status_reports_unavailable_on_authentication_failure(
     assert result.exit_code == StatusExitCode.UNAVAILABLE
     assert "unavailable" in result.stdout
     assert "Authentication to qBittorrent failed." in result.stderr
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        {"client_error": QbitAuthenticationError("Login refused.")},
+        {"config_error": ConfigError("Login refused.")},
+    ],
+)
+@pytest.mark.parametrize(
+    ("output_format", "in_the_report"),
+    [("table", 0), ("json", 1), ("csv", 1)],
+)
+def test_status_names_a_failure_once(
+    runner: CliRunner,
+    configure_qbit_backend,
+    backend: dict[str, Exception],
+    output_format: str,
+    in_the_report: int,
+) -> None:
+    configure_qbit_backend(**backend)
+
+    result = runner.invoke(app, ["status", "--format", output_format])
+
+    assert result.exit_code == StatusExitCode.UNAVAILABLE
+    assert result.stderr.count("Login refused.") == 1
+    assert result.stdout.count("Login refused.") == in_the_report
+
+
+def test_status_without_a_connection_measures_nothing(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client_error=QbitAuthenticationError("Refused."))
+
+    payload = json.loads(
+        runner.invoke(app, ["status", "--format", "json"]).stdout
+    )
+    csv_text = runner.invoke(app, ["status", "--format", "csv"]).stdout
+    table = runner.invoke(app, ["status"]).stdout
+
+    assert set(payload["transfers"]) == {
+        "total",
+        "downloading",
+        "seeding",
+        "completed",
+        "stalled",
+        "checking",
+        "errored",
+        "unknown",
+    }
+    assert set(payload["rates"]) == {
+        "download_bytes_per_second",
+        "upload_bytes_per_second",
+    }
+    assert set(payload["transfers"].values()) == {None}
+    assert set(payload["rates"].values()) == {None}
+    measures = [
+        value
+        for section, _key, value in csv.reader(io.StringIO(csv_text))
+        if section in ("transfers", "rates")
+    ]
+    assert measures == [""] * 10
+    rows = dict(
+        line.split()[:2]
+        for line in table.splitlines()
+        if len(line.split()) >= 2
+    )
+    for label in ("Total", "Seeding", "Errors", "Download", "Upload"):
+        assert rows[label] == "unavailable"
+
+
+def test_status_keeps_a_measured_zero(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=[]))
+
+    payload = json.loads(
+        runner.invoke(app, ["status", "--format", "json"]).stdout
+    )
+    table = runner.invoke(app, ["status"]).stdout
+
+    assert set(payload["transfers"].values()) == {0}
+    assert set(payload["rates"].values()) == {0}
+    assert "unavailable" not in table
 
 
 def test_status_quiet_emits_no_stdout_when_healthy(

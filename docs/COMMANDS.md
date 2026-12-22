@@ -120,6 +120,9 @@ qbit-ops tui --small-caps-titles
 - 🔕 `status --quiet` prints nothing; the exit code carries the health
   (`0` healthy, `1` warning, `2` critical, `3` unavailable). It is
   refused with `--watch`, and with a `--format` other than the default.
+- 🔌 Without a connection, the transfer counts and rates of `status` are
+  `null` in JSON and JSONL, empty in CSV and `unavailable` in the table:
+  nothing was measured, so none of them reads `0`.
 - ⏱️ `--interval SECONDS` sets the refresh period of `status --watch`
   and of the TUI (default `5`). It must be a finite, positive number;
   `status --interval` without `--watch` is refused.
