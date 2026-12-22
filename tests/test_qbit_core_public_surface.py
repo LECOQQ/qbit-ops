@@ -150,7 +150,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         parse_percentage parse_rate parse_ratio parse_size
     """,
     "qbit_core.shared.private_file": """
-        write_private_text
+        private_mode_note write_private_text
     """,
     "qbit_core.shared.search": """
         SearchHit SearchMode SearchResults search_snapshots

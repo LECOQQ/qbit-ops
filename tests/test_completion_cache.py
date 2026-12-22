@@ -24,6 +24,7 @@ from qbit_ops.cli.completion_cache import (
     read_instance_vocabulary,
 )
 from qbit_ops.config import APP_ENV_FILE_VARIABLE
+from tests.support import use_windows_os
 
 HOST = "http://localhost:8080"
 CREDENTIALED_HOST = "http://admin:super-secret-password@localhost:8080"
@@ -243,6 +244,16 @@ def test_write_leaves_no_temporary_file_behind() -> None:
     assert [p.name for p in cache_file_path().parent.iterdir()] == [
         CACHE_FILENAME
     ]
+
+
+def test_the_cache_is_written_where_fchmod_does_not_exist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_windows_os(monkeypatch)
+
+    merge_instance_vocabulary(HOST, categories=["Movies"])
+
+    assert read_instance_vocabulary(HOST).categories == ("Movies",)
 
 
 def test_write_survives_a_read_only_cache_directory() -> None:

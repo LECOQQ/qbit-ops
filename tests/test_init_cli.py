@@ -27,6 +27,7 @@ from qbit_ops.config import (
     get_user_env_file,
     load_qbit_config,
 )
+from tests.support import use_windows_os
 
 HOST = "http://qbit.example:8080"
 USER = "operator"
@@ -235,6 +236,26 @@ def test_init_writes_the_three_answers_at_the_user_config_path(
     )
     assert str(isolated_target) in result.stdout
     assert REPOSITORY_NOTICE in result.stdout
+
+
+@pytest.mark.parametrize(("windows", "note"), [(False, " (0600)"), (True, "")])
+def test_init_promises_a_mode_only_where_it_means_something(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    windows: bool,
+    note: str,
+) -> None:
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+    if windows:
+        use_windows_os(monkeypatch)
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert f"Wrote {isolated_target}{note}\n" in result.stdout
+    assert load_qbit_config().host == HOST
 
 
 _KEY = "qbt_" + "init" + "-test-" + "marker"

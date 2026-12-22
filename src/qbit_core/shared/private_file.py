@@ -1,11 +1,19 @@
-"""Write a text file only its owner can read."""
+"""Write a text file only its owner can read, where file modes exist."""
 
 import os
 import secrets
 from contextlib import suppress
 from pathlib import Path
 
-__all__ = ["write_private_text"]
+__all__ = ["private_mode_note", "write_private_text"]
+
+
+def private_mode_note() -> str:
+    """Return what a success message may add about the file's mode.
+
+    Empty on Windows, where the mode restricts nobody.
+    """
+    return "" if os.name == "nt" else " (0600)"
 
 
 def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:
@@ -17,7 +25,8 @@ def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:
     interruption removes the temporary file and keeps any previous
     content. A symlink at `path` is replaced, never followed. A
     temporary name already taken raises `FileExistsError` and removes
-    nothing. Any `OSError` is raised as it is.
+    nothing. Any `OSError` is raised as it is. On Windows the mode
+    restricts nobody: the directory's permissions decide who reads.
     """
     temp_path = path.parent / f"{temp_prefix}{secrets.token_hex(16)}.tmp"
     try:
@@ -27,7 +36,9 @@ def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:
             encoding="utf-8",
             opener=lambda name, flags: os.open(name, flags, 0o600),
         ) as handle:
-            os.fchmod(handle.fileno(), 0o600)
+            # Missing on Windows before Python 3.13.
+            if hasattr(os, "fchmod"):
+                os.fchmod(handle.fileno(), 0o600)
             handle.write(text)
         os.replace(temp_path, path)
     except BaseException as error:

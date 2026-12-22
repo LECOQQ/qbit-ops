@@ -19,7 +19,7 @@ from qbit_core.features.backup import (
 )
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_torrent, use_windows_os
 
 TORRENT_HASH = "hash-a"
 
@@ -329,6 +329,27 @@ def test_export_output_is_0600_whatever_the_umask(
 
     assert result.exit_code == ExitCode.SUCCESS
     assert _mode(target) == 0o600
+    assert SENTINEL_ANNOUNCE in target.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("windows", "note"), [(False, " (0600)"), (True, "")])
+def test_export_promises_a_mode_only_where_it_means_something(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    windows: bool,
+    note: str,
+) -> None:
+    configure_qbit_backend(client=_secret_client())
+    target = tmp_path / "export.json"
+    if windows:
+        use_windows_os(monkeypatch)
+
+    result = runner.invoke(app, ["backup", "export", "--output", str(target)])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert f"Wrote {target}{note}\n" in result.stdout
     assert SENTINEL_ANNOUNCE in target.read_text(encoding="utf-8")
 
 
