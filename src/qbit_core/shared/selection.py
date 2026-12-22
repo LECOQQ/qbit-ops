@@ -34,6 +34,7 @@ from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     TorrentStateGroup,
     build_torrent_snapshot,
+    classify_torrent_direction,
     classify_torrent_state,
     is_stopped_state,
 )
@@ -741,7 +742,12 @@ def _matches_state(torrent: Any, filters: TorrentFilter) -> bool:
 
     if filters.states and group not in filters.states:
         return False
-    if group is not None and group in filters.states_excluded:
+    # Excluding a direction still excludes its stopped torrents: a narrower
+    # `--state` must never widen what `--exclude-state` leaves selected.
+    if state is not None and not {
+        group,
+        classify_torrent_direction(state),
+    }.isdisjoint(filters.states_excluded):
         return False
 
     if filters.completed is not None:

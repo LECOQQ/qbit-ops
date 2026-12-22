@@ -8,6 +8,11 @@ from typing import Any
 import pytest
 from qbittorrentapi import TorrentState
 
+from qbit_core.shared.selection import (
+    STATE_FILTER_VALUES,
+    TorrentFilter,
+    matches_cheap_filters,
+)
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
@@ -26,6 +31,77 @@ from tests.support import make_torrent
 )
 def test_every_known_qbittorrent_state_has_a_group(state: TorrentState) -> None:
     assert classify_torrent_state(state.value) != "unknown"
+
+
+_GROUP_BY_STATE = {
+    "error": "errored",
+    "missingFiles": "errored",
+    "uploading": "seeding",
+    "queuedUP": "seeding",
+    "forcedUP": "seeding",
+    "downloading": "downloading",
+    "metaDL": "downloading",
+    "forcedMetaDL": "downloading",
+    "queuedDL": "downloading",
+    "forcedDL": "downloading",
+    "stalledUP": "stalled",
+    "stalledDL": "stalled",
+    "checkingUP": "checking",
+    "checkingDL": "checking",
+    "checkingResumeData": "checking",
+    "allocating": "checking",
+    "moving": "checking",
+    "pausedUP": "stopped",
+    "pausedDL": "stopped",
+    "stoppedUP": "stopped",
+    "stoppedDL": "stopped",
+    "unknown": "unknown",
+}
+
+
+def test_group_table_covers_every_qbittorrent_state() -> None:
+    assert set(_GROUP_BY_STATE) == {state.value for state in TorrentState}
+
+
+@pytest.mark.parametrize(("state", "group"), _GROUP_BY_STATE.items())
+def test_state_filter_selects_a_torrent_under_its_group_only(
+    state: str, group: str
+) -> None:
+    torrent = make_torrent(state=state)
+
+    accepted = {
+        value
+        for value in STATE_FILTER_VALUES
+        if matches_cheap_filters(torrent, TorrentFilter(states=(value,)))
+    }
+
+    assert accepted == {group}
+
+
+@pytest.mark.parametrize(
+    ("state", "excluding_groups"),
+    [
+        ("pausedUP", {"stopped", "seeding"}),
+        ("stoppedUP", {"stopped", "seeding"}),
+        ("pausedDL", {"stopped", "downloading"}),
+        ("stoppedDL", {"stopped", "downloading"}),
+        ("uploading", {"seeding"}),
+    ],
+)
+def test_excluding_a_direction_still_excludes_its_stopped_torrents(
+    state: str, excluding_groups: set[str]
+) -> None:
+    torrent = make_torrent(state=state)
+
+    excluding = {
+        value
+        for value in STATE_FILTER_VALUES
+        if not matches_cheap_filters(
+            torrent, TorrentFilter(states_excluded=(value,))
+        )
+    }
+
+    assert excluding == excluding_groups
 
 
 def test_build_torrent_snapshot_reads_every_field() -> None:
@@ -162,10 +238,9 @@ def test_actively_uploading_torrent() -> None:
 
 
 def test_paused_download_is_not_reported_as_actively_downloading() -> None:
-    """Stays in the "downloading" state group while paused."""
     snapshot = _snapshot_with_state("pausedDL")
 
-    assert snapshot.state_group == "downloading"
+    assert snapshot.state_group == "stopped"
     assert snapshot.is_downloading is False
     assert snapshot.is_uploading is False
     assert snapshot.is_paused is True
@@ -175,7 +250,7 @@ def test_paused_download_is_not_reported_as_actively_downloading() -> None:
 def test_stopped_upload_5x_vocabulary_is_paused_not_uploading() -> None:
     snapshot = _snapshot_with_state("stoppedUP")
 
-    assert snapshot.state_group == "seeding"
+    assert snapshot.state_group == "stopped"
     assert snapshot.is_uploading is False
     assert snapshot.is_paused is True
     assert snapshot.is_active is False

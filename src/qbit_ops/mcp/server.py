@@ -36,19 +36,16 @@ server = MCPServer(
 )
 
 # Derived, never copied: a state token the classifier could not produce
-# (an old literal list here once included `stopped`, which does not
-# exist -- qBittorrent folds a stopped torrent back into `downloading`
-# or `seeding`) would tell the model an argument exists when it does
-# not, and `matched: 0` reads as "there are none" rather than "the
-# argument was wrong".
+# would tell the model an argument exists when it does not, and
+# `matched: 0` reads as "there are none" rather than "the argument was
+# wrong".
 _STATE_GROUPS = ", ".join(sorted(STATE_FILTER_VALUES))
 
 _FIND_TORRENTS_DESCRIPTION = (
     "Find torrents by state group, category and/or name fragment.\n\n"
     f"`state_group` is one of qbit-ops's canonical groups ({_STATE_GROUPS}). "
-    "There is no separate group for a stopped torrent: qBittorrent folds "
-    "a stopped download back into `downloading` and a stopped seed back "
-    "into `seeding`, so this is the complete vocabulary. `category` "
+    "A stopped torrent is in `stopped`, never in `downloading` or "
+    "`seeding`. `category` "
     "matches exactly, and is the axis the operator defines himself -- "
     "often what separates two torrents that look identical. Results are "
     "capped server-side; `matched` tells you how many exist beyond what "

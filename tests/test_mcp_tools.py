@@ -383,9 +383,9 @@ def test_find_rejects_an_unknown_state_group_like_aggregate_does() -> None:
     client = _library(1)
 
     with pytest.raises(ValueError):
-        tools.find_torrents(client, state_group="stopped")
+        tools.find_torrents(client, state_group="paused")
     with pytest.raises(ValueError):
-        tools.aggregate_stats(client, state_group="stopped")
+        tools.aggregate_stats(client, state_group="paused")
 
 
 def test_aggregate_totals_a_filtered_selection() -> None:

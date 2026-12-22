@@ -35,6 +35,7 @@ TorrentStateGroup = Literal[
     "stalled",
     "checking",
     "errored",
+    "stopped",
     "unknown",
 ]
 
@@ -104,9 +105,9 @@ def is_stalled_up_without_network_load(
 def classify_torrent_state(state: str) -> TorrentStateGroup:
     """Classify a raw qBittorrent torrent state into a status group.
 
+    A stopped torrent is `stopped`, never `seeding` or `downloading`.
     Handles the qBittorrent 4 (`paused*`) vs 5 (`stopped*`) naming split
-    by reusing `is_stopped_state` instead of re-deriving that rule, then
-    disambiguating direction from the `DL`/`UP` suffix.
+    by reusing `is_stopped_state` instead of re-deriving that rule.
     """
     if state in _ERRORED_STATES:
         return "errored"
@@ -119,13 +120,20 @@ def classify_torrent_state(state: str) -> TorrentStateGroup:
     if state in _DOWNLOADING_ACTIVE_STATES:
         return "downloading"
 
-    if is_stopped_state(state):
-        if state.endswith("UP"):
-            return "seeding"
-        if state.endswith("DL"):
-            return "downloading"
+    if is_stopped_state(state) and state.endswith(("UP", "DL")):
+        return "stopped"
 
     return "unknown"
+
+
+def classify_torrent_direction(state: str) -> TorrentStateGroup:
+    """`classify_torrent_state`, with a stopped torrent under the
+    direction it was going: what the status counters and
+    `--exclude-state` read."""
+    group = classify_torrent_state(state)
+    if group != "stopped":
+        return group
+    return "seeding" if state.endswith("UP") else "downloading"
 
 
 def get_torrent_state_group(torrent: Any) -> TorrentStateGroup:
@@ -142,9 +150,7 @@ def is_checking_state(state: str) -> bool:
 
 
 def is_actively_downloading_state(state: str) -> bool:
-    """True only while actually transferring -- narrower than
-    `classify_torrent_state(state) == "downloading"`, which also groups
-    a paused download (`pausedDL`/`stoppedDL`) under that direction."""
+    """True only while the download is running, never for a stopped one."""
     return state in _DOWNLOADING_ACTIVE_STATES
 
 
@@ -280,6 +286,7 @@ _STATE_LABELS: dict[TorrentStateGroup, str] = {
     "stalled": "Stalled",
     "checking": "Checking",
     "errored": "Error",
+    "stopped": "Stopped",
     "unknown": "Unknown",
 }
 
@@ -287,9 +294,8 @@ _STATE_LABELS: dict[TorrentStateGroup, str] = {
 def describe_torrent_state_label(state: str) -> str:
     """Classify a raw qBittorrent state into one human-readable label.
 
-    Checks `is_stopped_state` first -- `classify_torrent_state` folds a
-    stopped torrent into its seeding/downloading *direction* rather
-    than reporting it as stopped -- then `classify_torrent_state` for
+    Checks `is_stopped_state` first, so a stopped state with no known
+    direction still reads as stopped, then `classify_torrent_state` for
     every other group. The one classifier both a table cell and the
     local sort engine (`qbit_core.shared.sorting`) read, so the two can
     never disagree about the same torrent.
