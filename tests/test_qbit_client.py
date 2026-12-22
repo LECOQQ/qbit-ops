@@ -53,6 +53,7 @@ from qbit_core.qbit.client import (
     _DowngradeRedirectRefused,
     _masking_hook,
     _refuse_downgrade_redirect,
+    classify_recoverable_qbit_failure,
     create_qbit_client,
     is_qbit_error,
     is_refused_login,
@@ -370,13 +371,126 @@ def test_a_library_or_system_error_at_login_is_a_connection_error(
         "http://a b",
         "http://a..example",
         "http://::1:1",
+        "http://.example.invalid",
+        "http://*.invalid",
+        "http://é..invalid",
+        "http://" + "a" * 64 + ".invalid",
+        "http:127.0.0.1:1",
+        " http://127.0.0.1:1",
     ],
 )
 def test_a_malformed_address_asks_to_check_the_setting(host: str) -> None:
-    with pytest.raises(QbitConnectionError, match="QBIT_HOST"):
+    with pytest.raises(
+        QbitConnectionError, match="as the address of qBittorrent"
+    ) as raised:
         create_qbit_client(
             QbitConfig(host, "someone", "other"), request_timeout=0.3
         )
+
+    failure = classify_recoverable_qbit_failure(raised.value)
+    assert failure is not None
+    assert failure.code == "configuration_invalid"
+
+
+_PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+def _set_proxy(
+    monkeypatch: pytest.MonkeyPatch, variable: str, value: str
+) -> None:
+    for name in _PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setenv(variable, value)
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        "http://[",
+        "http://127.0.0.1:abc",
+        "http://",
+        "ftp://127.0.0.1:1",
+        "socks5://127.0.0.1:1",
+        f"someone:{_SECRET}@",
+        f"http://someone:{_SECRET}@",
+        f"socks5://someone:{_SECRET}@",
+        f"http://{_SECRET}@",
+        "http://:@",
+    ],
+    ids=[
+        "open-bracket",
+        "bad-port",
+        "no-host",
+        "unknown-scheme",
+        "socks-without-support",
+        "userinfo-no-scheme",
+        "userinfo-no-host",
+        "socks-userinfo-no-host",
+        "user-only-no-host",
+        "empty-userinfo-no-host",
+    ],
+)
+@pytest.mark.parametrize(
+    ("variable", "host"),
+    [
+        ("HTTP_PROXY", "http://127.0.0.1:1"),
+        ("HTTP_PROXY", "127.0.0.1:1"),
+        ("HTTP_PROXY", "//127.0.0.1:1"),
+        ("HTTPS_PROXY", "https://127.0.0.1:1"),
+        ("ALL_PROXY", "https://127.0.0.1:1"),
+    ],
+    ids=["http", "no-scheme", "double-slash", "https", "all"],
+)
+def test_a_proxy_that_cannot_be_used_is_a_connection_failure(
+    monkeypatch: pytest.MonkeyPatch, variable: str, host: str, proxy: str
+) -> None:
+    """The address reads: the failure is not the setting's."""
+    _set_proxy(monkeypatch, variable, proxy)
+
+    error = _refusal(QbitConfig(host, "someone", "other"))
+
+    assert type(error) is QbitConnectionError
+    # A `//` head is not split: the setting is named instead.
+    shown = "the address in QBIT_HOST" if host[0] == "/" else "127.0.0.1:1"
+    assert str(error) == f"Unable to connect to qBittorrent at {shown}."
+    failure = classify_recoverable_qbit_failure(error)
+    assert failure is not None
+    assert failure.code == "qbittorrent_unavailable"
+    trace = "".join(traceback.format_exception(error))
+    assert "UNMISTAKABLE" not in trace
+
+
+def test_a_programming_error_behind_a_working_proxy_stays_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_proxy(monkeypatch, "HTTP_PROXY", "http://someone:pw@127.0.0.1:2")
+
+    def _request(*_: Any, **__: Any) -> Any:
+        raise TypeError("boom")
+
+    monkeypatch.setattr("requests.Session.request", _request)
+
+    with pytest.raises(TypeError):
+        create_qbit_client(QbitConfig("http://127.0.0.1:1", "someone", "x"))
+
+
+@pytest.mark.parametrize("location", ["http://[", "http://127.0.0.1:abc"])
+def test_an_unreadable_redirect_is_not_a_bad_address(
+    login_server: _LoginServer, location: str
+) -> None:
+    login_server.status = 302
+    login_server.location = location
+
+    error = _refusal(login_server.config)
+
+    assert type(error) is QbitConnectionError
+    assert str(error) == (
+        f"Unable to connect to qBittorrent at 127.0.0.1:{login_server.port}."
+    )
+    failure = classify_recoverable_qbit_failure(error)
+    assert failure is not None
+    assert failure.code == "qbittorrent_unavailable"
 
 
 def test_importing_qbit_client_module_creates_no_client() -> None:
@@ -1285,6 +1399,7 @@ class _LoginServer:
     port: int
     status: int = 200
     body: bytes = b"Ok."
+    location: str | None = None
     requests: list[tuple[str, str]] = field(default_factory=list)
 
     @property
@@ -1311,6 +1426,8 @@ def login_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_LoginServer]:
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
             answer.requests.append((self.command, self.path))
             self.send_response(answer.status)
+            if answer.location:
+                self.send_header("Location", answer.location)
             self.send_header("Content-Length", str(len(answer.body)))
             self.end_headers()
             self.wfile.write(answer.body)
