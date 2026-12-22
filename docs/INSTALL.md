@@ -35,6 +35,33 @@ uv tool install "qbit-ops[mcp]"
 pipx install "qbit-ops[mcp]"
 ```
 
+## 🪟 On Windows
+
+Windows is supported with Python 3.12 or newer. CI runs on Linux only:
+nothing in this section has been verified on a real Windows machine.
+
+Install [from PyPI](#-from-pypi), with `uv` or `pipx`, then in
+PowerShell:
+
+```powershell
+qbit-ops init
+qbit-ops status
+qbit-ops --install-completion
+```
+
+The install script below is a POSIX shell script and Homebrew does not
+run on Windows. The Docker commands below are written for a POSIX shell.
+
+`qbit-ops init` and the TUI's first setup save the connection to
+`%USERPROFILE%\.config\qbit-ops\.env`, or under `XDG_CONFIG_HOME` when
+that variable is set. It holds your password or API key in plain text.
+Windows has no file mode `0600`, and qbit-ops sets no permission on the
+file: who can read it depends on the permissions of its folder, which
+by default come from your user folder. The same holds for the
+completion cache, and for a `backup export --output` file, which
+contains your tracker passkeys and takes the permissions of the folder
+you write it to.
+
 ## 📥 With the install script
 
 For a machine with none of the above yet - no `uv`, `pipx`, Homebrew or
@@ -112,9 +139,9 @@ whose values are a fixed set all complete; an upgrade needs no
 reinstall. Your own categories, tags and tracker hosts complete too,
 from a cache that fills as you use the tool. It is one file,
 `completion.json`, in `$XDG_CACHE_HOME/qbit-ops/` (`~/.cache/qbit-ops/`
-by default), readable by you only. An older
-`.qbit-ops-completion-cache.json` next to a `.env` is no longer read:
-delete it by hand.
+by default), readable by you only (not so [on Windows](#-on-windows)).
+An older `.qbit-ops-completion-cache.json` next to a `.env` is no longer
+read: delete it by hand.
 
 ## ⬆️ Upgrading
 

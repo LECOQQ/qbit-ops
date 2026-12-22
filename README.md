@@ -78,9 +78,11 @@ qbit-ops init
 ```
 
 It asks for the host, user and password, **tests them before writing**,
-and saves to `~/.config/qbit-ops/.env` with mode `0600`. `qbit-ops tui`
-opens the same form when nothing is configured yet, and `ctrl+o` reopens
-it later to point at a different instance without restarting.
+and saves to `~/.config/qbit-ops/.env` with mode `0600` (not
+[on Windows](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md#-on-windows)).
+`qbit-ops tui` opens the same form when nothing is configured yet, and
+`ctrl+o` reopens it later to point at a different instance without
+restarting.
 
 Where there is no terminal - a script, a container - set the three
 variables instead, and skip `init` entirely:
