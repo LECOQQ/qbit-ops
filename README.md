@@ -23,7 +23,8 @@ seedbox by accident.**
 
 Inspect, diagnose and automate qBittorrent at a scale too big to manage by hand - and see exactly what a change will touch before it touches anything.
 
-> ✨ Featured in [Self-Host Weekly](https://selfh.st/weekly/2026-08-07/) by selfh.st.
+> ✨ Featured in [Self-Host Weekly](https://selfh.st/weekly/2026-08-07/) by selfh.st,
+> and listed on [Up For Grabs](https://up-for-grabs.net/#/filters?tags=qbittorrent).
 
 ![qbit-ops TUI demo](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-demo.gif)
 
@@ -447,6 +448,8 @@ make check
 ```
 
 See [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md).
+
+🙋 First contribution? Issues labeled [`good first issue`](https://github.com/LECOQQ/qbit-ops/labels/good%20first%20issue) are the place to start; qbit-ops is also listed on [Up For Grabs](https://up-for-grabs.net/).
 
 ⭐ If you found qbit-ops useful, a star would help other people find it.
 

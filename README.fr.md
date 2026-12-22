@@ -1,4 +1,4 @@
-<!-- translates: README.md f3fa17c11132 -->
+<!-- translates: README.md c8f10db5b2a6 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -24,7 +24,8 @@ seedbox par accident.**
 
 Inspectez, diagnostiquez et automatisez qBittorrent à une échelle qui dépasse la gestion à la main, et voyez exactement ce qu'un changement va toucher avant qu'il ne touche à quoi que ce soit.
 
-> ✨ Présenté dans [Self-Host Weekly](https://selfh.st/weekly/2026-08-07/) par selfh.st.
+> ✨ Présenté dans [Self-Host Weekly](https://selfh.st/weekly/2026-08-07/) par selfh.st,
+> et référencé sur [Up For Grabs](https://up-for-grabs.net/#/filters?tags=qbittorrent).
 
 ![Démo de la TUI de qbit-ops](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-demo.gif)
 
@@ -204,6 +205,8 @@ invalide et ce qui a vraiment été appliqué.
 | [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/) | Versions de qBittorrent testées. |
 | [MCP server](https://lecoqq.github.io/qbit-ops/MCP/) | Le serveur MCP expérimental. |
 | [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Contribuer, y compris avec un agent. |
+
+🙋 Une première contribution ? Les issues étiquetées [`good first issue`](https://github.com/LECOQQ/qbit-ops/labels/good%20first%20issue) sont le bon point de départ ; qbit-ops est aussi référencé sur [Up For Grabs](https://up-for-grabs.net/).
 
 ⭐ Si qbit-ops vous a été utile, une étoile aiderait d'autres personnes à le trouver.
 
