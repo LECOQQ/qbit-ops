@@ -22,11 +22,13 @@ underscore name, is internal.
 | `qbit_core` | `QbitConfig`, `create_qbit_client`, the error classes, `__version__` |
 | `qbit_core.instances` | `QbitInstance`, `instances_from_environment`, `validate_instance_name` |
 | `qbit_core.features.transfer` | read and change global speed limits and the alternative mode |
-| `qbit_core.features.torrents` | bulk pause/resume by hash |
+| `qbit_core.features.torrents` | select (`build_torrent_filter`, `select_torrents`), search (`search_torrents`), inspect (`inspect_torrent`, `inspect_filtered_torrents`), plan and apply bulk actions (`plan_bulk_torrent_action`, `apply_bulk_torrent_action`), pause and resume by hash |
+| `qbit_core.features.trackers` | inspect and export tracker usage (`inspect_tracker`, `export_tracker_state`), plan and apply tracker changes (`plan_tracker_*`, `apply_tracker_*`), redact announce URLs |
 | `qbit_core.qbit.protocols` | the narrow client protocols the functions above are typed against |
 
 `tests/test_qbit_core_public_surface.py` fails when a consumer imports a
-name that a module's `__all__` does not declare.
+name that a module's `__all__` does not declare, and when a declared name
+is removed.
 
 ## 🔒 Stability
 

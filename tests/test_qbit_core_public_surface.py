@@ -6,9 +6,7 @@
 Before this, "public" meant only "no leading underscore" -- an ambient
 default nobody had to declare, so nothing could ever drift from it.
 
-Two things are checked, both derived from real source (never a
-hand-copied name list, so this cannot silently go stale the way a
-one-off audit count does):
+Two things are checked against real source:
 
 - every name a declared `__all__` lists actually exists on the module
   (catches a typo or a stale entry after a rename);
@@ -16,9 +14,8 @@ one-off audit count does):
   a module that declares `__all__` is covered by it (catches a new,
   undeclared dependency creeping into the surface).
 
-`qbit_core.features.trackers` is excluded: it belongs to a parallel
-work-item this round (tracker domain) and
-is deliberately left out of scope here.
+A third one compares every `__all__` with `_FROZEN_SURFACE`: a name
+nothing in this repository imports would otherwise leave unseen.
 """
 
 from __future__ import annotations
@@ -36,8 +33,145 @@ CORE_PACKAGE_DIR = Path(qbit_core.__file__).parent
 APP_PACKAGE_DIR = Path(qbit_ops.__file__).parent
 WHEEL_TEST_FILE = Path(__file__).parent / "test_qbit_core_isolated_wheel.py"
 
-# Deliberately excluded -- see module docstring.
-_OUT_OF_SCOPE_MODULES = {"qbit_core.features.trackers"}
+# Every public name, per module. A new name is one more word here; a name
+# leaves only in a release that announces it (docs/LIBRARY.md).
+_FROZEN_SURFACE: dict[str, str] = {
+    "qbit_core": """
+        InvalidInputError QbitAuthenticationError QbitBannedError QbitConfig
+        QbitConnectionError QbitCoreError __version__ create_qbit_client
+    """,
+    "qbit_core.config": """
+        ANY_CREDENTIALS API_KEY_VARIABLE CONNECTION_VARIABLES HOST_VARIABLE
+        PASSWORD_VARIABLE QbitConfig USER_VARIABLE credential_names
+        normalize_value validate_api_key
+    """,
+    "qbit_core.errors": """
+        AppError ErrorCategory InvalidInputError QbitAuthenticationError
+        QbitBannedError QbitConnectionError require_non_blank
+    """,
+    "qbit_core.features.backup": """
+        BackupExportError BackupRestorePlan BackupRestoreResult
+        apply_backup_restore diff_backup_exports export_instance_state
+        has_backup_diff load_export_file plan_backup_restore
+        redact_backup_diff write_export_file
+    """,
+    "qbit_core.features.connection_setup": """
+        ConnectionAttempt DEFAULT_HOST DEFAULT_USERNAME ENV_FILE_MODE
+        EnvFileExistsError MaskingSource build_connection_config
+        detect_masking_sources try_connection write_connection_env_file
+    """,
+    "qbit_core.features.doctor": """
+        CheckStatus ConnectionOutcome DoctorReport collect_doctor_report
+        doctor_exit_code doctor_report_to_csv_rows doctor_report_to_json_dict
+    """,
+    "qbit_core.features.explain": """
+        Evidence ExplanationFinding ExplanationReport ExplanationSeverity
+        build_torrent_explanation explain_torrent explain_tracker
+        explanation_exit_code explanation_report_to_dict
+    """,
+    "qbit_core.features.stats": """
+        LibraryStats TorrentStatsReport collect_torrent_stats
+        stats_report_to_csv_rows stats_report_to_dict validate_stats_request
+    """,
+    "qbit_core.features.status": """
+        Health InstanceStats ServerStateCache StatusSnapshot TransferRates
+        build_status_snapshot_from_data build_unavailable_snapshot
+        collect_instance_stats collect_instance_stats_delta
+        collect_status_snapshot redact_host snapshot_to_csv_rows
+        snapshot_to_json_dict status_exit_code watch_status
+    """,
+    "qbit_core.features.torrent_import": """
+        TorrentImportError TorrentImportPlan TorrentImportResult
+        apply_torrent_import plan_torrent_import
+    """,
+    "qbit_core.features.torrents": """
+        BulkHashActionResult BulkTorrentActionPlan HashActionOutcome
+        HashActionStatus TRACKER_HEALTH_FILTER_VALUES TorrentBulkAction
+        apply_bulk_torrent_action build_bulk_action_plan_from_snapshot
+        build_torrent_filter get_peer_discovery_details
+        get_safe_tracker_details inspect_filtered_torrents inspect_torrent
+        known_tags list_category_usage list_torrent_snapshots
+        pause_torrents_by_hash plan_bulk_torrent_action
+        resolve_category_availability resume_torrents_by_hash search_torrents
+        select_torrents select_torrents_from_items
+    """,
+    "qbit_core.features.tracker_status": """
+        TRACKER_STATUS_CSV_FIELDNAMES TrackerSortField TrackerStatusReport
+        collect_tracker_status parse_tracker_sort_field
+        sort_tracker_aggregates tracker_status_exit_code
+        tracker_status_report_to_csv_rows tracker_status_report_to_dict
+    """,
+    "qbit_core.features.trackers": """
+        AmbiguousSourceError PASSKEY_PLACEHOLDER PasskeyReplacementChange
+        PasskeyReplacementPlan SafeTrackerIdentity TrackerAdditionChange
+        TrackerAdditionPlan TrackerHealth TrackerMatchMode
+        TrackerRemovalChange TrackerRemovalPlan TrackerReplacementChange
+        TrackerReplacementPlan apply_tracker_addition
+        apply_tracker_passkey_replacement apply_tracker_removal
+        apply_tracker_replacement describe_tracker_url export_tracker_state
+        fill_passkey_template inspect_tracker make_control_characters_visible
+        normalize_tracker_host plan_tracker_addition
+        plan_tracker_passkey_replacement plan_tracker_removal
+        plan_tracker_replacement redact_tracker_identity
+        sanitize_tracker_text tracker_host_or_none
+    """,
+    "qbit_core.features.transfer": """
+        SpeedLimits TransferInfo TransferSettings read_transfer_info
+        read_transfer_settings set_alternative_limits set_alternative_mode
+        set_global_limits
+    """,
+    "qbit_core.features.version": """
+        VersionReport collect_version_report version_report_to_json_dict
+    """,
+    "qbit_core.instances": """
+        DEFAULT_INSTANCE_NAME INSTANCES_VARIABLE QbitInstance
+        instances_from_environment validate_instance_name
+    """,
+    "qbit_core.qbit.client": """
+        create_qbit_client is_qbit_error is_request_refused
+    """,
+    "qbit_core.qbit.fields": """
+        get_field_as_int get_field_as_string get_field_as_tag_list
+        get_transfer_rates
+    """,
+    "qbit_core.qbit.protocols": """
+        QbitClient QbitTransferReader QbitTransferSettingsMutator
+        QbitTransferSettingsReader
+    """,
+    "qbit_core.shared.execution": """
+        ExecutionDecision ExecutionPolicy MUTATION_RISK MutationOperation
+        MutationStatus
+    """,
+    "qbit_core.shared.inspection": """
+        select_and_inspect
+    """,
+    "qbit_core.shared.parsers": """
+        parse_duration parse_percentage parse_rate parse_ratio parse_size
+    """,
+    "qbit_core.shared.private_file": """
+        write_private_text
+    """,
+    "qbit_core.shared.search": """
+        SearchHit SearchMode SearchResults search_snapshots
+    """,
+    "qbit_core.shared.selection": """
+        AmbiguousTorrentHashError Range ResolvedTorrent STATE_FILTER_VALUES
+        Selection SelectionRequest TorrentFilter describe_torrent_filter
+        format_category_label normalize_tokens torrent_filter_to_dict
+        validate_selection_request
+    """,
+    "qbit_core.shared.small_caps": """
+        SMALL_CAPS UNMAPPABLE_LETTERS to_small_caps
+    """,
+    "qbit_core.shared.sorting": """
+        SortDirection SortField SortOrder TorrentSortField
+        parse_torrent_sort_field sort_torrent_snapshots
+    """,
+    "qbit_core.shared.torrent_states": """
+        TorrentSnapshot build_torrent_snapshot classify_torrent_state
+        describe_torrent_state_label is_stopped_state
+    """,
+}
 
 
 def _qbit_core_module_names() -> list[str]:
@@ -46,7 +180,7 @@ def _qbit_core_module_names() -> list[str]:
         qbit_core.__path__, prefix=f"{qbit_core.__name__}."
     ):
         names.append(module_info.name)
-    return sorted(n for n in names if n not in _OUT_OF_SCOPE_MODULES)
+    return sorted(names)
 
 
 def _imports_from_qbit_core(source: str) -> dict[str, set[str]]:
@@ -109,6 +243,25 @@ def test_every_declared_all_entry_exists_on_its_module() -> None:
         assert not missing, f"{module_name}.__all__ names missing: {missing}"
 
 
+def test_the_declared_surface_matches_the_frozen_snapshot() -> None:
+    declared = {
+        f"{module_name}.{name}"
+        for module_name in _qbit_core_module_names()
+        for name in getattr(importlib.import_module(module_name), "__all__", ())
+    }
+    frozen = {
+        f"{module_name}.{name}"
+        for module_name, names in _FROZEN_SURFACE.items()
+        for name in names.split()
+    }
+
+    removed, added = sorted(frozen - declared), sorted(declared - frozen)
+    assert not removed and not added, (
+        f"public names removed from qbit_core: {removed}; "
+        f"new ones to record in _FROZEN_SURFACE: {added}"
+    )
+
+
 def test_qbit_ops_and_waitarr_only_use_the_declared_surface() -> None:
     consumption: dict[str, set[str]] = defaultdict(set)
     for module, names in _qbit_ops_consumption().items():
@@ -118,8 +271,6 @@ def test_qbit_ops_and_waitarr_only_use_the_declared_surface() -> None:
 
     violations: dict[str, set[str]] = {}
     for module_name, used_names in consumption.items():
-        if module_name in _OUT_OF_SCOPE_MODULES:
-            continue
         module = importlib.import_module(module_name)
         declared = getattr(module, "__all__", None)
         if declared is None:
@@ -150,8 +301,6 @@ def test_every_consumed_module_declares_a_surface() -> None:
 
     undeclared_modules = []
     for module_name in consumption:
-        if module_name in _OUT_OF_SCOPE_MODULES:
-            continue
         module = importlib.import_module(module_name)
         if getattr(module, "__all__", None) is None:
             undeclared_modules.append(module_name)

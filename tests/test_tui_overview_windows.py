@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import pytest
 from rich.text import Text
+from textual.app import App, ComposeResult
 
+from qbit_core.features.doctor import _SMALL_CAPS_TITLES
+from qbit_core.shared.small_caps import to_small_caps
 from qbit_ops.tui.formatting import (
     _TRACKER_GLYPHS,
     DOWN_RATE_ACCENT,
@@ -24,6 +27,7 @@ from qbit_ops.tui.state import (
     TrackerActivityKind,
     build_tracker_breakdown,
 )
+from qbit_ops.tui.widgets.overview import OverviewPanel
 from qbit_ops.tui.widgets.overview_windows import (
     TRACKER_ACTIVITY_GLYPHS,
     TRACKERS_DISCLAIMER,
@@ -360,3 +364,19 @@ def test_fold_max_lines_is_configurable() -> None:
     items = ["a 1", "b 2"]
     assert _fold(items, budget=6, max_lines=1) is None
     assert _fold(items, budget=6, max_lines=2) == ["a 1", "b 2"]
+
+
+async def test_the_doctor_names_the_window_titles_the_overview_draws() -> None:
+    class _Overview(App[None]):
+        def compose(self) -> ComposeResult:
+            yield OverviewPanel(small_caps=True)
+
+    app = _Overview()
+    async with app.run_test():
+        drawn = {
+            widget.border_title
+            for widget in app.query("*")
+            if widget.border_title
+        }
+
+    assert drawn == {to_small_caps(title) for title in _SMALL_CAPS_TITLES}
