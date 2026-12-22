@@ -120,6 +120,7 @@ from qbit_ops.cli.selector_options import (
     build_filter_from_options,
 )
 from qbit_ops.cli.validation import (
+    format_metavar,
     validate_category_name,
     validate_format_support,
     validate_hash_option,
@@ -127,6 +128,8 @@ from qbit_ops.cli.validation import (
     validate_sort_option,
     validate_tag_names,
 )
+
+_TABLE_JSON = format_metavar("torrents_pause")
 
 torrents_app = typer.Typer(help="Inspect qBittorrent torrents.")
 category_app = typer.Typer(help="Bulk category assignment.")
@@ -797,6 +800,7 @@ def inspect_qbit_torrent(
         typer.Option(
             "--format",
             help="Output format.",
+            metavar=format_metavar("torrents_inspect"),
         ),
     ] = OutputFormat.table,
 ) -> None:
@@ -1133,7 +1137,7 @@ def pause(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -1235,7 +1239,7 @@ def resume(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -1337,7 +1341,7 @@ def start(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -1439,7 +1443,7 @@ def reannounce(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -1556,7 +1560,7 @@ def delete(
     ] = False,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -1677,7 +1681,7 @@ def category_set(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -1787,7 +1791,7 @@ def category_clear(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -1894,7 +1898,7 @@ def tag_add(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -2008,7 +2012,7 @@ def tag_remove(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -2121,7 +2125,7 @@ def throttle(
     dry_run: DryRunOption = True,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
@@ -2246,7 +2250,7 @@ def import_torrents(
     ] = False,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
     ] = OutputFormat.table,
 ) -> None:
     """Import .torrent files from a file, directory, or .zip archive.

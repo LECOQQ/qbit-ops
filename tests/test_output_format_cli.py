@@ -171,6 +171,20 @@ def test_command_help_exposes_format_not_output(
     assert "--output" not in result.stdout
 
 
+@pytest.mark.parametrize("command_id", sorted(COMMAND_PATH))
+def test_command_help_lists_only_the_formats_it_accepts(
+    runner: CliRunner,
+    command_id: str,
+) -> None:
+    result = runner.invoke(app, [*COMMAND_PATH[command_id], "--help"])
+
+    listed = re.search(r"--format\s+[\[<]([a-z|]+)[\]>]", result.stdout)
+    assert listed is not None, result.stdout
+    assert set(listed[1].split("|")) == {
+        output_format.value for output_format in FORMAT_SUPPORT[command_id]
+    }
+
+
 @pytest.mark.parametrize(
     "command_id", sorted(set(COMMAND_ARGV) - _WRITES_AN_OUTPUT_FILE)
 )

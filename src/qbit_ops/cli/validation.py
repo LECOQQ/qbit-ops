@@ -75,6 +75,12 @@ FORMAT_SUPPORT: dict[str, frozenset[OutputFormat]] = {
 }
 
 
+def format_metavar(command: str) -> str:
+    """The `--format` values `command` accepts, as its help lists them."""
+    supported = FORMAT_SUPPORT[command]
+    return f"<{'|'.join(f for f in OutputFormat if f in supported)}>"
+
+
 def validate_format_support(
     command_id: str,
     output_format: OutputFormat,

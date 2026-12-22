@@ -84,6 +84,7 @@ from qbit_ops.cli.selector_options import (
     build_filter_from_options,
 )
 from qbit_ops.cli.validation import (
+    format_metavar,
     validate_format_support,
     validate_sort_option,
 )
@@ -1186,6 +1187,7 @@ def export_trackers(
         typer.Option(
             "--format",
             help="Output format.",
+            metavar=format_metavar("trackers_export"),
         ),
     ] = OutputFormat.table,
 ) -> None:

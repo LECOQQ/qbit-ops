@@ -29,7 +29,7 @@ from qbit_ops.cli.commands._shared import (
 from qbit_ops.cli.commands.trackers import TrackerMatchModeOption
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.rendering import OutputFormat
-from qbit_ops.cli.validation import validate_format_support
+from qbit_ops.cli.validation import format_metavar, validate_format_support
 
 backup_app = typer.Typer(help="Export qBittorrent state.")
 
@@ -63,6 +63,7 @@ def export_backup(
                 "Output format (table by default; json with --output, "
                 "where only json and jsonl apply)."
             ),
+            metavar=format_metavar("backup_export"),
         ),
     ] = None,
     match: Annotated[
@@ -184,6 +185,7 @@ def diff_backup(
         typer.Option(
             "--format",
             help="Output format.",
+            metavar=format_metavar("backup_diff"),
         ),
     ] = OutputFormat.table,
     reveal_sensitive: Annotated[
@@ -254,7 +256,11 @@ def restore_backup(
     ] = False,
     output_format: Annotated[
         OutputFormat,
-        typer.Option("--format", help="Output format."),
+        typer.Option(
+            "--format",
+            help="Output format.",
+            metavar=format_metavar("backup_restore"),
+        ),
     ] = OutputFormat.table,
 ) -> None:
     """Additively restore category/tags/trackers from an export.

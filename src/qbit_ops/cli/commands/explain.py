@@ -16,7 +16,7 @@ from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExplainExitCode
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import REPORT_TRACKER_FILTER_HELP
-from qbit_ops.cli.validation import validate_format_support
+from qbit_ops.cli.validation import format_metavar, validate_format_support
 
 explain_app = typer.Typer(
     help="Explain torrent or tracker state using deterministic evidence."
@@ -41,6 +41,7 @@ def explain_torrent_command(
         typer.Option(
             "--format",
             help="Output format.",
+            metavar=format_metavar("explain_torrent"),
         ),
     ] = OutputFormat.table,
 ) -> None:
@@ -103,6 +104,7 @@ def explain_tracker_command(
         typer.Option(
             "--format",
             help="Output format.",
+            metavar=format_metavar("explain_tracker"),
         ),
     ] = OutputFormat.table,
 ) -> None:

@@ -9,7 +9,7 @@ from qbit_ops import __version__, app_services
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.rendering import OutputFormat
-from qbit_ops.cli.validation import validate_format_support
+from qbit_ops.cli.validation import format_metavar, validate_format_support
 from qbit_ops.config import ConfigError
 
 
@@ -43,6 +43,7 @@ def register(app: typer.Typer) -> None:
             typer.Option(
                 "--format",
                 help="Output format.",
+                metavar=format_metavar("version"),
             ),
         ] = OutputFormat.table,
     ) -> None:
