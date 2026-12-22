@@ -21,12 +21,13 @@ def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:
 
     A temporary file with a random name is created exclusively in the
     destination directory, forced to `0600` before the first byte
-    whatever the umask, then `os.replace()`d over `path`: a failure or an
-    interruption removes the temporary file and keeps any previous
-    content. A symlink at `path` is replaced, never followed. A
-    temporary name already taken raises `FileExistsError` and removes
-    nothing. Any `OSError` is raised as it is. On Windows the mode
-    restricts nobody: the directory's permissions decide who reads.
+    whatever the umask, then `os.replace()`d over `path`: a failure keeps
+    any previous content and removes the temporary file when it can,
+    but a killed process (`SIGTERM`, `SIGKILL`) leaves it behind. A
+    symlink at `path` is replaced, never followed. A temporary name
+    already taken raises `FileExistsError` and removes nothing. Any
+    `OSError` is raised as it is. On Windows the mode restricts nobody:
+    the directory's permissions decide who reads.
     """
     temp_path = path.parent / f"{temp_prefix}{secrets.token_hex(16)}.tmp"
     try:

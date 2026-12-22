@@ -77,9 +77,9 @@ def export_backup(
         typer.Option(
             "--output",
             help=(
-                "Write the export to this file (created 0600, replaced "
-                "atomically) instead of printing it. Only a summary "
-                "reaches stdout."
+                "Write the export to this file (created 0600 except on "
+                "Windows, replaced atomically) instead of printing it. "
+                "Only a summary reaches stdout."
             ),
         ),
     ] = None,
@@ -89,7 +89,8 @@ def export_backup(
     The export holds the raw tracker announce URLs, including your
     personal tracker keys (passkeys): keep the file like a password.
     Prefer `--output FILE` over redirecting stdout, which would create
-    the file with your default permissions.
+    the file with your default permissions. On Windows, either way the
+    file takes its folder's permissions.
     """
     if output is not None and output_format == OutputFormat.table:
         error_boundary.fail(

@@ -212,8 +212,8 @@ def _read_cache_document() -> dict[str, Any]:
 def _write_cache_document(document: dict[str, Any]) -> None:
     """Write `document` to the cache file, tolerating a write failure.
 
-    The file is written by `write_private_text` (`0600`, atomic, no
-    leftover); the directory is created `0700` when it is missing.
+    The file is written by `write_private_text` (`0600`, atomic); the
+    directory is created `0700` when it is missing.
     Writing the cache is a side effect of a command that already
     succeeded at its real purpose, so any I/O failure here (a full
     disk, a read-only directory, a file where the directory should be)
