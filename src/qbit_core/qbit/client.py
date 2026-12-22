@@ -49,6 +49,9 @@ _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
 _LOGIN_PATH = "/auth/login"
+# What a network can do to a request: `requests` errors are `OSError`s, a
+# malformed address is a `ValueError`. Anything else is a defect.
+_LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
 
 
 def create_qbit_client(
@@ -119,7 +122,7 @@ def create_qbit_client(
 
     try:
         client.auth_log_in()
-    except Exception as error:
+    except _LOGIN_ERRORS as error:
         if isinstance(error, qbittorrentapi.HTTP403Error):
             # What qBittorrent answers a login with once it has banned the
             # address. Its text and the library's cause stay out: neither
@@ -218,7 +221,7 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
     """
     try:
         version = client.app_web_api_version()
-    except Exception as error:
+    except _LOGIN_ERRORS as error:
         if isinstance(
             error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
         ):
@@ -244,10 +247,26 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
         )
 
 
+class _InvalidAddress(QbitConnectionError):
+    """The address cannot be read: another attempt changes nothing."""
+
+
 def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
-    """The exception that tells the caller why no answer came back."""
+    """The exception that tells the caller why no answer came back, or the
+    programming error that the library reported as a connection error."""
     if isinstance(error, _DowngradeRedirectRefused):
         return QbitConnectionError(str(error))
+    # The library wraps whatever a request raised in a connection error.
+    raised: BaseException = error
+    if isinstance(error, qbittorrentapi.APIConnectionError):
+        raised = error.__context__ or error
+    if isinstance(raised, ValueError):
+        return _InvalidAddress(
+            f"The address of qBittorrent at {_without_credentials(config.host)}"
+            f" cannot be used. Check {HOST_VARIABLE}."
+        )
+    if isinstance(raised, Exception) and not isinstance(raised, _LOGIN_ERRORS):
+        return raised
     if isinstance(error, qbittorrentapi.APIConnectionError):
         shown = _without_credentials(config.host)
         if _certificate_refused(error):
