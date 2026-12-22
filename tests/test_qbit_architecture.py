@@ -234,7 +234,7 @@ def _raw_measure_reads(source: str) -> list[tuple[str, str]]:
             return False
         func = node.func
         name = getattr(func, "id", getattr(func, "attr", None))
-        name = aliases.get(name, name)
+        name = aliases.get(str(name), name)
         if name not in _READERS:
             return False
         keywords = [
