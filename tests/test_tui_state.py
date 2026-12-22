@@ -7,6 +7,7 @@ event loop. Interface-level (Pilot) tests live in `tests/test_tui_app.py`.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 from typing import Any, cast
 
@@ -372,6 +373,51 @@ def test_reset_connection_drops_the_old_instance_tracker_details() -> None:
     assert controller.state.focused_hash == torrent_hash
     assert controller.state.focused_tracker_details is None
     assert controller.state.focused_details_fetched_at is None
+
+
+def test_reset_connection_drops_the_old_instance_categories_and_tags() -> None:
+    controller = _controller(FakeQbitClient())
+    controller.apply_instance_lists_success(("linux",), ("keep",))
+
+    controller.reset_connection("http://new")
+
+    assert controller.state.categories_available == ()
+    assert controller.state.tags_available == ()
+
+
+class _OvertakenController(TuiController):
+    """`reset_connection` lands after a login ends, as it is being kept."""
+
+    overtake = False
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        kept = name in ("_client", "_login_refusal") and value is not None
+        if kept and self.overtake:
+            self.overtake = False
+            self.reset_connection("http://new")
+        super().__setattr__(name, value)
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["client", "refusal"])
+def test_a_login_overtaken_by_a_new_configuration_is_not_reused(
+    refused: bool,
+) -> None:
+    logins: list[None] = []
+
+    def factory() -> FakeQbitClient:
+        logins.append(None)
+        if refused and len(logins) == 1:
+            raise QbitAuthenticationError("refused")
+        return FakeQbitClient(torrents=[make_torrent()])
+
+    controller = _OvertakenController(client_factory=factory, host="http://x")
+    controller.overtake = True
+    with contextlib.suppress(QbitAuthenticationError):
+        controller.collect_refresh()
+
+    controller.collect_refresh()
+
+    assert len(logins) == 2
 
 
 def test_authentication_failure_becomes_blocking() -> None:
