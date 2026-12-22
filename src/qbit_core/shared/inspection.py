@@ -172,12 +172,10 @@ def read_trackers_with_discovery(
 def _read_discovery_switches(reader: Any) -> tuple[bool, ...] | None:
     """Read the instance's DHT, PeX and LSD switches, `None` if unknown."""
     preferences = reader.app_preferences()
-    switches = tuple(
-        get_optional_field(preferences, name) for name in ("dht", "pex", "lsd")
-    )
-    if all(isinstance(switch, bool) for switch in switches):
-        return switches
-    return None
+    names = ("dht", "pex", "lsd")
+    values = (get_optional_field(preferences, name) for name in names)
+    switches = tuple(value for value in values if isinstance(value, bool))
+    return switches if len(switches) == len(names) else None
 
 
 def _extract_bulk_trackers(items: Iterable[Any]) -> dict[str, tuple[Any, ...]]:
