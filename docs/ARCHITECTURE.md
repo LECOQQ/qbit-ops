@@ -69,6 +69,17 @@ never reported is therefore also absent from the model -- never `0`,
 never 1970. `tests/test_selection_predicates.py` asserts that agreement
 on the same raw payload.
 
+`tests/test_qbit_architecture.py` refuses a raw read of a measure outside
+`qbit_core/qbit/`. Each admitted read is listed there one by one with its
+reason: the model itself, the filtering layer (`shared/selection.py`, which
+reads optional values), the backup export artifact (size, progress and ratio
+as qBittorrent sent them), and the rows the CLI renders from reports already
+built from the model. The guard sees readers, `getattr`, `.get`, subscripts
+and the raw-only attribute names; it does not see the attribute names a
+typed model also declares (`.size`, `.progress`, `.ratio`, `.downloaded`), a
+field name held in a variable outside the numeric readers, nor a raw torrent
+unpacked as a mapping.
+
 ## 🛡️ Safety-critical flows
 
 ### ✍️ Mutations
