@@ -120,10 +120,16 @@ def test_status_reports_unavailable_on_authentication_failure(
 
 
 @pytest.mark.parametrize(
-    "backend",
+    ("backend", "expected_code"),
     [
-        {"client_error": QbitAuthenticationError("Login refused.")},
-        {"config_error": ConfigError("Login refused.")},
+        (
+            {"client_error": QbitAuthenticationError("Login refused.")},
+            StatusExitCode.UNAVAILABLE,
+        ),
+        (
+            {"config_error": ConfigError("Login refused.")},
+            StatusExitCode.INVALID_USAGE,
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -134,6 +140,7 @@ def test_status_names_a_failure_once(
     runner: CliRunner,
     configure_qbit_backend,
     backend: dict[str, Exception],
+    expected_code: StatusExitCode,
     output_format: str,
     in_the_report: int,
 ) -> None:
@@ -141,7 +148,7 @@ def test_status_names_a_failure_once(
 
     result = runner.invoke(app, ["status", "--format", output_format])
 
-    assert result.exit_code == StatusExitCode.UNAVAILABLE
+    assert result.exit_code == expected_code
     assert result.stderr.count("Login refused.") == 1
     assert result.stdout.count("Login refused.") == in_the_report
 
