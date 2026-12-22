@@ -265,7 +265,7 @@ _ADMITTED_READS: dict[tuple[str, str], tuple[str, ...]] = {
         "get_optional_int(torrent, 'uploaded', sentinels=UNSET_NUMERIC)",
         "get_optional_int(torrent, 'seeding_time', sentinels=UNSET_NUMERIC)",
     ),
-    ("qbit_core/shared/torrent_states.py", "_timestamp_field"): (
+    ("qbit_core/shared/torrent_states.py", "timestamp_field"): (
         "get_optional_int(torrent, field_name, sentinels=UNSET_TIMESTAMP)",
     ),
     ("qbit_core/shared/torrent_states.py", "is_completed_torrent"): (
@@ -281,11 +281,6 @@ _ADMITTED_READS: dict[tuple[str, str], tuple[str, ...]] = {
         "get_optional_float(torrent, 'progress', sentinels=UNSET_NUMERIC)",
         "get_optional_int(torrent, 'uploaded', sentinels=UNSET_NUMERIC)",
         "get_optional_int(torrent, 'seeding_time', sentinels=UNSET_NUMERIC)",
-        "get_optional_int(torrent, 'added_on', sentinels=UNSET_TIMESTAMP)",
-        "get_optional_int(torrent, 'completion_on', "
-        "sentinels=UNSET_TIMESTAMP)",
-        "get_optional_int(torrent, 'last_activity', "
-        "sentinels=UNSET_TIMESTAMP)",
     ),
     # The backup export artifact keeps the values qBittorrent sent.
     ("qbit_core/features/torrents.py", "list_torrents_with_trackers"): (

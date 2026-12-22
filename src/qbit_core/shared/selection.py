@@ -16,13 +16,12 @@ is anything needing a per-torrent tracker lookup (the INSPECT stage).
 import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, get_args
 
 from qbit_core.errors import InvalidInputError, QbitCoreError
 from qbit_core.qbit.fields import (
     UNSET_NUMERIC,
-    UNSET_TIMESTAMP,
     get_field_as_string,
     get_field_as_tag_list,
     get_optional_bool,
@@ -37,6 +36,7 @@ from qbit_core.shared.torrent_states import (
     classify_torrent_direction,
     classify_torrent_state,
     is_stopped_state,
+    timestamp_field,
 )
 
 __all__ = [
@@ -824,45 +824,27 @@ def _matches_measures(torrent: Any, filters: TorrentFilter) -> bool:
     ):
         return False
 
-    if not filters.added.is_unset:
-        added_on = get_optional_int(
-            torrent, "added_on", sentinels=UNSET_TIMESTAMP
-        )
-        added_at = (
-            None
-            if added_on is None
-            else datetime.fromtimestamp(added_on, tz=UTC)
-        )
-        if not filters.added.contains(added_at):
-            return False
+    if not filters.added.is_unset and not filters.added.contains(
+        timestamp_field(torrent, "added_on")
+    ):
+        return False
 
-    if not filters.completed_at.is_unset:
-        # `-1` is qBittorrent's "never completed" marker, observed on
-        # every tested version -- so an unfinished torrent is unknown
-        # here and matches no completion bound, rather than pretending
-        # to have finished at the epoch.
-        completed_on = get_optional_int(
-            torrent, "completion_on", sentinels=UNSET_TIMESTAMP
-        )
-        finished_at = (
-            None
-            if completed_on is None
-            else datetime.fromtimestamp(completed_on, tz=UTC)
-        )
-        if not filters.completed_at.contains(finished_at):
-            return False
+    # `-1` is qBittorrent's "never completed" marker, observed on every
+    # tested version -- so an unfinished torrent is unknown here and
+    # matches no completion bound, rather than pretending to have
+    # finished at the epoch.
+    if not filters.completed_at.is_unset and not filters.completed_at.contains(
+        timestamp_field(torrent, "completion_on")
+    ):
+        return False
 
-    if not filters.last_activity.is_unset:
-        last_activity = get_optional_int(
-            torrent, "last_activity", sentinels=UNSET_TIMESTAMP
+    if (
+        not filters.last_activity.is_unset
+        and not filters.last_activity.contains(
+            timestamp_field(torrent, "last_activity")
         )
-        moment = (
-            None
-            if last_activity is None
-            else datetime.fromtimestamp(last_activity, tz=UTC)
-        )
-        if not filters.last_activity.contains(moment):
-            return False
+    ):
+        return False
 
     if filters.has_trackers is not None:
         count = get_optional_int(

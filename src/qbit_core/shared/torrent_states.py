@@ -261,17 +261,17 @@ def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
         seeding_time=get_optional_int(
             torrent, "seeding_time", sentinels=UNSET_NUMERIC
         ),
-        added_at=_timestamp_field(torrent, "added_on"),
-        completed_at=_timestamp_field(torrent, "completion_on"),
-        last_activity_at=_timestamp_field(torrent, "last_activity"),
+        added_at=timestamp_field(torrent, "added_on"),
+        completed_at=timestamp_field(torrent, "completion_on"),
+        last_activity_at=timestamp_field(torrent, "last_activity"),
     )
 
 
-def _timestamp_field(torrent: Any, field_name: str) -> datetime | None:
+def timestamp_field(torrent: Any, field_name: str) -> datetime | None:
     """Read one epoch-second field as an aware UTC instant, or `None`.
 
-    Same sentinel set the filtering layer compares against, so a moment
-    the model reports is exactly a moment a bounded filter can match.
+    The one reading the model and the date filters share, so a moment the
+    model reports is exactly a moment a bounded filter can match.
     """
     seconds = get_optional_int(torrent, field_name, sentinels=UNSET_TIMESTAMP)
     if seconds is None:
