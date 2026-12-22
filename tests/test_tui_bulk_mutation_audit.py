@@ -1535,22 +1535,24 @@ async def test_unexpected_refresh_exception_invalidates_open_preview() -> None:
         await _settle(app, pilot)
         assert client.paused_hashes == []
 
-        # A later successful refresh does not revive the old Preview.
+        # The instance answering again does not revive the old Preview.
         client.fail_reads = False
         app._start_periodic_refresh()
         await _settle(app, pilot)
         assert preview.can_apply is False
 
-        # But a rebuilt Preview is applicable again.
+        # An internal error halts the TUI: a rebuilt Preview is stale
+        # from birth, and only a restart makes Apply available again.
         await pilot.press("escape")
         await pilot.pause()
         await _select_all_and_open_preview(app, pilot)
         rebuilt = app.screen
         assert isinstance(rebuilt, PreviewScreen)
-        assert rebuilt.can_apply is True
-        await pilot.click(app.screen.query_one("#preview-apply", Button))
+        assert rebuilt.can_apply is False
+        assert rebuilt.query_one("#preview-apply", Button).disabled is True
+        app.action_apply_plan()
         await _settle(app, pilot)
-        assert client.paused_hashes == [[HASH_A]]
+        assert client.paused_hashes == []
 
 
 # -- cancelled-before-dispatch is a distinct, truthful outcome ------------

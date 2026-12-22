@@ -37,6 +37,7 @@ from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
 from qbit_ops.tui.app import _CREDENTIALS_DROPPED_NOTE, QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
+from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
 from tests.support import FakeQbitClient
 
@@ -920,6 +921,34 @@ async def test_a_session_that_ends_and_is_then_refused_logs_in_once_more(
         assert "ctrl+o" in _banner(app)
 
 
+async def test_a_session_that_ended_is_logged_in_again_on_the_next_tick(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One timer at a time: with the sampler parked, only the periodic
+    refresh can send the one login a lost session is still owed."""
+    monkeypatch.setattr(
+        "qbit_ops.tui.app.GRAPH_SAMPLE_INTERVAL_SECONDS", LARGE_INTERVAL
+    )
+    session = _Expiring()
+    app = QbitOpsTuiApp(
+        client_factory=session, host=HOST, refresh_interval=LARGE_INTERVAL
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        session.expired = True
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+        assert app.controller.state.connection is ConnectionState.AUTH_FAILED
+
+        session.expired = False
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+
+        assert session.logins == 2
+        assert app.controller.state.connection is ConnectionState.CONNECTED
+
+
 async def test_reconfiguring_with_an_unreadable_file_opens_an_empty_form(
     isolated_target: Path,
 ) -> None:
@@ -1097,3 +1126,177 @@ async def test_a_write_failure_omits_repository_notice(
         assert "disk full" in status
         assert REPOSITORY_URL not in status
         assert all(REPOSITORY_URL not in msg for msg in notifications)
+
+
+# --- the host actually reached after ctrl+o ------------------------------
+#
+# The real client factory runs: only `qbittorrentapi.Client` is replaced, so
+# what reaches the fake is what the configuration loader handed over.
+
+Login = tuple[str, str, str, str]  # host, user, password, API key
+
+
+class _Wire:
+    """Every `qbittorrentapi.Client` built, and which one was read."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.reads: list[Login] = []
+        wire = self
+
+        class _Instance(FakeQbitClient):
+            _api_key = ""
+
+            def __init__(
+                self, host: str, username: str, password: str, **_: Any
+            ) -> None:
+                # A web API that takes a key (qBittorrent 5.2).
+                super().__init__(api_version="2.14.1")
+                self.settings = (host, username, password)
+
+            def auth_log_in(self) -> None:
+                pass
+
+            def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+                wire.reads.append((*self.settings, self._api_key))
+                return super().torrents_info(*args, **kwargs)
+
+        monkeypatch.setattr(
+            "qbit_core.qbit.client.qbittorrentapi.Client", _Instance
+        )
+
+
+def _config_file(target: Path, login: Login) -> None:
+    host, username, password, api_key = login
+    config = QbitConfig(
+        host=host, username=username, password=password, api_key=api_key
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(render_env_file(config), encoding="utf-8")
+
+
+def _configured_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[QbitOpsTuiApp, list[tuple[str, str]]]:
+    """The app as `qbit-ops tui` builds it: default client factory."""
+    app = QbitOpsTuiApp(host=OLD_HOST, refresh_interval=LARGE_INTERVAL)
+    notifications: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app,
+        "notify",
+        lambda message, severity="information", **_: notifications.append(
+            (severity, str(message))
+        ),
+    )
+    return app, notifications
+
+
+async def _reconfigure(app: QbitOpsTuiApp, pilot: Pilot, login: Login) -> None:
+    host, username, password, api_key = login
+    await _open_reconfigure(app, pilot)
+    form = _form(app)
+    form.query_one("#setup-host", Input).value = host
+    form.query_one("#setup-user", Input).value = username
+    form.query_one("#setup-password", Input).value = password
+    form.query_one("#setup-api-key", Input).value = api_key
+    await pilot.pause()
+    await _press_save(app, pilot)
+    if app._setup_screen() is not None:  # confirm replacing the file
+        await _press_save(app, pilot)
+    assert app._setup_screen() is None
+
+
+FIRST: Login = (OLD_HOST, USER, PASSWORD, "")
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [(NEW_HOST, USER, PASSWORD, "")],
+        [(OLD_HOST, USER, NEW_PASSWORD, "")],
+        [(OLD_HOST, "", "", API_KEY), FIRST],
+        [(NEW_HOST, NEW_USER, NEW_PASSWORD, ""), (HOST, USER, PASSWORD, "")],
+    ],
+    ids=["host", "password", "key-and-back", "twice"],
+)
+@pytest.mark.parametrize("named", [False, True], ids=["default", "env-file"])
+async def test_ctrl_o_reloads_the_configuration_it_wrote(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    steps: list[Login],
+    named: bool,
+) -> None:
+    if named:
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(isolated_target))
+    _config_file(isolated_target, FIRST)
+    wire = _Wire(monkeypatch)
+    app, notifications = _configured_app(monkeypatch)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        assert wire.reads == [FIRST]
+        for step in steps:
+            await _reconfigure(app, pilot, step)
+            assert wire.reads[-1] == step
+            status = app.controller.state.status
+            assert status is not None and status.host == step[0]
+
+    assert [m for severity, m in notifications if severity == "warning"] == []
+    assert not any(name in os.environ for name in CONNECTION_VARIABLES)
+
+
+@pytest.mark.parametrize("source", ["shell", "env-file"])
+async def test_what_outranks_the_written_file_keeps_winning_and_is_said(
+    isolated_target: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+) -> None:
+    _config_file(isolated_target, FIRST)
+    if source == "shell":
+        monkeypatch.setenv("QBIT_HOST", HOST)
+        winner: Login = (HOST, USER, NEW_PASSWORD, "")
+    else:
+        winner = FIRST
+        other = tmp_path / "named.env"
+        _config_file(other, FIRST)
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(other))
+    wire = _Wire(monkeypatch)
+    app, notifications = _configured_app(monkeypatch)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _reconfigure(app, pilot, (NEW_HOST, USER, NEW_PASSWORD, ""))
+
+        assert wire.reads[-1] == winner
+        status = app.controller.state.status
+        # The label names the instance reached, not the one typed.
+        assert status is not None and status.host == winner[0]
+
+    assert [m for severity, m in notifications if severity == "warning"]
+    assert os.environ.get("QBIT_HOST") == (HOST if source == "shell" else None)
+
+
+async def test_a_form_saved_after_an_internal_error_restarts_nothing(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _config_file(isolated_target, FIRST)
+    wire = _Wire(monkeypatch)
+    app, _ = _configured_app(monkeypatch)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+        app._show_fatal(TypeError("a real programming defect"))
+
+        form = _form(app)
+        form.query_one("#setup-host", Input).value = NEW_HOST
+        form.query_one("#setup-user", Input).value = USER
+        form.query_one("#setup-password", Input).value = PASSWORD
+        await pilot.pause()
+        await _press_save(app, pilot)
+        await _press_save(app, pilot)  # confirm replacing the file
+
+        assert app._setup_screen() is None
+        assert app.controller.state.connection is ConnectionState.HALTED
+        assert wire.reads == [FIRST]
+        assert NEW_HOST in isolated_target.read_text(encoding="utf-8")

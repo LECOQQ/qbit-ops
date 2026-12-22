@@ -82,6 +82,7 @@ class PreviewScreen(QbitModal):
 
     def on_mount(self) -> None:
         self._render_content()
+        self._sync_buttons()
         self.query_one("#preview-apply", Button).focus()
 
     def _render_content(self) -> None:
@@ -106,8 +107,9 @@ class PreviewScreen(QbitModal):
         if self.stale or self.applying:
             return
         self.stale = True
-        self._render_content()
-        self._sync_buttons()
+        if self.is_mounted:  # else `on_mount` renders the stale state
+            self._render_content()
+            self._sync_buttons()
 
     def set_applying(self, applying: bool) -> None:
         """Freeze the modal while a mutation is actually in flight --

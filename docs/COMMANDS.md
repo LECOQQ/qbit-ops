@@ -97,6 +97,8 @@ cursor on the password. Closing it with `esc` leaves the banner, and
 When the saved address holds credentials, the form shows it without
 them and says so in one line: put them back in the address if needed.
 `enter` in any field tests and saves, like the button.
+An internal error stops the TUI from refreshing: the banner says so,
+Apply and `ctrl+o` are withdrawn, and restarting is the way out.
 
 `doctor` names `qbit-ops init` when the configuration is missing, and its
 `CFG004` check says whether a key or a user and password authenticates (and
