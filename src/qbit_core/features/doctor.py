@@ -26,6 +26,7 @@ from qbit_core.config import (
     QbitConfig,
     credential_names,
 )
+from qbit_core.features.status import shown_host
 from qbit_core.qbit.compatibility import (
     CompatibilityEvidence,
     CompatibilityManifestError,
@@ -405,7 +406,20 @@ def _configuration_checks(
             )
         )
 
-    if "@" in parsed_host.netloc:
+    address = shown_host(config.host)
+    if address is None:
+        checks.append(
+            DoctorCheck(
+                code="CFG003",
+                section="configuration",
+                status=CheckStatus.SKIPPED,
+                message=(
+                    "Embedded-credential check skipped: QBIT_HOST could not "
+                    "be read."
+                ),
+            )
+        )
+    elif address != config.host:
         checks.append(
             DoctorCheck(
                 code="CFG003",
