@@ -11,8 +11,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from rich.cells import cell_len
 from textual.widgets import DataTable
 
+from qbit_ops.tui import formatting
 from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.formatting import NARROW_WIDTH_THRESHOLD
 from tests.support import FakeQbitClient, make_torrent
@@ -257,6 +259,61 @@ def _key_value(key: Any) -> Any:
     """Unwrap a Textual `RowKey`/`ColumnKey`, or return a plain `str`
     key unchanged -- `update_cell` accepts either."""
     return key.value if hasattr(key, "value") else key
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "漢字" * 30,
+        "Release." + "漢" * 41 + ".mkv",
+        "a" + "漢" * 20,
+        "🎬" * 25,
+        "e\u0301" * 50,
+    ],
+)
+@pytest.mark.parametrize("width", [2, 7, 24])
+def test_wrapped_name_lines_fit_in_cells(name: str, width: int) -> None:
+    lines = formatting._wrap_name_at_separators(name, width).split("\n")
+
+    assert "".join(lines) == name
+    assert all(lines)
+    assert max(cell_len(line) for line in lines) <= width
+
+
+def test_a_character_wider_than_the_line_keeps_its_own_line() -> None:
+    assert formatting._wrap_name_at_separators("漢字ab", 1) == "漢\n字\na\nb"
+
+
+def test_single_cell_names_are_cut_where_they_were() -> None:
+    wrapped = formatting._wrap_name_at_separators(
+        "Some.Name_with-" + "x" * 25 + ".[end] ok", 10
+    )
+
+    assert wrapped.split("\n") == [
+        "Some.Name_",
+        "with-",
+        "x" * 10,
+        "x" * 10,
+        "xxxxx.[",
+        "end] ok",
+    ]
+
+
+def test_wrapping_an_unbroken_name_measures_it_a_bounded_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "x" * 20_000
+    measured: list[int] = []
+
+    def measuring(text: str) -> int:
+        measured.append(len(text))
+        return cell_len(text)
+
+    monkeypatch.setattr(formatting, "cell_len", measuring)
+
+    formatting._wrap_name_at_separators(name, 24)
+
+    assert sum(measured) <= 4 * len(name)
 
 
 def client_refresh_result(app: QbitOpsTuiApp) -> Any:

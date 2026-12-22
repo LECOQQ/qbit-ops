@@ -11,7 +11,7 @@ import re
 from datetime import datetime, tzinfo
 from typing import Any, Final
 
-from rich.cells import cell_len
+from rich.cells import cell_len, chop_cells
 from rich.text import Text
 from textual.binding import Binding
 from textual.keys import format_key
@@ -604,12 +604,10 @@ def _wrap_name_at_separators(name: str, width: int) -> str:
     """Wrap `name` to `width` cells at `_NAME_WRAP_TOKEN_RE`'s
     separators -- never truncates.
 
-    Width is measured with `rich.cells.cell_len`, not `len()` (a
-    Details modal name is plain, markup-free text at this point, but
-    kept consistent with every other width-sensitive helper here). A
-    single token longer than `width` on its own (no break character
-    for an entire run) is hard-wrapped as a last resort -- still never
-    truncated, just split.
+    Width is measured in cells, not characters. A single token wider
+    than `width` (no break character for an entire run) is hard-wrapped
+    as a last resort -- still never truncated, just split; a character
+    wider than `width` keeps a line of its own.
     """
     if width < 1:
         return name
@@ -623,9 +621,10 @@ def _wrap_name_at_separators(name: str, width: int) -> str:
             current = token
         else:
             current = candidate
-        while cell_len(current) > width:
-            lines.append(current[:width])
-            current = current[width:]
+        if cell_len(current) > width:
+            # Cut once: re-slicing the remainder line by line is quadratic.
+            *full, current = [p for p in chop_cells(current, width) if p]
+            lines.extend(full)
     if current:
         lines.append(current)
     return "\n".join(lines) if lines else name
