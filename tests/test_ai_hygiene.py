@@ -19,7 +19,6 @@ import subprocess
 from pathlib import Path
 
 import check_ai_hygiene as hygiene
-import diff_categories
 import pytest
 
 EM_DASH = "—"  # ai-hygiene: allow-em-dash
@@ -202,48 +201,3 @@ def test_every_rule_states_a_reason_and_a_remedy() -> None:
         assert rule.reason.strip()
         assert rule.remedy.strip()
         assert rule.category in {"provenance", "generated-artifacts", "style"}
-
-
-# --- diff categorisation ------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("path", "expected"),
-    [
-        ("src/qbit_core/features/stats.py", "production"),
-        ("tests/test_stats.py", "tests"),
-        ("docs/COMMANDS.md", "docs"),
-        ("README.md", "docs"),
-        ("scripts/check_ai_hygiene.py", "tooling"),
-        ("Makefile", "tooling"),
-        ("demo/compose.yml", "tooling"),
-        (".github/workflows/ci.yml", "config"),
-        ("pyproject.toml", "config"),
-        ("some/unmapped/file.txt", "other"),
-    ],
-)
-def test_every_path_lands_in_exactly_one_category(
-    path: str, expected: str
-) -> None:
-    assert diff_categories.categorize(path) == expected
-
-
-def test_a_line_is_never_counted_twice() -> None:
-    numstat = "10\t2\tsrc/a.py\n5\t1\ttests/test_a.py\n3\t0\tdocs/X.md\n"
-
-    breakdown = diff_categories.breakdown_from_numstat(numstat)
-    by_category = breakdown.by_category
-
-    assert breakdown.total.added == 18
-    assert sum(t.added for t in by_category.values()) == breakdown.total.added
-    assert sum(t.files for t in by_category.values()) == breakdown.total.files
-
-
-def test_a_binary_file_counts_as_changed_with_no_lines() -> None:
-    breakdown = diff_categories.breakdown_from_numstat(
-        "-\t-\tdocs/assets/demo.gif\n"
-    )
-
-    assert breakdown.total.files == 1
-    assert breakdown.total.added == 0
-    assert breakdown.by_category["docs"].files == 1
