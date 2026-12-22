@@ -57,6 +57,8 @@ from qbit_core.qbit.client import (
 )
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
+from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.state import ConnectionState, TuiController
 
 _CONFIG = QbitConfig(
@@ -176,20 +178,113 @@ def test_connection_error_message_never_shows_credentials_in_the_host(
     assert "s3cret" not in str(raised.value)
 
 
-def test_create_qbit_client_classifies_unexpected_exception_as_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Any other login-time exception still degrades to `QbitConnectionError`,
-    never left unclassified or reraised as-is."""
+_DEFECTS = [TypeError, AttributeError, KeyError, RuntimeError, AssertionError]
 
+
+@pytest.mark.parametrize("defect", _DEFECTS)
+def test_a_programming_error_at_login_is_raised_as_itself(
+    monkeypatch: pytest.MonkeyPatch, defect: type[Exception]
+) -> None:
     class _RaisingClient(_FakeClient):
         def auth_log_in(self) -> None:
-            raise RuntimeError("something else went wrong")
+            raise defect("boom")
+
+    monkeypatch.setattr("qbittorrentapi.Client", _RaisingClient)
+
+    with pytest.raises(defect) as raised:
+        create_qbit_client(_CONFIG)
+
+    # `QbitConnectionError` is itself a `RuntimeError`.
+    assert type(raised.value) is defect
+
+
+@pytest.mark.parametrize("api_key", [None, "qbt_UNMISTAKABLEFAKEKEY0000000000"])
+@pytest.mark.parametrize("defect", _DEFECTS)
+def test_a_programming_error_under_a_request_is_not_a_connection_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    defect: type[Exception],
+    api_key: str | None,
+) -> None:
+    """The library reports it as a connection error: the client undoes it."""
+
+    def _request(*_: Any, **__: Any) -> Any:
+        raise defect("boom")
+
+    monkeypatch.setattr("requests.Session.request", _request)
+
+    with pytest.raises(defect) as raised:
+        create_qbit_client(
+            QbitConfig("http://127.0.0.1:1", "someone", "other", api_key)
+        )
+
+    assert type(raised.value) is defect
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        requests.exceptions.ConnectionError,
+        requests.exceptions.ConnectTimeout,
+        requests.exceptions.ReadTimeout,
+        requests.exceptions.SSLError,
+        requests.exceptions.ProxyError,
+        requests.exceptions.TooManyRedirects,
+        requests.exceptions.ChunkedEncodingError,
+        OSError,
+    ],
+)
+def test_a_transport_failure_under_a_request_is_a_connection_error(
+    monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
+) -> None:
+    def _request(*_: Any, **__: Any) -> Any:
+        raise failure("boom")
+
+    monkeypatch.setattr("requests.Session.request", _request)
+
+    with pytest.raises(QbitConnectionError):
+        create_qbit_client(QbitConfig("http://127.0.0.1:1", "someone", "other"))
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        qbittorrentapi.APIError,
+        qbittorrentapi.HTTP500Error,
+        qbittorrentapi.UnsupportedQbittorrentVersion,
+        OSError,
+    ],
+)
+def test_a_library_or_system_error_at_login_is_a_connection_error(
+    monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
+) -> None:
+    class _RaisingClient(_FakeClient):
+        def auth_log_in(self) -> None:
+            raise failure("boom")
 
     monkeypatch.setattr("qbittorrentapi.Client", _RaisingClient)
 
     with pytest.raises(QbitConnectionError):
         create_qbit_client(_CONFIG)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "http://[",
+        "[::1",
+        "http://127.0.0.1:abc",
+        "http://127.0.0.1:99999",
+        "http://",
+        "http://a b",
+        "http://a..example",
+        "http://::1:1",
+    ],
+)
+def test_a_malformed_address_asks_to_check_the_setting(host: str) -> None:
+    with pytest.raises(QbitConnectionError, match="QBIT_HOST"):
+        create_qbit_client(
+            QbitConfig(host, "someone", "other"), request_timeout=0.3
+        )
 
 
 def test_importing_qbit_client_module_creates_no_client() -> None:
@@ -2205,3 +2300,33 @@ def test_a_tls_error_on_an_http_host_is_a_failure_to_connect() -> None:
 
     assert "Unable to connect" in str(failure)
     assert "certificate" not in str(failure)
+
+
+async def test_a_programming_error_at_login_is_internal_on_every_surface(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+) -> None:
+    import qbit_ops.mcp.server as mcp_server
+
+    def _request(*_: Any, **__: Any) -> Any:
+        raise TypeError("boom")
+
+    monkeypatch.setattr("requests.Session.request", _request)
+    monkeypatch.setenv("QBIT_HOST", "http://127.0.0.1:1")
+    monkeypatch.setenv("QBIT_USER", "someone")
+    monkeypatch.setenv("QBIT_PASSWORD", "other")
+
+    listed = await asyncio.to_thread(runner.invoke, app, ["torrents", "list"])
+    assert listed.exit_code == ExitCode.INTERNAL
+
+    tui = QbitOpsTuiApp(refresh_interval=3600)
+    async with tui.run_test(size=(100, 30)) as pilot:
+        assert tui._refresh_worker is not None
+        await tui._refresh_worker.wait()
+        await pilot.pause()
+        assert tui.controller.state.connection is ConnectionState.HALTED
+
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+    with pytest.raises(Exception, match="Error executing tool") as raised:
+        await mcp_server.server.call_tool("library_summary", {})
+    assert isinstance(raised.value.__cause__, TypeError)
