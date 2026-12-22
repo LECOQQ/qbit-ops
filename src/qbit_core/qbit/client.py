@@ -324,8 +324,7 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
         )
     if isinstance(raised, Exception) and not isinstance(raised, _LOGIN_ERRORS):
         if not (
-            isinstance(raised, TypeError)
-            and _proxy_without_host(config.host)
+            isinstance(raised, TypeError) and _proxy_without_host(config.host)
         ):
             return raised
     if isinstance(error, qbittorrentapi.APIConnectionError):
