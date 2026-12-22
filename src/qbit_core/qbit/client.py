@@ -42,6 +42,7 @@ __all__ = [
     "classify_recoverable_qbit_failure",
     "create_qbit_client",
     "is_qbit_error",
+    "is_refused_login",
     "is_request_refused",
 ]
 
@@ -133,24 +134,50 @@ def create_qbit_client(
         _check_api_key(client, config)
         return client
 
+    _send_a_refused_login_once(client, config)
     try:
         client.auth_log_in()
     except _LOGIN_ERRORS as error:
-        if isinstance(error, qbittorrentapi.HTTP403Error):
-            # What qBittorrent answers a login with once it has banned the
-            # address. Its text and the library's cause stay out: neither
-            # is ours to print.
-            raise QbitBannedError(
-                _BANNED_MESSAGE.format(names=credential_names(config))
-            ) from None
-        if isinstance(error, qbittorrentapi.LoginFailed):
-            raise QbitAuthenticationError(
-                "Authentication to qBittorrent failed. Check "
-                f"{credential_names(config)}."
-            ) from None
         raise _connection_failure(error, config) from _shown_cause(error)
 
     return client
+
+
+def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
+    """Report a refused login as such, and never send another.
+
+    The library signs in again by itself after a `403`: wrapping the method
+    covers that login as well as the first one.
+    """
+    log_in = client.auth_log_in
+    refusal: QbitAuthenticationError | None = None
+
+    def guarded(*args: Any, **kwargs: Any) -> None:
+        nonlocal refusal
+        if refusal is not None:
+            # Without the frames of the earlier raises, which would pile up
+            # on the stored object.
+            raise refusal.with_traceback(None)
+        try:
+            log_in(*args, **kwargs)
+        except qbittorrentapi.HTTP403Error:
+            # What qBittorrent answers a login with once it has banned the
+            # address. Its text and the library's cause stay out: neither
+            # is ours to print.
+            refusal = QbitBannedError(
+                _BANNED_MESSAGE.format(names=credential_names(config))
+            )
+        except qbittorrentapi.LoginFailed:
+            refusal = QbitAuthenticationError(
+                "Authentication to qBittorrent failed. Check "
+                f"{credential_names(config)}."
+            )
+        else:
+            return
+        refusal.refused_login = True
+        raise refusal from None
+
+    client.auth_log_in = guarded
 
 
 def _masking_hook(secret: str) -> Any:
@@ -448,6 +475,15 @@ def is_request_refused(error: Exception) -> bool:
     return isinstance(
         error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
     )
+
+
+def is_refused_login(error: Exception) -> bool:
+    """Return whether qBittorrent refused a login itself.
+
+    No other login is owed then: it would be refused too, and counts
+    towards a ban.
+    """
+    return getattr(error, "refused_login", False)
 
 
 @dataclass(frozen=True)
