@@ -47,6 +47,11 @@ _USER = "user:UNMISTAKABLE-pw@"
         ("HTTP://" + _USER + "qbit.example", "http://qbit.example"),
         ("https://user:p%40ss@qbit.example", "https://qbit.example"),
         ("http://" + _USER + "[::1]:8080/", "http://[::1]:8080/"),
+        ("//" + _USER + "qbit.example:8080", "//qbit.example:8080"),
+        (
+            "http://" + _USER + "[fe80::1%eth0]:8080",
+            "http://[fe80::1%eth0]:8080",
+        ),
     ],
 )
 def test_the_shown_host_keeps_only_the_address(
@@ -87,6 +92,12 @@ def test_a_host_without_credentials_is_shown_as_written(
         "http://qbit.example/a@UNMISTAKABLE",
         "ftp://" + _USER + "qbit.example",
         _USER,
+        # A scheme without "//" is not one the split may keep or drop.
+        "https:" + _USER + "qbit.example:1",
+        "HtTp:" + _USER + "qbit.example",
+        "//http://" + _USER + "qbit.example",
+        "//" + _USER + "qbit.example/a@b",
+        "http://user:1/UNMISTAKABLE\uff20qbit.example",
     ],
 )
 def test_a_host_that_cannot_be_split_safely_is_not_quoted(

@@ -46,6 +46,7 @@ __all__ = [
     "collect_instance_stats_delta",
     "collect_status_snapshot",
     "redact_host",
+    "shown_host",
     "snapshot_to_csv_rows",
     "snapshot_to_json_dict",
     "status_exit_code",
@@ -603,22 +604,34 @@ def _get_optional_value(client: Any, method_name: str) -> str | None:
     return str(value)
 
 
-def redact_host(host: str) -> str:
-    """The configured address without the credentials it may carry.
+def shown_host(host: str) -> str | None:
+    """The configured address without the credentials it may carry, or
+    `None` when it cannot be split safely.
 
-    Never raises. An address with no "@" comes back as written, and one
-    that cannot be split safely is named by its setting instead.
+    Never raises. An address with no "@" comes back as written. What
+    reads an address back (a form, a cache key) uses this, never the
+    text `redact_host` puts in place of `None`.
     """
-    unshown = f"the address in {HOST_VARIABLE}"
     try:
         urlsplit(host)
     except ValueError:
-        return unshown
+        return None
     # NFKC: a fullwidth "@" reads as one.
     if "@" not in unicodedata.normalize("NFKC", host):
         return host
-    parts = split_host(host)
+    # The library also reaches an address that opens with "//".
+    slashes = "//" if host.startswith("//") else ""
+    parts = split_host(host[len(slashes) :])
     if parts is None:
-        return unshown
+        return None
     scheme, address, rest = parts
-    return scheme.lower() + address + rest.partition("#")[0]
+    if slashes and scheme:
+        return None
+    return slashes + scheme.lower() + address + rest.partition("#")[0]
+
+
+def redact_host(host: str) -> str:
+    """`shown_host` for a text to read: an address that cannot be shown
+    is named by its setting instead."""
+    shown = shown_host(host)
+    return f"the address in {HOST_VARIABLE}" if shown is None else shown
