@@ -13,14 +13,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sys
 import threading
 from collections.abc import Callable
 from typing import Any
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
-from qbit_core.errors import QbitAuthenticationError
+from qbit_core.errors import QbitAuthenticationError, QbitCoreError
+from qbit_core.features.torrents import build_torrent_filter
+from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_ops.mcp import tools
 
@@ -53,6 +57,8 @@ _FIND_TORRENTS_DESCRIPTION = (
     "you have seen everything."
 )
 
+
+_INFOHASH = re.compile(r"[0-9a-fA-F]{40}")
 
 _client_lock = threading.Lock()
 _cached_client: Any | None = None
@@ -141,10 +147,60 @@ def _call(tool: Callable[..., Any], **kwargs: Any) -> Any:
             _drop_client()
 
 
+def _answer(tool: Callable[..., Any], **kwargs: Any) -> Any:
+    """`_call`, turning an expected failure into a reason the caller reads.
+
+    The SDK answers any other exception with the tool name alone, so a
+    programming error stays internal.
+    """
+    from qbit_ops.app_services import classify_recoverable_qbit_failure
+    from qbit_ops.config import ConfigError
+
+    try:
+        return _call(tool, **kwargs)
+    except ConfigError as error:
+        reason = str(error)
+    except Exception as error:
+        failure = classify_recoverable_qbit_failure(error)
+        if failure is None:
+            raise
+        reason = failure.message
+        # The library words its own errors and may copy the address in them.
+        if failure.code == "qbittorrent_unavailable" and not isinstance(
+            error, QbitCoreError
+        ):
+            reason = "The request to qBittorrent failed."
+    raise ToolError(sanitize_tracker_text(reason)) from None
+
+
+def _check_filters(state_group: str | None, category: str | None) -> None:
+    """Refuse a filter that cannot be built, before any call."""
+    try:
+        build_torrent_filter(
+            categories=[category] if category else (),
+            states=[state_group] if state_group else (),
+        )
+    except ValueError as error:
+        raise ToolError(sanitize_tracker_text(str(error))) from None
+
+
+def _one_torrent(tool: Callable[..., Any], torrent_hash: str) -> Any:
+    """The answer about one torrent, or why there is none."""
+    if not _INFOHASH.fullmatch(torrent_hash.strip()):
+        raise ToolError(
+            "Malformed torrent hash: give the full infohash, "
+            "40 hexadecimal characters."
+        )
+    found = _answer(tool, torrent_hash=torrent_hash)
+    if found is None:
+        raise ToolError("Torrent not found: no torrent has this hash.")
+    return found
+
+
 @server.tool()
 def library_summary() -> dict[str, Any]:
     """Counts, health and alerts for the whole library. Fixed size."""
-    return _call(tools.library_summary)
+    return _answer(tools.library_summary)
 
 
 @server.tool(description=_FIND_TORRENTS_DESCRIPTION)
@@ -155,7 +211,8 @@ def find_torrents(
     limit: int | None = None,
     offset: int = 0,
 ) -> dict[str, Any]:
-    return _call(
+    _check_filters(state_group, category)
+    return _answer(
         tools.find_torrents,
         state_group=state_group,
         category=category,
@@ -175,7 +232,8 @@ def aggregate_stats(
     Use this instead of adding up fields from `find_torrents` yourself.
     Same filters, fixed-size answer whatever the selection.
     """
-    return _call(
+    _check_filters(state_group, category)
+    return _answer(
         tools.aggregate_stats, state_group=state_group, category=category
     )
 
@@ -183,7 +241,7 @@ def aggregate_stats(
 @server.tool()
 def inspect_torrent(torrent_hash: str) -> dict[str, Any] | None:
     """Every field of one torrent, by full infohash."""
-    return _call(tools.inspect_torrent, torrent_hash=torrent_hash)
+    return _one_torrent(tools.inspect_torrent, torrent_hash)
 
 
 @server.tool()
@@ -193,7 +251,7 @@ def explain_torrent(torrent_hash: str) -> dict[str, Any] | None:
     Uses qbit-ops's own diagnostic rules, so the answer matches what
     `qbit-ops explain torrent` would say.
     """
-    return _call(tools.explain, torrent_hash=torrent_hash)
+    return _one_torrent(tools.explain, torrent_hash)
 
 
 def quiet_http_logs() -> None:
