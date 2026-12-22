@@ -22,6 +22,7 @@ import qbittorrentapi
 from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, Static
+from textual.worker import Worker, WorkerState
 
 from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
 from qbit_core.errors import (
@@ -1076,6 +1077,68 @@ async def test_a_rate_sample_of_the_old_instance_is_not_recorded(
         assert app.controller.state.rate_history.measured == 0
 
 
+async def test_a_rate_sample_handled_after_the_next_one_began_is_dropped(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "qbit_ops.tui.app.GRAPH_SAMPLE_INTERVAL_SECONDS", LARGE_INTERVAL
+    )
+    new = _Slow()
+    clients: list[FakeQbitClient] = [
+        FakeQbitClient(download_speed=5, upload_speed=5)
+    ]
+    app = QbitOpsTuiApp(
+        client_factory=lambda: clients[0],
+        host=HOST,
+        refresh_interval=LARGE_INTERVAL,
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        handle = app._on_sample_worker_state_changed
+        held: list[Worker.StateChanged] = []
+        monkeypatch.setattr(app, "_on_sample_worker_state_changed", held.append)
+        app._start_rate_sample()
+        await _settle(app, pilot)
+        old = [e for e in held if e.state is WorkerState.SUCCESS]
+        assert len(old) == 1
+
+        new.hold = True
+        clients[0] = new
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        app.submit_setup(
+            host=HOST, username=USER, password=PASSWORD, force=True
+        )
+        app._start_rate_sample()  # the next second asks the new instance
+        await _wait_for(pilot, new.entered.is_set)
+        handle(old[0])
+
+        assert app.controller.state.rate_history.measured == 0
+        new.release.set()
+
+
+async def test_the_lists_follow_the_instance_a_reconnection_reads(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _config_file(isolated_target, FIRST)
+    wire = _Wire(monkeypatch)
+    wire.categories = {OLD_HOST: "old-shelf", NEW_HOST: "new-shelf"}
+    app, _ = _configured_app(monkeypatch)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        assert app.controller.state.categories_available == ("old-shelf",)
+        # Written by someone else, then the connection drops.
+        _config_file(isolated_target, (NEW_HOST, USER, PASSWORD, ""))
+        wire.drops = 1
+        for _ in range(2):
+            app._start_periodic_refresh()
+            await _settle(app, pilot)
+
+        assert app.controller.state.categories_available == ("new-shelf",)
+
+
 async def test_reconnecting_names_the_host_without_its_credentials(
     isolated_target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1316,6 +1379,7 @@ class _Wire:
         self.reads: list[Login] = []
         self.built: list[tuple[str, str, str]] = []  # host, user, password
         self.drops = 0  # how many reads find the connection gone
+        self.categories: dict[str, str] = {}  # one per host
         wire = self
 
         class _Instance(FakeQbitClient):
@@ -1332,6 +1396,10 @@ class _Wire:
 
             def auth_log_in(self) -> None:
                 pass
+
+            def torrents_categories(self) -> Any:
+                name = wire.categories.get(self.host)
+                return {name: {}} if name else {}
 
             def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
                 if wire.drops:
@@ -1494,7 +1562,6 @@ async def test_ctrl_o_refuses_a_host_the_shell_contradicts(
         if app._setup_screen() is not None:
             await _press_save(app, pilot)
 
-        assert (OLD_HOST, USER, NEW_PASSWORD) not in wire.built
         assert wire.built == [FIRST[:3]]  # the launch's, nothing since
         assert isolated_target.read_text(encoding="utf-8") == written
         await _expect_refusal(app, pilot)
@@ -1544,7 +1611,6 @@ async def test_a_first_run_refuses_a_host_the_shell_contradicts(
         await pilot.pause()
         await _press_save(app, pilot)
 
-        assert (OLD_HOST, USER, NEW_PASSWORD) not in wire.built
         assert wire.built == []
         assert not isolated_target.exists()
         await _expect_refusal(app, pilot)

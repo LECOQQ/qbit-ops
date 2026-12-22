@@ -452,8 +452,9 @@ class QbitOpsTuiApp(App[None]):
             # and its slot stays unmeasured, which is the truth.
             return
         self._sample_tick = tick
+        generation = self.controller.connection_generation
         self._sample_worker = self.run_worker(
-            self.controller.collect_transfer_rates,
+            lambda: (generation, self.controller.collect_transfer_rates()),
             group=SAMPLE_WORKER_GROUP,
             thread=True,
             exit_on_error=False,
@@ -471,8 +472,12 @@ class QbitOpsTuiApp(App[None]):
             # A late result must never mutate state or touch a widget
             # that may already be torn down.
             return
-        rates = event.worker.result
-        if rates is None or self._sample_tick is None:
+        if self._sample_tick is None:
+            return
+        assert event.worker.result is not None
+        generation, rates = event.worker.result
+        if generation != self.controller.connection_generation:
+            # Asked of the configuration just left.
             return
         self.controller.settle_rate_sample(self._sample_tick, rates)
         self._sample_tick = None
@@ -571,7 +576,12 @@ class QbitOpsTuiApp(App[None]):
                     return
             else:
                 assert result is not None
+                previous = self.controller.state.status
                 self.controller.apply_refresh_success(result)
+                if previous and previous.host != result.status.host:
+                    # Another instance: the lists held are not its own.
+                    self.controller.apply_instance_lists_success((), ())
+                    self._instance_lists_requested = False
                 self._login_form_offered = False
                 if not self._instance_lists_requested:
                     self._instance_lists_requested = True
@@ -2003,8 +2013,6 @@ class QbitOpsTuiApp(App[None]):
         for source in collect_masking_sources(written):
             self.notify(shown(source.message), severity="warning")
         self.refresh_bindings()
-        # A sample still in flight belongs to the instance just left.
-        self._sample_tick = None
         self._render_all()
         self._begin_refreshing()
 

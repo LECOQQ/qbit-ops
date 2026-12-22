@@ -728,6 +728,13 @@ class TuiController:
             self.state.last_error = None
 
     @property
+    def _current_refusal(self) -> QbitAuthenticationError | None:
+        """The login refused to the configuration in use, if one was."""
+        if self._refusal_generation != self._connection_generation:
+            return None
+        return self._login_refusal
+
+    @property
     def login_owed(self) -> bool:
         """A session ended and its login was not tried again: the
         periodic refresh still has that one login to send."""
@@ -795,11 +802,9 @@ class TuiController:
                 self._client if self._client_generation == generation else None
             )
             if client is None:
-                if (
-                    self._login_refusal is not None
-                    and self._refusal_generation == generation
-                ):
-                    raise self._login_refusal.with_traceback(None)
+                refusal = self._current_refusal
+                if refusal is not None:
+                    raise refusal.with_traceback(None)
                 if self.state.connection is ConnectionState.HALTED:
                     raise QbitConnectionError(
                         "The TUI stopped after an internal error."
@@ -968,7 +973,7 @@ class TuiController:
         if refused and self._login_spent:
             self._login_refusal = QbitAuthenticationError(failure.message)
             self._refusal_generation = self._connection_generation
-        self._login_owed = refused and self._login_refusal is None
+        self._login_owed = refused and self._current_refusal is None
         self._login_spent = self._login_spent or self._login_owed
         self.state.connection = (
             ConnectionState.AUTH_FAILED
@@ -1579,8 +1584,8 @@ class MutationUiResult:
     a distinct fact rather than a reuse of `error_category`: nothing
     failed remotely, nothing was submitted, and the operator did not
     cancel the Preview either. Kept TUI-local (not added to the shared
-    `MutationStatus`) because the CLI has no equivalent
-    queue-then-shutdown window."""
+    `MutationStatus`) because the CLI has no equivalent window while
+    queued."""
 
     @classmethod
     def from_plan(
