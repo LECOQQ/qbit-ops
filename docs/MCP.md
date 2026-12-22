@@ -43,6 +43,11 @@ request for five thousand torrents comes back as one bounded page, and
 `next_offset` says where to resume. Every match stays reachable -- depth
 is paid in calls, never in context.
 
+A call that cannot be answered comes back as an error that says why: an
+unknown state group, a malformed hash (a full infohash has 40 characters), a
+hash no torrent has, a refused login, a configuration or a connection that
+does not work. An unexpected failure is answered with the tool name only.
+
 ## 🚀 Install and run
 
 The server uses the official

@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import socket
 
 import pytest
 import qbittorrentapi
+from mcp import Client
 
 pytest.importorskip("mcp")
 
@@ -27,6 +29,7 @@ from qbit_core.errors import (
 from qbit_core.qbit.client import create_qbit_client
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_ops.config import ConfigError
+from qbit_ops.mcp import tools
 from tests.support import FakeQbitClient, make_torrent
 
 
@@ -269,6 +272,182 @@ def test_the_server_keeps_the_http_library_from_logging_requests(
     server.main()
 
     assert http_log.level == logging.ERROR
+
+
+# --- errors carry their reason ---------------------------------------------
+
+
+_SECRET = "UNMISTAKABLE-mcp-secret"
+
+
+def _ask(name: str, arguments: dict[str, object]) -> tuple[bool, str, object]:
+    """One call as an MCP client makes it, protocol included."""
+
+    async def call():
+        async with Client(server.server) as client:
+            return await client.call_tool(name, arguments)
+
+    result = asyncio.run(call())
+    text = " ".join(part.text for part in result.content)
+    return result.is_error, text, result.structured_content
+
+
+def _serve(monkeypatch: pytest.MonkeyPatch, client: object) -> None:
+    monkeypatch.setattr(app_services, "create_qbit_client", lambda: client)
+
+
+@pytest.mark.parametrize("name", ["find_torrents", "aggregate_stats"])
+def test_an_unknown_state_group_is_answered_with_its_reason(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    client = FakeQbitClient()
+    _serve(monkeypatch, client)
+
+    is_error, text, _ = _ask(name, {"state_group": "nope"})
+
+    assert is_error
+    assert "nope" in text
+    assert all(token in text for token in STATE_FILTER_VALUES)
+    assert "Traceback" not in text
+    assert server._cached_client is None, "refused before any login"
+
+
+@pytest.mark.parametrize("name", ["inspect_torrent", "explain_torrent"])
+def test_a_truncated_hash_and_an_unknown_one_are_told_apart(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent(hash="a" * 40)])
+    _serve(monkeypatch, client)
+    answers = {}
+    for torrent_hash in ("abc123", "a" * 39, "z" * 40, ""):
+        is_error, answers[torrent_hash], _ = _ask(
+            name, {"torrent_hash": torrent_hash}
+        )
+        assert is_error, torrent_hash
+    assert server._cached_client is None, "a malformed hash is never looked up"
+
+    is_error, unknown, _ = _ask(name, {"torrent_hash": "b" * 40})
+
+    assert is_error
+    assert len(set(answers.values())) == 1
+    assert "40" in answers["abc123"]
+    assert unknown != answers["abc123"]
+    assert unknown != f"Error executing tool {name}"
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [("inspect_torrent", "inspect_torrent"), ("explain_torrent", "explain")],
+)
+def test_a_known_hash_is_answered_as_before(
+    monkeypatch: pytest.MonkeyPatch, name: str, body: str
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent(hash="a" * 40)])
+    _serve(monkeypatch, client)
+
+    is_error, _, content = _ask(name, {"torrent_hash": f" {'A' * 40} "})
+
+    assert not is_error
+    assert content == {"result": getattr(tools, body)(client, "a" * 40)}
+
+
+def _failing_with(error: Exception) -> FakeQbitClient:
+    class _Failing(FakeQbitClient):
+        def torrents_info(self, *args: object, **kwargs: object):
+            raise error
+
+    return _Failing()
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(
+            QbitAuthenticationError("Check QBIT_USER."),
+            "QBIT_USER",
+            id="refused-login",
+        ),
+        pytest.param(
+            ConfigError("Missing required variable(s): QBIT_HOST."),
+            "QBIT_HOST",
+            id="configuration",
+        ),
+        pytest.param(
+            qbittorrentapi.Forbidden403Error(f"Forbidden {_SECRET}"),
+            "QBIT_API_KEY",
+            id="refused-request",
+        ),
+        pytest.param(
+            qbittorrentapi.APIConnectionError(
+                f"Failed: http://someone:{_SECRET}@127.0.0.1/api?k={_SECRET}"
+            ),
+            "request to qBittorrent failed",
+            id="library-outage",
+        ),
+        pytest.param(
+            OSError(f"proxy {_SECRET} unreachable"),
+            "request to qBittorrent failed",
+            id="os-error",
+        ),
+        pytest.param(
+            QbitConnectionError(f"Down: http://someone:{_SECRET}@127.0.0.1/"),
+            "<redacted-url>",
+            id="address-in-our-own-message",
+        ),
+    ],
+)
+def test_a_recognised_failure_is_answered_with_its_reason_and_no_secret(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    expected: str,
+) -> None:
+    _serve(monkeypatch, _failing_with(error))
+
+    with caplog.at_level(logging.DEBUG):
+        is_error, text, _ = _ask("library_summary", {})
+
+    assert is_error
+    assert expected in text
+    assert _SECRET not in text
+    assert _SECRET not in caplog.text
+    assert "Traceback" not in text + caplog.text
+
+
+def test_a_connection_failure_names_the_host_to_the_mcp_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    config = QbitConfig(
+        host=f"http://someone:{_SECRET}@127.0.0.1:{port}",
+        username="someone",
+        password=_SECRET,
+    )
+    monkeypatch.setattr(
+        app_services,
+        "create_qbit_client",
+        lambda: create_qbit_client(config, request_timeout=5.0),
+    )
+
+    is_error, text, _ = _ask("library_summary", {})
+
+    assert is_error
+    assert f"127.0.0.1:{port}" in text
+    assert _SECRET not in text
+
+
+def test_an_unexpected_failure_keeps_its_text_out_of_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch, _failing_with(TypeError(f"boom {_SECRET}")))
+
+    is_error, text, _ = _ask("library_summary", {})
+
+    assert is_error
+    assert "boom" not in text
+    assert _SECRET not in text
 
 
 # --- vocabulary, derived not copied --------------------------------------
