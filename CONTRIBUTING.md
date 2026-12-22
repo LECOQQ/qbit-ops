@@ -5,7 +5,8 @@
 - Check whether an issue or change already covers the topic.
 - Issues follow one shape and one set of labels, described in
   [docs/ISSUES.md](docs/ISSUES.md); those labeled `good first issue` are
-  a good place to start.
+  a good place to start, and are also listed on
+  [Up For Grabs](https://up-for-grabs.net/).
 - A first contribution starts with a `good first issue` or a
   `size: small` issue; larger ones open up once a first pull request
   is merged.
