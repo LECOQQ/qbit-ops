@@ -326,8 +326,10 @@ qbit-ops torrents list --incomplete --progress-min 99%
 - **Sizes**: the suffix decides. `KiB/MiB/GiB/TiB` are 1024-based,
   `KB/MB/GB/TB` are 1000-based. `500M` is refused -- it belongs to
   neither.
-- **Durations**: `s`, `m`, `h`, `d`, `w`. One unit per value (`1d12h` is
-  refused). No months or years: they have no fixed length, so write
+- **Durations**: `s`, `m`, `h`, `d`, `w`. One unit per value, or several as
+  `qbit-ops` prints them (`"47d 7h"`, `"1m 30s"`): `d`, `h`, `m`, `s` in that
+  order, one space apart, no zero or overflowing part (`1d12h`, `25h 1m` and
+  `1w 2d` are refused). No months or years: they have no fixed length, so write
   `365d`.
 - **Percentages**: `95%`, or a bare fraction between `0` and `1`. A bare
   `95` is refused, since it could mean either.

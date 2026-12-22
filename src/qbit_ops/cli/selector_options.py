@@ -21,7 +21,7 @@ of option declarations.
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated
 
 import typer
@@ -32,6 +32,7 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.shared.parsers import (
     parse_duration,
+    parse_duration_window,
     parse_percentage,
     parse_ratio,
     parse_size,
@@ -642,23 +643,9 @@ def _resolve_added_window(
 def _resolve_relative_window(
     at_least_ago: str | None, within: str | None, moment: datetime
 ) -> Range[datetime]:
-    """Turn a pair of relative durations into an absolute window.
-
-    "at least N ago" bounds the window's *upper* end (must be older
-    than that instant); "within N" bounds its lower end.
-    """
-    return Range(
-        min=(
-            None
-            if within is None
-            else moment - timedelta(seconds=parse_duration(within))
-        ),
-        max=(
-            None
-            if at_least_ago is None
-            else moment - timedelta(seconds=parse_duration(at_least_ago))
-        ),
-    )
+    """`parse_duration_window`, as the `Range` a filter takes."""
+    lower, upper = parse_duration_window(at_least_ago, within, now=moment)
+    return Range(min=lower, max=upper)
 
 
 def _maybe[T](parser: "Callable[[str], T]", value: str | None) -> T | None:

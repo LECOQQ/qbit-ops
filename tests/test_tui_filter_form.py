@@ -83,6 +83,29 @@ def test_round_tripping_an_applied_filter_reproduces_it() -> None:
     assert draft.to_filter(now=_NOW) == applied
 
 
+@pytest.mark.parametrize(
+    "typed", ["0s", "90s", "36h", "45d", "2w", "1m 30s", "47d 7h"]
+)
+def test_a_seeded_for_filter_reopens_and_applies_unchanged(typed: str) -> None:
+    applied = FiltersDraft(seeded_for=typed).to_filter(now=_NOW)
+    reopened = FiltersDraft.from_filter(applied, now=_NOW)
+
+    assert reopened.to_filter(now=_NOW) == applied
+
+
+def test_duration_fields_holding_only_spaces_stay_unset() -> None:
+    draft = FiltersDraft(
+        added_min=" ",
+        added_max=" ",
+        completed_at_min=" ",
+        completed_at_max=" ",
+        last_activity_min=" ",
+        last_activity_max=" ",
+        seeded_for=" ",
+    )
+    assert draft.to_filter(now=_NOW) == TorrentFilter()
+
+
 def test_size_and_ratio_ranges_parse_into_the_filter() -> None:
     draft = FiltersDraft(size_min="1GiB", size_max="50GiB")
     result = draft.to_filter(now=_NOW)

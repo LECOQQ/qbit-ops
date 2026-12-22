@@ -20,17 +20,21 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
+from qbit_core.shared.parsers import parse_duration
 from qbit_core.shared.selection import (
     INSPECTION_ONLY_FILTER_FIELDS,
     TorrentFilter,
 )
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.selector_options import build_filter_from_options
+from qbit_ops.tui.filter_form import FiltersDraft
 from tests.support import FakeQbitClient, make_torrent
 
 HASH_KEPT = "a" * 40
@@ -179,6 +183,65 @@ def test_the_matrix_never_covers_an_inspection_only_field() -> None:
     """Those are refused, not filtered -- proving them here would assert
     the opposite of their contract."""
     assert not set(FILTER_MATRIX) & set(INSPECTION_ONLY_FILTER_FIELDS)
+
+
+# --- the filters form reads a relative window as the options do --------------
+
+# field -> ("at least N ago" option, its form field,
+#           "within N" option, its form field)
+RELATIVE_WINDOWS: dict[str, tuple[str, str, str, str]] = {
+    "added": ("older_than", "added_min", "newer_than", "added_max"),
+    "completed_at": (
+        "completed_before",
+        "completed_at_min",
+        "completed_within",
+        "completed_at_max",
+    ),
+    "last_activity": (
+        "inactive_for",
+        "last_activity_min",
+        "active_within",
+        "last_activity_max",
+    ),
+}
+
+
+@pytest.mark.parametrize("field_name", sorted(RELATIVE_WINDOWS))
+@pytest.mark.parametrize(
+    ("at_least_ago", "within"),
+    [(None, "90d"), ("36h", None), ("1m 30s", "47d 7h"), (None, None)],
+)
+def test_options_and_form_resolve_the_same_window(
+    field_name: str, at_least_ago: str | None, within: str | None
+) -> None:
+    ago_option, ago_field, within_option, within_field = RELATIVE_WINDOWS[
+        field_name
+    ]
+    now = datetime(2024, 1, 1, tzinfo=UTC)
+    options: dict[str, Any] = {
+        ago_option: at_least_ago,
+        within_option: within,
+    }
+    typed: dict[str, Any] = {
+        ago_field: at_least_ago or "",
+        within_field: within or "",
+    }
+    draft = FiltersDraft(**typed)
+
+    from_options = build_filter_from_options(now=now, **options)
+
+    assert draft.to_filter(now=now) == from_options
+    window = getattr(from_options, field_name)
+    assert window.min == (
+        None
+        if within is None
+        else now - timedelta(seconds=parse_duration(within))
+    )
+    assert window.max == (
+        None
+        if at_least_ago is None
+        else now - timedelta(seconds=parse_duration(at_least_ago))
+    )
 
 
 # --- each field actually reaches the engine ---------------------------------
