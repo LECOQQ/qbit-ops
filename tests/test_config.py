@@ -75,6 +75,9 @@ def clear_qbit_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         ("http://a.exa\nmple", "http://a.example", True),
         ("http://a.example", "http://a.example?", True),
         (" http://a.example?x=1 ", "http://a.example?x=1", False),
+        # Lower-casing these joins two names that are not reached alike.
+        ("http://ΑΣ.GR", "http://ασ.gr", True),
+        ("http://[fe80::1%25eth0]", "http://[fe80::1%25ETH0]", True),
     ],
 )
 def test_the_shell_host_contradicts_only_another_instance(
