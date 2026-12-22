@@ -7,13 +7,16 @@ without pulling in presentation concerns.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
+from qbit_core.config import HOST_VARIABLE
+from qbit_core.qbit.address import split_host
 from qbit_core.qbit.fields import (
     get_field,
     get_field_as_int,
@@ -601,12 +604,21 @@ def _get_optional_value(client: Any, method_name: str) -> str | None:
 
 
 def redact_host(host: str) -> str:
-    """Strip any embedded credentials from a configured instance URL."""
-    parsed_host = urlsplit(host)
-    if "@" not in parsed_host.netloc:
-        return host
+    """The configured address without the credentials it may carry.
 
-    netloc = parsed_host.netloc.rsplit("@", 1)[-1]
-    return urlunsplit(
-        (parsed_host.scheme, netloc, parsed_host.path, parsed_host.query, "")
-    )
+    Never raises. An address with no "@" comes back as written, and one
+    that cannot be split safely is named by its setting instead.
+    """
+    unshown = f"the address in {HOST_VARIABLE}"
+    try:
+        urlsplit(host)
+    except ValueError:
+        return unshown
+    # NFKC: a fullwidth "@" reads as one.
+    if "@" not in unicodedata.normalize("NFKC", host):
+        return host
+    parts = split_host(host)
+    if parts is None:
+        return unshown
+    scheme, address, rest = parts
+    return scheme.lower() + address + rest.partition("#")[0]

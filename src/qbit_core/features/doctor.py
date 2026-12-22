@@ -379,7 +379,10 @@ def _configuration_checks(
         )
     )
 
-    parsed_host = urlsplit(config.host)
+    try:
+        parsed_host = urlsplit(config.host)
+    except ValueError:
+        parsed_host = urlsplit("")
     if parsed_host.scheme in ("http", "https") and parsed_host.netloc:
         checks.append(
             DoctorCheck(
