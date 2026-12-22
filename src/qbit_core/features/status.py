@@ -632,7 +632,7 @@ def shown_host(host: str) -> str | None:
     if parts is None:
         return None
     scheme, address, rest = parts
-    if slashes and scheme:
+    if slashes != "" and scheme != "":
         return None
     return slashes + scheme.lower() + address + rest.partition("#")[0]
 
