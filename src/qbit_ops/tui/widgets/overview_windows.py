@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from rich.text import Text
 from textual import events
+from textual.content import Content
 from textual.widgets import Static
 
 from qbit_core.features.status import InstanceStats
@@ -195,13 +196,29 @@ def build_trackers_window(
     height: int,
 ) -> Text:
     """Render the Trackers window's body at the size it was given."""
-    text = Text()
     if breakdown is None:
-        text.append("Waiting for the first refresh", style=IDLE_RATE_STYLE)
-        return text
+        return Text("Waiting for the first refresh", style=IDLE_RATE_STYLE)
 
     name_width = max(width - _FIXED_ROW_WIDTH, _NAME_MIN_WIDTH)
     budget = max(height - _TRACKER_CHROME_ROWS, 1)
+    while True:
+        text = _trackers_table(breakdown, history, name_width, budget)
+        # Rows and legend wrap in a narrow window, and "+ n more" takes a
+        # line of its own: count what is painted, so the footer stays.
+        if budget == 1 or width <= 0:
+            return text
+        if Content.from_rich_text(text).get_height({}, width) <= height:
+            return text
+        budget -= 1
+
+
+def _trackers_table(
+    breakdown: TrackerBreakdown,
+    history: RateHistory,
+    name_width: int,
+    budget: int,
+) -> Text:
+    text = Text()
     shown = breakdown.rows[:budget]
     hidden = len(breakdown.rows) - len(shown)
     peak = history.tracker_peak

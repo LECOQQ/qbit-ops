@@ -8,12 +8,15 @@ checks that keep the hue meaning one thing everywhere it appears.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from rich.text import Text
 from textual.app import App, ComposeResult
 
 from qbit_core.features.doctor import _SMALL_CAPS_TITLES
 from qbit_core.shared.small_caps import to_small_caps
+from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.formatting import (
     _TRACKER_GLYPHS,
     DOWN_RATE_ACCENT,
@@ -34,7 +37,12 @@ from qbit_ops.tui.widgets.overview_windows import (
     build_trackers_window,
 )
 from qbit_ops.tui.widgets.rate_graph import build_rate_graph
-from tests.support import make_torrent
+from tests.support import FakeQbitClient, make_torrent
+from tests.test_tui_server_text import _painted, _settle
+from tests.test_tui_setup import (
+    HOST,
+    isolated_target,  # noqa: F401  (a fixture a test below requests)
+)
 
 pytestmark = pytest.mark.tui
 
@@ -105,6 +113,39 @@ def test_the_window_names_what_it_does_not_read() -> None:
     # Said once, against the data it qualifies -- not again in the
     # border eleven rows above.
     assert rendered.count("announce status not read here") == 1
+
+
+@pytest.mark.parametrize(
+    ("size", "trackers"),
+    [((100, 30), 1), ((100, 30), 2), ((100, 30), 12), ((140, 40), 60)],
+)
+async def test_the_window_shows_what_it_does_not_read_on_screen(
+    isolated_target: Path,  # noqa: F811
+    size: tuple[int, int],
+    trackers: int,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=f"{index:040d}",
+                tracker=f"http://tracker{index}.example/a",
+                category=f"cat{index}",
+            )
+            for index in range(trackers)
+        ]
+    )
+    app = QbitOpsTuiApp(client_factory=lambda: client, host=HOST)
+
+    async with app.run_test(size=size) as pilot:
+        await _settle(app, pilot)
+        region = app.screen.query_one("#trackers-window").region
+        painted = _painted(app).splitlines()
+
+    shown = "\n".join(
+        line[region.x : region.x + region.width]
+        for line in painted[region.y : region.y + region.height]
+    )
+    assert TRACKERS_DISCLAIMER in shown, shown
 
 
 # --- the hue names the direction, in all three places --------------------
