@@ -15,6 +15,7 @@ from qbit_core.shared.parsers import parse_rate
 from qbit_core.shared.selection import normalize_tokens
 from qbit_core.shared.sorting import SortDirection
 from qbit_ops.cli.error_boundary import fail
+from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.rendering import OutputFormat
 
 # Every read-only command uses the same `qbit_ops.cli.rendering.OutputFormat`
@@ -161,6 +162,12 @@ def validate_rate_limits(
         return (
             None if download is None else parse_rate(download),
             None if upload is None else parse_rate(upload),
+        )
+    except OverflowError as error:
+        fail(
+            str(error),
+            ErrorCategory.INVALID_INPUT,
+            exit_code=ExitCode.INVALID_USAGE,
         )
     except InvalidInputError as error:
         fail(str(error), ErrorCategory.INVALID_INPUT)

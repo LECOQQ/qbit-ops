@@ -115,7 +115,12 @@ def parse_size(value: str) -> int:
             f"{_SIZE_UNIT_HELP}."
         )
 
-    return round(float(match.group("number")) * multiplier)
+    size = float(match.group("number")) * multiplier
+    if math.isinf(size):
+        raise _OutOfRangeError(
+            "Use a smaller size, such as '1.5TiB': the number is too large."
+        )
+    return round(size)
 
 
 # qBittorrent encodes "no limit" as a zero rate. qbit-ops accepts the
@@ -206,36 +211,39 @@ def parse_duration(value: str) -> int:
         joined = _DURATION_PATTERN.match("".join(words).lower())
         if joined is None or joined.group("unit") not in _DURATION_UNITS:
             raise InvalidInputError(
-                f"Invalid duration '{value}'. Use one unit ('90d'), or "
-                "several in the order d, h, m, s, one space apart, with no "
-                "zero part and nothing left to carry ('47d 7h')."
+                f"Use '90d' or '47d 7h': '{value}' is not a duration. "
+                "Several units go in the order d, h, m, s, one space apart, "
+                "with no zero part and nothing left to carry."
             )
 
     normalized = _require_compact(value, field_name="duration")
     match = _DURATION_PATTERN.match(normalized.lower())
     if match is None:
         raise InvalidInputError(
-            f"Invalid duration '{value}'. Use a number followed by one of "
-            "s, m, h, d, w -- e.g. '30m', '12h' or '90d'."
+            f"Use '30m', '12h', '90d' or '47d 7h': '{value}' is not a "
+            "duration (a number followed by one of s, m, h, d, w)."
         )
 
     unit = match.group("unit")
     if unit in _CALENDAR_DURATION_UNITS:
         raise InvalidInputError(
-            f"Calendar unit '{unit}' is not supported in '{value}': months "
-            "and years have no fixed length. Use days instead, e.g. '365d'."
+            f"Use days, as in '365d'. Calendar unit '{unit}' is not supported "
+            f"in '{value}': months and years have no fixed length."
         )
     if unit not in _DURATION_UNITS:
         raise InvalidInputError(
-            f"Unknown duration unit '{unit}' in '{value}'. Supported units: "
-            "s, m, h, d, w."
+            f"Use '30m', '12h', '90d' or '47d 7h'. Unknown duration unit "
+            f"'{unit}' in '{value}': supported units are s, m, h, d, w."
         )
 
     number = match.group("number")
     if number.isdigit():
         # Integer arithmetic: a float would round a very large count.
         return _count_in_seconds(number, unit)
-    return round(float(number) * _DURATION_UNITS[unit])
+    seconds = float(number) * _DURATION_UNITS[unit]
+    if math.isinf(seconds):
+        raise _too_large()
+    return round(seconds)
 
 
 def format_exact_duration(seconds: int) -> str:
@@ -286,7 +294,20 @@ def _count_in_seconds(number: str, unit: str) -> int:
         seconds = int(digits) * _DURATION_UNITS[unit]
         if seconds < _DURATION_CEILING:
             return seconds
-    raise InvalidInputError("Invalid duration: the number is too large.")
+    raise _too_large()
+
+
+class _OutOfRangeError(InvalidInputError, OverflowError):
+    """A value no number or date can hold.
+
+    Also an `OverflowError`, so a caller can tell it from a malformed one.
+    """
+
+
+def _too_large() -> _OutOfRangeError:
+    return _OutOfRangeError(
+        "Use a shorter duration, such as '90d': the number is too large."
+    )
 
 
 def parse_duration_window(
@@ -299,17 +320,21 @@ def parse_duration_window(
     that end open.
     """
     return (
-        (
-            None
-            if within is None
-            else now - timedelta(seconds=parse_duration(within))
-        ),
-        (
-            None
-            if at_least_ago is None
-            else now - timedelta(seconds=parse_duration(at_least_ago))
-        ),
+        None if within is None else _instant_before(now, within),
+        None if at_least_ago is None else _instant_before(now, at_least_ago),
     )
+
+
+def _instant_before(now: datetime, duration: str) -> datetime:
+    """`now` minus `duration`, refused when no date reaches that far."""
+    seconds = parse_duration(duration)
+    try:
+        return now - timedelta(seconds=seconds)
+    except OverflowError as error:
+        raise _OutOfRangeError(
+            "Use a shorter duration, such as '90d': this one reaches further "
+            "back than any date."
+        ) from error
 
 
 def parse_percentage(value: str) -> float:
