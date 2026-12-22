@@ -8,7 +8,7 @@ without pulling in presentation concerns.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -393,6 +393,16 @@ def watch_status(
             sleep(remaining)
 
 
+def _measured_values(
+    snapshot: StatusSnapshot, values: TransferCounts | TransferRates
+) -> dict[str, int | None]:
+    """Counts or rates, `None` without a connection: nothing was read."""
+    return {
+        name: value if snapshot.connected else None
+        for name, value in asdict(values).items()
+    }
+
+
 def snapshot_to_json_dict(snapshot: StatusSnapshot) -> dict[str, Any]:
     """Convert a status snapshot into a JSON-serializable structure."""
     return {
@@ -405,22 +415,8 @@ def snapshot_to_json_dict(snapshot: StatusSnapshot) -> dict[str, Any]:
             "qbittorrent_version": snapshot.qbittorrent_version,
             "api_version": snapshot.api_version,
         },
-        "transfers": {
-            "total": snapshot.counts.total,
-            "downloading": snapshot.counts.downloading,
-            "seeding": snapshot.counts.seeding,
-            "completed": snapshot.counts.completed,
-            "stalled": snapshot.counts.stalled,
-            "checking": snapshot.counts.checking,
-            "errored": snapshot.counts.errored,
-            "unknown": snapshot.counts.unknown,
-        },
-        "rates": {
-            "download_bytes_per_second": (
-                snapshot.rates.download_bytes_per_second
-            ),
-            "upload_bytes_per_second": snapshot.rates.upload_bytes_per_second,
-        },
+        "transfers": _measured_values(snapshot, snapshot.counts),
+        "rates": _measured_values(snapshot, snapshot.rates),
         "alerts": [
             {
                 "code": alert.code,
@@ -447,25 +443,14 @@ def snapshot_to_csv_rows(
             snapshot.qbittorrent_version or "",
         ),
         ("connection", "api_version", snapshot.api_version or ""),
-        ("transfers", "total", str(snapshot.counts.total)),
-        ("transfers", "downloading", str(snapshot.counts.downloading)),
-        ("transfers", "seeding", str(snapshot.counts.seeding)),
-        ("transfers", "completed", str(snapshot.counts.completed)),
-        ("transfers", "stalled", str(snapshot.counts.stalled)),
-        ("transfers", "checking", str(snapshot.counts.checking)),
-        ("transfers", "errored", str(snapshot.counts.errored)),
-        ("transfers", "unknown", str(snapshot.counts.unknown)),
-        (
-            "rates",
-            "download_bytes_per_second",
-            str(snapshot.rates.download_bytes_per_second),
-        ),
-        (
-            "rates",
-            "upload_bytes_per_second",
-            str(snapshot.rates.upload_bytes_per_second),
-        ),
     ]
+
+    for section, values in (
+        ("transfers", snapshot.counts),
+        ("rates", snapshot.rates),
+    ):
+        for name, value in _measured_values(snapshot, values).items():
+            rows.append((section, name, "" if value is None else str(value)))
 
     for alert in snapshot.alerts:
         rows.append(("alerts", alert.code, alert.message))

@@ -465,8 +465,8 @@ def test_snapshot_to_csv_rows_is_a_stable_key_value_table() -> None:
 
     assert ("connection", "health", "unavailable") in rows
     assert ("connection", "host", "http://localhost:8080") in rows
-    assert ("transfers", "total", "0") in rows
-    assert ("rates", "download_bytes_per_second", "0") in rows
+    assert ("transfers", "total", "") in rows
+    assert ("rates", "download_bytes_per_second", "") in rows
     assert ("alerts", "qbittorrent_unavailable", "Unable to connect.") in rows
 
 

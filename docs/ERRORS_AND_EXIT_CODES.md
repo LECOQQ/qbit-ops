@@ -31,6 +31,8 @@ On a fatal error:
 
 `version` follows the same derogation: an unreachable instance is expected there, so the remote versions are reported as `unavailable`/`null` on stdout, stderr stays empty, and the command still exits `0`.
 
+`status` writes an unreachable instance or an invalid configuration to stderr and exits `3`. Its table does not repeat the message; JSON, JSONL and CSV also carry it as an alert of the report.
+
 Tracker credentials and announce URLs are redacted from ordinary errors and reports.
 
 ## 🔐 A refused login
