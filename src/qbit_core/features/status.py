@@ -8,7 +8,7 @@ without pulling in presentation concerns.
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -26,6 +26,7 @@ from qbit_core.qbit.fields import (
     get_transfer_rates,
 )
 from qbit_core.shared.torrent_states import (
+    TorrentSnapshot,
     TorrentStateGroup,
     build_torrent_snapshot,
     classify_torrent_direction,
@@ -298,6 +299,7 @@ def build_status_snapshot_from_data(
     transfer_info_data: Any,
     torrents: list[Any],
     host: str | None = None,
+    snapshots: Sequence[TorrentSnapshot] | None = None,
 ) -> StatusSnapshot:
     """Build a status snapshot from already-collected qBittorrent data.
 
@@ -307,10 +309,15 @@ def build_status_snapshot_from_data(
     periodic refresh, see `qbit_ops.app_services`) uses to avoid a second,
     redundant `torrents_info()`/`transfer_info()` call --
     `collect_status_snapshot` itself is just this function plus the four
-    API calls that feed it.
+    API calls that feed it. `snapshots`, when the caller has them, are
+    `torrents` already built, in the same order.
     """
     rates = _transfer_rates_from_data(transfer_info_data)
-    counts, unknown_states, unexplained_stalled = _count_torrents(torrents)
+    if snapshots is None:
+        snapshots = [build_torrent_snapshot(torrent) for torrent in torrents]
+    counts, unknown_states, unexplained_stalled = _count_torrents(
+        torrents, snapshots
+    )
     alerts = _build_alerts(counts, unknown_states, unexplained_stalled)
     health = _compute_health(counts, unexplained_stalled)
 
@@ -477,6 +484,7 @@ def _transfer_rates_from_data(transfer_info: Any) -> TransferRates:
 
 def _count_torrents(
     torrents: list[Any],
+    snapshots: Sequence[TorrentSnapshot],
 ) -> tuple[TransferCounts, frozenset[str], int]:
     """Group torrents by state and count completed/unexplained-stalled ones.
 
@@ -498,8 +506,7 @@ def _count_torrents(
     completed = 0
     unexplained_stalled = 0
 
-    for torrent in torrents:
-        snapshot = build_torrent_snapshot(torrent)
+    for torrent, snapshot in zip(torrents, snapshots, strict=True):
         state = snapshot.state
         group = classify_torrent_state(state)
         # The counters keep a stopped torrent in its direction.

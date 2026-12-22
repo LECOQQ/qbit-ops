@@ -24,6 +24,10 @@ from qbit_core.qbit.client import (
     classify_recoverable_qbit_failure,
 )
 from qbit_core.qbit.client import create_qbit_client as _create_qbit_client
+from qbit_core.shared.torrent_states import (
+    TorrentSnapshot,
+    build_torrent_snapshot,
+)
 from qbit_ops.config import load_qbit_config
 
 __all__ = [
@@ -72,18 +76,20 @@ class TuiRefreshCache:
 class TuiRefreshResult:
     """One TUI periodic refresh's collected data.
 
-    `raw_torrents` is the raw `torrents_info()` result. It is the only
-    torrent payload carried, and it is carried raw on purpose: the
-    controller re-applies a `TorrentFilter` in memory without a second
-    API call, and the composable filters read raw fields (`save_path`,
-    `private`, and the raw-named `added_on`) that `TorrentSnapshot`
-    does not expose under that name or type. It also feeds
-    `build_bulk_action_plan_from_snapshot`'s zero-API planning path.
+    `raw_torrents` is the raw `torrents_info()` result, carried raw on
+    purpose: the controller re-applies a `TorrentFilter` in memory
+    without a second API call, and the composable filters read raw
+    fields (`save_path`, `private`, and the raw-named `added_on`) that
+    `TorrentSnapshot` does not expose under that name or type. It also
+    feeds `build_bulk_action_plan_from_snapshot`'s zero-API planning
+    path.
+
+    `snapshots` is `raw_torrents` built once, in the same order, for
+    every reader of the cycle.
 
     `total_torrents` is the instance-wide count the Overview shows --
-    kept as a plain integer rather than an unfiltered `Selection`,
-    which would rebuild a snapshot per torrent on every refresh cycle
-    for a number and a null check.
+    kept as a plain integer rather than an unfiltered `Selection`, for
+    a number and a null check.
 
     `cache` is this cycle's `TuiRefreshCache`, to pass into the next
     `collect_tui_refresh` call on the same connection.
@@ -93,6 +99,7 @@ class TuiRefreshResult:
     instance_stats: InstanceStats
     total_torrents: int
     raw_torrents: list[Any]
+    snapshots: tuple[TorrentSnapshot, ...]
     cache: TuiRefreshCache
 
 
@@ -133,6 +140,7 @@ def collect_tui_refresh(
 
     transfer_info_data = client.transfer_info()
     torrents = list(client.torrents_info())
+    snapshots = tuple(build_torrent_snapshot(torrent) for torrent in torrents)
 
     status = build_status_snapshot_from_data(
         qbittorrent_version=qbittorrent_version,
@@ -140,6 +148,7 @@ def collect_tui_refresh(
         transfer_info_data=transfer_info_data,
         torrents=torrents,
         host=host,
+        snapshots=snapshots,
     )
     # status.host is already credential-redacted; never pass the raw host.
     instance_stats, server_state_cache = collect_instance_stats_delta(
@@ -151,6 +160,7 @@ def collect_tui_refresh(
         instance_stats=instance_stats,
         total_torrents=len(torrents),
         raw_torrents=torrents,
+        snapshots=snapshots,
         cache=TuiRefreshCache(
             qbittorrent_version=qbittorrent_version,
             api_version=api_version,

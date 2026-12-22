@@ -419,6 +419,8 @@ def matches_tracker_health(
 def select_torrents_from_items(
     torrents: Sequence[Any],
     filters: TorrentFilter,
+    *,
+    snapshots: Sequence[TorrentSnapshot] | None = None,
 ) -> Selection:
     """Apply only the cheap, `torrents_info()`-shaped filters in memory.
 
@@ -436,7 +438,9 @@ def select_torrents_from_items(
             "qBittorrent client; use select_torrents instead."
         )
 
-    return select_from_items(torrents, SelectionRequest(filters=filters))
+    return select_from_items(
+        torrents, SelectionRequest(filters=filters), snapshots=snapshots
+    )
 
 
 def search_torrents(

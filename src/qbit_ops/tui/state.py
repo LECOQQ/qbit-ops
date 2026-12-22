@@ -218,8 +218,14 @@ class LibraryBreakdown:
     untagged: int
 
 
-def build_tracker_breakdown(raw_torrents: list[Any]) -> TrackerBreakdown:
+def build_tracker_breakdown(
+    raw_torrents: list[Any],
+    *,
+    snapshots: Sequence[TorrentSnapshot] | None = None,
+) -> TrackerBreakdown:
     """Group torrents by their working tracker's host. Zero API calls."""
+    if snapshots is None:
+        snapshots = [build_torrent_snapshot(item) for item in raw_torrents]
     rates: dict[str, list[int]] = {}
     labels: dict[str, str] = {}
     errored: dict[str, int] = {}
@@ -227,11 +233,10 @@ def build_tracker_breakdown(raw_torrents: list[Any]) -> TrackerBreakdown:
     exclusive = 0
     shared = 0
 
-    for torrent in raw_torrents:
+    for torrent, snapshot in zip(raw_torrents, snapshots, strict=True):
         key, label = _tracker_identity(torrent)
         labels.setdefault(key, label)
         bucket = rates.setdefault(key, [0, 0])
-        snapshot = build_torrent_snapshot(torrent)
         bucket[0] += snapshot.download_rate
         bucket[1] += snapshot.upload_rate
         torrents[key] = torrents.get(key, 0) + 1
@@ -314,15 +319,20 @@ def _tracker_activity_kind(
     return TrackerActivityKind.IDLE
 
 
-def build_library_breakdown(raw_torrents: list[Any]) -> LibraryBreakdown:
+def build_library_breakdown(
+    raw_torrents: list[Any],
+    *,
+    snapshots: Sequence[TorrentSnapshot] | None = None,
+) -> LibraryBreakdown:
     """Total size, per-category and per-tag counts. Zero API calls."""
+    if snapshots is None:
+        snapshots = [build_torrent_snapshot(item) for item in raw_torrents]
     total_size = 0
     categories: dict[str, int] = {}
     tags: dict[str, int] = {}
     untagged = 0
 
-    for torrent in raw_torrents:
-        snapshot = build_torrent_snapshot(torrent)
+    for snapshot in snapshots:
         total_size += snapshot.size
         label = format_category_label(snapshot.category)
         categories[label] = categories.get(label, 0) + 1
@@ -678,6 +688,7 @@ class TuiController:
         self._remote_in_flight = 0
         self._max_concurrent_remote = 0
         self._raw_torrents: list[Any] = []
+        self._snapshots: tuple[TorrentSnapshot, ...] = ()
         self._detail_request_id = 0
         self._refresh_cache = TuiRefreshCache()
         self.state = TuiState()
@@ -865,16 +876,17 @@ class TuiController:
         self._login_owed = False
         self._login_spent = False
         self._raw_torrents = result.raw_torrents
+        self._snapshots = result.snapshots
         self._refresh_cache = result.cache
         self.state.status = result.status
         self.state.instance_stats = result.instance_stats
         self.state.total_torrents = result.total_torrents
         self.state.stopped_count = _count_stopped_torrents(result.raw_torrents)
         self.state.tracker_breakdown = build_tracker_breakdown(
-            result.raw_torrents
+            result.raw_torrents, snapshots=result.snapshots
         )
         self.state.library_breakdown = build_library_breakdown(
-            result.raw_torrents
+            result.raw_torrents, snapshots=result.snapshots
         )
         # The sparklines ride this tick, not the graph's: they are
         # derived from the torrent list, which only changes here.
@@ -1491,7 +1503,9 @@ class TuiController:
             return
 
         filtered = select_torrents_from_items(
-            self._raw_torrents, self.state.filters
+            self._raw_torrents,
+            self.state.filters,
+            snapshots=self._snapshots,
         )
         if self.state.search:
             # The moment a query normalizes to blank, the engine itself
