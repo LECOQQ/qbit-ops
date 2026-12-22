@@ -18,13 +18,95 @@ from qbit_core.features.status import (
     collect_instance_stats,
     collect_instance_stats_delta,
     collect_status_snapshot,
+    redact_host,
     snapshot_to_csv_rows,
     snapshot_to_json_dict,
     status_exit_code,
     watch_status,
 )
+from qbit_ops.cli.app import app
 from qbit_ops.cli.rendering import format_byte_rate
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_config, make_torrent
+
+_USER = "user:UNMISTAKABLE-pw@"
+
+
+@pytest.mark.parametrize(
+    ("configured", "shown"),
+    [
+        (_USER + "qbit.example:8080", "qbit.example:8080"),
+        (_USER + "qbit.example", "qbit.example"),
+        ("user@qbit.example:8080", "qbit.example:8080"),
+        (_USER + "qbit.example:8080/base", "qbit.example:8080/base"),
+        (_USER + "[::1]:8080", "[::1]:8080"),
+        ("a@b@qbit.example", "qbit.example"),
+        (
+            "http://" + _USER + "qbit.example:8080/base?x=1",
+            "http://qbit.example:8080/base?x=1",
+        ),
+        ("HTTP://" + _USER + "qbit.example", "http://qbit.example"),
+        ("https://user:p%40ss@qbit.example", "https://qbit.example"),
+        ("http://" + _USER + "[::1]:8080/", "http://[::1]:8080/"),
+    ],
+)
+def test_the_shown_host_keeps_only_the_address(
+    configured: str, shown: str
+) -> None:
+    assert redact_host(configured) == shown
+
+
+@pytest.mark.parametrize(
+    "configured",
+    [
+        "",
+        "qbit.example",
+        "qbit.example:8080",
+        "HTTP://qbit.example:8080/base",
+        "[::1]:8080",
+        "http://[::1]:8080",
+        "http://user%40qbit.example",
+    ],
+)
+def test_a_host_without_credentials_is_shown_as_written(
+    configured: str,
+) -> None:
+    assert redact_host(configured) == configured
+
+
+@pytest.mark.parametrize(
+    "configured",
+    [
+        "http://[",
+        "http://[qbit.example",
+        "http://" + _USER + "[",
+        "http://user:UNMISTAKABLE/pw@qbit.example",
+        "user:UNMISTAKABLE?pw@qbit.example",
+        "user:UNMISTAKABLE#pw@qbit.example",
+        "http://user:UNMISTAKABLE\uff20qbit.example",
+        "user:UNMISTAKABLE\uff20qbit.example",
+        "http://qbit.example/a@UNMISTAKABLE",
+        "ftp://" + _USER + "qbit.example",
+        _USER,
+    ],
+)
+def test_a_host_that_cannot_be_split_safely_is_not_quoted(
+    configured: str,
+) -> None:
+    assert redact_host(configured) == "the address in QBIT_HOST"
+
+
+@pytest.mark.parametrize("command", ["status", "doctor"])
+def test_an_unsplittable_host_is_not_an_internal_error(
+    runner, configure_qbit_backend, command: str
+) -> None:
+    configure_qbit_backend(
+        config=make_config(host="http://["), client=FakeQbitClient()
+    )
+
+    result = runner.invoke(app, [command, "--format", "json"])
+
+    assert result.exit_code != 70, result.output
+    assert "Invalid IPv6 URL" not in result.output
 
 
 class _StopWatch(Exception):

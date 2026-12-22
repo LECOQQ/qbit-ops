@@ -43,6 +43,7 @@ from qbit_core.errors import (
     QbitBannedError,
     QbitConnectionError,
 )
+from qbit_core.qbit.address import split_host
 
 __all__ = [
     "RecoverableFailure",
@@ -68,14 +69,6 @@ _LOGIN_PATH = "/auth/login"
 # What a network can do to a request: `requests` errors are `OSError`s, a
 # malformed address is a `ValueError`. Anything else is a defect.
 _LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
-# The schemes the library reads at the head of an address. It reads no
-# other: in "x://y" the host it would reach is "x".
-_SCHEME = re.compile(r"\Ahttps?://", re.IGNORECASE)
-# A host name or a bracketed IPv6 address, and a port: nowhere for a
-# credential, a path or a query to hide.
-_ADDRESS = re.compile(
-    r"(?:\[[0-9A-Fa-f:.]+(?:%25[\w.-]+)?\]|[\w.-]+)(?::\d{1,5})?"
-)
 
 
 def create_qbit_client(
@@ -493,13 +486,10 @@ def _tried_address(host: str) -> str:
     Without the scheme, so a surface that masks addresses leaves it
     readable. A host that cannot be split safely is named by its setting.
     """
-    rest = _SCHEME.sub("", host)
-    authority = re.split(r"[/?#\\]", rest, maxsplit=1)[0]
-    address = authority.rpartition("@")[2]
-    # A later "@" may mean the split fell inside a password.
-    if "@" in rest[len(authority) :] or not _ADDRESS.fullmatch(address):
+    parts = split_host(host)
+    if parts is None:
         return f"the address in {HOST_VARIABLE}"
-    return address
+    return parts[1]
 
 
 def _without_credentials(host: str) -> str:
