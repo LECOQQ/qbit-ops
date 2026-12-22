@@ -57,6 +57,7 @@ from qbit_core.features.connection_setup import (
 from qbit_core.features.explain import ExplanationReport
 from qbit_core.features.status import redact_host
 from qbit_core.features.torrents import BulkTorrentActionPlan
+from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.execution import MutationStatus
 from qbit_core.shared.selection import (
     TorrentFilter,
@@ -319,8 +320,6 @@ class QbitOpsTuiApp(App[None]):
         banner names `ctrl+o` and the operator decides."""
         self._sample_timer: Timer | None = None
         self._refresh_timer: Timer | None = None
-        self._refresh_generation = 0
-        """`connection_generation` the refresh in flight was started under."""
         self._search_debounce_timer: Timer | None = None
         self._pending_search_text: str = ""
         # Nothing may reach qBittorrent before the first-run form is
@@ -504,27 +503,27 @@ class QbitOpsTuiApp(App[None]):
         if not (policy.logs_in or self.controller.login_owed):
             return
 
-        self._refresh_generation = self.controller.connection_generation
+        generation = self.controller.connection_generation
         self._refresh_worker = self.run_worker(
-            self._refresh_worker_body,
+            lambda: self._refresh_worker_body(generation),
             group=REFRESH_WORKER_GROUP,
             thread=True,
             exit_on_error=False,
         )
 
     def _refresh_worker_body(
-        self,
-    ) -> tuple[TuiRefreshResult | None, Exception | None]:
+        self, generation: int
+    ) -> tuple[int, TuiRefreshResult | None, Exception | None]:
         """Run on a background thread: blocking I/O only, never raises.
 
-        The outcome travels back as a tagged `(result, error)` tuple
-        rather than relying on Textual's `WorkerState.ERROR`/
+        The outcome travels back as a tagged `(generation, result, error)`
+        tuple rather than relying on Textual's `WorkerState.ERROR`/
         `exit_on_error` machinery.
         """
         try:
-            return (self.controller.collect_refresh(), None)
+            return (generation, self.controller.collect_refresh(), None)
         except Exception as error:
-            return (None, error)
+            return (generation, None, error)
 
     def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
         if event.worker.group == REFRESH_WORKER_GROUP:
@@ -551,14 +550,15 @@ class QbitOpsTuiApp(App[None]):
             return
 
         assert event.worker.result is not None
-        result, error = event.worker.result
+        generation, result, error = event.worker.result
         if self.controller.state.connection is ConnectionState.HALTED:
             return
-        if self._refresh_generation != self.controller.connection_generation:
+        if generation != self.controller.connection_generation:
             # Asked of the configuration just left: dropped, and the new
             # one is read now rather than an interval from now.
-            self._refresh_worker = None
-            self._start_periodic_refresh()
+            if event.worker is self._refresh_worker:
+                self._refresh_worker = None
+                self._start_periodic_refresh()
             return
         # finally ensures preview freshness fails closed even on an
         # unclassifiable exception, not just a recognized failure.
@@ -633,7 +633,8 @@ class QbitOpsTuiApp(App[None]):
             AppError(
                 category=ErrorCategory.INTERNAL,
                 code="internal_error",
-                message=f"{type(error).__name__}: {error}",
+                message=f"{type(error).__name__}: "
+                f"{sanitize_tracker_text(str(error))}",
             )
         )
         for timer in (self._refresh_timer, self._sample_timer):
@@ -1678,28 +1679,37 @@ class QbitOpsTuiApp(App[None]):
         self._active_mutation_plan = preview_screen.plan
         plan = preview_screen.plan
         operation_id = preview_screen.operation_id
+        generation = self.controller.connection_generation
         self._mutation_worker = self.run_worker(
-            lambda: self._mutation_worker_body(plan, operation_id),
+            lambda: self._mutation_worker_body(plan, operation_id, generation),
             group=MUTATION_WORKER_GROUP,
             thread=True,
             exit_on_error=False,
         )
 
     def _mutation_worker_body(
-        self, plan: BulkTorrentActionPlan, operation_id: int
+        self,
+        plan: BulkTorrentActionPlan,
+        operation_id: int,
+        generation: int,
     ) -> tuple[int, bool, Exception | None]:
         """Run on a background thread: blocking I/O only, never raises.
 
         `operation_id` lets a late completion be matched to the exact
         preview that started it, not whatever is on top of the stack.
-        `should_proceed` re-checks `self.is_running` after the shared
-        remote lock is acquired, so a mutation queued behind a blocked
-        read is abandoned rather than sent if the app shut down while
-        it waited.
+        `should_proceed` runs after the shared remote lock is acquired,
+        so a mutation queued behind a blocked read is abandoned rather
+        than sent if, while it waited, the app shut down, the connection
+        was entered again or its state stopped offering Apply.
         """
         try:
             dispatched = self.controller.apply_bulk_plan(
-                plan, should_proceed=lambda: self.is_running
+                plan,
+                should_proceed=lambda: (
+                    self.is_running
+                    and generation == self.controller.connection_generation
+                    and self._snapshot_is_fresh()
+                ),
             )
             return (operation_id, dispatched, None)
         except Exception as error:
@@ -1915,7 +1925,7 @@ class QbitOpsTuiApp(App[None]):
             return
 
         self._setup_config = config
-        screen.show_message(f"Testing {config.host}...")
+        screen.show_message(f"Testing {redact_host(config.host)}...")
         self._setup_worker = self.run_worker(
             self._setup_worker_body,
             group=SETUP_WORKER_GROUP,
@@ -1987,7 +1997,7 @@ class QbitOpsTuiApp(App[None]):
             self.notify(f"{wrote} Restart qbit-ops to use it.")
         elif reconfiguring:
             self.notify(wrote)
-            self.notify(f"Reconnecting to {shown(host)}...")
+            self.notify(f"Reconnecting to {shown(redact_host(host))}...")
         else:
             self.notify(f"{wrote}\n{REPOSITORY_NOTICE}")
         for source in collect_masking_sources(written):

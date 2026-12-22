@@ -13,11 +13,12 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
 from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, Static
@@ -39,7 +40,7 @@ from qbit_ops.tui.app import _CREDENTIALS_DROPPED_NOTE, QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
-from tests.support import FakeQbitClient
+from tests.support import FakeQbitClient, make_torrent
 
 pytestmark = pytest.mark.tui
 
@@ -667,7 +668,7 @@ class _Logins:
 
 
 def _timed_app(
-    monkeypatch: pytest.MonkeyPatch, factory: _Logins
+    monkeypatch: pytest.MonkeyPatch, factory: Callable[[], FakeQbitClient]
 ) -> tuple[QbitOpsTuiApp, dict[str, int]]:
     monkeypatch.setattr("qbit_ops.tui.app.GRAPH_SAMPLE_INTERVAL_SECONDS", 0.02)
     monkeypatch.setenv("QBIT_HOST", "http://alice:pw0rd@qbit.example:8080")
@@ -949,6 +950,178 @@ async def test_a_session_that_ended_is_logged_in_again_on_the_next_tick(
         assert app.controller.state.connection is ConnectionState.CONNECTED
 
 
+class _Refusing:
+    """Logins always succeed; while `refusals` lasts, the requests of an
+    open session are answered 403."""
+
+    def __init__(self) -> None:
+        self.logins = 0
+        self.refusals = 0
+        session = self
+
+        class _Client(FakeQbitClient):
+            def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+                if session.refusals:
+                    session.refusals -= 1
+                    raise qbittorrentapi.Forbidden403Error()
+                return super().torrents_info(*args, **kwargs)
+
+        self._client = _Client
+
+    def __call__(self) -> FakeQbitClient:
+        self.logins += 1
+        return self._client(torrents=[make_torrent()])
+
+
+async def test_a_session_still_refused_after_its_login_waits_for_the_operator(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _Refusing()
+    app, ticks = _timed_app(monkeypatch, session)  # both timers running
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: app.controller.state.status is not None)
+        assert session.logins == 1
+
+        session.refusals = 10_000
+        await _wait_for(pilot, lambda: _form_ready(app))
+        await _after_ticks(app, pilot, ticks, count=8)
+
+        assert session.logins == 2
+        assert app.controller.state.connection is ConnectionState.AUTH_FAILED
+        # A detail read on a focus change sends no login either.
+        with pytest.raises(QbitAuthenticationError):
+            app.controller.collect_tracker_details("a" * 40)
+        assert session.logins == 2
+
+
+async def test_a_refresh_that_succeeds_gives_the_next_ended_session_its_login(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "qbit_ops.tui.app.GRAPH_SAMPLE_INTERVAL_SECONDS", LARGE_INTERVAL
+    )
+    session = _Refusing()
+    app = QbitOpsTuiApp(
+        client_factory=session, host=HOST, refresh_interval=LARGE_INTERVAL
+    )
+
+    async def tick(pilot: Pilot) -> None:
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        session.refusals = 1
+        await tick(pilot)  # the session ended
+        await tick(pilot)  # its one login, and it works
+        assert app.controller.state.connection is ConnectionState.CONNECTED
+        assert session.logins == 2
+
+        session.refusals = 10_000
+        for _ in range(4):
+            await tick(pilot)
+
+        assert session.logins == 3
+
+
+class _Slow(FakeQbitClient):
+    """`transfer_info()` blocks while `hold` is set."""
+
+    def __init__(self) -> None:
+        super().__init__(download_speed=5, upload_speed=5)
+        self.hold = False
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def transfer_info(self) -> Any:
+        if self.hold:
+            self.entered.set()
+            self.release.wait(WAIT_TIMEOUT)
+        return super().transfer_info()
+
+
+async def test_a_rate_sample_of_the_old_instance_is_not_recorded(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "qbit_ops.tui.app.GRAPH_SAMPLE_INTERVAL_SECONDS", LARGE_INTERVAL
+    )
+    old = _Slow()
+    clients: list[FakeQbitClient] = [old]
+    app = QbitOpsTuiApp(
+        client_factory=lambda: clients[0],
+        host=HOST,
+        refresh_interval=LARGE_INTERVAL,
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        old.hold = True
+        app._start_rate_sample()
+        await _wait_for(pilot, old.entered.is_set)
+
+        clients[0] = FakeQbitClient()
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        app.submit_setup(
+            host=HOST, username=USER, password=PASSWORD, force=True
+        )
+        # Two seconds of the new window pass while the old read is held.
+        app._start_rate_sample()
+        app._start_rate_sample()
+        old.release.set()
+        await _settle(app, pilot)
+
+        assert app.controller.state.rate_history.measured == 0
+
+
+async def test_reconnecting_names_the_host_without_its_credentials(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _config_file(isolated_target, FIRST)
+    _Wire(monkeypatch)
+    app, notifications = _configured_app(monkeypatch)
+    said: list[str] = []
+    show = SetupScreen.show_message
+
+    def recorded(screen: SetupScreen, message: str) -> None:
+        said.append(message)
+        show(screen, message)
+
+    monkeypatch.setattr(SetupScreen, "show_message", recorded)
+    host = "http://me:userinfo-marker@new.example:8080"
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _reconfigure(app, pilot, (host, USER, PASSWORD, ""))
+
+    assert any("new.example" in message for _, message in notifications)
+    assert any("new.example" in message for message in said)
+    assert "userinfo-marker" not in repr((notifications, said))
+
+
+async def test_the_label_follows_the_configuration_a_reconnection_reads(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _config_file(isolated_target, FIRST)
+    wire = _Wire(monkeypatch)
+    app, _ = _configured_app(monkeypatch)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        # Written by someone else, then the connection drops.
+        _config_file(isolated_target, (NEW_HOST, USER, PASSWORD, ""))
+        wire.drops = 1
+        for _ in range(2):
+            app._start_periodic_refresh()
+            await _settle(app, pilot)
+
+        assert wire.reads[-1][0] == NEW_HOST
+        status = app.controller.state.status
+        assert status is not None and status.host == NEW_HOST
+
+
 async def test_reconfiguring_with_an_unreadable_file_opens_an_empty_form(
     isolated_target: Path,
 ) -> None:
@@ -1142,6 +1315,7 @@ class _Wire:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.reads: list[Login] = []
         self.built: list[tuple[str, str, str]] = []  # host, user, password
+        self.drops = 0  # how many reads find the connection gone
         wire = self
 
         class _Instance(FakeQbitClient):
@@ -1152,6 +1326,7 @@ class _Wire:
             ) -> None:
                 # A web API that takes a key (qBittorrent 5.2).
                 super().__init__(api_version="2.14.1")
+                self.host = host
                 self.settings = (host, username, password)
                 wire.built.append(self.settings)
 
@@ -1159,6 +1334,9 @@ class _Wire:
                 pass
 
             def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+                if wire.drops:
+                    wire.drops -= 1
+                    raise qbittorrentapi.APIConnectionError("dropped")
                 wire.reads.append((*self.settings, self._api_key))
                 return super().torrents_info(*args, **kwargs)
 

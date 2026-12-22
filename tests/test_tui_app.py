@@ -2926,6 +2926,107 @@ async def test_ctrl_o_drops_what_was_in_flight_toward_the_old_instance() -> (
         assert _visible_names(app) == ["Beta"]
 
 
+async def test_a_late_result_of_the_old_instance_does_not_pass_for_new(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old refresh's answer is handled after a newer one started."""
+    old = FakeQbitClient(torrents=[make_torrent(name="Alpha")])
+    new = BlockingClient(torrents=[make_torrent(hash="b" * 40, name="Beta")])
+    clients: list[FakeQbitClient] = [old]
+    app = QbitOpsTuiApp(
+        client_factory=lambda: clients[0],
+        host="http://old.example",
+        refresh_interval=LARGE_INTERVAL,
+    )
+    held: list[Worker.StateChanged] = []
+    holding = False
+    handle = app._on_refresh_worker_state_changed
+
+    def maybe_hold(event: Worker.StateChanged) -> None:
+        if holding and event.state is WorkerState.SUCCESS:
+            held.append(event)
+        else:
+            handle(event)
+
+    monkeypatch.setattr(app, "_on_refresh_worker_state_changed", maybe_hold)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        holding = True
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+        assert len(held) == 1
+
+        holding = False
+        clients[0] = new
+        app.controller.reset_connection("http://new.example")
+        app._start_periodic_refresh()
+        await asyncio_wait_for_event(new.entered)
+        handle(held[0])
+
+        assert app.controller.state.connection is ConnectionState.CONNECTING
+        new.release.set()
+        await _settle(app, pilot)
+        assert _visible_names(app) == ["Beta"]
+
+
+@pytest.mark.parametrize("meanwhile", ["entered-again", "connection-lost"])
+async def test_a_queued_apply_is_dropped_when_the_connection_changes(
+    meanwhile: str,
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("space")
+        await pilot.press("a")
+        await pilot.pause()
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await pilot.pause()
+        assert isinstance(app.screen, PreviewScreen)
+
+        state = app.controller.state
+        with app.controller._remote_lock:  # a blocked read is ahead of it
+            app.action_apply_plan()
+            if meanwhile == "entered-again":
+                app.controller.reset_connection("http://new.example")
+                # The new instance has answered since.
+                state.connection = ConnectionState.CONNECTED
+                state.stale = False
+            else:
+                state.connection = ConnectionState.RECONNECTING
+        await _settle(app, pilot)
+
+        assert client.paused_hashes == []
+
+
+async def test_an_internal_error_banner_drops_the_address_it_quotes() -> None:
+    marker = "pass" + "key-marker"
+
+    class _Broken(FakeQbitClient):
+        def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+            raise TypeError(
+                f"unusable: http://tracker.example/{marker}/announce"
+            )
+
+    app = _app(_Broken())
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+
+        assert app.controller.state.connection is ConnectionState.HALTED
+        banner = str(app.query_one("#banner", ConnectionBanner).content)
+        assert "TypeError" in banner
+        assert marker not in banner
+
+
+def test_the_invalid_configuration_banner_names_the_way_back() -> None:
+    banner = connection_policy(ConnectionState.CONFIG_FAILED).banner
+    assert banner is not None and "ctrl+o" in banner
+
+
 async def test_instance_lists_of_the_old_instance_are_not_offered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

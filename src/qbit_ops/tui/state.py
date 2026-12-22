@@ -541,7 +541,7 @@ def connection_policy(
                 logs_in=False,
                 offers_apply=False,
                 banner="[bold red]Configuration invalid[/bold red] -- fix "
-                ".env and restart.",
+                ".env and restart, or press ctrl+o.",
             )
         case ConnectionState.HALTED:
             return ConnectionPolicy(
@@ -667,7 +667,13 @@ class TuiController:
         self._client_lock = threading.Lock()
         self._login_refusal: QbitAuthenticationError | None = None
         self._login_owed = False
+        # Set once an ended session is owed its login, until a success.
+        self._login_spent = False
         self._connection_generation = 0
+        # The generation `_client` and `_login_refusal` come from: what
+        # an earlier one left behind is ignored when read.
+        self._client_generation = 0
+        self._refusal_generation = 0
         self._remote_lock = threading.Lock()
         self._remote_in_flight = 0
         self._max_concurrent_remote = 0
@@ -706,9 +712,12 @@ class TuiController:
         self._client = None
         self._login_refusal = None
         self._login_owed = False
+        self._login_spent = False
         self._connection_generation += 1
         self._detail_request_id += 1
         self._refresh_cache = TuiRefreshCache()
+        self.state.categories_available = ()
+        self.state.tags_available = ()
         self.state.rate_history = RateHistory()
         self.state.focused_tracker_details = None
         self.state.focused_details_fetched_at = None
@@ -779,29 +788,32 @@ class TuiController:
         typed structural contract for every caller inside the TUI.
         """
         with self._client_lock:
-            client = self._client
+            # A login that finishes after `reset_connection` belongs to
+            # the old configuration: this call may use it, none after.
+            generation = self._connection_generation
+            client = (
+                self._client if self._client_generation == generation else None
+            )
             if client is None:
-                if self._login_refusal is not None:
+                if (
+                    self._login_refusal is not None
+                    and self._refusal_generation == generation
+                ):
                     raise self._login_refusal.with_traceback(None)
                 if self.state.connection is ConnectionState.HALTED:
                     raise QbitConnectionError(
                         "The TUI stopped after an internal error."
                     )
-                generation = self._connection_generation
                 try:
                     client = self._client_factory()
                 except QbitAuthenticationError as error:
                     # Every path that logs in goes through here: a refused
                     # login (wrong credentials, banned address) is never
-                    # sent again until `reset_connection` -- unless that
-                    # already happened while this login was in flight.
-                    if generation == self._connection_generation:
-                        self._login_refusal = error
+                    # sent again until `reset_connection`.
+                    self._login_refusal = error
+                    self._refusal_generation = generation
                     raise
-                # A login that finished after `reset_connection` belongs to
-                # the old configuration: this call may use it, none after.
-                if generation == self._connection_generation:
-                    self._client = client
+                self._client, self._client_generation = client, generation
             return client
 
     # -- periodic refresh -------------------------------------------------
@@ -819,8 +831,11 @@ class TuiController:
         enforce it itself).
         """
         with self._remote_operation() as client:
+            # The label is the host of the configuration that built this
+            # client: a reconnection may have read another one.
+            host = getattr(client, "host", None) or self._host
             return collect_tui_refresh(
-                client, host=self._host, cache=self._refresh_cache
+                client, host=host, cache=self._refresh_cache
             )
 
     def apply_refresh_success(self, result: TuiRefreshResult) -> None:
@@ -834,6 +849,7 @@ class TuiController:
         if self.state.connection is ConnectionState.HALTED:
             return
         self._login_owed = False
+        self._login_spent = False
         self._raw_torrents = result.raw_torrents
         self._refresh_cache = result.cache
         self.state.status = result.status
@@ -945,11 +961,15 @@ class TuiController:
         self._client = None
         self._refresh_cache = TuiRefreshCache()
         # A request refused on an open session has not had its login
-        # refused yet: one more login decides (see `login_owed`).
-        self._login_owed = (
-            failure.code == "authentication_failed"
-            and self._login_refusal is None
-        )
+        # refused yet: one more login decides (see `login_owed`). Refused
+        # again after it, without a success between, it counts as a
+        # refused login.
+        refused = failure.code == "authentication_failed"
+        if refused and self._login_spent:
+            self._login_refusal = QbitAuthenticationError(failure.message)
+            self._refusal_generation = self._connection_generation
+        self._login_owed = refused and self._login_refusal is None
+        self._login_spent = self._login_spent or self._login_owed
         self.state.connection = (
             ConnectionState.AUTH_FAILED
             if failure.code == "authentication_failed"
