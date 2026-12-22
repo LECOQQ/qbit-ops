@@ -1,7 +1,11 @@
 """Shared test doubles and factories for CLI-level tests."""
 
+import os
 from collections.abc import Iterable, Mapping
+from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from qbit_core.qbit import protocols
 from qbit_ops.config import QbitConfig
@@ -513,4 +517,15 @@ def without_comments(text: str) -> str:
     """
     return "\n".join(
         line for line in text.splitlines() if not line.strip().startswith("#")
+    )
+
+
+def use_windows_os(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the private-file writer the `os` of Windows before Python 3.13.
+
+    No `fchmod` there; only that module sees the fake.
+    """
+    monkeypatch.setattr(
+        "qbit_core.shared.private_file.os",
+        SimpleNamespace(name="nt", open=os.open, replace=os.replace),
     )

@@ -41,7 +41,7 @@ from qbit_ops.tui.app import _CREDENTIALS_DROPPED_NOTE, QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_torrent, use_windows_os
 
 pytestmark = pytest.mark.tui
 
@@ -1306,6 +1306,27 @@ async def test_first_setup_includes_repository_notice_in_write_notification(
         assert len(notifications) == 1
         assert f"Wrote {isolated_target} (0600)." in notifications[0]
         assert REPOSITORY_NOTICE in notifications[0]
+
+
+async def test_windows_setup_writes_the_file_and_promises_no_mode(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _connection(monkeypatch)
+    use_windows_os(monkeypatch)
+    app = _app(needs_setup=True)
+    notifications: list[str] = []
+    monkeypatch.setattr(
+        app, "notify", lambda message, **kwargs: notifications.append(message)
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        await _press_save(app, pilot)
+
+        assert app._setup_screen() is None
+        assert f"Wrote {isolated_target}." in notifications[0]
+        assert isolated_target.exists()
 
 
 async def test_reconfigure_omits_repository_notice_from_notifications(

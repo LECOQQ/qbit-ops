@@ -38,6 +38,7 @@ from qbit_ops.config import (
     get_user_env_file,
     load_qbit_config,
 )
+from tests.support import use_windows_os
 
 EXPLICIT_ENV_FILE = "/somewhere/else/.env"
 
@@ -287,6 +288,32 @@ def test_a_failed_write_keeps_the_old_file_and_leaves_nothing_behind(
 
     assert target.read_text(encoding="utf-8") == "QBIT_HOST=old\n"
     assert [path.name for path in tmp_path.iterdir()] == [".env"]
+
+
+def test_the_file_is_written_where_fchmod_does_not_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_windows_os(monkeypatch)
+    target = tmp_path / "qbit-ops" / ".env"
+
+    write_connection_env_file(target, _config())
+
+    assert target.read_text(encoding="utf-8") == render_env_file(_config())
+    assert list(target.parent.iterdir()) == [target]
+
+
+def test_a_failing_fchmod_still_fails_the_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object) -> None:
+        raise PermissionError("fchmod refused")
+
+    monkeypatch.setattr("qbit_core.shared.private_file.os.fchmod", refuse)
+
+    with pytest.raises(PermissionError, match="fchmod refused"):
+        write_connection_env_file(tmp_path / ".env", _config())
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_symlinked_env_file_stays_a_symlink_and_its_target_is_written(

@@ -10,13 +10,13 @@ from qbit_core.errors import ErrorCategory, InvalidInputError
 from qbit_core.features.connection_setup import (
     DEFAULT_HOST,
     DEFAULT_USERNAME,
-    ENV_FILE_MODE,
     ConnectionAttempt,
     EnvFileExistsError,
     build_connection_config,
     try_connection,
     write_connection_env_file,
 )
+from qbit_core.shared.private_file import private_mode_note
 from qbit_ops import REPOSITORY_NOTICE
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
@@ -119,7 +119,7 @@ def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
             ErrorCategory.CONFIGURATION,
         )
 
-    rendering.print_notice(f"Wrote {written} ({ENV_FILE_MODE:04o})")
+    rendering.print_notice(f"Wrote {written}{private_mode_note()}")
     for source in collect_masking_sources(written):
         rendering.print_warning(source.message)
     rendering.print_notice(REPOSITORY_NOTICE)

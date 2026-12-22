@@ -59,6 +59,7 @@ from qbit_core.features.status import redact_host
 from qbit_core.features.torrents import BulkTorrentActionPlan
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.execution import MutationStatus
+from qbit_core.shared.private_file import private_mode_note
 from qbit_core.shared.selection import (
     TorrentFilter,
     describe_torrent_filter,
@@ -2002,7 +2003,7 @@ class QbitOpsTuiApp(App[None]):
         self._instance_lists_requested = False
         self.needs_setup = False
         self.pop_screen()
-        wrote = f"Wrote {shown(written)} (0600)."
+        wrote = f"Wrote {shown(written)}{private_mode_note()}."
         if self.controller.state.connection is ConnectionState.HALTED:
             self.notify(f"{wrote} Restart qbit-ops to use it.")
         elif reconfiguring:

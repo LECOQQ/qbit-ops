@@ -19,6 +19,7 @@ from qbit_core.features.backup import (
     write_export_file,
 )
 from qbit_core.shared.execution import MutationOperation
+from qbit_core.shared.private_file import private_mode_note
 from qbit_ops import __version__
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.commands._shared import (
@@ -147,7 +148,7 @@ def export_backup(
             rendering.print_jsonl_output(report)
         else:
             rendering.print_summary(summary_rows, title="Backup Export")
-            rendering.print_notice(f"Wrote {output} (0600)")
+            rendering.print_notice(f"Wrote {output}{private_mode_note()}")
         return
 
     if output_format == OutputFormat.json:
