@@ -15,6 +15,7 @@ import socket
 import pytest
 import qbittorrentapi
 from mcp import Client
+from mcp.types import TextContent
 
 pytest.importorskip("mcp")
 
@@ -288,7 +289,9 @@ def _ask(name: str, arguments: dict[str, object]) -> tuple[bool, str, object]:
             return await client.call_tool(name, arguments)
 
     result = asyncio.run(call())
-    text = " ".join(part.text for part in result.content)
+    text = " ".join(
+        part.text for part in result.content if isinstance(part, TextContent)
+    )
     return result.is_error, text, result.structured_content
 
 

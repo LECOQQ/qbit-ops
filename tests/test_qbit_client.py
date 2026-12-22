@@ -268,7 +268,7 @@ def test_a_programming_error_under_a_request_is_not_a_connection_failure(
 
     with pytest.raises(defect) as raised:
         create_qbit_client(
-            QbitConfig("http://127.0.0.1:1", "someone", "other", api_key)
+            QbitConfig("http://127.0.0.1:1", "someone", "other", api_key or "")
         )
 
     assert type(raised.value) is defect
