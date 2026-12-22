@@ -19,6 +19,12 @@ from requests.exceptions import (
     Timeout,
 )
 from requests.models import PreparedRequest, Response
+from requests.utils import (
+    get_environ_proxies,
+    prepend_scheme_if_needed,
+    select_proxy,
+)
+from urllib3.util import parse_url
 
 from qbit_core.config import (
     ANY_CREDENTIALS,
@@ -304,13 +310,18 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
     if isinstance(error, qbittorrentapi.APIConnectionError):
         raised = error.__context__ or error
     shown = _tried_address(config.host)
-    if isinstance(raised, ValueError):
+    # A proxy or a redirect raises `ValueError` too.
+    if isinstance(raised, ValueError) and not _address_reads(config.host):
         return _InvalidAddress(
             f"Unable to use {shown} as the address of qBittorrent. Check "
             f"{HOST_VARIABLE}."
         )
     if isinstance(raised, Exception) and not isinstance(raised, _LOGIN_ERRORS):
-        return raised
+        if not (
+            isinstance(raised, TypeError)
+            and _proxy_without_host(config.host)
+        ):
+            return raised
     if isinstance(error, qbittorrentapi.APIConnectionError):
         if isinstance(raised, Timeout):
             return QbitConnectionError(
@@ -326,6 +337,41 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
     return QbitConnectionError(
         f"Unable to initialize qBittorrent client: {error}"
     )
+
+
+def _requested_url(host: str, scheme: str) -> str:
+    """The URL the library asks `requests` for, built from `host`."""
+    if not host.lower().startswith(("http:", "https:", "//")):
+        host = f"//{host}"
+    return urlsplit(host)._replace(scheme=scheme).geturl()
+
+
+def _address_reads(host: str) -> bool:
+    """Whether a request can be addressed to `host` at all."""
+    try:
+        prepared = PreparedRequest()
+        prepared.prepare_url(_requested_url(host, "http"), None)
+        name = parse_url(str(prepared.url)).host or ""
+        name.encode("idna")
+    except ValueError:
+        return False
+    return not any(character.isspace() for character in name)
+
+
+def _proxy_without_host(host: str) -> bool:
+    """Whether the environment's proxy for `host` has a user part and no
+    host, on which `requests` fails with a `TypeError`."""
+    for scheme in ("http", "https"):
+        url = _requested_url(host, scheme)
+        proxy = select_proxy(url, get_environ_proxies(url))
+        if proxy:
+            try:
+                prepend_scheme_if_needed(proxy, "http")
+            except TypeError:
+                return True
+            except ValueError:
+                continue
+    return False
 
 
 def _certificate_refused(error: BaseException) -> bool:
