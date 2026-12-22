@@ -31,6 +31,7 @@ from qbit_core.features.backup import (
     export_instance_state,
     plan_backup_restore,
 )
+from qbit_core.features.stats import collect_torrent_stats
 from qbit_core.features.torrents import (
     TorrentBulkAction,
     apply_bulk_torrent_action,
@@ -40,7 +41,7 @@ from qbit_core.features.torrents import (
     select_torrents,
 )
 from qbit_core.features.tracker_status import collect_tracker_status
-from qbit_core.shared.selection import TorrentFilter
+from qbit_core.shared.selection import SelectionRequest, TorrentFilter
 from tests.support import FakeQbitClient, make_torrent
 
 # Library scans (`torrents_info`) one planning pass is allowed.
@@ -134,6 +135,34 @@ def test_every_bulk_action_declares_a_budget(budget: dict[Any, Any]) -> None:
     """A new action must state its cost. Without this, the gate silently
     stops covering whatever ships next."""
     assert set(budget) == set(ALL_ACTIONS)
+
+
+# --- Reports --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
+@pytest.mark.parametrize(
+    ("request_", "expected"),
+    [
+        (SelectionRequest(), ["sync_maindata"]),
+        (SelectionRequest(select_all=True), ["torrents_info"]),
+    ],
+    ids=["unfiltered", "all"],
+)
+def test_torrent_stats_reads_the_library_once(
+    request_: SelectionRequest, expected: list[str], torrents: int
+) -> None:
+    """Unfiltered, the counters and the torrents come from one response."""
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=f"{index:040x}") for index in range(torrents)
+        ]
+    )
+
+    report = collect_torrent_stats(client, request_)
+
+    assert report.library.torrents == torrents
+    assert [name for name, _, _ in client.calls] == expected
 
 
 # --- Planning -------------------------------------------------------------
