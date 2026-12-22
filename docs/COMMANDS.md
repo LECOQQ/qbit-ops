@@ -229,8 +229,9 @@ SELECT ──► INSPECT ──► PLAN ──► APPLY
 
 - **SELECT** picks torrents from one listing call, using the filters
   below. Cheap.
-- **INSPECT** looks up each selected torrent's trackers. One call per
-  torrent, so it only ever runs on what SELECT already narrowed down.
+- **INSPECT** reads each selected torrent's trackers. qBittorrent sends
+  them with the listing when it can; an older server is asked once per
+  torrent, so this only ever runs on what SELECT already narrowed down.
 - **PLAN** works out what would change. Read-only.
 - **APPLY** executes exactly that plan -- it never re-scans, so the
   preview you confirmed is what runs.
@@ -363,11 +364,12 @@ Neither combines with a filter, or with each other:
 
 ### Cost
 
-One listing call, then the cheap filters, and only then -- if you asked
-for `--tracker`, `--exclude-tracker` or `--tracker-health` -- one tracker
-lookup per surviving torrent. Filtering first is what keeps that count
-proportional to your selection instead of your whole instance.
-`--no-tracker` needs no lookup at all.
+One listing call, then the cheap filters, and only then, if you asked
+for `--tracker`, `--exclude-tracker` or `--tracker-health`, the trackers
+of the surviving torrents. qBittorrent sends them with a listing when it
+can; an older server takes one tracker lookup per surviving torrent, and
+filtering first is what keeps that count proportional to your selection
+instead of your whole instance. `--no-tracker` needs no lookup at all.
 
 Combining them costs nothing extra: `--tracker` and `--tracker-health`
 are both answered from that single pass, never from two.
@@ -543,9 +545,10 @@ a tier name doesn't.
 (see "Selecting torrents" above), applied *before* ranking -- searching
 a smaller corpus, never re-ranking a smaller one. `--tracker`,
 `--exclude-tracker` and `--tracker-health` are the one exception: they
-need a per-torrent tracker lookup, and `search` is bounded to exactly
-one `torrents_info()` call regardless of library size, so they are
-refused with a message pointing at `torrents list`.
+need the trackers, which an older server only gives one torrent at a
+time, and `search` is bounded to exactly one `torrents_info()` call
+regardless of library size, so they are refused with a message pointing
+at `torrents list`.
 
 ### What "tolerant" does not mean
 
@@ -689,8 +692,8 @@ answer differently:
 - 🛑 The summary carries `collection_errors`, so zero rows because the
   instance has no tracker never looks like zero rows because nothing
   could be read. It does not change the exit code.
-- 💸 Cost: one listing call plus one tracker lookup per surviving
-  torrent.
+- 💸 Cost: one listing call, plus one tracker lookup per surviving
+  torrent on a server that does not send trackers with it.
 
 ## 📊 Library statistics
 
