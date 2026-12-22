@@ -6,7 +6,7 @@
 # (its single source, also read by the CI), and the dependencies are the
 # locked ones, not whatever PyPI resolves today.
 
-FROM python:3.15-slim AS builder
+FROM python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS builder
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
@@ -34,7 +34,7 @@ RUN pip install "poetry==$(cat .poetry-version)" \
     && /opt/venv/bin/pip uninstall --yes pip
 
 
-FROM python:3.15-slim AS runtime
+FROM python:3.15-slim@sha256:614f36057c9e5cc2d5e0f537d9e6986170e27bc010d05aefe969ab3e11da9f5f AS runtime
 
 ARG VERSION="0+unknown"
 ARG REVISION="unknown"
