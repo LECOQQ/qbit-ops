@@ -1,5 +1,6 @@
 """Test torrent listing, filtering, and bulk-selection helpers."""
 
+import json
 from typing import Any
 
 import pytest
@@ -1718,6 +1719,38 @@ def test_an_unknown_added_date_is_null_in_inspection_and_export(
     assert inspected is not None
     assert inspected["added_on"] is None
     assert exported[0]["added_on"] is None
+
+
+@pytest.mark.parametrize(
+    "bound",
+    [
+        "--older-than",
+        "--newer-than",
+        "--completed-before",
+        "--completed-within",
+        "--inactive-for",
+        "--active-within",
+    ],
+)
+def test_a_date_outside_the_calendar_matches_no_date_bound(
+    configure_qbit_backend, bound: str
+) -> None:
+    far = 10**20
+    torrent = _torrent(
+        name="faraway",
+        added_on=far,
+        completion_on=far,
+        last_activity=far,
+    )
+    configure_qbit_backend(client=FakeQbitClient(torrents=[torrent]))
+
+    result = CliRunner().invoke(
+        app, ["torrents", "list", bound, "1d", "--format", "json"]
+    )
+
+    assert result.exit_code == 2, result.output
+    summary = json.loads(result.output)["summary"]
+    assert (summary["scanned"], summary["matched"]) == (1, 0)
 
 
 def test_the_inspection_table_names_an_unknown_added_date(
