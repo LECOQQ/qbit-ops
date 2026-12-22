@@ -254,8 +254,7 @@ def test_discovery_that_cannot_be_rebuilt_is_read_per_torrent(
 
 
 def test_inspection_hides_passkeys_from_its_repr() -> None:
-    passkey = "0123456789abcdef0123456789abcdef"
-    url = f"https://one.example/{passkey}/announce"
+    url = "https://one.example/SECRET-PASSKEY/announce"
     client = FakeQbitClient(
         torrents=[
             make_torrent(hash=HASH_A, name="A"),
@@ -271,4 +270,4 @@ def test_inspection_hides_passkeys_from_its_repr() -> None:
 
     assert inspection.torrents[0].raw_trackers[0]["url"] == url
     assert inspection.lookup_failures == 1
-    assert passkey not in repr(inspection)
+    assert "SECRET-PASSKEY" not in repr(inspection)
