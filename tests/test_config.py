@@ -26,6 +26,7 @@ from qbit_ops.config import (
     get_user_env_file,
     load_qbit_config,
     load_small_caps_titles_preference,
+    shell_host_contradicts,
     take_ignored_connection_variables,
     unused_credential_variables,
 )
@@ -44,6 +45,37 @@ def clear_qbit_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "XDG_CONFIG_HOME",
     ):
         monkeypatch.delenv(variable_name, raising=False)
+
+
+@pytest.mark.parametrize(
+    ("exported", "typed", "contradicts"),
+    [
+        (None, "http://a.example:8080", False),
+        ("", "http://a.example:8080", False),
+        ("   ", "http://a.example:8080", False),
+        (" HTTP://A.Example:8080/ ", "http://a.example:8080", False),
+        ("http://me:pw@a.example:8080", "http://a.example:8080", False),
+        ("a.example:8080", "A.example:8080/", False),
+        ("http://a.example/qbit/", "http://a.example/qbit", False),
+        ("http://b.example:8080", "http://a.example:8080", True),
+        ("http://a.example:9090", "http://a.example:8080", True),
+        ("https://a.example:8080", "http://a.example:8080", True),
+        ("http://a.example/Qbit", "http://a.example/qbit", True),
+        ("a.example:8080", "http://a.example:8080", True),
+        ("http://a.example", "http://a.example@b.example", True),
+        ("http://[", "http://a.example", True),
+    ],
+)
+def test_the_shell_host_contradicts_only_another_instance(
+    monkeypatch: pytest.MonkeyPatch,
+    exported: str | None,
+    typed: str,
+    contradicts: bool,
+) -> None:
+    if exported is not None:
+        monkeypatch.setenv("QBIT_HOST", exported)
+
+    assert shell_host_contradicts(typed) is contradicts
 
 
 def test_load_qbit_config_reads_local_env(

@@ -45,7 +45,7 @@ from textual.widgets.data_table import (
 )
 from textual.worker import Worker, WorkerState
 
-from qbit_core.config import QbitConfig
+from qbit_core.config import HOST_VARIABLE, QbitConfig
 from qbit_core.errors import AppError, ErrorCategory, InvalidInputError
 from qbit_core.features.connection_setup import (
     ConnectionAttempt,
@@ -73,6 +73,7 @@ from qbit_ops.config import (
     collect_masking_sources,
     get_user_env_file,
     load_qbit_config,
+    shell_host_contradicts,
 )
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.formatting import (
@@ -1892,6 +1893,15 @@ class QbitOpsTuiApp(App[None]):
             )
         except InvalidInputError as error:
             screen.show_message(str(error))
+            return
+
+        # Before the test and the write: a saved file is used at the next
+        # launch too.
+        if shell_host_contradicts(config.host):
+            screen.show_message(
+                f"{HOST_VARIABLE} is exported by this shell and names another "
+                "host. Unset it, then start qbit-ops again."
+            )
             return
 
         if force:

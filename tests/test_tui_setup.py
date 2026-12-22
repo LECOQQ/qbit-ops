@@ -1141,6 +1141,7 @@ class _Wire:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.reads: list[Login] = []
+        self.built: list[tuple[str, str, str]] = []  # host, user, password
         wire = self
 
         class _Instance(FakeQbitClient):
@@ -1152,6 +1153,7 @@ class _Wire:
                 # A web API that takes a key (qBittorrent 5.2).
                 super().__init__(api_version="2.14.1")
                 self.settings = (host, username, password)
+                wire.built.append(self.settings)
 
             def auth_log_in(self) -> None:
                 pass
@@ -1252,9 +1254,11 @@ async def test_what_outranks_the_written_file_keeps_winning_and_is_said(
     source: str,
 ) -> None:
     _config_file(isolated_target, FIRST)
+    # The typed instance, spelled otherwise: it is not a contradiction.
+    exported = "HTTP://NEW.EXAMPLE:8080/"
     if source == "shell":
-        monkeypatch.setenv("QBIT_HOST", HOST)
-        winner: Login = (HOST, USER, NEW_PASSWORD, "")
+        monkeypatch.setenv("QBIT_HOST", exported)
+        winner: Login = (exported, USER, NEW_PASSWORD, "")
     else:
         winner = FIRST
         other = tmp_path / "named.env"
@@ -1273,7 +1277,99 @@ async def test_what_outranks_the_written_file_keeps_winning_and_is_said(
         assert status is not None and status.host == winner[0]
 
     assert [m for severity, m in notifications if severity == "warning"]
-    assert os.environ.get("QBIT_HOST") == (HOST if source == "shell" else None)
+    assert os.environ.get("QBIT_HOST") == (
+        exported if source == "shell" else None
+    )
+
+
+async def _expect_refusal(app: QbitOpsTuiApp, pilot: Pilot) -> None:
+    """Save once: the form stays open and names the variable, not its value."""
+    await _press_save(app, pilot)
+    status = str(_form(app).query_one("#setup-status", Static).content)
+    assert "QBIT_HOST" in status and "Unset" in status
+    assert "old.example" not in status
+
+
+@pytest.mark.parametrize("key", [False, True], ids=["password", "api-key"])
+async def test_ctrl_o_refuses_a_host_the_shell_contradicts(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch, key: bool
+) -> None:
+    _config_file(isolated_target, FIRST)
+    written = isolated_target.read_text(encoding="utf-8")
+    monkeypatch.setenv("QBIT_HOST", OLD_HOST)
+    wire = _Wire(monkeypatch)
+    app, _ = _configured_app(monkeypatch)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+        form = _form(app)
+        form.query_one("#setup-host", Input).value = NEW_HOST
+        form.query_one("#setup-user", Input).value = "" if key else USER
+        form.query_one("#setup-password", Input).value = (
+            "" if key else NEW_PASSWORD
+        )
+        form.query_one("#setup-api-key", Input).value = API_KEY if key else ""
+        await pilot.pause()
+        await _press_save(app, pilot)
+        await pilot.pause()
+        if app._setup_screen() is not None:
+            await _press_save(app, pilot)
+
+        assert (OLD_HOST, USER, NEW_PASSWORD) not in wire.built
+        assert wire.built == [FIRST[:3]]  # the launch's, nothing since
+        assert isolated_target.read_text(encoding="utf-8") == written
+        await _expect_refusal(app, pilot)
+
+
+async def test_the_confirming_save_is_refused_too(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _config_file(isolated_target, FIRST)
+    written = isolated_target.read_text(encoding="utf-8")
+    wire = _Wire(monkeypatch)
+    app, _ = _configured_app(monkeypatch)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+        form = _form(app)
+        form.query_one("#setup-host", Input).value = NEW_HOST
+        form.query_one("#setup-user", Input).value = USER
+        form.query_one("#setup-password", Input).value = NEW_PASSWORD
+        await pilot.pause()
+        await _press_save(app, pilot)  # tested, then asks: the file exists
+        monkeypatch.setenv("QBIT_HOST", OLD_HOST)
+        built = list(wire.built)
+
+        await _expect_refusal(app, pilot)
+
+        assert wire.built == built
+        assert isolated_target.read_text(encoding="utf-8") == written
+
+
+async def test_a_first_run_refuses_a_host_the_shell_contradicts(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_HOST", OLD_HOST)
+    wire = _Wire(monkeypatch)
+    app = QbitOpsTuiApp(
+        host="", needs_setup=True, refresh_interval=LARGE_INTERVAL
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        form = _form(app)
+        form.query_one("#setup-host", Input).value = NEW_HOST
+        form.query_one("#setup-user", Input).value = USER
+        form.query_one("#setup-password", Input).value = NEW_PASSWORD
+        await pilot.pause()
+        await _press_save(app, pilot)
+
+        assert (OLD_HOST, USER, NEW_PASSWORD) not in wire.built
+        assert wire.built == []
+        assert not isolated_target.exists()
+        await _expect_refusal(app, pilot)
 
 
 async def test_a_form_saved_after_an_internal_error_restarts_nothing(

@@ -87,7 +87,10 @@ with `0600` permissions.
 `qbit-ops tui` shows the same form when qbit-ops is not configured yet,
 writes through the same path, then opens on the library. `ctrl+o`
 reopens that form at any point to point the running TUI at a different
-instance, with no restart needed.
+instance, with no restart needed. The TUI refuses a connection that the
+shell's host contradicts: when an exported `QBIT_HOST` names another
+instance than the host typed in the form, nothing is tested or written,
+and the form says to unset it.
 
 When qBittorrent refuses the login (wrong credentials, or a banned
 address), the TUI stops logging in, names the cause in its banner and
