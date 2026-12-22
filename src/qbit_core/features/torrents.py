@@ -68,6 +68,7 @@ from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     TorrentStateGroup,
     build_torrent_snapshot,
+    is_errored_state,
     is_stopped_state,
 )
 
@@ -1215,7 +1216,10 @@ def _bulk_action_skip_reason(
     if action == "pause" and is_stopped_state(state):
         return "already_stopped"
 
-    if action in ("resume", "start") and not is_stopped_state(state):
+    # An errored torrent is not known to be running: the call goes out.
+    if action in ("resume", "start") and not (
+        is_stopped_state(state) or is_errored_state(state)
+    ):
         return "already_running"
 
     if action == "category_set" and current_category == (target_category or ""):

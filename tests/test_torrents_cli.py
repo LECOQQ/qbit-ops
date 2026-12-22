@@ -1161,3 +1161,37 @@ def test_bulk_json_reports_the_status_it_actually_reached(
     )
     assert unchanged["status"] == "no_changes"
     assert unchanged["applied"] is False
+
+
+@pytest.mark.parametrize("state", ["error", "missingFiles"])
+@pytest.mark.parametrize(
+    ("command", "selector"),
+    [("start", "--errored"), ("resume", "--all")],
+)
+def test_start_and_resume_send_the_call_for_an_errored_torrent(
+    runner: CliRunner,
+    configure_qbit_backend,
+    command: str,
+    selector: str,
+    state: str,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=TORRENT_A_HASH, state=state),
+            make_torrent(hash=TORRENT_B_HASH, state="uploading"),
+        ],
+    )
+    configure_qbit_backend(client=client)
+    arguments = ["torrents", command, selector, "--format", "json"]
+
+    preview = json.loads(runner.invoke(app, arguments).stdout)
+
+    assert preview["status"] == "preview"
+    assert client.started_hashes == []
+
+    applied = json.loads(
+        runner.invoke(app, [*arguments, "--no-dry-run"]).stdout
+    )
+
+    assert applied["status"] == "applied"
+    assert client.started_hashes == [[TORRENT_A_HASH]]

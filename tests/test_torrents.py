@@ -9,6 +9,7 @@ from qbit_core.features.torrents import (
     HashActionStatus,
     TorrentBulkAction,
     apply_bulk_torrent_action,
+    build_bulk_action_plan_from_snapshot,
     build_torrent_filter,
     inspect_torrent,
     list_category_usage,
@@ -1677,3 +1678,18 @@ def test_a_torrent_with_only_pseudo_trackers_has_no_tracker() -> None:
     assert listed["active_tracker_count"] == 0
     assert inspection.torrents[0].tracker_count == 0
     assert [torrent.name for torrent in selection.matched] == ["Torrent A"]
+
+
+@pytest.mark.parametrize("state", ["error", "missingFiles"])
+@pytest.mark.parametrize("action", ["start", "resume"])
+def test_snapshot_plan_starts_an_errored_torrent(
+    action: TorrentBulkAction,
+    state: str,
+) -> None:
+    torrents = [_torrent(hash="a" * 40, state=state)]
+    client = FakeQbitClient(torrents=torrents)
+
+    plan = build_bulk_action_plan_from_snapshot(torrents, action, ["a" * 40])
+    apply_bulk_torrent_action(client, plan)
+
+    assert client.started_hashes == [["a" * 40]]
