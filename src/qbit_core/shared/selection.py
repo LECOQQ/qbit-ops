@@ -17,7 +17,7 @@ import re
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_args
 
 from qbit_core.errors import InvalidInputError, QbitCoreError
 from qbit_core.qbit.fields import (
@@ -63,7 +63,7 @@ UNCATEGORIZED_FILTER_TOKEN = "uncategorized"
 # dedicated `TorrentFilter` fields (and CLI flags) instead of a second,
 # overlapping spelling here.
 STATE_FILTER_VALUES: frozenset[TorrentStateGroup] = frozenset(
-    {"downloading", "seeding", "checking", "stalled", "errored", "unknown"}
+    get_args(TorrentStateGroup)
 )
 
 
