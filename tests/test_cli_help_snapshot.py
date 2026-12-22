@@ -17,6 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from qbit_ops.cli.app import app
@@ -221,6 +222,38 @@ def test_command_group_help_lists_its_registered_subcommands(
         assert (
             name in result.output
         ), f"{group!r} --help no longer lists subcommand {name!r}"
+
+
+@pytest.mark.parametrize(
+    ("group", "changes"),
+    [("torrents", ["import", "delete"]), ("backup", ["restore"])],
+)
+def test_a_group_that_can_change_torrents_says_so(
+    group: str,
+    changes: list[str],
+) -> None:
+    command = typer.main.get_command(app)
+    summary = command.commands[group].help
+
+    for verb in changes:
+        assert verb in summary
+
+
+@pytest.mark.parametrize("command", ["add-if-present", "replace"])
+def test_the_target_examples_fit_in_80_columns(
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+
+    result = runner.invoke(app, ["trackers", command, "--help"])
+
+    _assert_clean_help(result)
+    for example in (
+        "https://new.example/announce/{passkey}",
+        "https://new.example/announce?passkey={passkey}",
+    ):
+        assert example in result.output
 
 
 @pytest.mark.parametrize("command_id", sorted(EXIT_CODE_TABLE))

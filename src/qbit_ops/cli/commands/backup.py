@@ -31,7 +31,10 @@ from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 
-backup_app = typer.Typer(help="Export qBittorrent state.")
+backup_app = typer.Typer(
+    help="Export and compare qBittorrent state; restore categories, tags "
+    "and trackers."
+)
 
 
 def _get_optional_client_value(client: Any, method_name: str) -> str:
