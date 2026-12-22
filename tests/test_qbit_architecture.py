@@ -9,7 +9,10 @@ claims this phase and the prior extraction phase make about
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from pathlib import Path
+
+import pytest
 
 import qbit_core
 import qbit_ops
@@ -186,6 +189,177 @@ def test_credential_variable_names_are_written_once_in_the_config_module() -> (
                 offenders.append(f"{path.name}:{node.lineno}")
 
     assert not offenders, f"hardcoded credential variable names: {offenders}"
+
+
+_MEASURES = frozenset(
+    "size progress ratio dlspeed upspeed dl_limit up_limit downloaded "
+    "uploaded seeding_time added_on completion_on last_activity".split()
+)
+# Attribute names no typed model of ours declares: `.size`, `.progress` or
+# `.last_activity` are also snapshot and filter attributes.
+_RAW_ONLY_ATTRIBUTES = frozenset(
+    "dlspeed upspeed dl_limit up_limit added_on completion_on".split()
+)
+_NUMERIC_READERS = frozenset(
+    "get_field_as_int get_field_as_float get_optional_int "
+    "get_optional_float".split()
+)
+_READERS = _NUMERIC_READERS | frozenset(
+    "get_field get_field_as_string get_optional_bool getattr get pop "
+    "itemgetter attrgetter".split()
+)
+
+
+def _raw_measure_reads(source: str) -> list[tuple[str, str]]:
+    """`(function, expression)` for every read of a torrent measure."""
+    reads: list[tuple[str, str]] = []
+
+    def is_read(node: ast.AST) -> bool:
+        if isinstance(node, ast.Attribute):
+            return node.attr in _RAW_ONLY_ATTRIBUTES
+        if isinstance(node, ast.Subscript):
+            key = node.slice
+            return isinstance(node.ctx, ast.Load) and (
+                isinstance(key, ast.Constant) and key.value in _MEASURES
+            )
+        if not isinstance(node, ast.Call):
+            return False
+        func = node.func
+        name = getattr(func, "id", getattr(func, "attr", None))
+        if name not in _READERS:
+            return False
+        if any(
+            isinstance(arg, ast.Constant) and arg.value in _MEASURES
+            for arg in node.args
+        ):
+            return True
+        # A numeric reader whose field cannot be read here is refused.
+        return name in _NUMERIC_READERS and not (
+            len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
+        )
+
+    def visit(node: ast.AST, function: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if is_read(node):
+            reads.append((function, ast.unparse(node)))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(ast.parse(source), "<module>")
+    return reads
+
+
+# Every admitted read, one exact entry per occurrence, with its reason.
+_ADMITTED_READS: dict[tuple[str, str], tuple[str, ...]] = {
+    # The model itself: the one place that turns raw values into measures.
+    ("qbit_core/shared/torrent_states.py", "build_torrent_snapshot"): (
+        "get_field_as_int(torrent, 'size')",
+        "get_field_as_float(torrent, 'progress')",
+        "get_field_as_float(torrent, 'ratio')",
+        "get_field_as_int(torrent, 'dlspeed')",
+        "get_field_as_int(torrent, 'upspeed')",
+        "get_field_as_int(torrent, 'dl_limit')",
+        "get_field_as_int(torrent, 'up_limit')",
+        "get_optional_int(torrent, 'downloaded', sentinels=UNSET_NUMERIC)",
+        "get_optional_int(torrent, 'uploaded', sentinels=UNSET_NUMERIC)",
+        "get_optional_int(torrent, 'seeding_time', sentinels=UNSET_NUMERIC)",
+    ),
+    ("qbit_core/shared/torrent_states.py", "_timestamp_field"): (
+        "get_optional_int(torrent, field_name, sentinels=UNSET_TIMESTAMP)",
+    ),
+    ("qbit_core/shared/torrent_states.py", "is_completed_torrent"): (
+        "get_field_as_float(torrent, 'progress')",
+    ),
+    # The filtering layer: reads optional values, never a default.
+    ("qbit_core/shared/selection.py", "_matches_state"): (
+        "get_optional_float(torrent, 'progress')",
+    ),
+    ("qbit_core/shared/selection.py", "_matches_measures"): (
+        "get_optional_float(torrent, 'ratio', sentinels=UNSET_NUMERIC)",
+        "get_optional_int(torrent, 'size', sentinels=UNSET_NUMERIC)",
+        "get_optional_float(torrent, 'progress', sentinels=UNSET_NUMERIC)",
+        "get_optional_int(torrent, 'uploaded', sentinels=UNSET_NUMERIC)",
+        "get_optional_int(torrent, 'seeding_time', sentinels=UNSET_NUMERIC)",
+        "get_optional_int(torrent, 'added_on', sentinels=UNSET_TIMESTAMP)",
+        "get_optional_int(torrent, 'completion_on', "
+        "sentinels=UNSET_TIMESTAMP)",
+        "get_optional_int(torrent, 'last_activity', "
+        "sentinels=UNSET_TIMESTAMP)",
+    ),
+    # The backup export artifact keeps the values qBittorrent sent.
+    ("qbit_core/features/torrents.py", "list_torrents_with_trackers"): (
+        "get_field_as_int(torrent, 'size')",
+        "get_field_as_float(torrent, 'progress')",
+        "get_field_as_float(torrent, 'ratio')",
+    ),
+    # Rows and reports already built from the model, not raw torrents.
+    ("qbit_ops/cli/rendering.py", "_torrent_audit_row"): (
+        "torrent['progress']",
+        "torrent['ratio']",
+    ),
+    ("qbit_ops/cli/rendering.py", "_torrent_csv_row"): (
+        "torrent['progress']",
+        "torrent['ratio']",
+    ),
+    ("qbit_ops/cli/rendering.py", "print_torrent_details"): (
+        "report['progress']",
+        "report['ratio']",
+        "report['size']",
+        "report['added_on']",
+        "report['added_on']",
+    ),
+    ("qbit_ops/cli/rendering.py", "print_search_results"): (
+        "match['size']",
+        "match['progress']",
+        "match['ratio']",
+        "match['progress']",
+        "match['ratio']",
+    ),
+}
+
+
+def test_torrent_measures_are_read_through_the_snapshot() -> None:
+    """A raw read gives 0 for a value qBittorrent did not report. Not seen:
+    `.size`, `.progress`, `.ratio` and the other attribute names a model also
+    declares, a field name held in a variable outside the numeric readers,
+    and a raw torrent unpacked or iterated as a mapping."""
+    found = Counter(
+        (path.relative_to(CORE_DIR.parent).as_posix(), function, expression)
+        for path in _all_production_files()
+        if BOUNDARY_DIR not in path.parents
+        for function, expression in _raw_measure_reads(
+            path.read_text(encoding="utf-8")
+        )
+    )
+    admitted = Counter(
+        (module, function, expression)
+        for (module, function), expressions in _ADMITTED_READS.items()
+        for expression in expressions
+    )
+
+    unadmitted = sorted((found - admitted).elements())
+    assert unadmitted == [], "raw measure read: use TorrentSnapshot"
+    stale = sorted((admitted - found).elements())
+    assert stale == [], "admitted read that no longer exists"
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        'get_field_as_int(torrent, "size")',
+        'fields.get_field_as_float(torrent, "ratio")',
+        "get_field_as_int(torrent, name)",
+        'get_field(torrent, "downloaded")',
+        'getattr(torrent, "added_on", 0)',
+        'torrent.get("uploaded")',
+        'torrent["completion_on"]',
+        'itemgetter("seeding_time")',
+        "torrent.upspeed",
+    ],
+)
+def test_every_form_of_raw_measure_read_is_seen(read: str) -> None:
+    assert _raw_measure_reads(f"def use(torrent, name):\n    {read}\n")
 
 
 _REQUEST_OPTION_NAMES = {"requests_args", "requests_params", "REQUESTS_ARGS"}
