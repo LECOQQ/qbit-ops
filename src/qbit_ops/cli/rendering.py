@@ -403,6 +403,28 @@ _MUTATION_STATUS_LABELS: dict[MutationStatus, str] = {
 }
 
 
+_WRITTEN_STATUSES = (MutationStatus.APPLIED, MutationStatus.INCOMPLETE)
+
+# Row key -> (label once written, label otherwise). Any other key is shown
+# with its underscores as spaces.
+_SUMMARY_LABELS: dict[str, tuple[str, str]] = {
+    "modified": ("modified", "would modify"),
+    "category_created": ("category created", "would create category"),
+    "removed_urls": ("removed URLs", "would remove URLs"),
+    "replaced_urls": ("replaced URLs", "would replace URLs"),
+}
+
+
+def _summary_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if value is None:
+        return "-"
+    if isinstance(value, list):
+        return ", ".join(str(item) for item in value) or "(none)"
+    return str(value)
+
+
 def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
     """Build a two-column summary table, highlighting the mutation status.
 
@@ -423,10 +445,14 @@ def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
     table.add_column()
 
     status = rows.get("status")
+    written = status in _WRITTEN_STATUSES
     for key, value in rows.items():
         if key == "status":
             continue
-        table.add_row(key, literal(str(value)))
+        plain = key.replace("_", " ")
+        done, pending = _SUMMARY_LABELS.get(key, (plain, plain))
+        label = done if written else pending
+        table.add_row(label, literal(_summary_value(value)))
 
     if status is not None:
         table.add_row("status", _MUTATION_STATUS_LABELS[status])
