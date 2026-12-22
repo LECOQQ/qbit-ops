@@ -12,8 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from qbit_core.config import ANY_CREDENTIALS
-from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.status import (
     InstanceStats,
     ServerStateCache,
@@ -21,8 +19,11 @@ from qbit_core.features.status import (
     build_status_snapshot_from_data,
     collect_instance_stats_delta,
 )
+from qbit_core.qbit.client import (
+    RecoverableFailure,
+    classify_recoverable_qbit_failure,
+)
 from qbit_core.qbit.client import create_qbit_client as _create_qbit_client
-from qbit_core.qbit.client import is_request_refused
 from qbit_ops.config import load_qbit_config
 
 __all__ = [
@@ -39,42 +40,6 @@ def create_qbit_client() -> Any:
     """Zero-arg CLI/TUI entry point: load `.env` config, then delegate to
     `qbit_core.qbit.client.create_qbit_client(config)`."""
     return _create_qbit_client(load_qbit_config())
-
-
-@dataclass(frozen=True)
-class RecoverableFailure:
-    """One recognized, recoverable failure -- never a real programming defect.
-
-    `code` matches the `StatusAlert`/unavailable-snapshot vocabulary
-    (`authentication_failed`, `qbittorrent_unavailable`).
-    """
-
-    code: str
-    message: str
-
-
-def classify_recoverable_qbit_failure(
-    error: Exception,
-) -> RecoverableFailure | None:
-    """Classify an exception as a recoverable connection/auth failure.
-
-    Returns `None` when `error` is not `QbitAuthenticationError`,
-    `QbitConnectionError`, or a bare `OSError` (which covers
-    `qbittorrentapi.APIConnectionError` and its subclasses). Callers
-    must let a `None` result propagate as an internal error rather than
-    silently degrading it to "unavailable".
-    """
-    if isinstance(error, QbitAuthenticationError):
-        return RecoverableFailure("authentication_failed", str(error))
-    if is_request_refused(error):
-        # The library's text is the server's to word; ours names the variables.
-        return RecoverableFailure(
-            "authentication_failed",
-            f"qBittorrent refused the request. Check {ANY_CREDENTIALS}.",
-        )
-    if isinstance(error, QbitConnectionError | OSError):
-        return RecoverableFailure("qbittorrent_unavailable", str(error))
-    return None
 
 
 @dataclass(frozen=True)

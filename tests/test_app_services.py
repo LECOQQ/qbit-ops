@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 
 import qbit_ops.app_services as app_services
+from qbit_core.config import QbitConfig
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
+from qbit_core.qbit.client import create_qbit_client
 from qbit_ops.app_services import (
     RecoverableFailure,
     classify_recoverable_qbit_failure,
@@ -59,6 +61,16 @@ def test_bare_os_error_is_classified_as_recoverable() -> None:
     assert result == RecoverableFailure(
         "qbittorrent_unavailable", "connection reset"
     )
+
+
+def test_a_malformed_address_is_classified_as_invalid_configuration() -> None:
+    with pytest.raises(QbitConnectionError) as raised:
+        create_qbit_client(QbitConfig("http://[", "someone", "other"))
+
+    result = classify_recoverable_qbit_failure(raised.value)
+
+    assert result is not None
+    assert result.code == "configuration_invalid"
 
 
 def test_unclassifiable_exception_returns_none_not_a_broad_catch() -> None:
