@@ -68,8 +68,9 @@ _LOGIN_PATH = "/auth/login"
 # What a network can do to a request: `requests` errors are `OSError`s, a
 # malformed address is a `ValueError`. Anything else is a defect.
 _LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
-# A URL scheme at the head of an address; a "://" further in is not one.
-_SCHEME = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]*://")
+# The schemes the library reads at the head of an address. It reads no
+# other: in "x://y" the host it would reach is "x".
+_SCHEME = re.compile(r"\Ahttps?://", re.IGNORECASE)
 # A host name or a bracketed IPv6 address, and a port: nowhere for a
 # credential, a path or a query to hide.
 _ADDRESS = re.compile(
