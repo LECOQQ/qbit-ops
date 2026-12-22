@@ -131,7 +131,10 @@ from qbit_ops.cli.validation import (
 
 _TABLE_JSON = format_metavar("torrents_pause")
 
-torrents_app = typer.Typer(help="Inspect qBittorrent torrents.")
+torrents_app = typer.Typer(
+    help="Inspect torrents; change their run state, category, tags and "
+    "rate limits; import or delete them."
+)
 category_app = typer.Typer(help="Bulk category assignment.")
 tag_app = typer.Typer(help="Bulk tag assignment.")
 torrents_app.add_typer(category_app, name="category")

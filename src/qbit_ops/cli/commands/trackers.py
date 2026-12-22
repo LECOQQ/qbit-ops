@@ -144,11 +144,10 @@ def add_if_present(
             help="Target tracker to add when missing -- always the full "
             "announce URL qBittorrent will use, verbatim. A tracker this "
             "tool has never seen cannot have its passkey position "
-            "guessed, so a placeholder is required when there is a "
-            "secret: 'https://new.example/announce/{passkey}' (path) or "
-            "'https://new.example/announce?passkey={passkey}' (query), "
-            "filled from --passkey-stdin or a hidden prompt. A tracker "
-            "with no secret in its URL is passed as-is.",
+            "guessed, so a '{passkey}' placeholder is required when there "
+            "is a secret (examples above), filled from --passkey-stdin or "
+            "a hidden prompt. A tracker with no secret in its URL is "
+            "passed as-is.",
         ),
     ],
     category: CategoryOption = [],  # noqa: B006
@@ -242,6 +241,10 @@ def add_if_present(
     Torrent filters narrow which torrents are scanned at all, so the
     source tracker is only looked for inside that subset. No filter
     means the whole instance.
+
+    A `--target` with a secret carries a '{passkey}' placeholder, as in
+    'https://new.example/announce/{passkey}' or
+    'https://new.example/announce?passkey={passkey}'.
     """
     try:
         source = require_non_blank(source, field_name="--source")
@@ -783,11 +786,10 @@ def replace(
             help="Target tracker to keep after replacement -- always the "
             "full announce URL qBittorrent will use, verbatim. A tracker "
             "this tool has never seen cannot have its passkey position "
-            "guessed, so a placeholder is required when there is a "
-            "secret: 'https://new.example/announce/{passkey}' (path) or "
-            "'https://new.example/announce?passkey={passkey}' (query), "
-            "filled from --passkey-stdin or a hidden prompt. A tracker "
-            "with no secret in its URL is passed as-is.",
+            "guessed, so a '{passkey}' placeholder is required when there "
+            "is a secret (examples above), filled from --passkey-stdin or "
+            "a hidden prompt. A tracker with no secret in its URL is "
+            "passed as-is.",
         ),
     ],
     dry_run: Annotated[
@@ -876,7 +878,12 @@ def replace(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
 ) -> None:
-    """Replace a tracker on every torrent using it."""
+    """Replace a tracker on every torrent using it.
+
+    A `--target` with a secret carries a '{passkey}' placeholder, as in
+    'https://new.example/announce/{passkey}' or
+    'https://new.example/announce?passkey={passkey}'.
+    """
     try:
         source = require_non_blank(source, field_name="--source")
         target = require_non_blank(target, field_name="--target")
