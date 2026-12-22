@@ -174,7 +174,8 @@ def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
             )
         else:
             return
-        refusal.refused_login = True
+        # A mark, not a subclass: callers match the two classes exactly.
+        vars(refusal)["refused_login"] = True
         raise refusal from None
 
     client.auth_log_in = guarded
