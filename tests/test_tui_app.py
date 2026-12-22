@@ -3961,12 +3961,18 @@ async def test_help_is_readable_at_80x24() -> None:
         text = _static_text(dialog)
         assert "Global" in text
         assert "Torrents workspace" in text
+        assert (
+            "Copy/Explain/Refresh always act on the focused torrent only, "
+            "never the selection."
+        ) in text
         # No rendered line should exceed the 80-column terminal or overflow
-        # the dialog's wrapped width.
+        # the dialog's wrapped width, or orphan "only," on its own line.
         for static in dialog.query(Static):
             assert static.virtual_size.width <= static.size.width < 80
             for y in range(static.virtual_size.height):
-                assert len(static.render_line(y).text.rstrip()) < 80
+                rendered_line = static.render_line(y).text.rstrip()
+                assert len(rendered_line) < 80
+                assert rendered_line.strip() != "only,"
 
         await pilot.press("escape")
         await pilot.pause()
