@@ -61,6 +61,8 @@ _LOGIN_PATH = "/auth/login"
 # What a network can do to a request: `requests` errors are `OSError`s, a
 # malformed address is a `ValueError`. Anything else is a defect.
 _LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
+# A URL scheme at the head of an address; a "://" further in is not one.
+_SCHEME = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]*://")
 # A host name or a bracketed IPv6 address, and a port: nowhere for a
 # credential, a path or a query to hide.
 _ADDRESS = re.compile(
@@ -439,7 +441,7 @@ def _tried_address(host: str) -> str:
     Without the scheme, so a surface that masks addresses leaves it
     readable. A host that cannot be split safely is named by its setting.
     """
-    rest = host.partition("://")[2] or host
+    rest = _SCHEME.sub("", host)
     authority = re.split(r"[/?#\\]", rest, maxsplit=1)[0]
     address = authority.rpartition("@")[2]
     # A later "@" may mean the split fell inside a password.
