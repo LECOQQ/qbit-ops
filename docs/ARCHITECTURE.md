@@ -82,15 +82,17 @@ SELECT → INSPECT → PLAN → APPLY
 | Stage | Owner | Cost |
 | --- | --- | --- |
 | SELECT | `shared/selection.py` | one `torrents_info()` |
-| INSPECT | `shared/inspection.py` | one `torrents_trackers()` per selected torrent |
+| INSPECT | `shared/inspection.py` | one grouped `torrents_info()`, or one `torrents_trackers()` per selected torrent on an older server |
 | PLAN | the operation's own `features/` module | none -- pure |
 | APPLY | same module | the mutation calls only |
 
 Two properties this ordering buys:
 
 - **Bounded cost.** INSPECT only ever runs on what SELECT already
-  narrowed down, so a filtered command never pays one tracker lookup
-  per torrent in the instance.
+  narrowed down, so even on an older server a filtered command never
+  pays one tracker lookup per torrent in the instance. A new
+  `torrents_trackers()` call outside `shared/inspection.py` fails the
+  test suite unless it is listed there with its reason.
 - **No preview/execute drift.** PLAN is read-only and APPLY consumes
   the frozen plan; it never rescans and never silently changes the
   target set.
