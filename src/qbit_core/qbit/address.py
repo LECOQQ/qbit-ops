@@ -28,7 +28,8 @@ def split_host(host: str) -> tuple[str, str, str] | None:
     one, or a later "@" may mean the split fell inside a password.
     """
     rest = _SCHEME.sub("", host)
-    if _MISWRITTEN_SCHEME.match(rest):
+    # Behind a real scheme, "http:" starts a user or a host of that name.
+    if rest == host and _MISWRITTEN_SCHEME.match(rest):
         return None
     authority = re.split(r"[/?#\\]", rest, maxsplit=1)[0]
     address = authority.rpartition("@")[2]

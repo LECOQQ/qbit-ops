@@ -52,6 +52,15 @@ _USER = "user:UNMISTAKABLE-pw@"
             "http://" + _USER + "[fe80::1%eth0]:8080",
             "http://[fe80::1%eth0]:8080",
         ),
+        # A user named like a scheme, behind a real one.
+        (
+            "http://http:UNMISTAKABLE-pw@qbit.example:8080",
+            "http://qbit.example:8080",
+        ),
+        (
+            "https://https:UNMISTAKABLE-pw@qbit.example",
+            "https://qbit.example",
+        ),
     ],
 )
 def test_the_shown_host_keeps_only_the_address(
@@ -96,6 +105,7 @@ def test_a_host_without_credentials_is_shown_as_written(
         "https:" + _USER + "qbit.example:1",
         "HtTp:" + _USER + "qbit.example",
         "//http://" + _USER + "qbit.example",
+        "http://http://" + _USER + "qbit.example",
         "//" + _USER + "qbit.example/a@b",
         "http://user:1/UNMISTAKABLE\uff20qbit.example",
     ],
