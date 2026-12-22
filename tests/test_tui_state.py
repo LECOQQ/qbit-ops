@@ -354,6 +354,26 @@ def test_reset_connection_clears_the_refresh_cache() -> None:
     assert controller.state.status.qbittorrent_version == "5.9.9"
 
 
+def test_reset_connection_drops_the_old_instance_tracker_details() -> None:
+    torrent_hash = "a" * 40
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=torrent_hash)],
+        trackers_by_hash={
+            torrent_hash: [{"url": "https://old.example/x", "status": 2}]
+        },
+    )
+    controller = _controller(client)
+    controller.refresh()
+    controller.set_focus(torrent_hash)
+    assert controller.state.focused_tracker_details is not None
+
+    controller.reset_connection("http://new")
+
+    assert controller.state.focused_hash == torrent_hash
+    assert controller.state.focused_tracker_details is None
+    assert controller.state.focused_details_fetched_at is None
+
+
 def test_authentication_failure_becomes_blocking() -> None:
     client = FlakyQbitClient(torrents=[make_torrent()])
     controller = _controller(client)
