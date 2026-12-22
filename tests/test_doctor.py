@@ -203,6 +203,40 @@ def test_embedded_credentials_in_host_warn() -> None:
     assert doctor_exit_code(report.overall_status) == 1
 
 
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("user:UNMISTAKABLE-pw@qbit.example", CheckStatus.WARNING),
+        ("//user:UNMISTAKABLE-pw@qbit.example:8080", CheckStatus.WARNING),
+        (
+            "http://user:UNMISTAKABLE-pw@[fe80::1%eth0]:8080",
+            CheckStatus.WARNING,
+        ),
+        ("https:user:UNMISTAKABLE-pw@qbit.example:1", CheckStatus.SKIPPED),
+        ("http://user:UNMISTAKABLE/pw@qbit.example", CheckStatus.SKIPPED),
+        ("http://user:UNMISTAKABLE-pw@[", CheckStatus.SKIPPED),
+        (
+            "http://user:1/UNMISTAKABLE\uff20qbit.example",
+            CheckStatus.SKIPPED,
+        ),
+    ],
+)
+def test_cfg003_never_passes_an_address_with_credentials_or_unread(
+    host: str, expected: CheckStatus
+) -> None:
+    report = collect_doctor_report(
+        config=make_config(host=host),
+        config_error=None,
+        connection_outcome=ConnectionOutcome.OK,
+        connection_error=None,
+        client=_healthy_client(),
+    )
+
+    check = _checks_by_code(report)["CFG003"]
+    assert check.status == expected
+    assert "UNMISTAKABLE" not in check.message
+
+
 def test_connection_failure_fails_conn001_and_skips_the_rest() -> None:
     report = collect_doctor_report(
         config=CLEAN_CONFIG,
