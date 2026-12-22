@@ -13,7 +13,11 @@ from urllib.parse import urlsplit
 import qbittorrentapi
 from requests import RequestException, Session
 from requests.auth import AuthBase
-from requests.exceptions import ChunkedEncodingError, ContentDecodingError
+from requests.exceptions import (
+    ChunkedEncodingError,
+    ContentDecodingError,
+    Timeout,
+)
 from requests.models import PreparedRequest, Response
 
 from qbit_core.config import (
@@ -56,6 +60,11 @@ _LOGIN_PATH = "/auth/login"
 # What a network can do to a request: `requests` errors are `OSError`s, a
 # malformed address is a `ValueError`. Anything else is a defect.
 _LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
+# A host name or a bracketed IPv6 address, and a port: nowhere for a
+# credential, a path or a query to hide.
+_ADDRESS = re.compile(
+    r"(?:\[[0-9A-Fa-f:.]+(?:%25[\w.-]+)?\]|[\w.-]+)(?::\d{1,5})?"
+)
 
 
 def create_qbit_client(
@@ -239,7 +248,7 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
         # A proxy page, an empty answer: not qBittorrent, so not a verdict
         # on the key either. The answer is not quoted.
         raise QbitConnectionError(
-            f"{_without_credentials(config.host)} did not answer like "
+            f"The server at {_tried_address(config.host)} did not answer like "
             f"qBittorrent. Check {HOST_VARIABLE}."
         )
     read = tuple(int(part or 0) for part in found.groups())
@@ -264,15 +273,19 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
     raised: BaseException = error
     if isinstance(error, qbittorrentapi.APIConnectionError):
         raised = error.__context__ or error
+    shown = _tried_address(config.host)
     if isinstance(raised, ValueError):
         return _InvalidAddress(
-            f"The address of qBittorrent at {_without_credentials(config.host)}"
-            f" cannot be used. Check {HOST_VARIABLE}."
+            f"Unable to use {shown} as the address of qBittorrent. Check "
+            f"{HOST_VARIABLE}."
         )
     if isinstance(raised, Exception) and not isinstance(raised, _LOGIN_ERRORS):
         return raised
     if isinstance(error, qbittorrentapi.APIConnectionError):
-        shown = _without_credentials(config.host)
+        if isinstance(raised, Timeout):
+            return QbitConnectionError(
+                f"No answer in time from qBittorrent at {shown}."
+            )
         if _certificate_refused(error):
             return QbitConnectionError(
                 f"The certificate of qBittorrent at {shown} was not accepted."
@@ -390,6 +403,21 @@ def _next_request_url(response: Any) -> str:
         return str(next(redirects).url)
     finally:
         session.close()
+
+
+def _tried_address(host: str) -> str:
+    """The `host[:port]` of `host`, for a connection error.
+
+    Without the scheme, so a surface that masks addresses leaves it
+    readable. A host that cannot be split safely is named by its setting.
+    """
+    rest = host.partition("://")[2] or host
+    authority = re.split(r"[/?#\\]", rest, maxsplit=1)[0]
+    address = authority.rpartition("@")[2]
+    # A later "@" may mean the split fell inside a password.
+    if "@" in rest[len(authority) :] or not _ADDRESS.fullmatch(address):
+        return f"the address in {HOST_VARIABLE}"
+    return address
 
 
 def _without_credentials(host: str) -> str:
