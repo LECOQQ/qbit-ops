@@ -1195,3 +1195,33 @@ def test_start_and_resume_send_the_call_for_an_errored_torrent(
 
     assert applied["status"] == "applied"
     assert client.started_hashes == [[TORRENT_A_HASH]]
+
+
+@pytest.mark.parametrize(
+    ("selector", "paused"),
+    [
+        (["--state", "seeding"], [TORRENT_A_HASH]),
+        (["--exclude-state", "seeding"], [UNIQUE_HASH]),
+    ],
+)
+def test_state_seeding_never_widens_a_mutation_to_stopped_torrents(
+    runner: CliRunner,
+    configure_qbit_backend,
+    selector: list[str],
+    paused: list[str],
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=TORRENT_A_HASH, state="uploading"),
+            make_torrent(hash=TORRENT_B_HASH, state="stoppedUP"),
+            make_torrent(hash=UNIQUE_HASH, state="downloading"),
+        ],
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["torrents", "reannounce", *selector, "--no-dry-run"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert client.reannounced_hashes == [paused]

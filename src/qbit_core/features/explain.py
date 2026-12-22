@@ -41,7 +41,6 @@ from qbit_core.shared.torrent_states import (
     TorrentStateGroup,
     classify_torrent_state,
     is_stalled_up_without_network_load,
-    is_stopped_state,
 )
 
 __all__ = [
@@ -513,20 +512,20 @@ def _build_torrent_finding(
             next_commands=tuple(next_commands),
         )
 
-    if group in ("seeding", "downloading"):
-        if is_stopped_state(state):
-            return ExplanationFinding(
-                code="TORRENT_STOPPED",
-                severity=ExplanationSeverity.INFO,
-                title="Torrent is stopped",
-                explanation=(
-                    "The torrent is stopped and not currently "
-                    "transferring, consistent with its reported state."
-                ),
-                evidence=common_evidence,
-                next_commands=(inspect_command,),
-            )
+    if group == "stopped":
+        return ExplanationFinding(
+            code="TORRENT_STOPPED",
+            severity=ExplanationSeverity.INFO,
+            title="Torrent is stopped",
+            explanation=(
+                "The torrent is stopped and not currently "
+                "transferring, consistent with its reported state."
+            ),
+            evidence=common_evidence,
+            next_commands=(inspect_command,),
+        )
 
+    if group in ("seeding", "downloading"):
         if group == "seeding":
             code, title, explanation = (
                 "TORRENT_HEALTHY_SEEDING",

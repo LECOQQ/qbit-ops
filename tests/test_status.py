@@ -59,10 +59,23 @@ def test_classify_torrent_state_groups_qbit4_and_qbit5_active_states() -> None:
 
 
 def test_classify_torrent_state_groups_paused_and_stopped_equally() -> None:
-    assert classify_torrent_state("pausedDL") == "downloading"
-    assert classify_torrent_state("stoppedDL") == "downloading"
-    assert classify_torrent_state("pausedUP") == "seeding"
-    assert classify_torrent_state("stoppedUP") == "seeding"
+    assert classify_torrent_state("pausedDL") == "stopped"
+    assert classify_torrent_state("stoppedDL") == "stopped"
+    assert classify_torrent_state("pausedUP") == "stopped"
+    assert classify_torrent_state("stoppedUP") == "stopped"
+
+
+def test_status_counters_keep_a_stopped_torrent_in_its_direction() -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash="a" * 40, state="stoppedUP"),
+            make_torrent(hash="b" * 40, state="stoppedDL"),
+        ]
+    )
+
+    counts = collect_status_snapshot(client, host="localhost").counts
+
+    assert (counts.seeding, counts.downloading, counts.unknown) == (1, 1, 0)
 
 
 def test_classify_torrent_state_groups_stalled_checking_and_errored() -> None:

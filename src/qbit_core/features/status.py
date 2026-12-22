@@ -25,6 +25,7 @@ from qbit_core.qbit.fields import (
 )
 from qbit_core.shared.torrent_states import (
     TorrentStateGroup,
+    classify_torrent_direction,
     classify_torrent_state,
     is_completed_torrent,
     is_stalled_up_without_network_load,
@@ -511,7 +512,8 @@ def _count_torrents(
     for torrent in torrents:
         state = get_field_as_string(torrent, "state")
         group = classify_torrent_state(state)
-        group_totals[group] += 1
+        # The counters keep a stopped torrent in its direction.
+        group_totals[classify_torrent_direction(state)] += 1
         if group == "unknown" and state != "":
             unknown_states.add(state)
 

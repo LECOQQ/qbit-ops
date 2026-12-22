@@ -306,9 +306,11 @@ def test_select_torrents_state_normalization() -> None:
         ]
     )
 
-    selection, _ = select_torrents(client, TorrentFilter(states=("seeding",)))
+    selection, _ = select_torrents(client, TorrentFilter(states=("stopped",)))
+    seeding, _ = select_torrents(client, TorrentFilter(states=("seeding",)))
 
     assert {t.hash for t in selection.matched} == {"a" * 40, "b" * 40}
+    assert seeding.matched == ()
 
 
 def test_select_torrents_unknown_state_is_filterable_and_not_discarded() -> (

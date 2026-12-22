@@ -247,7 +247,7 @@ SELECT ──► INSPECT ──► PLAN ──► APPLY
 
 | Filter | Meaning |
 | --- | --- |
-| `--state GROUP` | Repeatable. `downloading`, `seeding`, `checking`, `stalled`, `errored`, `unknown`. |
+| `--state GROUP` | Repeatable. `downloading`, `seeding`, `checking`, `stalled`, `errored`, `stopped`, `unknown`. `seeding` and `downloading` leave stopped torrents out: use `stopped`. `--exclude-state seeding` (or `downloading`) still excludes them. |
 | `--completed` / `--incomplete` | Download finished or not. |
 | `--active` / `--inactive` | **Not stopped** / stopped. Note: `--active` is about run state, not traffic -- a stalled seed at 0 B/s is active. |
 | `--stalled`, `--errored` | Shorthands for the matching state group. |
