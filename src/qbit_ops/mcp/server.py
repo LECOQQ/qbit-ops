@@ -22,7 +22,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from qbit_core.errors import QbitAuthenticationError, QbitCoreError
+from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
@@ -167,7 +167,7 @@ def _answer(tool: Callable[..., Any], **kwargs: Any) -> Any:
         reason = failure.message
         # The library words its own errors and may copy the address in them.
         if failure.code == "qbittorrent_unavailable" and not isinstance(
-            error, QbitCoreError
+            error, QbitConnectionError
         ):
             reason = "The request to qBittorrent failed."
     raise ToolError(sanitize_tracker_text(reason)) from None
