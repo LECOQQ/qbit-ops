@@ -464,6 +464,11 @@ def print_summary(rows: dict[str, Any], title: str = "Summary") -> None:
     console.print(_build_summary_table(rows, title))
 
 
+# Below this width a hash cannot share a line with the other columns: it folds
+# there, so that it is never cut.
+_WHOLE_HASH_MIN_WIDTH = 60
+
+
 def print_table(
     title: str,
     columns: list[str],
@@ -473,9 +478,10 @@ def print_table(
 ) -> None:
     """Print a simple Rich table.
 
-    `fold_columns` names columns (e.g. "Hash") that must never be
-    truncated with an ellipsis: they wrap onto extra lines instead, so
-    a full torrent hash stays copyable even on a narrow terminal.
+    A "Hash" column stays on one line, whole and copyable: a table too
+    wide for the terminal drops its borders, then the other columns give
+    way, the widest (usually the name) first. `fold_columns` names other
+    columns that wrap instead of being cut with an ellipsis.
     Cell values and the title are literal text: a torrent name is
     third-party text and must not be interpreted as markup. A cell given
     as a list is one line per item: each item is made literal, then the
@@ -483,7 +489,13 @@ def print_table(
     """
     table = Table(title=literal(title, "table.title"), show_lines=False)
     for column in columns:
-        if fold_columns and column in fold_columns:
+        if column == "Hash":
+            table.add_column(
+                column,
+                overflow="fold",
+                no_wrap=console.width >= _WHOLE_HASH_MIN_WIDTH,
+            )
+        elif fold_columns and column in fold_columns:
             table.add_column(column, overflow="fold")
         else:
             table.add_column(column)
@@ -498,6 +510,13 @@ def print_table(
                 for cell in row
             )
         )
+
+    if "Hash" in columns:
+        unbounded = console.options.update_width(10_000)
+        if console.measure(table, options=unbounded).maximum > console.width:
+            table.box = None
+            table.pad_edge = False
+            table.padding = (0, 1, 0, 0)
 
     console.print(table)
 
@@ -1215,7 +1234,6 @@ def print_torrent_selection(
                 _torrent_audit_row(torrent, include_tracker_count=inspected)
                 for torrent in torrents
             ],
-            fold_columns={"Hash"},
         )
 
     summary = {"scanned": selection.scanned, "matched": len(matched)}
@@ -1809,7 +1827,7 @@ def print_search_results(
                 )
             rows.append(row)
 
-        print_table("Matches", columns, rows, fold_columns={"Hash"})
+        print_table("Matches", columns, rows)
 
     print_summary(summary)
 
