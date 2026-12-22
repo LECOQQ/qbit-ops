@@ -262,6 +262,15 @@ def _library(*, torrents: int, embeds_trackers: bool) -> FakeQbitClient:
     return client
 
 
+# Paths reporting DHT/PeX/LSD, which the listing does not carry: they read
+# the preferences once. The others never ask.
+_PREFERENCE_PATHS = frozenset({"backup export", "torrents inspect"})
+
+
+def _preference_reads(client: FakeQbitClient) -> int:
+    return sum(1 for name, _, _ in client.calls if name == "app_preferences")
+
+
 @pytest.mark.parametrize("path", TRACKER_READS)
 @pytest.mark.parametrize("torrents", [3, 60])
 def test_a_tracker_path_reads_the_library_once(
@@ -273,6 +282,7 @@ def test_a_tracker_path_reads_the_library_once(
 
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 0
+    assert _preference_reads(client) == (path in _PREFERENCE_PATHS)
 
 
 @pytest.mark.parametrize("path", TRACKER_READS)
@@ -285,6 +295,7 @@ def test_a_server_embedding_no_tracker_is_asked_once_per_torrent(
 
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 60
+    assert _preference_reads(client) == 0
 
 
 def test_a_restore_asking_for_no_tracker_reads_none() -> None:
@@ -293,6 +304,7 @@ def test_a_restore_asking_for_no_tracker_reads_none() -> None:
     plan_backup_restore(client, _export_file(client, trackers=False))
 
     assert client.torrents_trackers_calls == 0
+    assert _preference_reads(client) == 0
     assert not any(
         kwargs.get("include_trackers") for _, _, kwargs in client.calls
     )
@@ -305,6 +317,7 @@ def test_inspecting_one_torrent_costs_one_lookup() -> None:
 
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 1
+    assert _preference_reads(client) == 0
 
 
 # --- No new per-torrent read ----------------------------------------------

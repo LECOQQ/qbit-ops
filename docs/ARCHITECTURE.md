@@ -86,6 +86,8 @@ SELECT → INSPECT → PLAN → APPLY
 | PLAN | the operation's own `features/` module | none -- pure |
 | APPLY | same module | the mutation calls only |
 
+The grouped listing carries no DHT, PeX or LSD entry, so `backup export` and `torrents inspect` rebuild them from one extra `app_preferences()` request.
+
 Two properties this ordering buys:
 
 - **Bounded cost.** INSPECT only ever runs on what SELECT already

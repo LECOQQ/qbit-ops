@@ -577,9 +577,8 @@ def list_tracker_usage(
     """List normalized-but-raw trackers and count torrents using each one.
 
     Deliberately not safe for display: with `match_mode="exact"` a
-    result key can still carry a passkey. Exists only to back `backup
-    export`'s `tracker_usage` field; no CLI command renders this
-    directly.
+    result key can still carry a passkey. No command calls it: `backup
+    export` counts its `tracker_usage` field from the torrents it lists.
     """
     inspection = select_and_inspect(
         client, SelectionRequest(), on_progress=on_progress
