@@ -250,9 +250,9 @@ def _check_to_dict(check: DoctorCheck) -> dict[str, Any]:
 def _compute_overall_status(checks: list[DoctorCheck]) -> CheckStatus:
     """Compute overall status, keeping the most severe condition.
 
-    Skipped checks never independently influence severity: a check is
-    only skipped because an earlier prerequisite already failed, and
-    that failure already accounts for the severity.
+    Skipped checks never influence severity: a skipped check has no
+    verdict, whether an earlier prerequisite failed or its input could
+    not be read (CFG003 on an unreadable address).
     """
     if any(check.status == CheckStatus.FAIL for check in checks):
         return CheckStatus.FAIL
@@ -407,19 +407,12 @@ def _configuration_checks(
         )
 
     address = shown_host(config.host)
-    if address is None:
-        checks.append(
-            DoctorCheck(
-                code="CFG003",
-                section="configuration",
-                status=CheckStatus.SKIPPED,
-                message=(
-                    "Embedded-credential check skipped: QBIT_HOST could not "
-                    "be read."
-                ),
-            )
-        )
-    elif address != config.host:
+    # An address that cannot be shown may still carry userinfo in the
+    # authority that `urlsplit` reads.
+    embeds_credentials = (
+        "@" in parsed_host.netloc if address is None else address != config.host
+    )
+    if embeds_credentials:
         checks.append(
             DoctorCheck(
                 code="CFG003",
@@ -431,6 +424,18 @@ def _configuration_checks(
                 ),
                 remediation=(
                     "Remove the embedded user:pass@ segment from QBIT_HOST."
+                ),
+            )
+        )
+    elif address is None:
+        checks.append(
+            DoctorCheck(
+                code="CFG003",
+                section="configuration",
+                status=CheckStatus.SKIPPED,
+                message=(
+                    "Embedded-credential check skipped: QBIT_HOST could not "
+                    "be read."
                 ),
             )
         )
