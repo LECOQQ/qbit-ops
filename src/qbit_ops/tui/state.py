@@ -710,6 +710,9 @@ class TuiController:
         self._detail_request_id += 1
         self._refresh_cache = TuiRefreshCache()
         self.state.rate_history = RateHistory()
+        self.state.focused_tracker_details = None
+        self.state.focused_details_fetched_at = None
+        self.state.focused_tracker_fetch_failed = False
         if self.state.connection is not ConnectionState.HALTED:
             self.state.connection = ConnectionState.CONNECTING
             self.state.stale = self.state.status is not None
