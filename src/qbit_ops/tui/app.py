@@ -55,7 +55,7 @@ from qbit_core.features.connection_setup import (
     write_connection_env_file,
 )
 from qbit_core.features.explain import ExplanationReport
-from qbit_core.features.status import redact_host
+from qbit_core.features.status import redact_host, shown_host
 from qbit_core.features.torrents import BulkTorrentActionPlan
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.execution import MutationStatus
@@ -177,6 +177,7 @@ _CREDENTIALS_DROPPED_NOTE = (
     "The address held credentials: they are not kept. "
     "Put them back in the address if you need them."
 )
+_ADDRESS_NOT_SHOWN_NOTE = "The address cannot be shown: type it again."
 
 
 class QbitOpsTuiApp(App[None]):
@@ -2059,7 +2060,8 @@ class QbitOpsTuiApp(App[None]):
         configuration that cannot be read (missing, invalid, or a file
         this user may not open) leaves the form empty, as on a first
         run. Credentials held in the address are not shown, so the form
-        says they will not be kept."""
+        says they will not be kept. An address that cannot be shown
+        leaves the host field empty: what is saved is what was typed."""
         host = username = None
         note = ""
         try:
@@ -2067,8 +2069,11 @@ class QbitOpsTuiApp(App[None]):
         except (ConfigError, OSError):
             pass
         else:
-            host, username = redact_host(config.host), config.username
-            if host != config.host:
+            address = shown_host(config.host)
+            host, username = address or "", config.username
+            if address is None:
+                note = _ADDRESS_NOT_SHOWN_NOTE
+            elif address != config.host:
                 note = _CREDENTIALS_DROPPED_NOTE
         self.push_screen(SetupScreen(host=host, username=username, note=note))
         self.refresh_bindings()

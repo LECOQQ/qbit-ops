@@ -7,10 +7,11 @@ skip is `qbit_ops.cli.completion_live`.
 
 The cache is one file in `$XDG_CACHE_HOME/qbit-ops/` (`~/.cache/qbit-ops/`
 when that variable is empty or not an absolute path), written for its
-owner only. Entries are indexed by the redacted instance host
-(`status.host`'s own form, via `qbit_core.features.status.redact_host`),
-taken from the resolved configuration: two instances never share an
-entry, and no credential reaches the file. Nothing is written next to a
+owner only. Entries are indexed by the instance address without its
+credentials (`qbit_core.features.status.shown_host`), taken from the
+resolved configuration: two instances never share an entry, and no
+credential reaches the file. An address that cannot be shown has no
+entry: nothing is read or written for it. Nothing is written next to a
 `.env`.
 
 Every read is exception-safe by construction: a missing, truncated or
@@ -29,13 +30,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from qbit_core.features.status import redact_host as _redact_status_host
+from qbit_core.features.status import shown_host
 from qbit_core.shared.private_file import write_private_text
 
 __all__ = [
     "InstanceVocabulary",
     "cache_file_path",
-    "redact_host",
     "read_instance_vocabulary",
     "merge_instance_vocabulary",
     "mark_cold_start_probe_failed",
@@ -58,21 +58,6 @@ class InstanceVocabulary:
     cold_start_probe_succeeded: bool = False
 
 
-def redact_host(host: str) -> str:
-    """Reduce `host` to the credential-free form that indexes the cache.
-
-    Reuses `status.host`'s own redaction (`qbit_core.features.status.
-    redact_host`) rather than a second implementation, so the two can
-    never disagree about what counts as safe. That function was
-    module-private (`_redact_host`) until this change promoted it to
-    `qbit_core`'s declared public surface -- required by
-    `tests/test_qbit_core_public_surface.py`, which refuses any
-    `qbit_ops` import of a name `qbit_core` has not declared in
-    `__all__`.
-    """
-    return _redact_status_host(host)
-
-
 def cache_file_path() -> Path:
     """Return the completion cache file, in the user's cache directory."""
     configured = Path(os.environ.get("XDG_CACHE_HOME", ""))
@@ -81,14 +66,17 @@ def cache_file_path() -> Path:
 
 
 def read_instance_vocabulary(host: str) -> InstanceVocabulary:
-    """Read one instance's cached vocabulary, indexed by its redacted host.
+    """Read one instance's cached vocabulary, indexed by its shown address.
 
     Never raises: a missing file, an unreadable file, invalid JSON, or a
     payload shaped unexpectedly all read back as an empty, non-failed
     entry -- the same thing a cache that was never written would report.
     """
+    key = shown_host(host)
+    if key is None:
+        return InstanceVocabulary()
     data = _read_cache_document()
-    entry = data.get("instances", {}).get(redact_host(host))
+    entry = data.get("instances", {}).get(key)
     if not isinstance(entry, dict):
         return InstanceVocabulary()
 
@@ -161,7 +149,9 @@ def _update_entry(
     cold_start_probe_failed: bool | None = None,
     cold_start_probe_succeeded: bool | None = None,
 ) -> None:
-    key = redact_host(host)
+    key = shown_host(host)
+    if key is None:
+        return
     data = _read_cache_document()
     instances = data.get("instances")
     if not isinstance(instances, dict):
