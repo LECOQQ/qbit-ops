@@ -12,13 +12,21 @@ import logging
 import re
 
 import pytest
+import qbittorrentapi
 
 pytest.importorskip("mcp")
 
 import qbit_ops.app_services as app_services
 import qbit_ops.mcp.server as server
-from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
+from qbit_core.config import QbitConfig
+from qbit_core.errors import (
+    QbitAuthenticationError,
+    QbitBannedError,
+    QbitConnectionError,
+)
+from qbit_core.qbit.client import create_qbit_client
 from qbit_core.shared.selection import STATE_FILTER_VALUES
+from qbit_ops.config import ConfigError
 from tests.support import FakeQbitClient, make_torrent
 
 
@@ -91,8 +99,13 @@ def test_find_torrents_reuses_the_client_across_two_calls(
 # --- session recovery ----------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [QbitConnectionError("session lost"), qbittorrentapi.HTTP403Error()],
+    ids=["outage", "refused-request"],
+)
 def test_call_retries_once_after_a_dropped_session(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, failure: Exception
 ) -> None:
     """A cached client can outlive its qBittorrent session. The first
     failure classified as recoverable drops the cache and retries with a
@@ -106,7 +119,7 @@ def test_call_retries_once_after_a_dropped_session(
     def _flaky_tool(client: object) -> str:
         attempts.append(client)
         if len(attempts) == 1:
-            raise QbitAuthenticationError("session expired")
+            raise failure
         return "ok"
 
     result = server._call(_flaky_tool)
@@ -152,6 +165,53 @@ def test_call_sends_a_refused_login_once(
         server._call(lambda client: "unreached")
 
     assert attempts == 1
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [QbitAuthenticationError("refused"), QbitBannedError("banned")],
+    ids=["refused", "banned"],
+)
+def test_call_does_not_retry_a_login_refused_on_an_open_session(
+    monkeypatch: pytest.MonkeyPatch, refusal: QbitAuthenticationError
+) -> None:
+    factory, created = _counting_client_factory()
+    monkeypatch.setattr(app_services, "create_qbit_client", factory)
+
+    def _tool(client: object) -> None:
+        raise refusal
+
+    with pytest.raises(type(refusal)):
+        server._call(_tool)
+
+    assert len(created) == 1
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["127.0.0.1:abc", "http://[", ""],
+    ids=["bad-port", "unclosed-bracket", "absent"],
+)
+def test_call_does_not_retry_a_configuration_that_cannot_be_used(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    builds = 0
+
+    def _factory():
+        nonlocal builds
+        builds += 1
+        if not host:
+            raise ConfigError("QBIT_HOST is not set.")
+        return create_qbit_client(
+            QbitConfig(host=host, username="user", password="password")
+        )
+
+    monkeypatch.setattr(app_services, "create_qbit_client", _factory)
+
+    with pytest.raises((ConfigError, QbitConnectionError)):
+        server._call(lambda client: "unreached")
+
+    assert builds == 1
 
 
 def test_the_ignored_variables_warning_goes_to_stderr_never_stdout(

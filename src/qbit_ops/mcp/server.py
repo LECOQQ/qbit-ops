@@ -109,21 +109,21 @@ def _call(tool: Callable[..., Any], **kwargs: Any) -> Any:
     Every `@server.tool()` wrapper goes through this instead of calling
     `tools.<fn>` directly, so the retry-on-expiry policy lives in
     exactly one place. A second failure of the same kind is a real
-    outage, not an expired session, and propagates. A login that is
-    refused (credentials, key, banned address) is no lost session: it
-    propagates at once, so a refusal is sent once, not twice.
+    outage, not an expired session, and propagates. A refused login
+    (credentials, key, banned address) and an unusable configuration
+    propagate at once: another attempt changes neither.
     """
     from qbit_ops.app_services import classify_recoverable_qbit_failure
 
-    client = None
     try:
-        client = _client()
-        return tool(client, **kwargs)
+        return tool(_client(), **kwargs)
     except Exception as error:
-        refused_login = client is None and isinstance(
-            error, QbitAuthenticationError
-        )
-        if refused_login or classify_recoverable_qbit_failure(error) is None:
+        failure = classify_recoverable_qbit_failure(error)
+        if (
+            failure is None
+            or failure.code == "configuration_invalid"
+            or isinstance(error, QbitAuthenticationError)
+        ):
             raise
         _drop_client()
         return tool(_client(), **kwargs)
