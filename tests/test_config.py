@@ -67,6 +67,14 @@ def clear_qbit_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         (r"http://b\c@a.example", "http://a.example", True),
         (r"http://a.example/x\y/", r"http://a.example/x\y", True),
         (r" http://b\c@a.example ", r"http://b\c@a.example", False),
+        ("http://a.example?x=1", "http://a.example", True),
+        ("http://a.example/?x=1", "http://a.example", True),
+        ("http://a.example#x", "http://a.example", True),
+        ("http://a.exa\tmple", "http://a.example", True),
+        ("http://a.exa\rmple", "http://a.example", True),
+        ("http://a.exa\nmple", "http://a.example", True),
+        ("http://a.example", "http://a.example?", True),
+        (" http://a.example?x=1 ", "http://a.example?x=1", False),
     ],
 )
 def test_the_shell_host_contradicts_only_another_instance(

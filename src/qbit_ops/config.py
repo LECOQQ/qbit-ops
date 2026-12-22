@@ -121,9 +121,10 @@ def shell_host_contradicts(host: str) -> bool:
 def _instance(host: str) -> tuple[str, ...]:
     """`host` as compared: the case of its name, a trailing slash, spaces
     around it and credentials in it do not tell two instances apart. An
-    address with a backslash is never judged the same as another."""
+    address with a character that libraries read differently is never
+    judged the same as another."""
     spelled = normalize_value(host)
-    if "\\" in spelled:
+    if any(character in spelled for character in "\\\t\r\n?#"):
         return (spelled,)
     try:
         parts = urlsplit(spelled if "://" in spelled else f"//{spelled}")
