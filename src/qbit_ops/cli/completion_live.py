@@ -18,6 +18,8 @@ What this module *does* still guarantee, mechanically:
 - `categories`/`tags` probe the network at most once per otherwise-empty
   cache, budgeted to `COLD_START_PROBE_BUDGET_SECONDS`, and never again
   once that probe has failed (`completion_cache`'s witness);
+- an instance whose address cannot be shown (`shown_host`) has no cache
+  entry, so it is never probed: nothing completes for it;
 - `_complete` itself never raises: a shell-completion callback that
   does breaks the user's shell, not just the command.
 """
@@ -28,6 +30,7 @@ import threading
 from collections.abc import Callable
 from typing import Any, Literal
 
+from qbit_core.features.status import shown_host
 from qbit_core.features.torrents import known_tags
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.completion_cache import (
@@ -67,6 +70,11 @@ def _values_for(vocabulary: Vocabulary) -> tuple[str, ...]:
     try:
         host = error_boundary.load_qbit_config().host
     except Exception:  # noqa: BLE001 - no usable config, nothing to complete
+        return ()
+
+    if shown_host(host) is None:
+        # No cache key: a failed probe could not be remembered, so every
+        # Tab would send another login.
         return ()
 
     entry = read_instance_vocabulary(host)
