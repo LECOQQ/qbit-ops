@@ -453,7 +453,8 @@ inspect every selected torrent to aggregate their trackers, so
 `--tracker` restricts the *report* rather than the selection, takes a
 single value, and `--exclude-tracker` is not offered at all. A filter
 that cannot be honoured is refused, never silently dropped. The two
-commands accept exactly the same filters, with the same meanings.
+commands give their filters the same meanings, and take the same ones
+except `--tracker-health`, which only `trackers list` offers.
 
 ### Naming the tracker a mutation acts on
 
@@ -600,8 +601,8 @@ table's footer.
 ## 🛰️ What each tracker weighs
 
 `trackers list` answers *which trackers am I on, and what do they carry?*
-It is read-only, and accepts exactly the filters `trackers status` does,
-with the same meanings.
+It is read-only, and accepts the filters `trackers status` does, with the
+same meanings, plus `--tracker-health`.
 
 ```bash
 qbit-ops trackers list
