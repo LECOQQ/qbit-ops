@@ -72,10 +72,12 @@ in its config file:
 It reads the same configuration the CLI does (`.env`, or
 `QBIT_HOST` with `QBIT_USER`/`QBIT_PASSWORD` or `QBIT_API_KEY`), so if
 `qbit-ops status` works, this works. A warning about ignored variables goes
-to stderr, never stdout, which carries the protocol. A refused login is sent
-once per tool call, not retried; an outage or an expired session is retried
-once. qbit-ops neither displays nor logs the key or the password itself, and
-masks the key in what the server sends back.
+to stderr, never stdout, which carries the protocol. A refused login is not
+retried, and later tool calls answer it without sending anything: restart the
+server once the access is corrected. A configuration that cannot be used is
+not retried either; an outage or an expired session is retried once. qbit-ops
+neither displays nor logs the key or the password itself, and masks the key in
+what the server sends back.
 
 ## 🧹 Removing it
 

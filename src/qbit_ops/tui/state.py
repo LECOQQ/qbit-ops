@@ -51,6 +51,7 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
     tracker_host_or_none,
 )
+from qbit_core.qbit.client import is_refused_login
 from qbit_core.qbit.fields import (
     get_field_as_int,
     get_field_as_string,
@@ -778,7 +779,16 @@ class TuiController:
                 self._max_concurrent_remote, self._remote_in_flight
             )
             try:
-                yield self._ensure_client()
+                client = self._ensure_client()
+                try:
+                    yield client
+                except QbitAuthenticationError as error:
+                    # The library signed in again on the open session and
+                    # was refused: nothing is owed a login any more.
+                    if is_refused_login(error):
+                        self._login_refusal = error
+                        self._refusal_generation = self._client_generation
+                    raise
             finally:
                 self._remote_in_flight -= 1
 

@@ -32,12 +32,12 @@ from tests.support import FakeQbitClient, make_torrent
 
 @pytest.fixture(autouse=True)
 def _reset_cached_client():
-    """The client cache is a module-level global by design (it must
-    outlive one tool call); reset it around every test so none leaks
-    into the next."""
-    server._cached_client = None
+    """The client cache and a refused login are module-level globals by
+    design (they must outlive one tool call); reset them around every test
+    so none leaks into the next."""
+    server._cached_client = server._refused_login = None
     yield
-    server._cached_client = None
+    server._cached_client = server._refused_login = None
 
 
 def _counting_client_factory():

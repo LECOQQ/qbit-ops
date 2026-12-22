@@ -56,6 +56,9 @@ _FIND_TORRENTS_DESCRIPTION = (
 
 _client_lock = threading.Lock()
 _cached_client: Any | None = None
+# A refused login is final for this process: every later call answers it
+# without sending anything, since qBittorrent bans an address that insists.
+_refused_login: QbitAuthenticationError | None = None
 
 
 def _client() -> Any:
@@ -73,14 +76,19 @@ def _client() -> Any:
     one, not a layer beneath it, and `tests/test_cli_architecture.py`
     enforces that.
     """
-    global _cached_client
+    global _cached_client, _refused_login
     with _client_lock:
+        if _refused_login is not None:
+            raise _refused_login.with_traceback(None)
         if _cached_client is None:
             from qbit_ops.app_services import create_qbit_client
             from qbit_ops.config import take_ignored_connection_warning
 
             try:
                 _cached_client = create_qbit_client()
+            except QbitAuthenticationError as error:
+                _refused_login = error
+                raise
             finally:
                 # stdout carries the protocol: a warning goes to stderr.
                 warning = take_ignored_connection_warning()
@@ -113,20 +121,24 @@ def _call(tool: Callable[..., Any], **kwargs: Any) -> Any:
     (credentials, key, banned address) and an unusable configuration
     propagate at once: another attempt changes neither.
     """
+    global _refused_login
     from qbit_ops.app_services import classify_recoverable_qbit_failure
 
-    try:
-        return tool(_client(), **kwargs)
-    except Exception as error:
-        failure = classify_recoverable_qbit_failure(error)
-        if (
-            failure is None
-            or failure.code == "configuration_invalid"
-            or isinstance(error, QbitAuthenticationError)
-        ):
+    for last_attempt in (False, True):
+        try:
+            return tool(_client(), **kwargs)
+        except QbitAuthenticationError as error:
+            _refused_login = error
             raise
-        _drop_client()
-        return tool(_client(), **kwargs)
+        except Exception as error:
+            failure = classify_recoverable_qbit_failure(error)
+            if (
+                last_attempt
+                or failure is None
+                or failure.code == "configuration_invalid"
+            ):
+                raise
+            _drop_client()
 
 
 @server.tool()

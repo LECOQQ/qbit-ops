@@ -8,6 +8,7 @@ from the environment is `qbit_ops.app_services.create_qbit_client`'s job
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 import ipaddress
 import json
@@ -54,6 +55,7 @@ from qbit_core.qbit.client import (
     _refuse_downgrade_redirect,
     create_qbit_client,
     is_qbit_error,
+    is_refused_login,
 )
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
@@ -69,6 +71,15 @@ _CONFIG = QbitConfig(
 _GUARD_ARGS = {
     "hooks": {"response": [_blank_login_error, _refuse_downgrade_redirect]}
 }
+
+
+@pytest.fixture(autouse=True)
+def _no_mcp_refusal_left_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The MCP server keeps a refused login for the life of the process."""
+    with contextlib.suppress(ImportError):  # the `mcp` extra is optional
+        import qbit_ops.mcp.server as server
+
+        monkeypatch.setattr(server, "_refused_login", None)
 
 
 class _FakeClient:
@@ -1312,18 +1323,23 @@ def test_a_refused_login_is_classified_and_sent_once(
     assert login_server.requests == [("POST", _LOGIN)]
 
 
-def test_a_403_after_an_accepted_login_is_not_a_ban(
+def test_a_ban_met_by_the_librarys_own_login_is_reported_as_one(
     login_server: _LoginServer,
 ) -> None:
     client = create_qbit_client(login_server.config, request_timeout=5.0)
     login_server.status, login_server.body = 403, _BAN_BODY
 
-    # The library logs in again on this 403 and gets a 403 as well; the
-    # ban reading belongs to the first login only.
-    with pytest.raises(qbittorrentapi.HTTP403Error) as raised:
+    # The library logs in again on this 403, and the login is what gets it.
+    with pytest.raises(QbitBannedError) as raised:
         client.app_version()
 
-    assert not isinstance(raised.value, QbitAuthenticationError)
+    assert is_refused_login(raised.value)
+    assert login_server.requests.count(("POST", _LOGIN)) == 2
+
+
+def test_a_403_on_a_request_alone_is_not_a_refused_login() -> None:
+    assert not is_refused_login(qbittorrentapi.Forbidden403Error())
+    assert not is_refused_login(QbitAuthenticationError("session ended"))
 
 
 def test_a_ban_is_an_authentication_failure_for_every_consumer() -> None:
@@ -2105,7 +2121,7 @@ def test_a_key_revoked_mid_way_is_sent_once_more_by_the_mcp_server(
 
     with pytest.raises(Exception, match="Error executing tool"):
         asyncio.run(mcp_server.server.call_tool("library_summary", {}))
-    assert len(_non_probe(fake)) == first + 1  # the check, nothing else
+    assert len(_non_probe(fake)) == first  # the refusal is kept
     assert _no_login(fake)
 
 
@@ -2401,3 +2417,78 @@ async def test_the_host_tried_stays_readable_on_the_terminal(
         banner = str(tui.query_one("#banner").render())
         assert address in banner
         assert "UNMISTAKABLE" not in banner
+
+
+# --- a login refused once a session has ended ----------------------------
+
+_REFUSED_LATER = [
+    (401, QbitAuthenticationError),
+    (200, QbitAuthenticationError),
+    (403, QbitBannedError),
+]
+
+
+def _ends_the_session_then_refuses(
+    fake: _FakeQbit, status: int, *, logins_accepted: int = 1
+) -> QbitConfig:
+    fake.forbid_gets = True
+    fake.echo_login = (status, logins_accepted)
+    return QbitConfig(f"http://127.0.0.1:{fake.port}", "someone", _PASSWORD)
+
+
+@pytest.mark.parametrize(("status", "refusal"), _REFUSED_LATER)
+def test_a_login_refused_on_an_open_session_is_sent_once(
+    fakes: _Fakes, status: int, refusal: type[QbitAuthenticationError]
+) -> None:
+    fake = fakes.plain_front
+    config = _ends_the_session_then_refuses(fake, status)
+    client = create_qbit_client(config, request_timeout=5.0)
+
+    for _ in range(4):
+        with pytest.raises(QbitAuthenticationError) as raised:
+            client.app_version()
+        assert type(raised.value) is refusal
+        assert _PASSWORD not in _chain(raised.value)
+
+    assert fake.logins == 2  # the one that opened the session, the refused one
+
+
+@pytest.mark.parametrize(("status", "refusal"), _REFUSED_LATER)
+def test_the_tui_stops_at_a_login_refused_on_an_open_session(
+    fakes: _Fakes, status: int, refusal: type[QbitAuthenticationError]
+) -> None:
+    fake = fakes.plain_front
+    controller = _tui_controller(_ends_the_session_then_refuses(fake, status))
+
+    controller.refresh()
+
+    assert controller.state.connection is ConnectionState.AUTH_FAILED
+    assert not controller.login_owed
+    with pytest.raises(refusal):
+        controller.collect_refresh()
+    assert fake.logins == 2
+
+
+@pytest.mark.parametrize("logins_accepted", [0, 1], ids=["at-start", "later"])
+def test_the_mcp_server_stops_at_the_first_refused_login(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch, logins_accepted: int
+) -> None:
+    pytest.importorskip("mcp")
+    import qbit_ops.mcp.server as mcp_server
+
+    config = _ends_the_session_then_refuses(
+        fakes.plain_front, 401, logins_accepted=logins_accepted
+    )
+    monkeypatch.setenv("QBIT_HOST", config.host)
+    monkeypatch.setenv("QBIT_USER", config.username)
+    monkeypatch.setenv("QBIT_PASSWORD", config.password)
+    monkeypatch.setattr(mcp_server, "_cached_client", None)
+
+    requests_sent = []
+    for _ in range(4):
+        with pytest.raises(Exception, match="Error executing tool"):
+            asyncio.run(mcp_server.server.call_tool("library_summary", {}))
+        requests_sent.append(len(fakes.plain_front.requests))
+
+    assert fakes.plain_front.logins == logins_accepted + 1
+    assert requests_sent == [requests_sent[0]] * 4

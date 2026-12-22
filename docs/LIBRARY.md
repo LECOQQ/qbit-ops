@@ -89,6 +89,11 @@ back with the one written.
 seconds to every request, so a frozen qBittorrent cannot block a
 long-running consumer. The default `None` sets none.
 
+A login that qBittorrent refuses raises `QbitAuthenticationError` (or
+`QbitBannedError`), at creation or on an open session. That client sends no
+other login: build a new one once the access is corrected.
+`is_refused_login(error)` tells this case from a refused request.
+
 ## 🖧 Several instances
 
 ```text

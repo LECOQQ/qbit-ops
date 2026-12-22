@@ -129,7 +129,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.qbit.client": """
         RecoverableFailure classify_recoverable_qbit_failure
-        create_qbit_client is_qbit_error is_request_refused
+        create_qbit_client is_qbit_error is_refused_login is_request_refused
     """,
     "qbit_core.qbit.fields": """
         get_field_as_int get_field_as_string get_field_as_tag_list
