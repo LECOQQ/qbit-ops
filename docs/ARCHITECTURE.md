@@ -77,8 +77,8 @@ as qBittorrent sent them), and the rows the CLI renders from reports already
 built from the model. The guard sees readers, `getattr`, `.get`, subscripts
 and the raw-only attribute names; it does not see the attribute names a
 typed model also declares (`.size`, `.progress`, `.ratio`, `.downloaded`), a
-field name held in a variable outside the numeric readers, nor a raw torrent
-unpacked as a mapping.
+field name held in a variable outside the numeric readers, a reader or a
+`.get` first bound to a local name, nor a raw torrent unpacked as a mapping.
 
 ## 🛡️ Safety-critical flows
 
