@@ -22,6 +22,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from qbit_core.config import ANY_CREDENTIALS, HOST_VARIABLE
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.features.trackers import sanitize_tracker_text
@@ -158,8 +159,14 @@ def _answer(tool: Callable[..., Any], **kwargs: Any) -> Any:
 
     try:
         return _call(tool, **kwargs)
-    except ConfigError as error:
-        reason = str(error)
+    except ConfigError:
+        # The text of the error holds local paths, which stay on the machine.
+        reason = (
+            "The qbit-ops configuration is missing or cannot be used. It "
+            f"takes {HOST_VARIABLE} and {ANY_CREDENTIALS}. On the machine "
+            "that runs this server, 'qbit-ops doctor' says what is wrong and "
+            "'qbit-ops init' writes the configuration."
+        )
     except Exception as error:
         failure = classify_recoverable_qbit_failure(error)
         if failure is None:

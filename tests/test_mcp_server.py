@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 import socket
+from pathlib import Path
 
 import pytest
 import qbittorrentapi
@@ -29,7 +30,11 @@ from qbit_core.errors import (
 )
 from qbit_core.qbit.client import create_qbit_client
 from qbit_core.shared.selection import STATE_FILTER_VALUES
-from qbit_ops.config import ConfigError
+from qbit_ops.config import (
+    APP_ENV_FILE_VARIABLE,
+    CONNECTION_VARIABLES,
+    ConfigError,
+)
 from qbit_ops.mcp import tools
 from tests.support import FakeQbitClient, make_torrent
 
@@ -415,6 +420,34 @@ def test_a_recognised_failure_is_answered_with_its_reason_and_no_secret(
     assert _SECRET not in text
     assert _SECRET not in caplog.text
     assert "Traceback" not in text + caplog.text
+
+
+@pytest.mark.parametrize(
+    "env_file", [None, "", b"\xff"], ids=["absent", "unreadable", "not-utf-8"]
+)
+def test_a_configuration_failure_shows_no_local_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env_file: bytes | str | None
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv(APP_ENV_FILE_VARIABLE, raising=False)
+    for variable in CONNECTION_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.chdir(tmp_path)
+    if env_file is not None:
+        named = tmp_path / "named.env"
+        # A directory stands for a file that cannot be read.
+        if isinstance(env_file, bytes):
+            named.write_bytes(env_file)
+        else:
+            named.mkdir()
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(named))
+
+    is_error, text, _ = _ask("library_summary", {})
+
+    assert is_error
+    assert str(tmp_path) not in text
+    for named_in_text in ("QBIT_HOST", "QBIT_API_KEY", "qbit-ops init"):
+        assert named_in_text in text
 
 
 def test_a_connection_failure_names_the_host_to_the_mcp_client(
