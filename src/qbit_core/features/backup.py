@@ -105,9 +105,14 @@ def write_export_file(
     atomically, no leftover, and a temporary name already taken is an
     ordinary error that removes nothing.
     """
-    text = json.dumps(state, sort_keys=True, indent=None if compact else 2)
+    indent = None if compact else 2
     try:
-        write_private_text(path, text + "\n", temp_prefix=".backup-export-")
+        # Not held in a variable: a traceback may print the locals.
+        write_private_text(
+            path,
+            json.dumps(state, sort_keys=True, indent=indent) + "\n",
+            temp_prefix=".backup-export-",
+        )
     except OSError as error:
         raise BackupExportError(
             f"Unable to write export file {path}: {error.strerror or error}"

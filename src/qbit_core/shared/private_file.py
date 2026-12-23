@@ -3,9 +3,17 @@
 import os
 import secrets
 from contextlib import suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 
 __all__ = ["private_mode_note", "write_private_text"]
+
+
+@dataclass(frozen=True)
+class _Unshown:
+    """Hold a text that may be secret where a traceback prints its locals."""
+
+    value: str = field(repr=False)
 
 
 def private_mode_note() -> str:
@@ -29,6 +37,8 @@ def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:
     `OSError` is raised as it is. On Windows the mode restricts nobody:
     the directory's permissions decide who reads.
     """
+    content = _Unshown(text)
+    del text
     temp_path = path.parent / f"{temp_prefix}{secrets.token_hex(16)}.tmp"
     try:
         with open(
@@ -40,7 +50,7 @@ def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:
             # Missing on Windows before Python 3.13.
             if hasattr(os, "fchmod"):
                 os.fchmod(handle.fileno(), 0o600)
-            handle.write(text)
+            handle.write(content.value)
         os.replace(temp_path, path)
     except BaseException as error:
         if not isinstance(error, FileExistsError):

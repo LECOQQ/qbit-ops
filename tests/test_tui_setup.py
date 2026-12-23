@@ -14,11 +14,13 @@ import stat
 import threading
 import time
 from collections.abc import Callable, Iterator
+from io import StringIO
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
 import qbittorrentapi
+from rich.console import Console
 from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, Static
@@ -1806,3 +1808,74 @@ async def test_a_form_saved_after_an_internal_error_restarts_nothing(
         assert app.controller.state.connection is ConnectionState.HALTED
         assert wire.reads == [FIRST]
         assert NEW_HOST in isolated_target.read_text(encoding="utf-8")
+
+
+# --- what a crash trace shows while the file is written ------------------
+
+
+def _provoke_a_defect(*args: object) -> NoReturn:
+    del args  # the trace shows locals: hold nothing
+    raise RuntimeError("provoked")
+
+
+@pytest.mark.parametrize("confirmed", [False, True], ids=["new", "replace"])
+@pytest.mark.parametrize("secret_in", ["password", "api-key", "host"])
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "qbit_core.shared.private_file.os.fchmod",
+        "qbit_core.shared.private_file.os.replace",
+    ],
+)
+async def test_the_crash_trace_of_a_failed_write_shows_no_secret(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str,
+    secret_in: str,
+    confirmed: bool,
+) -> None:
+    """The TUI's crash trace prints the local variables of every frame."""
+    marker = "ZQXJ"
+    monkeypatch.setenv("COLUMNS", "300")
+    _connection(monkeypatch)
+    if confirmed:
+        _config_file(isolated_target, FIRST)
+    app = _app(needs_setup=True)
+    rendered = StringIO()
+    render_trace = app._fatal_error
+
+    def _fatal_error() -> None:
+        render_trace()
+        console = Console(file=rendered, width=300, color_system=None)
+        for renderable in app._exit_renderables:
+            console.print(renderable)
+
+    monkeypatch.setattr(app, "_fatal_error", _fatal_error)
+
+    with pytest.raises(Exception, match="provoked"):
+        async with app.run_test() as pilot:
+            await _settle(app, pilot)
+            form = _form(app)
+            credentials = f"o:{marker}@" if secret_in == "host" else ""
+            form.query_one("#setup-host", Input).value = (
+                f"http://{credentials}h:1"
+            )
+            key = marker if secret_in == "api-key" else ""
+            password = marker if secret_in == "password" else "p"
+            form.query_one("#setup-api-key", Input).value = key
+            form.query_one("#setup-user", Input).value = "" if key else "o"
+            form.query_one("#setup-password", Input).value = (
+                "" if key else password
+            )
+            await pilot.pause()
+            if confirmed:
+                await _press_save(app, pilot)
+            monkeypatch.setattr(broken, _provoke_a_defect)
+            form.query_one("#setup-save", Button).press()
+            await _settle(app, pilot)
+
+    trace = rendered.getvalue()
+    assert "temp_prefix" in trace, "the trace must reach the writer's frame"
+    assert marker not in trace, [
+        line for line in trace.splitlines() if marker in line
+    ]
