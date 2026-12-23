@@ -1990,6 +1990,9 @@ class QbitOpsTuiApp(App[None]):
         except InvalidInputError as error:
             screen.show_message(str(error))
             return
+        # The write below runs in this frame's stack, and a crash trace
+        # prints its locals.
+        del host, username, password, api_key
 
         # Before the test and the write: a saved file is used at the next
         # launch too.

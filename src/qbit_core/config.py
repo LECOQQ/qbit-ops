@@ -44,10 +44,11 @@ class QbitConfig:
     """Store qBittorrent connection settings.
 
     A non-empty `api_key` is the credential and `username` and `password`
-    are not used; `repr` shows neither secret.
+    are not used; `repr` shows neither secret, nor the host, which may
+    carry credentials.
     """
 
-    host: str
+    host: str = field(repr=False)
     username: str = ""
     password: str = field(default="", repr=False)
     api_key: str = field(default="", repr=False)
