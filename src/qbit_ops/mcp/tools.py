@@ -11,6 +11,7 @@ state are what a next step is chosen from.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from qbit_core.features.explain import build_torrent_explanation
@@ -61,17 +62,14 @@ def library_summary(client: Any) -> dict[str, Any]:
     vocabulary and the health verdict the CLI shows.
     """
     snapshot = collect_status_snapshot(client)
+    by_state = asdict(snapshot.counts)
+    total = by_state.pop("total")
+    # This tool answers `errored` before `checking`.
+    for name in ("checking", "unknown"):
+        by_state[name] = by_state.pop(name)
     return {
-        "torrents": snapshot.counts.total,
-        "by_state": {
-            "downloading": snapshot.counts.downloading,
-            "seeding": snapshot.counts.seeding,
-            "completed": snapshot.counts.completed,
-            "stalled": snapshot.counts.stalled,
-            "errored": snapshot.counts.errored,
-            "checking": snapshot.counts.checking,
-            "unknown": snapshot.counts.unknown,
-        },
+        "torrents": total,
+        "by_state": by_state,
         "health": str(snapshot.health),
         "alerts": [
             {

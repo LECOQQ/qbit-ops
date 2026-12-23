@@ -206,7 +206,12 @@ def _one_torrent(tool: Callable[..., Any], torrent_hash: str) -> Any:
 
 @server.tool()
 def library_summary() -> dict[str, Any]:
-    """Counts, health and alerts for the whole library. Fixed size."""
+    """Counts, health and alerts for the whole library. Fixed size.
+
+    In by_state, completed is not a find_torrents state_group. seeding
+    and downloading also count stopped torrents, which the find_torrents
+    state_group of the same name leaves to stopped.
+    """
     return _answer(tools.library_summary)
 
 
