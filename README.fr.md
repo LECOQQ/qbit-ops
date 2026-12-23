@@ -1,4 +1,4 @@
-<!-- translates: README.md 9047af3c7a59 -->
+<!-- translates: README.md 45aa303437a4 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -122,6 +122,13 @@ local au projet dont les variables de connexion sont toutes vides
 l'utilisateur s'applique en entier ; son réglage d'affichage reste utilisé.
 `qbit-ops doctor` nomme le fichier qui a fourni une valeur, et aucun quand le
 shell les a toutes fournies.
+
+Les identifiants d'un fichier appartiennent à l'hôte que ce fichier nomme.
+Quand le shell exporte une `QBIT_HOST` qui désigne une autre instance, ni le
+fichier de l'utilisateur ni `QBIT_OPS_ENV_FILE` ne la complètent : exporter
+l'utilisateur et le mot de passe, ou la clé d'API, avec l'hôte. La casse du nom
+d'hôte, une barre finale et des identifiants dans l'adresse ne font pas une
+autre instance, et un fichier sans hôte prend celui que le shell donne.
 
 Ensuite :
 
