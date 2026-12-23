@@ -1150,6 +1150,30 @@ def test_a_config_file_that_cannot_be_read_is_a_config_error_naming_it(
     assert isinstance(masking, tuple)
 
 
+@pytest.mark.parametrize("configured", ["", "conf", "./conf", "~nobody-x/c"])
+def test_a_config_home_that_is_not_absolute_is_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", configured)
+    monkeypatch.chdir(tmp_path)
+
+    assert get_user_env_file() == (
+        tmp_path / "home" / ".config" / "qbit-ops" / ".env"
+    )
+
+
+def test_a_config_home_under_the_home_directory_is_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", "~/settings")
+
+    assert get_user_env_file() == (
+        tmp_path / "home" / "settings" / "qbit-ops" / ".env"
+    )
+
+
 def _write_env_file(path: Path) -> None:
     """Write a complete qbit-ops env file."""
     path.parent.mkdir(parents=True, exist_ok=True)

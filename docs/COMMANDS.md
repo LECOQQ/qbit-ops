@@ -70,8 +70,9 @@ qbit-ops init --force    # replaces an existing file
 `init` asks for the host, then an API key (qBittorrent 5.2 or newer; leave
 it empty for a user and password), tests them
 against the instance, and writes them to
-`$XDG_CONFIG_HOME/qbit-ops/.env` (`~/.config/qbit-ops/.env` by default)
-with `0600` permissions (not [on Windows](INSTALL.md#-on-windows)).
+`$XDG_CONFIG_HOME/qbit-ops/.env` (`~/.config/qbit-ops/.env` by default, and
+when `XDG_CONFIG_HOME` is not an absolute path) with `0600` permissions (not
+[on Windows](INSTALL.md#-on-windows)).
 
 - 🔎 **The test informs, it does not forbid.** A failed connection is
   reported and the write is offered anyway: an instance that is not

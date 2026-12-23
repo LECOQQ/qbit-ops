@@ -58,7 +58,8 @@ run on Windows. The Docker commands below are written for a POSIX shell.
 
 `qbit-ops init` and the TUI's first setup save the connection to
 `%USERPROFILE%\.config\qbit-ops\.env`, or under `XDG_CONFIG_HOME` when
-that variable is set. It holds your password or API key in plain text.
+that variable holds an absolute path. It holds your password or API key in
+plain text.
 Windows has no file mode `0600`, and qbit-ops sets no permission on the
 file: who can read it depends on the permissions of its folder. With
 Python 3.12.4 or newer, a `qbit-ops` folder that qbit-ops creates, for
