@@ -3,8 +3,8 @@
 Each server-supplied field carries one marked value; the real TUI is
 driven through the pilot to every screen that shows it, and what is
 *painted* is read back. The values are written as escapes: a control
-character followed by a bracket and a digit, a closing tag, and a value
-that ends with a backslash.
+character followed by a bracket and a digit, a closing tag, a value that
+ends with a backslash, and two controls of the writing direction.
 """
 
 from __future__ import annotations
@@ -47,8 +47,12 @@ VALUES = {
     "control_then_bracket": "\x1b[2J9",
     "closing_tag": "[/bold]",
     "trailing_backslash": "tail\\",
+    "direction_override": "\u202ez",
+    "direction_isolate": "\u2066z",
 }
-_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")  # a strip's own "\n"
+_CONTROL = re.compile(  # a strip's own "\n" is left out
+    r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+)
 
 
 def _fields(value: str) -> dict[str, str]:
