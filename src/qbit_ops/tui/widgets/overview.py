@@ -25,6 +25,7 @@ from qbit_ops.tui.formatting import (
     shown,
 )
 from qbit_ops.tui.state import ConnectionState, TuiState, Workspace
+from qbit_ops.tui.theme import CAUTION, FAILURE, HEALTHY
 from qbit_ops.tui.widgets.overview_windows import (
     SESSION_TITLE,
     TRACKERS_TITLE,
@@ -48,12 +49,12 @@ _CONNECTION_LABELS: dict[ConnectionState, str] = {
 # gradient) -- connected is the only "good" state, connecting/
 # reconnecting are transitional, both failure states are red.
 _CONNECTION_STYLES: dict[ConnectionState, str] = {
-    ConnectionState.CONNECTING: "bold yellow",
-    ConnectionState.CONNECTED: "bold green",
-    ConnectionState.RECONNECTING: "bold yellow",
-    ConnectionState.AUTH_FAILED: "bold red",
-    ConnectionState.CONFIG_FAILED: "bold red",
-    ConnectionState.HALTED: "bold red",
+    ConnectionState.CONNECTING: f"bold {CAUTION}",
+    ConnectionState.CONNECTED: f"bold {HEALTHY}",
+    ConnectionState.RECONNECTING: f"bold {CAUTION}",
+    ConnectionState.AUTH_FAILED: f"bold {FAILURE}",
+    ConnectionState.CONFIG_FAILED: f"bold {FAILURE}",
+    ConnectionState.HALTED: f"bold {FAILURE}",
 }
 
 
@@ -307,9 +308,7 @@ class OverviewPanel(VerticalScroll):
         # refresh went stale.
         stale = self.query_one("#overview-stale", Static)
         stale.display = state.stale
-        stale.update(
-            "[bold yellow]STALE[/bold yellow] -- showing last-good data"
-        )
+        stale.update("[bold]STALE[/] -- showing last-good data")
 
         self.query_one("#rate-graph", RateGraph).render_state(
             state.rate_history

@@ -46,10 +46,15 @@ from qbit_core.shared.torrent_states import (
 )
 from qbit_ops.tui.state import MutationUiResult, TuiState, _split_skips
 from qbit_ops.tui.theme import (
+    ACTIVE,
     BRAND_ACCENT,
     BRAND_GRADIENT_END,
     BRAND_GRADIENT_START,
     BRAND_SECONDARY,
+    CAUTION,
+    FAILURE,
+    HEALTHY,
+    UNCLASSIFIED,
 )
 
 NARROW_WIDTH_THRESHOLD = 100
@@ -86,10 +91,10 @@ def _content_width(app_width: int) -> int:
 
 
 _SEVERITY_STYLES: dict[Severity, str] = {
-    Severity.INFO: "bold green",
-    Severity.WARNING: "bold yellow",
-    Severity.CRITICAL: "bold red",
-    Severity.UNKNOWN: "bold magenta",
+    Severity.INFO: f"bold {HEALTHY}",
+    Severity.WARNING: f"bold {CAUTION}",
+    Severity.CRITICAL: f"bold {FAILURE}",
+    Severity.UNKNOWN: f"bold {UNCLASSIFIED}",
 }
 
 
@@ -271,10 +276,10 @@ def _columns_for_width(width: int) -> tuple[str, ...]:
 # neutral or, for a genuine error, red -- restrained rather than
 # bolded, since this is one small token, not a row-wide signal.
 _STATE_STYLES: dict[str, str] = {
-    "Downloading": "cyan",
-    "Seeding": "green",
-    "Stalled": "yellow",
-    "Error": "red",
+    "Downloading": ACTIVE,
+    "Seeding": HEALTHY,
+    "Stalled": CAUTION,
+    "Error": FAILURE,
     "Stopped": "dim",
     "Checking": "dim",
     "Unknown": "dim",
@@ -299,10 +304,10 @@ _TRACKER_GLYPHS: dict[str, str] = {
     TrackerHealth.UNKNOWN.value: "○",
 }
 _TRACKER_STYLES: dict[str, str] = {
-    TrackerHealth.HEALTHY.value: "green",
-    TrackerHealth.WARNING.value: "yellow",
-    TrackerHealth.CRITICAL.value: "red",
-    TrackerHealth.UNAVAILABLE.value: "red",
+    TrackerHealth.HEALTHY.value: HEALTHY,
+    TrackerHealth.WARNING.value: CAUTION,
+    TrackerHealth.CRITICAL.value: FAILURE,
+    TrackerHealth.UNAVAILABLE.value: FAILURE,
     TrackerHealth.DISABLED.value: "dim",
     TrackerHealth.UNKNOWN.value: "dim",
 }
@@ -887,7 +892,7 @@ def _format_explain_text(
         )
     if state.stale:
         freshness_lines.append(
-            "[bold yellow]STALE[/bold yellow] -- qBittorrent is currently "
+            "[bold $warning]STALE[/] -- qBittorrent is currently "
             "unreachable; this explanation uses last-known data."
         )
 
@@ -1010,7 +1015,7 @@ def _format_preview_text(
     if stale:
         lines.append("")
         lines.append(
-            "[bold yellow]Snapshot stale[/bold yellow] -- qBittorrent is "
+            "[bold $warning]Snapshot stale[/] -- qBittorrent is "
             "currently unreachable; this preview uses last-known data."
         )
         lines.append(
@@ -1047,21 +1052,21 @@ def _format_preview_text(
 
 _ERROR_HEADINGS: dict[ErrorCategory, tuple[str, str]] = {
     ErrorCategory.CONFIGURATION: (
-        "[bold red]Configuration invalid[/bold red]",
+        f"[bold {FAILURE}]Configuration invalid[/]",
         "Fix .env and restart qbit-ops. This is a local configuration "
         "problem -- neither a software defect nor a remote failure.",
     ),
     ErrorCategory.AUTHENTICATION: (
-        "[bold red]Authentication failed[/bold red]",
+        f"[bold {FAILURE}]Authentication failed[/]",
         f"Check {ANY_CREDENTIALS}. Nothing was submitted.",
     ),
     ErrorCategory.UNAVAILABLE: (
-        "[bold yellow]Unavailable[/bold yellow]",
+        f"[bold {CAUTION}]Unavailable[/]",
         "qBittorrent could not be reached, so nothing was confirmed "
         "submitted.",
     ),
     ErrorCategory.INTERNAL: (
-        "[bold red]Internal error[/bold red]",
+        f"[bold {FAILURE}]Internal error[/]",
         "This is a qbit-ops defect, not a remote failure. Nothing was "
         "confirmed submitted.",
     ),
@@ -1124,7 +1129,7 @@ def _format_result_text(outcome: MutationUiResult) -> str:
 
     # APPLIED
     lines = [
-        "[bold green]Submitted[/bold green]",
+        f"[bold {HEALTHY}]Submitted[/]",
         "",
         f"Action submitted for {len(outcome.submitted_hashes)} torrent(s).",
         "A refresh will show the latest observable state.",
