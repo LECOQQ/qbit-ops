@@ -382,9 +382,7 @@ SCENARIOS = {
     ),
     "an empty exported host names no instance": (
         World(shell={"QBIT_HOST": ""}, user=USER),
-        _expected(
-            "missing QBIT_HOST", "user", ["QBIT_HOST:environment"]
-        ),
+        _expected("missing QBIT_HOST", "user", ["QBIT_HOST:environment"]),
     ),
 }
 
