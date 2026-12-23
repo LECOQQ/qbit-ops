@@ -12,7 +12,7 @@ inside an otherwise safe source only invalidates that one entry.
 import re
 import zipfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +49,8 @@ class TorrentImportCandidate:
     """One parsed `.torrent`, not yet classified against qBittorrent."""
 
     source_name: str
-    torrent_bytes: bytes
+    # The file's own bytes hold its announce URLs, so they stay out of `repr`.
+    torrent_bytes: bytes = field(repr=False)
     info_hash: str
     display_name: str | None
 

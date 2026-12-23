@@ -1,11 +1,19 @@
 """Test tracker management helpers."""
 
+import dataclasses
+import importlib
+import pkgutil
 import time
 from typing import Any
 
 import pytest
 
+import qbit_core
 from qbit_core.features.trackers import (
+    TrackerRemovalChange,
+    TrackerRemovalPlan,
+    TrackerReplacementChange,
+    TrackerReplacementPlan,
     apply_tracker_addition,
     apply_tracker_passkey_replacement,
     apply_tracker_removal,
@@ -911,6 +919,135 @@ def test_plan_passkey_replacement_never_leaks_secret_in_repr() -> None:
     rendered = repr(plan.changes[0])
     assert "UNMISTAKABLE-NEW-PASSKEY-VALUE" not in rendered
     assert "OLD-SECRET" not in rendered
+
+
+# Every field a plan or a change shows in its `repr`. A field that holds a
+# raw tracker URL, or the content of a .torrent file, stays off this list and
+# is declared with `repr=False`; a new field has to be classified here.
+FIELDS_SHOWN_IN_REPR = {
+    "BackupRestoreCategoryChange": {"hash", "name", "category"},
+    "BackupRestorePlan": {
+        "matched",
+        "unmatched_hashes",
+        "categories_to_create",
+        "category_changes",
+        "tag_changes",
+        "tracker_changes",
+    },
+    "BackupRestoreTagChange": {"hash", "name", "added_tags"},
+    "BackupRestoreTrackerChange": {"hash", "name"},
+    "BulkTorrentActionPlan": {
+        "action",
+        "torrent_hash",
+        "select_all",
+        "filters",
+        "scanned",
+        "matched",
+        "changes",
+        "skipped",
+        "delete_files",
+        "category",
+        "tags",
+        "category_needs_creation",
+        "download_limit",
+        "upload_limit",
+    },
+    "BulkTorrentChange": {"hash", "name"},
+    "PasskeyReplacementChange": {"hash", "name", "stale_url_count"},
+    "PasskeyReplacementPlan": {
+        "scanned",
+        "matched",
+        "matched_source",
+        "already_up_to_date",
+        "changes",
+    },
+    "TorrentImportCandidate": {"source_name", "info_hash", "display_name"},
+    "TorrentImportPlan": {
+        "discovered",
+        "candidates",
+        "ready",
+        "existing_hashes",
+        "duplicate_hashes",
+        "invalid_entries",
+    },
+    "TrackerAdditionChange": {"hash", "name"},
+    "TrackerAdditionPlan": {
+        "match",
+        "scanned",
+        "matched",
+        "matched_source",
+        "already_had_target",
+        "changes",
+    },
+    "TrackerRemovalChange": {"hash", "name"},
+    "TrackerRemovalPlan": {
+        "scanned",
+        "matched",
+        "matched_tracker",
+        "changes",
+    },
+    "TrackerReplacementChange": {"hash", "name", "already_had_target"},
+    "TrackerReplacementPlan": {
+        "match",
+        "scanned",
+        "matched",
+        "matched_source",
+        "changes",
+    },
+}
+
+
+def test_plans_and_changes_declare_every_field_shown_in_repr() -> None:
+    shown: dict[str, set[str]] = {}
+    for module_info in pkgutil.walk_packages(
+        qbit_core.__path__, f"{qbit_core.__name__}."
+    ):
+        module = importlib.import_module(module_info.name)
+        for name, value in vars(module).items():
+            if (
+                name.endswith(("Plan", "Change", "Candidate"))
+                and not name.startswith("_")
+                and dataclasses.is_dataclass(value)
+                and value.__module__ == module.__name__
+            ):
+                shown[name] = {
+                    field.name
+                    for field in dataclasses.fields(value)
+                    if field.repr
+                }
+
+    assert shown == FIELDS_SHOWN_IN_REPR
+
+
+def test_tracker_plan_repr_omits_the_urls_it_was_built_from() -> None:
+    url = "https://tracker.example/announce?passkey=UNMISTAKABLE-PASSKEY"
+    removal = TrackerRemovalPlan(
+        tracker=url,
+        scanned=1,
+        matched=1,
+        matched_tracker=1,
+        changes=(TrackerRemovalChange(hash="a", name="n", urls=(url,)),),
+    )
+    replacement = TrackerReplacementPlan(
+        source_tracker=url,
+        target_tracker=url,
+        match="exact",
+        scanned=1,
+        matched=1,
+        matched_source=1,
+        changes=(
+            TrackerReplacementChange(
+                hash="a",
+                name="n",
+                replace_url=url,
+                remove_urls=(url,),
+                already_had_target=False,
+            ),
+        ),
+    )
+
+    assert "UNMISTAKABLE-PASSKEY" not in repr(removal)
+    assert "UNMISTAKABLE-PASSKEY" not in repr(replacement)
 
 
 def test_plan_passkey_replacement_is_pure_and_does_not_mutate() -> None:
