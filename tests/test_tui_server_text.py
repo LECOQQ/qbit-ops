@@ -217,6 +217,36 @@ async def test_every_server_text_is_painted_as_written(kind: str) -> None:
     assert problems == []
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "udp://:UNMISTAKABLE-PORT/a",
+        "udp://:99999/a",
+        "http://[UNMISTAKABLE-HOST/a",
+    ],
+    ids=["hostless", "out-of-range", "open-bracket"],
+)
+async def test_an_unreadable_tracker_address_closes_no_screen(
+    url: str,
+) -> None:
+    fields = _fields(VALUES[min(VALUES)]) | {
+        "tracker_url": url,
+        "details_url": url,
+    }
+    app = QbitOpsTuiApp(
+        client_factory=lambda: _fake(fields),
+        host="http://localhost:8080",
+        refresh_interval=999.0,
+    )
+
+    async with app.run_test(size=(140, 40)) as pilot:
+        await _settle(app, pilot)
+        screens = [painted async for painted in _walk(app, pilot)]
+
+    assert [name for name, _ in screens] == list(_SHOWS)
+    assert not [name for name, text in screens if "UNMISTAKABLE" in text]
+
+
 @pytest.mark.parametrize("kind", sorted(VALUES))
 async def test_the_evidence_of_an_errored_torrent_is_painted_as_written(
     kind: str,
