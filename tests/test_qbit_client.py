@@ -2307,9 +2307,9 @@ def test_a_refused_login_is_sent_once_by_the_mcp_server_and_by_watch(
     assert login_server.requests == [("POST", _LOGIN)]
 
     login_server.requests.clear()
-    watched = _WatchClient()
+    watched = _WatchClient(login_server.config.host)
     for _cycle in range(3):
-        _collect_status_snapshot_for_watch(login_server.config.host, watched)
+        _collect_status_snapshot_for_watch(watched)
     assert login_server.requests == [("POST", _LOGIN)]
 
 
@@ -2327,16 +2327,14 @@ def test_a_key_revoked_mid_way_is_sent_once_more_by_watch_then_kept(
     fake = fakes.plain_front
     monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{fake.port}")
     monkeypatch.setenv("QBIT_API_KEY", _KEY)
-    watched = _WatchClient()
+    watched = _WatchClient(f"http://127.0.0.1:{fake.port}")
     watched.get()  # the key is accepted and the session is open
     fake.revoked = True
     fake.received.clear()
     sent: list[int] = []
 
     for _cycle in range(4):
-        _collect_status_snapshot_for_watch(
-            f"http://127.0.0.1:{fake.port}", watched
-        )
+        _collect_status_snapshot_for_watch(watched)
         sent.append(len(_non_probe(fake)))
 
     # the request that finds the key revoked, then the one check that refuses
@@ -2382,7 +2380,7 @@ def test_the_watch_keeps_a_refusal_without_piling_up_its_traceback(
     fake.answers[_VERSION] = (403, b"Forbidden")
     monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{fake.port}")
     monkeypatch.setenv("QBIT_API_KEY", _KEY)
-    watched = _WatchClient()
+    watched = _WatchClient(f"http://127.0.0.1:{fake.port}")
     depths: list[int] = []
 
     for _cycle in range(5):
@@ -2402,14 +2400,17 @@ def test_the_watch_keeps_only_a_refusal_and_retries_a_failed_start(
     client = object()
     attempts: list[int] = []
 
-    def create() -> object:
+    def create(**_: object) -> object:
         attempts.append(1)
         if len(attempts) == 1:
             raise QbitConnectionError("Unable to connect")
         return client
 
+    monkeypatch.setattr(
+        error_boundary, "load_qbit_config", lambda: QbitConfig("http://fake")
+    )
     monkeypatch.setattr(error_boundary, "create_qbit_client", create)
-    watched = _WatchClient()
+    watched = _WatchClient("http://fake")
 
     with pytest.raises(QbitConnectionError):
         watched.get()
