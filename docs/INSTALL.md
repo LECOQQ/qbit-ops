@@ -58,8 +58,8 @@ run on Windows. The Docker commands below are written for a POSIX shell.
 
 `qbit-ops init` and the TUI's first setup save the connection to
 `%USERPROFILE%\.config\qbit-ops\.env`, or under `XDG_CONFIG_HOME` when
-that variable holds an absolute path. It holds your password or API key in
-plain text.
+that variable holds an absolute path, once a leading `~` is expanded. It
+holds your password or API key in plain text.
 Windows has no file mode `0600`, and qbit-ops sets no permission on the
 file: who can read it depends on the permissions of its folder. With
 Python 3.12.4 or newer, a `qbit-ops` folder that qbit-ops creates, for
@@ -148,8 +148,9 @@ from a cache that fills as you use the tool. It is one file,
 `completion.json`, in `$XDG_CACHE_HOME/qbit-ops/` (`~/.cache/qbit-ops/`
 by default), readable by you only (not so [on Windows](#-on-windows)).
 An older `.qbit-ops-completion-cache.json` next to a `.env` is no longer
-read: delete it by hand. With a `QBIT_HOST` that cannot be shown
-(`status --format json` prints `the address in QBIT_HOST` instead),
+read: delete it by hand. With a `QBIT_HOST` that has a query or a
+fragment, although `status` shows the part before it, or that cannot be
+shown (`status --format json` prints `the address in QBIT_HOST` instead),
 nothing is cached and completion never asks the instance: your
 categories, tags and tracker hosts do not complete.
 

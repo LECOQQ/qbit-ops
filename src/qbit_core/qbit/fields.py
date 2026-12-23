@@ -11,8 +11,8 @@ per torrent, on every filter pass.
 Two deliberately different reading policies coexist here:
 
 - `get_field_as_*` **coerce**: an absent, null or unparsable field
-  becomes `0` / `0.0` / `""`, as does an integer wider than 64 bits or a
-  number that is not finite.
+  becomes `0` / `0.0` / `""`. So does a number that is not finite, and,
+  in an integer field, an integer wider than 64 bits.
   Right for display and for counting, where
   a blank is the honest rendering and callers already rely on it.
 - `get_optional_*` **report absence**: the same cases become `None`,
