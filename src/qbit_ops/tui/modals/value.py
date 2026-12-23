@@ -20,6 +20,7 @@ from textual.containers import Horizontal
 from textual.widgets import Checkbox, Input, Static
 
 from qbit_core.errors import InvalidInputError
+from qbit_core.features.torrents import CategoryNotFoundError
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.formatting import shown
 from qbit_ops.tui.modals.actions import ActionsScreen
@@ -197,7 +198,9 @@ class CategorySetScreen(ValueActionScreen):
             return ""
         if name in self._known:
             return ""
-        return f'✕ no category named "{name}" on this instance'
+        # No server name here: this verdict keeps its layout and reruns on
+        # each keystroke. The suggestion comes on enter.
+        return f"✕ {CategoryNotFoundError(name, ())}"
 
     def plan_kwargs(self) -> PlanKwargs:
         self.draft.category = self.query_one("#v-category", Input).value
