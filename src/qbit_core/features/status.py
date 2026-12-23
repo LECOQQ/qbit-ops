@@ -23,6 +23,7 @@ from qbit_core.qbit.fields import (
     get_field_as_int,
     get_field_as_string,
     get_optional_bool,
+    get_optional_float,
     get_optional_int,
     get_transfer_rates,
 )
@@ -161,14 +162,9 @@ def build_instance_stats_from_server_state(
     """Build `InstanceStats` from `sync_maindata()`'s `server_state`, zero
     API calls itself. `global_ratio` (`-1`/unparsable) normalizes to
     `None`."""
-    raw_ratio = get_field(server_state, "global_ratio", None)
-    ratio: float | None
-    try:
-        parsed_ratio = float(raw_ratio)
-    except (TypeError, ValueError, OverflowError):
+    ratio = get_optional_float(server_state, "global_ratio")
+    if ratio is not None and ratio < 0:
         ratio = None
-    else:
-        ratio = parsed_ratio if parsed_ratio >= 0 else None
 
     return InstanceStats(
         instance_id=instance_id,

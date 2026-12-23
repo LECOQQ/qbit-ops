@@ -11,7 +11,8 @@ per torrent, on every filter pass.
 Two deliberately different reading policies coexist here:
 
 - `get_field_as_*` **coerce**: an absent, null or unparsable field
-  becomes `0` / `0.0` / `""`, as does an integer wider than 64 bits.
+  becomes `0` / `0.0` / `""`, as does an integer wider than 64 bits or a
+  number that is not finite.
   Right for display and for counting, where
   a blank is the honest rendering and callers already rely on it.
 - `get_optional_*` **report absence**: the same cases become `None`,
@@ -30,6 +31,7 @@ the standard library -- the filtering layer already depends on the
 model, so hosting them there would create an import cycle.
 """
 
+import math
 import re
 from collections.abc import Collection
 from typing import Any
@@ -91,6 +93,19 @@ def _signed_64(value: Any) -> int | None:
     return parsed if -(2**63) <= parsed < 2**63 else None
 
 
+def _finite_float(value: Any) -> float | None:
+    """Read `value` as a finite float.
+
+    `NaN` and the infinities read as `None`, like an unparsable value: a
+    bound holds for some of them, and JSON has no spelling for any.
+    """
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
 def get_optional_int(
     item: Any,
     field_name: str,
@@ -130,11 +145,7 @@ def get_optional_float(
     if value is None or isinstance(value, bool):
         return None
 
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-
+    parsed = _finite_float(value)
     return None if parsed in sentinels else parsed
 
 
@@ -166,11 +177,7 @@ def get_field_as_int(item: Any, field_name: str) -> int:
 
 def get_field_as_float(item: Any, field_name: str) -> float:
     """Read a float field from an object or mapping."""
-    value = get_field(item, field_name, 0.0)
-    try:
-        return float(value)
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
+    return _finite_float(get_field(item, field_name, 0.0)) or 0.0
 
 
 def get_field_as_tag_list(item: Any) -> list[str]:
