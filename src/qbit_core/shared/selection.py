@@ -14,10 +14,10 @@ is anything needing a per-torrent tracker lookup (the INSPECT stage).
 """
 
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, get_args
+from typing import Any, TypedDict, get_args
 
 from qbit_core.errors import InvalidInputError, QbitCoreError
 from qbit_core.qbit.fields import (
@@ -28,6 +28,13 @@ from qbit_core.qbit.fields import (
     get_optional_field,
     get_optional_float,
     get_optional_int,
+)
+from qbit_core.shared.parsers import (
+    parse_duration,
+    parse_duration_window,
+    parse_percentage,
+    parse_ratio,
+    parse_size,
 )
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
@@ -45,6 +52,8 @@ __all__ = [
     "ResolvedTorrent",
     "STATE_FILTER_VALUES",
     "Selection",
+    "SelectorRanges",
+    "parse_selector_ranges",
     "SelectionRequest",
     "TorrentFilter",
     "describe_torrent_filter",
@@ -212,6 +221,72 @@ def normalize_tokens(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(
         dict.fromkeys(value.strip() for value in values if value.strip() != "")
     )
+
+
+class SelectorRanges(TypedDict):
+    """The bounded criteria of a `TorrentFilter`, keyed by its fields."""
+
+    ratio: Range[float]
+    size: Range[int]
+    progress: Range[float]
+    uploaded: Range[int]
+    seeding_time: Range[int]
+    added: Range[datetime]
+    completed_at: Range[datetime]
+    last_activity: Range[datetime]
+
+
+def parse_selector_ranges(
+    *,
+    ratio_min: str | None = None,
+    ratio_max: str | None = None,
+    size_min: str | None = None,
+    size_max: str | None = None,
+    progress_min: str | None = None,
+    progress_max: str | None = None,
+    uploaded_min: str | None = None,
+    uploaded_max: str | None = None,
+    seeded_for: str | None = None,
+    older_than: str | None = None,
+    newer_than: str | None = None,
+    completed_before: str | None = None,
+    completed_within: str | None = None,
+    inactive_for: str | None = None,
+    active_within: str | None = None,
+    now: datetime,
+) -> SelectorRanges:
+    """Parse the textual bounds of a selector into ranges.
+
+    Only `None` leaves a bound open: any other text, an empty one
+    included, is parsed, and refused when invalid. A relative window
+    resolves against `now`.
+    """
+    return SelectorRanges(
+        ratio=_parse_range(parse_ratio, ratio_min, ratio_max),
+        size=_parse_range(parse_size, size_min, size_max),
+        progress=_parse_range(parse_percentage, progress_min, progress_max),
+        uploaded=_parse_range(parse_size, uploaded_min, uploaded_max),
+        seeding_time=_parse_range(parse_duration, seeded_for, None),
+        added=_relative_window(older_than, newer_than, now),
+        completed_at=_relative_window(completed_before, completed_within, now),
+        last_activity=_relative_window(inactive_for, active_within, now),
+    )
+
+
+def _parse_range[T: (int, float)](
+    parser: Callable[[str], T], lower: str | None, upper: str | None
+) -> Range[T]:
+    return Range(
+        min=None if lower is None else parser(lower),
+        max=None if upper is None else parser(upper),
+    )
+
+
+def _relative_window(
+    at_least_ago: str | None, within: str | None, now: datetime
+) -> Range[datetime]:
+    lower, upper = parse_duration_window(at_least_ago, within, now=now)
+    return Range(min=lower, max=upper)
 
 
 @dataclass(frozen=True)

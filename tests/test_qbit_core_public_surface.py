@@ -164,7 +164,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         AmbiguousTorrentHashError Range ResolvedTorrent STATE_FILTER_VALUES
         Selection SelectionRequest TorrentFilter describe_torrent_filter
         format_category_label normalize_tokens torrent_filter_to_dict
-        validate_selection_request
+        validate_selection_request SelectorRanges parse_selector_ranges
     """,
     "qbit_core.shared.small_caps": """
         SMALL_CAPS UNMAPPABLE_LETTERS to_small_caps
