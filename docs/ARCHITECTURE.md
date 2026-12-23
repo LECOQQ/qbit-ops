@@ -176,19 +176,30 @@ Blocking qBittorrent calls run outside Textual's event loop. Refreshes and mutat
 
 A periodic refresh keeps the library of its own connection and follows it
 through `sync_maindata` deltas, so an unchanged library is not transferred
-again. `status --watch` does the same on its own client. That kept list is
-for display only. It is read whole again with `torrents_info()`:
+again. That kept list is for display only. The TUI reads it whole again
+with `torrents_info()`:
 
-- on the first refresh, and after any failure or reconnection, which drop
-  it;
+- on the first refresh, and after a failed refresh or a reconnection, which
+  drop it;
 - when qBittorrent answers with a `full_update`, as it does when another
   client shares the session (every client of one API key does);
 - after a mutation made from the TUI;
+- when a delta does not have the expected shape;
 - every 60 seconds (`LIBRARY_REREAD_SECONDS`), because a rename, a speed
   limit or an edited tracker list may reach no delta.
 
 A `full_update` is not a substitute for that read: on an existing session
 qBittorrent answers it from its own snapshot, with the same gaps.
+
+`status --watch` keeps a list of the same kind on its own client but shows
+counts, states and speeds only, so that snapshot is enough: it takes a
+`full_update` as the library. Every 60 seconds it asks for a full answer
+(`rid=0`), because a removal can be lost on a shared session. A full answer
+it did not ask for shows that the session is shared: every answer may then
+be a full one, heavier than `torrents_info()` since it also lists trackers,
+categories and tags, so the cycles until the next of those requests read
+`torrents_info()` alone. A delta of the wrong shape is replaced by that read
+too.
 
 ### 🧪 Compatibility evidence
 
