@@ -563,7 +563,14 @@ async def test_apply_sends_nothing_after_a_reconnection(
         assert (first.paused_hashes, second.paused_hashes) == ([], [])
 
 
-@pytest.mark.parametrize("field", ["size", "dl_limit"])
+class _Unreadable:
+    """A field value no reader can turn into text."""
+
+    def __str__(self) -> str:
+        raise ValueError("unreadable value")
+
+
+@pytest.mark.parametrize("field", ["name", "category"])
 async def test_a_plan_that_cannot_be_built_leaves_the_app_open(
     field: str,
 ) -> None:
@@ -584,7 +591,7 @@ async def test_a_plan_that_cannot_be_built_leaves_the_app_open(
                 state="downloading",
                 tracker=f"http://tracker.example/{marker}/announce",
                 magnet_uri=f"magnet:?tr=http://tracker.example/{marker}",
-                **{field: float("inf")},
+                **{field: _Unreadable()},
             )
         ]
         await pilot.press("ctrl+a")

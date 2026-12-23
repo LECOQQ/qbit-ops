@@ -81,12 +81,12 @@ def get_optional_field(item: Any, field_name: str) -> Any | None:
 def _signed_64(value: Any) -> int | None:
     """Read `value` as a signed 64-bit integer, the widest qBittorrent holds.
 
-    A wider or unparsable one reads as `None`, so that no reader formats or
-    divides a number too large for a float. An infinite one still raises.
+    A wider, infinite or unparsable one reads as `None`, so that no reader
+    formats or divides a number too large for a float.
     """
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return parsed if -(2**63) <= parsed < 2**63 else None
 
