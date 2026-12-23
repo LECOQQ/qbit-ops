@@ -9008,8 +9008,7 @@ def test_every_app_key_is_listed_by_the_help_screen() -> None:
         if owner is QbitOpsTuiApp
     }
     bound = {
-        binding.key
-        for binding in Binding.make_bindings(QbitOpsTuiApp.BINDINGS)
+        binding.key for binding in Binding.make_bindings(QbitOpsTuiApp.BINDINGS)
     }
 
     # Reconfigure is not in the help text.
