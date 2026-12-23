@@ -11,10 +11,10 @@ from qbit_ops.tui.modals.base import KeyHint, QbitModal
 
 # `{select_all}`/`{deselect_all}` are filled in at compose time, through
 # the same OS-aware `get_key_display` every other rendered key goes
-# through (`QbitOpsTuiApp.get_key_display`) -- everywhere else in this
-# block spells a key literally because it names a *group* no single
-# `Binding` covers (`1, g`, `j/k, ↑/↓`), not because it is exempt from
-# that rule. Column width (11) matches every other entry here.
+# through (`QbitOpsTuiApp.get_key_display`) -- every other key is written
+# here as that method would show it, and `tests/test_tui_app.py` compares
+# each one with its binding. Column width (11) matches every other entry
+# here.
 _HELP_TEMPLATE = """[bold]Global[/bold]
 1, g       Overview
 2, t       Torrents
@@ -28,7 +28,7 @@ j/k, ↑/↓   Navigate (moves focus)
 /          Search (name or hash)
 f          Filters
 s          Sort
-enter      Details (focused torrent)
+⏎          Details (focused torrent)
 c          Copy hash (focused torrent)
 e          Explain (focused torrent)
 r          Refresh tracker details (focused torrent)
@@ -40,7 +40,7 @@ a          Actions for selected torrents
 
 [bold]In any modal (Filters, Actions, Preview, Result)[/bold]
 tab, ↑/↓   Move between fields/buttons
-enter      Apply / press the focused button
+⏎          Apply / press the focused button
 
 [dim]Focused = the highlighted row (one at a time).
 Selected = marked with ✔ for bulk actions (any number).
