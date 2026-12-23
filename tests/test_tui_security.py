@@ -13,6 +13,8 @@ for the resulting blind spot.
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 from typing import get_args
 from unittest.mock import MagicMock
@@ -279,12 +281,22 @@ def test_a_plan_is_only_built_from_a_fresh_aim_read() -> None:
 def test_tui_state_module_never_imports_textual() -> None:
     """Must stay importable and testable without a terminal, unlike
     `app.py`."""
+    # The file itself names no textual import, even inside a function.
     source = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
     imports = _imported_names_by_module(source)
     assert not any(
         module == "textual" or module.startswith("textual.")
         for module in imports
     )
+    # A fresh interpreter where `import textual` fails, indirect ones too.
+    script = (
+        "import sys; sys.modules['textual'] = None; import qbit_ops.tui.state"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_every_tui_bulk_action_is_classified_low_risk() -> None:

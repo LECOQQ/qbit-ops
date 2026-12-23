@@ -1,4 +1,4 @@
-"""No named colour in the TUI outside `theme.py`."""
+"""No named colour in the TUI outside `state_colours.py`."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from textual.color import Color, ColorParseError
 from tests.support import production_python_files
 
 _TUI = Path(__file__).resolve().parent.parent / "src" / "qbit_ops" / "tui"
-_THEME = _TUI / "theme.py"
+_COLOUR_NAMES = _TUI / "state_colours.py"
 
 _STYLE_WORDS = frozenset(
     "b blink bold dim i italic not on overline r reverse s strike u "
@@ -23,16 +23,8 @@ _STYLE_WORDS = frozenset(
 _MARKUP_TAG = re.compile(r"\[([^\[\]/]+)\]")
 _CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _CSS_COLOUR_RULE = re.compile(
-    r"(?:color|background|border|outline|tint)[\w-]*\s*:\s*([^;{}]+)"
-)
-
-# Sites left to name a colour, one entry per site: a new one fails, and so
-# does a fixed one until it leaves this list.
-_PENDING: Counter[tuple[str, str]] = Counter(
-    {
-        ("state.py", "bold yellow"): 2,  # connecting, reconnecting banners
-        ("state.py", "bold red"): 3,  # login, configuration, internal
-    }
+    r"(?:color|background|border|outline|tint|hatch|keyline|\$)[\w-]*\s*:"
+    r"\s*([^;{}]+)"
 )
 
 
@@ -52,12 +44,17 @@ def _is_colour_name(word: str) -> bool:
 
 
 def _is_colour_style(text: str) -> bool:
-    """Whether `text` is a Rich style, and one that names a colour."""
+    """Whether `text` is a Rich style, and one that names a colour. A theme
+    variable or an alpha percentage may sit beside it."""
     words = text.split()
     colours = [word for word in words if _is_colour_name(word)]
 
     return bool(colours) and all(
-        word in _STYLE_WORDS or word in colours for word in words
+        word in _STYLE_WORDS
+        or word in colours
+        or word[0] == "$"
+        or word[-1] == "%"
+        for word in words
     )
 
 
@@ -97,11 +94,11 @@ def _named_colours_in_python(source: str) -> list[str]:
     ]
 
 
-def test_the_tui_names_a_colour_only_in_its_theme() -> None:
+def test_the_tui_names_a_colour_in_one_module() -> None:
     found: Counter[tuple[str, str]] = Counter()
 
     for path in production_python_files(_TUI):
-        if path == _THEME:
+        if path == _COLOUR_NAMES:
             continue
 
         for style in _named_colours_in_python(path.read_text("utf-8")):
@@ -111,7 +108,7 @@ def test_the_tui_names_a_colour_only_in_its_theme() -> None:
         for style in _named_colours_in_css(path.read_text("utf-8")):
             found[path.relative_to(_TUI).as_posix(), style] += 1
 
-    assert found == _PENDING
+    assert not found
 
 
 @pytest.mark.parametrize(
@@ -124,6 +121,11 @@ def test_the_tui_names_a_colour_only_in_its_theme() -> None:
         'x = "bold white on red"',
         'x = "ansi_green"',
         'DEFAULT_CSS = "Label { color: orange; }"',
+        'x = "[bold yellow on $panel]STALE[/]"',
+        'x = "[green 50%]"',
+        'DEFAULT_CSS = "Label { hatch: cross red; }"',
+        'DEFAULT_CSS = "Label { keyline: thin red; }"',
+        'DEFAULT_CSS = "$stale: yellow;"',
     ],
 )
 def test_the_scan_sees_a_named_colour(source: str) -> None:
