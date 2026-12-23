@@ -7,7 +7,6 @@ without pulling in presentation concerns.
 
 from __future__ import annotations
 
-import re
 import time
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -18,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from qbit_core.config import HOST_VARIABLE
-from qbit_core.qbit.address import split_host
+from qbit_core.qbit.address import AT_SIGN, split_host
 from qbit_core.qbit.fields import (
     get_field,
     get_field_as_int,
@@ -825,10 +824,12 @@ def shown_host(host: str) -> str | None:
     """The scheme, host, port and path of the configured address, or
     `None` when it cannot be split safely.
 
-    Never raises. Userinfo, query and fragment are left out. An authority
-    with an encoded "@" (`%40`) and no literal one is not shown: what
-    reads as its host may be a password. What reads an address back (a
-    form, a cache key) uses this, never the text `redact_host` puts in
+    Never raises. Userinfo, query and fragment are left out. An encoded
+    "@" (`%40`, `%2540`) counts as one wherever it is, since what reads as
+    a host or a path may be a password: an address holding one is shown
+    only when a literal "@" ends its userinfo before it. A path that
+    really holds `%40` is therefore not shown. What reads an address back
+    (a form, a cache key) uses this, never the text `redact_host` puts in
     place of `None`.
     """
     try:
@@ -836,9 +837,9 @@ def shown_host(host: str) -> str | None:
     except ValueError:
         return None
     # NFKC: a fullwidth "@" reads as one.
-    if "@" not in unicodedata.normalize("NFKC", host):
-        authority = _AUTHORITY_START.sub("", host)
-        if "%40" in _AUTHORITY_END.split(authority, maxsplit=1)[0]:
+    read = unicodedata.normalize("NFKC", host)
+    if "@" not in read:
+        if AT_SIGN.search(read):
             return None
         return _without_query(host)
     # The library also reaches an address that opens with "//".
@@ -850,11 +851,6 @@ def shown_host(host: str) -> str | None:
     if slashes != "" and scheme != "":
         return None
     return slashes + scheme.lower() + address + _without_query(rest)
-
-
-# What precedes an authority, and what ends it.
-_AUTHORITY_START = re.compile(r"\A(?:https?:)?//", re.IGNORECASE)
-_AUTHORITY_END = re.compile(r"[/?#\\]")
 
 
 def _without_query(address: str) -> str:

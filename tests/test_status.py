@@ -92,7 +92,7 @@ def test_the_shown_host_keeps_only_the_address(
         "HTTP://qbit.example:8080/base",
         "[::1]:8080",
         "http://[::1]:8080",
-        "http://qbit.example/a%40b",
+        "http://qbit.example/a%20b",
     ],
 )
 def test_a_host_without_credentials_is_shown_as_written(
@@ -149,6 +149,17 @@ def test_neither_a_query_nor_a_fragment_is_shown(
         "http://http://" + _USER + "qbit.example",
         "//" + _USER + "qbit.example/a@b",
         "http://user:1/UNMISTAKABLE\uff20qbit.example",
+        # An encoded "@" counts as one wherever it is, however many times
+        # it was encoded.
+        "http://user:a/UNMISTAKABLE%40qbit.example",
+        "http:/user:UNMISTAKABLE%40qbit.example",
+        "http:///user:UNMISTAKABLE%40qbit.example",
+        "ftp://user:UNMISTAKABLE%40qbit.example",
+        "http://user:UNMISTAKABLE%2540qbit.example",
+        "http://user:UNMISTAKABLE%252540qbit.example",
+        "http://user:UNMISTAKABLE?x%40qbit.example",
+        "http://qbit.example/a%40b",
+        "http://" + _USER + "qbit.example/a%2540b",
     ],
 )
 def test_a_host_that_cannot_be_split_safely_is_not_quoted(
