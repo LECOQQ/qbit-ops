@@ -602,10 +602,12 @@ def _wrap_name_at_separators(name: str, width: int) -> str:
     for token in tokens:
         # Each token is measured once and added up: measuring the line
         # again is quadratic when characters of no width make it long.
-        cells = cell_len(token)
+        # The characters before it can change what it adds.
+        tail = current[-3:]
+        cells = cell_len(tail + token) - cell_len(tail)
         if current and used + cells > width:
             lines.append(current)
-            current, used = token, cells
+            current, used = token, cell_len(token)
         else:
             current += token
             used += cells
