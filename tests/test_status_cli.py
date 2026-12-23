@@ -8,7 +8,7 @@ import re
 import pytest
 from typer.testing import CliRunner
 
-from qbit_core.errors import QbitAuthenticationError
+from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import StatusExitCode
 from qbit_ops.config import ConfigError
@@ -124,6 +124,11 @@ def test_status_reports_unavailable_on_authentication_failure(
     [
         (
             {"client_error": QbitAuthenticationError("Login refused.")},
+            StatusExitCode.UNAVAILABLE,
+        ),
+        # An instance that cannot be reached is not a usage error.
+        (
+            {"client_error": QbitConnectionError("Login refused.")},
             StatusExitCode.UNAVAILABLE,
         ),
         (
