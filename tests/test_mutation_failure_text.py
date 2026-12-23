@@ -191,12 +191,32 @@ def test_a_failed_mutation_never_says_the_library_text(
 
 
 _SOURCES = Path(__file__).resolve().parent.parent / "src"
-# `str()` of an error of any type may be the library's own text.
-_BROAD = {"Exception", "BaseException"}
+# `str()` of an error of these types may be the library's own text: its
+# request errors are all `OSError`s.
+_BROAD = {"Exception", "BaseException", "OSError"}
+# The `OSError`s of a local file, where no request is made.
+_LOCAL_FILE_ERRORS = [
+    "qbit_core/features/backup.py:load_export_file OSError",
+    "qbit_core/features/torrent_import.py:_discover_directory OSError",
+    "qbit_core/features/torrent_import.py:_discover_file OSError",
+    "qbit_core/features/torrent_import.py:_discover_zip "
+    "(OSError, zipfile.BadZipFile)",
+    "qbit_core/features/torrent_import.py:_discover_zip "
+    "(OSError, zipfile.BadZipFile, RuntimeError)",
+    "qbit_core/qbit/compatibility.py:_read_packaged_manifest_text OSError",
+    "qbit_ops/cli/commands/init.py:_write OSError",
+    "qbit_ops/tui/app.py:_complete_setup (EnvFileExistsError, OSError)",
+]
 
 
 def _any_error(annotation: ast.expr | None) -> bool:
-    return isinstance(annotation, ast.Name) and annotation.id in _BROAD
+    """Whether the annotation, or a member of its tuple, is that broad."""
+    if isinstance(annotation, ast.Tuple):
+        return any(_any_error(member) for member in annotation.elts)
+    return (
+        annotation is not None
+        and ast.unparse(annotation).rpartition(".")[2] in _BROAD
+    )
 
 
 def _holders(tree: ast.Module) -> list[tuple[ast.AST, str]]:
@@ -236,14 +256,32 @@ def _reads_the_text(holder: ast.AST, name: str) -> list[int]:
     return lines
 
 
-def test_only_failure_text_words_an_error_of_any_type() -> None:
-    found = [
-        f"{path.relative_to(_SOURCES)}:{line}"
-        for path in sorted(_SOURCES.rglob("*.py"))
-        for holder, name in _holders(
-            ast.parse(path.read_text(encoding="utf-8"))
-        )
-        for line in _reads_the_text(holder, name)
+def _site(tree: ast.Module, holder: ast.AST, line: int) -> str:
+    """The function that reads the text, and the type the error has."""
+    functions = [
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.lineno <= line <= (node.end_lineno or node.lineno)
     ]
+    caught = (
+        ast.unparse(holder.type)
+        if isinstance(holder, ast.ExceptHandler) and holder.type
+        else "argument"
+    )
+    # `ast.walk` goes outside in: the last one is the innermost.
+    return f"{functions[-1] if functions else '<module>'} {caught}"
 
-    assert found == []
+
+def test_only_failure_text_words_an_error_of_any_type() -> None:
+    found: list[str] = []
+    for path in sorted(_SOURCES.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        found.extend(
+            f"{path.relative_to(_SOURCES).as_posix()}:"
+            f"{_site(tree, holder, line)}"
+            for holder, name in _holders(tree)
+            for line in _reads_the_text(holder, name)
+        )
+
+    assert sorted(found) == _LOCAL_FILE_ERRORS
