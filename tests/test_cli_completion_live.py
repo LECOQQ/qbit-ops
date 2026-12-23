@@ -239,6 +239,7 @@ def test_cold_start_failure_is_never_retried(configure_qbit_backend) -> None:
         ("http://qbit.example:8080", 1),
         # No cache key for it: a failure could not be remembered.
         ("http://qbit.example:8080/a@b", 0),
+        ("http://qbit.example:8080/base?key=1", 0),
     ],
 )
 def test_repeated_completion_probes_at_most_once(

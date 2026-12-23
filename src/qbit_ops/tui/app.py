@@ -177,8 +177,8 @@ class MainScreen(Screen[None]):
 
 
 _CREDENTIALS_DROPPED_NOTE = (
-    "The address held credentials: they are not kept. "
-    "Put them back in the address if you need them."
+    "Part of the address is not shown and is not kept. "
+    "Put it back in the address if you need it."
 )
 _ADDRESS_NOT_SHOWN_NOTE = "The address cannot be shown: type it again."
 
