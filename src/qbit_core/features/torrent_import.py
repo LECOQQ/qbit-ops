@@ -441,10 +441,9 @@ def _error_message(error: Exception, batch_size: int) -> str:
     if getattr(error, "http_status_code", None) == 409:
         return "qBittorrent added none of the torrents of this batch (409)"
     if isinstance(error, OSError) and not hasattr(error, "http_status_code"):
-        # No answer from the server (cut connection, timeout): the text of
-        # the library names the host, so import reports the type only. An
-        # HTTP error is also an OSError, but it carries a status and the
-        # reason of the refusal, which is kept below.
+        # No answer from the server (cut connection, timeout): import
+        # reports the type only. An HTTP error is also an OSError, but it
+        # carries a status, which is said below.
         message = f"qBittorrent could not be reached ({type(error).__name__})"
     else:
         message = _bounded_server_text(failure_text(error)) or (

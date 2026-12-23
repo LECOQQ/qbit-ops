@@ -1,4 +1,4 @@
-"""What a failed request says: a status, or a host and a port.
+"""What a failed request says: a status, or that no answer came.
 
 The real library talks to a fake server on a local port the system
 picks, so the exception under test is the one the library raises: it
@@ -7,6 +7,7 @@ quotes the path it asked for, or the body the server answered.
 
 from __future__ import annotations
 
+import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -80,6 +81,12 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(answer, str):
             self._reply(*answer)
             return
+        if answer.startswith("http://"):
+            self.send_response(302)
+            self.send_header("Location", answer)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if answer == "gone":
             self.server.stop_listening()
         elif answer == "slow":
@@ -131,8 +138,7 @@ _ANSWERS: dict[str, Answer] = {
 
 def _expected(fake: _Server, answer: Answer) -> str:
     if isinstance(answer, str):
-        port = fake.server_port
-        return f"Unable to connect to qBittorrent at 127.0.0.1:{port}."
+        return "Unable to connect to qBittorrent at the address in QBIT_HOST."
     return f"qBittorrent answered with HTTP {answer[0]}."
 
 
@@ -157,6 +163,22 @@ def test_a_failed_request_is_said_in_our_words(
     assert MARKER not in _error_message(error, 1)
 
 
+def test_a_redirected_request_does_not_name_the_host_the_server_chose(
+    server: _Server,
+) -> None:
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        elsewhere = taken.getsockname()[1]
+    server.answer = f"http://127.0.0.1:{elsewhere}/api"
+
+    error = _raised(server)
+
+    assert str(elsewhere) in str(error)
+    assert failure_text(error) == (
+        "Unable to connect to qBittorrent at the address in QBIT_HOST."
+    )
+
+
 def test_the_library_exception_keeps_its_text_and_cause(
     server: _Server,
 ) -> None:
@@ -176,8 +198,7 @@ def test_an_answer_that_does_not_come_in_time_is_said_so(
     error = _raised(server, timeout=_SILENCE / 4)
 
     assert failure_text(error) == (
-        "No answer in time from qBittorrent at "
-        f"127.0.0.1:{server.server_port}."
+        "No answer in time from qBittorrent at the address in QBIT_HOST."
     )
 
 
