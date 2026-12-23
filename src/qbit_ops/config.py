@@ -111,7 +111,7 @@ def load_qbit_config() -> QbitConfig:
                 f"The exported {HOST_VARIABLE} names another instance than "
                 f"{withheld}, so the credentials of that file are not used. "
                 f"Export them with {HOST_VARIABLE}, or unset "
-                f"{HOST_VARIABLE} to use the file." + stand_in
+                f"{HOST_VARIABLE} to go back to the files." + stand_in
             )
         raise ConfigError(
             "Missing required environment variable(s): "
