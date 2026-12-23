@@ -17,6 +17,7 @@ from qbit_core.features.tracker_status import (
 )
 from qbit_core.features.trackers import normalize_tracker_host
 from qbit_core.shared.sorting import SortDirection
+from qbit_ops.cli.wording import cli_message
 from tests.support import FakeQbitClient, make_torrent
 
 HASH_A = "a" * 40
@@ -358,7 +359,7 @@ def test_exclude_tracker_fails_explicitly_rather_than_being_dropped() -> None:
             build_torrent_filter(trackers_excluded=["tracker.example"]),
         )
 
-    assert "--exclude-tracker" in str(error.value)
+    assert "--exclude-tracker" in cli_message(error.value)
     assert client.torrents_info_calls == 0
 
 
@@ -863,7 +864,7 @@ def test_parse_tracker_sort_field_rejects_unknown_and_lists_all_five() -> None:
     with pytest.raises(ValueError) as excinfo:
         parse_tracker_sort_field("host")
 
-    message = str(excinfo.value)
+    message = cli_message(excinfo.value)
     assert "Unknown --sort value 'host'" in message
     for field in TrackerSortField:
         assert field.value in message

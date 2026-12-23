@@ -21,6 +21,7 @@ from qbit_core.shared.sorting import SortDirection
 from qbit_ops.cli.error_boundary import fail
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.rendering import OutputFormat
+from qbit_ops.cli.wording import cli_message
 
 # Every read-only command uses the same `qbit_ops.cli.rendering.OutputFormat`
 # enum and the same `--format` option, but not every command can
@@ -203,6 +204,6 @@ def validate_sort_option[SortFieldT](
     try:
         field = parse_field(sort)
     except ValueError as error:
-        fail(str(error))
+        fail(cli_message(error))
     direction = SortDirection.DESCENDING if desc else SortDirection.ASCENDING
     return field, direction

@@ -150,15 +150,19 @@ class ExecutionPolicy:
 
         return ExecutionDecision.REFUSE_NON_INTERACTIVE
 
-    def refusal_message(self, operation_label: str) -> str:
+    def refusal_message(
+        self,
+        operation_label: str,
+        *,
+        remedy: str = "Confirm unattended execution explicitly.",
+    ) -> str:
         """Build the error shown when refusing a non-interactive run.
 
         `operation_label` is the caller's own display spelling for the
-        operation (the CLI passes `CLI_COMMAND_PATH[operation]`); this
-        module has no opinion on that spelling.
+        operation, `remedy` the surface's own way to confirm unattended
+        execution; this module has no opinion on either.
         """
         return (
             f"'{operation_label}' requires confirmation ({self.risk.value} "
-            "risk) but stderr is not an interactive terminal. Re-run with "
-            "--yes to confirm unattended execution."
+            f"risk) but stderr is not an interactive terminal. {remedy}"
         )

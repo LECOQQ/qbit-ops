@@ -3,6 +3,7 @@
 import pytest
 
 from qbit_core.features.explain import (
+    ExplanationFinding,
     ExplanationSeverity,
     build_torrent_explanation,
     evidence_to_dict,
@@ -19,12 +20,18 @@ from qbit_core.features.status import (
 )
 from qbit_core.features.torrents import get_safe_tracker_details
 from qbit_core.shared.selection import AmbiguousTorrentHashError
+from qbit_ops.command_lines import cli_command
 from tests.support import FakeQbitClient, make_torrent
 
 HASH_A = "a" * 40
 HASH_B = "b" * 40
 SECRET_PASSKEY = "SUPER_SECRET_PASSKEY_918273"
 PASSKEY_URL = f"https://tracker.example/announce/{SECRET_PASSKEY}"
+
+
+def _commands(finding: ExplanationFinding) -> tuple[str, ...]:
+    """The finding's next steps as the command lines the CLI prints."""
+    return tuple(map(cli_command, finding.next_steps))
 
 
 # --- Torrent explanation: severity/exit code mapping -------------------------
@@ -68,7 +75,7 @@ def test_stalled_upload_explanation() -> None:
     assert finding.severity is ExplanationSeverity.WARNING
     assert report.overall_severity is ExplanationSeverity.WARNING
     assert explanation_exit_code(report.overall_severity) == 1
-    assert "reannounce" in " ".join(finding.next_commands)
+    assert "reannounce" in " ".join(_commands(finding))
     assert not any(
         evidence.code == "downloaded" for evidence in finding.evidence
     )
@@ -246,7 +253,7 @@ def test_stalled_download_with_failing_trackers() -> None:
     assert "currently failing" in finding.explanation
     assert any(
         "trackers status --tracker tracker.example" in command
-        for command in finding.next_commands
+        for command in _commands(finding)
     )
 
 
@@ -266,7 +273,7 @@ def test_stalled_download_with_failing_pseudo_tracker_suggests_nothing() -> (
 
     assert report is not None
     finding = report.findings[0]
-    for command in finding.next_commands:
+    for command in _commands(finding):
         assert "trackers status --tracker" not in command
 
 
@@ -371,7 +378,7 @@ def test_unknown_torrent_state_explanation() -> None:
     assert finding.code == "TORRENT_UNKNOWN_STATE"
     assert finding.severity is ExplanationSeverity.UNKNOWN
     assert explanation_exit_code(report.overall_severity) == 1
-    assert "qbit-ops doctor" in finding.next_commands
+    assert "qbit-ops doctor" in _commands(finding)
 
 
 def test_torrent_download_and_upload_rates_reach_evidence() -> None:
@@ -734,7 +741,7 @@ def test_next_commands_never_include_mutation_flags() -> None:
 
     assert report is not None
     for finding in report.findings:
-        for command in finding.next_commands:
+        for command in _commands(finding):
             assert "--no-dry-run" not in command
             assert "--yes" not in command
 
@@ -745,9 +752,7 @@ def test_next_commands_use_resolved_full_hash() -> None:
     report = explain_torrent(client, HASH_A[:8])
 
     assert report is not None
-    assert any(
-        HASH_A in command for command in report.findings[0].next_commands
-    )
+    assert any(HASH_A in command for command in _commands(report.findings[0]))
 
 
 # --- Secret sanitization ------------------------------------------------------

@@ -20,6 +20,7 @@ from qbit_core.shared.execution import (
 )
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.wording import CONFIRM_REMEDY, cli_message
 
 # The CLI's own spelling for each `MutationOperation` -- the literal
 # Typer command path an operator types. `qbit_core.shared.execution`
@@ -112,7 +113,11 @@ def run_mutation(
     decision = policy.decide()
 
     if decision is ExecutionDecision.REFUSE_NON_INTERACTIVE:
-        error_boundary.fail(policy.refusal_message(CLI_COMMAND_PATH[operation]))
+        error_boundary.fail(
+            policy.refusal_message(
+                CLI_COMMAND_PATH[operation], remedy=CONFIRM_REMEDY
+            )
+        )
 
     if decision is ExecutionDecision.APPLY_WITHOUT_PROMPT:
         apply_fn()
@@ -202,4 +207,4 @@ def resolve_tracker_target(
     try:
         return fill_passkey_template(target, passkey)
     except RuntimeError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))

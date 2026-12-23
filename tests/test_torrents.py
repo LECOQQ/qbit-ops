@@ -35,6 +35,7 @@ from qbit_core.shared.selection import (
     torrent_filter_to_dict,
 )
 from qbit_ops.cli.app import app
+from tests.support import cli_says
 
 
 class FakeQbitClient:
@@ -443,17 +444,17 @@ def test_select_torrents_narrows_before_tracker_lookups() -> None:
 
 
 def test_build_torrent_filter_rejects_completed_and_incomplete() -> None:
-    with pytest.raises(ValueError, match="not both"):
+    with pytest.raises(ValueError, check=cli_says("not both")):
         build_torrent_filter(completed=True, incomplete=True)
 
 
 def test_build_torrent_filter_rejects_active_and_inactive() -> None:
-    with pytest.raises(ValueError, match="not both"):
+    with pytest.raises(ValueError, check=cli_says("not both")):
         build_torrent_filter(active=True, inactive=True)
 
 
 def test_build_torrent_filter_rejects_unknown_state() -> None:
-    with pytest.raises(ValueError, match="Unknown --state value"):
+    with pytest.raises(ValueError, check=cli_says("Unknown --state value")):
         build_torrent_filter(states=["banana"])
 
 
@@ -488,7 +489,7 @@ def test_describe_torrent_filter_empty() -> None:
 
 
 def test_validate_torrent_selector_rejects_hash_with_filters() -> None:
-    with pytest.raises(ValueError, match="Use --hash alone"):
+    with pytest.raises(ValueError, check=cli_says("Use --hash alone")):
         validate_torrent_selector(
             torrent_hash="abc123",
             select_all=False,
@@ -497,7 +498,7 @@ def test_validate_torrent_selector_rejects_hash_with_filters() -> None:
 
 
 def test_validate_torrent_selector_rejects_all_with_filters() -> None:
-    with pytest.raises(ValueError, match="Use --all alone"):
+    with pytest.raises(ValueError, check=cli_says("Use --all alone")):
         validate_torrent_selector(
             torrent_hash=None,
             select_all=True,
@@ -506,7 +507,7 @@ def test_validate_torrent_selector_rejects_all_with_filters() -> None:
 
 
 def test_validate_torrent_selector_rejects_no_selector_at_all() -> None:
-    with pytest.raises(ValueError, match="Provide --hash, --all"):
+    with pytest.raises(ValueError, check=cli_says("Provide --hash, --all")):
         validate_torrent_selector(
             torrent_hash=None, select_all=False, filters=TorrentFilter()
         )
@@ -953,7 +954,7 @@ def test_hash_selector_rejects_combined_filters() -> None:
         torrents=[_torrent(hash="a" * 40, name="Torrent A", category="sonarr")]
     )
 
-    with pytest.raises(ValueError, match="Use --hash alone"):
+    with pytest.raises(ValueError, check=cli_says("Use --hash alone")):
         plan_bulk_torrent_action(
             client=client,
             action="pause",
@@ -967,7 +968,7 @@ def test_select_all_rejects_combined_filters() -> None:
         torrents=[_torrent(hash="a" * 40, name="Torrent A", category="sonarr")]
     )
 
-    with pytest.raises(ValueError, match="Use --all alone"):
+    with pytest.raises(ValueError, check=cli_says("Use --all alone")):
         plan_bulk_torrent_action(
             client=client,
             action="pause",
@@ -981,7 +982,7 @@ def test_no_selector_at_all_is_rejected_before_mutation_planning() -> None:
         torrents=[_torrent(hash="a" * 40, name="Torrent A")]
     )
 
-    with pytest.raises(ValueError, match="Provide --hash, --all"):
+    with pytest.raises(ValueError, check=cli_says("Provide --hash, --all")):
         plan_bulk_torrent_action(client=client, action="pause")
 
     assert client.paused_hashes == []
@@ -1364,7 +1365,7 @@ def test_search_torrents_rejects_inspection_only_filters_before_api_call() -> (
     client = FakeQbitClient(torrents=[_torrent()])
     filters = TorrentFilter(tracker_health=("healthy",))
 
-    with pytest.raises(InvalidInputError, match="torrents list"):
+    with pytest.raises(InvalidInputError, check=cli_says("torrents list")):
         search_torrents(client, "linux", filters=filters)
 
     assert client.torrents_info_calls == 0

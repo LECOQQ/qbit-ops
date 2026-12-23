@@ -88,6 +88,7 @@ from qbit_ops.cli.validation import (
     validate_format_support,
     validate_sort_option,
 )
+from qbit_ops.cli.wording import cli_message
 
 trackers_app = typer.Typer(help="Manage qBittorrent trackers.")
 
@@ -297,7 +298,7 @@ def add_if_present(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -321,15 +322,15 @@ def add_if_present(
                     source_index=source_index,
                 )
             except AmbiguousSourceError as error:
-                error_boundary.fail(str(error), keep_layout=True)
+                error_boundary.fail(cli_message(error), keep_layout=True)
             except RuntimeError as error:
-                error_boundary.fail(str(error))
+                error_boundary.fail(cli_message(error))
 
     def _apply() -> None:
         try:
             apply_tracker_addition(client, plan)
         except RuntimeError as error:
-            error_boundary.fail(str(error))
+            error_boundary.fail(cli_message(error))
 
     applied = run_mutation(
         operation=MutationOperation.TRACKERS_ADD_IF_PRESENT,
@@ -490,7 +491,7 @@ def list_trackers(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         output_format=output_format,
@@ -627,7 +628,7 @@ def trackers_status_command(
             active_within=active_within,
         )
     except ValueError as error:
-        rendering.print_error(str(error))
+        rendering.print_error(cli_message(error))
         raise typer.Exit(code=TrackerStatusExitCode.INVALID_USAGE) from None
 
     enabled = rendering.progress_enabled(
@@ -935,7 +936,7 @@ def replace(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -959,15 +960,15 @@ def replace(
                     source_index=source_index,
                 )
             except AmbiguousSourceError as error:
-                error_boundary.fail(str(error), keep_layout=True)
+                error_boundary.fail(cli_message(error), keep_layout=True)
             except RuntimeError as error:
-                error_boundary.fail(str(error))
+                error_boundary.fail(cli_message(error))
 
     def _apply() -> None:
         try:
             apply_tracker_replacement(client, plan)
         except RuntimeError as error:
-            error_boundary.fail(str(error))
+            error_boundary.fail(cli_message(error))
 
     applied = run_mutation(
         operation=MutationOperation.TRACKERS_REPLACE,
@@ -1140,7 +1141,7 @@ def replace_tracker_passkey_command(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -1165,7 +1166,7 @@ def replace_tracker_passkey_command(
         try:
             apply_tracker_passkey_replacement(client, plan)
         except RuntimeError as error:
-            error_boundary.fail(str(error))
+            error_boundary.fail(cli_message(error))
 
     applied = run_mutation(
         operation=MutationOperation.TRACKERS_REPLACE_PASSKEY,
@@ -1341,7 +1342,7 @@ def remove(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -1365,7 +1366,7 @@ def remove(
         try:
             apply_tracker_removal(client, plan)
         except RuntimeError as error:
-            error_boundary.fail(str(error))
+            error_boundary.fail(cli_message(error))
 
     applied = run_mutation(
         operation=MutationOperation.TRACKERS_REMOVE,

@@ -3903,6 +3903,80 @@ async def test_explain_modal_closes_with_escape() -> None:
         assert len(app.screen_stack) == 1
 
 
+def _gesture_shown(content: str, *, reannounce: bool) -> tuple[bool, list[str]]:
+    """What an explanation's next step tells to do: whether to go back to
+    the list first, then the keys to press, as pilot keys."""
+    (line,) = [
+        line
+        for line in content.splitlines()
+        if "press " in line.lower() and ("Reannounce" in line) is reannounce
+    ]
+    named = re.search(r"(?i)press (.+?)(?:, then | for |, for )", line)
+    assert named is not None, line
+    keys = [
+        {"Esc": "escape"}.get(name, name.lower())
+        for name in named.group(1).split(", ")
+    ]
+    return "Back in the list" in line, keys
+
+
+@pytest.mark.parametrize("opened_from", ["list", "details"])
+@pytest.mark.parametrize(
+    "keys_before",
+    [("down",), ("space", "down"), ("space", "down", "space")],
+    ids=["no-selection", "another-selected", "both-selected"],
+)
+@pytest.mark.parametrize("reannounce", [False, True])
+async def test_the_keys_an_explanation_names_reach_only_that_torrent(
+    reannounce: bool, keys_before: tuple[str, ...], opened_from: str
+) -> None:
+    other, explained = "a" * 40, "b" * 40
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=other, name="Alpha", state="stalledUP"),
+            make_torrent(hash=explained, name="Beta", state="stalledUP"),
+        ],
+        trackers_by_hash={other: [], explained: []},
+    )
+    app = _app(client)
+    to_details = ("enter",) if opened_from == "details" else ()
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        for key in (*keys_before, *to_details, "e"):
+            await pilot.press(key)
+            await _settle(app, pilot)
+        content = str(app.screen.query_one("#explain-content", Static).content)
+        from_the_list, keys = _gesture_shown(content, reannounce=reannounce)
+
+        if from_the_list:
+            # One Esc per modal open above the list.
+            for _ in range(len(app.screen_stack) - 1):
+                await pilot.press("escape")
+                await _settle(app, pilot)
+            assert len(app.screen_stack) == 1
+            assert app.controller.state.focused_hash == explained
+
+        for key in keys:
+            await pilot.press(key)
+            await _settle(app, pilot)
+
+        if not reannounce:
+            assert isinstance(app.screen, DetailsScreen)
+            assert app.controller.state.focused_hash == explained
+            return
+        assert isinstance(app.screen, ActionsScreen)
+        app.screen.query_one("#actions-reannounce", Button).press()
+        await _settle(app, pilot)
+        await _settle(app, pilot)
+
+        assert isinstance(app.screen, PreviewScreen)
+        plan = app.screen.plan
+        aimed = {torrent.hash for torrent in (*plan.changes, *plan.skipped)}
+        assert aimed == {explained}
+
+
 async def test_workspace_navigation_blocked_behind_explain_modal() -> None:
     client = FakeQbitClient(
         torrents=[make_torrent(hash="a" * 40, name="Alpha")],

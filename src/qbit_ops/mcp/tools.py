@@ -14,7 +14,11 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from qbit_core.features.explain import build_torrent_explanation
+from qbit_core.features.explain import (
+    NextAction,
+    NextStep,
+    build_torrent_explanation,
+)
 from qbit_core.features.stats import collect_torrent_stats
 from qbit_core.features.status import collect_status_snapshot
 from qbit_core.features.torrents import (
@@ -286,11 +290,24 @@ def explain(client: Any, torrent_hash: str) -> dict[str, Any] | None:
                     for item in finding.evidence
                 ],
                 "limitations": list(finding.limitations),
-                "next_commands": list(finding.next_commands),
+                "next_commands": _next_tool_calls(finding.next_steps),
             }
             for finding in report.findings
         ],
     }
+
+
+def _next_tool_calls(steps: tuple[NextStep, ...]) -> list[str]:
+    """The next steps a client of these read-only tools can take.
+
+    Only the inspection has a tool: a step with none is left out rather
+    than worded as a command the client cannot run.
+    """
+    return [
+        f'inspect_torrent(torrent_hash="{step.target}")'
+        for step in steps
+        if step.action is NextAction.INSPECT_TORRENT
+    ]
 
 
 def _isoformat(value: Any) -> str | None:

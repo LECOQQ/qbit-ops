@@ -22,6 +22,7 @@ from qbit_core.shared.selection import (
     validate_torrent_filter,
     without_inspection_criteria,
 )
+from tests.support import cli_says
 
 # --- Range ------------------------------------------------------------------
 
@@ -377,7 +378,7 @@ def test_hash_all_and_any_filter_all_count_as_selectors(
 def test_an_inverted_range_is_rejected(
     filters: TorrentFilter, expected: str
 ) -> None:
-    with pytest.raises(InvalidInputError, match=expected):
+    with pytest.raises(InvalidInputError, check=cli_says(expected)):
         validate_torrent_filter(filters)
 
 
@@ -428,7 +429,7 @@ def test_overlap_detection_is_case_insensitive() -> None:
 def test_no_tracker_conflicts_with_a_tracker_host() -> None:
     filters = TorrentFilter(trackers=("tracker.example",), has_trackers=False)
 
-    with pytest.raises(InvalidInputError, match="--no-tracker"):
+    with pytest.raises(InvalidInputError, check=cli_says("--no-tracker")):
         validate_torrent_filter(filters)
 
 

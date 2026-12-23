@@ -1,0 +1,205 @@
+"""Word what the core reports in the CLI's flags and commands.
+
+The core names no flag: it hands over a code and data, and this module
+is the one place the command line's vocabulary is put back.
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+
+from qbit_core.config import ANY_CREDENTIALS, HOST_VARIABLE
+from qbit_core.errors import RefusalCode
+from qbit_core.features.doctor import DoctorCheck, DoctorReport
+from qbit_core.features.explain import ExplanationReport
+from qbit_ops.command_lines import cli_command
+
+__all__ = [
+    "CONFIRM_REMEDY",
+    "cli_message",
+    "with_cli_commands",
+    "with_cli_remediations",
+]
+
+_Details = Mapping[str, object]
+
+_RANGE_FLAGS = {
+    "ratio": "--ratio",
+    "size": "--size",
+    "progress": "--progress",
+    "uploaded": "--uploaded",
+    "seeding_time": "--seeded-for",
+}
+_WINDOW_FLAGS = {
+    "added": ("--newer-than", "--older-than"),
+    "last_activity": ("--inactive-for", "--active-within"),
+    "completed_at": ("--completed-before", "--completed-within"),
+}
+_OVERLAP_FLAGS = {
+    "categories": ("--category", "--exclude-category"),
+    "states": ("--state", "--exclude-state"),
+    "save_paths": ("--save-path", "--exclude-save-path"),
+    "name": ("--name-contains", "--exclude-name"),
+    "tags": ("--tag/--tag-all", "--exclude-tag"),
+    "trackers": ("--tracker", "--exclude-tracker"),
+}
+
+
+def _state_value(details: _Details) -> str:
+    option = "--exclude-state" if details["excluded"] else "--state"
+    return (
+        f"Unknown {option} value '{details['value']}'. "
+        f"Supported values: {details['supported']}."
+    )
+
+
+def _blank_tracker(details: _Details) -> str:
+    option = "--exclude-tracker" if details["excluded"] else "--tracker"
+    return f"{option} must not be empty or whitespace-only."
+
+
+def _impossible_range(details: _Details) -> str:
+    option = _RANGE_FLAGS[str(details["criterion"])]
+    return (
+        f"{option}-min ({details['minimum']}) is greater than "
+        f"{option}-max ({details['maximum']}); "
+        "no torrent can satisfy both."
+    )
+
+
+def _empty_window(details: _Details) -> str:
+    older, newer = _WINDOW_FLAGS[str(details["criterion"])]
+    return (
+        f"{older} and {newer} describe an empty time window; "
+        "no torrent can satisfy both."
+    )
+
+
+def _required_and_excluded(details: _Details) -> str:
+    option, exclude_option = _OVERLAP_FLAGS[str(details["criterion"])]
+    return (
+        f"'{details['value']}' is required by {option} and refused by "
+        f"{exclude_option}; no torrent can satisfy both."
+    )
+
+
+_REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
+    RefusalCode.EXCLUSIVE_CRITERIA: lambda details: (
+        f"Use --{details['first']} or --{details['second']}, not both."
+    ),
+    RefusalCode.UNKNOWN_STATE: _state_value,
+    RefusalCode.UNKNOWN_TRACKER_HEALTH: lambda details: (
+        f"Unknown --tracker-health value '{details['value']}'. "
+        f"Supported values: {details['supported']}."
+    ),
+    RefusalCode.BLANK_TRACKER: _blank_tracker,
+    RefusalCode.UNKNOWN_SORT_FIELD: lambda details: (
+        f"Unknown --sort value '{details['value']}'. "
+        f"Supported values: {details['supported']}."
+    ),
+    RefusalCode.IMPOSSIBLE_RANGE: _impossible_range,
+    RefusalCode.EMPTY_TIME_WINDOW: _empty_window,
+    RefusalCode.REQUIRED_AND_EXCLUDED: _required_and_excluded,
+    RefusalCode.NO_TRACKER_WITH_TRACKER: lambda _: (
+        "--no-tracker cannot be combined with --tracker: a torrent cannot "
+        "both have no tracker and announce to one."
+    ),
+    RefusalCode.NO_TRACKER_WITH_EXCLUSION: lambda _: (
+        "--exclude-tracker is redundant with --no-tracker: a torrent with "
+        "no tracker announces to none of them."
+    ),
+    RefusalCode.NO_TRACKER_WITH_HEALTH: lambda _: (
+        "--no-tracker cannot be combined with --tracker-health: a torrent "
+        "with no tracker has no tracker health."
+    ),
+    RefusalCode.INVALID_NAME_PATTERN: lambda details: (
+        f"--name-regex is not a valid regular expression: {details['reason']}."
+    ),
+    RefusalCode.HASH_NOT_ALONE: lambda _: (
+        "Use --hash alone, without --all or any other filter."
+    ),
+    RefusalCode.ALL_NOT_ALONE: lambda _: (
+        "Use --all alone, without any other filter."
+    ),
+    RefusalCode.NO_SELECTOR: lambda _: (
+        "Provide --hash, --all, or at least one filter (--category, "
+        "--state, --tracker, --completed, --incomplete, --active, "
+        "--inactive, --stalled, --errored)."
+    ),
+    RefusalCode.SEARCH_NEEDS_NO_TRACKER: lambda details: (
+        "torrents search does not support tracker-derived filters "
+        f"({details['fields']}); use `torrents list` for those criteria "
+        "instead."
+    ),
+    RefusalCode.REPORT_CANNOT_EXCLUDE: lambda _: (
+        "--exclude-tracker is not supported by `trackers status`: this "
+        "report aggregates every tracker of the selected torrents, so a "
+        "tracker exclusion cannot be applied to the selection. Narrow with "
+        "the torrent filters, or use --tracker to restrict the report."
+    ),
+    RefusalCode.AMBIGUOUS_SOURCE: lambda details: (
+        f"{details['listing']}Choose one with --source-index, or narrow the "
+        "selection with a filter."
+    ),
+    RefusalCode.SOURCE_INDEX_OUT_OF_RANGE: lambda details: (
+        f"--source-index {details['index']} is out of range: "
+        f"{details['count']} distinct identities found "
+        f"(valid range 1-{details['count']})."
+    ),
+}
+
+
+def cli_message(error: BaseException) -> str:
+    """Return `error`'s text in the CLI's terms.
+
+    An error carrying no refusal code keeps its own text.
+    """
+    code = getattr(error, "code", None)
+    if not isinstance(code, RefusalCode):
+        return str(error)
+    return _REFUSALS[code](getattr(error, "details", {}))
+
+
+CONFIRM_REMEDY = "Re-run with --yes to confirm unattended execution."
+
+
+def with_cli_commands(report: ExplanationReport) -> ExplanationReport:
+    """Return `report` with each finding's next steps as command lines."""
+    return replace(
+        report,
+        findings=tuple(
+            replace(
+                finding,
+                next_commands=tuple(map(cli_command, finding.next_steps)),
+            )
+            for finding in report.findings
+        ),
+    )
+
+
+_REMEDIATIONS = {
+    "CFG001": (
+        "Run 'qbit-ops init' to create the configuration "
+        f"file, or set {HOST_VARIABLE} with {ANY_CREDENTIALS} "
+        "in the environment."
+    ),
+    "TUI001": (
+        "Nothing to do unless you want them: 'qbit-ops tui "
+        "--small-caps-titles', or QBIT_OPS_SMALL_CAPS_TITLES=1, "
+        "turns them on. If a letter then sits taller or shorter "
+        "than its neighbours, the font is substituting and the "
+        "default is the better look on this terminal."
+    ),
+}
+
+
+def _with_cli_remediation(check: DoctorCheck) -> DoctorCheck:
+    if check.remediation is None or check.code not in _REMEDIATIONS:
+        return check
+    return replace(check, remediation=_REMEDIATIONS[check.code])
+
+
+def with_cli_remediations(report: DoctorReport) -> DoctorReport:
+    """Return `report` with the remediations that name a CLI command."""
+    return replace(
+        report, checks=tuple(map(_with_cli_remediation, report.checks))
+    )

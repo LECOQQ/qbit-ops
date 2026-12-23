@@ -45,6 +45,8 @@ __all__ = [
     "ExplanationFinding",
     "ExplanationReport",
     "ExplanationSeverity",
+    "NextAction",
+    "NextStep",
     "build_torrent_explanation",
     "explain_torrent",
     "explain_tracker",
@@ -108,9 +110,35 @@ def format_evidence_value(evidence: Evidence) -> str:
     return str(value)
 
 
+class NextAction(StrEnum):
+    """What a reader of a finding can do next, whatever the surface."""
+
+    INSPECT_TORRENT = "inspect_torrent"
+    REANNOUNCE_TORRENT = "reannounce_torrent"
+    TRACKER_STATUS = "tracker_status"
+    INSPECT_TRACKER = "inspect_tracker"
+    DIAGNOSE = "diagnose"
+
+
+@dataclass(frozen=True)
+class NextStep:
+    """One suggested action, which each surface words in its own terms.
+
+    `target` is the infohash or the tracker identity the action is about,
+    `None` for one about the instance.
+    """
+
+    action: NextAction
+    target: str | None = None
+
+
 @dataclass(frozen=True)
 class ExplanationFinding:
-    """One deterministic conclusion, its evidence, and its known limits."""
+    """One deterministic conclusion, its evidence, and its known limits.
+
+    `next_commands` is empty as built here: it holds a surface's own
+    wording of `next_steps`, for a surface that serializes it.
+    """
 
     code: str
     severity: ExplanationSeverity
@@ -119,6 +147,7 @@ class ExplanationFinding:
     evidence: tuple[Evidence, ...]
     limitations: tuple[str, ...] = ()
     next_commands: tuple[str, ...] = ()
+    next_steps: tuple[NextStep, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -301,11 +330,6 @@ def _pick_representative_message(
     return None
 
 
-def _tracker_status_command(identity: str) -> str:
-    """Build a safe `trackers status --tracker <identity>` suggestion."""
-    return f"qbit-ops trackers status --tracker {identity}"
-
-
 def _stalled_download_detail(tracker_health: TrackerHealth | None) -> str:
     """Say what the trackers' health does and does not explain."""
     if tracker_health is TrackerHealth.CRITICAL:
@@ -363,10 +387,8 @@ def _build_torrent_finding(
             "torrents_info",
         ),
     )
-    inspect_command = f"qbit-ops torrents inspect --hash {resolved.hash}"
-    reannounce_command = (
-        f"qbit-ops torrents reannounce --hash {resolved.hash} --dry-run"
-    )
+    inspect = NextStep(NextAction.INSPECT_TORRENT, resolved.hash)
+    reannounce = NextStep(NextAction.REANNOUNCE_TORRENT, resolved.hash)
 
     tracker_health, tracker_limitation = _summarize_torrent_tracker_health(
         endpoints, tracker_collection_failed=tracker_collection_failed
@@ -401,9 +423,10 @@ def _build_torrent_finding(
         ]
         if tracker_limitation:
             limitations.append(tracker_limitation)
-        next_commands = [inspect_command, reannounce_command]
-        next_commands.extend(
-            _tracker_status_command(identity) for identity in problem_identities
+        next_steps = [inspect, reannounce]
+        next_steps.extend(
+            NextStep(NextAction.TRACKER_STATUS, identity)
+            for identity in problem_identities
         )
         return ExplanationFinding(
             code="TORRENT_ERROR_STATE",
@@ -415,7 +438,7 @@ def _build_torrent_finding(
             ),
             evidence=evidence,
             limitations=tuple(limitations),
-            next_commands=tuple(next_commands),
+            next_steps=tuple(next_steps),
         )
 
     if group == "checking":
@@ -433,7 +456,7 @@ def _build_torrent_finding(
                 "qbit-ops cannot estimate remaining checking time from "
                 "current data.",
             ),
-            next_commands=(inspect_command,),
+            next_steps=(inspect,),
         )
 
     if group == "stalled":
@@ -450,7 +473,7 @@ def _build_torrent_finding(
         limitations = []
         if tracker_limitation:
             limitations.append(tracker_limitation)
-        next_commands = [inspect_command, reannounce_command]
+        next_steps = [inspect, reannounce]
 
         if state == "stalledUP":
             limitations.insert(
@@ -483,7 +506,7 @@ def _build_torrent_finding(
                     ),
                     evidence=evidence,
                     limitations=tuple(limitations),
-                    next_commands=tuple(next_commands),
+                    next_steps=tuple(next_steps),
                 )
 
             return ExplanationFinding(
@@ -497,7 +520,7 @@ def _build_torrent_finding(
                 ),
                 evidence=evidence,
                 limitations=tuple(limitations),
-                next_commands=tuple(next_commands),
+                next_steps=tuple(next_steps),
             )
 
         # stalledDL
@@ -507,8 +530,9 @@ def _build_torrent_finding(
             "qBittorrent does not directly report why no peers are "
             "currently exchanging data.",
         )
-        next_commands.extend(
-            _tracker_status_command(identity) for identity in problem_identities
+        next_steps.extend(
+            NextStep(NextAction.TRACKER_STATUS, identity)
+            for identity in problem_identities
         )
         return ExplanationFinding(
             code="TORRENT_STALLED_DL",
@@ -520,7 +544,7 @@ def _build_torrent_finding(
             ),
             evidence=evidence,
             limitations=tuple(limitations),
-            next_commands=tuple(next_commands),
+            next_steps=tuple(next_steps),
         )
 
     if group == "stopped":
@@ -533,7 +557,7 @@ def _build_torrent_finding(
                 "transferring, consistent with its reported state."
             ),
             evidence=common_evidence,
-            next_commands=(inspect_command,),
+            next_steps=(inspect,),
         )
 
     if group in ("seeding", "downloading"):
@@ -558,7 +582,7 @@ def _build_torrent_finding(
             title=title,
             explanation=explanation,
             evidence=common_evidence,
-            next_commands=(inspect_command,),
+            next_steps=(inspect,),
         )
 
     # group == "unknown"
@@ -575,7 +599,7 @@ def _build_torrent_finding(
             "qbit-ops cannot classify this state and makes no claim "
             "about the torrent's actual condition.",
         ),
-        next_commands=(inspect_command, "qbit-ops doctor"),
+        next_steps=(inspect, NextStep(NextAction.DIAGNOSE)),
     )
 
 
@@ -727,9 +751,7 @@ def _build_tracker_finding(aggregate: TrackerAggregate) -> ExplanationFinding:
         )
 
     limitations: list[str] = []
-    next_commands = [
-        f"qbit-ops trackers inspect --tracker {aggregate.identity}"
-    ]
+    next_steps = [NextStep(NextAction.INSPECT_TRACKER, aggregate.identity)]
 
     if aggregate.health in (TrackerHealth.CRITICAL, TrackerHealth.WARNING):
         limitations.append(
@@ -737,7 +759,7 @@ def _build_tracker_finding(aggregate: TrackerAggregate) -> ExplanationFinding:
             "reflects a tracker-side outage, a network issue, or a "
             "torrent-specific rejection."
         )
-        next_commands.append("qbit-ops doctor")
+        next_steps.append(NextStep(NextAction.DIAGNOSE))
     elif aggregate.health is TrackerHealth.UNKNOWN:
         limitations.append(
             "qbit-ops does not recognize the raw status code(s) "
@@ -752,7 +774,7 @@ def _build_tracker_finding(aggregate: TrackerAggregate) -> ExplanationFinding:
         explanation=explanation,
         evidence=tuple(evidence),
         limitations=tuple(limitations),
-        next_commands=tuple(next_commands),
+        next_steps=tuple(next_steps),
     )
 
 
@@ -788,9 +810,7 @@ def _build_partial_collection_finding(
             "report; those torrents may or may not use this tracker, so "
             "the endpoint counts above may be incomplete.",
         ),
-        next_commands=(
-            f"qbit-ops trackers inspect --tracker {aggregate.identity}",
-        ),
+        next_steps=(NextStep(NextAction.INSPECT_TRACKER, aggregate.identity),),
     )
 
 

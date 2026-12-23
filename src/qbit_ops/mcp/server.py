@@ -23,7 +23,12 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from qbit_core.config import ANY_CREDENTIALS, HOST_VARIABLE
-from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
+from qbit_core.errors import (
+    InvalidInputError,
+    QbitAuthenticationError,
+    QbitConnectionError,
+    RefusalCode,
+)
 from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
@@ -188,7 +193,20 @@ def _check_filters(state_group: str | None, category: str | None) -> None:
             states=[state_group] if state_group else (),
         )
     except ValueError as error:
-        raise ToolError(sanitize_tracker_text(str(error))) from None
+        raise ToolError(sanitize_tracker_text(_in_tool_terms(error))) from None
+
+
+def _in_tool_terms(error: ValueError) -> str:
+    """Word a refused filter with the parameter the client has."""
+    if (
+        isinstance(error, InvalidInputError)
+        and error.code is RefusalCode.UNKNOWN_STATE
+    ):
+        return (
+            f"Unknown state_group value '{error.details['value']}'. "
+            f"Supported values: {error.details['supported']}."
+        )
+    return str(error)
 
 
 def _one_torrent(tool: Callable[..., Any], torrent_hash: str) -> Any:

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.shared.selection import format_category_label
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
@@ -147,6 +148,9 @@ def parse_torrent_sort_field(value: str) -> TorrentSortField:
         return TorrentSortField(candidate)
     except ValueError:
         supported = ", ".join(sorted(f.value for f in TorrentSortField))
-        raise ValueError(
-            f"Unknown --sort value '{value}'. Supported values: {supported}."
+        raise InvalidInputError(
+            f"Unknown sort field '{value}'. Supported values: {supported}.",
+            code=RefusalCode.UNKNOWN_SORT_FIELD,
+            value=value,
+            supported=supported,
         ) from None

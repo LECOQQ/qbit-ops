@@ -16,6 +16,7 @@ from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
 )
+from qbit_ops.cli.wording import cli_message
 from tests.support import make_torrent
 
 
@@ -224,7 +225,7 @@ def test_parse_torrent_sort_field_rejects_unknown_and_lists_all_ten() -> None:
     with pytest.raises(ValueError) as excinfo:
         parse_torrent_sort_field("taille")
 
-    message = str(excinfo.value)
+    message = cli_message(excinfo.value)
     assert "Unknown --sort value 'taille'" in message
     for field in TorrentSortField:
         assert field.value in message

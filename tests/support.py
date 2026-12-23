@@ -2,7 +2,7 @@
 
 import ast
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from qbit_core.qbit import protocols
+from qbit_ops.cli.wording import cli_message
 from qbit_ops.config import QbitConfig
 
 
@@ -605,6 +606,11 @@ def make_torrent(**overrides: Any) -> dict[str, Any]:
     }
     defaults.update(overrides)
     return defaults
+
+
+def cli_says(fragment: str) -> Callable[[BaseException], bool]:
+    """A `pytest.raises(check=...)` on a refusal as the CLI words it."""
+    return lambda error: fragment in cli_message(error)
 
 
 def without_comments(text: str) -> str:
