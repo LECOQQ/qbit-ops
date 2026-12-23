@@ -319,10 +319,12 @@ def _collect_synced_library(
     from `sync_maindata` alone, or from `torrents_info()` alone once the
     session proved shared.
 
-    A full answer that was not asked for says another client uses the
-    session. Every answer may then be a full one, heavier than
-    `torrents_info()` since it also lists trackers, categories and tags,
-    so `sync_maindata` is left alone until the next reread asks for
+    A full answer that was not asked for says the server no longer holds
+    this client's cursor: another client uses the session, or the session
+    is new (a new login after a 403 or a transient 5xx). Either way the
+    cache calls it `shared`. Every answer may then be a full one, heavier
+    than `torrents_info()` since it also lists trackers, categories and
+    tags, so `sync_maindata` is left alone until the next reread asks for
     `rid=0` and the deltas are tried again.
     """
     read_at = cache.read_at
