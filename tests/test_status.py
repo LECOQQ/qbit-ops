@@ -932,49 +932,52 @@ async def test_the_tui_stays_open_on_giant_numbers() -> None:
 _INFINITE: Any = float("inf")
 
 
-@pytest.mark.parametrize("value", [_INFINITE, -_INFINITE])
-def test_an_infinite_number_is_read_as_no_value(value: float) -> None:
+_NOT_FINITE: list[Any] = [_INFINITE, -_INFINITE, float("nan")]
+
+
+@pytest.mark.parametrize("value", _NOT_FINITE, ids=str)
+def test_a_number_that_is_not_finite_is_read_as_no_value(value: float) -> None:
     item = {"field": value}
 
     assert get_field_as_int(item, "field") == 0
     assert get_optional_int(item, "field") is None
+    assert get_field_as_float(item, "field") == 0.0
+    assert get_optional_float(item, "field") is None
 
 
-def _infinite_client() -> FakeQbitClient:
+def _non_finite_client(value: Any) -> FakeQbitClient:
     torrent = make_torrent(
-        size=_INFINITE,
-        uploaded=_INFINITE,
-        downloaded=_INFINITE,
-        ratio=_INFINITE,
-        progress=_INFINITE,
-        dlspeed=_INFINITE,
-        upspeed=_INFINITE,
-        dl_limit=_INFINITE,
-        up_limit=_INFINITE,
-        seeding_time=_INFINITE,
-        added_on=_INFINITE,
-        completion_on=_INFINITE,
-        last_activity=_INFINITE,
-        trackers_count=_INFINITE,
+        size=value,
+        uploaded=value,
+        downloaded=value,
+        ratio=value,
+        progress=value,
+        dlspeed=value,
+        upspeed=value,
+        dl_limit=value,
+        up_limit=value,
+        seeding_time=value,
+        added_on=value,
+        completion_on=value,
+        last_activity=value,
+        trackers_count=value,
     )
-    tracker = {
-        "url": "https://tracker.example/announce",
-        "status": _INFINITE,
-    }
+    tracker = {"url": "https://tracker.example/announce", "status": value}
     return FakeQbitClient(
         torrents=[torrent],
         trackers_by_hash={torrent["hash"]: [tracker]},
-        download_speed=_INFINITE,
-        upload_speed=_INFINITE,
-        all_time_downloaded=_INFINITE,
-        all_time_uploaded=_INFINITE,
-        session_downloaded=_INFINITE,
-        session_uploaded=_INFINITE,
-        free_space=_INFINITE,
-        dht_nodes=_INFINITE,
-        download_rate_limit=_INFINITE,
-        upload_rate_limit=_INFINITE,
-        connected_peers=_INFINITE,
+        global_ratio=str(value),
+        download_speed=value,
+        upload_speed=value,
+        all_time_downloaded=value,
+        all_time_uploaded=value,
+        session_downloaded=value,
+        session_uploaded=value,
+        free_space=value,
+        dht_nodes=value,
+        download_rate_limit=value,
+        upload_rate_limit=value,
+        connected_peers=value,
     )
 
 
@@ -991,22 +994,58 @@ _HASH = make_torrent()["hash"]
         ["torrents", "pause", "--all", "--dry-run"],
         ["explain", "torrent", "--hash", _HASH],
         ["trackers", "status"],
+        ["status", "--format", "json"],
+        ["torrents", "list", "--format", "json"],
+        ["torrents", "stats", "--format", "json"],
     ],
     ids=" ".join,
 )
-def test_a_command_answers_for_infinite_numbers(
-    runner: CliRunner, configure_qbit_backend, command: list[str]
+@pytest.mark.parametrize("value", _NOT_FINITE, ids=str)
+def test_a_command_answers_for_numbers_that_are_not_finite(
+    runner: CliRunner,
+    configure_qbit_backend,
+    command: list[str],
+    value: float,
 ) -> None:
-    configure_qbit_backend(client=_infinite_client())
+    configure_qbit_backend(client=_non_finite_client(value))
 
     result = runner.invoke(app, command)
 
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert result.exit_code < 64, result.output
+    if "json" in command:
+        assert "Infinity" not in result.stdout
+        assert "NaN" not in result.stdout
 
 
-async def test_the_tui_stays_open_on_infinite_numbers() -> None:
-    client = _infinite_client()
+@pytest.mark.parametrize(
+    "selection",
+    [["--ratio-max", "2"], ["--progress-max", "0.5"], ["--incomplete"]],
+    ids=" ".join,
+)
+@pytest.mark.parametrize("value", _NOT_FINITE, ids=str)
+def test_a_bound_never_selects_a_number_that_is_not_finite(
+    runner: CliRunner,
+    configure_qbit_backend,
+    selection: list[str],
+    value: float,
+) -> None:
+    torrent = make_torrent(name="UNKNOWNVALUE", ratio=value, progress=value)
+    configure_qbit_backend(client=FakeQbitClient(torrents=[torrent]))
+
+    result = runner.invoke(
+        app, ["torrents", "pause", *selection, "--dry-run", "--verbose"]
+    )
+
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "UNKNOWNVALUE" not in result.output
+
+
+@pytest.mark.parametrize("value", _NOT_FINITE, ids=str)
+async def test_the_tui_stays_open_on_numbers_that_are_not_finite(
+    value: float,
+) -> None:
+    client = _non_finite_client(value)
     tui = QbitOpsTuiApp(
         client_factory=lambda: client,
         host="http://localhost:8080",
