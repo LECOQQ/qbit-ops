@@ -73,6 +73,15 @@ BRAND_ACCENT: Final = _RESOLVED["primary"]
 BRAND_SECONDARY: Final = _RESOLVED["secondary"]
 """`$secondary`, resolved: inactive tab, idle transfer direction."""
 
+# Health and state, by meaning. ANSI names, not hex: a `Text` style and a
+# markup tag render them through the terminal's own palette. The stale
+# state is not here: it is `$warning`, in the stylesheet and in markup.
+HEALTHY: Final = "green"
+CAUTION: Final = "yellow"
+FAILURE: Final = "red"
+ACTIVE: Final = "cyan"
+UNCLASSIFIED: Final = "magenta"
+
 # `BrandHeader` interpolates per column between these two, which is why
 # they are RGB and why a single variable cannot carry them.
 BRAND_GRADIENT_START: Final = _rgb(BRAND_ACCENT)

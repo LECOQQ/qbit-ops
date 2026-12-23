@@ -38,6 +38,7 @@ from qbit_ops.tui.state import (
     TrackerBreakdown,
     TuiState,
 )
+from qbit_ops.tui.theme import CAUTION, FAILURE, HEALTHY
 
 # One arrow alphabet for the whole page: the arrow carries only the
 # direction, the word beside it carries the state -- the part `↕`
@@ -60,7 +61,7 @@ _ACTIVITY_STYLES: dict[TrackerActivityKind, str] = {
     TrackerActivityKind.SEEDING: UP_RATE_ACCENT,
     TrackerActivityKind.LEECHING: DOWN_RATE_ACCENT,
     TrackerActivityKind.IDLE: IDLE_RATE_STYLE,
-    TrackerActivityKind.ERRORED: "red",
+    TrackerActivityKind.ERRORED: FAILURE,
     TrackerActivityKind.UNKNOWN: IDLE_RATE_STYLE,
 }
 
@@ -134,11 +135,11 @@ _MAX_VALUE_LINES = 2
 # -- it talks to trackers but receives nothing -- and reading it as
 # "Connected" would hide the exact cause of a flat upload graph.
 _CONNECTION_MARKERS: dict[str, tuple[str, str, str]] = {
-    "connected": ("●", "Connected", "bold green"),
-    "firewalled": ("◐", "Firewalled", "bold yellow"),
-    "disconnected": ("○", "Disconnected", "bold red"),
+    "connected": ("●", "Connected", f"bold {HEALTHY}"),
+    "firewalled": ("◐", "Firewalled", f"bold {CAUTION}"),
+    "disconnected": ("○", "Disconnected", f"bold {FAILURE}"),
 }
-_UNKNOWN_CONNECTION_MARKER = ("?", "Unknown", "bold yellow")
+_UNKNOWN_CONNECTION_MARKER = ("?", "Unknown", f"bold {CAUTION}")
 
 _UNAVAILABLE = "unavailable"
 _NOT_COMPUTED = "–"
@@ -277,7 +278,7 @@ def _append_tracker_row(
     _append_rate(text, row.download_rate, DOWN_RATE_ACCENT)
     text.append(
         f" {row.errored:>{_ERR_WIDTH}} ",
-        style="red" if row.errored else IDLE_RATE_STYLE,
+        style=FAILURE if row.errored else IDLE_RATE_STYLE,
     )
     samples = history.tracker(row.key)
     text.append(
