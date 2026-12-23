@@ -62,6 +62,7 @@ from textual.worker import Worker, WorkerState
 import qbit_ops
 import qbit_ops.tui.app
 import qbit_ops.tui.formatting
+from qbit_core.config import CONNECTION_VARIABLES
 from qbit_core.features.explain import (
     Evidence,
     ExplanationFinding,
@@ -6023,7 +6024,12 @@ async def test_down_from_the_last_value_modal_control_wraps_to_the_first() -> (
         assert "value-dialog" not in seen, seen
 
 
-async def test_down_from_the_last_setup_control_wraps_to_the_first() -> None:
+async def test_down_from_the_last_setup_control_wraps_to_the_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A first run has no setting at all: the form opens empty, on the host.
+    for variable in CONNECTION_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
     client = FakeQbitClient(torrents=[])
     app = QbitOpsTuiApp(
         client_factory=lambda: client,
