@@ -1,4 +1,9 @@
-# 🚨 Errors and exit codes
+---
+title: "Exit codes and error messages, for scripts"
+description: "What each qbit-ops exit code means, what goes to stderr, and the structured output to read from a script or a scheduled job."
+---
+
+# Errors and exit codes
 
 Fatal command errors are written to **stderr**. Successful or operational reports are written to **stdout**, including JSON/JSONL/CSV output.
 

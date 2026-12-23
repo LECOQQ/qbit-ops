@@ -1,4 +1,9 @@
-# 🤖 MCP (experimental)
+---
+title: "A read-only MCP server for qBittorrent"
+description: "Let an AI agent look at your qBittorrent library and change nothing: a small, read-only MCP server with bounded answers. Experimental."
+---
+
+# MCP (experimental)
 
 > **MCP dogfood status: experimental / personal.**
 > Not a supported surface. It may be extended, or deleted, depending on

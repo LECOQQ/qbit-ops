@@ -1,4 +1,9 @@
-# 📦 Install
+---
+title: "Install qbit-ops with uv, pipx, Homebrew or Docker"
+description: "Every way to install qbit-ops, the CLI and TUI for qBittorrent: PyPI, Homebrew, Docker, Windows or the install script, then completion and upgrades."
+---
+
+# Install
 
 Requires Python 3.12+ and a qBittorrent instance with the Web UI enabled.
 
