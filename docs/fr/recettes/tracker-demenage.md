@@ -1,0 +1,108 @@
+---
+title: "Suivre un tracker qui a déménagé, dans qBittorrent"
+description: "Le tracker a une nouvelle adresse : remplacez l'ancienne URL sur chaque torrent, ajoutez la nouvelle à côté, ou retirez un tracker mort, avec un aperçu d'abord."
+lang: fr
+translation: recipes/tracker-moved/
+---
+
+# Suivre un tracker qui a déménagé
+
+Un tracker change de domaine, ou ferme, et chaque torrent garde l'ancienne
+adresse. Choisissez la ligne qui correspond, puis prévisualisez et
+appliquez.
+
+| L'ancienne adresse | Commande |
+|---|---|
+| a disparu, une nouvelle la remplace | [`trackers replace`](#-remplacer-lancienne-adresse) |
+| répond encore, une seconde est disponible | [`trackers add-if-present`](#-ajouter-la-nouvelle-à-côté) |
+| est morte, rien ne la remplace | [`trackers remove`](#-retirer-un-tracker-mort) |
+
+Il vous faut qbit-ops [installé](../../INSTALL.md) et connecté
+(`qbit-ops init`). Pour voir les torrents concernés :
+
+```bash
+qbit-ops torrents list --tracker old.example
+```
+
+## 🔁 Remplacer l'ancienne adresse
+
+```bash
+qbit-ops trackers replace \
+  --source old.example \
+  --target "https://new.example/announce/{passkey}"
+```
+
+- `--source` est l'ancien hôte tel que `qbit-ops trackers list` l'affiche,
+  avec son port si l'adresse en a un : `old.example:6969`.
+- `--target` est la nouvelle URL d'annonce, entière. Sur un tracker privé,
+  écrivez `{passkey}` à la place de votre clé : la commande la demande sans
+  l'afficher, vous ne la tapez jamais dans la ligne. Sur un tracker public,
+  donnez l'URL telle quelle.
+
+C'est un aperçu :
+
+```text
+scanned            2418
+matched            2418
+matched source     312
+already had target 4
+would modify       312
+would replace URLs 308
+would remove URLs  4
+status             PREVIEW (dry-run)
+```
+
+Un torrent qui a déjà la nouvelle adresse ne la reçoit pas deux fois :
+l'ancienne lui est seulement retirée. Quand les nombres vous conviennent,
+relancez la même commande avec `--no-dry-run`, et confirmez.
+
+## ➕ Ajouter la nouvelle à côté
+
+```bash
+qbit-ops trackers add-if-present \
+  --source old.example \
+  --target "https://new.example/announce/{passkey}"
+```
+
+Seuls les torrents qui ont l'ancienne adresse reçoivent la nouvelle, et ils
+gardent les deux. Appliquez avec `--no-dry-run`. Quand l'ancienne adresse
+ne répond plus, retirez-la.
+
+## 🧹 Retirer un tracker mort
+
+Enregistrez d'abord l'état actuel. Le fichier contient vos passkeys :
+gardez-le comme un mot de passe.
+
+```bash
+qbit-ops backup export --output before.json
+qbit-ops trackers remove --tracker old.example
+```
+
+La seconde commande est un aperçu. Un torrent privé dont c'est le seul
+tracker ne peut plus s'annoncer nulle part une fois celui-ci retiré.
+Appliquez avec `--no-dry-run`. Si vous changez d'avis,
+`qbit-ops backup restore before.json` prévisualise le retour des trackers
+manquants.
+
+## 🩺 Vérifier
+
+```bash
+qbit-ops torrents reannounce --tracker new.example --no-dry-run
+qbit-ops trackers status --tracker new.example
+```
+
+La première ligne demande à ces torrents de s'annoncer maintenant ; lisez
+la seconde une minute plus tard.
+
+## 🧯 Si la commande refuse
+
+- **« distinct identities matched by this source »** : l'ancien hôte
+  apparaît avec plusieurs URL, souvent une ancienne passkey à côté de
+  l'actuelle. Choisissez-en une avec `--source-index`, ou réduisez la
+  sélection avec un filtre comme `--category sonarr`.
+- **« requires confirmation »**, dans un script : ajoutez `--yes`. Une
+  `{passkey}` se lit alors sur l'entrée standard avec `--passkey-stdin`,
+  comme dans [Changer sa passkey](changer-sa-passkey.md#-depuis-un-script).
+
+Même adresse, nouvelle clé ? [Changer sa passkey](changer-sa-passkey.md)
+suffit.
