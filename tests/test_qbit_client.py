@@ -1844,8 +1844,8 @@ def test_a_key_that_cannot_be_sent_is_a_configuration_error_everywhere(
     bad: str,
 ) -> None:
     """Found at load, before anything is sent, and said as a configuration
-    error (exit code 3) by the commands, the TUI and the MCP server, never
-    as an internal error, and without the key."""
+    error by the commands, the TUI and the MCP server, never as an internal
+    error, and without the key."""
     pytest.importorskip("mcp")
     import qbit_ops.mcp.server as mcp_server
 
@@ -1860,8 +1860,8 @@ def test_a_key_that_cannot_be_sent_is_a_configuration_error_everywhere(
         seen += [result.stdout, result.stderr, _chain(result.exception)]
         shown = result.stdout + result.stderr
         # Each command keeps its own code for a configuration error, as
-        # for a missing host: 3 for `status`, 2 for `doctor`, 1 otherwise.
-        assert result.exit_code == {"status": 3, "doctor": 2}.get(command[0], 1)
+        # for a missing host: 4 for `status`, 2 for `doctor`, 1 otherwise.
+        assert result.exit_code == {"status": 4, "doctor": 2}.get(command[0], 1)
         assert "QBIT_API_KEY" in shown
         assert "Internal error" not in shown
 
