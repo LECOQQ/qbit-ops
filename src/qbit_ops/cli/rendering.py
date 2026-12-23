@@ -928,6 +928,7 @@ _EXPLANATION_SEVERITY_STYLES: dict[ExplanationSeverity, str] = {
     ExplanationSeverity.UNKNOWN: "dim",
 }
 
+
 def render_explanation(report: ExplanationReport) -> None:
     """Render an explanation report as a concise, terminal-friendly narrative.
 
