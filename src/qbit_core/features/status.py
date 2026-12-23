@@ -51,6 +51,8 @@ __all__ = [
     "collect_library_delta",
     "collect_status_snapshot",
     "collect_watched_status",
+    "read_server_versions",
+    "read_transfer_rates",
     "redact_host",
     "shown_host",
     "snapshot_to_csv_rows",
@@ -635,6 +637,21 @@ def snapshot_to_csv_rows(
         rows.append(("alerts", alert.code, alert.message))
 
     return rows
+
+
+def read_transfer_rates(client: Any) -> TransferRates:
+    """The current transfer rates alone. One `transfer_info()` call."""
+    return _transfer_rates_from_data(client.transfer_info())
+
+
+def read_server_versions(client: Any) -> tuple[str | None, str | None]:
+    """qBittorrent's version and its Web API's, each `None` when the
+    client cannot give it. Two calls.
+    """
+    return (
+        _get_optional_value(client, "app_version"),
+        _get_optional_value(client, "app_web_api_version"),
+    )
 
 
 def _transfer_rates_from_data(transfer_info: Any) -> TransferRates:

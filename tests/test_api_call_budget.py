@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
+from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_core.features import status as status_features
@@ -45,12 +46,20 @@ from qbit_core.features.torrents import (
 from qbit_core.features.tracker_status import collect_tracker_status
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
 from qbit_ops.cli import error_boundary
+from qbit_ops.cli.app import app
 from qbit_ops.cli.commands.status import (
     _collect_status_snapshot_for_watch,
     _WatchClient,
 )
+from qbit_ops.cli.completion_live import complete_live_choices
+from qbit_ops.mcp import tools as mcp_tools
 from qbit_ops.tui.state import TuiController
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import (
+    FakeQbitClient,
+    declared_client_methods,
+    make_config,
+    make_torrent,
+)
 
 # Library scans (`torrents_info`) one planning pass is allowed.
 #
@@ -522,56 +531,149 @@ def test_a_shared_session_tui_cycle_rereads_the_library() -> None:
         assert _calls_of(client, controller.refresh) == TUI_REREAD_CYCLE
 
 
-# --- No new per-torrent read ----------------------------------------------
+# --- What each surface's own reads cost ------------------------------------
+
+_ONE = f"{1:040x}"
+
+
+def _controller(client: FakeQbitClient) -> TuiController:
+    return TuiController(client_factory=lambda: client)
+
+
+SURFACE_READS: dict[str, tuple[Callable[[FakeQbitClient], Any], list[str]]] = {
+    "mcp explain": (
+        lambda client: mcp_tools.explain(client, _ONE),
+        ["torrents_info", "torrents_trackers"],
+    ),
+    "mcp explain, blank hash": (
+        lambda client: mcp_tools.explain(client, " "),
+        [],
+    ),
+    "tui instance lists": (
+        lambda client: _controller(client).collect_instance_lists(),
+        ["torrents_categories", "torrents_tags"],
+    ),
+    "tui transfer rates": (
+        lambda client: _controller(client).collect_transfer_rates(),
+        ["transfer_info"],
+    ),
+    "tui tracker details": (
+        lambda client: _controller(client).collect_tracker_details(_ONE),
+        ["torrents_trackers"],
+    ),
+}
+
+
+@pytest.mark.parametrize("surface", SURFACE_READS)
+def test_a_surface_read_costs_what_it_declares(surface: str) -> None:
+    client = _library(torrents=60, embeds_trackers=True)
+    step, calls = SURFACE_READS[surface]
+
+    assert _calls_of(client, lambda: step(client)) == calls
+
+
+def test_a_backup_export_command_asks_each_version_once(
+    configure_qbit_backend,
+) -> None:
+    client = _library(torrents=60, embeds_trackers=True)
+    configure_qbit_backend(client=client)
+
+    result = CliRunner().invoke(app, ["backup", "export", "--format", "json"])
+
+    assert result.exit_code == 0
+    assert [name for name, _, _ in client.calls] == [
+        "app_version",
+        "app_web_api_version",
+        "torrents_info",
+        "app_preferences",
+    ]
+
+
+def test_a_completion_probe_costs_two_calls(configure_qbit_backend) -> None:
+    client = _library(torrents=60, embeds_trackers=True)
+    configure_qbit_backend(
+        client=client, config=make_config(host="http://qbit.example:8080")
+    )
+
+    complete_live_choices("categories")("")
+
+    assert [name for name, _, _ in client.calls] == [
+        "torrents_categories",
+        "torrents_tags",
+    ]
+
+
+# --- Where the client is called --------------------------------------------
 
 _SOURCES = Path(__file__).resolve().parent.parent / "src"
 _INSPECTION = "qbit_core/shared/inspection.py"
+# The one module of a surface that calls the client itself.
+_APP_SERVICES = "qbit_ops/app_services.py"
 
-# Every other place naming `torrents_trackers`, as (file, function).
+# The raw read and the feature function that is nothing but it.
+_PER_TORRENT_NAMES = {"torrents_trackers", "read_torrent_trackers"}
+
+# Every other place naming one of them, as (file, function).
 PER_TORRENT_READS: dict[tuple[str, str], str] = {
     ("qbit_core/features/torrents.py", "inspect_torrent"): (
         "one torrent, resolved from a prefix"
     ),
-    ("qbit_core/features/explain.py", "explain_torrent"): (
-        "one torrent, resolved from a prefix"
+    ("qbit_core/features/torrents.py", "read_torrent_trackers"): (
+        "one torrent, named by its hash"
     ),
-    ("qbit_ops/mcp/tools.py", "explain"): "one torrent, named by its hash",
+    ("qbit_core/features/explain.py", "_explain_listed_torrent"): (
+        "one torrent, already resolved"
+    ),
     ("qbit_ops/tui/state.py", "TuiController.collect_tracker_details"): (
         "the one torrent whose details are open"
     ),
 }
 
 
-def _functions_naming_torrents_trackers(
-    node: ast.AST, scope: tuple[str, ...] = ()
+def _names_a_method(node: ast.AST, names: set[str]) -> bool:
+    """Whether `node` is `x.name`, a bare `name`, or a call handing a
+    client and `"name"` to `getattr` or to a helper doing it."""
+    if isinstance(node, ast.Attribute):
+        return node.attr in names
+    if isinstance(node, ast.Name):
+        return node.id in names
+    if not isinstance(node, ast.Call):
+        return False
+    arguments = [ast.unparse(argument) for argument in node.args]
+    reaches_an_object = (
+        isinstance(node.func, ast.Name) and node.func.id == "getattr"
+    ) or any("client" in argument for argument in arguments)
+    return reaches_an_object and any(
+        isinstance(argument, ast.Constant) and argument.value in names
+        for argument in node.args
+    )
+
+
+def _functions_naming(
+    node: ast.AST, names: set[str], scope: tuple[str, ...] = ()
 ) -> set[str]:
-    """Name each function reading `.torrents_trackers`, or its name as a
-    `getattr` string."""
+    """Name each function of `node` naming one of `names`."""
     found: set[str] = set()
     for child in ast.iter_child_nodes(node):
-        direct = (
-            isinstance(child, ast.Attribute)
-            and child.attr == "torrents_trackers"
-        )
-        indirect = (
-            isinstance(child, ast.Call)
-            and isinstance(child.func, ast.Name)
-            and child.func.id == "getattr"
-            and any(
-                isinstance(argument, ast.Constant)
-                and argument.value == "torrents_trackers"
-                for argument in child.args
-            )
-        )
-        if direct or indirect:
+        if _names_a_method(child, names):
             found.add(".".join(scope))
         is_scope = isinstance(
             child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
         )
-        found |= _functions_naming_torrents_trackers(
-            child, (*scope, child.name) if is_scope else scope
+        found |= _functions_naming(
+            child, names, (*scope, child.name) if is_scope else scope
         )
     return found
+
+
+def _sites_naming(names: set[str]) -> set[tuple[str, str]]:
+    return {
+        (path.relative_to(_SOURCES).as_posix(), function)
+        for path in _SOURCES.rglob("*.py")
+        for function in _functions_naming(
+            ast.parse(path.read_text(encoding="utf-8")), names
+        )
+    }
 
 
 def test_torrents_trackers_is_only_read_where_listed() -> None:
@@ -579,13 +681,49 @@ def test_torrents_trackers_is_only_read_where_listed() -> None:
     it when the library read already carried the trackers. A new site
     fails here, and so does an entry that no longer reads."""
     found = {
-        (path.relative_to(_SOURCES).as_posix(), function)
-        for path in _SOURCES.rglob("*.py")
-        if path.relative_to(_SOURCES).as_posix() != _INSPECTION
-        for function in _functions_naming_torrents_trackers(
-            ast.parse(path.read_text(encoding="utf-8"))
-        )
+        site
+        for site in _sites_naming(_PER_TORRENT_NAMES)
+        if site[0] != _INSPECTION
     }
 
     assert found - set(PER_TORRENT_READS) == set(), "new per-torrent read"
     assert set(PER_TORRENT_READS) - found == set(), "exception to remove"
+
+
+def test_a_surface_reaches_the_client_only_through_a_feature() -> None:
+    """A call to the client from `qbit_ops` belongs to
+    `app_services.py`; anything else goes through `features/`."""
+    found = {
+        site
+        for site in _sites_naming(declared_client_methods())
+        if site[0].startswith("qbit_ops/") and site[0] != _APP_SERVICES
+    }
+
+    assert found == set(), "call the client from features/"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "client.torrents_info()",
+        "read = client.app_version",
+        'getattr(source, "transfer_info")',
+        'optional_value(client, "app_web_api_version")',
+    ],
+)
+def test_the_client_call_guard_sees_a_call(source: str) -> None:
+    assert _functions_naming(ast.parse(source), declared_client_methods())
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'validate_format_support("torrents_categories", output_format)',
+        'FORMATS = {"torrents_categories": 1}',
+        "list_torrent_snapshots(client)",
+    ],
+)
+def test_the_client_call_guard_ignores_what_calls_nothing(
+    source: str,
+) -> None:
+    assert not _functions_naming(ast.parse(source), declared_client_methods())

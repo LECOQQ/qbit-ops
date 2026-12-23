@@ -17,17 +17,15 @@ from typing import Any
 from qbit_core.features.explain import (
     NextAction,
     NextStep,
-    build_torrent_explanation,
+    explain_torrent_by_hash,
 )
 from qbit_core.features.stats import collect_torrent_stats
 from qbit_core.features.status import collect_status_snapshot
 from qbit_core.features.torrents import (
     build_torrent_filter,
-    get_safe_tracker_details,
     list_torrent_snapshots,
     select_torrents,
 )
-from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.shared.selection import SelectionRequest
 from qbit_core.shared.torrent_states import TorrentSnapshot
 
@@ -232,40 +230,10 @@ def inspect_torrent(client: Any, torrent_hash: str) -> dict[str, Any] | None:
 
 
 def explain(client: Any, torrent_hash: str) -> dict[str, Any] | None:
-    """Why one torrent is in its current state.
-
-    Resolves the hash narrowly instead of calling
-    `qbit_core.features.explain.explain_torrent`: that entry point
-    scans the whole library because the CLI's `explain` accepts a hash
-    *prefix*, a capability this signature -- always a full infohash --
-    never uses. Calls `build_torrent_explanation`, the same pure rule
-    catalogue `explain_torrent` itself delegates to once it has
-    resolved a torrent: there is still exactly one diagnostic engine,
-    never a second one here.
-    """
-    wanted = torrent_hash.strip().lower()
-    matches = client.torrents_info(torrent_hashes=[wanted]) if wanted else []
-    torrent = next(
-        (
-            item
-            for item in matches
-            if get_field_as_string(item, "hash").lower() == wanted
-        ),
-        None,
-    )
-    if torrent is None:
+    """Why one torrent is in its current state."""
+    report = explain_torrent_by_hash(client, torrent_hash)
+    if report is None:
         return None
-
-    resolved_hash = get_field_as_string(torrent, "hash")
-    try:
-        raw_trackers = list(client.torrents_trackers(resolved_hash))
-        safe_tracker_details: list[dict[str, Any]] | None = (
-            get_safe_tracker_details(raw_trackers)
-        )
-    except Exception:
-        safe_tracker_details = None
-
-    report = build_torrent_explanation(torrent, safe_tracker_details)
     return {
         "target": report.target_identity,
         "severity": str(report.overall_severity),

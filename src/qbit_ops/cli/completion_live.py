@@ -31,7 +31,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from qbit_core.features.status import shown_host
-from qbit_core.features.torrents import known_tags
+from qbit_core.features.torrents import known_categories, known_tags
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.completion_cache import (
     mark_cold_start_probe_failed,
@@ -110,7 +110,7 @@ def _cold_start_probe() -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     def _attempt() -> None:
         try:
             client = error_boundary.create_qbit_client()
-            categories = tuple(sorted(client.torrents_categories()))
+            categories = known_categories(client)
             tags = known_tags(client)
         except Exception as error:  # noqa: BLE001 - any failure -> probe failed
             outcome["error"] = error

@@ -36,6 +36,7 @@ from qbit_core.features.status import (
     InstanceStats,
     StatusSnapshot,
     TransferRates,
+    read_transfer_rates,
 )
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
@@ -44,7 +45,10 @@ from qbit_core.features.torrents import (
     build_bulk_action_plan_from_snapshot,
     get_peer_discovery_details,
     get_safe_tracker_details,
+    known_categories,
     known_tags,
+    read_torrent_items,
+    read_torrent_trackers,
     select_torrents_from_items,
 )
 from qbit_core.features.trackers import (
@@ -55,7 +59,6 @@ from qbit_core.qbit.client import is_refused_login
 from qbit_core.qbit.fields import (
     get_field_as_int,
     get_field_as_string,
-    get_transfer_rates,
 )
 from qbit_core.qbit.protocols import QbitClient
 from qbit_core.shared.execution import MutationStatus
@@ -955,13 +958,10 @@ class TuiController:
 
         Called once at startup and once more after a mutation that can
         widen either set (`category_set` with creation, `tag_add`) --
-        never on a timer. `torrents_categories()` is called directly,
-        with no wrapper, matching every other call site in `qbit_core`;
-        `known_tags()` exists because unlike categories, there was no
-        read primitive for tags at all before this needed one.
+        never on a timer.
         """
         with self._remote_operation() as client:
-            categories = tuple(sorted(client.torrents_categories()))
+            categories = known_categories(client)
             tags = known_tags(client)
         return categories, tags
 
@@ -981,11 +981,7 @@ class TuiController:
         cheapest call qBittorrent offers.
         """
         with self._remote_operation() as client:
-            download, upload = get_transfer_rates(client.transfer_info())
-        return TransferRates(
-            download_bytes_per_second=download,
-            upload_bytes_per_second=upload,
-        )
+            return read_transfer_rates(client)
 
     def open_rate_slot(self) -> int:
         """Advance the graph one second. UI-thread only, zero API calls.
@@ -1220,7 +1216,7 @@ class TuiController:
         """
         with self._remote_operation(still_wanted) as client:
             return FreshTorrentRead(
-                torrents=list(client.torrents_info()),
+                torrents=read_torrent_items(client),
                 taken_at=datetime.now(UTC),
                 client_identity=self._client_identity,
             )
@@ -1453,7 +1449,7 @@ class TuiController:
         thread, which also enforces the stale-result guard.
         """
         with self._remote_operation() as client:
-            return client.torrents_trackers(torrent_hash)
+            return read_torrent_trackers(client, torrent_hash)
 
     def apply_tracker_details_success(
         self,

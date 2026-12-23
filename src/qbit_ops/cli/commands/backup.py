@@ -18,6 +18,7 @@ from qbit_core.features.backup import (
     redact_backup_diff,
     write_export_file,
 )
+from qbit_core.features.status import read_server_versions
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import private_mode_note
 from qbit_ops import __version__
@@ -35,19 +36,6 @@ backup_app = typer.Typer(
     help="Export and compare qBittorrent state; restore categories, tags "
     "and trackers."
 )
-
-
-def _get_optional_client_value(client: Any, method_name: str) -> str:
-    method = getattr(client, method_name, None)
-    if method is None:
-        return "unknown"
-
-    try:
-        value = method()
-    except Exception:
-        return "unknown"
-
-    return str(value)
 
 
 def _exit_if_backup_diff(report: dict[str, Any]) -> None:
@@ -115,17 +103,18 @@ def export_backup(
         with rendering.transient_spinner(
             "Collecting backup data...", enabled=enabled
         ):
+            qbittorrent_version, web_api_version = read_server_versions(client)
             state = export_instance_state(
                 client=client,
                 config=config,
                 qbit_ops_version=__version__,
-                qbittorrent_version=_get_optional_client_value(
-                    client,
-                    "app_version",
+                qbittorrent_version=(
+                    "unknown"
+                    if qbittorrent_version is None
+                    else qbittorrent_version
                 ),
-                web_api_version=_get_optional_client_value(
-                    client,
-                    "app_web_api_version",
+                web_api_version=(
+                    "unknown" if web_api_version is None else web_api_version
                 ),
                 match_mode=match.value,
             )
