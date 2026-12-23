@@ -34,7 +34,7 @@ import ast
 import asyncio
 import re
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import sleep
 from typing import Any, cast
@@ -9540,3 +9540,84 @@ async def test_no_radio_chrome_glyph_reaches_the_rendered_screen() -> None:
         for button in sort_set.query(RadioButton):
             assert button.BUTTON_LEFT == ""
             assert button.BUTTON_RIGHT == ""
+
+
+async def test_reopening_a_date_filter_and_applying_it_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = datetime(2024, 1, 2, tzinfo=UTC)
+    clock = [start]
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return clock[0]
+
+    monkeypatch.setattr("qbit_ops.tui.filter_form.datetime", _Clock)
+    bound = int((start - timedelta(hours=12)).timestamp())
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash="a" * 40, name="Older", added_on=bound - 60),
+            make_torrent(hash="b" * 40, name="Newer", added_on=bound + 60),
+        ]
+    )
+    app = _app(client)
+
+    def marks() -> tuple[str, str]:
+        pending = app.screen.query_one(".f-pending", Static)
+        dialog = app.screen.query_one("#filters-dialog")
+        return str(pending.content), str(dialog.border_title)
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("f")
+        await pilot.pause()
+        app.screen.query_one("#f-added_min", Input).value = "12h"
+        await pilot.pause()
+        await _apply_filters_and_close(app, pilot)
+        applied = app.controller.state.filters
+        assert _visible_names(app) == ["Older"]
+
+        clock[0] += timedelta(hours=1)
+        await pilot.press("f")
+        await pilot.pause()
+        field = app.screen.query_one("#f-added_min", Input)
+        assert field.value == "13h"
+        clock[0] += timedelta(minutes=5)
+        await pilot.press("pagedown")
+        await pilot.pause()
+        pending, tabs = marks()
+        assert pending == "" and "*" not in tabs
+
+        for _ in range(2):
+            await pilot.press("enter")
+            await pilot.pause()
+            clock[0] += timedelta(minutes=5)
+            await pilot.press("pagedown")
+            await pilot.pause()
+            assert app.controller.state.filters == applied
+            assert _visible_names(app) == ["Older"]
+            pending, tabs = marks()
+            assert pending == "" and "*" not in tabs
+
+        # A new date is read at Apply, then held like a reopened one.
+        field.value = "2d"
+        await pilot.pause()
+        pending, tabs = marks()
+        assert pending != "" and "*" in tabs
+        await pilot.press("enter")
+        await pilot.pause()
+        edited = app.controller.state.filters
+        assert edited.added.max == clock[0] - timedelta(days=2)
+        clock[0] += timedelta(minutes=5)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.controller.state.filters == edited
+        pending, tabs = marks()
+        assert pending == "" and "*" not in tabs
+
+        await pilot.press("ctrl+r")
+        await pilot.pause()
+        pending, tabs = marks()
+        assert pending != "" and "*" in tabs

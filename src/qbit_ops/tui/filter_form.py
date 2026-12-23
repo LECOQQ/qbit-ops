@@ -16,8 +16,9 @@ added there cannot be silently left unclassified).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.shared.parsers import format_exact_duration
@@ -37,19 +38,43 @@ def _given(text: str) -> str | None:
     return text.strip() or None
 
 
-def _format_ago(moment: datetime | None, *, now: datetime) -> str:
-    """Best-effort reverse rendering: whole days since `now`.
+def _format_ago(
+    moment: datetime | None, *, now: datetime, round_up: bool
+) -> str:
+    """The time from `moment` to `now`, as `parse_duration` reads it.
 
-    Lossy on purpose -- the original typed unit ("2w" vs "14d") is not
-    recoverable from an absolute timestamp, and none of this feature's
-    acceptance criteria depend on round-tripping it. Only used to
-    pre-fill the fields when a `FiltersScreen` opens on an
-    already-applied filter.
+    Round up an "at least" bound and down a "within" one, so that the
+    fraction of a second dropped never widens the selection. A moment
+    still ahead of `now` reads `0s`.
     """
     if moment is None:
         return ""
-    days = round((now - moment).total_seconds() / 86400)
-    return f"{days}d"
+    elapsed, second = now - moment, timedelta(seconds=1)
+    seconds = -(-elapsed // second) if round_up else elapsed // second
+    return format_exact_duration(max(seconds, 0))
+
+
+# Each date field of the form, and the `TorrentFilter` bound it stands
+# for: "at least N ago" is the upper end of a window.
+_DATE_BOUNDS: dict[
+    str,
+    tuple[
+        Literal["added", "completed_at", "last_activity"],
+        Literal["min", "max"],
+    ],
+] = {
+    "added_min": ("added", "max"),
+    "added_max": ("added", "min"),
+    "completed_at_min": ("completed_at", "max"),
+    "completed_at_max": ("completed_at", "min"),
+    "last_activity_min": ("last_activity", "max"),
+    "last_activity_max": ("last_activity", "min"),
+}
+
+
+def _date_bound(filters: TorrentFilter, name: str) -> datetime | None:
+    family, edge = _DATE_BOUNDS[name]
+    return getattr(getattr(filters, family), edge)
 
 
 @dataclass
@@ -99,6 +124,30 @@ class FiltersDraft:
     # -- trackers (the one exposed field; the other three are CLI-only)
     no_trackers: bool = False
 
+    def __post_init__(self) -> None:
+        # Not a dataclass field, which would make it a form control.
+        self._kept_dates: dict[str, tuple[str, datetime]] = {}
+
+    def keep_dates(self, filters: TorrentFilter) -> None:
+        """Tie each date's current text to its bound in `filters`.
+
+        `to_filter` then returns that very bound for as long as the text
+        is left alone, however much time has passed.
+        """
+        self._kept_dates = {
+            name: (getattr(self, name), bound)
+            for name in _DATE_BOUNDS
+            if (bound := _date_bound(filters, name)) is not None
+        }
+
+    def date_edited(self, name: str, applied: TorrentFilter) -> bool:
+        """Whether applying date field `name` would move `applied`'s bound."""
+        text = getattr(self, name)
+        bound = _date_bound(applied, name)
+        if bound is None:
+            return text != ""
+        return self._kept_dates.get(name) != (text, bound)
+
     def to_filter(self, *, now: datetime | None = None) -> TorrentFilter:
         """Parse every field and assemble one validated `TorrentFilter`.
 
@@ -107,6 +156,37 @@ class FiltersDraft:
         `build_torrent_filter` already raises, never reformulated here.
         """
         moment = now or datetime.now(tz=UTC)
+        kept = {
+            name: bound
+            for name, (text, bound) in self._kept_dates.items()
+            if getattr(self, name) == text
+        }
+
+        def typed(name: str) -> str | None:
+            return None if name in kept else _given(getattr(self, name))
+
+        ranges = parse_selector_ranges(
+            ratio_min=_given(self.ratio_min),
+            ratio_max=_given(self.ratio_max),
+            size_min=_given(self.size_min),
+            size_max=_given(self.size_max),
+            progress_min=_given(self.progress_min),
+            progress_max=_given(self.progress_max),
+            uploaded_min=_given(self.uploaded_min),
+            uploaded_max=_given(self.uploaded_max),
+            seeded_for=_given(self.seeded_for),
+            older_than=typed("added_min"),
+            newer_than=typed("added_max"),
+            completed_before=typed("completed_at_min"),
+            completed_within=typed("completed_at_max"),
+            inactive_for=typed("last_activity_min"),
+            active_within=typed("last_activity_max"),
+            now=moment,
+        )
+        # Before the validation below, which compares the two ends.
+        for name, bound in kept.items():
+            family, edge = _DATE_BOUNDS[name]
+            ranges[family] = replace(ranges[family], **{edge: bound})
 
         return build_torrent_filter(
             categories=_csv(self.categories),
@@ -133,24 +213,7 @@ class FiltersDraft:
                 if self.private == 1
                 else (False if self.private == 2 else None)
             ),
-            **parse_selector_ranges(
-                ratio_min=_given(self.ratio_min),
-                ratio_max=_given(self.ratio_max),
-                size_min=_given(self.size_min),
-                size_max=_given(self.size_max),
-                progress_min=_given(self.progress_min),
-                progress_max=_given(self.progress_max),
-                uploaded_min=_given(self.uploaded_min),
-                uploaded_max=_given(self.uploaded_max),
-                seeded_for=_given(self.seeded_for),
-                older_than=_given(self.added_min),
-                newer_than=_given(self.added_max),
-                completed_before=_given(self.completed_at_min),
-                completed_within=_given(self.completed_at_max),
-                inactive_for=_given(self.last_activity_min),
-                active_within=_given(self.last_activity_max),
-                now=moment,
-            ),
+            **ranges,
         )
 
     @classmethod
@@ -158,10 +221,19 @@ class FiltersDraft:
         cls, filters: TorrentFilter, *, now: datetime | None = None
     ) -> FiltersDraft:
         """The reverse rendering, used to pre-fill an already-applied
-        filter when `FiltersScreen` opens. See `_format_ago` for the
-        one lossy corner of this round-trip."""
+        filter when `FiltersScreen` opens. Dates read as the time
+        elapsed since their bound, which `keep_dates` holds on to."""
         moment = now or datetime.now(tz=UTC)
-        return cls(
+
+        def ago(name: str) -> str:
+            # A `*_min` field is an "at least" bound, a `*_max` a "within".
+            return _format_ago(
+                _date_bound(filters, name),
+                now=moment,
+                round_up=name.endswith("_min"),
+            )
+
+        draft = cls(
             categories=_join(filters.categories),
             categories_excluded=_join(filters.categories_excluded),
             tags_any=_join(filters.tags.any_of),
@@ -199,19 +271,17 @@ class FiltersDraft:
             progress_max=_percent_str(filters.progress.max),
             uploaded_min=_str(filters.uploaded.min),
             uploaded_max=_str(filters.uploaded.max),
-            added_min=_format_ago(filters.added.max, now=moment),
-            added_max=_format_ago(filters.added.min, now=moment),
-            completed_at_min=_format_ago(filters.completed_at.max, now=moment),
-            completed_at_max=_format_ago(filters.completed_at.min, now=moment),
-            last_activity_min=_format_ago(
-                filters.last_activity.max, now=moment
-            ),
-            last_activity_max=_format_ago(
-                filters.last_activity.min, now=moment
-            ),
+            added_min=ago("added_min"),
+            added_max=ago("added_max"),
+            completed_at_min=ago("completed_at_min"),
+            completed_at_max=ago("completed_at_max"),
+            last_activity_min=ago("last_activity_min"),
+            last_activity_max=ago("last_activity_max"),
             seeded_for=_duration_str(filters.seeding_time.min),
             no_trackers=filters.has_trackers is False,
         )
+        draft.keep_dates(filters)
+        return draft
 
 
 def _str(value: object | None) -> str:
@@ -300,10 +370,16 @@ def pane_has_pending_edits(
     """Whether `pane`'s fields in `draft` differ from `applied`, once
     rendered back to the same string/tri-state shape -- the `*`
     marker. Compared as strings/ints, never by parsing `draft`: an
-    invalid draft (mid-typo) must still be able to show as pending."""
+    invalid draft (mid-typo) must still be able to show as pending.
+    A date is compared to the text it was kept with instead, since its
+    rendering moves with the clock (`FiltersDraft.date_edited`)."""
     baseline = FiltersDraft.from_filter(applied)
     return any(
-        getattr(draft, name) != getattr(baseline, name)
+        (
+            draft.date_edited(name, applied)
+            if name in _DATE_BOUNDS
+            else getattr(draft, name) != getattr(baseline, name)
+        )
         for name in PANE_FIELDS[pane]
     )
 
