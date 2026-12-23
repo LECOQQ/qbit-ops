@@ -29,6 +29,7 @@ from qbit_ops.cli.rendering import (
     print_error,
     print_warning,
 )
+from qbit_ops.cli.wording import cli_message
 from qbit_ops.config import (
     ConfigError,
     load_qbit_config,
@@ -83,7 +84,10 @@ def catch_internal_errors(
             )
             raise typer.Exit(code=ExitCode.ERROR) from error
         except Exception as error:
-            message = f"Internal error: {type(error).__name__}: {error}"
+            # A refusal that no command catches still names the CLI's flags.
+            message = (
+                f"Internal error: {type(error).__name__}: {cli_message(error)}"
+            )
             record_app_error(
                 AppError(
                     category=ErrorCategory.INTERNAL,

@@ -15,6 +15,7 @@ __all__ = [
     "QbitAuthenticationError",
     "QbitBannedError",
     "QbitConnectionError",
+    "RefusalCode",
     "require_non_blank",
 ]
 
@@ -53,8 +54,51 @@ class QbitCoreError(Exception):
     """Base class for every domain exception `qbit_core` raises."""
 
 
+class RefusalCode(StrEnum):
+    """Name a refusal that a surface may word in its own terms.
+
+    The comment on each member lists the `details` it comes with.
+    """
+
+    EXCLUSIVE_CRITERIA = "exclusive_criteria"  # first, second
+    UNKNOWN_STATE = "unknown_state"  # value, excluded, supported
+    UNKNOWN_TRACKER_HEALTH = "unknown_tracker_health"  # value, supported
+    BLANK_TRACKER = "blank_tracker"  # excluded
+    UNKNOWN_SORT_FIELD = "unknown_sort_field"  # value, supported
+    IMPOSSIBLE_RANGE = "impossible_range"  # criterion, minimum, maximum
+    EMPTY_TIME_WINDOW = "empty_time_window"  # criterion
+    REQUIRED_AND_EXCLUDED = "required_and_excluded"  # criterion, value
+    NO_TRACKER_WITH_TRACKER = "no_tracker_with_tracker"
+    NO_TRACKER_WITH_EXCLUSION = "no_tracker_with_exclusion"
+    NO_TRACKER_WITH_HEALTH = "no_tracker_with_health"
+    INVALID_NAME_PATTERN = "invalid_name_pattern"  # reason
+    HASH_NOT_ALONE = "hash_not_alone"
+    ALL_NOT_ALONE = "all_not_alone"
+    NO_SELECTOR = "no_selector"
+    SEARCH_NEEDS_NO_TRACKER = "search_needs_no_tracker"  # fields
+    REPORT_CANNOT_EXCLUDE = "report_cannot_exclude"
+    AMBIGUOUS_SOURCE = "ambiguous_source"  # listing
+    SOURCE_INDEX_OUT_OF_RANGE = "source_index_out_of_range"  # index, count
+
+
 class InvalidInputError(QbitCoreError, ValueError):
-    """Report a locally-invalid request, raised before any API call."""
+    """Report a locally-invalid request, raised before any API call.
+
+    `str(error)` uses terms no surface owns. A surface with words of its
+    own for a refusal reads `code` and `details` instead.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: RefusalCode | None = None,
+        **details: object,
+    ) -> None:
+        """Keep the neutral message, its code and its data."""
+        super().__init__(message)
+        self.code = code
+        self.details = details
 
 
 class QbitConnectionError(QbitCoreError, RuntimeError):

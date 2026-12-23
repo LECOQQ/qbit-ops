@@ -14,7 +14,7 @@ from difflib import get_close_matches
 from enum import StrEnum
 from typing import Any, Literal
 
-from qbit_core.errors import InvalidInputError
+from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.features.trackers import (
     TrackerHealth,
     classify_raw_tracker_status,
@@ -184,10 +184,18 @@ def build_torrent_filter(
 
     Bounded families arrive as `Range` objects holding resolved values.
     """
-    if completed and incomplete:
-        raise ValueError("Use --completed or --incomplete, not both.")
-    if active and inactive:
-        raise ValueError("Use --active or --inactive, not both.")
+    for first, second, both in (
+        ("completed", "incomplete", completed and incomplete),
+        ("active", "inactive", active and inactive),
+    ):
+        if both:
+            raise InvalidInputError(
+                f"A torrent filter cannot ask for both {first} and {second} "
+                "torrents.",
+                code=RefusalCode.EXCLUSIVE_CRITERIA,
+                first=first,
+                second=second,
+            )
 
     filters = TorrentFilter(
         categories=normalize_tokens(categories),
@@ -202,22 +210,18 @@ def build_torrent_filter(
         name_contains=normalize_tokens(name_contains),
         name_excluded=normalize_tokens(name_excluded),
         name_regex=name_regex,
-        states=_normalize_states(states, option="--state"),
-        states_excluded=_normalize_states(
-            states_excluded, option="--exclude-state"
-        ),
+        states=_normalize_states(states, excluded=False),
+        states_excluded=_normalize_states(states_excluded, excluded=True),
         trackers=tuple(
             dict.fromkeys(
-                _normalize_tracker_host_option(wanted, option="--tracker")
+                _normalize_tracker_host_filter(wanted, excluded=False)
                 for wanted in trackers
             )
         ),
         trackers_excluded=tuple(
             dict.fromkeys(
-                _normalize_tracker_host_option(
-                    excluded, option="--exclude-tracker"
-                )
-                for excluded in trackers_excluded
+                _normalize_tracker_host_filter(unwanted, excluded=True)
+                for unwanted in trackers_excluded
             )
         ),
         has_trackers=has_trackers,
@@ -241,7 +245,7 @@ def build_torrent_filter(
 
 
 def _normalize_states(
-    states: Sequence[str], *, option: str
+    states: Sequence[str], *, excluded: bool
 ) -> tuple[TorrentStateGroup, ...]:
     """Validate state tokens against the one public vocabulary."""
     normalized: list[TorrentStateGroup] = []
@@ -249,9 +253,13 @@ def _normalize_states(
         candidate = state.strip().lower()
         if candidate not in STATE_FILTER_VALUES:
             supported = ", ".join(sorted(STATE_FILTER_VALUES))
-            raise ValueError(
-                f"Unknown {option} value '{state}'. Supported values: "
-                f"{supported}."
+            kind = "excluded torrent state" if excluded else "torrent state"
+            raise InvalidInputError(
+                f"Unknown {kind} '{state}'. Supported values: {supported}.",
+                code=RefusalCode.UNKNOWN_STATE,
+                value=state,
+                excluded=excluded,
+                supported=supported,
             )
         if candidate not in normalized:
             normalized.append(candidate)  # type: ignore[arg-type]
@@ -270,17 +278,21 @@ def _normalize_tracker_health(values: Sequence[str]) -> tuple[str, ...]:
     for value in values:
         candidate = value.strip().lower()
         if candidate not in supported:
-            raise ValueError(
-                f"Unknown --tracker-health value '{value}'. Supported "
-                f"values: {', '.join(sorted(supported))}."
+            listed = ", ".join(sorted(supported))
+            raise InvalidInputError(
+                f"Unknown tracker health '{value}'. Supported values: "
+                f"{listed}.",
+                code=RefusalCode.UNKNOWN_TRACKER_HEALTH,
+                value=value,
+                supported=listed,
             )
         if candidate not in normalized:
             normalized.append(candidate)
     return tuple(normalized)
 
 
-def _normalize_tracker_host_option(value: str, *, option: str) -> str:
-    """Reduce one tracker option value to a bare `host[:port]`.
+def _normalize_tracker_host_filter(value: str, *, excluded: bool) -> str:
+    """Reduce one tracker filter value to a bare `host[:port]`.
 
     Accepting a full announce URL is a convenience, but only its host
     and port survive -- which is also what keeps a passkey out of the
@@ -288,7 +300,12 @@ def _normalize_tracker_host_option(value: str, *, option: str) -> str:
     """
     normalized = normalize_tracker_host(value)
     if normalized == "":
-        raise ValueError(f"{option} must not be empty or whitespace-only.")
+        kind = "excluded tracker" if excluded else "tracker to match"
+        raise InvalidInputError(
+            f"The {kind} must not be empty or whitespace-only.",
+            code=RefusalCode.BLANK_TRACKER,
+            excluded=excluded,
+        )
     return normalized
 
 
@@ -473,10 +490,12 @@ def search_torrents(
     """
     validate_search_query(query)
     if filters.requires_inspection:
+        fields = ", ".join(INSPECTION_ONLY_FILTER_FIELDS)
         raise InvalidInputError(
-            "torrents search does not support tracker-derived filters "
-            f"({', '.join(INSPECTION_ONLY_FILTER_FIELDS)}); use "
-            "`torrents list` for those criteria instead."
+            "Searching by name does not support tracker-derived filters "
+            f"({fields}); use select_torrents for those criteria instead.",
+            code=RefusalCode.SEARCH_NEEDS_NO_TRACKER,
+            fields=fields,
         )
 
     all_torrents = list(client.torrents_info())

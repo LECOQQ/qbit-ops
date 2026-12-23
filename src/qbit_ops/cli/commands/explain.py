@@ -17,6 +17,7 @@ from qbit_ops.cli.exit_codes import ExplainExitCode
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import REPORT_TRACKER_FILTER_HELP
 from qbit_ops.cli.validation import format_metavar, validate_format_support
+from qbit_ops.cli.wording import with_cli_commands
 
 explain_app = typer.Typer(
     help="Explain torrent or tracker state using deterministic evidence."
@@ -85,7 +86,9 @@ def explain_torrent_command(
             typer.echo(f"No torrent found for hash prefix: {torrent_hash}")
         raise typer.Exit(code=ExplainExitCode.TARGET_UNAVAILABLE)
 
-    rendering.render_explanation_report(report, output_format)
+    rendering.render_explanation_report(
+        with_cli_commands(report), output_format
+    )
     raise typer.Exit(code=explanation_exit_code(report.overall_severity))
 
 
@@ -145,5 +148,7 @@ def explain_tracker_command(
             typer.echo(f"No observations found for tracker: {normalized}")
         raise typer.Exit(code=ExplainExitCode.TARGET_UNAVAILABLE)
 
-    rendering.render_explanation_report(report, output_format)
+    rendering.render_explanation_report(
+        with_cli_commands(report), output_format
+    )
     raise typer.Exit(code=explanation_exit_code(report.overall_severity))

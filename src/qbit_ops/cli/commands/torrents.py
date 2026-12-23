@@ -129,6 +129,7 @@ from qbit_ops.cli.validation import (
     validate_sort_option,
     validate_tag_names,
 )
+from qbit_ops.cli.wording import cli_message
 
 _TABLE_JSON = format_metavar("torrents_pause")
 
@@ -234,7 +235,7 @@ def _build_selection_request(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     return SelectionRequest(
         torrent_hash=validated_hash, select_all=select_all, filters=filters
@@ -284,7 +285,7 @@ def _run_bulk_torrent_action(
     try:
         validate_selection_request(request)
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -319,13 +320,13 @@ def _run_bulk_torrent_action(
     except CategoryNotFoundError as error:
         error_boundary.fail(f"{error} Use --create to create it.")
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     def _apply() -> None:
         try:
             apply_bulk_torrent_action(client, plan)
         except RuntimeError as error:
-            error_boundary.fail(str(error))
+            error_boundary.fail(cli_message(error))
 
     machine_readable = output_format == OutputFormat.json
     # `run_mutation` owns the status: it is the only thing that knows
@@ -510,7 +511,7 @@ def list_qbit_torrents(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         output_format=output_format,
@@ -661,7 +662,7 @@ def show_torrent_stats(
     try:
         validate_stats_request(request)
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         output_format=output_format,
@@ -862,7 +863,7 @@ def inspect_qbit_torrent(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     selectors = [
         torrent_hash is not None,
@@ -1073,7 +1074,7 @@ def search_qbit_torrents(
             active_within=active_within,
         )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     enabled = rendering.progress_enabled(
         output_format=output_format,
@@ -1089,7 +1090,7 @@ def search_qbit_torrents(
                     client, query, mode=mode, limit=limit, filters=filters
                 )
     except ValueError as error:
-        error_boundary.fail(str(error))
+        error_boundary.fail(cli_message(error))
 
     rendering.print_search_results(
         results, output_format, mode=mode, limit=limit, verbose=verbose
@@ -2278,7 +2279,7 @@ def import_torrents(
             ):
                 plan = plan_torrent_import(client, source, recursive=recursive)
         except TorrentImportError as error:
-            error_boundary.fail(str(error))
+            error_boundary.fail(cli_message(error))
 
     result: TorrentImportResult | None = None
 

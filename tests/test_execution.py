@@ -15,6 +15,7 @@ from qbit_core.shared.execution import (
 )
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
+from qbit_ops.cli.wording import CONFIRM_REMEDY
 
 COMMANDS_DOC = Path(__file__).resolve().parent.parent / "docs" / "COMMANDS.md"
 
@@ -232,7 +233,8 @@ def test_assume_yes_never_implies_no_dry_run() -> None:
 def test_refusal_message_never_leaks_and_names_the_operation() -> None:
     policy = _policy(dry_run=False, interactive=False, risk=MutationRisk.HIGH)
     message = policy.refusal_message(
-        CLI_COMMAND_PATH[MutationOperation.TRACKERS_REMOVE]
+        CLI_COMMAND_PATH[MutationOperation.TRACKERS_REMOVE],
+        remedy=CONFIRM_REMEDY,
     )
     assert "trackers remove" in message
     assert "--yes" in message

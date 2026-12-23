@@ -16,6 +16,7 @@ from enum import StrEnum
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from qbit_core.errors import RefusalCode
 from qbit_core.qbit.fields import (
     get_field_as_string,
     get_raw_tracker_status,
@@ -1339,7 +1340,29 @@ def _ensure_distinct_tracker_identity(
 
 
 class AmbiguousSourceError(RuntimeError):
-    """Refuse an ambiguous source with a multi-line message qbit-ops wrote."""
+    """Refuse an ambiguous source with a multi-line message qbit-ops wrote.
+
+    `details["listing"]` is that message without its closing advice, for a
+    surface that words its own.
+    """
+
+    code = RefusalCode.AMBIGUOUS_SOURCE
+
+    def __init__(self, message: str, *, listing: str = "") -> None:
+        """Keep the neutral message and the listing of the identities."""
+        super().__init__(message)
+        self.details: dict[str, object] = {"listing": listing}
+
+
+class _SourceIndexError(RuntimeError):
+    code = RefusalCode.SOURCE_INDEX_OUT_OF_RANGE
+
+    def __init__(self, index: int, count: int) -> None:
+        super().__init__(
+            f"Source number {index} is out of range: {count} distinct "
+            f"identities found (valid range 1-{count})."
+        )
+        self.details: dict[str, object] = {"index": index, "count": count}
 
 
 @dataclass(frozen=True)
@@ -1395,7 +1418,7 @@ def _redact_source_candidate(url: str) -> str:
     )
 
 
-def _ambiguous_source_message(
+def _ambiguous_source_listing(
     candidates: tuple[_SourceIdentityCandidate, ...],
 ) -> str:
     lines = [
@@ -1409,11 +1432,7 @@ def _ambiguous_source_message(
         for index, candidate in enumerate(candidates, start=1)
     )
     lines.append("")
-    lines.append(
-        "Choose one with --source-index, or narrow the selection with a "
-        "filter."
-    )
-    return "\n".join(lines)
+    return "\n".join(lines) + "\n"
 
 
 def _resolve_disambiguated_source_matcher(
@@ -1439,14 +1458,15 @@ def _resolve_disambiguated_source_matcher(
         return matcher
 
     if source_index is None:
-        raise AmbiguousSourceError(_ambiguous_source_message(candidates))
+        listing = _ambiguous_source_listing(candidates)
+        raise AmbiguousSourceError(
+            f"{listing}Choose one of these identities by its number, or "
+            "narrow the selection with a filter.",
+            listing=listing,
+        )
 
     if not 1 <= source_index <= len(candidates):
-        raise RuntimeError(
-            f"--source-index {source_index} is out of range: "
-            f"{len(candidates)} distinct identities found "
-            f"(valid range 1-{len(candidates)})."
-        )
+        raise _SourceIndexError(source_index, len(candidates))
 
     chosen_url = candidates[source_index - 1].url
     return lambda trackers: [

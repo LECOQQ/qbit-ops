@@ -22,6 +22,8 @@ from qbit_core.features.explain import (
     Evidence,
     ExplanationFinding,
     ExplanationReport,
+    NextAction,
+    NextStep,
     format_evidence_value,
 )
 from qbit_core.features.explain import ExplanationSeverity as Severity
@@ -44,6 +46,7 @@ from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     describe_torrent_state_label,
 )
+from qbit_ops.command_lines import cli_command
 from qbit_ops.tui.state import MutationUiResult, TuiState, _split_skips
 from qbit_ops.tui.theme import (
     ACTIVE,
@@ -1206,6 +1209,39 @@ def _format_result_notification(outcome: MutationUiResult) -> str:
     )
 
 
+_NEXT_GESTURES: Final = {
+    NextAction.INSPECT_TORRENT: (("enter",), " for its details"),
+    NextAction.REANNOUNCE_TORRENT: (
+        ("ctrl+d", "space", "a"),
+        ", then Reannounce\n  (Ctrl+D drops your selection)",
+    ),
+}
+"""The keys to press from the torrent list, then what they give.
+
+The list is where they start from: the explanation opens over it or over
+the Details view. Actions follow the selection, not the explained
+torrent: the keys clear it and select that torrent, which the cursor is
+still on.
+"""
+
+_KEY_NAMES: Final = {
+    "ctrl+d": "Ctrl+D",
+    "space": "Space",
+    "enter": "Enter",
+    "a": "a",
+}
+
+
+def _format_next_step(step: NextStep) -> str:
+    """The keys that carry out `step`, else the command line that does."""
+    gesture = _NEXT_GESTURES.get(step.action)
+    if gesture is None:
+        return f"  $ {shown(cli_command(step))}"
+    keys, outcome = gesture
+    names = ", ".join(map(_KEY_NAMES.__getitem__, keys))
+    return f"  Back in the list, press {names}{outcome}."
+
+
 def _format_finding(finding: ExplanationFinding) -> str:
     style = _SEVERITY_STYLES[finding.severity]
     lines = [
@@ -1224,12 +1260,10 @@ def _format_finding(finding: ExplanationFinding) -> str:
         lines.append("[bold]Limitations[/bold]")
         lines.extend(f"  - {shown(item)}" for item in finding.limitations)
 
-    if finding.next_commands:
+    if finding.next_steps:
         lines.append("")
         lines.append("[bold]Consider[/bold]")
-        lines.extend(
-            f"  $ {shown(command)}" for command in finding.next_commands
-        )
+        lines.extend(map(_format_next_step, finding.next_steps))
 
     return "\n".join(lines)
 

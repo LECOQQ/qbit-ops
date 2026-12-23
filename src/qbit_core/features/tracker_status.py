@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from qbit_core.errors import InvalidInputError
+from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.features.stats import aggregate_measure_totals
 from qbit_core.features.torrents import matches_tracker_health
 from qbit_core.features.trackers import (
@@ -287,11 +287,10 @@ def collect_tracker_status(
     """
     if filters.trackers_excluded:
         raise InvalidInputError(
-            "--exclude-tracker is not supported by `trackers status`: this "
-            "report aggregates every tracker of the selected torrents, so a "
-            "tracker exclusion cannot be applied to the selection. Narrow "
-            "with the torrent filters, or use --tracker to restrict the "
-            "report."
+            "A tracker status report cannot exclude a tracker: it aggregates "
+            "every tracker of the selected torrents. Narrow with the torrent "
+            "filters, or restrict the report to a tracker.",
+            code=RefusalCode.REPORT_CANNOT_EXCLUDE,
         )
 
     # `--tracker` is supported, but as a *report* restriction applied to
@@ -537,6 +536,9 @@ def parse_tracker_sort_field(value: str) -> TrackerSortField:
         return TrackerSortField(candidate)
     except ValueError:
         supported = ", ".join(sorted(f.value for f in TrackerSortField))
-        raise ValueError(
-            f"Unknown --sort value '{value}'. Supported values: {supported}."
+        raise InvalidInputError(
+            f"Unknown sort field '{value}'. Supported values: {supported}.",
+            code=RefusalCode.UNKNOWN_SORT_FIELD,
+            value=value,
+            supported=supported,
         ) from None

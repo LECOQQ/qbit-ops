@@ -44,6 +44,7 @@ from qbit_core.shared.torrent_states import classify_torrent_state
 __all__ = [
     "CheckStatus",
     "ConnectionOutcome",
+    "DoctorCheck",
     "DoctorReport",
     "collect_doctor_report",
     "doctor_exit_code",
@@ -290,9 +291,9 @@ def _small_caps_coverage_check() -> DoctorCheck:
             f"{len(blocks)} blocks at once."
         ),
         remediation=(
-            "Nothing to do unless you want them: 'qbit-ops tui "
-            "--small-caps-titles', or QBIT_OPS_SMALL_CAPS_TITLES=1, "
-            "turns them on. If a letter then sits taller or shorter "
+            "Nothing to do unless you want them: "
+            "QBIT_OPS_SMALL_CAPS_TITLES=1 turns them on. If a letter "
+            "then sits taller or shorter "
             "than its neighbours, the font is substituting and the "
             "default is the better look on this terminal."
         ),
@@ -341,9 +342,8 @@ def _configuration_checks(
                 message="Configuration failed to load.",
                 detail=str(config_error) if config_error else None,
                 remediation=(
-                    "Run 'qbit-ops init' to create the configuration "
-                    f"file, or set {HOST_VARIABLE} with {ANY_CREDENTIALS} "
-                    "in the environment."
+                    f"Create the configuration file, or set {HOST_VARIABLE} "
+                    f"with {ANY_CREDENTIALS} in the environment."
                 ),
             )
         )

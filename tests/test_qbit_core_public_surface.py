@@ -48,7 +48,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.errors": """
         AppError ErrorCategory InvalidInputError QbitAuthenticationError
-        QbitBannedError QbitConnectionError require_non_blank
+        QbitBannedError QbitConnectionError RefusalCode require_non_blank
     """,
     "qbit_core.features.backup": """
         BackupExportError BackupRestorePlan BackupRestoreResult
@@ -62,14 +62,15 @@ _FROZEN_SURFACE: dict[str, str] = {
         detect_masking_sources try_connection write_connection_env_file
     """,
     "qbit_core.features.doctor": """
-        CheckStatus ConnectionOutcome DoctorReport collect_doctor_report
-        doctor_exit_code doctor_report_to_csv_rows doctor_report_to_json_dict
+        CheckStatus ConnectionOutcome DoctorCheck DoctorReport
+        collect_doctor_report doctor_exit_code doctor_report_to_csv_rows
+        doctor_report_to_json_dict
     """,
     "qbit_core.features.explain": """
         Evidence ExplanationFinding ExplanationReport ExplanationSeverity
         build_torrent_explanation explain_torrent explain_tracker
         explanation_exit_code explanation_report_to_dict
-        format_evidence_value
+        format_evidence_value NextAction NextStep
     """,
     "qbit_core.features.stats": """
         LibraryStats TorrentStatsReport collect_torrent_stats

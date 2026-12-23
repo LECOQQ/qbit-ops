@@ -21,6 +21,7 @@ from qbit_core.qbit.compatibility import (
     CompatibilityManifestError,
     load_compatibility_evidence,
 )
+from qbit_ops.cli.wording import with_cli_remediations
 from tests.compatibility._captured_loader import load_captured_fixtures
 from tests.support import (
     FakeQbitClient,
@@ -150,12 +151,16 @@ def test_missing_configuration_names_a_command_that_actually_exists() -> None:
     a renamed or dropped `init` cannot leave the remediation pointing
     at nothing.
     """
-    report = collect_doctor_report(
-        config=None,
-        config_error=RuntimeError("Missing required environment variable(s)"),
-        connection_outcome=None,
-        connection_error=None,
-        client=None,
+    report = with_cli_remediations(
+        collect_doctor_report(
+            config=None,
+            config_error=RuntimeError(
+                "Missing required environment variable(s)"
+            ),
+            connection_outcome=None,
+            connection_error=None,
+            client=None,
+        )
     )
 
     remediation = _checks_by_code(report)["CFG001"].remediation or ""

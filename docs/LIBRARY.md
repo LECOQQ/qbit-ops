@@ -30,6 +30,15 @@ underscore name, is internal.
 name that a module's `__all__` does not declare, and when a declared name
 is removed.
 
+No message names a command-line flag. To word a refusal in its own terms,
+a caller reads `qbit_core.errors.RefusalCode` in `code` and the values in
+`details`. Not every refusal has a code, the value parsers' for one:
+their message stands as it is, or the caller adds a sentence to it, as
+the command line does with how to create the category a
+`CategoryNotFoundError` names. An explanation finding names what to do
+next in `next_steps`, for the caller to word in its own terms, and
+`next_commands` is left empty.
+
 ## 🔒 Stability
 
 - Versions follow the qbit-ops releases (SemVer).

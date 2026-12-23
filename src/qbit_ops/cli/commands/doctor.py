@@ -15,6 +15,7 @@ from qbit_core.features.doctor import (
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import validate_format_support
+from qbit_ops.cli.wording import with_cli_remediations
 from qbit_ops.config import (
     ConfigError,
     QbitConfig,
@@ -53,14 +54,16 @@ def _collect_doctor_report() -> DoctorReport:
             connection_outcome = ConnectionOutcome.CONNECTION_FAILED
             connection_error = error
 
-    return collect_doctor_report(
-        config=config,
-        config_error=config_error,
-        connection_outcome=connection_outcome,
-        connection_error=connection_error,
-        client=client,
-        config_source=config_source,
-        ignored_credentials=ignored_credentials,
+    return with_cli_remediations(
+        collect_doctor_report(
+            config=config,
+            config_error=config_error,
+            connection_outcome=connection_outcome,
+            connection_error=connection_error,
+            client=client,
+            config_source=config_source,
+            ignored_credentials=ignored_credentials,
+        )
     )
 
 

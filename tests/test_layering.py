@@ -20,10 +20,16 @@ future subpackage split (e.g. `qbit_ops/tui/screens/*.py`, or a later
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.main import get_command
 
 import qbit_core
 import qbit_ops
+from qbit_ops.cli.app import app
 from tests.support import all_imported_modules, production_python_files
 
 APP_PACKAGE_DIR = Path(qbit_ops.__file__).parent
@@ -222,6 +228,61 @@ def test_qbit_core_never_imports_qbit_ops_typer_rich_or_textual() -> None:
             offenders[str(path)] = leaked
 
     assert not offenders, f"qbit_core depends on the CLI layer: {offenders}"
+
+
+def _cli_wordings(source: str) -> list[str]:
+    """Every non-docstring literal that speaks the command line.
+
+    A long flag, or a root command after `qbit-ops` or a backtick. The
+    product name alone is not one: the core may say which tool it is.
+    """
+    root: Any = get_command(app)
+    commands = "|".join(sorted(root.commands))
+    spoken = re.compile(
+        rf"(?<![\w-])--[a-z][\w-]*|(?:qbit-ops |`)(?:{commands})\b"
+    )
+    tree = ast.parse(source)
+    # A bare string statement is documentation, not a value.
+    documented = {
+        id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)
+    }
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in documented
+        and spoken.search(node.value)
+    ]
+
+
+def test_qbit_core_speaks_no_command_line() -> None:
+    """The core hands over a code and data; each surface words it."""
+    files = production_python_files(CORE_PACKAGE_DIR)
+    assert files, "expected at least one production .py file under qbit_core"
+
+    offenders = {
+        str(path.relative_to(CORE_PACKAGE_DIR)): found
+        for path in files
+        if (found := _cli_wordings(path.read_text(encoding="utf-8")))
+    }
+
+    assert not offenders, f"qbit_core names CLI flags or commands: {offenders}"
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        "Use --all alone.",
+        "f'{name} needs --hash'",
+        "Run 'qbit-ops init' first.",
+        "use `torrents list` instead",
+    ],
+)
+def test_the_command_line_guard_sees_flags_and_commands(literal: str) -> None:
+    source = f'def f():\n    """--docstring is fine."""\n    x = {literal!r}'
+
+    assert _cli_wordings(source) == [literal]
 
 
 def test_production_file_discovery_is_non_empty_and_recursive() -> None:
