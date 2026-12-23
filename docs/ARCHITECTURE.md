@@ -198,9 +198,11 @@ qBittorrent answers it from its own snapshot, with the same gaps.
 counts, states and speeds only, so that snapshot is enough: it takes a
 `full_update` as the library. Every 60 seconds it asks for a full answer
 (`rid=0`), because a removal can be lost on a shared session. A full answer
-it did not ask for shows that the session is shared: every answer may then
-be a full one, heavier than `torrents_info()` since it also lists trackers,
-categories and tags, so the cycles until the next of those requests read
+it did not ask for means the server no longer holds this client's cursor,
+because another client uses the session or because the session is new (a
+new login after a 403 or a transient 5xx). Every answer may then be a full
+one, heavier than `torrents_info()` since it also lists trackers, categories
+and tags, so the cycles until the next of those requests read
 `torrents_info()` alone. A delta of the wrong shape is replaced by that read
 too.
 
