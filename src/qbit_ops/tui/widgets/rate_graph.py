@@ -291,7 +291,7 @@ def _scale_label(peak: int) -> str:
     """
     if peak <= 0:
         return ""
-    value = float(peak)
+    value = float(min(peak, 2**63 - 1))
     index = 0
     while value >= 1024 and index < len(_SCALE_UNITS) - 1:
         value /= 1024

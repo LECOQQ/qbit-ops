@@ -267,8 +267,11 @@ def format_exact_duration(seconds: int) -> str:
 
 
 def format_bytes(byte_count: int) -> str:
-    """Format a byte count using binary units, e.g. '12.4 MiB'."""
-    value = float(max(byte_count, 0))
+    """Format a byte count using binary units, e.g. '12.4 MiB'.
+
+    A count wider than a signed 64-bit counter is shown as the largest one.
+    """
+    value = float(min(max(byte_count, 0), 2**63 - 1))
     units = ("B", "KiB", "MiB", "GiB", "TiB")
     unit_index = 0
     while value >= 1024 and unit_index < len(units) - 1:

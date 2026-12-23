@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from qbit_core.features.status import (
     LIBRARY_REREAD_SECONDS,
@@ -28,9 +29,18 @@ from qbit_core.features.status import (
     status_exit_code,
     watch_status,
 )
+from qbit_core.qbit.fields import (
+    get_field_as_float,
+    get_field_as_int,
+    get_optional_float,
+    get_optional_int,
+)
 from qbit_ops.cli.app import app
-from qbit_ops.cli.rendering import format_byte_rate
+from qbit_ops.cli.rendering import format_byte_rate, format_bytes
+from qbit_ops.tui.app import QbitOpsTuiApp
+from qbit_ops.tui.widgets.rate_graph import _scale_label
 from tests.support import FakeQbitClient, make_config, make_torrent
+from tests.test_tui_setup import _settle
 
 _USER = "user:UNMISTAKABLE-pw@"
 
@@ -817,6 +827,94 @@ def test_format_byte_rate_uses_binary_units() -> None:
     assert format_byte_rate(1536) == "1.5 KiB/s"
     assert format_byte_rate(13_002_342) == "12.4 MiB/s"
     assert format_byte_rate(5_368_709_120) == "5.0 GiB/s"
+
+
+# --- integers no qBittorrent counter can hold --------------------------
+
+_HUGE = 10**400
+_LARGEST = 2**63 - 1
+
+
+def test_formatting_accepts_any_integer() -> None:
+    assert format_bytes(_LARGEST) == "8388608.0 TiB"
+    assert format_bytes(_HUGE) == "8388608.0 TiB"
+    assert format_bytes(-_HUGE) == "0 B"
+    assert format_byte_rate(_HUGE) == "8388608.0 TiB/s"
+    assert _scale_label(_HUGE) == "8388608T"
+
+
+@pytest.mark.parametrize("value", [_HUGE, -_HUGE, _LARGEST + 1])
+def test_a_number_out_of_range_is_read_as_no_value(value: int) -> None:
+    item = {"field": value}
+
+    assert get_field_as_int(item, "field") == 0
+    assert get_optional_int(item, "field") is None
+
+
+@pytest.mark.parametrize("value", [_HUGE, -_HUGE])
+def test_a_number_too_large_for_a_float_is_read_as_no_value(
+    value: int,
+) -> None:
+    item = {"field": value}
+
+    assert get_field_as_float(item, "field") == 0.0
+    assert get_optional_float(item, "field") is None
+    stats = build_instance_stats_from_server_state({"global_ratio": value})
+    assert stats.all_time_ratio is None
+
+
+def test_every_value_qbittorrent_can_hold_is_read_as_sent() -> None:
+    for value in (-(2**63), -1, 0, _LARGEST):
+        assert get_field_as_int({"field": value}, "field") == value
+        assert get_optional_int({"field": value}, "field") == value
+
+
+_HUGE_TORRENT = make_torrent(
+    size=_HUGE,
+    uploaded=_HUGE,
+    downloaded=1,
+    ratio=_HUGE,
+    dlspeed=_HUGE,
+    upspeed=_HUGE,
+    seeding_time=_HUGE,
+    added_on=_HUGE,
+)
+
+
+def test_stats_answer_for_a_torrent_with_giant_numbers(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=[_HUGE_TORRENT]))
+
+    result = runner.invoke(app, ["torrents", "stats"])
+
+    assert result.exit_code == 0, result.output
+
+
+async def test_the_tui_stays_open_on_giant_numbers() -> None:
+    client = FakeQbitClient(
+        torrents=[_HUGE_TORRENT],
+        download_speed=_HUGE,
+        upload_speed=_HUGE,
+        all_time_downloaded=1,
+        all_time_uploaded=_HUGE,
+        session_downloaded=_HUGE,
+        session_uploaded=_HUGE,
+        free_space=_HUGE,
+        download_rate_limit=_HUGE,
+        connected_peers=_HUGE,
+    )
+    tui = QbitOpsTuiApp(
+        client_factory=lambda: client,
+        host="http://localhost:8080",
+        refresh_interval=999.0,
+    )
+
+    async with tui.run_test(size=(140, 40)) as pilot:
+        for key in ("o", "t", "enter"):
+            await _settle(tui, pilot)
+            await pilot.press(key)
+        await _settle(tui, pilot)
 
 
 # --- watch_status() loop -------------------------------------------------

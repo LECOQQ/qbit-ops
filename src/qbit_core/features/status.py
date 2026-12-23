@@ -166,7 +166,7 @@ def build_instance_stats_from_server_state(
     ratio: float | None
     try:
         parsed_ratio = float(raw_ratio)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         ratio = None
     else:
         ratio = parsed_ratio if parsed_ratio >= 0 else None
