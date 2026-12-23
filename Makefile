@@ -22,6 +22,7 @@ COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 
 # Declared apart so the long list below stays untouched; every .PHONY line counts.
 .PHONY: vulns image image-scan check-versions template-update lock test-fast
+.PHONY: site site-serve
 .PHONY: format-check typecheck arch-check deps-outdated deps-outdated-all deps-update deps-audit image-multiarch test-docker
 .PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-translation check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-record demo-beautify demo-down demo-doctor
 
@@ -286,6 +287,18 @@ sast: ## qa: Scan the code with Semgrep CE (SAST_ENGINE=opengrep for Opengrep; S
 check-translation: ## qa: Verify README.fr.md names the README.md it translates
 	@python3 scripts/check_readme_translation.py
 
+# Zensical runs on its own, like Copier above: nothing in src/ or in the tests
+# imports it, so it stays out of poetry.lock and of the contributor install.
+# renovate: datasource=pypi depName=zensical
+ZENSICAL_VERSION := 0.1.7
+ZENSICAL ?= uvx --from zensical==$(ZENSICAL_VERSION) zensical
+
+site: ## qa: Build the project site from docs/ into site/, failing on a broken link (needs uv and the network once)
+	@$(ZENSICAL) build --clean --strict
+
+site-serve: ## use: Preview the project site on localhost:8000, reloaded on every change (needs uv and the network once)
+	@$(ZENSICAL) serve
+
 check-ai: ## qa: Enforce AI hygiene -- provenance, generated artefacts, house style
 	@python3 scripts/check_ai_hygiene.py
 
@@ -396,6 +409,7 @@ clean: ## dev: Remove locally generated, reproducible artifacts (safe, idempoten
 	@rm -f .coverage.*
 	@rm -rf htmlcov
 	@rm -rf build dist
+	@rm -rf site .cache
 	@find . -maxdepth 2 -type d -name "*.egg-info" \
 		-not -path "./.venv/*" -not -path "./venv/*" -exec rm -rf {} +
 	@printf 'Cleaned local caches and build artifacts.\n'

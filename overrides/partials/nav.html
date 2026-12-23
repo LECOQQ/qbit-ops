@@ -1,0 +1,36 @@
+{#-
+  The theme's menu, cut to the language of the page: the "Français"
+  section of the navigation is the whole menu of a French page, and is
+  left out everywhere else.
+-#}
+{% import "partials/nav-item.html" as item with context %}
+{% set french = page and page.meta and page.meta.lang == "fr" %}
+<nav class="md-nav md-nav--primary" aria-label="{{ lang.t('nav') }}" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="{{ nav.homepage.url | url }}" title="{{ config.site_name | e }}" class="md-nav__button md-logo" aria-label="{{ config.site_name }}" data-md-component="logo">
+      {% include "partials/logo.html" %}
+    </a>
+    {{ config.site_name }}
+  </label>
+  {% if config.repo_url %}
+    <div class="md-nav__source">
+      {% include "partials/source.html" %}
+    </div>
+  {% endif %}
+  <ul class="md-nav__list" data-md-scrollfix>
+    {% if french %}
+      {% for nav_item in nav.items %}
+        {% if nav_item.title == "Français" %}
+          {% for child in nav_item.children %}
+            {{ item.render(child, "__nav_fr_" ~ loop.index, 1) }}
+          {% endfor %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {% for nav_item in nav.items %}
+      {% if nav_item.title != "Français" and not french %}
+        {{ item.render(nav_item, "__nav_" ~ loop.index, 1) }}
+      {% endif %}
+    {% endfor %}
+  </ul>
+</nav>

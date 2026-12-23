@@ -1,0 +1,18 @@
+{#-
+  The language switch, in text: a flag names a country, not a language.
+  A page names its other version in `translation`. The reference is in
+  English only, so FR opens the French home page from there.
+-#}
+{% set french = page and page.meta and page.meta.lang == "fr" %}
+{% set other = (page and page.meta and page.meta.translation) or "fr/" %}
+<div class="md-header__option qo-lang" role="group" aria-label="{{ lang.t('select.language') }}">
+  {% if french %}
+    <a href="{{ other | url }}" hreflang="en" lang="en" title="English">EN</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="true" lang="fr" title="Français">FR</span>
+  {% else %}
+    <span aria-current="true" lang="en" title="English">EN</span>
+    <span aria-hidden="true">/</span>
+    <a href="{{ other | url }}" hreflang="fr" lang="fr" title="Français">FR</a>
+  {% endif %}
+</div>

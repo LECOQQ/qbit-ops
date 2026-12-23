@@ -1,0 +1,49 @@
+{#-
+  What the menu does not hold: where the project lives, where to ask, how
+  to take part. In the language of the page.
+-#}
+{% set french = page and page.meta and page.meta.lang == "fr" %}
+{% set repo = config.repo_url %}
+{% if french %}
+  {% set promise = "🧯 Une petite CLI et une TUI pour qBittorrent, pour ne jamais atomiser sa seedbox par accident." %}
+  {% set columns = [
+    ["Projet", [["Code source", repo], ["Versions", repo ~ "/releases"], ["Feuille de route", repo ~ "/blob/main/ROADMAP.md"], ["PyPI", "https://pypi.org/project/qbit-ops/"]]],
+    ["Aide", [["Poser une question", repo ~ "/discussions/categories/q-a"], ["Signaler un bug", repo ~ "/issues/new?template=bug.yml"], ["Signaler une faille", repo ~ "/security/policy"]]],
+    ["Contribuer", [["Guide du contributeur", repo ~ "/blob/main/CONTRIBUTING.md"], ["Premières issues", repo ~ "/contribute"], ["Proposer une idée", repo ~ "/issues/new?template=idea.yml"]]],
+  ] %}
+  {% set legal = ["Licence MIT.", "Projet indépendant de qBittorrent."] %}
+  {% set made = "Site généré par" %}
+{% else %}
+  {% set promise = "🧯 A tiny qBittorrent CLI and TUI for people who don't want to nuke their seedbox by accident." %}
+  {% set columns = [
+    ["Project", [["Source code", repo], ["Releases", repo ~ "/releases"], ["Roadmap", repo ~ "/blob/main/ROADMAP.md"], ["PyPI", "https://pypi.org/project/qbit-ops/"]]],
+    ["Help", [["Ask a question", repo ~ "/discussions/categories/q-a"], ["Report a bug", repo ~ "/issues/new?template=bug.yml"], ["Report a vulnerability", repo ~ "/security/policy"]]],
+    ["Contribute", [["Contributor guide", repo ~ "/blob/main/CONTRIBUTING.md"], ["First issues", repo ~ "/contribute"], ["Suggest an idea", repo ~ "/issues/new?template=idea.yml"]]],
+  ] %}
+  {% set legal = ["MIT License.", "Not affiliated with qBittorrent."] %}
+  {% set made = "Made with" %}
+{% endif %}
+<footer class="md-footer qo-footer">
+  <div class="qo-footer__inner md-grid">
+    <div class="qo-footer__name">
+      <strong>{{ config.site_name }}</strong>
+      <p>{{ promise }}</p>
+    </div>
+    <nav class="qo-footer__links" aria-label="{{ lang.t('footer') }}">
+      {% for column in columns %}
+        <div>
+          <strong>{{ column[0] }}</strong>
+          <ul>
+            {% for link in column[1] %}
+              <li><a href="{{ link[1] }}">{{ link[0] }}</a></li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endfor %}
+    </nav>
+    <p class="qo-footer__legal">
+      {% for sentence in legal %}<span>{{ sentence }}</span> {% endfor %}
+      <span>{{ made }} <a href="https://zensical.org/">Zensical</a>.</span>
+    </p>
+  </div>
+</footer>

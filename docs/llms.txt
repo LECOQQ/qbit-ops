@@ -1,0 +1,28 @@
+# qbit-ops
+
+> A CLI and a TUI for qBittorrent libraries too large to manage by hand. It changes trackers, passkeys, categories, tags and torrents in bulk, and every bulk change starts as a preview: nothing is written until the same command runs with `--no-dry-run`.
+
+qbit-ops is free software written in Python. It talks to a running qBittorrent through its Web API and replaces neither qBittorrent nor its web interface. `qbit-ops --help` is the authoritative command reference.
+
+## Recipes
+
+- [Change your passkey](https://lecoqq.github.io/qbit-ops/recipes/change-passkey/): replace a leaked or reset passkey in the announce URL of every torrent.
+- [Follow a tracker that moved](https://lecoqq.github.io/qbit-ops/recipes/tracker-moved/): point every torrent of a tracker at its new address.
+- [Stalled torrents](https://lecoqq.github.io/qbit-ops/recipes/stalled-torrents/): tell a dead tracker from a network problem, missing files or a torrent nobody seeds.
+- [Free space](https://lecoqq.github.io/qbit-ops/recipes/free-space/): delete what has seeded long enough, by seeding time, ratio and tracker.
+- [Move to another machine](https://lecoqq.github.io/qbit-ops/recipes/new-machine/): from Windows to Docker or from a PC to a server, when the folders change names.
+- [Categories and tags](https://lecoqq.github.io/qbit-ops/recipes/categories-and-tags/): rename a category or a tag, tag by tracker or by name.
+- [Limit the speed](https://lecoqq.github.io/qbit-ops/recipes/limit-speed/): a rate limit on a category, a tracker or a tag.
+
+## Reference
+
+- [Install](https://lecoqq.github.io/qbit-ops/INSTALL/): uv, pipx, Homebrew, Docker, and the connection to qBittorrent.
+- [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/): what each command does, with examples.
+- [Errors and exit codes](https://lecoqq.github.io/qbit-ops/ERRORS_AND_EXIT_CODES/): what a script can rely on.
+- [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/): the versions tested.
+- [MCP server](https://lecoqq.github.io/qbit-ops/MCP/): read-only access for an AI agent, experimental.
+
+## Optional
+
+- [Source code](https://github.com/LECOQQ/qbit-ops): releases, issues and contributing guide.
+- [Accueil en français](https://lecoqq.github.io/qbit-ops/fr/): the home page and the recipes in French.

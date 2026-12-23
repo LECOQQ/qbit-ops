@@ -34,6 +34,10 @@ build/
 *.egg-info/
 .sync-stamp
 
+# `make site`: the built site and Zensical's cache
+/site/
+/.cache/
+
 # `make vulns` report, left behind when the scan is interrupted
 .osv/
 

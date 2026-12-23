@@ -1,0 +1,8 @@
+{#- The home page: the mascot beside the title, the rest from docs/. -#}
+{% extends "main.html" %}
+{% block content %}
+  <div class="qo-home">
+    <img class="qo-mascot" src="{{ 'assets/site-mascot.webp' | url }}" alt="" width="480" height="480">
+    {{ super() }}
+  </div>
+{% endblock %}
