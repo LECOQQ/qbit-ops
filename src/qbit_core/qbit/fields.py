@@ -11,7 +11,8 @@ per torrent, on every filter pass.
 Two deliberately different reading policies coexist here:
 
 - `get_field_as_*` **coerce**: an absent, null or unparsable field
-  becomes `0` / `0.0` / `""`. Right for display and for counting, where
+  becomes `0` / `0.0` / `""`, as does an integer wider than 64 bits.
+  Right for display and for counting, where
   a blank is the honest rendering and callers already rely on it.
 - `get_optional_*` **report absence**: the same cases become `None`,
   meaning *unknown*. Required by any bounded predicate, where coercing
@@ -77,6 +78,19 @@ def get_optional_field(item: Any, field_name: str) -> Any | None:
     return None if value is _MISSING else value
 
 
+def _signed_64(value: Any) -> int | None:
+    """Read `value` as a signed 64-bit integer, the widest qBittorrent holds.
+
+    A wider or unparsable one reads as `None`, so that no reader formats or
+    divides a number too large for a float. An infinite one still raises.
+    """
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if -(2**63) <= parsed < 2**63 else None
+
+
 def get_optional_int(
     item: Any,
     field_name: str,
@@ -97,11 +111,7 @@ def get_optional_int(
     if value is None or isinstance(value, bool):
         return None
 
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return None
-
+    parsed = _signed_64(value)
     return None if parsed in sentinels else parsed
 
 
@@ -122,7 +132,7 @@ def get_optional_float(
 
     try:
         parsed = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
     return None if parsed in sentinels else parsed
@@ -151,11 +161,7 @@ def get_field_as_string(item: Any, field_name: str) -> str:
 
 def get_field_as_int(item: Any, field_name: str) -> int:
     """Read an integer field from an object or mapping."""
-    value = get_field(item, field_name, 0)
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
+    return _signed_64(get_field(item, field_name, 0)) or 0
 
 
 def get_field_as_float(item: Any, field_name: str) -> float:
@@ -163,7 +169,7 @@ def get_field_as_float(item: Any, field_name: str) -> float:
     value = get_field(item, field_name, 0.0)
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
 
 
