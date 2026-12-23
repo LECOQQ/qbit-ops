@@ -198,6 +198,20 @@ names a real file without naming a path from the repository root. Mark
 a deliberate exception with `<!-- doc-links: ignore-next-line -->` on
 the preceding line.
 
+## Project site
+
+```bash
+make site        # build it into site/, failing on a broken link
+make site-serve  # read it on localhost:8000, reloaded on every change
+```
+
+<https://lecoqq.github.io/qbit-ops/> is `docs/`, rendered by Zensical from
+`zensical.toml`, `overrides/` and `docs/stylesheets/site.css`; its look is
+in `docs/DESIGN.md`. A pull request builds it, and a merge to `main` that
+touches it publishes it (`.github/workflows/site.yml`). A recipe exists in
+English and in French: `tests/test_site_pages.py` and
+`tests/test_recipe_commands.py` keep the two alike, and every command valid.
+
 ## Seeing the TUI
 
 ```bash
