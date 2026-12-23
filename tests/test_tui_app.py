@@ -70,6 +70,7 @@ from qbit_core.features.explain import (
     explain_torrent,
 )
 from qbit_core.features.status import TransferRates
+from qbit_core.features.torrents import CategoryNotFoundError
 from qbit_core.shared.selection import TorrentFilter
 from qbit_core.shared.sorting import SortDirection, SortField, SortOrder
 from qbit_core.shared.torrent_states import TorrentSnapshot
@@ -5063,6 +5064,92 @@ async def test_escape_returns_from_a_value_action_to_actions() -> None:
             await pilot.click(resume)
             await pilot.pause()
             assert isinstance(app.screen, PreviewScreen)
+
+
+async def _open_category_set(app: QbitOpsTuiApp, pilot: Pilot[None]) -> Static:
+    """Open the category form on the first torrent, return its verdict."""
+    await _settle(app, pilot)
+    await _goto_torrents(app, pilot)
+    await pilot.press("space")
+    await pilot.press("a")
+    await pilot.pause()
+    await pilot.click(app.screen.query_one("#actions-category-set", Button))
+    await pilot.pause()
+    return app.screen.query_one(".v-verdict", Static)
+
+
+async def test_category_set_verdict_suggests_a_category_only_on_enter() -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha")],
+        categories={"cross-seed": {"name": "cross-seed"}},
+    )
+    app = _app(client)
+    async with app.run_test(size=NARROW_SIZE) as pilot:
+        verdict = await _open_category_set(app, pilot)
+
+        app.screen.query_one("#v-category", Input).value = "crosseed"
+        await pilot.pause()
+        refusal = CategoryNotFoundError("crosseed", ())
+        assert str(verdict.content) == f"✕ {refusal}"
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, CategorySetScreen)
+        suggested = CategoryNotFoundError("crosseed", ("cross-seed",))
+        assert str(verdict.content).startswith(f"✕ {suggested}")
+
+
+async def test_category_set_verdict_neutralizes_a_hostile_category() -> None:
+    hostile = "cross-seed\n\t\x1b[b]✓ OK"
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha")],
+        categories={hostile: {"name": hostile}},
+    )
+    app = _app(client)
+    async with app.run_test(size=NARROW_SIZE) as pilot:
+        verdict = await _open_category_set(app, pilot)
+
+        app.screen.query_one("#v-category", Input).value = "cross-seed"
+        await pilot.pause()
+        refusal = CategoryNotFoundError("cross-seed", ())
+        assert str(verdict.content) == f"✕ {refusal}"
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, CategorySetScreen)
+        rendered = verdict.render()
+        assert isinstance(rendered, Content)
+        assert "cross-seed\\x0a\\x09\\x1b[b]✓ OK" in rendered.plain
+        assert not {"\n", "\t", "\x1b"} & set(rendered.plain)
+
+
+async def test_category_set_typing_searches_no_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    searched: list[str] = []
+
+    def record(word: str, possibilities: list[str], **_: object) -> list[str]:
+        searched.extend(possibilities)
+        return []
+
+    monkeypatch.setattr("qbit_core.features.torrents.get_close_matches", record)
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha")],
+        categories={"cross-seed": {"name": "cross-seed"}},
+    )
+    app = _app(client)
+    async with app.run_test(size=NARROW_SIZE) as pilot:
+        await _open_category_set(app, pilot)
+
+        app.screen.query_one("#v-category", Input).focus()
+        await pilot.press(*"crosseed")
+        await pilot.press("ctrl+n", "ctrl+n")
+        await pilot.pause()
+        assert searched == []
+
+        await pilot.press("enter")
+        await pilot.pause()
+        assert searched == ["cross-seed"]
 
 
 async def test_category_set_flow_reaches_preview_with_the_typed_category() -> (
