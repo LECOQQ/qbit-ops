@@ -346,8 +346,9 @@ def failure_text(error: BaseException) -> str:
 
     The library's own text quotes the path it asked for, or the body the
     server answered: neither is said. An HTTP error is named by its status,
-    an unanswered request by the host and port it tried. The exception is
-    left as raised, its cause chained. Any other error keeps its text.
+    an unanswered request by the setting that holds the address, never by
+    the host it tried. The exception is left as raised, its cause chained.
+    Any other error keeps its text.
     """
     if isinstance(error, qbittorrentapi.HTTPError):
         status = getattr(error, "http_status_code", None)
@@ -358,22 +359,10 @@ def failure_text(error: BaseException) -> str:
         error, qbittorrentapi.APIConnectionError
     ):
         return str(error)
+    # The request's own address may be one a redirect of the server chose.
     return _unreachable_text(
-        error, error.__context__ or error, _requested_address(error)
+        error, error.__context__ or error, f"the address in {HOST_VARIABLE}"
     )
-
-
-def _requested_address(error: BaseException) -> str:
-    """The `host[:port]` of the request behind `error`, from its chain."""
-    seen: set[int] = set()
-    link: BaseException | None = error
-    while link is not None and id(link) not in seen:
-        url = getattr(getattr(link, "request", None), "url", None)
-        if isinstance(url, str):
-            return _tried_address(url)
-        seen.add(id(link))
-        link = link.__cause__ or link.__context__
-    return f"the address in {HOST_VARIABLE}"
 
 
 def _requested_url(host: str, scheme: str) -> str:
