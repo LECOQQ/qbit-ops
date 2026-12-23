@@ -582,10 +582,11 @@ class QbitOpsTuiApp(App[None]):
                     return
             else:
                 assert result is not None
-                previous = self.controller.state.status
+                previous = self.controller.listed_client_identity
                 self.controller.apply_refresh_success(result)
-                if previous and previous.host != result.status.host:
-                    # Another instance: the lists held are not its own.
+                if previous != self.controller.listed_client_identity:
+                    # Another connection, which may reach another instance
+                    # under the same label: the lists held may not be its own.
                     self.controller.apply_instance_lists_success((), ())
                     self._instance_lists_requested = False
                 self._login_form_offered = False
