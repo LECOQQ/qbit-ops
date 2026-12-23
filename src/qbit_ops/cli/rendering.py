@@ -88,7 +88,11 @@ from qbit_core.features.version import (
     version_report_to_json_dict,
 )
 from qbit_core.shared.execution import MutationStatus
-from qbit_core.shared.parsers import format_exact_duration
+from qbit_core.shared.parsers import (
+    format_byte_rate,
+    format_bytes,
+    format_exact_duration,
+)
 from qbit_core.shared.search import SearchHit, SearchMode, SearchResults
 from qbit_core.shared.selection import (
     ResolvedTorrent,
@@ -613,27 +617,6 @@ def print_table(
         _keep_hashes_whole(table, columns, cells)
 
     console.print(table)
-
-
-def format_bytes(byte_count: int) -> str:
-    """Format a byte count using binary units, e.g. '12.4 MiB'."""
-    value = float(max(byte_count, 0))
-    units = ("B", "KiB", "MiB", "GiB", "TiB")
-    unit_index = 0
-    while value >= 1024 and unit_index < len(units) - 1:
-        value /= 1024
-        unit_index += 1
-
-    unit = units[unit_index]
-    if unit == "B":
-        return f"{int(value)} {unit}"
-
-    return f"{value:.1f} {unit}"
-
-
-def format_byte_rate(bytes_per_second: int) -> str:
-    """Format a byte rate using binary units, e.g. '12.4 MiB/s'."""
-    return f"{format_bytes(bytes_per_second)}/s"
 
 
 def format_duration(seconds: int) -> str:
