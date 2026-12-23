@@ -1,6 +1,7 @@
 """Test the status snapshot collection service."""
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -631,6 +632,33 @@ def test_a_watched_removal_no_delta_reported_ends_at_the_reread() -> None:
 
     assert (kept.counts.total, healed.counts.total) == (2, 1)
     assert client.torrents_info_calls == 0
+
+
+def test_a_kept_server_state_holds_what_the_stats_read_and_no_more() -> None:
+    read: set[str] = set()
+
+    class _Recorded(dict[str, Any]):
+        def get(self, key: str, default: Any = None) -> Any:
+            read.add(key)
+            return super().get(key, default)
+
+    build_instance_stats_from_server_state(_Recorded())
+    sent = {name: 7 for name in read} | {f"unread_{n}": n for n in range(3)}
+    client = _library_client()
+    client.answers = [
+        {"rid": 1, "full_update": True, "server_state": sent},
+        {"rid": 2, "server_state": {"unread_later": 1, "dht_nodes": 9}},
+    ]
+
+    first_stats, first = collect_library_delta(client, now=0.0)
+    second_stats, second = collect_library_delta(client, cache=first, now=1.0)
+
+    assert set(first.server.server_state) == read
+    assert set(second.server.server_state) == read
+    assert first_stats == build_instance_stats_from_server_state(sent)
+    assert second_stats == build_instance_stats_from_server_state(
+        sent | {"dht_nodes": 9}
+    )
 
 
 @pytest.mark.parametrize("server_state", [None, [], 5])
