@@ -547,6 +547,40 @@ def test_explain_torrent_table_output_keeps_a_bracketed_tracker_message_literal(
     assert "not registered [/] torrent" in result.stdout
 
 
+def test_explain_torrent_shows_the_controls_of_an_evidence_value(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    """An evidence value is a third party's text: it can neither drive the
+    terminal nor start a line of its own. JSON keeps it as received."""
+    message = "gone\x1b[2J\nnext\u202eline"
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent(hash=TORRENT_A, name="A", state="error")],
+            trackers_by_hash={
+                TORRENT_A: [
+                    {
+                        "url": "https://tracker.example/announce",
+                        "status": 4,
+                        "msg": message,
+                    }
+                ]
+            },
+        )
+    )
+    command = ["explain", "torrent", "--hash", TORRENT_A, "--format"]
+
+    table = runner.invoke(app, [*command, "table"])
+    document = runner.invoke(app, [*command, "json"])
+
+    assert "gone\\x1b[2J\\x0anext\\u202eline" in table.stdout
+    assert "\x1b[2J" not in table.stdout
+    assert message in [
+        item["value"]
+        for finding in json.loads(document.stdout)["findings"]
+        for item in finding["evidence"]
+    ]
+
+
 def test_explain_tracker_never_leaks_a_secret(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
