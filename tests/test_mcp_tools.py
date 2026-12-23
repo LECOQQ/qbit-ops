@@ -7,11 +7,19 @@ when the `mcp` extra is absent.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 
 import pytest
 
+from qbit_core.features.status import (
+    TransferCounts,
+    collect_status_snapshot,
+    snapshot_to_csv_rows,
+    snapshot_to_json_dict,
+)
+from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.mcp import tools
 from tests.support import FakeQbitClient, make_torrent, mutating_client_methods
@@ -87,6 +95,70 @@ def test_empty_library_answers_without_failing() -> None:
     assert tools.library_summary(empty)["torrents"] == 0
     assert tools.find_torrents(empty)["matched"] == 0
     assert tools.inspect_torrent(empty, "a" * 40) is None
+
+
+def test_summary_counters_keep_their_keys_and_order() -> None:
+    client = _library(2)
+    status = snapshot_to_json_dict(collect_status_snapshot(client))
+
+    assert list(tools.library_summary(client)["by_state"]) == [
+        "downloading",
+        "seeding",
+        "completed",
+        "stalled",
+        "errored",
+        "checking",
+        "unknown",
+    ]
+    assert list(status["transfers"]) == [
+        "total",
+        "downloading",
+        "seeding",
+        "completed",
+        "stalled",
+        "checking",
+        "errored",
+        "unknown",
+    ]
+
+
+def test_a_new_transfer_counter_reaches_json_csv_and_mcp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @dataclasses.dataclass(frozen=True)
+    class MoreCounts(TransferCounts):
+        moving: int = 3
+
+    measured = collect_status_snapshot(_library(1))
+    snapshot = dataclasses.replace(
+        measured, counts=MoreCounts(**dataclasses.asdict(measured.counts))
+    )
+    monkeypatch.setattr(
+        tools, "collect_status_snapshot", lambda client: snapshot
+    )
+
+    assert tools.library_summary(_library(1))["by_state"]["moving"] == 3
+    assert snapshot_to_json_dict(snapshot)["transfers"]["moving"] == 3
+    assert ("transfers", "moving", "3") in snapshot_to_csv_rows(snapshot)
+
+
+def test_summary_description_tells_its_counters_from_the_state_groups() -> None:
+    pytest.importorskip("mcp")
+    from qbit_ops.mcp import server
+
+    client = FakeQbitClient(torrents=[make_torrent(state="stoppedUP")])
+    by_state = tools.library_summary(client)["by_state"]
+    description = next(
+        tool.description or ""
+        for tool in asyncio.run(server.server.list_tools())
+        if tool.name == "library_summary"
+    )
+
+    for name in set(by_state) - STATE_FILTER_VALUES:
+        assert name in description
+    assert by_state["seeding"] == 1
+    assert tools.find_torrents(client, state_group="seeding")["matched"] == 0
+    assert "stopped" in description
 
 
 def test_inspect_resolves_a_full_hash_case_insensitively() -> None:
