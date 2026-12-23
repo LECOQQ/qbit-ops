@@ -47,7 +47,8 @@ before it is applied - then abandoned. Nothing moved.</em></p>
 - 🤖 **Script it, or ask an agent.** JSON output for scripts, and an
   experimental read-only MCP server.
 
-📖 The [project site](https://lecoqq.github.io/qbit-ops/) has a recipe for each of these.
+📖 Step by step on the [project site](https://lecoqq.github.io/qbit-ops/):
+change a passkey, follow a tracker that moved, free space, change machine.
 
 ## 🚀 Get started
 

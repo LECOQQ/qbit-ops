@@ -2,6 +2,8 @@
     for chats and forums, the card shown under a shared link. -#}
 {% extends "base.html" %}
 {% block extrahead %}
+  {#- Proves to Google Search Console who runs the site; public by nature. -#}
+  <meta name="google-site-verification" content="VcQSeLuAFxEs1iezYLJ3KLvVQiXXQAc8VVm68O8tMr4">
   {% set french = page and page.meta and page.meta.lang == "fr" %}
   {% if page and page.meta and page.meta.translation %}
     {% set other = "" if page.meta.translation == "." else page.meta.translation %}
