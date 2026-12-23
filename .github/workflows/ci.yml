@@ -102,8 +102,8 @@ jobs:
           GITLEAKS_SCOPE: git
         run: make secrets
 
-  # What the publication runs after the merge (site.yml): a broken link or a
-  # page missing from the menu fails here first.
+  # What the publication runs after the merge (site.yml): a broken link fails
+  # here first.
   site:
     name: Build the site
     runs-on: ubuntu-latest
