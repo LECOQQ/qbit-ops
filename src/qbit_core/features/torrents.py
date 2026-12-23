@@ -7,7 +7,7 @@ Every result carries `TorrentSnapshot` directly -- display concerns
 such as the `(uncategorized)` label belong to the rendering layers.
 """
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from difflib import get_close_matches
@@ -78,8 +78,11 @@ from qbit_core.shared.torrent_states import (
 __all__ = [
     "BulkHashActionResult",
     "BulkTorrentActionPlan",
+    "CategoryNotFoundError",
     "HashActionOutcome",
     "HashActionStatus",
+    "NO_RATE_LIMIT_MESSAGE",
+    "NO_TAG_NAME_MESSAGE",
     "TRACKER_HEALTH_FILTER_VALUES",
     "TorrentBulkAction",
     "apply_bulk_torrent_action",
@@ -122,6 +125,12 @@ TorrentBulkAction = Literal[
 TRACKER_HEALTH_FILTER_VALUES: frozenset[TrackerHealth] = frozenset(
     TrackerHealth
 ) - {TrackerHealth.UNAVAILABLE}
+
+# Refusals of a mutation's arguments, worded once for every surface.
+NO_TAG_NAME_MESSAGE = "Provide at least one non-blank tag name."
+NO_RATE_LIMIT_MESSAGE = (
+    "Name at least one direction. Use 'unlimited' to remove a limit."
+)
 
 # Shared unbounded defaults. `Range` is frozen, so one instance per type
 # is safe to share -- and it keeps a constructor call out of the
@@ -800,16 +809,16 @@ def resolve_category_availability(
 ) -> bool:
     """Check `category` against `client.torrents_categories()`.
 
-    Returns whether it still needs creating. Raises `ValueError` when it
-    is unknown and `create` is `False` -- called before any plan is
-    built, so `category set` on an unknown name refuses the same way in
-    dry-run and in real execution.
+    Returns whether it still needs creating. Raises
+    `CategoryNotFoundError` when it is unknown and `create` is `False` --
+    called before any plan is built, so `category set` on an unknown name
+    refuses the same way in dry-run and in real execution.
     """
     existing = client.torrents_categories()
     if category in existing:
         return False
     if not create:
-        raise ValueError(_category_not_found_message(category, existing))
+        raise CategoryNotFoundError(category, existing)
     return True
 
 
@@ -825,15 +834,19 @@ def known_tags(client: Any) -> tuple[str, ...]:
     return tuple(sorted(client.torrents_tags()))
 
 
-def _category_not_found_message(
-    category: str, existing: Mapping[str, Any]
-) -> str:
-    suggestion = get_close_matches(category, list(existing), n=1, cutoff=0.6)
-    hint = f" Did you mean '{suggestion[0]}'?" if suggestion else ""
-    return (
-        f"Category '{category}' does not exist.{hint} Use --create to "
-        "create it."
-    )
+class CategoryNotFoundError(ValueError):
+    """An unknown category, naming the closest existing one if any.
+
+    The message names no flag and no control: each surface appends how to
+    create the category.
+    """
+
+    def __init__(self, category: str, existing: Iterable[str]) -> None:
+        suggestion = get_close_matches(
+            category, list(existing), n=1, cutoff=0.6
+        )
+        hint = f" Did you mean '{suggestion[0]}'?" if suggestion else ""
+        super().__init__(f"Category '{category}' does not exist.{hint}")
 
 
 def build_bulk_action_plan_from_snapshot(

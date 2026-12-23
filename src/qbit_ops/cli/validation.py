@@ -11,6 +11,10 @@ mutation planning) stay in their own modules (`qbit_core.features.torrents`,
 from collections.abc import Callable
 
 from qbit_core.errors import ErrorCategory, InvalidInputError, require_non_blank
+from qbit_core.features.torrents import (
+    NO_RATE_LIMIT_MESSAGE,
+    NO_TAG_NAME_MESSAGE,
+)
 from qbit_core.shared.parsers import parse_rate
 from qbit_core.shared.selection import normalize_tokens
 from qbit_core.shared.sorting import SortDirection
@@ -135,10 +139,7 @@ def validate_tag_names(values: list[str]) -> tuple[str, ...]:
     """
     normalized = normalize_tokens(values)
     if not normalized:
-        fail(
-            "Provide at least one non-blank tag name.",
-            ErrorCategory.INVALID_INPUT,
-        )
+        fail(NO_TAG_NAME_MESSAGE, ErrorCategory.INVALID_INPUT)
     return normalized
 
 
@@ -154,8 +155,7 @@ def validate_rate_limits(
     """
     if download is None and upload is None:
         fail(
-            "Provide at least one of --down or --up. Use 'unlimited' to "
-            "remove a limit.",
+            f"{NO_RATE_LIMIT_MESSAGE} Options: --down, --up.",
             ErrorCategory.INVALID_INPUT,
         )
     try:

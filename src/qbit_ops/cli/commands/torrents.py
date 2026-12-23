@@ -18,6 +18,7 @@ from qbit_core.features.torrent_import import (
     plan_torrent_import,
 )
 from qbit_core.features.torrents import (
+    CategoryNotFoundError,
     TorrentBulkAction,
     apply_bulk_torrent_action,
     inspect_filtered_torrents,
@@ -315,6 +316,8 @@ def _run_bulk_torrent_action(
                 )
     except AmbiguousTorrentHashError as error:
         error_boundary.fail_ambiguous_hash(error)
+    except CategoryNotFoundError as error:
+        error_boundary.fail(f"{error} Use --create to create it.")
     except ValueError as error:
         error_boundary.fail(str(error))
 

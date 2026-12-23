@@ -15,6 +15,11 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 from qbit_core.errors import InvalidInputError, require_non_blank
+from qbit_core.features.torrents import (
+    NO_RATE_LIMIT_MESSAGE,
+    NO_TAG_NAME_MESSAGE,
+    CategoryNotFoundError,
+)
 from qbit_core.shared.parsers import parse_rate
 from qbit_core.shared.selection import normalize_tokens
 from qbit_core.shared.torrent_states import TorrentSnapshot
@@ -55,9 +60,9 @@ class CategorySetDraft:
         name = require_non_blank(self.category, field_name="Category")
         needs_creation = name not in known_categories
         if needs_creation and not self.create:
+            unknown = CategoryNotFoundError(name, known_categories)
             raise InvalidInputError(
-                f'no category named "{name}" on this instance -- check '
-                '"create it as well", or fix the name.'
+                f'{unknown} Check "create it as well", or fix the name.'
             )
         return {"category": name, "category_needs_creation": needs_creation}
 
@@ -73,7 +78,7 @@ class TagsDraft:
         """Raises `InvalidInputError` when nothing parses to a tag."""
         tags = _normalize_tags(self.tags)
         if not tags:
-            raise InvalidInputError("Provide at least one non-blank tag name.")
+            raise InvalidInputError(NO_TAG_NAME_MESSAGE)
         return {"tags": tags}
 
 
@@ -88,15 +93,9 @@ class ThrottleDraft:
 
     def to_plan_kwargs(self) -> PlanKwargs:
         """Raises `InvalidInputError` when neither direction is named
-        (blank means "leave alone", not "unlimited") -- the TUI-local
-        counterpart of the CLI's `validate_rate_limits`
-        (`cli/validation.py:136`), reimplemented rather than imported
-        for the same security-boundary reason as `_normalize_tags`."""
+        (blank means "leave alone", not "unlimited")."""
         if not self.upload.strip() and not self.download.strip():
-            raise InvalidInputError(
-                "Name at least one direction. Use 'unlimited' to remove "
-                "a limit."
-            )
+            raise InvalidInputError(NO_RATE_LIMIT_MESSAGE)
         return {
             "upload_limit": (
                 None if not self.upload.strip() else parse_rate(self.upload)
