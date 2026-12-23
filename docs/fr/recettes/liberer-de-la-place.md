@@ -39,7 +39,8 @@ qBittorrent, les fichiers restent, et aucune place n'est libérée.
 qbit-ops torrents tag add garder --name-contains "mon préféré" --no-dry-run
 ```
 
-puis ajoutez `--exclude-tag garder` à la suppression.
+puis ajoutez `--exclude-tag garder` à l'aperçu, et vérifiez qu'ils ont
+quitté la liste.
 
 ## 🛑 Vérifier deux choses d'abord
 
@@ -53,9 +54,12 @@ puis ajoutez `--exclude-tag garder` à la suppression.
 
 ## ✅ Appliquer
 
+Les filtres de votre dernier aperçu, avec le tag à épargner :
+
 ```bash
 qbit-ops torrents delete --tracker tracker.example \
-  --seeded-for 14d --ratio-min 1 --with-data --no-dry-run
+  --seeded-for 14d --ratio-min 1 --exclude-tag garder \
+  --with-data --no-dry-run
 ```
 
 La commande demande une confirmation, puis liste ce qu'elle a supprimé. Il

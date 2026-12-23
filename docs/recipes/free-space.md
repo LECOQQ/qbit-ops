@@ -37,7 +37,8 @@ Spare some of them with a tag:
 qbit-ops torrents tag add keep --name-contains "my favourite" --no-dry-run
 ```
 
-then add `--exclude-tag keep` to the deletion.
+then add `--exclude-tag keep` to the preview, and check that they left the
+list.
 
 ## 🛑 Check two things first
 
@@ -49,9 +50,12 @@ then add `--exclude-tag keep` to the deletion.
 
 ## ✅ Apply
 
+The filters of your last preview, the tag to spare included:
+
 ```bash
 qbit-ops torrents delete --tracker tracker.example \
-  --seeded-for 14d --ratio-min 1 --with-data --no-dry-run
+  --seeded-for 14d --ratio-min 1 --exclude-tag keep \
+  --with-data --no-dry-run
 ```
 
 It asks for a confirmation, then lists what it deleted. There is no undo.

@@ -24,6 +24,7 @@ qbit-ops trackers status
 | Vous voyez | Cause probable |
 |---|---|
 | un seul tracker `critical` | il est en panne, il a déménagé, ou il vous refuse : [lisez sa réponse](#-lire-ce-que-répond-le-tracker) |
+| un seul tracker `warning` | il marche pour certains torrents et pas pour d'autres : lisez sa réponse sur un de ceux qui échouent |
 | tous les trackers `critical` | le réseau de la machine qui fait tourner qBittorrent : VPN, DNS, conteneur |
 | tous `healthy` | personne en ligne n'a la partie qui vous manque : attendez, ou cherchez une autre version |
 
@@ -70,5 +71,8 @@ fichiers, puis relancez ces torrents : qBittorrent vérifie les données et
 reprend le partage.
 
 ```bash
-qbit-ops torrents start --errored --no-dry-run
+qbit-ops torrents start --errored
 ```
+
+C'est un aperçu. Appliquez-le avec `--no-dry-run`. Un torrent dont les
+fichiers manquent encore reste dans cet état, et ne télécharge rien.
