@@ -42,7 +42,7 @@ from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
 from qbit_ops.tui import app as tui_app
-from qbit_ops.tui.app import _CREDENTIALS_DROPPED_NOTE, QbitOpsTuiApp
+from qbit_ops.tui.app import _ADDRESS_PART_DROPPED_NOTE, QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
@@ -182,8 +182,9 @@ def _provoke(*_: Any, **__: Any) -> NoReturn:
     raise RuntimeError("provoked")
 
 
-# Where a crash finds a secret in a local variable: around the write of the
-# form, and in code that holds an announce URL.
+# The places a failure is provoked, each with a password, an address or an
+# announce URL in use: around the write of the form, and in code that holds
+# an announce URL.
 @pytest.mark.parametrize(
     "site",
     ["render", "re-read", "after-re-read", "build-config", "announce-url"],
@@ -1331,7 +1332,7 @@ async def test_the_form_says_when_the_address_lost_its_credentials(
         await _open_reconfigure(app, pilot)
 
         status = str(_form(app).query_one("#setup-status", Static).content)
-        assert status == (_CREDENTIALS_DROPPED_NOTE if noted else "")
+        assert status == (_ADDRESS_PART_DROPPED_NOTE if noted else "")
         assert "pw0rd" not in status
 
 
@@ -1390,10 +1391,10 @@ async def test_saving_an_untouched_host_never_writes_a_display_text(
         prefilled = host_field.value
         if not offered:
             # Nothing to keep: the cursor waits on the host, and the note
-            # does not claim the address held credentials.
+            # does not say that a part of the address was left out.
             assert app.focused is host_field
             note = str(screen.query_one("#setup-status", Static).content)
-            assert note != _CREDENTIALS_DROPPED_NOTE
+            assert note != _ADDRESS_PART_DROPPED_NOTE
         screen.query_one("#setup-password", Input).value = PASSWORD
         await _press_save(app, pilot)
         if app._setup_screen() is not None and screen.confirming:

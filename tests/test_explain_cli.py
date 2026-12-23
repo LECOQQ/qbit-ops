@@ -550,8 +550,9 @@ def test_explain_torrent_table_output_keeps_a_bracketed_tracker_message_literal(
 def test_explain_torrent_shows_the_controls_of_an_evidence_value(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
-    """An evidence value is a third party's text: it can neither drive the
-    terminal nor start a line of its own. JSON keeps it as received."""
+    """An evidence value is a third party's text: the table shows its
+    control characters as `\\x..` or `\\u....`, on the value's own line.
+    JSON keeps it as received."""
     message = "gone\x1b[2J\nnext\u202eline"
     configure_qbit_backend(
         client=FakeQbitClient(
