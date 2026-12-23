@@ -214,6 +214,65 @@ def test_force_overwrites_an_existing_file(
     assert REPOSITORY_URL in result.stdout
 
 
+# --- a host the shell contradicts ----------------------------------------
+
+
+@pytest.mark.parametrize("arguments", [["init"], ["init", "--force"]])
+@pytest.mark.parametrize(
+    "exported",
+    [
+        "http://other.example:8080",
+        "http://qbit.example:9090",
+        "https://qbit.example:8080",
+        "http://qbit.example:8080/sub",
+    ],
+)
+def test_init_refuses_a_host_the_shell_contradicts_before_any_test_or_write(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+    exported: str,
+) -> None:
+    before = None
+    if "--force" in arguments:
+        isolated_target.parent.mkdir(parents=True)
+        isolated_target.write_text("QBIT_HOST=old\n", encoding="utf-8")
+        before = isolated_target.read_bytes()
+    _answer_prompts(monkeypatch)
+    attempts = _connection(monkeypatch)
+    monkeypatch.setenv("QBIT_HOST", exported)
+
+    result = runner.invoke(app, arguments)
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "QBIT_HOST" in result.stderr
+    assert PASSWORD not in result.output
+    assert attempts == []
+    if before is None:
+        assert not isolated_target.exists()
+    else:
+        assert isolated_target.read_bytes() == before
+
+
+@pytest.mark.parametrize("exported", ["", "  ", "HTTP://QBIT.example:8080/"])
+def test_init_accepts_a_shell_host_that_contradicts_nothing(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    exported: str,
+) -> None:
+    _answer_prompts(monkeypatch)
+    attempts = _connection(monkeypatch)
+    monkeypatch.setenv("QBIT_HOST", exported)
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert len(attempts) == 1
+    assert isolated_target.is_file()
+
+
 # --- the happy path ------------------------------------------------------
 
 
@@ -445,7 +504,7 @@ def test_an_exported_variable_is_named_as_taking_precedence(
 ) -> None:
     _answer_prompts(monkeypatch)
     _connection(monkeypatch)
-    monkeypatch.setenv("QBIT_HOST", "http://exported:1")
+    monkeypatch.setenv("QBIT_HOST", HOST)
 
     result = runner.invoke(app, ["init"])
 
@@ -523,7 +582,7 @@ def test_the_repository_notice_is_printed_last_after_any_warning(
 ) -> None:
     _answer_prompts(monkeypatch)
     _connection(monkeypatch)
-    monkeypatch.setenv("QBIT_HOST", "http://exported:1")
+    monkeypatch.setenv("QBIT_HOST", HOST)
 
     result = runner.invoke(app, ["init"])
 

@@ -20,7 +20,11 @@ from qbit_core.shared.private_file import private_mode_note
 from qbit_ops import REPOSITORY_NOTICE
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.config import collect_masking_sources, get_user_env_file
+from qbit_ops.config import (
+    collect_masking_sources,
+    get_user_env_file,
+    shell_host_contradicts,
+)
 
 
 def register(app: typer.Typer) -> None:
@@ -55,6 +59,7 @@ def register(app: typer.Typer) -> None:
             _fail_already_exists(target)
 
         config = _prompt_for_config()
+        _refuse_contradicted_host(config.host)
         attempt = _test_connection(config)
 
         if not attempt.ok and not rendering.confirm("Save anyway?"):
@@ -69,6 +74,18 @@ def _fail_already_exists(path: Path) -> NoReturn:
         f"{path} already exists. Use --force to overwrite it.",
         ErrorCategory.CONFIGURATION,
     )
+
+
+def _refuse_contradicted_host(host: str) -> None:
+    """Stop before the test and the write when the shell exports a host for
+    another instance: the saved file would not be the one in use."""
+    if shell_host_contradicts(host):
+        error_boundary.fail(
+            f"{HOST_VARIABLE} is exported by this shell and names another "
+            "host, so nothing was tested or written. Unset it, then run "
+            "'init' again.",
+            ErrorCategory.CONFIGURATION,
+        )
 
 
 def _prompt_for_config() -> QbitConfig:
