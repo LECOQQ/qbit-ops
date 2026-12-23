@@ -8,9 +8,11 @@ import typer
 
 from qbit_core.errors import QbitAuthenticationError
 from qbit_core.features.status import (
+    LibraryCache,
     StatusSnapshot,
     build_unavailable_snapshot,
     collect_status_snapshot,
+    collect_watched_status,
     status_exit_code,
     watch_status,
 )
@@ -66,7 +68,8 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
 
 
 class _WatchClient:
-    """Cache the qBittorrent client across `status --watch` iterations.
+    """Cache the qBittorrent client across `status --watch` iterations,
+    with the library read through it.
 
     Rebuilding it every cycle would re-pay the login handshake, the
     most expensive qBittorrent call, on every tick. Dropped on any
@@ -80,6 +83,7 @@ class _WatchClient:
     def __init__(self) -> None:
         self._client: Any | None = None
         self._refusal: QbitAuthenticationError | None = None
+        self.library = LibraryCache()
 
     def get(self) -> Any:
         if self._refusal is not None:
@@ -96,6 +100,7 @@ class _WatchClient:
 
     def drop(self) -> None:
         self._client = None
+        self.library = LibraryCache()
 
 
 def _collect_status_snapshot_for_watch(
@@ -110,7 +115,10 @@ def _collect_status_snapshot_for_watch(
     propagate so the watch loop stops instead of looping forever.
     """
     try:
-        return collect_status_snapshot(cache.get(), host=host)
+        snapshot, cache.library = collect_watched_status(
+            cache.get(), host=host, cache=cache.library
+        )
+        return snapshot
     except Exception as error:
         failure = _classify_recoverable_qbit_failure(error)
         if failure is None:

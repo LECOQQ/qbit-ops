@@ -20,6 +20,7 @@ from qbit_core.features.status import (
     collect_instance_stats_delta,
     collect_library_delta,
     collect_status_snapshot,
+    collect_watched_status,
     redact_host,
     snapshot_to_csv_rows,
     snapshot_to_json_dict,
@@ -588,6 +589,91 @@ def test_the_library_is_read_again(answer, age) -> None:
     assert client.torrents_info_calls == 2
     assert second.torrents[_KEPT]["name"] == "Renamed"
     assert second.read_at == age
+
+
+def test_a_watched_removal_no_delta_reported_ends_at_the_reread() -> None:
+    client = _library_client()
+    _, first = collect_watched_status(client, now=0.0)
+    del client.torrents[1]
+    client.answers = [{"rid": 2}]
+
+    kept, second = collect_watched_status(client, cache=first, now=1.0)
+    healed, _ = collect_watched_status(
+        client, cache=second, now=LIBRARY_REREAD_SECONDS
+    )
+
+    assert (kept.counts.total, healed.counts.total) == (2, 1)
+    assert client.torrents_info_calls == 0
+
+
+@pytest.mark.parametrize("server_state", [None, [], 5])
+def test_a_watch_takes_a_server_state_of_the_wrong_shape_as_absent(
+    server_state: object,
+) -> None:
+    client = _library_client()
+    client.answers = [
+        {"rid": 1, "full_update": True, "server_state": server_state},
+        {"rid": 2, "server_state": server_state},
+    ]
+
+    _, first = collect_watched_status(client, now=0.0)
+    _, second = collect_watched_status(client, cache=first, now=1.0)
+
+    assert second.server.server_state == {}
+
+
+def test_a_full_answer_replaces_the_watched_library() -> None:
+    client = _library_client()
+    _, first = collect_watched_status(client, now=0.0)
+    del client.torrents[1]
+    client.shared_session = True
+
+    after, _ = collect_watched_status(client, cache=first, now=1.0)
+
+    assert after.counts.total == 1
+
+
+def test_a_shared_session_watch_counts_from_the_listing() -> None:
+    client = _library_client()
+    client.shared_session = True
+    _, cache = collect_watched_status(client, now=0.0)
+    _, cache = collect_watched_status(client, cache=cache, now=1.0)
+
+    del client.torrents[1]
+    removed, cache = collect_watched_status(client, cache=cache, now=2.0)
+    client.torrents.append(make_torrent(hash=_NEW, name="New"))
+    added, _ = collect_watched_status(client, cache=cache, now=3.0)
+
+    assert (removed.counts.total, added.counts.total) == (1, 2)
+    assert client.sync_maindata_calls == 2
+    assert client.torrents_info_calls == 2
+
+
+def test_a_watch_follows_deltas_again_once_the_session_is_its_own() -> None:
+    client = _library_client()
+    client.shared_session = True
+    cache = None
+    for now in (0.0, 1.0, 2.0):
+        _, cache = collect_watched_status(client, cache=cache, now=now)
+    client.shared_session = False
+    client.calls.clear()
+    client.torrents_info_calls = 0
+
+    # The reread is due 60 seconds after the last full answer, at 1.0.
+    reread_at = LIBRARY_REREAD_SECONDS + 1
+    _, cache = collect_watched_status(client, cache=cache, now=reread_at)
+    _, cache = collect_watched_status(client, cache=cache, now=reread_at + 1)
+    del client.torrents[1]
+    after, _ = collect_watched_status(client, cache=cache, now=reread_at + 2)
+
+    rids = [
+        kwargs["rid"]
+        for name, _, kwargs in client.calls
+        if name == "sync_maindata"
+    ]
+    assert rids[0] == 0 and len(rids) == 3 and all(rids[1:])
+    assert client.torrents_info_calls == 0
+    assert after.counts.total == 1
 
 
 def test_build_unavailable_snapshot_reports_unavailable_health() -> None:

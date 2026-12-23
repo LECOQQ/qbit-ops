@@ -20,6 +20,7 @@ here would measure the test machine, not the instance.
 """
 
 import ast
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, get_args
@@ -27,6 +28,7 @@ from typing import Any, get_args
 import pytest
 
 from qbit_core.config import QbitConfig
+from qbit_core.features import status as status_features
 from qbit_core.features.backup import (
     export_instance_state,
     plan_backup_restore,
@@ -42,6 +44,11 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.features.tracker_status import collect_tracker_status
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
+from qbit_ops.cli import error_boundary
+from qbit_ops.cli.commands.status import (
+    _collect_status_snapshot_for_watch,
+    _WatchClient,
+)
 from qbit_ops.tui.state import TuiController
 from tests.support import FakeQbitClient, make_torrent
 
@@ -352,8 +359,8 @@ def test_inspecting_one_torrent_costs_one_lookup() -> None:
 
 # --- Refreshing surfaces --------------------------------------------------
 
-# The library (`torrents_info`) is read on the first cycle and for a
-# preview, never by a cycle that changed nothing.
+# The TUI reads the library (`torrents_info`) on the first cycle, on a
+# reread cycle and for a preview, never on a cycle that changed nothing.
 TUI_FIRST_CYCLE = [
     "app_version",
     "app_web_api_version",
@@ -362,7 +369,18 @@ TUI_FIRST_CYCLE = [
     "torrents_info",
 ]
 TUI_NEXT_CYCLE = ["transfer_info", "sync_maindata"]
+TUI_REREAD_CYCLE = [*TUI_NEXT_CYCLE, "torrents_info"]
 TUI_PREVIEW = ["torrents_info"]
+# `status --watch` reads the versions every cycle and never `torrents_info`
+# unless its session is shared: its reread is a `sync_maindata(rid=0)`.
+WATCH_CYCLE = ["app_version", "app_web_api_version", *TUI_NEXT_CYCLE]
+# Once the session proved shared: the four calls of `status`.
+WATCH_SHARED_CYCLE = [
+    "app_version",
+    "app_web_api_version",
+    "transfer_info",
+    "torrents_info",
+]
 
 
 def _calls_of(client: FakeQbitClient, step: Callable[[], Any]) -> list[str]:
@@ -380,6 +398,128 @@ def test_the_tui_stays_within_its_refresh_budget(torrents: int) -> None:
     assert _calls_of(client, controller.refresh) == TUI_NEXT_CYCLE
     assert _calls_of(client, controller.refresh) == TUI_NEXT_CYCLE
     assert _calls_of(client, controller.collect_aim_read) == TUI_PREVIEW
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_status_watch_stays_within_its_refresh_budget(
+    torrents: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+    monkeypatch.setattr(error_boundary, "create_qbit_client", lambda: client)
+    watched = _WatchClient()
+
+    def cycle() -> None:
+        _collect_status_snapshot_for_watch("http://fake", watched)
+
+    for _ in range(3):
+        assert _calls_of(client, cycle) == WATCH_CYCLE
+
+
+class _Clock:
+    now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_a_reread_cycle_stays_within_its_budget(
+    torrents: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = _Clock()
+    monkeypatch.setattr(status_features, "time", clock)
+    tui_client = _library(torrents=torrents, embeds_trackers=True)
+    controller = TuiController(client_factory=lambda: tui_client)
+    watch_client = _library(torrents=torrents, embeds_trackers=True)
+    monkeypatch.setattr(
+        error_boundary, "create_qbit_client", lambda: watch_client
+    )
+    watched = _WatchClient()
+
+    def cycle() -> None:
+        _collect_status_snapshot_for_watch("http://fake", watched)
+
+    controller.refresh()
+    cycle()
+    clock.now = status_features.LIBRARY_REREAD_SECONDS
+
+    assert _calls_of(tui_client, controller.refresh) == TUI_REREAD_CYCLE
+    assert _calls_of(watch_client, cycle) == WATCH_CYCLE
+    assert [
+        kwargs["rid"]
+        for name, _, kwargs in watch_client.calls
+        if name == "sync_maindata"
+    ] == [0]
+
+
+class _CountingClient(FakeQbitClient):
+    """Counts the bytes of each library answer, whole."""
+
+    library_bytes = 0
+
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+        response = super().sync_maindata(rid)
+        self.library_bytes += len(json.dumps(response))
+        return response
+
+    def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+        torrents = super().torrents_info(*args, **kwargs)
+        self.library_bytes += len(json.dumps(torrents))
+        return torrents
+
+
+def _shared_client(*, torrents: int) -> _CountingClient:
+    library = _library(torrents=torrents, embeds_trackers=True)
+    client = _CountingClient(
+        torrents=library.torrents, trackers_by_hash=library.trackers_by_hash
+    )
+    client.shared_session = True
+    return client
+
+
+def _library_bytes(client: _CountingClient, step: Callable[[], Any]) -> int:
+    client.calls.clear()
+    client.library_bytes = 0
+    step()
+    return client.library_bytes
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_a_shared_session_is_watched_at_the_cost_of_the_listing(
+    torrents: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = _Clock()
+    monkeypatch.setattr(status_features, "time", clock)
+    client = _shared_client(torrents=torrents)
+    listing = _library_bytes(client, client.torrents_info)
+    # A full answer also lists trackers, so it is the heavier read.
+    assert _library_bytes(client, client.sync_maindata) > listing
+    monkeypatch.setattr(error_boundary, "create_qbit_client", lambda: client)
+    watched = _WatchClient()
+
+    def cycle() -> None:
+        _collect_status_snapshot_for_watch("http://fake", watched)
+
+    for reread_at in (0.0, status_features.LIBRARY_REREAD_SECONDS):
+        clock.now = reread_at
+        # The reread, then the full answer nobody asked for.
+        for _ in range(2):
+            assert _library_bytes(client, cycle) > listing
+            assert [n for n, _, _ in client.calls] == WATCH_CYCLE
+        for _ in range(3):
+            assert _library_bytes(client, cycle) == listing
+            assert [n for n, _, _ in client.calls] == WATCH_SHARED_CYCLE
+
+
+def test_a_shared_session_tui_cycle_rereads_the_library() -> None:
+    client = _shared_client(torrents=60)
+    controller = TuiController(client_factory=lambda: client)
+    controller.refresh()
+
+    # A full sync and one `torrents_info`: the TUI shows names, limits and
+    # trackers.
+    for _ in range(2):
+        assert _calls_of(client, controller.refresh) == TUI_REREAD_CYCLE
 
 
 # --- No new per-torrent read ----------------------------------------------

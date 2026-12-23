@@ -12,6 +12,7 @@ and a fake qBittorrent client -- never a real wait or a real terminal.
 
 import json
 import re
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -23,7 +24,13 @@ from qbit_core.errors import QbitAuthenticationError
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
-from tests.support import FakeQbitClient, make_config, make_torrent
+from tests.support import (
+    MALFORMED_DELTAS,
+    FakeQbitClient,
+    MalformedDeltaClient,
+    make_config,
+    make_torrent,
+)
 
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 
@@ -282,10 +289,10 @@ def test_table_watch_interruption_during_collection_closes_cleanly(
 ) -> None:
 
     class _InterruptingClient(FakeQbitClient):
-        def torrents_info(self):
-            if self.torrents_info_calls >= 1:
+        def sync_maindata(self, rid: str | int = 0) -> Any:
+            if self.sync_maindata_calls >= 1:
                 raise KeyboardInterrupt
-            return super().torrents_info()
+            return super().sync_maindata(rid)
 
     client = _InterruptingClient(torrents=[make_torrent(hash="a" * 40)])
     _install_backend(monkeypatch, client)
@@ -320,6 +327,84 @@ def test_jsonl_watch_emits_one_valid_object_per_line(
     for line in lines:
         payload = json.loads(line)
         assert payload["schema_version"] == "1"
+
+
+def test_watch_follows_changes_without_reading_the_library_again(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash="a" * 40, state="downloading"),
+            make_torrent(hash="b" * 40, state="downloading"),
+        ]
+    )
+    _install_backend(monkeypatch, client)
+    sleeps = 0
+
+    def _sleep(seconds: float) -> None:
+        nonlocal sleeps
+        sleeps += 1
+        if sleeps == 1:
+            client.torrents = [
+                make_torrent(hash="b" * 40, state="stalledDL"),
+            ]
+        if sleeps == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(status_module.time, "sleep", _sleep)
+
+    result = runner.invoke(app, ["status", "--watch", "--format", "jsonl"])
+
+    counts = [
+        json.loads(line)["transfers"]
+        for line in result.stdout.splitlines()
+        if line
+    ]
+    assert [(c["total"], c["stalled"]) for c in counts] == [
+        (2, 0),
+        (1, 1),
+        (1, 1),
+    ]
+    assert client.torrents_info_calls == 0
+
+
+@pytest.mark.parametrize("malform_full", [False, True])
+@pytest.mark.parametrize(
+    "malformed", MALFORMED_DELTAS.values(), ids=MALFORMED_DELTAS.keys()
+)
+def test_watch_reads_the_library_over_a_malformed_delta(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    malformed: dict[str, Any],
+    malform_full: bool,
+) -> None:
+    client = MalformedDeltaClient(
+        malformed=malformed,
+        malform_full=malform_full,
+        torrents=[make_torrent(hash="a" * 40, state="downloading")],
+    )
+    _install_backend(monkeypatch, client)
+    sleeps = 0
+
+    def _sleep(seconds: float) -> None:
+        nonlocal sleeps
+        sleeps += 1
+        client.torrents = [make_torrent(hash="a" * 40, state="stalledDL")]
+        if sleeps == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(status_module.time, "sleep", _sleep)
+
+    result = runner.invoke(app, ["status", "--watch", "--format", "jsonl"])
+
+    counts = [
+        json.loads(line)["transfers"]
+        for line in result.stdout.splitlines()
+        if line
+    ]
+    assert [(c["total"], c["stalled"]) for c in counts] == [(1, 0), (1, 1)]
+    assert client.torrents_info_calls == (2 if malform_full else 1)
 
 
 def test_emit_status_jsonl_flushes_stdout_after_writing(
@@ -439,11 +524,11 @@ def test_watch_reconnects_once_after_a_dropped_session(
             super().__init__(*args, **kwargs)
             self._calls = 0
 
-        def torrents_info(self, torrent_hashes=None):  # type: ignore[override]
+        def sync_maindata(self, rid: str | int = 0) -> Any:
             self._calls += 1
             if self._calls == 2:
                 raise QbitAuthenticationError("session expired")
-            return super().torrents_info(torrent_hashes)
+            return super().sync_maindata(rid)
 
     client = _ExpiringClient(torrents=[make_torrent(hash="a" * 40)])
     monkeypatch.setattr(
@@ -463,6 +548,12 @@ def test_watch_reconnects_once_after_a_dropped_session(
 
     assert result.exit_code == 0
     assert build_calls == 2, "exactly one relogin after the drop"
+    rids = [
+        kwargs["rid"]
+        for name, _, kwargs in client.calls
+        if name == "sync_maindata"
+    ]
+    assert rids == [0, 0], "the kept library is dropped too"
 
 
 # --- Regression: one-shot status is unaffected ------------------------
