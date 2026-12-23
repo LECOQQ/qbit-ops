@@ -141,6 +141,9 @@ class FakeQbitClient:
         self.sync_maindata_calls = 0
         self._maindata_rid = 0
         self._maindata_last_state: dict[str, Any] | None = None
+        self._maindata_last_torrents: dict[str, dict[str, Any]] = {}
+        # Set while another client uses the same session.
+        self.shared_session = False
         self.paused_hashes: list[str | list[str]] = []
         self.resumed_hashes: list[str | list[str]] = []
         self.started_hashes: list[str | list[str]] = []
@@ -229,12 +232,20 @@ class FakeQbitClient:
         payload. `self._maindata_rid` increments every call, so a test
         can assert the exact `rid` a caller echoes back.
 
-        A full response also carries `torrents`, keyed by hash without a
-        `hash` field, and omits the key for an empty library. Torrent
-        deltas are not modelled.
+        A full response (`full_update`, for `rid=0`, any `rid` but the
+        last one sent, or any call while `shared_session`) carries
+        `torrents` keyed by hash without a `hash` field and, as qBittorrent
+        5.2.3 and later, with three announce booleans, then `trackers`
+        (each URL of `trackers_by_hash` with its hashes), `categories` and
+        `tags`: more than `torrents_info()` sends. Any other carries the
+        new torrents, the changed fields of the others and
+        `torrents_removed`. Empty keys are omitted.
         """
         self.sync_maindata_calls += 1
         self._record("sync_maindata", rid=rid)
+        current = (
+            rid == self._maindata_rid and rid != 0 and not self.shared_session
+        )
         full_state = {
             "alltime_dl": self.all_time_downloaded,
             "alltime_ul": self.all_time_uploaded,
@@ -251,27 +262,67 @@ class FakeQbitClient:
             "connection_status": self.connection_status,
         }
         self._maindata_rid += 1
-        previous = None if rid == 0 else self._maindata_last_state
-        if previous is None:
+        torrents = {
+            torrent["hash"]: {
+                key: value for key, value in torrent.items() if key != "hash"
+            }
+            for torrent in self.torrents
+        }
+        previous, sent = self._maindata_last_state, self._maindata_last_torrents
+        if not current or previous is None:
             payload = dict(full_state)
+            changed, removed = torrents, []
         else:
             payload = {
                 key: value
                 for key, value in full_state.items()
                 if previous.get(key) != value
             }
-        self._maindata_last_state = full_state
-        response = {"server_state": payload, "rid": self._maindata_rid}
-        if previous is None and self.torrents:
-            response["torrents"] = {
-                torrent["hash"]: {
+            changed = {}
+            for torrent_hash, fields in torrents.items():
+                old = sent.get(torrent_hash, {})
+                delta = {
                     key: value
-                    for key, value in torrent.items()
-                    if key != "hash"
+                    for key, value in fields.items()
+                    if key not in old or old[key] != value
                 }
-                for torrent in self.torrents
-            }
+                if delta:
+                    changed[torrent_hash] = delta
+            removed = [key for key in sent if key not in torrents]
+        self._maindata_last_state = full_state
+        self._maindata_last_torrents = torrents
+        response = {"server_state": payload, "rid": self._maindata_rid}
+        if changed:
+            response["torrents"] = changed
+        if removed:
+            response["torrents_removed"] = removed
+        if not current or previous is None:
+            response["full_update"] = True
+            self._complete_full_response(response)
         return response
+
+    def _complete_full_response(self, response: dict[str, Any]) -> None:
+        """Add what only a full `sync_maindata` answer carries."""
+        trackers: dict[str, list[str]] = {}
+        for torrent_hash, entries in self.trackers_by_hash.items():
+            for entry in entries:
+                trackers.setdefault(entry["url"], []).append(torrent_hash)
+        if "torrents" in response:
+            response["torrents"] = {
+                torrent_hash: {
+                    **fields,
+                    "has_tracker_warning": False,
+                    "has_tracker_error": False,
+                    "has_other_announce_error": False,
+                }
+                for torrent_hash, fields in response["torrents"].items()
+            }
+        if trackers:
+            response["trackers"] = trackers
+        if self.categories:
+            response["categories"] = dict(self.categories)
+        if self.tags:
+            response["tags"] = sorted(self.tags)
 
     def torrents_info(
         self,
@@ -285,7 +336,8 @@ class FakeQbitClient:
         Modelled here too, or a test could not tell the two apart.
 
         `include_trackers` only has an effect when
-        `self.include_trackers_supported` -- see `__init__`.
+        `self.include_trackers_supported` -- see `__init__`. Each answer
+        is a fresh copy, as over HTTP.
         """
         self.torrents_info_calls += 1
         self._record(
@@ -304,7 +356,7 @@ class FakeQbitClient:
             ]
 
         if not include_trackers or not self.include_trackers_supported:
-            return selected
+            return [dict(torrent) for torrent in selected]
 
         return [
             {
@@ -461,6 +513,40 @@ class FakeQbitClient:
             raise self.torrents_add_error
         self.added_torrent_files.append(list(kwargs.get("torrent_files") or []))
         return self.torrents_add_answer
+
+
+MALFORMED_DELTAS: dict[str, dict[str, Any]] = {
+    "torrents_null": {"torrents": None},
+    "torrents_list": {"torrents": []},
+    "change_null": {"torrents": {"a" * 40: None}},
+    "change_int": {"torrents": {"a" * 40: 5}},
+    "change_list": {"torrents": {"a" * 40: [["state", "pausedUP"]]}},
+    "removed_null": {"torrents_removed": None},
+    "removed_int": {"torrents_removed": 5},
+    "removed_nested": {"torrents_removed": [["a" * 40]]},
+}
+
+
+class MalformedDeltaClient(FakeQbitClient):
+    """Answer `sync_maindata` with `malformed` over its partial responses,
+    and over its full ones too when `malform_full` is set."""
+
+    def __init__(
+        self,
+        *,
+        malformed: dict[str, Any],
+        malform_full: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.malformed = malformed
+        self.malform_full = malform_full
+
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+        response = super().sync_maindata(rid)
+        if self.malform_full or not response.get("full_update"):
+            response.update(self.malformed)
+        return response
 
 
 def _protocol_methods() -> dict[str, set[str]]:

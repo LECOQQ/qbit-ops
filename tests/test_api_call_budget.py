@@ -42,6 +42,7 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.features.tracker_status import collect_tracker_status
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
+from qbit_ops.tui.state import TuiController
 from tests.support import FakeQbitClient, make_torrent
 
 # Library scans (`torrents_info`) one planning pass is allowed.
@@ -347,6 +348,38 @@ def test_inspecting_one_torrent_costs_one_lookup() -> None:
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 1
     assert _preference_reads(client) == 0
+
+
+# --- Refreshing surfaces --------------------------------------------------
+
+# The library (`torrents_info`) is read on the first cycle and for a
+# preview, never by a cycle that changed nothing.
+TUI_FIRST_CYCLE = [
+    "app_version",
+    "app_web_api_version",
+    "transfer_info",
+    "sync_maindata",
+    "torrents_info",
+]
+TUI_NEXT_CYCLE = ["transfer_info", "sync_maindata"]
+TUI_PREVIEW = ["torrents_info"]
+
+
+def _calls_of(client: FakeQbitClient, step: Callable[[], Any]) -> list[str]:
+    client.calls.clear()
+    step()
+    return [name for name, _, _ in client.calls]
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_the_tui_stays_within_its_refresh_budget(torrents: int) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+    controller = TuiController(client_factory=lambda: client)
+
+    assert _calls_of(client, controller.refresh) == TUI_FIRST_CYCLE
+    assert _calls_of(client, controller.refresh) == TUI_NEXT_CYCLE
+    assert _calls_of(client, controller.refresh) == TUI_NEXT_CYCLE
+    assert _calls_of(client, controller.collect_aim_read) == TUI_PREVIEW
 
 
 # --- No new per-torrent read ----------------------------------------------

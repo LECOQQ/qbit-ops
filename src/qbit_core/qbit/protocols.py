@@ -47,10 +47,10 @@ class QbitTransferReader(Protocol):
 
     def sync_maindata(self, rid: str | int = 0) -> Mapping[str, Any]:
         """Sync snapshot. `rid=0` (the default) returns it in full:
-        `server_state`, plus `torrents` keyed by hash, which only
-        `qbit_core.features.stats` reads. Echoing back a nonzero `rid`
-        from a prior call returns what changed since (see
-        `qbit_core.features.status.collect_instance_stats_delta`)."""
+        `server_state`, plus `torrents` keyed by hash. Echoing back a
+        nonzero `rid` from a prior call returns what changed since, and
+        `torrents_removed` (see
+        `qbit_core.features.status.collect_library_delta`)."""
         ...
 
 

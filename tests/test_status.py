@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from qbit_core.features.status import (
+    LIBRARY_REREAD_SECONDS,
     Health,
     ServerStateCache,
     StatusAlert,
@@ -17,6 +18,7 @@ from qbit_core.features.status import (
     classify_torrent_state,
     collect_instance_stats,
     collect_instance_stats_delta,
+    collect_library_delta,
     collect_status_snapshot,
     redact_host,
     snapshot_to_csv_rows,
@@ -491,6 +493,101 @@ def test_collect_instance_stats_delta_reuses_a_stale_cache() -> None:
 
     assert client.calls[-1] == ("sync_maindata", (), {"rid": 0})
     assert stats.connected_peers == 3
+
+
+# --- collect_library_delta: the kept library ------------------------------
+
+_KEPT, _GONE, _NEW = ("a" * 40, "b" * 40, "c" * 40)
+
+
+class _ScriptedSyncClient(FakeQbitClient):
+    """Answers `sync_maindata` with the queued payloads once it has any."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.answers: list[dict] = []
+
+    def sync_maindata(self, rid=0):
+        answer = super().sync_maindata(rid)
+        return self.answers.pop(0) if self.answers else answer
+
+
+def _library_client() -> _ScriptedSyncClient:
+    return _ScriptedSyncClient(
+        torrents=[
+            make_torrent(hash=_KEPT, name="Kept", ratio=1.0),
+            make_torrent(hash=_GONE, name="Gone"),
+        ]
+    )
+
+
+def test_an_unchanged_library_is_not_read_again() -> None:
+    client = _library_client()
+
+    _, first = collect_library_delta(client, now=0.0)
+    _, second = collect_library_delta(client, cache=first, now=1.0)
+
+    assert client.torrents_info_calls == 1
+    assert second.torrents == first.torrents
+    assert list(second.torrents) == [_KEPT, _GONE]
+
+
+def test_a_delta_merges_field_by_field_without_touching_the_kept_one() -> None:
+    client = _library_client()
+    _, first = collect_library_delta(client, now=0.0)
+
+    client.torrents = [
+        make_torrent(hash=_KEPT, name="Kept", ratio=2.5),
+        make_torrent(hash=_NEW, name="New"),
+    ]
+    _, second = collect_library_delta(client, cache=first, now=1.0)
+
+    assert client.torrents_info_calls == 1
+    assert list(second.torrents) == [_KEPT, _NEW]
+    assert second.torrents[_KEPT]["ratio"] == 2.5
+    assert second.torrents[_KEPT]["name"] == "Kept"
+    assert second.torrents[_NEW]["hash"] == _NEW
+    # The previous cache may still be read on the UI thread.
+    assert list(first.torrents) == [_KEPT, _GONE]
+    assert first.torrents[_KEPT]["ratio"] == 1.0
+
+
+def test_a_hash_removed_then_added_again_keeps_no_old_field() -> None:
+    client = _library_client()
+    _, first = collect_library_delta(client, now=0.0)
+    client.answers = [
+        {
+            "rid": 2,
+            "torrents_removed": [_KEPT],
+            "torrents": {_KEPT: {"name": "Again"}},
+        }
+    ]
+
+    _, second = collect_library_delta(client, cache=first, now=1.0)
+
+    assert second.torrents[_KEPT] == {"hash": _KEPT, "name": "Again"}
+
+
+@pytest.mark.parametrize(
+    "answer, age",
+    [
+        ({"rid": 2, "full_update": True}, 1.0),
+        ({"rid": 2}, LIBRARY_REREAD_SECONDS),
+    ],
+    ids=["full_update", "old_read"],
+)
+def test_the_library_is_read_again(answer, age) -> None:
+    client = _library_client()
+    _, first = collect_library_delta(client, now=0.0)
+    # A rename no delta reports.
+    client.torrents[0]["name"] = "Renamed"
+    client.answers = [answer]
+
+    _, second = collect_library_delta(client, cache=first, now=age)
+
+    assert client.torrents_info_calls == 2
+    assert second.torrents[_KEPT]["name"] == "Renamed"
+    assert second.read_at == age
 
 
 def test_build_unavailable_snapshot_reports_unavailable_health() -> None:

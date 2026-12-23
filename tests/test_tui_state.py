@@ -38,11 +38,16 @@ from qbit_ops.tui.state import (
     TuiController,
     Workspace,
 )
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import (
+    MALFORMED_DELTAS,
+    FakeQbitClient,
+    MalformedDeltaClient,
+    make_torrent,
+)
 
 
 class FlakyQbitClient(FakeQbitClient):
-    """A `FakeQbitClient` whose `torrents_info()` can be made to fail once.
+    """A `FakeQbitClient` whose `sync_maindata()` can be made to fail once.
 
     Used to simulate a temporary connection drop *during* the TUI's
     periodic refresh, then a recovery on the next tick.
@@ -50,14 +55,14 @@ class FlakyQbitClient(FakeQbitClient):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.next_torrents_info_error: Exception | None = None
+        self.next_refresh_error: Exception | None = None
 
-    def torrents_info(self) -> list[dict[str, Any]]:
-        if self.next_torrents_info_error is not None:
-            error = self.next_torrents_info_error
-            self.next_torrents_info_error = None
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+        if self.next_refresh_error is not None:
+            error = self.next_refresh_error
+            self.next_refresh_error = None
             raise error
-        return super().torrents_info()
+        return super().sync_maindata(rid)
 
 
 def _controller(client: FakeQbitClient) -> TuiController:
@@ -159,7 +164,7 @@ def test_second_refresh_reuses_cached_version_and_a_sync_maindata_delta() -> (
     assert client.app_version_calls == 1
     assert client.app_web_api_version_calls == 1
     assert client.transfer_info_calls == 2
-    assert client.torrents_info_calls == 2
+    assert client.torrents_info_calls == 1
     assert client.sync_maindata_calls == 2
     assert client.calls[-1] == (
         "sync_maindata",
@@ -167,11 +172,9 @@ def test_second_refresh_reuses_cached_version_and_a_sync_maindata_delta() -> (
         {"rid": first_response_rid},
     )
     assert first_response_rid != 0
-    # Two five-call cycles would be 10; the second cycle skips two
-    # version calls and turns its sync_maindata into a delta request,
-    # not a smaller payload the call log cannot see -- but the call
-    # count itself is the part this test can prove.
-    assert len(client.calls) == 8
+    # Two five-call cycles would be 10; the second one skips the two
+    # version calls and the library read.
+    assert len(client.calls) == 7
 
 
 def test_second_refresh_still_reports_every_instance_stats_field() -> None:
@@ -193,6 +196,26 @@ def test_second_refresh_still_reports_every_instance_stats_field() -> None:
     assert stats is not None
     assert stats.connected_peers == 9
     assert stats.all_time_downloaded_bytes == 10
+
+
+@pytest.mark.parametrize("server_state", [None, [], 5])
+def test_a_server_state_of_the_wrong_shape_keeps_the_known_one(
+    server_state: object,
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()], connected_peers=7)
+    controller = _controller(client)
+    controller.refresh()
+    client.sync_maindata = lambda rid=0: {
+        "rid": 2,
+        "server_state": server_state,
+    }
+
+    controller.refresh()
+
+    assert controller.state.connection is ConnectionState.CONNECTED
+    stats = controller.state.instance_stats
+    assert stats is not None
+    assert stats.connected_peers == 7
 
 
 def test_refresh_populates_status_and_torrent_data_from_one_fetch() -> None:
@@ -328,7 +351,7 @@ def test_failed_refresh_preserves_last_good_data_and_marks_stale() -> None:
     good_total = controller.state.total_torrents
     good_visible = controller.state.visible
 
-    client.next_torrents_info_error = QbitConnectionError("connection lost")
+    client.next_refresh_error = QbitConnectionError("connection lost")
     controller.refresh()
 
     assert controller.state.status is good_status
@@ -344,7 +367,7 @@ def test_recovery_clears_stale() -> None:
     client = FlakyQbitClient(torrents=[make_torrent(name="Alpha")])
     controller = _controller(client)
     controller.refresh()
-    client.next_torrents_info_error = QbitConnectionError("connection lost")
+    client.next_refresh_error = QbitConnectionError("connection lost")
     controller.refresh()
     assert controller.state.stale is True
 
@@ -368,13 +391,49 @@ def test_recoverable_failure_clears_the_refresh_cache() -> None:
     assert client.app_version_calls == 1
     assert client.app_web_api_version_calls == 1
 
-    client.next_torrents_info_error = QbitConnectionError("connection lost")
-    controller.refresh()  # fails before reaching sync_maindata
+    client.next_refresh_error = QbitConnectionError("connection lost")
+    controller.refresh()  # fails on sync_maindata
 
     controller.refresh()  # recovery
 
     assert client.app_version_calls == 2
     assert client.app_web_api_version_calls == 2
+    assert client.torrents_info_calls == 2
+
+
+def test_the_refresh_after_a_mutation_reads_the_library_again() -> None:
+    client = FakeQbitClient(torrents=[make_torrent(state="downloading")])
+    controller = _controller(client)
+    controller.refresh()
+    plan = _aim(controller, "pause", (client.torrents[0]["hash"],))
+    assert controller.apply_bulk_plan(plan)
+    reads = client.torrents_info_calls
+
+    controller.refresh()
+    controller.refresh()
+
+    assert client.torrents_info_calls == reads + 1
+
+
+@pytest.mark.parametrize(
+    "malformed", MALFORMED_DELTAS.values(), ids=MALFORMED_DELTAS.keys()
+)
+def test_a_malformed_delta_reads_the_library_again(
+    malformed: dict[str, Any],
+) -> None:
+    client = MalformedDeltaClient(
+        malformed=malformed, torrents=[make_torrent(name="Alpha")]
+    )
+    controller = _controller(client)
+    controller.refresh()
+    client.torrents = [make_torrent(name="Beta")]
+
+    controller.refresh()
+
+    assert controller.state.connection is ConnectionState.CONNECTED
+    assert controller.state.visible is not None
+    assert [t.name for t in controller.state.visible.matched] == ["Beta"]
+    assert client.torrents_info_calls == 2
 
 
 def test_reset_connection_clears_the_refresh_cache() -> None:
@@ -482,7 +541,7 @@ def test_authentication_failure_becomes_blocking() -> None:
     controller = _controller(client)
     controller.refresh()
 
-    client.next_torrents_info_error = QbitAuthenticationError("bad credentials")
+    client.next_refresh_error = QbitAuthenticationError("bad credentials")
     controller.refresh()
 
     assert controller.state.connection is ConnectionState.AUTH_FAILED
@@ -512,7 +571,7 @@ def test_a_key_refused_on_an_open_session_is_a_refusal_not_an_outage(
 
     controller = TuiController(client_factory=factory)
     controller.refresh()
-    client.next_torrents_info_error = refused
+    client.next_refresh_error = refused
 
     controller.refresh()
     controller.refresh()
@@ -647,7 +706,7 @@ def test_internal_error_is_not_converted_to_unavailable() -> None:
     controller = _controller(client)
     controller.refresh()
 
-    client.next_torrents_info_error = TypeError("a real programming defect")
+    client.next_refresh_error = TypeError("a real programming defect")
 
     with pytest.raises(TypeError):
         controller.refresh()
@@ -955,14 +1014,14 @@ def test_auth_failure_never_retries() -> None:
     client = FlakyQbitClient(torrents=[make_torrent()])
     controller = _controller(client)
     controller.refresh()
-    client.next_torrents_info_error = QbitAuthenticationError("bad creds")
+    client.next_refresh_error = QbitAuthenticationError("bad creds")
     controller.refresh()
-    calls_before = client.torrents_info_calls
+    calls_before = len(client.calls)
 
     controller.refresh()
 
     assert controller.state.connection is ConnectionState.AUTH_FAILED
-    assert client.torrents_info_calls == calls_before
+    assert len(client.calls) == calls_before
 
 
 def test_default_workspace_is_overview() -> None:
