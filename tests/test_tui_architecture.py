@@ -41,7 +41,7 @@ from qbit_ops.tui.widgets.status_bar import (
     FilterSummary,
     LastActionBar,
 )
-from tests.support import make_torrent
+from tests.support import make_torrent, production_python_files
 
 pytestmark = pytest.mark.tui
 
@@ -85,9 +85,7 @@ def _class_definitions_by_file() -> dict[str, list[Path]]:
     every file that defines it (via `ast`, so a docstring/comment
     mentioning the name is never mistaken for a definition)."""
     by_name: dict[str, list[Path]] = {}
-    for path in sorted(TUI_PACKAGE_DIR.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
+    for path in production_python_files(TUI_PACKAGE_DIR):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in tree.body:
             if isinstance(node, ast.ClassDef):
@@ -127,9 +125,7 @@ def test_root_app_class_exists_exactly_once() -> None:
 def _run_worker_call_sites() -> list[Path]:
     """Files under `tui/` containing a `self.run_worker(...)` call."""
     sites = []
-    for path in sorted(TUI_PACKAGE_DIR.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
+    for path in production_python_files(TUI_PACKAGE_DIR):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if (
@@ -235,9 +231,7 @@ def test_no_application_module_imports_qbit_ops_tui() -> None:
     every other production module must stay ignorant of the TUI layer.
     """
     checked = 0
-    for path in sorted(APP_PACKAGE_DIR.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
+    for path in production_python_files(APP_PACKAGE_DIR):
         if TUI_PACKAGE_DIR in path.parents or path == TUI_PACKAGE_DIR:
             continue
         if path == APP_PACKAGE_DIR / "cli" / "commands" / "tui.py":

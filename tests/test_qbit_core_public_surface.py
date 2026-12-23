@@ -28,6 +28,7 @@ from pathlib import Path
 
 import qbit_core
 import qbit_ops
+from tests.support import production_python_files
 
 CORE_PACKAGE_DIR = Path(qbit_core.__file__).parent
 APP_PACKAGE_DIR = Path(qbit_ops.__file__).parent
@@ -207,9 +208,7 @@ def _imports_from_qbit_core(source: str) -> dict[str, set[str]]:
 
 def _qbit_ops_consumption() -> dict[str, set[str]]:
     found: dict[str, set[str]] = defaultdict(set)
-    for path in APP_PACKAGE_DIR.rglob("*.py"):
-        if "__pycache__" in path.parts:
-            continue
+    for path in production_python_files(APP_PACKAGE_DIR):
         for module, names in _imports_from_qbit_core(
             path.read_text(encoding="utf-8")
         ).items():

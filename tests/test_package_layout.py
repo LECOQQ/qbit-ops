@@ -9,11 +9,11 @@ and `qbit/` -- all three now live under `qbit_core`, not `qbit_ops`.
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 
 import qbit_core
 import qbit_ops
+from tests.support import all_imported_modules, production_python_files
 
 PACKAGE_DIR = Path(qbit_ops.__file__).parent
 CORE_DIR = Path(qbit_core.__file__).parent
@@ -46,27 +46,9 @@ _SHARED_MODULES = {
 _GENERIC_DUMPING_GROUND_NAMES = {"utils.py", "helpers.py", "common.py"}
 
 
-def _production_python_files(root: Path) -> list[Path]:
-    return sorted(
-        path for path in root.rglob("*.py") if "__pycache__" not in path.parts
-    )
-
-
-def _all_imported_modules(source: str) -> set[str]:
-    """Every imported module at any nesting (module-level or deferred)."""
-    tree = ast.parse(source)
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            modules.add(node.module)
-    return modules
-
-
 def test_features_and_shared_directories_are_both_non_empty() -> None:
-    feature_files = _production_python_files(FEATURES_DIR)
-    shared_files = _production_python_files(SHARED_DIR)
+    feature_files = production_python_files(FEATURES_DIR)
+    shared_files = production_python_files(SHARED_DIR)
     assert {p.stem for p in feature_files} >= _FEATURE_MODULES
     assert {p.stem for p in shared_files} >= _SHARED_MODULES
 
@@ -103,7 +85,7 @@ def test_no_generic_dumping_ground_module_exists() -> None:
     `helpers.py`, or `common.py` anywhere under the package."""
     offenders = [
         path
-        for path in _production_python_files(PACKAGE_DIR)
+        for path in production_python_files(PACKAGE_DIR)
         if path.name in _GENERIC_DUMPING_GROUND_NAMES
     ]
     assert not offenders, f"generic dumping-ground modules found: {offenders}"
@@ -113,10 +95,10 @@ def test_cli_and_tui_may_import_features() -> None:
     """Positive companion: prove the scan below isn't vacuous by
     confirming at least one CLI module and (indirectly, via a feature
     import) the TUI actually depend on `features/`."""
-    cli_files = _production_python_files(CLI_DIR)
+    cli_files = production_python_files(CLI_DIR)
     found_cli_feature_import = False
     for path in cli_files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         if any(m.startswith("qbit_core.features.") for m in modules):
             found_cli_feature_import = True
             break
@@ -124,10 +106,10 @@ def test_cli_and_tui_may_import_features() -> None:
         found_cli_feature_import
     ), "expected at least one cli/ -> features/ import"
 
-    tui_files = _production_python_files(TUI_DIR)
+    tui_files = production_python_files(TUI_DIR)
     found_tui_feature_import = False
     for path in tui_files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         if any(m.startswith("qbit_core.features.") for m in modules):
             found_tui_feature_import = True
             break
@@ -137,11 +119,11 @@ def test_cli_and_tui_may_import_features() -> None:
 
 
 def test_feature_modules_never_import_cli_or_tui() -> None:
-    files = _production_python_files(FEATURES_DIR)
+    files = production_python_files(FEATURES_DIR)
     assert files
     offenders: dict[str, set[str]] = {}
     for path in files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         leaked = {
             m
             for m in modules
@@ -156,11 +138,11 @@ def test_feature_modules_never_import_cli_or_tui() -> None:
 
 
 def test_shared_modules_never_import_features_cli_or_tui() -> None:
-    files = _production_python_files(SHARED_DIR)
+    files = production_python_files(SHARED_DIR)
     assert files
     offenders: dict[str, set[str]] = {}
     for path in files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         leaked = {
             m
             for m in modules
@@ -177,11 +159,11 @@ def test_shared_modules_never_import_features_cli_or_tui() -> None:
 
 
 def test_qbit_boundary_modules_never_import_features_cli_or_tui() -> None:
-    files = _production_python_files(QBIT_DIR)
+    files = production_python_files(QBIT_DIR)
     assert files
     offenders: dict[str, set[str]] = {}
     for path in files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         leaked = {
             m
             for m in modules
@@ -202,13 +184,13 @@ def test_no_executable_import_references_the_old_root_feature_paths() -> None:
     its old root path (`qbit_ops.torrents`, not
     `qbit_core.features.torrents`) -- this scan is over executable
     imports only, via AST, never grep over prose."""
-    files = _production_python_files(PACKAGE_DIR) + _production_python_files(
+    files = production_python_files(PACKAGE_DIR) + production_python_files(
         Path(qbit_ops.__file__).parent.parent.parent / "tests"
     )
     assert files
     offenders: dict[str, set[str]] = {}
     for path in files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         leaked = {
             m
             for m in modules
@@ -223,13 +205,13 @@ def test_no_executable_import_references_the_old_root_feature_paths() -> None:
 
 
 def test_no_executable_import_references_the_old_root_shared_paths() -> None:
-    files = _production_python_files(PACKAGE_DIR) + _production_python_files(
+    files = production_python_files(PACKAGE_DIR) + production_python_files(
         Path(qbit_ops.__file__).parent.parent.parent / "tests"
     )
     assert files
     offenders: dict[str, set[str]] = {}
     for path in files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         leaked = {
             m
             for m in modules

@@ -10,7 +10,6 @@ status`, `explain`) are covered by their own CLI test files; this file
 only asserts the shared contract layered on top of them.
 """
 
-import ast
 import io
 import json
 import os
@@ -27,7 +26,11 @@ from typer.testing import CliRunner
 from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import (
+    FakeQbitClient,
+    all_imported_modules,
+    make_torrent,
+)
 
 pytestmark = pytest.mark.usefixtures("configure_qbit_backend")
 
@@ -406,13 +409,7 @@ def test_app_errors_module_source_has_no_typer_or_rich_import() -> None:
     import qbit_core.errors
 
     source = Path(qbit_core.errors.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    imported_modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported_modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported_modules.add(node.module)
+    imported_modules = all_imported_modules(source)
 
     forbidden_roots = {"typer", "rich", "click"}
     assert not any(

@@ -18,13 +18,9 @@ import qbit_ops.cli.rendering as m
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode, TrackerStatusExitCode
 from qbit_ops.cli.rendering import ProgressCallback
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_interactive, make_torrent
 
 TORRENT_HASH = "abc123def456000000000000000000000000000a"
-
-
-def _make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m, "is_interactive_terminal", lambda: True)
 
 
 def _spy_on_progress_calls(
@@ -88,7 +84,7 @@ def test_torrents_list_unfiltered_uses_a_spinner_not_a_progress_bar(
     report -- it uses a spinner instead (see `test_progress.py` and
     docs/COMMANDS.md, "Progress & Spinner Behavior").
     """
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     calls = _spy_on_progress_calls(monkeypatch)
     configure_qbit_backend(client=_client_with_torrents(5))
 
@@ -103,7 +99,7 @@ def test_torrents_list_with_tracker_filter_enables_configured_progress(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     calls = _spy_on_progress_calls(monkeypatch)
     configure_qbit_backend(client=_client_with_torrents(5))
 
@@ -121,7 +117,7 @@ def test_torrents_list_json_emits_no_stderr(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     configure_qbit_backend(client=_client_with_torrents(5))
 
     result = runner.invoke(app, ["torrents", "list", "--format", "json"])
@@ -135,7 +131,7 @@ def test_trackers_status_progress_uses_the_real_torrent_total(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     calls = _spy_on_progress_calls(monkeypatch)
     configure_qbit_backend(client=_client_with_torrents(7))
 
@@ -150,7 +146,7 @@ def test_unsupported_format_fails_before_any_progress(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     calls = _spy_on_progress_calls(monkeypatch)
     client = _client_with_torrents(3)
     configure_qbit_backend(client=client)
@@ -192,7 +188,7 @@ def test_mutation_planning_enables_transient_progress(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     calls = _spy_on_progress_calls(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_HASH, name="T1")],
@@ -218,7 +214,7 @@ def test_progress_never_causes_an_additional_scan(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     _spy_on_progress_calls(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_HASH, name="T1")],
@@ -282,7 +278,7 @@ def test_no_changes_still_reports_no_changes(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_HASH, state="uploading")],
         trackers_by_hash={TORRENT_HASH: []},
@@ -301,7 +297,7 @@ def test_dry_run_still_reports_preview(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_HASH, name="T1")],
         trackers_by_hash={
@@ -327,7 +323,7 @@ def test_accepted_execution_still_reports_applied(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_HASH, name="T1")],
         trackers_by_hash={
@@ -362,7 +358,7 @@ def test_declined_confirmation_still_reports_cancelled(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_HASH, name="T1")],
         trackers_by_hash={
@@ -398,7 +394,7 @@ def test_mutation_plan_is_built_once_and_reused_for_apply(
     """A regression here would show up as a second `torrents_info()` call (a
     rescan) between the confirmation prompt and the actual mutation.
     """
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_HASH, name="T1")],
         trackers_by_hash={

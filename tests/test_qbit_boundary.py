@@ -10,6 +10,7 @@ from pathlib import Path
 
 import qbit_core
 import qbit_ops
+from tests.support import production_python_files
 
 PACKAGE_DIR = Path(qbit_ops.__file__).parent
 CORE_DIR = Path(qbit_core.__file__).parent
@@ -38,12 +39,6 @@ _BOUNDARY_OWNED_NAMES = frozenset(
 )
 
 
-def _production_python_files(root: Path) -> list[Path]:
-    return sorted(
-        path for path in root.rglob("*.py") if "__pycache__" not in path.parts
-    )
-
-
 def _defined_function_names(source: str) -> set[str]:
     tree = ast.parse(source)
     return {
@@ -56,7 +51,7 @@ def _defined_function_names(source: str) -> set[str]:
 def test_boundary_directory_exists_and_is_discovered() -> None:
     """Guard the scan itself: the boundary package must actually be found."""
     assert BOUNDARY_DIR.is_dir()
-    boundary_files = _production_python_files(BOUNDARY_DIR)
+    boundary_files = production_python_files(BOUNDARY_DIR)
     assert boundary_files
     assert any(path.name == "fields.py" for path in boundary_files)
     assert any(path.name == "client.py" for path in boundary_files)
@@ -67,8 +62,8 @@ def test_no_boundary_owned_helper_is_redefined_outside_qbit_package() -> None:
     files = [
         path
         for path in (
-            _production_python_files(PACKAGE_DIR)
-            + _production_python_files(CORE_DIR)
+            production_python_files(PACKAGE_DIR)
+            + production_python_files(CORE_DIR)
         )
         if BOUNDARY_DIR not in path.parents
         and path != _ALLOWED_SECOND_DEFINITION

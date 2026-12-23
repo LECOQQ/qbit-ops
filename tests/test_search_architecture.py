@@ -16,7 +16,11 @@ import qbit_core
 import qbit_ops
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
-from tests.support import mutating_client_methods
+from tests.support import (
+    all_imported_modules,
+    mutating_client_methods,
+    production_python_files,
+)
 
 CORE_DIR = Path(qbit_core.__file__).parent
 PACKAGE_DIR = Path(qbit_ops.__file__).parent
@@ -29,23 +33,6 @@ FEATURES_TORRENTS_FILE = CORE_DIR / "features" / "torrents.py"
 _FORBIDDEN_SEARCH_REFERENCES = {"SearchHit", "SearchResults"}
 
 _SEARCH_CALL_PATTERN = re.compile(r"^search_")
-
-
-def _production_python_files(root: Path) -> list[Path]:
-    return sorted(
-        path for path in root.rglob("*.py") if "__pycache__" not in path.parts
-    )
-
-
-def _all_imported_modules(source: str) -> set[str]:
-    tree = ast.parse(source)
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            modules.add(node.module)
-    return modules
 
 
 def _names_imported_from(tree: ast.Module, module_name: str) -> set[str]:
@@ -90,9 +77,9 @@ def test_no_plan_or_apply_function_reaches_the_search_engine() -> None:
     # The contract states this unqualified ("aucun module") -- scan both
     # qbit_core and qbit_ops, not just the package that happens to hold
     # today's plan_*/apply_* functions.
-    scanned_files = _production_python_files(
-        CORE_DIR
-    ) + _production_python_files(PACKAGE_DIR)
+    scanned_files = production_python_files(CORE_DIR) + production_python_files(
+        PACKAGE_DIR
+    )
     for path in scanned_files:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         forbidden = (
@@ -126,7 +113,7 @@ def test_no_plan_or_apply_function_reaches_the_search_engine() -> None:
 def test_shared_search_never_imports_shared_selection() -> None:
     path = CORE_DIR / "shared" / "search.py"
     assert path.is_file()
-    modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+    modules = all_imported_modules(path.read_text(encoding="utf-8"))
     leaked = {
         module
         for module in modules
@@ -337,7 +324,7 @@ def test_no_function_that_mutates_references_the_search_engine() -> None:
     offenders: dict[str, set[str]] = {}
     scanned = 0
 
-    files = _production_python_files(CORE_DIR) + _production_python_files(
+    files = production_python_files(CORE_DIR) + production_python_files(
         PACKAGE_DIR
     )
     for path in files:

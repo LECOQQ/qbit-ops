@@ -26,27 +26,11 @@ from qbit_ops.cli.commands import (
     tui,
     version,
 )
+from tests.support import all_imported_modules, production_python_files
 
 PACKAGE_DIR = Path(qbit_ops.__file__).parent
 CLI_DIR = PACKAGE_DIR / "cli"
 REPO_ROOT = Path(__file__).resolve().parent.parent
-
-
-def _production_python_files(root: Path) -> list[Path]:
-    return sorted(
-        path for path in root.rglob("*.py") if "__pycache__" not in path.parts
-    )
-
-
-def _all_imported_modules(source: str) -> set[str]:
-    tree = ast.parse(source)
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            modules.add(node.module)
-    return modules
 
 
 # Exactly one canonical root Typer app.
@@ -55,7 +39,7 @@ def _all_imported_modules(source: str) -> set[str]:
 def test_cli_dir_defines_exactly_one_typer_app_with_add_completion() -> None:
     """Only `cli/app.py` may construct the root Typer application."""
     root_app_files: list[str] = []
-    for path in _production_python_files(CLI_DIR):
+    for path in production_python_files(CLI_DIR):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not (
@@ -141,7 +125,7 @@ def test_no_application_module_outside_cli_and_tui_imports_cli() -> None:
     """`cli` -> application modules is the only allowed import direction."""
     files = [
         path
-        for path in _production_python_files(PACKAGE_DIR)
+        for path in production_python_files(PACKAGE_DIR)
         if CLI_DIR not in path.parents and path.parent != CLI_DIR
     ]
     assert files
@@ -152,7 +136,7 @@ def test_no_application_module_outside_cli_and_tui_imports_cli() -> None:
 
     offenders: dict[str, set[str]] = {}
     for path in files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         leaked = {
             module
             for module in modules
@@ -167,8 +151,8 @@ def test_no_application_module_outside_cli_and_tui_imports_cli() -> None:
 def test_cli_app_module_never_imported_by_command_modules() -> None:
 
     offenders: dict[str, set[str]] = {}
-    for path in _production_python_files(CLI_DIR / "commands"):
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+    for path in production_python_files(CLI_DIR / "commands"):
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         leaked = {module for module in modules if module == "qbit_ops.cli.app"}
         if leaked:
             offenders[str(path)] = leaked
@@ -205,7 +189,7 @@ def test_no_cli_module_copies_the_client_config_seam_by_bare_import() -> None:
     """Every consumer must call `error_boundary.create_qbit_client()` as a
     module-attribute access, not a bare `from ... import`."""
     offenders: dict[str, set[str]] = {}
-    for path in _production_python_files(CLI_DIR):
+    for path in production_python_files(CLI_DIR):
         if path == CLI_DIR / "error_boundary.py":
             continue
         imports = _from_imports_by_module(path.read_text(encoding="utf-8"))
@@ -222,7 +206,7 @@ def test_no_cli_module_copies_the_progress_seam_by_bare_import() -> None:
     """Every consumer must call `rendering.is_interactive_terminal()` etc.
     as a module-attribute access, not a bare `from ... import`."""
     offenders: dict[str, set[str]] = {}
-    for path in _production_python_files(CLI_DIR):
+    for path in production_python_files(CLI_DIR):
         if path == CLI_DIR / "rendering.py":
             continue
         imports = _from_imports_by_module(path.read_text(encoding="utf-8"))
@@ -256,8 +240,8 @@ def test_no_tracked_source_file_still_imports_qbit_ops_main_or_ui() -> None:
 
     offenders: dict[str, set[str]] = {}
     for root in (PACKAGE_DIR, REPO_ROOT / "tests"):
-        for path in _production_python_files(root):
-            modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        for path in production_python_files(root):
+            modules = all_imported_modules(path.read_text(encoding="utf-8"))
             leaked = {
                 module
                 for module in modules
@@ -272,7 +256,7 @@ def test_no_tracked_source_file_still_imports_qbit_ops_main_or_ui() -> None:
 def test_rendering_module_is_the_sole_definition_of_print_table() -> None:
 
     defining_files: list[str] = []
-    for path in _production_python_files(PACKAGE_DIR):
+    for path in production_python_files(PACKAGE_DIR):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name == "print_table":

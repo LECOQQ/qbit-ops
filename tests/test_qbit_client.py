@@ -63,6 +63,7 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.state import ConnectionState, TuiController
+from tests.support import all_imported_modules
 
 _CONFIG = QbitConfig(
     host="http://qbit.example:8080", username="someone", password="s3cret"
@@ -590,7 +591,6 @@ def test_error_boundary_module_no_longer_imports_qbittorrentapi_directly() -> (
     """`qbit_ops.cli.error_boundary` must not import `qbittorrentapi` at all --
     it reaches its exception type only indirectly, through
     `qbit_core.qbit.client.is_qbit_error`."""
-    import ast
     from pathlib import Path
 
     import qbit_ops.cli.error_boundary
@@ -598,13 +598,7 @@ def test_error_boundary_module_no_longer_imports_qbittorrentapi_directly() -> (
     source = Path(qbit_ops.cli.error_boundary.__file__).read_text(
         encoding="utf-8"
     )
-    tree = ast.parse(source)
-    imported_modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported_modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported_modules.add(node.module)
+    imported_modules = all_imported_modules(source)
 
     assert not any(
         module == "qbittorrentapi" or module.startswith("qbittorrentapi.")

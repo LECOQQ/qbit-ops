@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_interactive, make_torrent
 
 TORRENT_HASH = "abc123def456000000000000000000000000000a"
 SECRET_PASSKEY_MARKER = "UNMISTAKABLE-SECRET-PASSKEY-42"
@@ -26,12 +26,6 @@ def _client_with_tracker(tracker_url: str) -> FakeQbitClient:
     return FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_HASH, name="Fake Torrent")],
         trackers_by_hash={TORRENT_HASH: [{"url": tracker_url, "status": "2"}]},
-    )
-
-
-def _make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "qbit_ops.cli.rendering.is_interactive_terminal", lambda: True
     )
 
 
@@ -422,7 +416,7 @@ def test_declining_confirmation_cancels_cleanly(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = _client_with_tracker("https://tracker.example/announce")
     configure_qbit_backend(client=client)
 
@@ -448,7 +442,7 @@ def test_confirming_applies_the_previously_built_plan(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = _client_with_tracker("https://tracker.example/announce")
     configure_qbit_backend(client=client)
 
@@ -680,7 +674,7 @@ def test_replace_passkey_confirmation_never_shows_the_passkey(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     monkeypatch.setattr(
         "qbit_ops.cli.rendering.prompt_secret", lambda label: NEW_PASSKEY_MARKER
     )
@@ -750,7 +744,7 @@ def test_replace_passkey_stdin_apply_without_yes_refuses_before_prompting(
     """Once --passkey-stdin has consumed stdin, the confirmation
     prompt cannot read it again -- refuse instead of hanging or reading
     garbage, and never touch the client."""
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = _client_with_tracker("https://tracker.example/announce")
     configure_qbit_backend(client=client)
 
@@ -814,7 +808,7 @@ def test_add_if_present_passkey_stdin_refuses_without_yes(
     """Once --passkey-stdin has consumed stdin for --target, the
     confirmation prompt cannot read it again -- refuse instead of
     hanging or reading garbage, and never touch the client."""
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = _client_with_tracker("https://tracker.example/announce")
     configure_qbit_backend(client=client)
 
@@ -843,7 +837,7 @@ def test_replace_target_passkey_stdin_refuses_without_yes(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = _client_with_tracker("https://tracker.example/announce")
     configure_qbit_backend(client=client)
 
@@ -873,7 +867,7 @@ def test_add_if_present_target_passkey_never_shown(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     monkeypatch.setattr(
         "qbit_ops.cli.rendering.prompt_secret", lambda label: NEW_PASSKEY_MARKER
     )
@@ -935,7 +929,7 @@ def test_remove_confirmation_redacts_tracker_query_string(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     secret_tracker = (
         f"https://tracker.example/announce?passkey={SECRET_PASSKEY_MARKER}"
     )

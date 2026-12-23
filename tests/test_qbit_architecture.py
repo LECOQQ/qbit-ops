@@ -16,6 +16,7 @@ import pytest
 
 import qbit_core
 import qbit_ops
+from tests.support import all_imported_modules, production_python_files
 
 PACKAGE_DIR = Path(qbit_ops.__file__).parent
 CORE_DIR = Path(qbit_core.__file__).parent
@@ -24,14 +25,8 @@ BOUNDARY_DIR = CORE_DIR / "qbit"
 
 def _all_production_files() -> list[Path]:
     """Every production file across both `qbit_ops` and `qbit_core`."""
-    return _production_python_files(PACKAGE_DIR) + _production_python_files(
+    return production_python_files(PACKAGE_DIR) + production_python_files(
         CORE_DIR
-    )
-
-
-def _production_python_files(root: Path) -> list[Path]:
-    return sorted(
-        path for path in root.rglob("*.py") if "__pycache__" not in path.parts
     )
 
 
@@ -46,19 +41,6 @@ def _module_level_imported_roots(source: str) -> set[str]:
         elif isinstance(node, ast.ImportFrom) and node.module:
             roots.add(node.module.split(".")[0])
     return roots
-
-
-def _all_imported_modules(source: str) -> set[str]:
-    """Return every imported module/name, at any nesting (module or
-    deferred, inside functions), for a broader "ever imports" check."""
-    tree = ast.parse(source)
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            modules.add(node.module)
-    return modules
 
 
 def test_qbittorrentapi_import_is_confined_to_the_qbit_boundary() -> None:
@@ -82,7 +64,7 @@ def test_qbittorrentapi_import_is_confined_to_the_qbit_boundary() -> None:
 
     offenders: dict[str, set[str]] = {}
     for path in files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         leaked = {
             module
             for module in modules
@@ -118,7 +100,7 @@ def test_no_production_module_imports_the_tests_package() -> None:
 
     offenders: list[str] = []
     for path in files:
-        modules = _all_imported_modules(path.read_text(encoding="utf-8"))
+        modules = all_imported_modules(path.read_text(encoding="utf-8"))
         if any(
             module == "tests" or module.startswith("tests.")
             for module in modules
