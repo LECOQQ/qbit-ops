@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -50,6 +50,7 @@ __all__ = [
     "collect_instance_stats_delta",
     "collect_library_delta",
     "collect_status_snapshot",
+    "collect_watched_status",
     "redact_host",
     "shown_host",
     "snapshot_to_csv_rows",
@@ -270,6 +271,8 @@ class LibraryCache:
     server: ServerStateCache = field(default_factory=ServerStateCache)
     torrents: Mapping[str, Any] = field(default_factory=dict)
     read_at: float | None = None
+    # Set by `collect_watched_status` once its session proved shared.
+    shared: bool = False
 
 
 def collect_library_delta(
@@ -305,6 +308,36 @@ def collect_library_delta(
     if torrents is None:
         torrents, read_at = _read_library(client), now
     return stats, LibraryCache(server, torrents, read_at)
+
+
+def _collect_synced_library(
+    client: Any, cache: LibraryCache, now: float
+) -> LibraryCache:
+    """The kept library for a caller showing no name, limit or tracker:
+    from `sync_maindata` alone, or from `torrents_info()` alone once the
+    session proved shared.
+
+    A full answer that was not asked for says another client uses the
+    session. Every answer may then be a full one, heavier than
+    `torrents_info()` since it also lists trackers, categories and tags,
+    so `sync_maindata` is left alone until the next reread asks for
+    `rid=0` and the deltas are tried again.
+    """
+    read_at = cache.read_at
+    reread = read_at is None or now - read_at >= LIBRARY_REREAD_SECONDS
+    if cache.shared and not reread:
+        return replace(cache, torrents=_read_library(client))
+    rid = 0 if reread else cache.server.rid
+    maindata = client.sync_maindata(rid=rid)
+    _, server = _merge_server_state(maindata, cache.server, instance_id=None)
+    full = bool(get_field(maindata, "full_update", False))
+    if reread or full:
+        torrents, read_at = _apply_torrent_delta({}, maindata), now
+    else:
+        torrents = _apply_torrent_delta(cache.torrents, maindata)
+    if torrents is None:
+        torrents, read_at = _read_library(client), now
+    return LibraryCache(server, torrents, read_at, shared=full and rid != 0)
 
 
 def _read_library(client: Any) -> dict[str, Any]:
@@ -390,6 +423,41 @@ def collect_status_snapshot(
         torrents=torrents,
         host=host,
     )
+
+
+def collect_watched_status(
+    client: Any,
+    *,
+    host: str | None = None,
+    cache: LibraryCache | None = None,
+    now: float | None = None,
+) -> tuple[StatusSnapshot, LibraryCache]:
+    """`collect_status_snapshot` for a caller repeating it on one client.
+
+    The torrents come from `sync_maindata` alone, so an unchanged library
+    is not transferred again, unless the session is shared: then they come
+    from `torrents_info()` alone. The whole library is asked for again
+    (`rid=0`) every `LIBRARY_REREAD_SECONDS`: a removal lost on a shared
+    session would otherwise stay counted. Returns the snapshot and the
+    cache to pass into the next cycle.
+    """
+    qbittorrent_version = _get_optional_value(client, "app_version")
+    api_version = _get_optional_value(client, "app_web_api_version")
+    transfer_info_data = client.transfer_info()
+    library = _collect_synced_library(
+        client,
+        cache if cache is not None else LibraryCache(),
+        time.monotonic() if now is None else now,
+    )
+
+    snapshot = build_status_snapshot_from_data(
+        qbittorrent_version=qbittorrent_version,
+        api_version=api_version,
+        transfer_info_data=transfer_info_data,
+        torrents=list(library.torrents.values()),
+        host=host,
+    )
+    return snapshot, library
 
 
 def build_status_snapshot_from_data(

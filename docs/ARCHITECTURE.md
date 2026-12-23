@@ -176,8 +176,8 @@ Blocking qBittorrent calls run outside Textual's event loop. Refreshes and mutat
 
 A periodic refresh keeps the library of its own connection and follows it
 through `sync_maindata` deltas, so an unchanged library is not transferred
-again. That kept list is for display only. It is read whole again with
-`torrents_info()`:
+again. `status --watch` does the same on its own client. That kept list is
+for display only. It is read whole again with `torrents_info()`:
 
 - on the first refresh, and after any failure or reconnection, which drop
   it;
