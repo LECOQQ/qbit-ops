@@ -92,11 +92,14 @@ __all__ = [
     "get_safe_tracker_details",
     "inspect_filtered_torrents",
     "inspect_torrent",
+    "known_categories",
     "known_tags",
     "list_category_usage",
     "list_torrent_snapshots",
     "pause_torrents_by_hash",
     "plan_bulk_torrent_action",
+    "read_torrent_items",
+    "read_torrent_trackers",
     "resolve_category_availability",
     "resume_torrents_by_hash",
     "search_torrents",
@@ -531,6 +534,20 @@ def list_torrent_snapshots(
     return tuple(build_torrent_snapshot(torrent) for torrent in items)
 
 
+def read_torrent_items(client: Any) -> list[Any]:
+    """The library as qBittorrent lists it, unreduced: what
+    `build_bulk_action_plan_from_snapshot` takes. One `torrents_info()` call.
+    """
+    return list(client.torrents_info())
+
+
+def read_torrent_trackers(client: Any, torrent_hash: str) -> Any:
+    """One torrent's trackers as qBittorrent answers them, announce URLs
+    included: `get_safe_tracker_details` reduces them before display.
+    """
+    return client.torrents_trackers(torrent_hash)
+
+
 def list_category_usage(client: Any) -> dict[str, int]:
     """List categories and count torrents in each one."""
     category_usage: dict[str, int] = {}
@@ -841,14 +858,17 @@ def resolve_category_availability(
     return True
 
 
+def known_categories(client: Any) -> tuple[str, ...]:
+    """Every category declared on the instance, used or not. One
+    `torrents_categories()` call."""
+    return tuple(sorted(client.torrents_categories()))
+
+
 def known_tags(client: Any) -> tuple[str, ...]:
     """Every tag declared on the instance, including one no torrent
     currently carries -- what `TorrentSnapshot.tags` cannot give, since
     it only ever reports a torrent's own tags. One `torrents_tags()`
     call.
-
-    The tag counterpart of `client.torrents_categories()`, called
-    directly, with no wrapper, at every existing call site.
     """
     return tuple(sorted(client.torrents_tags()))
 

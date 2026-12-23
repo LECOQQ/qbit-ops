@@ -49,6 +49,7 @@ __all__ = [
     "NextStep",
     "build_torrent_explanation",
     "explain_torrent",
+    "explain_torrent_by_hash",
     "explain_tracker",
     "explanation_exit_code",
     "explanation_report_to_dict",
@@ -231,8 +232,29 @@ def explain_torrent(
         if get_field_as_string(item, "hash").lower() == resolved.hash.lower()
     )
 
+    return _explain_listed_torrent(client, torrent, resolved.hash)
+
+
+def explain_torrent_by_hash(
+    client: Any, torrent_hash: str
+) -> ExplanationReport | None:
+    """`explain_torrent` for one full infohash: `torrents_info()` is asked
+    for that torrent alone, and not at all for a blank hash.
+    """
+    wanted = torrent_hash.strip().lower()
+    matches = client.torrents_info(torrent_hashes=[wanted]) if wanted else []
+    for torrent in matches:
+        found = get_field_as_string(torrent, "hash")
+        if found.lower() == wanted:
+            return _explain_listed_torrent(client, torrent, found)
+    return None
+
+
+def _explain_listed_torrent(
+    client: Any, torrent: Any, torrent_hash: str
+) -> ExplanationReport:
     try:
-        raw_trackers = list(client.torrents_trackers(resolved.hash))
+        raw_trackers = list(client.torrents_trackers(torrent_hash))
         safe_tracker_details: list[dict[str, Any]] | None = (
             get_safe_tracker_details(raw_trackers)
         )

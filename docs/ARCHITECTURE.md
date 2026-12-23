@@ -37,8 +37,10 @@ qbit_ops/
 
 ## 🔗 Dependency rules
 
-- ⬇️ `qbit_ops/cli/`, `qbit_ops/tui/` and `qbit_ops/mcp/` may call
-  `qbit_core.features`.
+- ⬇️ `qbit_ops/cli/`, `qbit_ops/tui/` and `qbit_ops/mcp/` must go through
+  `qbit_core` to reach qBittorrent: `qbit_core.features`, and
+  `qbit_core.shared.inspection` for the CLI `trackers` commands. In
+  `qbit_ops`, only `app_services.py` calls the client itself.
 - ⬇️ `qbit_core.features` may use `qbit_core.shared` and `qbit_core.qbit`.
 - 🚫 `qbit_core.shared` does not depend on features or presentation code.
 - 🚫 `qbit_core.qbit` does not depend on any `qbit_ops` surface.

@@ -15,10 +15,12 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from typing import get_args
+from unittest.mock import MagicMock
 
 import qbit_ops.tui
 import qbit_ops.tui.app
 import qbit_ops.tui.state
+from qbit_core.features.torrents import read_torrent_items
 from qbit_core.shared.execution import (
     MUTATION_RISK,
     MutationOperation,
@@ -265,7 +267,13 @@ def test_a_plan_is_only_built_from_a_fresh_aim_read() -> None:
     reads = _tui_calls_to("FreshTorrentRead")
     assert [function.name for function, _ in reads] == ["collect_aim_read"]
     (torrents,) = [k.value for k in reads[0][1].keywords if k.arg == "torrents"]
-    assert ast.unparse(torrents) == "list(client.torrents_info())"
+    assert ast.unparse(torrents) == "read_torrent_items(client)"
+    # that name is the feature's read, and it asks the server every time
+    assert qbit_ops.tui.state.read_torrent_items is read_torrent_items
+    client = MagicMock()
+    client.torrents_info.side_effect = [["first"], ["second"]]
+    assert read_torrent_items(client) == ["first"]
+    assert read_torrent_items(client) == ["second"]
 
 
 def test_tui_state_module_never_imports_textual() -> None:
