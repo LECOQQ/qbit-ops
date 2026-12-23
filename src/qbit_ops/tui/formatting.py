@@ -22,6 +22,7 @@ from qbit_core.features.explain import (
     Evidence,
     ExplanationFinding,
     ExplanationReport,
+    format_evidence_value,
 )
 from qbit_core.features.explain import ExplanationSeverity as Severity
 from qbit_core.features.torrents import BulkTorrentActionPlan
@@ -1228,40 +1229,10 @@ def _format_finding(finding: ExplanationFinding) -> str:
     return "\n".join(lines)
 
 
-# Evidence codes that carry a raw byte-per-second rate, per
-# `qbit_core.features.explain._build_torrent_finding`'s `common_evidence` tuple.
-_RATE_EVIDENCE_CODES = frozenset({"download_rate", "upload_rate"})
-
-
 def _format_evidence(evidence: Evidence) -> str:
-    """Render one evidence row with a humanized value where possible.
-
-    Purely cosmetic, keyed off the stable `evidence.code` (never
-    inferred from the label text) -- never changes the underlying
-    `Evidence`/JSON model or invents a value it doesn't already have.
-    """
+    """One evidence row. The value goes through `shown`, since the block
+    is parsed as markup by `Static.update()` and a value may be a torrent
+    name or a tracker message."""
     label = f"{evidence.label}:"
-    return f"  {shown(label):<15} {_format_evidence_value(evidence)}"
-
-
-def _format_evidence_value(evidence: Evidence) -> str:
-    """Humanize `evidence.value`, quoting every text of the server.
-
-    The percentage, byte rate, yes/no and `(none)` are program-generated;
-    the title-cased health and the generic fallback are not (the fallback
-    also carries `evidence.code == "name"` and `"tracker_message"`), so
-    both go through `shown`: the block is parsed as markup by
-    `Static.update()`.
-    """
-    value = evidence.value
-    if evidence.code == "progress" and isinstance(value, int | float):
-        return f"{value * 100:.1f}%"
-    if evidence.code in _RATE_EVIDENCE_CODES and isinstance(value, int | float):
-        return _format_byte_rate(int(value))
-    if evidence.code == "tracker_health" and isinstance(value, str):
-        return shown(value.title())
-    if isinstance(value, bool):
-        return "yes" if value else "no"
-    if value is None:
-        return "(none)"
-    return shown(value)
+    value = shown(format_evidence_value(evidence))
+    return f"  {shown(label):<15} {value}"

@@ -34,6 +34,7 @@ import ast
 import asyncio
 import re
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from time import sleep
 from typing import Any, cast
@@ -60,6 +61,13 @@ from textual.worker import Worker, WorkerState
 import qbit_ops
 import qbit_ops.tui.app
 import qbit_ops.tui.formatting
+from qbit_core.features.explain import (
+    Evidence,
+    ExplanationFinding,
+    ExplanationReport,
+    ExplanationSeverity,
+    explain_torrent,
+)
 from qbit_core.features.status import TransferRates
 from qbit_core.shared.selection import TorrentFilter
 from qbit_core.shared.sorting import SortDirection, SortField, SortOrder
@@ -105,6 +113,7 @@ from qbit_ops.tui.modals.value import (
 from qbit_ops.tui.state import (
     ConnectionState,
     RateHistory,
+    TuiState,
     Workspace,
     connection_policy,
 )
@@ -8872,6 +8881,117 @@ def test_both_surfaces_format_bytes_with_the_same_function() -> None:
     assert formatting._format_bytes is parsers.format_bytes
     assert rendering.format_byte_rate is parsers.format_byte_rate
     assert formatting._format_byte_rate is parsers.format_byte_rate
+
+
+def _evidence_texts(report: ExplanationReport) -> tuple[list[str], list[str]]:
+    """The evidence values as the CLI prints them, then as the TUI does."""
+    from qbit_ops.cli import rendering
+
+    with rendering.console.capture() as capture:
+        rendering.render_explanation(report)
+    cli_lines = capture.get().splitlines()
+    tui_lines = Text.from_markup(
+        qbit_ops.tui.formatting._format_explain_text("x", report, TuiState())
+    ).plain.splitlines()
+
+    def values(lines: list[str], prefix: str) -> list[str]:
+        found: list[str] = []
+        for finding in report.findings:
+            for item in finding.evidence:
+                start = prefix.format(item.label, f"{item.label}:")
+                line = next(line for line in lines if line.startswith(start))
+                found.append(line[len(start) :].rstrip())
+        return found
+
+    return values(cli_lines, "    {0:<20} "), values(tui_lines, "  {1:<15} ")
+
+
+def test_cli_and_tui_show_the_same_evidence_for_every_torrent_finding() -> None:
+    failing = {"url": "http://tracker.example/a", "status": 4, "msg": "down"}
+    cases = [
+        ("error", 0.5, 10),
+        ("checkingDL", 0.5, 10),
+        ("stalledUP", 1.0, 0),
+        ("stalledUP", 1.0, 10),
+        ("stalledDL", 0.25, 10),
+        ("pausedDL", 0.25, 10),
+        ("uploading", 1.0, 10),
+        ("downloading", 1, 10),
+        ("someNewState", 0.5, 10),
+    ]
+    codes: set[str] = set()
+
+    for state, progress, downloaded in cases:
+        torrent = make_torrent(
+            state=state,
+            progress=progress,
+            downloaded=downloaded,
+            dlspeed=2048,
+        )
+        client = FakeQbitClient(
+            torrents=[torrent],
+            trackers_by_hash={torrent["hash"]: [failing]},
+        )
+        report = explain_torrent(client, torrent["hash"])
+        assert report is not None
+        codes.update(finding.code for finding in report.findings)
+
+        cli_values, tui_values = _evidence_texts(report)
+
+        assert cli_values == tui_values, state
+        if state in ("error", "stalledUP", "stalledDL"):
+            assert {"Critical", "down"} & set(cli_values), state
+
+    assert codes == {
+        "TORRENT_ERROR_STATE",
+        "TORRENT_CHECKING",
+        "TORRENT_STALLED_UP",
+        "TORRENT_STALLED_DL",
+        "TORRENT_STOPPED",
+        "TORRENT_HEALTHY_SEEDING",
+        "TORRENT_HEALTHY_DOWNLOADING",
+        "TORRENT_UNKNOWN_STATE",
+    }
+
+
+def test_cli_and_tui_format_every_evidence_value_type_alike() -> None:
+    samples: list[tuple[str, str | int | float | bool | None, str]] = [
+        ("tracker_health", "critical", "Critical"),
+        ("category", None, "(none)"),
+        ("flag", True, "yes"),
+        ("flag", False, "no"),
+        ("progress", 1, "100.0%"),
+        ("progress", 0.255, "25.5%"),
+        ("download_rate", 2048, "2.0 KiB/s"),
+        ("upload_rate", 2048.0, "2.0 KiB/s"),
+        ("downloaded", 0, "0"),
+        ("name", "[b]x", "[b]x"),
+    ]
+    finding = ExplanationFinding(
+        code="SAMPLE",
+        severity=ExplanationSeverity.INFO,
+        title="Sample",
+        explanation="Sample.",
+        evidence=tuple(
+            Evidence(code, f"Row {index}", value, "test")
+            for index, (code, value, _) in enumerate(samples)
+        ),
+    )
+    report = ExplanationReport(
+        schema_version="1",
+        generated_at=datetime.now(UTC),
+        target_type="torrent",
+        target_identity="x",
+        summary="Sample.",
+        findings=(finding,),
+        overall_severity=ExplanationSeverity.INFO,
+    )
+
+    cli_values, tui_values = _evidence_texts(report)
+
+    expected = [text for _, _, text in samples]
+    assert cli_values == expected
+    assert tui_values == expected
 
 
 async def test_help_screen_names_the_repository_at_the_bottom() -> None:

@@ -44,10 +44,10 @@ from qbit_core.features.doctor import (
     doctor_report_to_json_dict,
 )
 from qbit_core.features.explain import (
-    Evidence,
     ExplanationReport,
     ExplanationSeverity,
     explanation_report_to_dict,
+    format_evidence_value,
 )
 from qbit_core.features.stats import (
     LibraryStats,
@@ -928,34 +928,6 @@ _EXPLANATION_SEVERITY_STYLES: dict[ExplanationSeverity, str] = {
     ExplanationSeverity.UNKNOWN: "dim",
 }
 
-_BYTE_RATE_EVIDENCE_CODES = {"download_rate", "upload_rate"}
-
-
-def _format_evidence_value(item: Evidence) -> Text:
-    """Format one evidence value for table display, as literal text.
-
-    JSON/JSONL keep `Evidence.value` raw; only the table renderer
-    applies a per-code human formatting. Every typed branch above the
-    fallback produces a program-generated string (a byte rate, a
-    percentage, empty for `None`). The fallback is the one that
-    isn't: it also carries `item.code == "name"` (the torrent's own
-    name) and `"tracker_message"`/`"representative_message"` (a
-    tracker's raw announce response text -- `sanitize_tracker_text`
-    strips URLs/userinfo from it in `explain.py`, not markup) -- both
-    third-party text that must not be interpreted as markup:
-    `render_explanation` is this module's one hand-written render path
-    that funnels through none of `print_table`/`print_error`/
-    `_build_summary_table`.
-    """
-    if item.code in _BYTE_RATE_EVIDENCE_CODES and isinstance(item.value, int):
-        return Text(format_byte_rate(item.value))
-    if item.code == "progress" and isinstance(item.value, float):
-        return Text(f"{item.value * 100:.1f}%")
-    if item.value is None:
-        return Text()
-    return literal(str(item.value))
-
-
 def render_explanation(report: ExplanationReport) -> None:
     """Render an explanation report as a concise, terminal-friendly narrative.
 
@@ -1006,12 +978,9 @@ def render_explanation(report: ExplanationReport) -> None:
             for item in finding.evidence:
                 label = literal(item.label)
                 label.pad_right(max(20 - len(label), 0))
+                value = literal(format_evidence_value(item))
                 console.print(
-                    _highlighted(
-                        Text.assemble(
-                            "    ", label, " ", _format_evidence_value(item)
-                        )
-                    )
+                    _highlighted(Text.assemble("    ", label, " ", value))
                 )
 
         if finding.limitations:

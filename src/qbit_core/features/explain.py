@@ -28,6 +28,7 @@ from qbit_core.features.tracker_status import (
 )
 from qbit_core.features.trackers import TrackerHealth
 from qbit_core.qbit.fields import get_field_as_string
+from qbit_core.shared.parsers import format_byte_rate
 from qbit_core.shared.selection import (
     ResolvedTorrent,
     TorrentNotFoundError,
@@ -49,6 +50,7 @@ __all__ = [
     "explain_tracker",
     "explanation_exit_code",
     "explanation_report_to_dict",
+    "format_evidence_value",
 ]
 
 SCHEMA_VERSION = "1"
@@ -82,6 +84,28 @@ class Evidence:
     label: str
     value: str | int | float | bool | None
     source: str
+
+
+def format_evidence_value(evidence: Evidence) -> str:
+    """Write `evidence.value` for a human reader, keyed off `evidence.code`.
+
+    The result may carry text of the server (a torrent name, a tracker
+    message): each surface neutralizes it for its own renderer.
+    """
+    value = evidence.value
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if value is None:
+        return "(none)"
+    if evidence.code == "progress" and isinstance(value, int | float):
+        return f"{value * 100:.1f}%"
+    if evidence.code in ("download_rate", "upload_rate") and isinstance(
+        value, int | float
+    ):
+        return format_byte_rate(int(value))
+    if evidence.code == "tracker_health" and isinstance(value, str):
+        return value.title()
+    return str(value)
 
 
 @dataclass(frozen=True)
