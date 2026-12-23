@@ -82,6 +82,7 @@ from qbit_ops.app_services import (
     create_qbit_client,
 )
 from qbit_ops.config import ConfigError
+from qbit_ops.tui.state_colours import CAUTION, FAILURE
 
 TuiBulkAction = Literal[
     "pause",
@@ -528,8 +529,8 @@ def connection_policy(
             return ConnectionPolicy(
                 logs_in=True,
                 offers_apply=False,
-                banner="[bold yellow]Connecting to qBittorrent..."
-                "[/bold yellow]",
+                banner=f"[bold {CAUTION}]Connecting to qBittorrent..."
+                f"[/bold {CAUTION}]",
             )
         case ConnectionState.CONNECTED:
             return ConnectionPolicy(
@@ -539,28 +540,30 @@ def connection_policy(
             return ConnectionPolicy(
                 logs_in=True,
                 offers_apply=False,
-                banner="[bold yellow]Reconnecting to qBittorrent..."
-                f"[/bold yellow] {detail}",
+                banner=f"[bold {CAUTION}]Reconnecting to qBittorrent..."
+                f"[/bold {CAUTION}] {detail}",
             )
         case ConnectionState.AUTH_FAILED:
             return ConnectionPolicy(
                 logs_in=False,
                 offers_apply=False,
-                banner=f"[bold red]Login refused[/bold red] -- {detail} "
+                banner=f"[bold {FAILURE}]Login refused[/bold {FAILURE}] "
+                f"-- {detail} "
                 "Press ctrl+o to enter the connection again.",
             )
         case ConnectionState.CONFIG_FAILED:
             return ConnectionPolicy(
                 logs_in=False,
                 offers_apply=False,
-                banner="[bold red]Configuration invalid[/bold red] -- fix "
-                ".env and restart, or press ctrl+o.",
+                banner=f"[bold {FAILURE}]Configuration invalid"
+                f"[/bold {FAILURE}] -- fix .env and restart, or press ctrl+o.",
             )
         case ConnectionState.HALTED:
             return ConnectionPolicy(
                 logs_in=False,
                 offers_apply=False,
-                banner=f"[bold red]Internal error[/bold red]: {detail} -- "
+                banner=f"[bold {FAILURE}]Internal error[/bold {FAILURE}]: "
+                f"{detail} -- "
                 "the TUI stopped refreshing. Restart to recover.",
             )
         case _:

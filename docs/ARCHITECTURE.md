@@ -148,6 +148,7 @@ place:
 ```text
 qbit_ops/tui/qbit_ops.tcss   # the single stylesheet (App.CSS_PATH)
 qbit_ops/tui/theme.py        # the palette, as a textual.theme.Theme
+qbit_ops/tui/state_colours.py  # health and state colour names, no textual
 qbit_ops/tui/modals/base.py  # QbitModal: the shared modal frame
 ```
 
