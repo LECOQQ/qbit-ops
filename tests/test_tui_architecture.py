@@ -72,6 +72,7 @@ _CANONICAL_HOME: dict[str, str] = {
     "DetailsScreen": "modals/details.py",
     "ExplainScreen": "modals/explain.py",
     "ActionsScreen": "modals/actions.py",
+    "AimingScreen": "modals/preview.py",
     "PreviewScreen": "modals/preview.py",
     "ResultScreen": "modals/result.py",
     "SortScreen": "modals/sort.py",

@@ -92,6 +92,7 @@ from qbit_ops.tui.formatting import (
     _progress_column_width,
     _shorten_hash,
     _torrent_row_values,
+    _truncate,
     resolve_key_display,
     shown,
     sort_order_label,
@@ -101,7 +102,7 @@ from qbit_ops.tui.modals.details import DetailsScreen
 from qbit_ops.tui.modals.explain import ExplainScreen
 from qbit_ops.tui.modals.filters import FiltersScreen
 from qbit_ops.tui.modals.help import HelpScreen
-from qbit_ops.tui.modals.preview import PreviewScreen
+from qbit_ops.tui.modals.preview import AimingScreen, PreviewScreen
 from qbit_ops.tui.modals.result import ResultScreen
 from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.modals.sort import SortScreen
@@ -116,6 +117,7 @@ from qbit_ops.tui.state import (
     DEFAULT_REFRESH_INTERVAL_SECONDS,
     GRAPH_SAMPLE_INTERVAL_SECONDS,
     ConnectionState,
+    FreshTorrentRead,
     MutationUiResult,
     TuiBulkAction,
     TuiController,
@@ -147,6 +149,7 @@ MUTATION_WORKER_GROUP = "qbit-mutation"
 SETUP_WORKER_GROUP = "qbit-setup"
 SAMPLE_WORKER_GROUP = "qbit-sample"
 INSTANCE_LISTS_WORKER_GROUP = "qbit-instance-lists"
+AIM_WORKER_GROUP = "qbit-aim"
 
 # Trailing debounce for search-as-you-type: `set_search` costs ~120 ms
 # at 5,000 torrents on the UI thread (see `scripts/profile_tui_table.py`),
@@ -307,6 +310,8 @@ class QbitOpsTuiApp(App[None]):
         self._preview_screen: PreviewScreen | None = None
         self._active_mutation_plan: BulkTorrentActionPlan | None = None
         self._last_operation_id = 0
+        # The client that listed the rows the open selection was made on.
+        self._selection_identity = 0
         self._last_mutation_result: MutationUiResult | None = None
         self._setup_worker: Worker[Any] | None = None
         self._sample_worker: Worker[Any] | None = None
@@ -545,6 +550,8 @@ class QbitOpsTuiApp(App[None]):
             self._on_setup_worker_state_changed(event)
         elif event.worker.group == INSTANCE_LISTS_WORKER_GROUP:
             self._on_instance_lists_worker_state_changed(event)
+        elif event.worker.group == AIM_WORKER_GROUP:
+            self._on_aim_worker_state_changed(event)
 
     def _on_refresh_worker_state_changed(
         self, event: Worker.StateChanged
@@ -946,6 +953,9 @@ class QbitOpsTuiApp(App[None]):
         """Hide (and disable) footer/help-panel actions not meaningful
         in the current context; also gates whether a key press fires.
         """
+        if isinstance(self.screen, AimingScreen):
+            # Nothing opens over a preview being aimed: wait or give up.
+            return action in ("quit", "dismiss_overlay")
         if action in ("cursor_up", "cursor_down"):
             # Unchanged inside a modal, where the dialog scrolls. On
             # the main screen `action_cursor_*` already no-ops outside
@@ -989,11 +999,7 @@ class QbitOpsTuiApp(App[None]):
             return state.workspace is Workspace.TORRENTS and bool(
                 state.visible and state.visible.matched
             )
-        if action == "deselect_all":
-            return state.workspace is Workspace.TORRENTS and bool(
-                state.selected_hashes
-            )
-        if action == "open_actions":
+        if action in ("deselect_all", "open_actions"):
             return state.workspace is Workspace.TORRENTS and bool(
                 state.selected_hashes
             )
@@ -1542,6 +1548,7 @@ class QbitOpsTuiApp(App[None]):
             return
 
         snapshot = tuple(sorted(state.selected_hashes))
+        self._selection_identity = self.controller.listed_client_identity
         name_by_hash = {
             torrent.hash: torrent.name
             for torrent in (state.visible.matched if state.visible else ())
@@ -1599,17 +1606,20 @@ class QbitOpsTuiApp(App[None]):
         download_limit: int | None = None,
         upload_limit: int | None = None,
     ) -> None:
-        """Build a frozen plan from `hashes` (already a snapshot taken
-        at Actions-selection time) and open its Preview.
+        """Read the library afresh, then open the Preview of a frozen
+        plan over `hashes` (already a snapshot taken at Actions-selection
+        time).
 
-        Zero API calls: `TuiController.build_bulk_plan` is pure, built
-        entirely from the current in-memory torrent snapshot -- no
-        `torrents_info()` rescan is needed merely to preview a plan.
-        The keyword-only arguments are the value-action modals'
-        collected input (`category_set`/`tag_add`/`tag_remove`/
-        `throttle`); every other action ignores them.
+        The read runs on a worker behind `AimingScreen`; see
+        `_on_aim_worker_state_changed` for what comes back. The
+        keyword-only arguments are the value-action modals' collected
+        input (`category_set`/`tag_add`/`tag_remove`/`throttle`); every
+        other action ignores them.
         """
-        plan = self.controller.build_bulk_plan(
+        if any(isinstance(s, AimingScreen) for s in self.screen_stack):
+            return
+        build = partial(
+            self.controller.build_bulk_plan,
             action,
             hashes,
             category=category,
@@ -1618,16 +1628,77 @@ class QbitOpsTuiApp(App[None]):
             download_limit=download_limit,
             upload_limit=upload_limit,
         )
+        waiting = AimingScreen()
+        self.push_screen(waiting)
+        self.refresh_bindings()
+        generation = self.controller.connection_generation
+        identity = self._selection_identity
+        was_fresh = self._snapshot_is_fresh()
+
+        def aim() -> tuple[
+            AimingScreen,
+            int,
+            int,
+            bool,
+            tuple[BulkTorrentActionPlan, FreshTorrentRead] | Exception,
+        ]:
+            # The plan is built here too: an answer it cannot be built
+            # from is a failed read, not a crash of the UI thread.
+            aimed: tuple[BulkTorrentActionPlan, FreshTorrentRead] | Exception
+            try:
+                read = self.controller.collect_aim_read(
+                    still_wanted=lambda: not waiting.closed.is_set()
+                )
+                aimed = (build(read=read), read)
+            except Exception as error:
+                aimed = error
+            return (waiting, generation, identity, was_fresh, aimed)
+
+        self.run_worker(
+            aim, group=AIM_WORKER_GROUP, thread=True, exit_on_error=False
+        )
+
+    def _on_aim_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        if event.state is not WorkerState.SUCCESS:
+            return
+        assert event.worker.result is not None
+        waiting, generation, identity, was_fresh, aimed = event.worker.result
+        if self.screen is not waiting:
+            # Given up with Escape: the read opens nothing.
+            return
+        self.pop_screen()
+        self.refresh_bindings()
+        if generation != self.controller.connection_generation or (
+            not isinstance(aimed, Exception)
+            and aimed[1].client_identity != identity
+        ):
+            self.notify(
+                "Connection changed. No preview was built.",
+                severity="warning",
+            )
+            self._start_periodic_refresh()
+            return
+        if isinstance(aimed, Exception):
+            # The reason may quote the server: cleaned and cut.
+            message = sanitize_tracker_text(_classify_mutation_error(aimed)[1])
+            self.notify(
+                f"{shown(_truncate(message, 200))} No preview was built.",
+                severity="error",
+            )
+            self._start_periodic_refresh()
+            return
+        plan, read = aimed
         self._last_operation_id += 1
         preview = PreviewScreen(
             plan,
-            self.controller.state.last_successful_refresh,
+            read.taken_at,
             operation_id=self._last_operation_id,
+            client_identity=read.client_identity,
         )
         self.push_screen(preview)
-        # A preview built while already disconnected/stale is stale from
-        # birth -- it was computed from data known not to be current.
-        if not self._snapshot_is_fresh():
+        # A preview asked for or built while disconnected/stale is stale
+        # from birth -- its selection or its data is not current.
+        if not (was_fresh and self._snapshot_is_fresh()):
             preview.mark_stale()
         self.refresh_bindings()
 
@@ -1692,8 +1763,11 @@ class QbitOpsTuiApp(App[None]):
         plan = preview_screen.plan
         operation_id = preview_screen.operation_id
         generation = self.controller.connection_generation
+        identity = preview_screen.client_identity
         self._mutation_worker = self.run_worker(
-            lambda: self._mutation_worker_body(plan, operation_id, generation),
+            lambda: self._mutation_worker_body(
+                plan, operation_id, generation, identity
+            ),
             group=MUTATION_WORKER_GROUP,
             thread=True,
             exit_on_error=False,
@@ -1704,6 +1778,7 @@ class QbitOpsTuiApp(App[None]):
         plan: BulkTorrentActionPlan,
         operation_id: int,
         generation: int,
+        identity: int,
     ) -> tuple[int, bool, Exception | None]:
         """Run on a background thread: blocking I/O only, never raises.
 
@@ -1712,7 +1787,8 @@ class QbitOpsTuiApp(App[None]):
         `should_proceed` runs after the shared remote lock is acquired,
         so a mutation queued behind a blocked read is abandoned rather
         than sent if, while it waited, the app shut down, the connection
-        was entered again or its state stopped offering Apply.
+        was entered again, another client was built or its state stopped
+        offering Apply.
         """
         try:
             dispatched = self.controller.apply_bulk_plan(
@@ -1720,6 +1796,7 @@ class QbitOpsTuiApp(App[None]):
                 should_proceed=lambda: (
                     self.is_running
                     and generation == self.controller.connection_generation
+                    and identity == self.controller.client_identity
                     and self._snapshot_is_fresh()
                 ),
             )

@@ -80,9 +80,8 @@ class TuiRefreshResult:
     purpose: the controller re-applies a `TorrentFilter` in memory
     without a second API call, and the composable filters read raw
     fields (`save_path`, `private`, and the raw-named `added_on`) that
-    `TorrentSnapshot` does not expose under that name or type. It also
-    feeds `build_bulk_action_plan_from_snapshot`'s zero-API planning
-    path.
+    `TorrentSnapshot` does not expose under that name or type. It is
+    for display only: a mutation preview reads the library again.
 
     `snapshots` is `raw_torrents` built once, in the same order, for
     every reader of the cycle.
@@ -101,6 +100,8 @@ class TuiRefreshResult:
     raw_torrents: list[Any]
     snapshots: tuple[TorrentSnapshot, ...]
     cache: TuiRefreshCache
+    client_identity: int = 0
+    """Which of the controller's clients read this."""
 
 
 def collect_tui_refresh(

@@ -106,6 +106,7 @@ from qbit_ops.tui.formatting import (
     resolve_key_display,
 )
 from qbit_ops.tui.modals.base import MODAL_WIDTHS, QbitModal
+from qbit_ops.tui.modals.preview import AimingScreen
 from qbit_ops.tui.modals.value import (
     CategorySetScreen,
     TagAddScreen,
@@ -149,6 +150,7 @@ pytestmark = pytest.mark.tui
 # frame is either adopted or knowingly skipped.
 _ALL_MODALS: tuple[type[QbitModal], ...] = (
     ActionsScreen,
+    AimingScreen,
     DetailsScreen,
     ExplainScreen,
     FiltersScreen,
@@ -2995,7 +2997,7 @@ async def test_a_queued_apply_is_dropped_when_the_connection_changes(
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-pause", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
         assert isinstance(app.screen, PreviewScreen)
 
         state = app.controller.state
@@ -3109,7 +3111,7 @@ async def test_a_halted_app_keeps_apply_and_ctrl_o_withdrawn() -> None:
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-pause", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
         apply_button = app.screen.query_one("#preview-apply", Button)
         assert apply_button.disabled is False
 
@@ -4967,7 +4969,7 @@ async def test_each_low_risk_action_opens_a_preview() -> None:
 
             button = app.screen.query_one(f"#{button_id}", Button)
             await pilot.click(button)
-            await pilot.pause()
+            await _settle(app, pilot)
 
             assert isinstance(app.screen, PreviewScreen)
             await pilot.press("escape")
@@ -5062,7 +5064,7 @@ async def test_escape_returns_from_a_value_action_to_actions() -> None:
             # Every other action is still reachable from there.
             resume = app.screen.query_one("#actions-resume", Button)
             await pilot.click(resume)
-            await pilot.pause()
+            await _settle(app, pilot)
             assert isinstance(app.screen, PreviewScreen)
 
 
@@ -5175,7 +5177,7 @@ async def test_category_set_flow_reaches_preview_with_the_typed_category() -> (
         await pilot.press(*"films")
         await pilot.pause()
         await pilot.press("enter")
-        await pilot.pause()
+        await _settle(app, pilot)
 
         assert isinstance(app.screen, PreviewScreen)
         assert app.screen.plan.category == "films"
@@ -5206,7 +5208,7 @@ async def test_throttle_plan_can_carry_either_direction_alone() -> None:
         await pilot.press(*"2MiB/s")
         await pilot.pause()
         await pilot.press("enter")
-        await pilot.pause()
+        await _settle(app, pilot)
 
         assert isinstance(app.screen, PreviewScreen)
         assert app.screen.plan.upload_limit == 2 * 1024 * 1024
@@ -5243,7 +5245,7 @@ async def test_category_set_from_snapshot_skips_already_set_torrents() -> None:
         await pilot.press(*"films")
         await pilot.pause()
         await pilot.press("enter")
-        await pilot.pause()
+        await _settle(app, pilot)
 
         assert isinstance(app.screen, PreviewScreen)
         plan = app.screen.plan
@@ -5279,7 +5281,7 @@ async def test_category_set_from_snapshot_also_skips_when_already_set() -> None:
         await pilot.press(*"films")
         await pilot.pause()
         await pilot.press("enter")
-        await pilot.pause()
+        await _settle(app, pilot)
 
         assert isinstance(app.screen, PreviewScreen)
         plan = app.screen.plan
@@ -5410,7 +5412,7 @@ async def test_preview_list_matches_selected_rows() -> None:
 
         pause_button = app.screen.query_one("#actions-pause", Button)
         await pilot.click(pause_button)
-        await pilot.pause()
+        await _settle(app, pilot)
 
         content = str(app.screen.query_one("#preview-content", Static).content)
         assert "Alpha ISO" in content
@@ -5435,7 +5437,7 @@ async def test_escape_cancels_actions_and_preview_without_mutation() -> None:
         await pilot.pause()
         pause_button = app.screen.query_one("#actions-pause", Button)
         await pilot.click(pause_button)
-        await pilot.pause()
+        await _settle(app, pilot)
 
         await pilot.press("escape")
         await pilot.pause()
@@ -5460,7 +5462,7 @@ async def test_apply_runs_exactly_once_and_reports_applied() -> None:
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-pause", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
 
         apply_button = app.screen.query_one("#preview-apply", Button)
         await pilot.click(apply_button)
@@ -5489,7 +5491,7 @@ async def test_result_modal_reflects_no_changes_truthfully() -> None:
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-pause", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
         await pilot.click(app.screen.query_one("#preview-apply", Button))
         await _settle(app, pilot)
 
@@ -5514,7 +5516,7 @@ async def test_double_apply_invokes_the_mutation_only_once() -> None:
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-pause", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
 
         apply_button = app.screen.query_one("#preview-apply", Button)
         await pilot.click(apply_button)
@@ -5548,7 +5550,7 @@ async def test_refresh_never_overlaps_an_in_flight_mutation() -> None:
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-pause", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
         await pilot.click(app.screen.query_one("#preview-apply", Button))
         await pilot.pause()
         await asyncio_wait_for_event(client.entered)
@@ -5578,7 +5580,7 @@ async def test_late_mutation_result_ignored_after_preview_closed() -> None:
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-pause", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
         await pilot.click(app.screen.query_one("#preview-apply", Button))
         await pilot.pause()
         await asyncio_wait_for_event(client.entered)
@@ -5610,7 +5612,7 @@ async def test_workspace_switch_blocked_behind_preview_modal() -> None:
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-pause", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
 
         await pilot.press("g")
         await pilot.pause()
@@ -5707,7 +5709,7 @@ async def test_selection_and_actions_at_every_tested_width() -> None:
             await pilot.pause()
             assert isinstance(app.screen, ActionsScreen)
             await pilot.click(app.screen.query_one("#actions-pause", Button))
-            await pilot.pause()
+            await _settle(app, pilot)
             assert isinstance(app.screen, PreviewScreen)
 
             await pilot.click(app.screen.query_one("#preview-apply", Button))
@@ -5742,7 +5744,7 @@ async def test_no_tracker_secrets_in_preview_or_result() -> None:
         await pilot.press("a")
         await pilot.pause()
         await pilot.click(app.screen.query_one("#actions-reannounce", Button))
-        await pilot.pause()
+        await _settle(app, pilot)
 
         preview_content = str(
             app.screen.query_one("#preview-content", Static).content
@@ -5787,7 +5789,7 @@ async def test_enter_presses_the_focused_button_in_actions_and_preview() -> (
         assert app.focused is not None and app.focused.id == "actions-pause"
 
         await pilot.press("enter")
-        await pilot.pause()
+        await _settle(app, pilot)
 
         assert isinstance(app.screen, PreviewScreen)
         assert app.focused is not None and app.focused.id == "preview-apply"
@@ -5931,7 +5933,7 @@ async def test_down_from_the_last_preview_button_wraps_to_the_first() -> None:
         await pilot.press("a")
         await pilot.pause()
         app.screen.query_one("#actions-pause", Button).press()
-        await pilot.pause()
+        await _settle(app, pilot)
         assert isinstance(app.screen, PreviewScreen)
 
         seen: list[str | None] = []

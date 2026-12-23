@@ -293,6 +293,9 @@ async def _capture(name: str, keys: list[str], out: Path) -> Path:
         for key in keys:
             await pilot.press(key)
             await pilot.pause()
+            # A preview opens once its fresh library read is back.
+            await app.workers.wait_for_complete()
+            await pilot.pause()
         if name == "overview":
             await app.workers.wait_for_complete()
             await pilot.pause()
