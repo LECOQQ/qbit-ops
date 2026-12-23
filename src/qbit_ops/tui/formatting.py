@@ -598,17 +598,24 @@ def _wrap_name_at_separators(name: str, width: int) -> str:
     tokens = [t for t in _NAME_WRAP_TOKEN_RE.findall(name) if t]
     lines: list[str] = []
     current = ""
+    used = 0
     for token in tokens:
-        candidate = current + token
-        if current and cell_len(candidate) > width:
+        # Each token is measured once and added up: measuring the line
+        # again is quadratic when characters of no width make it long.
+        cells = cell_len(token)
+        if current and used + cells > width:
             lines.append(current)
-            current = token
+            current, used = token, cells
         else:
-            current = candidate
-        if cell_len(current) > width:
+            current += token
+            used += cells
+        if used > width:
             # Cut once: re-slicing the remainder line by line is quadratic.
-            *full, current = [p for p in chop_cells(current, width) if p]
+            pieces = [p for p in chop_cells(current, width) if p]
+            # `chop_cells` may see no width where `cell_len` sees some.
+            *full, current = pieces or [current]
             lines.extend(full)
+            used = cell_len(current)
     if current:
         lines.append(current)
     return "\n".join(lines) if lines else name

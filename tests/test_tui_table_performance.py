@@ -284,6 +284,12 @@ def test_a_character_wider_than_the_line_keeps_its_own_line() -> None:
     assert formatting._wrap_name_at_separators("漢字ab", 1) == "漢\n字\na\nb"
 
 
+def test_a_token_the_chopper_reads_as_empty_is_kept() -> None:
+    name = "\u200d\u200d漢\ufe0f"
+
+    assert formatting._wrap_name_at_separators(name, 1) == name
+
+
 def test_single_cell_names_are_cut_where_they_were() -> None:
     wrapped = formatting._wrap_name_at_separators(
         "Some.Name_with-" + "x" * 25 + ".[end] ok", 10
@@ -299,10 +305,21 @@ def test_single_cell_names_are_cut_where_they_were() -> None:
     ]
 
 
-def test_wrapping_an_unbroken_name_measures_it_a_bounded_number_of_times(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "name",
+    [
+        "x" * 20_000,
+        # Separators that add one cell each, between characters that add none:
+        # the line stays short in cells while it grows in characters.
+        "\u200b" * 10_000 + "a." + "\u200b." * 5_000,
+        "\u0301." * 5_000,
+        ("\u200b" * 2_000 + ".") * 10,
+        ".\u200d" * 10_000,
+    ],
+)
+def test_wrapping_a_name_measures_it_a_bounded_number_of_times(
+    monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    name = "x" * 20_000
     measured: list[int] = []
 
     def measuring(text: str) -> int:
