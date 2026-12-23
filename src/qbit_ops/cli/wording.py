@@ -198,8 +198,23 @@ def _with_cli_remediation(check: DoctorCheck) -> DoctorCheck:
     return replace(check, remediation=_REMEDIATIONS[check.code])
 
 
-def with_cli_remediations(report: DoctorReport) -> DoctorReport:
-    """Return `report` with the remediations that name a CLI command."""
-    return replace(
-        report, checks=tuple(map(_with_cli_remediation, report.checks))
-    )
+def with_cli_remediations(
+    report: DoctorReport, *, withheld: str | None = None
+) -> DoctorReport:
+    """Return `report` with the remediations that name a CLI command.
+
+    `withheld` says why the credentials of a file are left out. It is then
+    the remediation of CFG001, the table showing no detail and `init`
+    having nothing to add.
+    """
+    checks = tuple(map(_with_cli_remediation, report.checks))
+    if withheld is not None:
+        checks = tuple(
+            (
+                replace(check, remediation=withheld)
+                if check.code == "CFG001"
+                else check
+            )
+            for check in checks
+        )
+    return replace(report, checks=checks)

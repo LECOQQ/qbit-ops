@@ -11,13 +11,16 @@ import csv
 import io
 import json
 import re
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 import qbit_ops.cli.rendering as m
+from qbit_core.config import CONNECTION_VARIABLES
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import DoctorExitCode
+from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
 from tests.support import (
     FakeQbitClient,
     make_config,
@@ -109,6 +112,48 @@ def test_local_configuration_failure_exits_two(
     assert payload["overall_status"] == "fail"
     assert payload["checks"][0]["code"] == "CFG001"
     assert payload["checks"][0]["status"] == "fail"
+
+
+def test_the_table_says_why_the_credentials_of_a_file_are_left_out(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.delenv(APP_ENV_FILE_VARIABLE, raising=False)
+    for variable in CONNECTION_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    env_file = get_user_env_file()
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text(
+        'QBIT_HOST="http://file.example:8080"\n'
+        'QBIT_USER="file-user"\n'
+        'QBIT_PASSWORD="UNMISTAKABLE-file-pw"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("QBIT_HOST", "http://shell.example:8080")
+
+    report = json.loads(
+        runner.invoke(app, ["doctor", "--format", "json"]).stdout
+    )
+    table = runner.invoke(app, ["doctor"]).stdout
+
+    check = report["checks"][0]
+    assert check["remediation"] == check["detail"]
+    cells: list[str] = []
+    in_row = False
+    for line in ANSI_ESCAPE_PATTERN.sub("", table).splitlines():
+        columns = line.split("│")
+        if len(columns) < 6:
+            in_row = False
+            continue
+        if columns[1].strip():
+            in_row = columns[1].strip() == "CFG001"
+        if in_row:
+            cells.append(columns[4])
+    shown = "".join("".join(cells).split())
+    assert shown == "".join(check["remediation"].split())
+    for value in ("file.example", "shell.example", "UNMISTAKABLE"):
+        assert value not in table
 
 
 def test_unreachable_qbittorrent_exits_two(
