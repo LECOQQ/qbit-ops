@@ -322,6 +322,9 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
             isinstance(raised, TypeError) and _proxy_without_host(config.host)
         ):
             return raised
+    if isinstance(error, qbittorrentapi.HTTPError):
+        # It did answer, so it is not said unreachable.
+        return QbitConnectionError(_answered_text(error, f" at {shown}"))
     if isinstance(error, qbittorrentapi.APIConnectionError):
         return QbitConnectionError(_unreachable_text(error, raised, shown))
     return QbitConnectionError(
@@ -341,6 +344,13 @@ def _unreachable_text(
     return f"Unable to connect to qBittorrent at {shown}."
 
 
+def _answered_text(error: qbittorrentapi.HTTPError, where: str = "") -> str:
+    """Name an HTTP error by its status, never by what the answer holds."""
+    status = getattr(error, "http_status_code", None)
+    named = "an HTTP error" if status is None else f"HTTP {status}"
+    return f"qBittorrent{where} answered with {named}."
+
+
 def failure_text(error: BaseException) -> str:
     """Say a failed request in qbit-ops' words.
 
@@ -351,9 +361,7 @@ def failure_text(error: BaseException) -> str:
     Any other error keeps its text.
     """
     if isinstance(error, qbittorrentapi.HTTPError):
-        status = getattr(error, "http_status_code", None)
-        named = "an HTTP error" if status is None else f"HTTP {status}"
-        return f"qBittorrent answered with {named}."
+        return _answered_text(error)
     # The redirect guard raises a connection error with a text of its own.
     if isinstance(error, _DowngradeRedirectRefused) or not isinstance(
         error, qbittorrentapi.APIConnectionError
