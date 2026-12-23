@@ -269,9 +269,11 @@ def _key_value(key: Any) -> Any:
         "a" + "漢" * 20,
         "🎬" * 25,
         "e\u0301" * 50,
+        # A selector after a separator widens a character of the token before.
+        "#\u200d-\ufe0fa漢-" * 4,
     ],
 )
-@pytest.mark.parametrize("width", [2, 7, 24])
+@pytest.mark.parametrize("width", [2, 5, 7, 24])
 def test_wrapped_name_lines_fit_in_cells(name: str, width: int) -> None:
     lines = formatting._wrap_name_at_separators(name, width).split("\n")
 
