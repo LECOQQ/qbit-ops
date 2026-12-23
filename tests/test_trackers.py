@@ -23,6 +23,7 @@ from qbit_core.features.trackers import (
     has_tracker,
     inspect_tracker,
     list_tracker_usage,
+    make_control_characters_visible,
     normalize_tracker_url,
     plan_tracker_addition,
     plan_tracker_passkey_replacement,
@@ -1251,6 +1252,37 @@ def test_sanitizing_eight_times_the_text_costs_eight_times_the_time(
     ratio = _sanitizing_time(short * 8) / _sanitizing_time(short)
 
     assert ratio < 32
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        0x061C,
+        0x200E,
+        0x200F,
+        *range(0x202A, 0x202F),
+        *range(0x2066, 0x206A),
+    ],
+)
+def test_a_bidirectional_control_is_shown(code: int) -> None:
+    text = f"a{chr(code)}b"
+
+    assert make_control_characters_visible(text) == f"a\\u{code:04x}b"
+    assert make_control_characters_visible(text, keep_layout=True) == (
+        f"a\\u{code:04x}b"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627",
+        "\U0001f468\u200d\U0001f469\u200d\U0001f467",
+        "soft\u00adhyphen\u200bzero\u200cjoiner\u2060word\ufeff",
+    ],
+)
+def test_text_without_a_bidirectional_control_is_left_alone(text: str) -> None:
+    assert make_control_characters_visible(text) == text
 
 
 def _inspection(client: "FakeQbitClient") -> Inspection:
