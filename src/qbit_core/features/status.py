@@ -135,6 +135,25 @@ class InstanceStats:
     connection_status: str | None = None
 
 
+# What `build_instance_stats_from_server_state` reads: the only keys a kept
+# `server_state` holds, whatever else a server sends.
+_SERVER_STATE_KEYS = (
+    "alltime_dl",
+    "alltime_ul",
+    "connection_status",
+    "dht_nodes",
+    "dl_info_data",
+    "dl_rate_limit",
+    "free_space_on_disk",
+    "global_ratio",
+    "queueing",
+    "total_peer_connections",
+    "up_info_data",
+    "up_rate_limit",
+    "use_alt_speed_limits",
+)
+
+
 def build_instance_stats_from_server_state(
     server_state: Mapping[str, Any],
     *,
@@ -212,8 +231,8 @@ class ServerStateCache:
     correct request on the first cycle after a (re)connection. Once a
     nonzero `rid` has been echoed back, requesting it again returns only
     the `server_state` keys that changed since -- so `server_state` here
-    holds every key merged so far, and must be threaded back into the
-    next call via `collect_instance_stats_delta`.
+    holds every key the stats read, as merged so far, and must be threaded
+    back into the next call via `collect_instance_stats_delta`.
     """
 
     rid: int = 0
@@ -248,7 +267,10 @@ def _merge_server_state(
     delta_state = get_field(maindata, "server_state", {})
     if not isinstance(delta_state, Mapping):
         delta_state = {}
-    merged_state: dict[str, Any] = {**cache.server_state, **delta_state}
+    merged_state: dict[str, Any] = {
+        **cache.server_state,
+        **{k: delta_state[k] for k in _SERVER_STATE_KEYS if k in delta_state},
+    }
     new_rid = get_field_as_int(maindata, "rid")
     stats = build_instance_stats_from_server_state(
         merged_state, instance_id=instance_id
