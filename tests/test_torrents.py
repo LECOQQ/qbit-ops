@@ -1769,6 +1769,6 @@ def test_the_inspection_table_names_an_unknown_added_date(
 
     assert result.exit_code == 0, result.output
     row = next(
-        line for line in result.output.splitlines() if "added_on" in line
+        line for line in result.output.splitlines() if "added on" in line
     )
     assert "unknown" in row

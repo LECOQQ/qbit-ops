@@ -357,8 +357,8 @@ def test_category_set_create_creates_the_category_and_reports_it(
     assert result.exit_code == ExitCode.SUCCESS
     assert client.created_categories == ["crosseed"]
     assert client.set_categories == [([TORRENT_A], "crosseed")]
-    assert "category_created" in result.stdout
-    assert "True" in result.stdout
+    assert "category created" in result.stdout
+    assert "yes" in result.stdout
 
 
 # --- Acceptance 6: tag add creates an unknown tag with no flag -------------
