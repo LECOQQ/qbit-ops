@@ -20,6 +20,7 @@ from enum import StrEnum
 from typing import Any
 
 import typer
+from rich.cells import cell_len
 from rich.console import Console, Group, RenderableType
 from rich.live import Live
 from rich.progress import (
@@ -464,9 +465,110 @@ def print_summary(rows: dict[str, Any], title: str = "Summary") -> None:
     console.print(_build_summary_table(rows, title))
 
 
-# Below this width a hash cannot share a line with the other columns: it folds
-# there, so that it is never cut.
-_WHOLE_HASH_MIN_WIDTH = 60
+# From this width on, a hash is kept on one line; below it, it folds as the
+# other columns give way.
+_WHOLE_HASH_MIN_WIDTH = 80
+# A shorter name or text no longer says what it names: a table drops its
+# borders before the name gets there.
+_READABLE_TEXT_WIDTH = 10
+# Free text, which gives way so that a hash and the short values stay whole.
+# Every other column holds a short value, which is never cut.
+_TEXT_COLUMNS = frozenset(
+    {
+        "Name",
+        "Category",
+        "Matching Endpoints",
+        "Trackers Added",
+        "Trackers Removed",
+    }
+)
+# Text that wraps between words: never narrower than its longest one.
+_PHRASE_COLUMNS = frozenset({"Info", "Detail"})
+
+
+def _give_way(
+    widths: list[int], order: list[int], floors: list[int], excess: int
+) -> int:
+    """Narrow the columns of `order` in turn, and return what is left over."""
+    for index in order:
+        give = max(min(excess, widths[index] - floors[index]), 0)
+        widths[index] -= give
+        excess -= give
+    return excess
+
+
+def _keep_hashes_whole(
+    table: Table, columns: list[str], rows: Sequence[Sequence[Text]]
+) -> None:
+    """Size a table with a "Hash" column so that only its texts give way.
+
+    The name narrows first, then the borders go, then the other texts
+    narrow. When the short columns alone leave no room, nothing is sized:
+    the hash folds with the texts, and no short value is cut.
+    """
+    natural = [cell_len(column) for column in columns]
+    longest_word = [0] * len(columns)
+    for row in rows:
+        for index, cell in enumerate(row):
+            for line in cell.plain.split("\n"):
+                natural[index] = max(natural[index], cell_len(line))
+                if columns[index] in _PHRASE_COLUMNS:
+                    words = [cell_len(word) for word in line.split()]
+                    longest_word[index] = max(longest_word[index], *words, 0)
+
+    # A rule on each side of each column and one space of padding within.
+    excess = sum(natural) + 3 * len(columns) + 1 - console.width
+    if excess <= 0:
+        return
+    name = columns.index("Name")
+    name_floor = min(natural[name], _READABLE_TEXT_WIDTH)
+    if excess <= natural[name] - name_floor:
+        table.columns[name].width = natural[name] - excess
+        return
+
+    table.box = None
+    table.pad_edge = False
+    table.padding = (0, 1, 0, 0)
+
+    texts = [
+        index
+        for index, column in enumerate(columns)
+        if column in _TEXT_COLUMNS or column in _PHRASE_COLUMNS
+    ]
+    # The name first, then the widest.
+    texts.sort(key=lambda index: (index != name, -natural[index]))
+    floors = list(natural)
+    for index in texts:
+        floors[index] = max(longest_word[index], 1)
+
+    excess = sum(natural) + len(columns) - 1 - console.width
+    if excess > sum(natural[index] - floors[index] for index in texts):
+        for index, column in enumerate(columns):
+            if index not in texts and column != "Hash":
+                table.columns[index].no_wrap = True
+        return
+
+    widths = list(natural)
+    readable = [
+        max(floor, min(width, _READABLE_TEXT_WIDTH))
+        for floor, width in zip(floors, natural, strict=True)
+    ]
+    excess = _give_way(widths, texts, readable, excess)
+    # Past what is readable, the widest gives way, one column at a time.
+    while excess > 0:
+        widest = max(
+            (
+                index
+                for index in reversed(texts)
+                if widths[index] > floors[index]
+            ),
+            key=widths.__getitem__,
+        )
+        widths[widest] -= 1
+        excess -= 1
+    for index in texts:
+        if widths[index] < natural[index]:
+            table.columns[index].width = widths[index]
 
 
 def print_table(
@@ -478,10 +580,10 @@ def print_table(
 ) -> None:
     """Print a simple Rich table.
 
-    A "Hash" column stays on one line, whole and copyable: a table too
-    wide for the terminal drops its borders, then the other columns give
-    way, the widest (usually the name) first. `fold_columns` names other
-    columns that wrap instead of being cut with an ellipsis.
+    A "Hash" column is never cut: from 80 columns it stays on one line,
+    whole and copyable, unless the short columns leave no room for it;
+    then, as below 80, it folds. `fold_columns` names other columns that
+    wrap instead of being cut with an ellipsis.
     Cell values and the title are literal text: a torrent name is
     third-party text and must not be interpreted as markup. A cell given
     as a list is one line per item: each item is made literal, then the
@@ -489,34 +591,26 @@ def print_table(
     """
     table = Table(title=literal(title, "table.title"), show_lines=False)
     for column in columns:
-        if column == "Hash":
-            table.add_column(
-                column,
-                overflow="fold",
-                no_wrap=console.width >= _WHOLE_HASH_MIN_WIDTH,
-            )
-        elif fold_columns and column in fold_columns:
+        if column == "Hash" or (fold_columns and column in fold_columns):
             table.add_column(column, overflow="fold")
         else:
             table.add_column(column)
-    for row in rows:
-        table.add_row(
-            *(
-                (
-                    literal(cell)
-                    if isinstance(cell, str)
-                    else Text("\n").join(literal(line) for line in cell)
-                )
-                for cell in row
+    cells = [
+        [
+            (
+                literal(cell)
+                if isinstance(cell, str)
+                else Text("\n").join(literal(line) for line in cell)
             )
-        )
+            for cell in row
+        ]
+        for row in rows
+    ]
+    for row_cells in cells:
+        table.add_row(*row_cells)
 
-    if "Hash" in columns:
-        unbounded = console.options.update_width(10_000)
-        if console.measure(table, options=unbounded).maximum > console.width:
-            table.box = None
-            table.pad_edge = False
-            table.padding = (0, 1, 0, 0)
+    if "Hash" in columns and console.width >= _WHOLE_HASH_MIN_WIDTH:
+        _keep_hashes_whole(table, columns, cells)
 
     console.print(table)
 
