@@ -3541,6 +3541,39 @@ async def test_an_impossible_range_disarms_apply_and_shows_the_error() -> None:
         await pilot.pause()
         assert app.controller.state.filters.size.min == 50 * 1024**3
 
+
+@pytest.mark.parametrize(
+    ("field_id", "typed"),
+    [("#f-added_min", "999999999d"), ("#f-size_min", "9" * 400 + "TB")],
+    ids=["duration", "size"],
+)
+async def test_an_out_of_range_filter_value_shows_an_error(
+    field_id: str,
+    typed: str,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha", size=1_000_000)]
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("f")
+        await pilot.pause()
+        await pilot.press("alt+right", "alt+right")  # Organisation -> Measures
+        await pilot.pause()
+
+        app.screen.query_one(field_id, Input).value = typed
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert str(app.screen.query_one(".f-error", Static).content).startswith(
+            "✕"
+        )
+        assert app.controller.state.filters == TorrentFilter()
+
         await pilot.press("escape")
         await pilot.pause()
 
