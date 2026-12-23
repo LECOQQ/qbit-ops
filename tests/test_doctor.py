@@ -22,7 +22,12 @@ from qbit_core.qbit.compatibility import (
     load_compatibility_evidence,
 )
 from tests.compatibility._captured_loader import load_captured_fixtures
-from tests.support import FakeQbitClient, make_config, make_torrent
+from tests.support import (
+    FakeQbitClient,
+    all_imported_modules,
+    make_config,
+    make_torrent,
+)
 
 CLEAN_CONFIG = make_config(host="http://localhost:8080")
 EMBEDDED_CREDENTIALS_CONFIG = make_config(
@@ -982,16 +987,9 @@ def test_compatibility_checks_perform_no_network_or_docker_access() -> None:
     for CFG002's URL-shape check, no I/O); only the network-performing
     `urllib.request` submodule is forbidden. `doctor` must also never
     import from `tests/`."""
-    import ast
     import inspect
 
-    tree = ast.parse(inspect.getsource(doctor_module))
-    imported_full_names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported_full_names.update(n.name for n in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported_full_names.add(node.module)
+    imported_full_names = all_imported_modules(inspect.getsource(doctor_module))
 
     forbidden_prefixes = (
         "socket",

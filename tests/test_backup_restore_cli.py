@@ -19,7 +19,12 @@ from qbit_core.features.backup import (
 )
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
-from tests.support import FakeQbitClient, make_torrent, use_windows_os
+from tests.support import (
+    FakeQbitClient,
+    make_interactive,
+    make_torrent,
+    use_windows_os,
+)
 
 TORRENT_HASH = "hash-a"
 
@@ -46,12 +51,6 @@ def _export_torrent(**overrides: Any) -> dict[str, Any]:
     }
     entry.update(overrides)
     return entry
-
-
-def _make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "qbit_ops.cli.rendering.is_interactive_terminal", lambda: True
-    )
 
 
 def test_restore_defaults_to_dry_run_and_performs_no_mutation(
@@ -267,7 +266,7 @@ def test_restore_interactive_confirmation_can_be_declined(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     export_file = _write_export(tmp_path, [_export_torrent()])
     client = FakeQbitClient(
         torrents=[{"hash": TORRENT_HASH, "name": "Torrent A", "category": ""}]

@@ -1,7 +1,9 @@
 """Shared test doubles and factories for CLI-level tests."""
 
+import ast
 import os
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -532,6 +534,32 @@ def without_comments(text: str) -> str:
     """
     return "\n".join(
         line for line in text.splitlines() if not line.strip().startswith("#")
+    )
+
+
+def production_python_files(root: Path) -> list[Path]:
+    """Recursively list production `.py` files, excluding build noise."""
+    return sorted(
+        path for path in root.rglob("*.py") if "__pycache__" not in path.parts
+    )
+
+
+def all_imported_modules(source: str) -> set[str]:
+    """Every imported module at any nesting (module-level or deferred)."""
+    tree = ast.parse(source)
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module)
+    return modules
+
+
+def make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the CLI behave as if a person were at the terminal."""
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.is_interactive_terminal", lambda: True
     )
 
 

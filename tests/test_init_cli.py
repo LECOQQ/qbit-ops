@@ -27,7 +27,7 @@ from qbit_ops.config import (
     get_user_env_file,
     load_qbit_config,
 )
-from tests.support import use_windows_os
+from tests.support import make_interactive, use_windows_os
 
 HOST = "http://qbit.example:8080"
 USER = "operator"
@@ -51,9 +51,7 @@ def isolated_target(
     working_directory = tmp_path / "cwd"
     working_directory.mkdir()
     monkeypatch.chdir(working_directory)
-    monkeypatch.setattr(
-        "qbit_ops.cli.rendering.is_interactive_terminal", lambda: True
-    )
+    make_interactive(monkeypatch)
     yield get_user_env_file()
 
 

@@ -18,7 +18,12 @@ from typer.testing import CliRunner
 import qbit_ops.cli.rendering as m
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import DoctorExitCode
-from tests.support import FakeQbitClient, make_config, make_torrent
+from tests.support import (
+    FakeQbitClient,
+    make_config,
+    make_interactive,
+    make_torrent,
+)
 
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 
@@ -35,10 +40,6 @@ def _healthy_client() -> FakeQbitClient:
         qbittorrent_version="5.0.1",
         api_version="2.9.3",
     )
-
-
-def _make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(m, "is_interactive_terminal", lambda: True)
 
 
 # --- Command surface / migration --------------------------------------------
@@ -362,7 +363,7 @@ def test_spinner_used_in_interactive_table_mode(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     calls: list[tuple[str, bool]] = []
     real_transient_spinner = m.transient_spinner
 
@@ -386,7 +387,7 @@ def test_spinner_disabled_for_machine_readable_formats(
     monkeypatch: pytest.MonkeyPatch,
     output_format: str,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     calls: list[tuple[str, bool]] = []
     real_transient_spinner = m.transient_spinner
 
@@ -409,7 +410,7 @@ def test_spinner_disabled_when_not_interactive(
 ) -> None:
     """A non-interactive stderr disables progress for table output too, without
     needing --quiet (CliRunner's stderr is never a TTY, so this does not need
-    `_make_interactive`).
+    `make_interactive`).
     """
     calls: list[tuple[str, bool]] = []
     real_transient_spinner = m.transient_spinner

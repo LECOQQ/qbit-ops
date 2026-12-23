@@ -13,7 +13,7 @@ from qbit_core.shared.bencode import decode_torrent
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from tests.integration._bencode import bencode
-from tests.support import FakeQbitClient
+from tests.support import FakeQbitClient, make_interactive
 
 
 def _build_torrent(name: str) -> bytes:
@@ -31,12 +31,6 @@ def _write_torrent(tmp_path: Path, name: str) -> Path:
     path = tmp_path / f"{name}.torrent"
     path.write_bytes(_build_torrent(name))
     return path
-
-
-def _make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "qbit_ops.cli.rendering.is_interactive_terminal", lambda: True
-    )
 
 
 def _torrents_add_calls(client: FakeQbitClient) -> list[dict[str, Any]]:
@@ -473,7 +467,7 @@ def test_import_refused_screen_never_says_applied(
     if assume_yes:
         args.append("--yes")
     else:
-        _make_interactive(monkeypatch)
+        make_interactive(monkeypatch)
 
     result = runner.invoke(app, args, input="y\n")
 
@@ -491,7 +485,7 @@ def test_import_complete_screen_still_says_applied(
 ) -> None:
     _write_torrent(tmp_path, "a")
     configure_qbit_backend(client=FakeQbitClient())
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
 
     result = runner.invoke(
         app,
@@ -584,7 +578,7 @@ def test_import_interactive_confirmation_can_be_declined(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     path = _write_torrent(tmp_path, "sample")
     client = FakeQbitClient()
     configure_qbit_backend(client=client)

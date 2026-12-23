@@ -34,7 +34,11 @@ from qbit_ops.tui.app import (
 )
 from qbit_ops.tui.formatting import _format_result_text
 from qbit_ops.tui.state import MutationUiResult, _classify_mutation_error
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import (
+    FakeQbitClient,
+    make_torrent,
+    production_python_files,
+)
 from tests.test_tui_app import (
     WIDE_SIZE,
     _app,
@@ -312,11 +316,7 @@ def test_tui_imports_no_mutation_surface_beyond_the_two_allowed_names() -> None:
     offenders: set[str] = set()
     inspected = 0
 
-    tui_files = sorted(
-        path
-        for path in Path(qbit_ops.tui.__file__).parent.rglob("*.py")
-        if "__pycache__" not in path.parts
-    )
+    tui_files = production_python_files(Path(qbit_ops.tui.__file__).parent)
     assert tui_files, "expected at least one .py file under qbit_ops/tui/"
 
     for path in tui_files:

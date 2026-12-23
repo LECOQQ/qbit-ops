@@ -25,6 +25,7 @@ from qbit_core.shared.execution import (
     MutationRisk,
 )
 from qbit_ops.tui.state import TuiBulkAction
+from tests.support import production_python_files
 
 TUI_PACKAGE_DIR = Path(qbit_ops.tui.__file__).parent
 
@@ -52,14 +53,10 @@ _FORBIDDEN_TRACKERS_NAMES = {
 def _tui_module_files() -> list[Path]:
     """List every TUI module recursively, including future subdirectories.
 
-    Uses `rglob`, not `glob`: a future subdirectory split must not leave
-    files unscanned and silently make this security boundary vacuous.
+    Recursion matters: a future subdirectory split must not leave files
+    unscanned and silently make this security boundary vacuous.
     """
-    files = sorted(
-        path
-        for path in TUI_PACKAGE_DIR.rglob("*.py")
-        if "__pycache__" not in path.parts
-    )
+    files = production_python_files(TUI_PACKAGE_DIR)
     assert files, f"expected at least one .py file under {TUI_PACKAGE_DIR}"
     return files
 
@@ -208,9 +205,7 @@ def test_tui_module_discovery_is_recursive(tmp_path: Path) -> None:
     (root / "app.py").write_text("x = 1\n", encoding="utf-8")
     (root / "screens" / "help.py").write_text("y = 2\n", encoding="utf-8")
 
-    discovered = sorted(
-        path for path in root.rglob("*.py") if "__pycache__" not in path.parts
-    )
+    discovered = production_python_files(root)
 
     assert root / "screens" / "help.py" in discovered
     assert len(discovered) == 2

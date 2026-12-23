@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 from qbit_core.features.torrents import plan_bulk_torrent_action
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_interactive, make_torrent
 
 TORRENT_A_HASH = "abc123def456000000000000000000000000000a"
 TORRENT_B_HASH = "abc987fed654000000000000000000000000000b"
@@ -398,12 +398,6 @@ def test_reannounce_with_unknown_hash_performs_no_mutation(
 # --- delete (HIGH risk, destructive) ----------------------------------------
 
 
-def _make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "qbit_ops.cli.rendering.is_interactive_terminal", lambda: True
-    )
-
-
 def test_delete_defaults_to_dry_run_and_performs_no_mutation(
     runner: CliRunner,
     configure_qbit_backend,
@@ -497,7 +491,7 @@ def test_delete_interactive_confirmation_can_be_declined(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_A_HASH, name="A")],
     )
@@ -519,7 +513,7 @@ def test_delete_interactive_confirmation_message_mentions_data_kept(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_A_HASH, name="A")],
     )
@@ -539,7 +533,7 @@ def test_delete_interactive_confirmation_message_warns_with_data(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     client = FakeQbitClient(
         torrents=[make_torrent(hash=TORRENT_A_HASH, name="A")],
     )
@@ -569,7 +563,7 @@ def test_delete_lists_names_before_the_question_and_after_the_removal(
 ) -> None:
     import sys
 
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(2)))
     on_screen_at_question: list[str] = []
 
@@ -595,7 +589,7 @@ def test_delete_last_table_no_longer_says_preview_once_applied(
     configure_qbit_backend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _make_interactive(monkeypatch)
+    make_interactive(monkeypatch)
     configure_qbit_backend(client=FakeQbitClient(torrents=_many_torrents(1)))
 
     result = runner.invoke(
