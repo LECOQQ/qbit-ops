@@ -46,6 +46,8 @@ before it is applied - then abandoned. Nothing moved.</em></p>
 - 🤖 **Script it, or ask an agent.** JSON output for scripts, and an
   experimental read-only MCP server.
 
+📖 The [project site](https://lecoqq.github.io/qbit-ops/) has a recipe for each of these.
+
 ## 🚀 Get started
 
 You need a qBittorrent instance with the Web UI enabled.
@@ -69,7 +71,7 @@ curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.8.0/scripts/inst
 
 The MCP extra, the script's checksum, the image provenance, Compose,
 shell completion, upgrading and uninstalling are in
-[docs/INSTALL.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md).
+[Install](https://lecoqq.github.io/qbit-ops/INSTALL/).
 
 ### 🔌 Connecting
 
@@ -79,7 +81,7 @@ qbit-ops init
 
 It asks for the host, user and password, **tests them before writing**,
 and saves to `~/.config/qbit-ops/.env` with mode `0600` (not
-[on Windows](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md#-on-windows)).
+[on Windows](https://lecoqq.github.io/qbit-ops/INSTALL/#-on-windows)).
 `qbit-ops tui` opens the same form when nothing is configured yet, and
 `ctrl+o` reopens it later to point at a different instance without
 restarting.
@@ -150,7 +152,7 @@ qbit-ops torrents stats --category sonarr
 
 Size, transfer and seeding time over exactly the torrents you filter
 for. How qBittorrent's all-time counters are handled is in
-[docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md).
+[Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/).
 
 ### 🩺 Finding out what hurts
 
@@ -174,7 +176,7 @@ qbit-ops torrents pause --tracker-health critical --no-dry-run
 Selects on *each torrent's own* trackers, and gives the same verdict
 `explain torrent` does - it is the same computation. How a torrent with
 mixed tracker health is scored, and why a non-answer never matches, is
-in [docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md).
+in [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/).
 
 **See what each tracker is actually carrying.**
 
@@ -187,7 +189,7 @@ Torrents, size, transferred bytes, ratio and seeding time per tracker,
 plus `EXCL` - the torrents that tracker is the *only* home of, which is
 the real answer to "what would I lose by leaving?". The columns
 deliberately do not sum to your library total; the reason is in
-[docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md).
+[Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/).
 
 ### 🔀 Surviving a tracker that moved, or died
 
@@ -285,7 +287,7 @@ Filters compose - repeat one for **or**, mix different ones for **and**,
 exclude with `--exclude-*` - and it's the same grammar whether you're
 listing or mutating, on the command line or in the TUI.
 
-Full field reference in [docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md).
+Full field reference in [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/).
 
 ## 🔍 Watch, explain, script
 
@@ -390,14 +392,14 @@ rather than dumped whole.
 
 > **Experimental and personal.** This is a spike, not a supported
 > surface: it may be extended, or removed. See
-> [docs/MCP.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/MCP.md).
+> [MCP server](https://lecoqq.github.io/qbit-ops/MCP/).
 
 ## 🧩 Compatibility
 
 Container integration is tested against a fixed set of exact
 qBittorrent releases - evidence for those versions, never a claim for a
 range. The matrix is in
-[docs/COMPATIBILITY.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMPATIBILITY.md).
+[qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/).
 
 Run `qbit-ops doctor` to compare your instance with the packaged
 evidence.
@@ -412,17 +414,18 @@ qbit-ops torrents --help
 qbit-ops trackers --help
 ```
 
-A compact command overview is available in [docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md).
+A compact command overview is available in [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/).
 
 ## 📚 Documentation
 
 | Document | Purpose |
 | --- | --- |
-| [docs/INSTALL.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md) | Every way to install, verify and upgrade. |
-| [docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md) | Command overview. |
-| [docs/ERRORS_AND_EXIT_CODES.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/ERRORS_AND_EXIT_CODES.md) | Exit codes and what goes to stdout or stderr. |
-| [docs/COMPATIBILITY.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMPATIBILITY.md) | Tested qBittorrent versions. |
-| [docs/MCP.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/MCP.md) | The experimental MCP server. |
+| [Recipes](https://lecoqq.github.io/qbit-ops/) | One page per task: a new passkey, a tracker that moved, a full disk. |
+| [Install](https://lecoqq.github.io/qbit-ops/INSTALL/) | Every way to install, verify and upgrade. |
+| [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/) | Command overview. |
+| [Errors and exit codes](https://lecoqq.github.io/qbit-ops/ERRORS_AND_EXIT_CODES/) | Exit codes and what goes to stdout or stderr. |
+| [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/) | Tested qBittorrent versions. |
+| [MCP server](https://lecoqq.github.io/qbit-ops/MCP/) | The experimental MCP server. |
 | [docs/LIBRARY.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/LIBRARY.md) | Using `qbit_core` from another Python project. |
 | [docs/ARCHITECTURE.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/ARCHITECTURE.md) | Layers, dependency rules and the tests that hold them. |
 | [docs/DEVELOPMENT.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/DEVELOPMENT.md) | Test tiers, security scans, release and publishing. |
