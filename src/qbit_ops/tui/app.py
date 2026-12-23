@@ -58,6 +58,7 @@ from qbit_core.features.explain import ExplanationReport
 from qbit_core.features.status import redact_host, shown_host
 from qbit_core.features.torrents import BulkTorrentActionPlan
 from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_core.qbit.client import failure_text
 from qbit_core.shared.execution import MutationStatus
 from qbit_core.shared.private_file import private_mode_note
 from qbit_core.shared.selection import (
@@ -652,7 +653,7 @@ class QbitOpsTuiApp(App[None]):
                 category=ErrorCategory.INTERNAL,
                 code="internal_error",
                 message=f"{type(error).__name__}: "
-                f"{sanitize_tracker_text(str(error))}",
+                f"{sanitize_tracker_text(failure_text(error))}",
             )
         )
         for timer in (self._refresh_timer, self._sample_timer):

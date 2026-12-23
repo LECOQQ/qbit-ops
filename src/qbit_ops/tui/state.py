@@ -55,7 +55,7 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
     tracker_host_or_none,
 )
-from qbit_core.qbit.client import is_refused_login
+from qbit_core.qbit.client import failure_text, is_refused_login
 from qbit_core.qbit.fields import (
     get_field_as_int,
     get_field_as_string,
@@ -1017,7 +1017,7 @@ class TuiController:
                 AppError(
                     category=ErrorCategory.CONFIGURATION,
                     code="configuration_invalid",
-                    message=str(error),
+                    message=failure_text(error),
                 )
             )
             return
@@ -1725,7 +1725,7 @@ def _classify_mutation_error(
 
     return (
         ErrorCategory.INTERNAL,
-        f"{type(error).__name__}: {sanitize_tracker_text(str(error))}",
+        f"{type(error).__name__}: {sanitize_tracker_text(failure_text(error))}",
     )
 
 
@@ -1734,7 +1734,7 @@ def _classify_one_mutation_error(
 ) -> tuple[ErrorCategory, str] | None:
     """One rung of the ladder: classify `error` itself, or `None`."""
     if isinstance(error, ConfigError):
-        return (ErrorCategory.CONFIGURATION, str(error))
+        return (ErrorCategory.CONFIGURATION, failure_text(error))
 
     failure = classify_recoverable_qbit_failure(error)
     if failure is None:

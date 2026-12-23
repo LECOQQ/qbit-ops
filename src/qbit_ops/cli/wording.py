@@ -11,6 +11,7 @@ from qbit_core.config import ANY_CREDENTIALS, HOST_VARIABLE
 from qbit_core.errors import RefusalCode
 from qbit_core.features.doctor import DoctorCheck, DoctorReport
 from qbit_core.features.explain import ExplanationReport
+from qbit_core.qbit.client import failure_text
 from qbit_ops.command_lines import cli_command
 
 __all__ = [
@@ -151,11 +152,11 @@ _REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
 def cli_message(error: BaseException) -> str:
     """Return `error`'s text in the CLI's terms.
 
-    An error carrying no refusal code keeps its own text.
+    An error carrying no refusal code is worded by `failure_text`.
     """
     code = getattr(error, "code", None)
     if not isinstance(code, RefusalCode):
-        return str(error)
+        return failure_text(error)
     return _REFUSALS[code](getattr(error, "details", {}))
 
 

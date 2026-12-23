@@ -16,6 +16,7 @@ from qbit_core.features.status import (
     status_exit_code,
     watch_status,
 )
+from qbit_core.qbit.client import failure_text
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.rendering import OutputFormat
@@ -188,7 +189,9 @@ def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
     except KeyboardInterrupt:
         raise typer.Exit(code=ExitCode.SUCCESS) from None
     except Exception as error:
-        rendering.print_error(f"Unexpected error in status --watch: {error}")
+        rendering.print_error(
+            f"Unexpected error in status --watch: {failure_text(error)}"
+        )
         raise typer.Exit(code=ExitCode.ERROR) from error
 
 

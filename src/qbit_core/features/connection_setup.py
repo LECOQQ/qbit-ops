@@ -30,7 +30,7 @@ from qbit_core.errors import (
     QbitCoreError,
     require_non_blank,
 )
-from qbit_core.qbit.client import create_qbit_client
+from qbit_core.qbit.client import create_qbit_client, failure_text
 from qbit_core.shared.private_file import write_private_text
 
 __all__ = [
@@ -135,7 +135,7 @@ def try_connection(
     try:
         factory(config)
     except (QbitAuthenticationError, QbitConnectionError, OSError) as error:
-        return ConnectionAttempt(ok=False, detail=str(error))
+        return ConnectionAttempt(ok=False, detail=failure_text(error))
     return ConnectionAttempt(ok=True)
 
 

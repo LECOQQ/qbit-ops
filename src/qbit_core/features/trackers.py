@@ -17,6 +17,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from qbit_core.errors import RefusalCode
+from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import (
     get_field_as_string,
     get_raw_tracker_status,
@@ -122,7 +123,7 @@ def safe_server_text(text: str) -> str:
 
 def _failure_text(error: Exception) -> str:
     """Return a server error as one safe line, fit for a failure message."""
-    return safe_server_text(str(error))
+    return safe_server_text(failure_text(error))
 
 
 def sanitize_tracker_text(text: str) -> str:
