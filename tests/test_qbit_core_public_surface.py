@@ -68,6 +68,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         Evidence ExplanationFinding ExplanationReport ExplanationSeverity
         build_torrent_explanation explain_torrent explain_tracker
         explanation_exit_code explanation_report_to_dict
+        format_evidence_value
     """,
     "qbit_core.features.stats": """
         LibraryStats TorrentStatsReport collect_torrent_stats
