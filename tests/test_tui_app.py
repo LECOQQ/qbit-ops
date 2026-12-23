@@ -48,6 +48,7 @@ from textual.color import Color
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.pilot import Pilot
+from textual.screen import Screen
 from textual.widgets import (
     Button,
     DataTable,
@@ -8870,6 +8871,149 @@ async def test_help_screen_ctrl_a_is_os_aware_and_stays_aligned(
         assert select_all_line.startswith(select_all_key.ljust(11))
         assert deselect_all_line.startswith(deselect_all_key.ljust(11))
         assert reset_view_line.startswith(reset_view_key.ljust(11))
+
+
+# Each help row, by its description: how its key column is written, and the
+# bindings that make it true.
+_HELP_ROWS: dict[str, tuple[str, list[tuple[type, str, str]]]] = {
+    "Overview": (
+        "{}, {}",
+        [
+            (QbitOpsTuiApp, "1", "show_overview"),
+            (QbitOpsTuiApp, "g", "show_overview"),
+        ],
+    ),
+    "Torrents": (
+        "{}, {}",
+        [
+            (QbitOpsTuiApp, "2", "show_torrents"),
+            (QbitOpsTuiApp, "t", "show_torrents"),
+        ],
+    ),
+    "Previous / next page": (
+        "{}/{}",
+        [
+            (QbitOpsTuiApp, "left", "show_overview"),
+            (QbitOpsTuiApp, "right", "show_torrents"),
+        ],
+    ),
+    "Help": ("{}", [(QbitOpsTuiApp, "question_mark", "toggle_help")]),
+    "Close modal / clear selection / back": (
+        "{}",
+        [(QbitOpsTuiApp, "escape", "dismiss_overlay")],
+    ),
+    "Quit": ("{}", [(QbitOpsTuiApp, "q", "quit")]),
+    "Navigate (moves focus)": (
+        "{}/{}, {}/{}",
+        [
+            (QbitOpsTuiApp, "j", "cursor_down"),
+            (QbitOpsTuiApp, "k", "cursor_up"),
+            (QbitOpsTuiApp, "up", "cursor_up"),
+            (QbitOpsTuiApp, "down", "cursor_down"),
+        ],
+    ),
+    "Search (name or hash)": (
+        "{}",
+        [(QbitOpsTuiApp, "slash", "focus_search")],
+    ),
+    "Filters": ("{}", [(QbitOpsTuiApp, "f", "open_filters")]),
+    "Sort": ("{}", [(QbitOpsTuiApp, "s", "open_sort")]),
+    "Details (focused torrent)": (
+        "{}",
+        [(QbitOpsTuiApp, "enter", "activate")],
+    ),
+    "Copy hash (focused torrent)": (
+        "{}",
+        [(QbitOpsTuiApp, "c", "copy_hash")],
+    ),
+    "Explain (focused torrent)": ("{}", [(QbitOpsTuiApp, "e", "explain")]),
+    "Refresh tracker details (focused torrent)": (
+        "{}",
+        [(QbitOpsTuiApp, "r", "refresh_details")],
+    ),
+    "Toggle selection (focused torrent)": (
+        "{}",
+        [(QbitOpsTuiApp, "space", "toggle_selection")],
+    ),
+    "Select all visible torrents": (
+        "{}",
+        [(QbitOpsTuiApp, "ctrl+a", "select_all_visible")],
+    ),
+    "Deselect all torrents": (
+        "{}",
+        [(QbitOpsTuiApp, "ctrl+d", "deselect_all")],
+    ),
+    "Actions for selected torrents": (
+        "{}",
+        [(QbitOpsTuiApp, "a", "open_actions")],
+    ),
+    "Reset filters, sort and selection": (
+        "{}",
+        [(QbitOpsTuiApp, "ctrl+r", "reset_view")],
+    ),
+    "Move between fields/buttons": (
+        "{}, {}/{}",
+        [
+            (Screen, "tab", "app.focus_next"),
+            (QbitModal, "up", "focus_previous_in_dialog"),
+            (QbitModal, "down", "focus_next_in_dialog"),
+        ],
+    ),
+    "Apply / press the focused button": ("{}", [(Button, "enter", "press")]),
+}
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+async def test_help_screen_keys_are_the_bound_keys(platform: str) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = QbitOpsTuiApp(
+        client_factory=lambda: client,
+        host="http://localhost:8080",
+        refresh_interval=LARGE_INTERVAL,
+        platform=platform,
+    )
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await pilot.press("question_mark")
+        await pilot.pause()
+
+        help_text = cast(HelpScreen, app.screen)._help_text()
+        shown_rows = {
+            line[11:]: line[:11].rstrip()
+            for line in help_text.split("[dim]")[0].splitlines()
+            if line and not line.startswith("[")
+        }
+
+        expected_rows: dict[str, str] = {}
+        for description, (column, bindings) in _HELP_ROWS.items():
+            keys: list[str] = []
+            for owner, key, action in bindings:
+                bound = {
+                    (binding.key, binding.action)
+                    for binding in Binding.make_bindings(owner.BINDINGS)
+                }
+                assert (key, action) in bound, description
+                keys.append(app.get_key_display(Binding(key, action, "")))
+            expected_rows[description] = column.format(*keys)
+
+        assert shown_rows == expected_rows
+
+
+def test_every_app_key_is_listed_by_the_help_screen() -> None:
+    listed = {
+        key
+        for _, bindings in _HELP_ROWS.values()
+        for owner, key, _ in bindings
+        if owner is QbitOpsTuiApp
+    }
+    bound = {
+        binding.key
+        for binding in Binding.make_bindings(QbitOpsTuiApp.BINDINGS)
+    }
+
+    # Reconfigure is not in the help text.
+    assert bound - listed == {"ctrl+o"}
 
 
 def test_both_surfaces_format_bytes_with_the_same_function() -> None:
