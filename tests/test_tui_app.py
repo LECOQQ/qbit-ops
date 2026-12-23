@@ -347,8 +347,8 @@ async def _type_into_search(pilot: Pilot[None], text: str) -> None:
 
 
 class BlockingClient(FakeQbitClient):
-    """A `FakeQbitClient` whose `torrents_info()` blocks on a real
-    `threading.Event` until released.
+    """A `FakeQbitClient` whose `sync_maindata()`, made by every refresh,
+    blocks on a real `threading.Event` until released.
 
     `entered` is set the instant the call starts (proving the worker
     thread is genuinely inside the call, not merely scheduled) so tests
@@ -362,16 +362,16 @@ class BlockingClient(FakeQbitClient):
         self.release = threading.Event()
         self.entry_count = 0
         """Incremented the instant a call *starts*, unlike the base
-        class's `torrents_info_calls` (incremented on return) -- the
+        class's counters (incremented once the call goes through) -- the
         only reliable way to assert "no second call started" while the
         first is still blocked."""
 
-    def torrents_info(self) -> list[dict[str, Any]]:
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
         self.entry_count += 1
         self.entered.set()
         if not self.release.wait(timeout=WAIT_TIMEOUT):
             raise TimeoutError("test forgot to release BlockingClient")
-        return super().torrents_info()
+        return super().sync_maindata(rid)
 
 
 class BlockingTrackerClient(FakeQbitClient):
@@ -1644,17 +1644,7 @@ async def test_search_performs_zero_qbittorrent_api_calls() -> None:
     async with app.run_test(size=WIDE_SIZE) as pilot:
         await _settle(app, pilot)
         await _goto_torrents(app, pilot)
-        # `transfer_info_calls` is excluded: it now also counts the
-        # graph's own per-second sampler, which runs continuously and
-        # independently of the workspace or of anything typed here (see
-        # the comment above `QbitOpsTuiApp._start_sampling`), so a slow
-        # run could tick once more between `scans_before` and
-        # `scans_after` with nothing to do with search.
-        scans_before = (
-            client.torrents_info_calls,
-            client.app_version_calls,
-            client.app_web_api_version_calls,
-        )
+        calls_before = _calls_besides_the_sampler(client)
 
         await _type_into_search(pilot, "ubuntu")
         await pilot.press("enter")
@@ -1665,12 +1655,7 @@ async def test_search_performs_zero_qbittorrent_api_calls() -> None:
         await pilot.pause()
         app._flush_pending_search()
 
-        scans_after = (
-            client.torrents_info_calls,
-            client.app_version_calls,
-            client.app_web_api_version_calls,
-        )
-        assert scans_after == scans_before
+        assert _calls_besides_the_sampler(client) == calls_before
 
 
 async def test_global_bindings_ignore_keystrokes_while_search_is_focused() -> (
@@ -1957,17 +1942,7 @@ async def test_filter_apply_performs_zero_api_calls() -> None:
     async with app.run_test(size=WIDE_SIZE) as pilot:
         await _settle(app, pilot)
         await _goto_torrents(app, pilot)
-        # `transfer_info_calls` is excluded: it now also counts the
-        # graph's own per-second sampler, which runs continuously and
-        # independently of the workspace or of anything typed here (see
-        # the comment above `QbitOpsTuiApp._start_sampling`), so a slow
-        # run could tick once more between `scans_before` and
-        # `scans_after` with nothing to do with filtering.
-        scans_before = (
-            client.torrents_info_calls,
-            client.app_version_calls,
-            client.app_web_api_version_calls,
-        )
+        calls_before = _calls_besides_the_sampler(client)
 
         await pilot.press("f")
         await pilot.pause()
@@ -1978,12 +1953,7 @@ async def test_filter_apply_performs_zero_api_calls() -> None:
         await pilot.press("enter")
         await pilot.pause()
 
-        scans_after = (
-            client.torrents_info_calls,
-            client.app_version_calls,
-            client.app_web_api_version_calls,
-        )
-        assert scans_after == scans_before
+        assert _calls_besides_the_sampler(client) == calls_before
 
 
 async def test_no_keystroke_ever_calls_set_filters_before_apply() -> None:
@@ -2373,7 +2343,10 @@ async def test_resize_narrow_to_wide_to_narrow_is_safe() -> None:
         await pilot.pause()
         assert "narrow" in app.screen.classes
 
-        assert client.torrents_info_calls == 1
+        assert (client.sync_maindata_calls, client.torrents_info_calls) == (
+            1,
+            1,
+        )
 
 
 async def test_resize_does_not_trigger_extra_api_calls() -> None:
@@ -2460,7 +2433,7 @@ async def test_no_function_disappears_at_narrow_width() -> None:
 
 
 async def test_slow_periodic_refresh_does_not_block_key_handling() -> None:
-    """With the periodic refresh's `torrents_info()` genuinely blocked on
+    """With the periodic refresh's `sync_maindata()` genuinely blocked on
     a real thread, keyboard navigation must still be processed
     immediately -- proving the UI thread is never inside the blocking
     call itself."""
@@ -2597,7 +2570,7 @@ async def test_skipped_tick_is_deterministic_and_cadence_continues() -> None:
 
         client.release.set()
         await _settle(app, pilot)
-        assert client.torrents_info_calls == 1
+        assert client.sync_maindata_calls == 1
 
         client.entered.clear()
         client.release.clear()
@@ -2630,7 +2603,7 @@ async def test_late_periodic_result_is_ignored_after_shutdown() -> None:
 
     async with app.run_test(size=WIDE_SIZE) as pilot:
         await _settle(app, pilot)
-        calls_before = client.torrents_info_calls
+        calls_before = _calls_besides_the_sampler(client)
 
         await app.action_quit()
         await pilot.pause()
@@ -2640,7 +2613,7 @@ async def test_late_periodic_result_is_ignored_after_shutdown() -> None:
         event = Worker.StateChanged(fake_worker, WorkerState.SUCCESS)  # type: ignore[arg-type]
         app.on_worker_state_changed(event)
 
-        assert client.torrents_info_calls == calls_before
+        assert _calls_besides_the_sampler(client) == calls_before
 
 
 async def test_search_debounce_due_during_shutdown_does_nothing(
@@ -2799,10 +2772,10 @@ async def test_connection_failure_produces_stale_state() -> None:
     async with app.run_test(size=WIDE_SIZE) as pilot:
         await _settle(app, pilot)
 
-        def _boom() -> Any:
+        def _boom(rid: str | int = 0) -> Any:
             raise OSError("connection refused")
 
-        client.torrents_info = _boom  # type: ignore[method-assign]
+        client.sync_maindata = _boom  # type: ignore[method-assign]
         app._start_periodic_refresh()
         await _settle(app, pilot)
 
@@ -2819,15 +2792,15 @@ async def test_recovery_clears_stale() -> None:
     async with app.run_test(size=WIDE_SIZE) as pilot:
         await _settle(app, pilot)
 
-        def _boom() -> Any:
+        def _boom(rid: str | int = 0) -> Any:
             raise OSError("connection refused")
 
-        client.torrents_info = _boom  # type: ignore[method-assign]
+        client.sync_maindata = _boom  # type: ignore[method-assign]
         app._start_periodic_refresh()
         await _settle(app, pilot)
         assert app.controller.state.stale is True
 
-        client.torrents_info = FakeQbitClient.torrents_info.__get__(client)
+        client.sync_maindata = FakeQbitClient.sync_maindata.__get__(client)
         app._start_periodic_refresh()
         await _settle(app, pilot)
 
@@ -2844,10 +2817,10 @@ async def test_internal_error_shows_distinct_fatal_state() -> None:
     async with app.run_test(size=WIDE_SIZE) as pilot:
         await _settle(app, pilot)
 
-        def _boom() -> Any:
+        def _boom(rid: str | int = 0) -> Any:
             raise TypeError("a real programming defect")
 
-        client.torrents_info = _boom  # type: ignore[method-assign]
+        client.sync_maindata = _boom  # type: ignore[method-assign]
         app._start_periodic_refresh()
         await _settle(app, pilot)
 
@@ -2900,10 +2873,10 @@ async def test_the_state_decides_what_the_app_reads_shows_and_offers(
         )
         assert app._snapshot_is_fresh() is offers_apply
 
-        reads = client.torrents_info_calls
+        reads = client.sync_maindata_calls
         app._start_periodic_refresh()
         await _settle(app, pilot)
-        assert (client.torrents_info_calls > reads) is logs_in
+        assert (client.sync_maindata_calls > reads) is logs_in
 
 
 async def test_ctrl_o_drops_what_was_in_flight_toward_the_old_instance() -> (
@@ -3838,12 +3811,15 @@ async def test_e_never_calls_torrents_info() -> None:
     async with app.run_test(size=WIDE_SIZE) as pilot:
         await _settle(app, pilot)
         await _goto_torrents(app, pilot)
-        calls_before = client.torrents_info_calls
+        calls_before = (client.sync_maindata_calls, client.torrents_info_calls)
 
         await pilot.press("e")
         await pilot.pause()
 
-        assert client.torrents_info_calls == calls_before
+        assert (
+            client.sync_maindata_calls,
+            client.torrents_info_calls,
+        ) == calls_before
 
 
 async def test_e_fetches_at_most_one_tracker_call_when_not_loaded() -> None:
@@ -5555,11 +5531,11 @@ async def test_refresh_never_overlaps_an_in_flight_mutation() -> None:
         await pilot.pause()
         await asyncio_wait_for_event(client.entered)
 
-        calls_before = client.torrents_info_calls
+        calls_before = _calls_besides_the_sampler(client)
         app._start_periodic_refresh()
         await pilot.pause()
 
-        assert client.torrents_info_calls == calls_before
+        assert _calls_besides_the_sampler(client) == calls_before
 
         client.release.set()
         await _settle(app, pilot)
@@ -6473,8 +6449,7 @@ async def test_sorting_makes_zero_qbittorrent_api_calls() -> None:
         await _settle(app, pilot)
         await _goto_torrents(app, pilot)
 
-        before = client.torrents_info_calls
-        assert client.torrents_trackers_calls >= 0  # baseline, unused count
+        before = _calls_besides_the_sampler(client)
 
         await pilot.press("s")
         await pilot.pause()
@@ -6483,7 +6458,7 @@ async def test_sorting_makes_zero_qbittorrent_api_calls() -> None:
         await pilot.pause()
         await _settle(app, pilot)
 
-        assert client.torrents_info_calls == before
+        assert _calls_besides_the_sampler(client) == before
         assert app.controller.state.sort.field == SortField.STATE
         assert app.controller.state.sort.direction == SortDirection.DESCENDING
 
@@ -7135,10 +7110,10 @@ async def test_search_focus_and_typing_performs_zero_qbittorrent_calls() -> (
         await _settle(app, pilot)
         await _goto_torrents(app, pilot)
 
-        before = client.torrents_info_calls
+        before = _calls_besides_the_sampler(client)
         await _type_into_search(pilot, "alpha")
         assert _visible_names(app) == ["Alpha ISO"]
-        assert client.torrents_info_calls == before
+        assert _calls_besides_the_sampler(client) == before
 
         await pilot.press("escape")
         await pilot.pause()
@@ -7288,10 +7263,10 @@ async def test_search_matching_is_unaffected_by_the_footer_rework() -> None:
         await _settle(app, pilot)
         await _goto_torrents(app, pilot)
 
-        before = client.torrents_info_calls
+        before = _calls_besides_the_sampler(client)
         await _type_into_search(pilot, "alpha")
         assert _visible_names(app) == ["Alpha ISO"]
-        assert client.torrents_info_calls == before
+        assert _calls_besides_the_sampler(client) == before
 
 
 async def test_search_input_torn_down_when_leaving_torrents_workspace() -> None:

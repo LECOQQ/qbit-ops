@@ -14,10 +14,11 @@ from typing import Any
 
 from qbit_core.features.status import (
     InstanceStats,
-    ServerStateCache,
+    LibraryCache,
     StatusSnapshot,
     build_status_snapshot_from_data,
-    collect_instance_stats_delta,
+    collect_library_delta,
+    redact_host,
 )
 from qbit_core.qbit.client import (
     RecoverableFailure,
@@ -53,35 +54,33 @@ class TuiRefreshCache:
 
     `qbittorrent_version`/`api_version` cannot change for the life of a
     connection, so once fetched they are carried verbatim rather than
-    paid for again every cycle. `server_state_cache` is the
-    `sync_maindata` delta cursor -- see `ServerStateCache`.
+    paid for again every cycle. `library` is the kept torrent list and
+    its `sync_maindata` cursor -- see `LibraryCache`.
 
     Empty (`TuiRefreshCache()`, the default) is the only correct value
     on the first refresh after a (re)connection: `None` versions force a
-    real fetch, and `server_state_cache.rid == 0` forces a full
-    `sync_maindata` snapshot. A caller must throw this away -- not reuse
-    it -- across a reconnection, since it may target a different
-    instance; see `qbit_ops.tui.state.TuiController.reset_connection`
-    and `.apply_refresh_failure`.
+    real fetch, and an empty `library` a complete read. A caller must
+    throw this away -- not reuse it -- across a reconnection, since it
+    may target a different instance; see
+    `qbit_ops.tui.state.TuiController.reset_connection` and
+    `.apply_refresh_failure`.
     """
 
     qbittorrent_version: str | None = None
     api_version: str | None = None
-    server_state_cache: ServerStateCache = field(
-        default_factory=ServerStateCache
-    )
+    library: LibraryCache = field(default_factory=LibraryCache)
 
 
 @dataclass(frozen=True)
 class TuiRefreshResult:
     """One TUI periodic refresh's collected data.
 
-    `raw_torrents` is the raw `torrents_info()` result, carried raw on
-    purpose: the controller re-applies a `TorrentFilter` in memory
-    without a second API call, and the composable filters read raw
-    fields (`save_path`, `private`, and the raw-named `added_on`) that
-    `TorrentSnapshot` does not expose under that name or type. It is
-    for display only: a mutation preview reads the library again.
+    `raw_torrents` is the library as `LibraryCache` holds it, carried
+    raw on purpose: the controller re-applies a `TorrentFilter` in
+    memory without a second API call, and the composable filters read
+    raw fields (`save_path`, `private`, and the raw-named `added_on`)
+    that `TorrentSnapshot` does not expose under that name or type. It
+    is for display only: a mutation preview reads the library again.
 
     `snapshots` is `raw_torrents` built once, in the same order, for
     every reader of the cycle.
@@ -113,15 +112,14 @@ def collect_tui_refresh(
     """Collect one refresh cycle.
 
     Five API calls (`app_version`, `app_web_api_version`,
-    `transfer_info`, `torrents_info`, `sync_maindata`, each once) on the
+    `transfer_info`, `sync_maindata`, `torrents_info`, each once) on the
     first call after a (re)connection -- i.e. when `cache` is `None` or
-    empty. Three calls on every later cycle on the same connection:
-    `app_version`/`app_web_api_version` are served from `cache` instead
-    of re-fetched, and `sync_maindata` requests a delta via
-    `cache.server_state_cache.rid` instead of the whole library -- see
-    `TuiRefreshCache`. The single `torrents_info()` result feeds both
-    the status counters and the unfiltered selection. Raises unchanged;
-    callers classify via `classify_recoverable_qbit_failure`.
+    empty. Two calls on a later cycle on the same connection,
+    `transfer_info` and a `sync_maindata` delta, plus `torrents_info`
+    when `collect_library_delta` reads the library again. The one kept
+    library feeds both the status counters and the unfiltered selection.
+    Raises unchanged; callers classify via
+    `classify_recoverable_qbit_failure`.
     """
     cache = cache if cache is not None else TuiRefreshCache()
 
@@ -140,7 +138,13 @@ def collect_tui_refresh(
         )
 
     transfer_info_data = client.transfer_info()
-    torrents = list(client.torrents_info())
+    # Never the raw host: it may carry credentials.
+    instance_stats, library = collect_library_delta(
+        client,
+        instance_id=redact_host(host) if host else None,
+        cache=cache.library,
+    )
+    torrents = list(library.torrents.values())
     snapshots = tuple(build_torrent_snapshot(torrent) for torrent in torrents)
 
     status = build_status_snapshot_from_data(
@@ -150,10 +154,6 @@ def collect_tui_refresh(
         torrents=torrents,
         host=host,
         snapshots=snapshots,
-    )
-    # status.host is already credential-redacted; never pass the raw host.
-    instance_stats, server_state_cache = collect_instance_stats_delta(
-        client, instance_id=status.host, cache=cache.server_state_cache
     )
 
     return TuiRefreshResult(
@@ -165,6 +165,6 @@ def collect_tui_refresh(
         cache=TuiRefreshCache(
             qbittorrent_version=qbittorrent_version,
             api_version=api_version,
-            server_state_cache=server_state_cache,
+            library=library,
         ),
     )

@@ -14,6 +14,7 @@ import ast
 import asyncio
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -198,6 +199,42 @@ async def test_preview_and_apply_never_aim_from_the_kept_listing() -> None:
             removed: "not_found",
             stopped: "already_stopped",
         }
+
+        await pilot.click(app.screen.query_one("#preview-apply", Button))
+        await _settle(app, pilot)
+        assert client.paused_hashes == [[running]]
+
+
+class _DeltaLosesRemovalsClient(FakeQbitClient):
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+        response = super().sync_maindata(rid)
+        response.pop("torrents_removed", None)
+        return response
+
+
+async def test_a_removal_the_delta_never_reported_is_not_aimed() -> None:
+    removed, running = "a" * 40, "c" * 40
+    client = _DeltaLosesRemovalsClient(
+        torrents=[
+            make_torrent(hash=removed, name="Removed", state="downloading"),
+            make_torrent(hash=running, name="Running", state="downloading"),
+        ]
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        client.torrents = client.torrents[1:]
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+        # The kept library still lists it.
+        assert app.controller.state.total_torrents == 2
+
+        await _select_all_and_open_preview(app, pilot)
+        plan = _current_plan(app)
+        assert [change.hash for change in plan.changes] == [running]
+        assert [skip.hash for skip in plan.skipped] == [removed]
 
         await pilot.click(app.screen.query_one("#preview-apply", Button))
         await _settle(app, pilot)
@@ -797,14 +834,17 @@ async def test_late_mutation_result_after_shutdown_never_touches_the_ui() -> (
         await pilot.pause()
         assert app.is_running is False
 
-        calls_before = client.torrents_info_calls
+        calls_before = (client.sync_maindata_calls, client.torrents_info_calls)
         fake_worker = _FakeCompletedWorker(
             MUTATION_WORKER_GROUP, (1, True, None)
         )
         event = Worker.StateChanged(fake_worker, WorkerState.SUCCESS)  # type: ignore[arg-type]
         app.on_worker_state_changed(event)
 
-        assert client.torrents_info_calls == calls_before
+        assert (
+            client.sync_maindata_calls,
+            client.torrents_info_calls,
+        ) == calls_before
         assert client.paused_hashes == []
 
 
@@ -939,14 +979,21 @@ class _CallLogClient(FakeQbitClient):
         if not release.wait(timeout=5.0):
             raise TimeoutError("test forgot to release a blocked call")
 
-    def torrents_info(self) -> list[dict[str, Any]]:
+    def _read(self, call: Callable[[], Any]) -> Any:
         self._enter("read")
         try:
             if self.block_reads:
                 self._wait(self.read_entered, self.read_release)
-            return FakeQbitClient.torrents_info(self)
+            return call()
         finally:
             self._exit("read")
+
+    def torrents_info(self) -> list[dict[str, Any]]:
+        return self._read(lambda: FakeQbitClient.torrents_info(self))
+
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+        # The one library call every refresh makes.
+        return self._read(lambda: FakeQbitClient.sync_maindata(self, rid))
 
     def torrents_trackers(self, torrent_hash: str) -> list[dict[str, Any]]:
         self._enter("trackers")
@@ -1567,10 +1614,10 @@ class _FailAfterFirstReadClient(FakeQbitClient):
         super().__init__(*args, **kwargs)
         self.fail_reads = False
 
-    def torrents_info(self) -> list[dict[str, Any]]:
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
         if self.fail_reads:
             raise OSError("connection reset")
-        return super().torrents_info()
+        return super().sync_maindata(rid)
 
 
 async def test_stale_preview_refuses_apply_by_button_and_keyboard() -> None:
@@ -1781,12 +1828,12 @@ async def test_one_refresh_follows_a_successful_mutation() -> None:
         await _settle(app, pilot)
         await _goto_torrents(app, pilot)
         await _select_all_and_open_preview(app, pilot)
-        reads_before = client.torrents_info_calls
+        reads_before = client.sync_maindata_calls
 
         await pilot.click(app.screen.query_one("#preview-apply", Button))
         await _settle(app, pilot)
 
-        assert client.torrents_info_calls == reads_before + 1
+        assert client.sync_maindata_calls == reads_before + 1
 
 
 # -- hidden Preview must never stay stuck in `applying` ---------------------
@@ -2006,10 +2053,10 @@ class _UnclassifiableRefreshClient(FakeQbitClient):
         super().__init__(*args, **kwargs)
         self.fail_reads = False
 
-    def torrents_info(self) -> list[dict[str, Any]]:
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
         if self.fail_reads:
             raise RuntimeError("unclassifiable refresh defect")
-        return super().torrents_info()
+        return super().sync_maindata(rid)
 
 
 async def test_unexpected_refresh_exception_invalidates_open_preview() -> None:

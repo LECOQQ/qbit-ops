@@ -713,6 +713,9 @@ class TuiController:
         self._snapshots: tuple[TorrentSnapshot, ...] = ()
         self._detail_request_id = 0
         self._refresh_cache = TuiRefreshCache()
+        # Set by a mutation, under `_remote_lock`: a limit change reaches
+        # no delta at once, so the next refresh reads the library again.
+        self._reread_library = False
         self.state = TuiState()
 
     def reset_connection(self, host: str | None) -> None:
@@ -726,10 +729,11 @@ class TuiController:
         session -- the same "force a fresh login" `apply_refresh_
         failure` already does on a recoverable failure; harmless at
         first run, where `_client` is still `None`. `_refresh_cache` is
-        reset alongside it: a new instance's version strings and
-        `sync_maindata` rid are never valid for the one just left, and
-        reusing them would show the previous instance's version or feed
-        a delta cursor the new connection never issued. The rate-history
+        reset alongside it: a new instance's version strings,
+        `sync_maindata` rid and kept library are never valid for the one
+        just left, and reusing them would show the previous instance's
+        torrents or feed a delta cursor the new connection never issued.
+        The rate-history
         window is replaced rather than kept: its samples carry no
         per-source tag, so appending a new instance's throughput after
         a reconfigure would splice two instances into what reads as one
@@ -897,9 +901,12 @@ class TuiController:
             # The label is the host of the configuration that built this
             # client: a reconnection may have read another one.
             host = getattr(client, "host", None) or self._host
-            result = collect_tui_refresh(
-                client, host=host, cache=self._refresh_cache
-            )
+            cache = self._refresh_cache
+            if self._reread_library:
+                stale = replace(cache.library, read_at=None)
+                cache = replace(cache, library=stale)
+            result = collect_tui_refresh(client, host=host, cache=cache)
+            self._reread_library = False
             return replace(result, client_identity=self._client_identity)
 
     def apply_refresh_success(self, result: TuiRefreshResult) -> None:
@@ -1022,8 +1029,8 @@ class TuiController:
         # Force reconnect (a fresh login) on the next attempt rather than
         # reusing a client that may be in a bad session state. The next
         # connection may not even be the same instance, so the cached
-        # version strings and sync_maindata rid must not survive either
-        # -- see the matching comment on `reset_connection`.
+        # version strings, sync_maindata rid and kept library must not
+        # survive either -- see `reset_connection`.
         self._client = None
         self._refresh_cache = TuiRefreshCache()
         # A request refused on an open session has not had its login
@@ -1320,6 +1327,8 @@ class TuiController:
         with self._remote_operation() as client:
             if should_proceed is not None and not should_proceed():
                 return False
+            # Set first: a call failing halfway has still changed things.
+            self._reread_library = True
             apply_bulk_torrent_action(client, plan)
             return True
 

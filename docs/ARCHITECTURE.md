@@ -174,6 +174,22 @@ in `theme.py`.
 
 Blocking qBittorrent calls run outside Textual's event loop. Refreshes and mutations share one coordination boundary to avoid overlapping remote operations and stale UI updates.
 
+A periodic refresh keeps the library of its own connection and follows it
+through `sync_maindata` deltas, so an unchanged library is not transferred
+again. That kept list is for display only. It is read whole again with
+`torrents_info()`:
+
+- on the first refresh, and after any failure or reconnection, which drop
+  it;
+- when qBittorrent answers with a `full_update`, as it does when another
+  client shares the session (every client of one API key does);
+- after a mutation made from the TUI;
+- every 60 seconds (`LIBRARY_REREAD_SECONDS`), because a rename, a speed
+  limit or an edited tracker list may reach no delta.
+
+A `full_update` is not a substitute for that read: on an existing session
+qBittorrent answers it from its own snapshot, with the same gaps.
+
 ### 🧪 Compatibility evidence
 
 Exact qBittorrent test evidence is packaged in:

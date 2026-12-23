@@ -898,10 +898,10 @@ class _ExpiringClient(FakeQbitClient):
         super().__init__()
         self._session = session
 
-    def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+    def sync_maindata(self, rid: str | int = 0) -> Any:
         if self._session.expired:
             raise QbitAuthenticationError("session ended")
-        return super().torrents_info(*args, **kwargs)
+        return super().sync_maindata(rid)
 
 
 async def test_a_session_that_ends_and_is_then_refused_logs_in_once_more(
@@ -961,11 +961,11 @@ class _Refusing:
         session = self
 
         class _Client(FakeQbitClient):
-            def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+            def sync_maindata(self, rid: str | int = 0) -> Any:
                 if session.refusals:
                     session.refusals -= 1
                     raise qbittorrentapi.Forbidden403Error()
-                return super().torrents_info(*args, **kwargs)
+                return super().sync_maindata(rid)
 
         self._client = _Client
 
@@ -1494,12 +1494,12 @@ class _Wire:
                 name = wire.categories.get(self.host)
                 return {name: {}} if name else {}
 
-            def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+            def sync_maindata(self, rid: str | int = 0) -> Any:
                 if wire.drops:
                     wire.drops -= 1
                     raise qbittorrentapi.APIConnectionError("dropped")
                 wire.reads.append((*self.settings, self._api_key))
-                return super().torrents_info(*args, **kwargs)
+                return super().sync_maindata(rid)
 
         monkeypatch.setattr(
             "qbit_core.qbit.client.qbittorrentapi.Client", _Instance

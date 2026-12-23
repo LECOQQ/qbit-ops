@@ -7,6 +7,7 @@ without pulling in presentation concerns.
 
 from __future__ import annotations
 
+import time
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -38,6 +39,8 @@ from qbit_core.shared.torrent_states import (
 __all__ = [
     "Health",
     "InstanceStats",
+    "LIBRARY_REREAD_SECONDS",
+    "LibraryCache",
     "ServerStateCache",
     "StatusSnapshot",
     "TransferRates",
@@ -45,6 +48,7 @@ __all__ = [
     "build_unavailable_snapshot",
     "collect_instance_stats",
     "collect_instance_stats_delta",
+    "collect_library_delta",
     "collect_status_snapshot",
     "redact_host",
     "shown_host",
@@ -231,13 +235,109 @@ def collect_instance_stats_delta(
     """
     cache = cache if cache is not None else ServerStateCache()
     maindata = client.sync_maindata(rid=cache.rid)
+    return _merge_server_state(maindata, cache, instance_id=instance_id)
+
+
+def _merge_server_state(
+    maindata: Any, cache: ServerStateCache, *, instance_id: str | None
+) -> tuple[InstanceStats, ServerStateCache]:
     delta_state = get_field(maindata, "server_state", {})
+    if not isinstance(delta_state, Mapping):
+        delta_state = {}
     merged_state: dict[str, Any] = {**cache.server_state, **delta_state}
     new_rid = get_field_as_int(maindata, "rid")
     stats = build_instance_stats_from_server_state(
         merged_state, instance_id=instance_id
     )
     return stats, ServerStateCache(rid=new_rid, server_state=merged_state)
+
+
+# A removal can be lost on a shared session, and a rename, a speed limit or
+# a tracker edit can reach no delta: this bounds how long the kept library
+# shows it.
+LIBRARY_REREAD_SECONDS = 60.0
+
+
+@dataclass(frozen=True)
+class LibraryCache:
+    """One connection's library, kept from its `sync_maindata` deltas.
+
+    For display only: a removed torrent or an old state may linger, so a
+    mutation is never planned from it. A caller drops it with the
+    connection, and after any failure.
+    """
+
+    server: ServerStateCache = field(default_factory=ServerStateCache)
+    torrents: Mapping[str, Any] = field(default_factory=dict)
+    read_at: float | None = None
+
+
+def collect_library_delta(
+    client: Any,
+    *,
+    instance_id: str | None = None,
+    cache: LibraryCache | None = None,
+    now: float | None = None,
+) -> tuple[InstanceStats, LibraryCache]:
+    """Bring the kept library up to date with one `sync_maindata` call.
+
+    `torrents_info()` replaces the whole library instead when there is
+    none yet, when the server answers `full_update` (first cycle, another
+    client on the same session, restart) or a delta of the wrong shape,
+    and every `LIBRARY_REREAD_SECONDS`. A full `sync_maindata` is not a
+    fresh read: it returns the server's own snapshot. `now` is a monotonic
+    reading.
+    """
+    cache = cache if cache is not None else LibraryCache()
+    now = time.monotonic() if now is None else now
+    maindata = client.sync_maindata(rid=cache.server.rid)
+    stats, server = _merge_server_state(
+        maindata, cache.server, instance_id=instance_id
+    )
+    read_at = cache.read_at
+    torrents = None
+    if not (
+        read_at is None
+        or get_field(maindata, "full_update", False)
+        or now - read_at >= LIBRARY_REREAD_SECONDS
+    ):
+        torrents = _apply_torrent_delta(cache.torrents, maindata)
+    if torrents is None:
+        torrents, read_at = _read_library(client), now
+    return stats, LibraryCache(server, torrents, read_at)
+
+
+def _read_library(client: Any) -> dict[str, Any]:
+    return {
+        get_field(torrent, "hash", ""): torrent
+        for torrent in client.torrents_info()
+    }
+
+
+def _apply_torrent_delta(
+    kept: Mapping[str, Any], maindata: Any
+) -> dict[str, Any] | None:
+    """Merge one delta into a copy: `kept` and its items are not touched.
+    `None` for a delta of the wrong shape, to be read as no delta."""
+    changed = get_field(maindata, "torrents", {})
+    removed = get_field(maindata, "torrents_removed", [])
+    if not (
+        isinstance(changed, Mapping)
+        and all(isinstance(fields, Mapping) for fields in changed.values())
+        and isinstance(removed, list)
+        and all(isinstance(torrent_hash, str) for torrent_hash in removed)
+    ):
+        return None
+    torrents = dict(kept)
+    for torrent_hash in removed:
+        torrents.pop(torrent_hash, None)
+    for torrent_hash, fields in changed.items():
+        torrents[torrent_hash] = {
+            **torrents.get(torrent_hash, {}),
+            **fields,
+            "hash": torrent_hash,
+        }
+    return torrents
 
 
 @dataclass(frozen=True)

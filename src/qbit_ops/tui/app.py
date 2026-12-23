@@ -416,14 +416,11 @@ class QbitOpsTuiApp(App[None]):
     # A second timer, deliberately not `refresh_interval`: the graph
     # window is wall-clock time, so its axis label must stay true
     # regardless of `--interval`. It used to stop off the Overview page
-    # to save one `transfer_info()` call a second. Measured against the
-    # demo instance, that call costs 214 bytes next to 25,589 for the
-    # `torrents_info()` call the periodic refresh already makes every
-    # cycle, on every page, whatever `--interval` is. Pausing saved
-    # about 0.03% of what the TUI already transfers -- and unlike
-    # `torrents_info()`, this call's cost does not grow with the
-    # library -- in exchange for a hole in the graph on every return to
-    # Overview. It now samples for the life of the session.
+    # to save one `transfer_info()` call a second. Against the demo
+    # instance that call costs 214 bytes and, unlike a library read, its
+    # cost does not grow with the library: not worth a hole in the graph
+    # on every return to Overview. It samples for the life of the
+    # session.
 
     def _start_sampling(self) -> None:
         if self._sample_timer is not None:
