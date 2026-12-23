@@ -117,6 +117,13 @@ connection variable, so the user file applies in full; its display setting
 is still used. `qbit-ops doctor` names the file that supplied a value, and
 none when the shell supplied them all.
 
+A file's credentials belong to the host that file names. When the shell
+exports a `QBIT_HOST` for another instance, neither the user file nor
+`QBIT_OPS_ENV_FILE` completes it: export the user and password, or the API
+key, with the host. Case of the host name, a trailing slash and credentials
+in the address do not make another instance, and a file without a host takes
+whatever host the shell gives.
+
 Then:
 
 ```bash
