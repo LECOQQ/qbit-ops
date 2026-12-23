@@ -16,6 +16,7 @@ from qbit_core.features.connection_setup import (
     try_connection,
     write_connection_env_file,
 )
+from qbit_core.features.status import redact_host
 from qbit_core.shared.private_file import private_mode_note
 from qbit_ops import REPOSITORY_NOTICE
 from qbit_ops.cli import error_boundary, rendering
@@ -112,15 +113,14 @@ def _test_connection(config: QbitConfig) -> ConnectionAttempt:
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
     )
-    with rendering.transient_spinner(
-        f"Testing {config.host}...", enabled=enabled
-    ):
+    address = redact_host(config.host)
+    with rendering.transient_spinner(f"Testing {address}...", enabled=enabled):
         attempt = try_connection(config)
 
     if attempt.ok:
-        rendering.print_notice(f"Testing {config.host} ... ✓")
+        rendering.print_notice(f"Testing {address} ... ✓")
     else:
-        rendering.print_notice(f"Testing {config.host} ... ✗")
+        rendering.print_notice(f"Testing {address} ... ✗")
         rendering.print_warning(attempt.detail or "Connection failed.")
     return attempt
 

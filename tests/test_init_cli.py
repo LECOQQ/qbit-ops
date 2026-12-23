@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import stat
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -479,6 +480,39 @@ def test_a_successful_connection_never_asks_for_confirmation(
     monkeypatch.setattr("qbit_ops.cli.rendering.confirm", _never)
 
     assert runner.invoke(app, ["init"]).exit_code == ExitCode.SUCCESS
+
+
+@pytest.mark.parametrize(
+    "error", [None, QbitConnectionError("Connection refused.")]
+)
+def test_the_tested_address_is_shown_without_its_credentials(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception | None,
+) -> None:
+    _answer_prompts(
+        monkeypatch,
+        hosts=["http://urluser:UNMISTAKABLE-pw@qbit.example:8080"],
+    )
+    _connection(monkeypatch, error=error)
+    monkeypatch.setattr("qbit_ops.cli.rendering.confirm", lambda prompt: False)
+    spinners: list[str] = []
+
+    @contextmanager
+    def _spinner(message: str, *, enabled: bool) -> Iterator[None]:
+        spinners.append(message)
+        yield
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.transient_spinner", _spinner)
+
+    result = runner.invoke(app, ["init"])
+
+    shown = [*spinners, result.stdout, result.stderr]
+    assert spinners
+    assert "qbit.example:8080" in result.stdout
+    assert not [text for text in shown if "UNMISTAKABLE-pw" in text]
+    assert not [text for text in shown if "urluser" in text]
 
 
 # --- the precedence warning ----------------------------------------------
