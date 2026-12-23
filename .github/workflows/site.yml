@@ -1,0 +1,68 @@
+name: Publish the site
+
+# Renders docs/ with `make site`, the command every pull request already ran,
+# and hands the result to GitHub Pages. Needs Settings > Pages > Source set to
+# "GitHub Actions", once.
+#
+# Two jobs, so that the one allowed to publish runs no code of its own:
+# `build` reads the repository and nothing else, `deploy` only passes its
+# artifact on. The `github-pages` environment accepts the default branch only.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - docs/**
+      - overrides/**
+      - zensical.toml
+      - Makefile
+      - .github/workflows/site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A deployment that has started ends: the next one waits for it.
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Build the site
+        run: make site
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
