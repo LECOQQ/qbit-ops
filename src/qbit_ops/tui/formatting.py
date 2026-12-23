@@ -30,6 +30,8 @@ from qbit_core.features.trackers import (
     make_control_characters_visible,
 )
 from qbit_core.shared.execution import MutationStatus
+from qbit_core.shared.parsers import format_byte_rate as _format_byte_rate
+from qbit_core.shared.parsers import format_bytes as _format_bytes
 from qbit_core.shared.selection import format_category_label
 from qbit_core.shared.small_caps import (
     SMALL_CAPS,
@@ -111,33 +113,6 @@ def _shorten_hash(full_hash: str) -> str:
     if len(full_hash) <= 20:
         return full_hash
     return f"{full_hash[:8]}…{full_hash[-8:]}"
-
-
-def _format_bytes(byte_count: int) -> str:
-    """Format a byte count using binary units, e.g. '12.4 MiB'.
-
-    A deliberate small duplicate of
-    `qbit_ops.cli.rendering.format_bytes`: TUI modules must never
-    import from `qbit_ops.cli` (see the security boundary in
-    `qbit_ops.tui.app`), and it's too small to justify a shared module.
-    """
-    value = float(max(byte_count, 0))
-    units = ("B", "KiB", "MiB", "GiB", "TiB")
-    unit_index = 0
-    while value >= 1024 and unit_index < len(units) - 1:
-        value /= 1024
-        unit_index += 1
-
-    unit = units[unit_index]
-    if unit == "B":
-        return f"{int(value)} {unit}"
-
-    return f"{value:.1f} {unit}"
-
-
-def _format_byte_rate(bytes_per_second: int) -> str:
-    """Format a byte rate using binary units, e.g. '12.4 MiB/s'."""
-    return f"{_format_bytes(bytes_per_second)}/s"
 
 
 # Per-direction accent, read by the three regions that paint a

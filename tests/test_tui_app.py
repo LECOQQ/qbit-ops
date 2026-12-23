@@ -8863,6 +8863,17 @@ async def test_help_screen_ctrl_a_is_os_aware_and_stays_aligned(
         assert reset_view_line.startswith(reset_view_key.ljust(11))
 
 
+def test_both_surfaces_format_bytes_with_the_same_function() -> None:
+    from qbit_core.shared import parsers
+    from qbit_ops.cli import rendering
+
+    formatting = qbit_ops.tui.formatting
+    assert rendering.format_bytes is parsers.format_bytes
+    assert formatting._format_bytes is parsers.format_bytes
+    assert rendering.format_byte_rate is parsers.format_byte_rate
+    assert formatting._format_byte_rate is parsers.format_byte_rate
+
+
 async def test_help_screen_names_the_repository_at_the_bottom() -> None:
     """Issue #164: the URL appears at the bottom of `?`, never in the
     main Overview or Torrents views."""

@@ -148,7 +148,7 @@ def test_tui_modules_never_import_ui_module() -> None:
         imports = _imported_names_by_module(path.read_text(encoding="utf-8"))
         assert "qbit_ops.cli.rendering" not in imports, (
             f"{path} must never import qbit_ops.cli.rendering -- see "
-            "qbit_ops.tui.app._format_byte_rate for the sanctioned duplicate."
+            "what both surfaces show lives in qbit_core."
         )
 
 

@@ -17,6 +17,8 @@ from datetime import datetime, timedelta
 from qbit_core.errors import InvalidInputError
 
 __all__ = [
+    "format_byte_rate",
+    "format_bytes",
     "format_exact_duration",
     "parse_duration",
     "parse_duration_window",
@@ -262,6 +264,27 @@ def format_exact_duration(seconds: int) -> str:
         if amount:
             parts.append(f"{amount}{unit}")
     return " ".join(parts) if parts else "0s"
+
+
+def format_bytes(byte_count: int) -> str:
+    """Format a byte count using binary units, e.g. '12.4 MiB'."""
+    value = float(max(byte_count, 0))
+    units = ("B", "KiB", "MiB", "GiB", "TiB")
+    unit_index = 0
+    while value >= 1024 and unit_index < len(units) - 1:
+        value /= 1024
+        unit_index += 1
+
+    unit = units[unit_index]
+    if unit == "B":
+        return f"{int(value)} {unit}"
+
+    return f"{value:.1f} {unit}"
+
+
+def format_byte_rate(bytes_per_second: int) -> str:
+    """Format a byte rate using binary units, e.g. '12.4 MiB/s'."""
+    return f"{format_bytes(bytes_per_second)}/s"
 
 
 def _read_compound_duration(value: str) -> int | None:
