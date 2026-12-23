@@ -181,7 +181,7 @@ class MainScreen(Screen[None]):
         self.app._render_table()
 
 
-_CREDENTIALS_DROPPED_NOTE = (
+_ADDRESS_PART_DROPPED_NOTE = (
     "Part of the address is not shown and is not kept. "
     "Put it back in the address if you need it."
 )
@@ -2157,10 +2157,11 @@ class QbitOpsTuiApp(App[None]):
         configuration that cannot be read (missing, invalid, or a file
         this user may not open) leaves the form empty, as on a first
         run; when the credentials of a file are left out, the form also
-        says why and names what to export. Credentials held in the address
-        are not shown, so the form says they will not be kept. An address
-        that cannot be shown leaves the host field empty: what is saved is
-        what was typed."""
+        says why and names what to export. Credentials, a query and a
+        fragment held in the address are not shown, so the form says that
+        part of the address will not be kept. An address that cannot be
+        shown leaves the host field empty: what is saved is what was
+        typed."""
         host = username = None
         note = ""
         try:
@@ -2175,7 +2176,7 @@ class QbitOpsTuiApp(App[None]):
             if address is None:
                 note = _ADDRESS_NOT_SHOWN_NOTE
             elif address != config.host:
-                note = _CREDENTIALS_DROPPED_NOTE
+                note = _ADDRESS_PART_DROPPED_NOTE
         self.push_screen(SetupScreen(host=host, username=username, note=note))
         self.refresh_bindings()
 

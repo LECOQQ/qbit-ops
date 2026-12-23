@@ -215,7 +215,7 @@ async def test_an_http_error_while_connecting_is_said_by_its_code(
             await pilot.pause(0.01)
 
 
-def test_a_redirected_request_does_not_name_the_host_the_server_chose(
+def test_a_redirected_request_names_the_setting_not_the_reached_address(
     server: _Server,
 ) -> None:
     with socket.socket() as taken:
