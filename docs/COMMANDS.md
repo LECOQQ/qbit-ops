@@ -1,4 +1,9 @@
-# 🧰 Commands
+---
+title: "qBittorrent from the command line: every command and filter"
+description: "List, search, tag, throttle, import and delete qBittorrent torrents from a terminal: every qbit-ops command, with its filters and output formats."
+---
+
+# Commands
 
 Use the built-in help as the authoritative command reference:
 
@@ -164,7 +169,7 @@ Read commands support `table`, `json`, `jsonl`, and sometimes `csv`. Unsupported
 
 Machine-readable output contains only serialized data on stdout and no ANSI decoration.
 
-## Format Support Matrix
+### Format Support Matrix
 
 | Command | table | json | jsonl | csv |
 |---|---|---|---|---|

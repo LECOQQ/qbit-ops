@@ -1,4 +1,9 @@
-# 🧩 qBittorrent compatibility
+---
+title: "The qBittorrent versions qbit-ops is tested on"
+description: "The exact qBittorrent and Web API versions qbit-ops is tested against in containers, and what its doctor command says about yours."
+---
+
+# qBittorrent compatibility
 
 qbit-ops is container-integration tested against these exact versions:
 
