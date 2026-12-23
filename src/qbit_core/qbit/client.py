@@ -49,6 +49,7 @@ __all__ = [
     "RecoverableFailure",
     "classify_recoverable_qbit_failure",
     "create_qbit_client",
+    "failure_text",
     "is_qbit_error",
     "is_refused_login",
     "is_request_refused",
@@ -322,20 +323,56 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
         ):
             return raised
     if isinstance(error, qbittorrentapi.APIConnectionError):
-        if isinstance(raised, Timeout):
-            return QbitConnectionError(
-                f"No answer in time from qBittorrent at {shown}."
-            )
-        if _certificate_refused(error):
-            return QbitConnectionError(
-                f"The certificate of qBittorrent at {shown} was not accepted."
-            )
-        return QbitConnectionError(
-            f"Unable to connect to qBittorrent at {shown}."
-        )
+        return QbitConnectionError(_unreachable_text(error, raised, shown))
     return QbitConnectionError(
         f"Unable to initialize qBittorrent client: {error}"
     )
+
+
+def _unreachable_text(
+    error: Exception, raised: BaseException, shown: str
+) -> str:
+    """Why no answer came from `shown`, in qbit-ops' words."""
+    if isinstance(raised, Timeout):
+        return f"No answer in time from qBittorrent at {shown}."
+    if _certificate_refused(error):
+        return f"The certificate of qBittorrent at {shown} was not accepted."
+    return f"Unable to connect to qBittorrent at {shown}."
+
+
+def failure_text(error: Exception) -> str:
+    """Say a failed request in qbit-ops' words.
+
+    The library's own text quotes the path it asked for, or the body the
+    server answered: neither is said. An HTTP error is named by its status,
+    an unanswered request by the host and port it tried. The exception is
+    left as raised, its cause chained. Any other error keeps its text.
+    """
+    if isinstance(error, qbittorrentapi.HTTPError):
+        status = getattr(error, "http_status_code", None)
+        named = "an HTTP error" if status is None else f"HTTP {status}"
+        return f"qBittorrent answered with {named}."
+    # The redirect guard raises a connection error with a text of its own.
+    if isinstance(error, _DowngradeRedirectRefused) or not isinstance(
+        error, qbittorrentapi.APIConnectionError
+    ):
+        return str(error)
+    return _unreachable_text(
+        error, error.__context__ or error, _requested_address(error)
+    )
+
+
+def _requested_address(error: BaseException) -> str:
+    """The `host[:port]` of the request behind `error`, from its chain."""
+    seen: set[int] = set()
+    link: BaseException | None = error
+    while link is not None and id(link) not in seen:
+        url = getattr(getattr(link, "request", None), "url", None)
+        if isinstance(url, str):
+            return _tried_address(url)
+        seen.add(id(link))
+        link = link.__cause__ or link.__context__
+    return f"the address in {HOST_VARIABLE}"
 
 
 def _requested_url(host: str, scheme: str) -> str:
@@ -566,5 +603,7 @@ def classify_recoverable_qbit_failure(
     if isinstance(error, _InvalidAddress):
         return RecoverableFailure("configuration_invalid", str(error))
     if isinstance(error, QbitConnectionError | OSError):
-        return RecoverableFailure("qbittorrent_unavailable", str(error))
+        return RecoverableFailure(
+            "qbittorrent_unavailable", failure_text(error)
+        )
     return None
