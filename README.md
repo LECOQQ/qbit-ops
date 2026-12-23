@@ -121,8 +121,9 @@ A file's credentials belong to the host that file names. When the shell
 exports a `QBIT_HOST` for another instance, neither the user file nor
 `QBIT_OPS_ENV_FILE` completes it: export the user and password, or the API
 key, with the host. Case of the host name, a trailing slash and credentials
-in the address do not make another instance, and a file without a host takes
-whatever host the shell gives.
+in the address do not make another instance. The scheme and the port do, as
+written: `127.0.0.1:8080` and `http://127.0.0.1:8080` are not the same
+one. A file without a host takes whatever host the shell gives.
 
 Then:
 

@@ -78,7 +78,9 @@ The credentials of a file belong to the host that file names. When the shell
 exports a `QBIT_HOST` for another instance, the user, password and API key of
 the file (the user file or `QBIT_OPS_ENV_FILE`) are not used: the
 configuration is incomplete, and the error names the variables to export with
-the host. A file without a host takes whatever host the shell gives.
+the host. The scheme and the port are part of the instance, as written:
+`127.0.0.1:8080` and `http://127.0.0.1:8080` are not the same one. A
+file without a host takes whatever host the shell gives.
 
 - 🔎 **The test informs, it does not forbid.** A failed connection is
   reported and the write is offered anyway: an instance that is not

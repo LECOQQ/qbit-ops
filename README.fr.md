@@ -1,4 +1,4 @@
-<!-- translates: README.md 45aa303437a4 -->
+<!-- translates: README.md be1ad1d9140b -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -128,7 +128,9 @@ Quand le shell exporte une `QBIT_HOST` qui désigne une autre instance, ni le
 fichier de l'utilisateur ni `QBIT_OPS_ENV_FILE` ne la complètent : exporter
 l'utilisateur et le mot de passe, ou la clé d'API, avec l'hôte. La casse du nom
 d'hôte, une barre finale et des identifiants dans l'adresse ne font pas une
-autre instance, et un fichier sans hôte prend celui que le shell donne.
+autre instance. Le schéma et le port, eux, comptent tels qu'ils sont écrits :
+`127.0.0.1:8080` et `http://127.0.0.1:8080` ne sont pas la même. Un
+fichier sans hôte prend celui que le shell donne.
 
 Ensuite :
 
