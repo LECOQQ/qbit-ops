@@ -1,0 +1,104 @@
+---
+title: "Follow a tracker that moved, in qBittorrent"
+description: "The tracker has a new address: replace the old URL on every torrent, add the new one beside it, or remove a dead tracker, with a preview first."
+translation: fr/recettes/tracker-demenage/
+---
+
+# Follow a tracker that moved
+
+A tracker changes its domain, or closes, and each torrent keeps the old
+address. Pick the line that matches, then preview and apply.
+
+| The old address | Command |
+|---|---|
+| is gone, a new one replaces it | [`trackers replace`](#-replace-the-old-address) |
+| still answers, a second one is available | [`trackers add-if-present`](#-add-the-new-one-beside-it) |
+| is dead, nothing replaces it | [`trackers remove`](#-remove-a-dead-tracker) |
+
+You need qbit-ops [installed](../INSTALL.md) and connected
+(`qbit-ops init`). To see which torrents are concerned:
+
+```bash
+qbit-ops torrents list --tracker old.example
+```
+
+## 🔁 Replace the old address
+
+```bash
+qbit-ops trackers replace \
+  --source old.example \
+  --target "https://new.example/announce/{passkey}"
+```
+
+- `--source` is the old host as `qbit-ops trackers list` prints it, with
+  its port if the address has one: `old.example:6969`.
+- `--target` is the whole new announce URL. On a private tracker, write
+  `{passkey}` where your key goes: a hidden prompt asks for it, you never
+  type it in the command. On a public one, give the URL as it is.
+
+This is a preview:
+
+```text
+scanned            2418
+matched            2418
+matched source     312
+already had target 4
+would modify       312
+would replace URLs 308
+would remove URLs  4
+status             PREVIEW (dry-run)
+```
+
+A torrent that already has the new address does not get it twice: the old
+one is only removed from it. When the numbers look right, run the same
+command with `--no-dry-run`, and confirm.
+
+## ➕ Add the new one beside it
+
+```bash
+qbit-ops trackers add-if-present \
+  --source old.example \
+  --target "https://new.example/announce/{passkey}"
+```
+
+Only the torrents that have the old address get the new one, and they keep
+both. Apply with `--no-dry-run`. Once the old address stops answering,
+remove it.
+
+## 🧹 Remove a dead tracker
+
+Save the current state first. The file holds your passkeys: keep it like a
+password.
+
+```bash
+qbit-ops backup export --output before.json
+qbit-ops trackers remove --tracker old.example
+```
+
+The second command is a preview. A private torrent whose only tracker is
+this one can no longer announce anywhere once it is gone. Apply with
+`--no-dry-run`. If you change your mind,
+`qbit-ops backup restore before.json` previews putting the missing
+trackers back.
+
+## 🩺 Check
+
+```bash
+qbit-ops torrents reannounce --tracker new.example --no-dry-run
+qbit-ops trackers status --tracker new.example
+```
+
+The first line asks those torrents to announce now; read the second one a
+minute later.
+
+## 🧯 When it refuses
+
+- **"distinct identities matched by this source"**: the old host appears
+  with several URLs, often an old passkey next to the current one. Pick
+  one with `--source-index`, or narrow with a filter such as
+  `--category sonarr`.
+- **"requires confirmation"**, in a script: add `--yes`. A `{passkey}` is
+  then read from the standard input with `--passkey-stdin`, as in
+  [Change your passkey](change-passkey.md#-from-a-script).
+
+Same address, new key? [Change your passkey](change-passkey.md) is enough.
