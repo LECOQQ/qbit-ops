@@ -177,7 +177,7 @@ def _read_limit(preferences: Mapping[str, Any], key: str) -> int:
         )
     try:
         value = int(raw)
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         raise QbitCoreError(
             f"qBittorrent preferences hold a non-numeric {key!r} value."
         ) from error

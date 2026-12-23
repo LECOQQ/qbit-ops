@@ -74,6 +74,14 @@ def test_missing_preference_is_an_error_not_unlimited() -> None:
         read_transfer_settings(client)
 
 
+def test_an_infinite_preference_is_a_core_error() -> None:
+    client = FakeQbitClient()
+    client.preferences["up_limit"] = float("inf")
+
+    with pytest.raises(QbitCoreError, match="up_limit"):
+        read_transfer_settings(client)
+
+
 def test_read_transfer_info_maps_the_payload() -> None:
     client = FakeQbitClient(
         download_speed=10,

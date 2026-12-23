@@ -928,6 +928,98 @@ async def test_the_tui_stays_open_on_giant_numbers() -> None:
         await _settle(tui, pilot)
 
 
+# A JSON number too large for a double, such as `1e999`, reads as infinity.
+_INFINITE: Any = float("inf")
+
+
+@pytest.mark.parametrize("value", [_INFINITE, -_INFINITE])
+def test_an_infinite_number_is_read_as_no_value(value: float) -> None:
+    item = {"field": value}
+
+    assert get_field_as_int(item, "field") == 0
+    assert get_optional_int(item, "field") is None
+
+
+def _infinite_client() -> FakeQbitClient:
+    torrent = make_torrent(
+        size=_INFINITE,
+        uploaded=_INFINITE,
+        downloaded=_INFINITE,
+        ratio=_INFINITE,
+        progress=_INFINITE,
+        dlspeed=_INFINITE,
+        upspeed=_INFINITE,
+        dl_limit=_INFINITE,
+        up_limit=_INFINITE,
+        seeding_time=_INFINITE,
+        added_on=_INFINITE,
+        completion_on=_INFINITE,
+        last_activity=_INFINITE,
+        trackers_count=_INFINITE,
+    )
+    tracker = {
+        "url": "https://tracker.example/announce",
+        "status": _INFINITE,
+    }
+    return FakeQbitClient(
+        torrents=[torrent],
+        trackers_by_hash={torrent["hash"]: [tracker]},
+        download_speed=_INFINITE,
+        upload_speed=_INFINITE,
+        all_time_downloaded=_INFINITE,
+        all_time_uploaded=_INFINITE,
+        session_downloaded=_INFINITE,
+        session_uploaded=_INFINITE,
+        free_space=_INFINITE,
+        dht_nodes=_INFINITE,
+        download_rate_limit=_INFINITE,
+        upload_rate_limit=_INFINITE,
+        connected_peers=_INFINITE,
+    )
+
+
+_HASH = make_torrent()["hash"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["status"],
+        ["torrents", "list"],
+        ["torrents", "stats"],
+        ["torrents", "inspect", "--hash", _HASH],
+        ["torrents", "pause", "--all", "--dry-run"],
+        ["explain", "torrent", "--hash", _HASH],
+        ["trackers", "status"],
+    ],
+    ids=" ".join,
+)
+def test_a_command_answers_for_infinite_numbers(
+    runner: CliRunner, configure_qbit_backend, command: list[str]
+) -> None:
+    configure_qbit_backend(client=_infinite_client())
+
+    result = runner.invoke(app, command)
+
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert result.exit_code < 64, result.output
+
+
+async def test_the_tui_stays_open_on_infinite_numbers() -> None:
+    client = _infinite_client()
+    tui = QbitOpsTuiApp(
+        client_factory=lambda: client,
+        host="http://localhost:8080",
+        refresh_interval=999.0,
+    )
+
+    async with tui.run_test(size=(140, 40)) as pilot:
+        for key in ("o", "t", "enter"):
+            await _settle(tui, pilot)
+            await pilot.press(key)
+        await _settle(tui, pilot)
+
+
 # --- watch_status() loop -------------------------------------------------
 
 
