@@ -19,6 +19,7 @@ from qbit_ops.cli.wording import with_cli_remediations
 from qbit_ops.config import (
     ConfigError,
     QbitConfig,
+    WithheldCredentialsError,
     describe_connection_config_source,
     unused_credential_variables,
 )
@@ -54,6 +55,11 @@ def _collect_doctor_report() -> DoctorReport:
             connection_outcome = ConnectionOutcome.CONNECTION_FAILED
             connection_error = error
 
+    withheld = (
+        str(config_error)
+        if isinstance(config_error, WithheldCredentialsError)
+        else None
+    )
     return with_cli_remediations(
         collect_doctor_report(
             config=config,
@@ -63,7 +69,8 @@ def _collect_doctor_report() -> DoctorReport:
             client=client,
             config_source=config_source,
             ignored_credentials=ignored_credentials,
-        )
+        ),
+        withheld=withheld,
     )
 
 
