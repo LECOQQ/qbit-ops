@@ -19,6 +19,7 @@ import qbittorrentapi
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
+from qbit_core.features.connection_setup import try_connection
 from qbit_core.features.torrent_import import _error_message
 from qbit_core.qbit.client import (
     classify_recoverable_qbit_failure,
@@ -26,10 +27,13 @@ from qbit_core.qbit.client import (
     failure_text,
 )
 from qbit_ops.cli.app import app
+from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.state import _classify_one_mutation_error
+from qbit_ops.tui.widgets.status_bar import ConnectionBanner
 
 # Stands for what must not be repeated: a path of the address, a body.
 MARKER = "ZQXJ"
+_KEY = "UNMISTAKABLE-CONNECTING-KEY"
 
 # A status and a body; or the connection dropped, after the server stopped
 # listening ("gone") or after a silence longer than the timeout ("slow").
@@ -40,6 +44,9 @@ _SILENCE = 1.0
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     answer: Answer = "dropped"
+    # What the two requests made while connecting get.
+    login: tuple[int, str] = (200, "Ok.")
+    version: tuple[int, str] = (200, "2.11.0")
 
     def stop_listening(self) -> None:
         self.shutdown()
@@ -66,13 +73,13 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path.endswith("/auth/login"):
-            self._reply(200, "Ok.")
+            self._reply(*self.server.login)
             return
         self._fail()
 
     def do_GET(self) -> None:
         if self.path.endswith("/app/webapiVersion"):
-            self._reply(200, "2.11.0")
+            self._reply(*self.server.version)
             return
         self._fail()
 
@@ -161,6 +168,51 @@ def test_a_failed_request_is_said_in_our_words(
     assert mutation[1] == expected
     # And what an import reports for a refused batch.
     assert MARKER not in _error_message(error, 1)
+
+
+@pytest.mark.parametrize("status", [404, 500, 502, 503])
+@pytest.mark.parametrize("api_key", ["", _KEY], ids=["login", "key"])
+async def test_an_http_error_while_connecting_is_said_by_its_code(
+    server: _Server,
+    monkeypatch: pytest.MonkeyPatch,
+    api_key: str,
+    status: int,
+) -> None:
+    """The login, or the version probe that stands for it with a key."""
+    if api_key:
+        monkeypatch.setenv("QBIT_API_KEY", api_key)
+        server.version = (status, f"{MARKER} body")
+    else:
+        server.login = (status, f"{MARKER} body")
+    expected = (
+        f"qBittorrent at 127.0.0.1:{server.server_port} "
+        f"answered with HTTP {status}."
+    )
+    config = QbitConfig(
+        host=_address(server), username="o", password="p", api_key=api_key
+    )
+
+    # What `init` shows after its connection test.
+    assert try_connection(config).detail == expected
+
+    for command, exit_code in (
+        (["torrents", "list"], 1),
+        (["status"], 3),
+        (["doctor", "--format", "json"], 2),
+    ):
+        result = CliRunner().invoke(app, command)
+        assert expected in result.output
+        assert result.exit_code == exit_code
+        assert f"{MARKER} body" not in result.output
+
+    tui = QbitOpsTuiApp(host=_address(server))
+    async with tui.run_test(size=(200, 40)) as pilot:
+        banner = tui.query_one("#banner", ConnectionBanner)
+        deadline = time.monotonic() + 10
+        # Not `wait_for_complete`, which raises the worker's own error.
+        while expected not in str(banner.content):
+            assert time.monotonic() < deadline, str(banner.content)
+            await pilot.pause(0.01)
 
 
 def test_a_redirected_request_does_not_name_the_host_the_server_chose(
