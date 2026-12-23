@@ -167,6 +167,12 @@ def _update_entry(
     instances = data.get("instances")
     if not isinstance(instances, dict):
         instances = {}
+    # A key that is not its own shown form may hold what is never shown.
+    instances = {
+        name: value
+        for name, value in instances.items()
+        if cache_key(name) == name
+    }
     existing = instances.get(key)
     entry: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
 

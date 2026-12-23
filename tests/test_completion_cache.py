@@ -233,6 +233,35 @@ def test_an_address_with_a_query_or_a_fragment_has_no_entry(part: str) -> None:
     assert "UNMISTAKABLE" not in cache_file_path().read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    "stale",
+    [
+        "user:UNMISTAKABLE-pw@first.example:8080",
+        "//user:UNMISTAKABLE-pw@first.example",
+        "http://first.example?key=UNMISTAKABLE",
+        "user:UNMISTAKABLE-pw%40first.example",
+        "http://user:UNMISTAKABLE/pw@first.example",
+    ],
+)
+def test_a_write_removes_a_key_that_is_not_its_own_shown_form(
+    stale: str,
+) -> None:
+    """A version that keyed entries on the address as written left these."""
+    entry = {"categories": ["Movies"]}
+    _plant(json.dumps({"instances": {stale: entry, HOST: entry}}))
+
+    merge_instance_vocabulary(
+        "http://seedbox.example:8080", categories=["Linux"]
+    )
+
+    raw = cache_file_path().read_text(encoding="utf-8")
+    assert "UNMISTAKABLE" not in raw
+    assert set(json.loads(raw)["instances"]) == {
+        HOST,
+        "http://seedbox.example:8080",
+    }
+
+
 # --- the cold-start witness ---------------------------------------------------
 
 
