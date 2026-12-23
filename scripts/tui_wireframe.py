@@ -188,6 +188,9 @@ async def _driven_app(
         for key in keys:
             await pilot.press(key)
             await pilot.pause()
+            # A preview opens once its fresh library read is back.
+            await app.workers.wait_for_complete()
+            await pilot.pause()
         # A second settle: pushing a screen mounts widgets whose own
         # layout lands on the next frame, and measuring between the two
         # reports a half-placed dialog.

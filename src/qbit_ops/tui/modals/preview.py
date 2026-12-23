@@ -6,6 +6,7 @@ typing note.
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 from typing import TYPE_CHECKING, cast
 
@@ -20,6 +21,29 @@ from qbit_ops.tui.modals.base import KeyHint, QbitModal
 
 if TYPE_CHECKING:
     from qbit_ops.tui.app import QbitOpsTuiApp
+
+
+class AimingScreen(QbitModal):
+    """Shown while the fresh library read behind a preview is in flight.
+
+    Closing it gives the preview up: a read still waiting its turn is not
+    sent, and the app discards one that comes back.
+    """
+
+    MODAL_TITLE = "Preview"
+    MODAL_WIDTH = "small"
+    MODAL_KEYS = (KeyHint(("escape",), "Cancel"),)
+    DIALOG_ID = "aiming-dialog"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed = threading.Event()
+
+    def compose_dialog(self) -> ComposeResult:
+        yield Static("Reading the library...")
+
+    def on_unmount(self) -> None:
+        self.closed.set()
 
 
 class PreviewScreen(QbitModal):
@@ -56,6 +80,7 @@ class PreviewScreen(QbitModal):
         snapshot_at: datetime | None,
         *,
         operation_id: int,
+        client_identity: int,
     ) -> None:
         super().__init__()
         self.plan = plan
@@ -63,6 +88,8 @@ class PreviewScreen(QbitModal):
         self.operation_id = operation_id
         """Immutable identity of the mutation this preview owns -- a
         completion only ever touches the preview carrying its own id."""
+        self.client_identity = client_identity
+        """The client the plan was read from: Apply goes to no other."""
         self.applying = False
         self.stale = False
 

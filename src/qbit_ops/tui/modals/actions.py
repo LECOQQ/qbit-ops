@@ -24,8 +24,8 @@ class ActionsScreen(QbitModal):
     """Choose a LOW-risk bulk action for the frozen selection snapshot.
 
     Only ever opened with a non-empty selection. No mutation here --
-    picking an action just builds a frozen plan (zero API calls) and
-    opens `PreviewScreen`; Cancel/Escape close with no side effect.
+    picking an action reads the library and opens `PreviewScreen` on a
+    frozen plan; Cancel/Escape close with no side effect.
     """
 
     MODAL_TITLE = "Actions"

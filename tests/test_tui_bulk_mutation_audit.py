@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
 from textual.widgets import Button, Input, Static
 from textual.worker import Worker, WorkerState
 
@@ -30,16 +31,23 @@ from qbit_ops.tui.app import (
     HelpScreen,
     LastActionBar,
     PreviewScreen,
+    QbitOpsTuiApp,
     ResultScreen,
 )
 from qbit_ops.tui.formatting import _format_result_text
-from qbit_ops.tui.state import MutationUiResult, _classify_mutation_error
+from qbit_ops.tui.modals.preview import AimingScreen
+from qbit_ops.tui.state import (
+    ConnectionState,
+    MutationUiResult,
+    _classify_mutation_error,
+)
 from tests.support import (
     FakeQbitClient,
     make_torrent,
     production_python_files,
 )
 from tests.test_tui_app import (
+    LARGE_INTERVAL,
     WIDE_SIZE,
     _app,
     _FakeCompletedWorker,
@@ -61,7 +69,7 @@ async def _select_all_and_open_preview(
     await pilot.press("a")
     await pilot.pause()
     await pilot.click(app.screen.query_one(f"#{button_id}", Button))
-    await pilot.pause()
+    await _settle(app, pilot)
     assert isinstance(app.screen, PreviewScreen)
 
 
@@ -151,6 +159,506 @@ class _AuthorityProbe:
         finally:
             self.log.append("mutation-worker-returned")
             self.returned.set()
+
+
+# -- a preview aims from its own read ---------------------------------------
+
+
+async def test_preview_and_apply_never_aim_from_the_kept_listing() -> None:
+    """Between the last refresh and the preview, one selected torrent is
+    removed, one is stopped elsewhere and one appears: the plan follows
+    qBittorrent, not the listing on screen."""
+    removed, stopped, running, added = (letter * 40 for letter in "abcd")
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=removed, name="Removed", state="downloading"),
+            make_torrent(hash=stopped, name="Stopped", state="downloading"),
+            make_torrent(hash=running, name="Running", state="downloading"),
+        ]
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("ctrl+a")
+        await pilot.press("a")
+        await pilot.pause()
+        client.torrents = [
+            make_torrent(hash=stopped, name="Stopped", state="stoppedDL"),
+            make_torrent(hash=running, name="Running", state="downloading"),
+            make_torrent(hash=added, name="Added", state="downloading"),
+        ]
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await _settle(app, pilot)
+
+        plan = _current_plan(app)
+        assert [change.hash for change in plan.changes] == [running]
+        assert {skip.hash: skip.reason for skip in plan.skipped} == {
+            removed: "not_found",
+            stopped: "already_stopped",
+        }
+
+        await pilot.click(app.screen.query_one("#preview-apply", Button))
+        await _settle(app, pilot)
+        assert client.paused_hashes == [[running]]
+
+
+async def _click_pause_with_the_read_held(
+    app: Any, pilot: Any, *, read_first: bool = False
+) -> tuple[threading.Event, list[None]]:
+    """Ask for a Pause preview and keep its library read in flight until
+    the returned gate opens: held before qBittorrent is asked, or after it
+    answered with `read_first`. The list grows by one per read asked for."""
+    reading = threading.Event()
+    release = threading.Event()
+    reads: list[None] = []
+    original = app.controller.collect_aim_read
+
+    def held(**kwargs: Any) -> Any:
+        reads.append(None)
+        read = original(**kwargs) if read_first else None
+        reading.set()
+        assert release.wait(5)
+        return read if read_first else original(**kwargs)
+
+    app.controller.collect_aim_read = held
+    await pilot.press("ctrl+a")
+    await pilot.press("a")
+    await pilot.pause()
+    await pilot.click(app.screen.query_one("#actions-pause", Button))
+    await asyncio_wait_for_event(reading)
+    return release, reads
+
+
+def _one_downloading() -> FakeQbitClient:
+    return FakeQbitClient(
+        torrents=[make_torrent(hash=HASH_A, state="downloading")]
+    )
+
+
+async def test_escape_while_aiming_gives_the_preview_up() -> None:
+    app = _app(_one_downloading())
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        release, _ = await _click_pause_with_the_read_held(app, pilot)
+        assert isinstance(app.screen, AimingScreen)
+
+        await pilot.press("escape")
+        release.set()
+        await _settle(app, pilot)
+
+        assert len(app.screen_stack) == 1
+
+
+async def test_nothing_else_opens_while_a_preview_is_aimed() -> None:
+    app = _app(_one_downloading())
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        release, reads = await _click_pause_with_the_read_held(app, pilot)
+
+        app._open_preview_for_action("resume", (HASH_A,))
+        await pilot.press("question_mark")
+        await pilot.press("ctrl+o")
+        await pilot.press("a")
+        assert isinstance(app.screen, AimingScreen)
+        assert len(app.screen_stack) == 2
+        release.set()
+        await _settle(app, pilot)
+
+        assert len(reads) == 1
+        assert _current_plan(app).action == "pause"
+        assert len(app.screen_stack) == 2
+
+
+async def test_a_read_from_the_configuration_just_left_opens_nothing() -> None:
+    app = _app(_one_downloading())
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        release, _ = await _click_pause_with_the_read_held(app, pilot)
+
+        app.controller.reset_connection("http://other")
+        release.set()
+        await _settle(app, pilot)
+
+        assert len(app.screen_stack) == 1
+
+
+async def test_a_failed_aim_read_leaves_nothing_to_apply() -> None:
+    client = _one_downloading()
+    app = _app(client)
+    notices: list[tuple[str, dict[str, Any]]] = []
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        app.notify = (  # type: ignore[method-assign]
+            lambda message, **kwargs: notices.append((message, kwargs))
+        )
+
+        def unreachable(*args: Any, **kwargs: Any) -> Any:
+            raise QbitConnectionError("gone")
+
+        client.torrents_info = unreachable  # type: ignore[method-assign]
+        await pilot.press("ctrl+a")
+        await pilot.press("a")
+        await pilot.pause()
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await _settle(app, pilot)
+
+        assert len(app.screen_stack) == 1
+        assert [kwargs["severity"] for _, kwargs in notices] == ["error"]
+        assert client.paused_hashes == []
+
+
+async def test_a_connection_lost_while_aiming_births_a_stale_preview() -> None:
+    client = _one_downloading()
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        release, _ = await _click_pause_with_the_read_held(
+            app, pilot, read_first=True
+        )
+
+        app.controller.apply_refresh_failure(QbitConnectionError("gone"))
+        release.set()
+        await _settle(app, pilot)
+
+        screen = app.screen
+        assert isinstance(screen, PreviewScreen)
+        assert not screen.can_apply
+
+
+async def test_a_preview_asked_on_a_stale_screen_is_born_stale() -> None:
+    app = _app(_one_downloading())
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        app.controller.state.stale = True
+        release, _ = await _click_pause_with_the_read_held(app, pilot)
+
+        app.controller.state.stale = False
+        release.set()
+        await _settle(app, pilot)
+
+        screen = app.screen
+        assert isinstance(screen, PreviewScreen)
+        assert not screen.can_apply
+
+
+class _HeldCycleClient(FakeQbitClient):
+    """Holds a refresh cycle, and with it the remote lock, while
+    `holding`."""
+
+    def __init__(self, *, holding: bool = False, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.holding = holding
+        self.held = threading.Event()
+        self.release = threading.Event()
+
+    def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+        if self.holding:
+            self.held.set()
+            assert self.release.wait(30)
+        return super().sync_maindata(rid)
+
+
+def _second_instance(**kwargs: Any) -> _HeldCycleClient:
+    return _HeldCycleClient(
+        torrents=[make_torrent(hash=HASH_A, state="downloading")], **kwargs
+    )
+
+
+def _app_over(instances: list[FakeQbitClient]) -> QbitOpsTuiApp:
+    """An app whose next login reaches the last of `instances`."""
+    return QbitOpsTuiApp(
+        client_factory=lambda: instances[-1],
+        host="http://localhost:8080",
+        refresh_interval=LARGE_INTERVAL,
+        system_clipboard_copy=lambda _text: True,
+    )
+
+
+async def _apply_whatever_opened(app: Any, pilot: Any) -> None:
+    if isinstance(app.screen, PreviewScreen):
+        await pilot.click(app.screen.query_one("#preview-apply", Button))
+        await _settle(app, pilot)
+
+
+@pytest.mark.parametrize(
+    "reconfigured_host",
+    [None, "http://localhost:8080", "http://other:8080"],
+    ids=["connection_lost", "reconfigured_same_host", "reconfigured"],
+)
+async def test_a_preview_asked_during_a_reconnection_never_aims_the_new_one(
+    reconfigured_host: str | None,
+) -> None:
+    second = _second_instance(holding=True)
+    instances: list[FakeQbitClient] = [_one_downloading()]
+    app = _app_over(instances)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("ctrl+a")
+        instances.append(second)
+        if reconfigured_host is None:
+            app.controller.apply_refresh_failure(QbitConnectionError("gone"))
+        else:
+            app.controller.reset_connection(reconfigured_host)
+        app._start_periodic_refresh()
+        await asyncio_wait_for_event(second.held)
+
+        await pilot.press("a")
+        await pilot.pause()
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        second.release.set()
+        await _settle(app, pilot)
+        await _apply_whatever_opened(app, pilot)
+
+        assert second.paused_hashes == []
+
+
+async def test_a_menu_opened_before_a_reconnection_aims_nothing() -> None:
+    second = _second_instance()
+    instances: list[FakeQbitClient] = [_one_downloading()]
+    app = _app_over(instances)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("ctrl+a")
+        await pilot.press("a")
+        await pilot.pause()
+        instances.append(second)
+        app.controller.apply_refresh_failure(QbitConnectionError("gone"))
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await _settle(app, pilot)
+        await _apply_whatever_opened(app, pilot)
+
+        assert second.paused_hashes == []
+
+
+async def test_rows_listed_by_a_dropped_client_open_nothing() -> None:
+    """The speed graph may log in again before any refresh listed the new
+    client's library: the rows on screen are still the old client's."""
+    second = _second_instance()
+    instances: list[FakeQbitClient] = [_one_downloading()]
+    app = _app_over(instances)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("ctrl+a")
+        instances.append(second)
+        app.controller.apply_refresh_failure(QbitConnectionError("gone"))
+        app.controller.collect_transfer_rates()
+
+        await pilot.press("a")
+        await pilot.pause()
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await _settle(app, pilot)
+        await _apply_whatever_opened(app, pilot)
+
+        assert second.paused_hashes == []
+
+
+async def test_a_preview_refused_for_a_new_client_can_be_asked_again() -> None:
+    second = _second_instance()
+    instances: list[FakeQbitClient] = [_one_downloading()]
+    app = _app_over(instances)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("ctrl+a")
+        instances.append(second)
+        app.controller.apply_refresh_failure(QbitConnectionError("gone"))
+
+        for _ in range(2):
+            await pilot.press("a")
+            await pilot.pause()
+            await pilot.click(app.screen.query_one("#actions-pause", Button))
+            await _settle(app, pilot)
+
+        assert isinstance(app.screen, PreviewScreen)
+        assert app.screen.can_apply
+
+
+@pytest.mark.parametrize("screen_caught_up", [True, False])
+async def test_apply_sends_nothing_after_a_reconnection(
+    screen_caught_up: bool,
+) -> None:
+    """With `screen_caught_up` false, the new login is made by Apply itself,
+    under the lock, on a screen that still looks fresh."""
+    first, second = _one_downloading(), _second_instance()
+    instances: list[FakeQbitClient] = [first]
+    app = _app_over(instances)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await _select_all_and_open_preview(app, pilot)
+        instances.append(second)
+        app.controller.apply_refresh_failure(QbitConnectionError("gone"))
+        if screen_caught_up:
+            app.controller.refresh()
+        else:
+            app.controller.state.connection = ConnectionState.CONNECTED
+            app.controller.state.stale = False
+
+        await _apply_whatever_opened(app, pilot)
+
+        assert (first.paused_hashes, second.paused_hashes) == ([], [])
+
+
+@pytest.mark.parametrize("field", ["size", "dl_limit"])
+async def test_a_plan_that_cannot_be_built_leaves_the_app_open(
+    field: str,
+) -> None:
+    marker = "UNMISTAKABLE-passkey"
+    client = _one_downloading()
+    app = _app(client)
+    notices: list[tuple[str, dict[str, Any]]] = []
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        app.notify = (  # type: ignore[method-assign]
+            lambda message, **kwargs: notices.append((message, kwargs))
+        )
+        client.torrents = [
+            make_torrent(
+                hash=HASH_A,
+                state="downloading",
+                tracker=f"http://tracker.example/{marker}/announce",
+                magnet_uri=f"magnet:?tr=http://tracker.example/{marker}",
+                **{field: float("inf")},
+            )
+        ]
+        await pilot.press("ctrl+a")
+        await pilot.press("a")
+        await pilot.pause()
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await _settle(app, pilot)
+
+        assert app.is_running
+        assert not isinstance(app.screen, PreviewScreen)
+        assert notices[0][1]["severity"] == "error"
+        assert marker not in str(notices)
+        assert marker not in str(app.controller.state.last_error)
+        assert client.paused_hashes == []
+
+
+async def test_reads_given_up_are_never_sent() -> None:
+    client = _HeldCycleClient(
+        torrents=[make_torrent(hash=HASH_A, state="downloading")]
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        client.holding = True
+        app._start_periodic_refresh()
+        await asyncio_wait_for_event(client.held)
+        reads = client.torrents_info_calls
+        await pilot.press("ctrl+a")
+
+        for given_up in (True, True, True, True, True, False):
+            await pilot.press("a")
+            await pilot.pause()
+            await pilot.click(app.screen.query_one("#actions-pause", Button))
+            await pilot.pause()
+            assert isinstance(app.screen, AimingScreen)
+            if given_up:
+                await pilot.press("escape")
+                await pilot.pause()
+        client.release.set()
+        await _settle(app, pilot)
+
+        assert client.torrents_info_calls == reads + 1
+        assert isinstance(app.screen, PreviewScreen)
+
+
+async def test_a_failed_aim_read_shows_a_short_cleaned_reason() -> None:
+    marker = "UNMISTAKABLE-passkey"
+    body = f"https://tracker.example/announce/{marker} " + "x" * 3000
+    client = _one_downloading()
+    app = _app(client)
+    notices: list[str] = []
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        app.notify = (  # type: ignore[method-assign]
+            lambda message, **kwargs: notices.append(message)
+        )
+
+        def failing(*args: Any, **kwargs: Any) -> Any:
+            raise qbittorrentapi.InternalServerError500Error(body)
+
+        client.torrents_info = failing  # type: ignore[method-assign]
+        await pilot.press("ctrl+a")
+        await pilot.press("a")
+        await pilot.pause()
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await _settle(app, pilot)
+
+        assert marker not in notices[0]
+        assert len(notices[0]) < 300
+
+
+async def test_quitting_while_a_read_waits_its_turn_sends_nothing() -> None:
+    client = _HeldCycleClient(
+        torrents=[make_torrent(hash=HASH_A, state="downloading")]
+    )
+    app = _app(client)
+    finished = threading.Event()
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        original = app.controller.collect_aim_read
+
+        def watched(**kwargs: Any) -> Any:
+            try:
+                return original(**kwargs)
+            finally:
+                finished.set()
+
+        app.controller.collect_aim_read = watched  # type: ignore[method-assign]
+        client.holding = True
+        app._start_periodic_refresh()
+        await asyncio_wait_for_event(client.held)
+        reads = client.torrents_info_calls
+        await pilot.press("ctrl+a")
+        await pilot.press("a")
+        await pilot.pause()
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await pilot.pause()
+
+        await app.action_quit()
+
+    # The screens close with the app, before the cycle lets the lock go.
+    client.release.set()
+    await asyncio_wait_for_event(finished)
+
+    assert client.torrents_info_calls == reads
 
 
 # -- properties attacked and confirmed to hold -----------------------------
@@ -1606,7 +2114,9 @@ async def test_cancelled_before_dispatch_is_distinct_from_unavailable() -> None:
 
 
 def _frozen_plan_for(app: Any) -> Any:
-    return app.controller.build_bulk_plan("pause", (HASH_A,))
+    return app.controller.build_bulk_plan(
+        "pause", (HASH_A,), read=app.controller.collect_aim_read()
+    )
 
 
 def test_cancelled_before_dispatch_never_reports_success() -> None:

@@ -230,6 +230,44 @@ def test_import_scan_cannot_see_a_delete_value_reaching_build_bulk_plan() -> (
     assert torrents_names == set()
 
 
+def _tui_calls_to(
+    name: str,
+) -> list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, ast.Call]]:
+    """Every call of `name` in the TUI, with the function it sits in."""
+    return [
+        (function, node)
+        for path in _tui_module_files()
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).split(".")[-1] == name
+    ]
+
+
+def test_a_plan_is_only_built_from_a_fresh_aim_read() -> None:
+    """The listing kept between refreshes can hold a removed torrent or
+    an old state: a preview plans from `FreshTorrentRead` alone. A call
+    through a local alias of the planner is not seen."""
+    planned = _tui_calls_to("build_bulk_action_plan_from_snapshot")
+    assert planned
+    for function, call in planned:
+        annotations = {
+            argument.arg: ast.unparse(argument.annotation)
+            for argument in function.args.kwonlyargs
+            if argument.annotation
+        }
+        assert (ast.unparse(call.args[0]), annotations.get("read")) == (
+            "read.torrents",
+            "FreshTorrentRead",
+        )
+
+    reads = _tui_calls_to("FreshTorrentRead")
+    assert [function.name for function, _ in reads] == ["collect_aim_read"]
+    (torrents,) = [k.value for k in reads[0][1].keywords if k.arg == "torrents"]
+    assert ast.unparse(torrents) == "list(client.torrents_info())"
+
+
 def test_tui_state_module_never_imports_textual() -> None:
     """Must stay importable and testable without a terminal, unlike
     `app.py`."""

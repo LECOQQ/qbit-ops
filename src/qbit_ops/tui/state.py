@@ -649,12 +649,29 @@ class TuiState:
         return None
 
 
+@dataclass(frozen=True)
+class FreshTorrentRead:
+    """A complete `torrents_info` read taken for one preview.
+
+    The only input a mutation plan is built from: the listing kept
+    between refreshes may still hold a removed torrent or an old state.
+    """
+
+    torrents: Sequence[Any]
+    taken_at: datetime
+    client_identity: int
+
+
+class _AbandonedReadError(Exception):
+    """A queued read nobody waits for any more: nothing was sent."""
+
+
 class TuiController:
     """Own `TuiState` and every state-mutating operation the TUI needs.
 
-    Thread-safety: `_remote_lock` serializes the three blocking entry
-    points (`collect_refresh`, `collect_tracker_details`,
-    `apply_bulk_plan`) since `qbittorrentapi`'s `requests.Session` is
+    Thread-safety: `_remote_lock` serializes the blocking entry points
+    (every `collect_*` method and `apply_bulk_plan`) since
+    `qbittorrentapi`'s `requests.Session` is
     not thread-safe -- provable via `max_concurrent_remote_operations`.
     `_client_lock` is a separate, narrower lock guarding only lazy
     client construction; acquisition order is always `_remote_lock`
@@ -684,6 +701,11 @@ class TuiController:
         # an earlier one left behind is ignored when read.
         self._client_generation = 0
         self._refusal_generation = 0
+        # One more for each client built, under `_client_lock`: two
+        # instances can share a host label and a connection generation.
+        self._client_identity = 0
+        # The client that read the listing on screen.
+        self._listed_client_identity = 0
         self._remote_lock = threading.Lock()
         self._remote_in_flight = 0
         self._max_concurrent_remote = 0
@@ -757,6 +779,16 @@ class TuiController:
         an earlier value belongs to the configuration just left."""
         return self._connection_generation
 
+    @property
+    def client_identity(self) -> int:
+        """Changes with every client built, a reconnection's included."""
+        return self._client_identity
+
+    @property
+    def listed_client_identity(self) -> int:
+        """The client that read the listing on screen."""
+        return self._listed_client_identity
+
     def mark_halted(self, error: AppError) -> None:
         """Enter the state only a restart leaves, after an internal error."""
         self.state.connection = ConnectionState.HALTED
@@ -775,13 +807,16 @@ class TuiController:
         return self._max_concurrent_remote
 
     @contextmanager
-    def _remote_operation(self) -> Iterator[QbitClient]:
+    def _remote_operation(
+        self, still_wanted: Callable[[], bool] | None = None
+    ) -> Iterator[QbitClient]:
         """Own the qBittorrent client exclusively for one blocking call.
 
         Yields the (lazily created) client. Worker threads only. The
         in-flight accounting lives inside the lock, so
         `max_concurrent_remote_operations` is an honest measurement of
         overlap, not a restatement of the lock's existence.
+        `still_wanted` is asked once the lock is held, before any call.
         """
         with self._remote_lock:
             self._remote_in_flight += 1
@@ -789,6 +824,8 @@ class TuiController:
                 self._max_concurrent_remote, self._remote_in_flight
             )
             try:
+                if still_wanted is not None and not still_wanted():
+                    raise _AbandonedReadError
                 client = self._ensure_client()
                 try:
                     yield client
@@ -839,6 +876,7 @@ class TuiController:
                     self._refusal_generation = generation
                     raise
                 self._client, self._client_generation = client, generation
+                self._client_identity += 1
             return client
 
     # -- periodic refresh -------------------------------------------------
@@ -859,9 +897,10 @@ class TuiController:
             # The label is the host of the configuration that built this
             # client: a reconnection may have read another one.
             host = getattr(client, "host", None) or self._host
-            return collect_tui_refresh(
+            result = collect_tui_refresh(
                 client, host=host, cache=self._refresh_cache
             )
+            return replace(result, client_identity=self._client_identity)
 
     def apply_refresh_success(self, result: TuiRefreshResult) -> None:
         """Apply a successful periodic refresh. UI-thread only.
@@ -877,6 +916,7 @@ class TuiController:
         self._login_spent = False
         self._raw_torrents = result.raw_torrents
         self._snapshots = result.snapshots
+        self._listed_client_identity = result.client_identity
         self._refresh_cache = result.cache
         self.state.status = result.status
         self.state.instance_stats = result.instance_stats
@@ -1163,26 +1203,42 @@ class TuiController:
 
     # -- bulk actions ---------------------------------------------------
 
+    def collect_aim_read(
+        self, *, still_wanted: Callable[[], bool] | None = None
+    ) -> FreshTorrentRead:
+        """Read the whole library for one preview. Blocking, no mutation.
+
+        Raises unchanged, and without a request when `still_wanted` says
+        no once its turn comes.
+        """
+        with self._remote_operation(still_wanted) as client:
+            return FreshTorrentRead(
+                torrents=list(client.torrents_info()),
+                taken_at=datetime.now(UTC),
+                client_identity=self._client_identity,
+            )
+
     def build_bulk_plan(
         self,
         action: TuiBulkAction,
         torrent_hashes: tuple[str, ...],
         *,
+        read: FreshTorrentRead,
         category: str | None = None,
         tags: Sequence[str] = (),
         category_needs_creation: bool = False,
         download_limit: int | None = None,
         upload_limit: int | None = None,
     ) -> BulkTorrentActionPlan:
-        """Build a frozen bulk-action plan -- pure, zero API calls.
+        """Build a frozen bulk-action plan from a fresh read -- pure.
 
         `torrent_hashes` must already be an immutable snapshot; this
         method never reads `self.state.selected_hashes` itself, so a
         later selection change can't affect an already-built plan.
         Delegates all skip-reason logic to
         `build_bulk_action_plan_from_snapshot` (the same rule the CLI
-        uses) against the current `_raw_torrents` -- no rescan. The
-        keyword-only arguments are the value-action's collected input
+        uses) against `read`, never against the listing kept between
+        refreshes. The other keyword arguments are the value-action's input
         (`category_set`/`tag_add`/`tag_remove`/`throttle`); every other
         action ignores them.
 
@@ -1206,7 +1262,7 @@ class TuiController:
                 "TUI never requests 'delete'."
             )
         return build_bulk_action_plan_from_snapshot(
-            self._raw_torrents,
+            read.torrents,
             action,
             torrent_hashes,
             category=category,

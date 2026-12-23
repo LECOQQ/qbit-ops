@@ -864,8 +864,8 @@ def build_bulk_action_plan_from_snapshot(
     against an already-fetched torrent snapshot -- zero API calls.
 
     The TUI's counterpart to `plan_bulk_torrent_action`, for callers
-    that already hold a snapshot and a known hash set instead of doing a
-    fresh `torrents_info()` scan. A selected hash missing from
+    that hold a known hash set and the read to plan it against. A
+    selected hash missing from
     `raw_torrents` is reported as a skip (`"not_found"`), never dropped
     or substituted. `torrent_hash`/`select_all`/`filters` on the result
     are placeholders -- they describe a CLI selector, which doesn't

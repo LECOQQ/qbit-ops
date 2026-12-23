@@ -119,6 +119,17 @@ Around this, `shared/execution.py` decides whether a plan previews,
 prompts, applies, or is refused (dry-run by default), and the TUI adds
 a refresh after APPLY.
 
+A TUI preview runs SELECT again: its plan is built from a complete
+`torrents_info()` read taken for it, never from the listing the screen
+keeps between refreshes. A read the operator escaped opens nothing, and
+neither does one from another client than the one that listed the rows
+selected: every reconnection builds a new client, so a preview asked while
+reconnecting or after a refused login opens nothing, and APPLY sends
+nothing to a client built after the read. On the same client, a preview
+asked for or built while the screen is not current (such as after the
+connection failed once the read had answered) opens stale and cannot be
+applied.
+
 ### 🤖 MCP bounds
 
 An MCP tool result lands in the model's context whole -- there is no

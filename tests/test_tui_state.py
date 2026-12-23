@@ -64,6 +64,18 @@ def _controller(client: FakeQbitClient) -> TuiController:
     return TuiController(client_factory=lambda: client, host="http://x")
 
 
+def _aim(
+    controller: TuiController,
+    action: TuiBulkAction,
+    hashes: tuple[str, ...],
+    **values: Any,
+) -> BulkTorrentActionPlan:
+    """A preview's two steps: the fresh read, then the plan built from it."""
+    return controller.build_bulk_plan(
+        action, hashes, read=controller.collect_aim_read(), **values
+    )
+
+
 def test_refresh_performs_exactly_one_torrents_info_call() -> None:
     client = FakeQbitClient(torrents=[make_torrent()])
     controller = _controller(client)
@@ -543,8 +555,9 @@ def _every_remote_path(controller: TuiController) -> None:
         FakeQbitClient(torrents=[make_torrent(hash="a" * 40)])
     )
     planner.refresh()
-    plan = planner.build_bulk_plan("pause", ("a" * 40,))
+    plan = _aim(planner, "pause", ("a" * 40,))
     for call in (
+        controller.collect_aim_read,
         controller.collect_refresh,
         controller.collect_transfer_rates,
         controller.collect_instance_lists,
@@ -1135,9 +1148,7 @@ def test_zero_selection_never_implies_all() -> None:
     controller.refresh()
 
     assert controller.state.selected_hashes == set()
-    plan = controller.build_bulk_plan(
-        "pause", tuple(controller.state.selected_hashes)
-    )
+    plan = _aim(controller, "pause", tuple(controller.state.selected_hashes))
     assert plan.changes == ()
     assert plan.matched == 0
 
@@ -1236,7 +1247,7 @@ def test_build_bulk_plan_freezes_a_sorted_hash_tuple() -> None:
     controller.toggle_selection("a" * 40)
 
     snapshot = tuple(sorted(controller.state.selected_hashes))
-    plan = controller.build_bulk_plan("pause", snapshot)
+    plan = _aim(controller, "pause", snapshot)
 
     assert [c.hash for c in plan.changes] == ["a" * 40, "b" * 40]
 
@@ -1253,7 +1264,7 @@ def test_plan_is_frozen_against_later_selection_changes() -> None:
     controller.toggle_selection("a" * 40)
     snapshot = tuple(sorted(controller.state.selected_hashes))
 
-    plan = controller.build_bulk_plan("pause", snapshot)
+    plan = _aim(controller, "pause", snapshot)
 
     controller.toggle_selection("b" * 40)
     controller.clear_selection()
@@ -1269,9 +1280,10 @@ def test_build_bulk_plan_performs_zero_api_calls() -> None:
     )
     controller = _controller(client)
     controller.refresh()
+    read = controller.collect_aim_read()
     calls_before = len(client.calls)
 
-    controller.build_bulk_plan("pause", ("a" * 40,))
+    controller.build_bulk_plan("pause", ("a" * 40,), read=read)
 
     assert len(client.calls) == calls_before
 
@@ -1291,10 +1303,11 @@ def test_build_bulk_plan_refuses_a_delete_action_smuggled_past_typing() -> None:
     controller = _controller(client)
     controller.refresh()
     smuggled_action = cast(TuiBulkAction, "delete")
+    read = controller.collect_aim_read()
     calls_before = len(client.calls)
 
     with pytest.raises(ValueError, match="delete"):
-        controller.build_bulk_plan(smuggled_action, ("a" * 40,))
+        controller.build_bulk_plan(smuggled_action, ("a" * 40,), read=read)
 
     assert len(client.calls) == calls_before
 
@@ -1334,7 +1347,7 @@ def test_apply_bulk_plan_mutates_exactly_the_plan_hashes() -> None:
     )
     controller = _controller(client)
     controller.refresh()
-    plan = controller.build_bulk_plan("pause", ("a" * 40,))
+    plan = _aim(controller, "pause", ("a" * 40,))
 
     controller.apply_bulk_plan(plan)
 
@@ -1351,7 +1364,7 @@ def test_pause_plan_skips_already_stopped_torrents() -> None:
     controller = _controller(client)
     controller.refresh()
 
-    plan = controller.build_bulk_plan("pause", ("a" * 40, "b" * 40))
+    plan = _aim(controller, "pause", ("a" * 40, "b" * 40))
 
     assert [c.hash for c in plan.changes] == ["a" * 40]
     assert plan.skipped[0].reason == "already_stopped"
@@ -1367,7 +1380,7 @@ def test_resume_plan_skips_already_running_torrents() -> None:
     controller = _controller(client)
     controller.refresh()
 
-    plan = controller.build_bulk_plan("resume", ("a" * 40, "b" * 40))
+    plan = _aim(controller, "resume", ("a" * 40, "b" * 40))
 
     assert [c.hash for c in plan.changes] == ["a" * 40]
     assert plan.skipped[0].reason == "already_running"
@@ -1383,7 +1396,7 @@ def test_reannounce_plan_uses_exact_selected_hashes() -> None:
     controller = _controller(client)
     controller.refresh()
 
-    plan = controller.build_bulk_plan("reannounce", ("a" * 40, "b" * 40))
+    plan = _aim(controller, "reannounce", ("a" * 40, "b" * 40))
     controller.apply_bulk_plan(plan)
 
     assert sorted(client.reannounced_hashes[0]) == ["a" * 40, "b" * 40]
@@ -1396,7 +1409,7 @@ def test_classify_plan_status_no_match_is_truthful() -> None:
     controller = _controller(client)
     controller.refresh()
 
-    plan = controller.build_bulk_plan("pause", ())
+    plan = _aim(controller, "pause", ())
 
     assert controller.classify_plan_status(plan) is MutationStatus.NO_MATCH
 
@@ -1408,7 +1421,7 @@ def test_classify_plan_status_no_changes_is_truthful() -> None:
     controller = _controller(client)
     controller.refresh()
 
-    plan = controller.build_bulk_plan("pause", ("a" * 40,))
+    plan = _aim(controller, "pause", ("a" * 40,))
 
     assert controller.classify_plan_status(plan) is MutationStatus.NO_CHANGES
 
@@ -1429,7 +1442,7 @@ def test_apply_bulk_plan_propagates_failure_untruthfully_unclaimed() -> None:
     )
     controller = _controller(client)
     controller.refresh()
-    plan = controller.build_bulk_plan("pause", ("a" * 40,))
+    plan = _aim(controller, "pause", ("a" * 40,))
 
     with pytest.raises(RuntimeError):
         controller.apply_bulk_plan(plan)
