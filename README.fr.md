@@ -1,4 +1,4 @@
-<!-- translates: README.md 7a92f7d86801 -->
+<!-- translates: README.md f3fa17c11132 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -19,7 +19,7 @@
 
 <p align="center"><a href="https://github.com/LECOQQ/qbit-ops/blob/main/README.md">English</a> · <strong>Français</strong></p>
 
-🧯 **Un petit CLI et une TUI pour qBittorrent, pour ne jamais atomiser sa
+🧯 **Une petite CLI et une TUI pour qBittorrent, pour ne jamais atomiser sa
 seedbox par accident.**
 
 Inspectez, diagnostiquez et automatisez qBittorrent à une échelle qui dépasse la gestion à la main, et voyez exactement ce qu'un changement va toucher avant qu'il ne touche à quoi que ce soit.
@@ -49,8 +49,8 @@ groupée montrée avant d'être appliquée, puis abandonnée. Rien n'a bougé.</
 - 🤖 **Scriptez-le, ou confiez-le à un agent.** Une sortie JSON pour les
   scripts, et un serveur MCP expérimental en lecture seule.
 
-La documentation complète est en anglais ; cette page couvre l'essentiel
-pour démarrer.
+Les [recettes du site](https://lecoqq.github.io/qbit-ops/fr/) sont en français. La documentation de
+référence est en anglais ; cette page couvre l'essentiel pour démarrer.
 
 ## 🚀 Démarrer
 
@@ -75,7 +75,7 @@ curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.8.0/scripts/inst
 
 L'extension MCP, l'empreinte du script, la provenance de l'image,
 Compose, la complétion du shell, la mise à jour et la désinstallation sont
-dans [docs/INSTALL.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md).
+dans [Install](https://lecoqq.github.io/qbit-ops/INSTALL/).
 
 ### 🔌 Connexion
 
@@ -86,7 +86,7 @@ qbit-ops init
 La commande demande l'hôte, l'utilisateur et le mot de passe, **les teste
 avant de les écrire**, et les enregistre dans `~/.config/qbit-ops/.env`
 avec le mode `0600` (pas
-[sous Windows](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md#-on-windows)).
+[sous Windows](https://lecoqq.github.io/qbit-ops/INSTALL/#-on-windows)).
 `qbit-ops tui` ouvre le même formulaire tant que rien n'est configuré, et
 `ctrl+o` le rouvre ensuite pour viser une autre instance sans
 redémarrer.
@@ -198,10 +198,11 @@ invalide et ce qui a vraiment été appliqué.
 
 | Document | Contenu |
 | --- | --- |
-| [docs/INSTALL.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/INSTALL.md) | Toutes les façons d'installer, de vérifier et de mettre à jour. |
-| [docs/COMMANDS.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md) | Vue d'ensemble des commandes. |
-| [docs/COMPATIBILITY.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMPATIBILITY.md) | Versions de qBittorrent testées. |
-| [docs/MCP.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/MCP.md) | Le serveur MCP expérimental. |
+| [Recettes](https://lecoqq.github.io/qbit-ops/fr/), en français | Une page par besoin : une nouvelle passkey, un tracker qui a déménagé, un disque plein. |
+| [Install](https://lecoqq.github.io/qbit-ops/INSTALL/) | Toutes les façons d'installer, de vérifier et de mettre à jour. |
+| [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/) | Vue d'ensemble des commandes. |
+| [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/) | Versions de qBittorrent testées. |
+| [MCP server](https://lecoqq.github.io/qbit-ops/MCP/) | Le serveur MCP expérimental. |
 | [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Contribuer, y compris avec un agent. |
 
 ⭐ Si qbit-ops vous a été utile, une étoile aiderait d'autres personnes à le trouver.

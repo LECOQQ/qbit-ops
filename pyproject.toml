@@ -9,9 +9,9 @@ description = "Bulk torrent and tracker operations for qBittorrent, from a CLI o
 authors = ["LECOQQ <50244398+LECOQQ@users.noreply.github.com>"]
 license = "MIT"
 readme = "README.md"
-homepage = "https://github.com/LECOQQ/qbit-ops"
+homepage = "https://lecoqq.github.io/qbit-ops/"
 repository = "https://github.com/LECOQQ/qbit-ops"
-documentation = "https://github.com/LECOQQ/qbit-ops/blob/main/docs/COMMANDS.md"
+documentation = "https://lecoqq.github.io/qbit-ops/COMMANDS/"
 keywords = ["qbittorrent", "torrent", "cli", "tui", "homelab", "seedbox"]
 classifiers = [
     "Development Status :: 4 - Beta",
