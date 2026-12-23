@@ -27,6 +27,9 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, cast
 
+import rich
+from rich.segment import Segments
+from rich.traceback import Traceback
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -646,6 +649,20 @@ class QbitOpsTuiApp(App[None]):
         generation, categories, tags = event.worker.result
         if generation == self.controller.connection_generation:
             self.controller.apply_instance_lists_success(categories, tags)
+
+    def _fatal_error(self) -> None:
+        """Textual's crash trace, without the local variables: they may
+        hold a password or an announce URL.
+
+        Replaces a private method of Textual, so a test crashes the app
+        and reads what is printed.
+        """
+        self.bell()
+        trace = Traceback(show_locals=False, width=None, suppress=[rich])
+        self._exit_renderables.append(
+            Segments(self.console.render(trace, self.console.options))
+        )
+        self._close_messages_no_wait()
 
     def _show_fatal(self, error: Exception) -> None:
         self.controller.mark_halted(

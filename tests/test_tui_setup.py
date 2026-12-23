@@ -41,6 +41,7 @@ from qbit_core.features.connection_setup import (
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
+from qbit_ops.tui import app as tui_app
 from qbit_ops.tui.app import _CREDENTIALS_DROPPED_NOTE, QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.state import ConnectionState
@@ -175,6 +176,70 @@ async def test_an_unconfigured_tui_shows_the_form_and_contacts_nothing(
         status = _form(app).query_one("#setup-status", Static)
         assert str(status.content) == ""
         assert _form(app).query_one("#setup-host", Input).value == DEFAULT_HOST
+
+
+def _provoke(*_: Any, **__: Any) -> NoReturn:
+    raise RuntimeError("provoked")
+
+
+# Where a crash finds a secret in a local variable: around the write of the
+# form, and in code that holds an announce URL.
+@pytest.mark.parametrize(
+    "site",
+    ["render", "re-read", "after-re-read", "build-config", "announce-url"],
+)
+def test_the_crash_trace_prints_no_local_variable(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    site: str,
+) -> None:
+    _connection(monkeypatch)
+    app = _app(needs_setup=True)
+    # Joined here: a trace prints source lines, which must not hold it.
+    marker = "".join(("ZQ", "XJ"))
+
+    async def _drive(pilot: Pilot) -> None:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot, password=f"{marker}PW")
+        address = f"http://u:{marker}ADDR@127.0.0.1:1"
+        _form(app).query_one("#setup-host", Input).value = address
+        if site == "announce-url":
+            url = f"http://tracker.example/{marker}KEY/announce"
+            app.call_later(lambda: _provoke(url))
+            await pilot.pause()
+            return
+        if site == "render":
+            monkeypatch.setattr(
+                "qbit_core.features.connection_setup._encode_value", _provoke
+            )
+        elif site == "re-read":
+            write = tui_app.write_connection_env_file
+
+            def _write_then_break(*args: Any, **kwargs: Any) -> Path:
+                written = write(*args, **kwargs)
+                monkeypatch.setattr(
+                    "qbit_ops.config.shell_host_contradicts", _provoke
+                )
+                return written
+
+            monkeypatch.setattr(
+                tui_app, "write_connection_env_file", _write_then_break
+            )
+        elif site == "after-re-read":
+            monkeypatch.setattr(app.controller, "reset_connection", _provoke)
+        else:
+            monkeypatch.setattr(
+                "qbit_core.features.connection_setup.require_non_blank",
+                _provoke,
+            )
+        await _press_save(app, pilot)
+
+    app.run(headless=True, size=(120, 40), auto_pilot=_drive)
+
+    printed = capsys.readouterr().err
+    assert "provoked" in printed
+    assert marker not in printed
 
 
 @pytest.mark.parametrize(
