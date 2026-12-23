@@ -53,7 +53,7 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
     host = config.host
 
     try:
-        client = error_boundary.create_qbit_client()
+        client = error_boundary.create_qbit_client(config=config)
         return collect_status_snapshot(client, host=host)
     except Exception as error:
         failure = _classify_recoverable_qbit_failure(error)
@@ -80,10 +80,13 @@ class _WatchClient:
     only add refused logins, and qBittorrent bans the address on them.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, host: str) -> None:
         self._client: Any | None = None
         self._refusal: QbitAuthenticationError | None = None
         self.library = LibraryCache()
+        # The host of the configuration the client was last built from:
+        # a reconnection reads it again, and it may name another instance.
+        self.host = host
 
     def get(self) -> Any:
         if self._refusal is not None:
@@ -91,8 +94,10 @@ class _WatchClient:
             # on the stored object at every cycle.
             raise self._refusal.with_traceback(None)
         if self._client is None:
+            config = error_boundary.load_qbit_config()
+            self.host = config.host
             try:
-                self._client = error_boundary.create_qbit_client()
+                self._client = error_boundary.create_qbit_client(config=config)
             except QbitAuthenticationError as error:
                 self._refusal = error
                 raise
@@ -104,7 +109,7 @@ class _WatchClient:
 
 
 def _collect_status_snapshot_for_watch(
-    host: str, cache: _WatchClient
+    cache: _WatchClient,
 ) -> StatusSnapshot:
     """Collect one snapshot for `status --watch`.
 
@@ -115,8 +120,9 @@ def _collect_status_snapshot_for_watch(
     propagate so the watch loop stops instead of looping forever.
     """
     try:
+        client = cache.get()
         snapshot, cache.library = collect_watched_status(
-            cache.get(), host=host, cache=cache.library
+            client, host=cache.host, cache=cache.library
         )
         return snapshot
     except Exception as error:
@@ -127,7 +133,7 @@ def _collect_status_snapshot_for_watch(
         return build_unavailable_snapshot(
             code=failure.code,
             message=failure.message,
-            host=host,
+            host=cache.host,
         )
 
 
@@ -144,12 +150,11 @@ def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
     except ConfigError as error:
         error_boundary.fail_status_usage(f"Configuration error: {error}")
 
-    host = config.host
     iteration = 0
-    cache = _WatchClient()
+    cache = _WatchClient(config.host)
 
     def _collect() -> StatusSnapshot:
-        return _collect_status_snapshot_for_watch(host, cache)
+        return _collect_status_snapshot_for_watch(cache)
 
     try:
         if output_format is OutputFormat.table:

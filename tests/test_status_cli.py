@@ -12,7 +12,7 @@ from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import StatusExitCode
 from qbit_ops.config import ConfigError
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_config, make_torrent
 
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 
@@ -269,7 +269,7 @@ def test_status_quiet_creates_client_exactly_once(
     result = runner.invoke(app, ["status", "--quiet"])
 
     assert result.exit_code == StatusExitCode.HEALTHY
-    assert calls == [{}]
+    assert calls == [{"config": make_config()}]
 
 
 def test_status_errors_stay_visible_on_stderr_even_when_quiet(

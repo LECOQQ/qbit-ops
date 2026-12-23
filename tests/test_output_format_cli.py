@@ -336,7 +336,13 @@ def test_command_creates_client_exactly_once(
     result = runner.invoke(app, COMMAND_ARGV[command_id])
 
     assert result.exit_code == ExitCode.SUCCESS
-    assert calls == [{}]
+    # `status` shows the host, so it hands over the configuration it read.
+    handed_over = (
+        {"config": _config_for(command_id) or make_config()}
+        if command_id == "status"
+        else {}
+    )
+    assert calls == [handed_over]
 
 
 @pytest.mark.parametrize(

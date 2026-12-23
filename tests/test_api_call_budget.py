@@ -409,16 +409,24 @@ def test_the_tui_stays_within_its_refresh_budget(torrents: int) -> None:
     assert _calls_of(client, controller.collect_aim_read) == TUI_PREVIEW
 
 
+def _watched(monkeypatch: pytest.MonkeyPatch, client: Any) -> _WatchClient:
+    """`status --watch`'s kept connection, built from a fake `client`."""
+    monkeypatch.setattr(error_boundary, "load_qbit_config", make_config)
+    monkeypatch.setattr(
+        error_boundary, "create_qbit_client", lambda config: client
+    )
+    return _WatchClient("http://fake")
+
+
 @pytest.mark.parametrize("torrents", [3, 60])
 def test_status_watch_stays_within_its_refresh_budget(
     torrents: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = _library(torrents=torrents, embeds_trackers=True)
-    monkeypatch.setattr(error_boundary, "create_qbit_client", lambda: client)
-    watched = _WatchClient()
+    watched = _watched(monkeypatch, client)
 
     def cycle() -> None:
-        _collect_status_snapshot_for_watch("http://fake", watched)
+        _collect_status_snapshot_for_watch(watched)
 
     for _ in range(3):
         assert _calls_of(client, cycle) == WATCH_CYCLE
@@ -440,13 +448,10 @@ def test_a_reread_cycle_stays_within_its_budget(
     tui_client = _library(torrents=torrents, embeds_trackers=True)
     controller = TuiController(client_factory=lambda: tui_client)
     watch_client = _library(torrents=torrents, embeds_trackers=True)
-    monkeypatch.setattr(
-        error_boundary, "create_qbit_client", lambda: watch_client
-    )
-    watched = _WatchClient()
+    watched = _watched(monkeypatch, watch_client)
 
     def cycle() -> None:
-        _collect_status_snapshot_for_watch("http://fake", watched)
+        _collect_status_snapshot_for_watch(watched)
 
     controller.refresh()
     cycle()
@@ -503,11 +508,10 @@ def test_a_shared_session_is_watched_at_the_cost_of_the_listing(
     listing = _library_bytes(client, client.torrents_info)
     # A full answer also lists trackers, so it is the heavier read.
     assert _library_bytes(client, client.sync_maindata) > listing
-    monkeypatch.setattr(error_boundary, "create_qbit_client", lambda: client)
-    watched = _WatchClient()
+    watched = _watched(monkeypatch, client)
 
     def cycle() -> None:
-        _collect_status_snapshot_for_watch("http://fake", watched)
+        _collect_status_snapshot_for_watch(watched)
 
     for reread_at in (0.0, status_features.LIBRARY_REREAD_SECONDS):
         clock.now = reread_at
