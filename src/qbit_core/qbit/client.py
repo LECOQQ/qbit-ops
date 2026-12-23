@@ -305,7 +305,7 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
     """The exception that tells the caller why no answer came back, or the
     programming error that the library reported as a connection error."""
     if isinstance(error, _DowngradeRedirectRefused):
-        return QbitConnectionError(str(error))
+        return QbitConnectionError(failure_text(error))
     # The library wraps whatever a request raised in a connection error.
     raised: BaseException = error
     if isinstance(error, qbittorrentapi.APIConnectionError):
@@ -325,7 +325,8 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
     if isinstance(error, qbittorrentapi.APIConnectionError):
         return QbitConnectionError(_unreachable_text(error, raised, shown))
     return QbitConnectionError(
-        f"Unable to initialize qBittorrent client: {error}"
+        f"Unable to initialize qBittorrent client. Check {HOST_VARIABLE} and "
+        "the proxy settings of the environment."
     )
 
 
@@ -340,7 +341,7 @@ def _unreachable_text(
     return f"Unable to connect to qBittorrent at {shown}."
 
 
-def failure_text(error: Exception) -> str:
+def failure_text(error: BaseException) -> str:
     """Say a failed request in qbit-ops' words.
 
     The library's own text quotes the path it asked for, or the body the
@@ -593,7 +594,7 @@ def classify_recoverable_qbit_failure(
     rather than silently degrading it to "unavailable".
     """
     if isinstance(error, QbitAuthenticationError):
-        return RecoverableFailure("authentication_failed", str(error))
+        return RecoverableFailure("authentication_failed", failure_text(error))
     if is_request_refused(error):
         # The library's text is the server's to word; ours names the variables.
         return RecoverableFailure(
@@ -601,7 +602,7 @@ def classify_recoverable_qbit_failure(
             f"qBittorrent refused the request. Check {ANY_CREDENTIALS}.",
         )
     if isinstance(error, _InvalidAddress):
-        return RecoverableFailure("configuration_invalid", str(error))
+        return RecoverableFailure("configuration_invalid", failure_text(error))
     if isinstance(error, QbitConnectionError | OSError):
         return RecoverableFailure(
             "qbittorrent_unavailable", failure_text(error)
