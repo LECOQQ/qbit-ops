@@ -1393,7 +1393,7 @@ class TuiController:
         return self._detail_request_id
 
     def raw_torrent_by_hash(self, torrent_hash: str) -> Any | None:
-        """Look up one already-fetched raw `torrents_info()` item by hash.
+        """Look up one raw torrent of the kept library by hash.
 
         Pure, no I/O -- reads the same cached `_raw_torrents` list
         `_recompute_visible()` re-filters from. Returns `None` if the

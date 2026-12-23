@@ -265,7 +265,7 @@ class LibraryCache:
 
     For display only: a removed torrent or an old state may linger, so a
     mutation is never planned from it. A caller drops it with the
-    connection, and after any failure.
+    connection, and after a failed refresh.
     """
 
     server: ServerStateCache = field(default_factory=ServerStateCache)
