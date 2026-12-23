@@ -13,7 +13,9 @@ Fatal command errors are written to **stderr**. Successful or operational report
 
 Exact meanings vary for health-style commands such as `status`, `doctor`, `trackers status`, and `explain`. Use the command's `--help` and structured output when scripting.
 
-A command line that does not parse (unknown option or subcommand, missing argument or value, value outside the choices) exits `4` on every command, so it never reads as a `2`. A duration, size or rate too large to represent exits `4` too.
+A command line that does not parse (unknown option or subcommand, missing argument or value, a value the parser rejects such as `--limit abc` or a `--format` name that does not exist) exits `4` on every command, so it never reads as a `2`. A duration, size or rate too large to represent exits `4` too.
+
+A value that the command checks itself exits `1`: for example `--state zzz`, `--sort zzz`, `--tracker-health zzz`, `--older-than zzz`, `--size-min zzz`, or an existing format that the command does not offer.
 
 ## 📤 Structured output
 
