@@ -323,10 +323,13 @@ class TrackerAdditionPlan:
     (`already_had_target`) -- `source_tracker` is always matched by host
     or by '{passkey}' shape (see `_resolve_source_matcher`), never by
     `match`.
+
+    The tracker URLs may carry a passkey, so they are left out of `repr`,
+    here as on every other tracker plan and change.
     """
 
-    source_tracker: str
-    target_tracker: str
+    source_tracker: str = field(repr=False)
+    target_tracker: str = field(repr=False)
     match: TrackerMatchMode
     scanned: int
     matched: int
@@ -341,7 +344,7 @@ class TrackerRemovalChange:
 
     hash: str
     name: str
-    urls: tuple[str, ...]
+    urls: tuple[str, ...] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -353,7 +356,7 @@ class TrackerRemovalPlan:
     literal-URL comparison mode.
     """
 
-    tracker: str
+    tracker: str = field(repr=False)
     scanned: int
     matched: int
     matched_tracker: int
@@ -371,8 +374,8 @@ class TrackerReplacementChange:
 
     hash: str
     name: str
-    replace_url: str | None
-    remove_urls: tuple[str, ...]
+    replace_url: str | None = field(repr=False)
+    remove_urls: tuple[str, ...] = field(repr=False)
     already_had_target: bool
 
 
@@ -386,8 +389,8 @@ class TrackerReplacementPlan:
     (see `_resolve_source_matcher`), never by `match`.
     """
 
-    source_tracker: str
-    target_tracker: str
+    source_tracker: str = field(repr=False)
+    target_tracker: str = field(repr=False)
     match: TrackerMatchMode
     scanned: int
     matched: int
@@ -430,7 +433,7 @@ class PasskeyReplacementPlan:
     change's `stale_urls` (see `PasskeyReplacementChange`).
     """
 
-    tracker_template: str
+    tracker_template: str = field(repr=False)
     scanned: int
     matched: int
     matched_source: int
