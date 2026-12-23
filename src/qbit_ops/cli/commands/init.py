@@ -83,7 +83,7 @@ def _refuse_contradicted_host(host: str) -> None:
     if shell_host_contradicts(host):
         error_boundary.fail(
             f"{HOST_VARIABLE} is exported by this shell and names another "
-            "host, so nothing was tested or written. Unset it, then run "
+            "instance, so nothing was tested or written. Unset it, then run "
             "'init' again.",
             ErrorCategory.CONFIGURATION,
         )

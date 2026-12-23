@@ -52,6 +52,7 @@ _ignored_reported = False
 __all__ = [
     "QbitConfig",
     "ConfigError",
+    "WithheldCredentialsError",
     "load_qbit_config",
     "get_user_env_file",
     "xdg_base_directory",
@@ -67,6 +68,11 @@ __all__ = [
 
 class ConfigError(RuntimeError):
     """Report invalid or missing application configuration."""
+
+
+class WithheldCredentialsError(ConfigError):
+    """The credentials of a file are left out, its host being another one
+    than the exported one. The message names no host and no value."""
 
 
 def load_qbit_config() -> QbitConfig:
@@ -100,7 +106,7 @@ def load_qbit_config() -> QbitConfig:
         )
         withheld = _resolve().withheld
         if withheld is not None:
-            raise ConfigError(
+            raise WithheldCredentialsError(
                 f"Missing required environment variable(s): {variables}. "
                 f"The exported {HOST_VARIABLE} names another instance than "
                 f"{withheld}, so the credentials of that file are not used. "

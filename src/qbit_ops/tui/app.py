@@ -72,6 +72,7 @@ from qbit_ops.app_services import (
 )
 from qbit_ops.config import (
     ConfigError,
+    WithheldCredentialsError,
     collect_masking_sources,
     get_user_env_file,
     load_qbit_config,
@@ -384,7 +385,7 @@ class QbitOpsTuiApp(App[None]):
         if self.needs_setup:
             # Nothing may reach qBittorrent before the form is answered:
             # the periodic refresh only starts once a file is written.
-            self.push_screen(SetupScreen())
+            self._open_setup_form()
             return
         self._begin_refreshing()
 
@@ -2000,7 +2001,7 @@ class QbitOpsTuiApp(App[None]):
         if shell_host_contradicts(config.host):
             screen.show_message(
                 f"{HOST_VARIABLE} is exported by this shell and names another "
-                "host. Unset it, then start qbit-ops again."
+                "instance. Unset it, then start qbit-ops again."
             )
             return
 
@@ -2137,13 +2138,17 @@ class QbitOpsTuiApp(App[None]):
         filled in -- never the password, which the cursor waits for. A
         configuration that cannot be read (missing, invalid, or a file
         this user may not open) leaves the form empty, as on a first
-        run. Credentials held in the address are not shown, so the form
-        says they will not be kept. An address that cannot be shown
-        leaves the host field empty: what is saved is what was typed."""
+        run; when the credentials of a file are left out, the form also
+        says why and names what to export. Credentials held in the address
+        are not shown, so the form says they will not be kept. An address
+        that cannot be shown leaves the host field empty: what is saved is
+        what was typed."""
         host = username = None
         note = ""
         try:
             config = load_qbit_config()
+        except WithheldCredentialsError as error:
+            note = shown(error)
         except (ConfigError, OSError):
             pass
         else:

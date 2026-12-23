@@ -172,6 +172,44 @@ async def test_an_unconfigured_tui_shows_the_form_and_contacts_nothing(
         # before the form is pushed -- so it is gated on the refresh
         # having started, not on the order those two happen in.
         assert app._sample_timer is None
+        status = _form(app).query_one("#setup-status", Static)
+        assert str(status.content) == ""
+        assert _form(app).query_one("#setup-host", Input).value == DEFAULT_HOST
+
+
+@pytest.mark.parametrize(
+    "needs_setup", [True, False], ids=["at-startup", "on-reconfigure"]
+)
+async def test_the_form_says_why_the_credentials_of_a_file_are_left_out(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    needs_setup: bool,
+) -> None:
+    isolated_target.parent.mkdir(parents=True)
+    isolated_target.write_text(
+        'QBIT_HOST="http://file.example:8080"\n'
+        'QBIT_USER="file-user"\n'
+        'QBIT_PASSWORD="UNMISTAKABLE-file-pw"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("QBIT_HOST", "http://shell.example:8080")
+    app = _app(needs_setup=needs_setup)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        if not needs_setup:
+            await _open_reconfigure(app, pilot)
+
+        status = str(_form(app).query_one("#setup-status", Static).content)
+        for name in ("QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD"):
+            assert name in status
+        for value in (
+            "file.example",
+            "shell.example",
+            "file-user",
+            "UNMISTAKABLE",
+        ):
+            assert value not in status
 
 
 async def test_escape_does_not_dismiss_the_form(isolated_target: Path) -> None:
