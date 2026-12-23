@@ -256,6 +256,38 @@ def test_cfg003_never_passes_an_address_with_credentials_or_unread(
     assert "UNMISTAKABLE" not in check.message
 
 
+@pytest.mark.parametrize(
+    ("overrides", "variable", "basic_is_sent"),
+    [
+        ({}, "QBIT_PASSWORD", True),
+        (
+            {"username": "", "password": "", "api_key": "qbt_fake"},
+            "QBIT_API_KEY",
+            False,
+        ),
+    ],
+)
+def test_cfg003_says_what_a_request_does_with_the_embedded_credentials(
+    overrides: dict[str, str], variable: str, basic_is_sent: bool
+) -> None:
+    """With a password login the library sends them as Basic
+    authentication; the API key takes their place."""
+    report = collect_doctor_report(
+        config=make_config(
+            host="http://urluser:UNMISTAKABLE-pw@qbit.example", **overrides
+        ),
+        config_error=None,
+        connection_outcome=ConnectionOutcome.OK,
+        connection_error=None,
+        client=_healthy_client(),
+    )
+
+    message = _checks_by_code(report)["CFG003"].message
+    assert variable in message
+    assert ("Basic" in message) == basic_is_sent
+    assert "UNMISTAKABLE" not in message
+
+
 def test_connection_failure_fails_conn001_and_skips_the_rest() -> None:
     report = collect_doctor_report(
         config=CLEAN_CONFIG,

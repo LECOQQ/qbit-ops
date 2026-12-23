@@ -414,18 +414,27 @@ def _configuration_checks(
         "@" in parsed_host.netloc if address is None else address != config.host
     )
     if embeds_credentials:
+        # What a request carries: the API key replaces the userinfo, a
+        # password login leaves it in place.
+        remediation = "Remove the embedded user:pass@ segment from QBIT_HOST"
+        if config.api_key:
+            effect = "which are not sent: every request authenticates with "
+            effect += f"{credential_names(config)}."
+            remediation += "."
+        else:
+            effect = (
+                f"and qbit-ops logs in with {credential_names(config)}. An "
+                "embedded user and password are also sent with every request, "
+                "as HTTP Basic authentication."
+            )
+            remediation += ", unless a proxy in front of qBittorrent needs it."
         checks.append(
             DoctorCheck(
                 code="CFG003",
                 section="configuration",
                 status=CheckStatus.WARNING,
-                message=(
-                    "QBIT_HOST embeds userinfo credentials, which qbit-ops "
-                    f"ignores in favor of {credential_names(config)}."
-                ),
-                remediation=(
-                    "Remove the embedded user:pass@ segment from QBIT_HOST."
-                ),
+                message=f"QBIT_HOST embeds userinfo credentials, {effect}",
+                remediation=remediation,
             )
         )
     elif address is None:
