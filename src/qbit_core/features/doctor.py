@@ -408,10 +408,10 @@ def _configuration_checks(
         )
 
     address = shown_host(config.host)
-    # An address that cannot be shown may still carry userinfo in the
-    # authority that `urlsplit` reads.
-    embeds_credentials = (
-        "@" in parsed_host.netloc if address is None else address != config.host
+    # In an address that can be shown, an "@" can only end a userinfo. One
+    # that cannot may still carry one in the authority `urlsplit` reads.
+    embeds_credentials = "@" in (
+        parsed_host.netloc if address is None else config.host
     )
     if embeds_credentials:
         # What a request carries: the API key replaces the userinfo, a

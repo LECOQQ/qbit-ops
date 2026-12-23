@@ -45,7 +45,7 @@ _USER = "user:UNMISTAKABLE-pw@"
         ("a@b@qbit.example", "qbit.example"),
         (
             "http://" + _USER + "qbit.example:8080/base?x=1",
-            "http://qbit.example:8080/base?x=1",
+            "http://qbit.example:8080/base",
         ),
         ("HTTP://" + _USER + "qbit.example", "http://qbit.example"),
         ("https://user:p%40ss@qbit.example", "https://qbit.example"),
@@ -81,7 +81,7 @@ def test_the_shown_host_keeps_only_the_address(
         "HTTP://qbit.example:8080/base",
         "[::1]:8080",
         "http://[::1]:8080",
-        "http://user%40qbit.example",
+        "http://qbit.example/a%40b",
     ],
 )
 def test_a_host_without_credentials_is_shown_as_written(
@@ -91,8 +91,35 @@ def test_a_host_without_credentials_is_shown_as_written(
 
 
 @pytest.mark.parametrize(
+    ("configured", "shown"),
+    [
+        (
+            "http://qbit.example:8080/base?key=UNMISTAKABLE",
+            "http://qbit.example:8080/base",
+        ),
+        ("qbit.example:8080?key=UNMISTAKABLE", "qbit.example:8080"),
+        ("HTTP://qbit.example/#UNMISTAKABLE", "HTTP://qbit.example/"),
+        ("//qbit.example?UNMISTAKABLE", "//qbit.example"),
+        (
+            "http://" + _USER + "qbit.example/base?key=UNMISTAKABLE",
+            "http://qbit.example/base",
+        ),
+    ],
+)
+def test_neither_a_query_nor_a_fragment_is_shown(
+    configured: str, shown: str
+) -> None:
+    assert redact_host(configured) == shown
+
+
+@pytest.mark.parametrize(
     "configured",
     [
+        "http://user:UNMISTAKABLE%40qbit.example:8080",
+        "user:UNMISTAKABLE%40qbit.example",
+        "//user:UNMISTAKABLE%40qbit.example/base",
+        "http:user:UNMISTAKABLE%40qbit.example",
+        "http://UNMISTAKABLE%40qbit.example",
         "http://[",
         "http://[qbit.example",
         "http://" + _USER + "[",

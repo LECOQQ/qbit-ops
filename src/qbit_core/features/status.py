@@ -7,6 +7,7 @@ without pulling in presentation concerns.
 
 from __future__ import annotations
 
+import re
 import time
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -799,12 +800,14 @@ def _get_optional_value(client: Any, method_name: str) -> str | None:
 
 
 def shown_host(host: str) -> str | None:
-    """The configured address without the credentials it may carry, or
+    """The scheme, host, port and path of the configured address, or
     `None` when it cannot be split safely.
 
-    Never raises. An address with no "@" comes back as written. What
-    reads an address back (a form, a cache key) uses this, never the
-    text `redact_host` puts in place of `None`.
+    Never raises. Userinfo, query and fragment are left out. An authority
+    with an encoded "@" (`%40`) and no literal one is not shown: what
+    reads as its host may be a password. What reads an address back (a
+    form, a cache key) uses this, never the text `redact_host` puts in
+    place of `None`.
     """
     try:
         urlsplit(host)
@@ -812,7 +815,10 @@ def shown_host(host: str) -> str | None:
         return None
     # NFKC: a fullwidth "@" reads as one.
     if "@" not in unicodedata.normalize("NFKC", host):
-        return host
+        authority = _AUTHORITY_START.sub("", host)
+        if "%40" in _AUTHORITY_END.split(authority, maxsplit=1)[0]:
+            return None
+        return _without_query(host)
     # The library also reaches an address that opens with "//".
     slashes = "//" if host.startswith("//") else ""
     parts = split_host(host[len(slashes) :])
@@ -821,7 +827,17 @@ def shown_host(host: str) -> str | None:
     scheme, address, rest = parts
     if slashes != "" and scheme != "":
         return None
-    return slashes + scheme.lower() + address + rest.partition("#")[0]
+    return slashes + scheme.lower() + address + _without_query(rest)
+
+
+# What precedes an authority, and what ends it.
+_AUTHORITY_START = re.compile(r"\A(?:https?:)?//", re.IGNORECASE)
+_AUTHORITY_END = re.compile(r"[/?#\\]")
+
+
+def _without_query(address: str) -> str:
+    """`address` up to its query or its fragment."""
+    return address.partition("?")[0].partition("#")[0]
 
 
 def redact_host(host: str) -> str:

@@ -7,12 +7,12 @@ skip is `qbit_ops.cli.completion_live`.
 
 The cache is one file in `$XDG_CACHE_HOME/qbit-ops/` (`~/.cache/qbit-ops/`
 when that variable is empty or not an absolute path), written for its
-owner only. Entries are indexed by the instance address without its
-credentials (`qbit_core.features.status.shown_host`), taken from the
-resolved configuration: two instances never share an entry, and no
-credential reaches the file. An address that cannot be shown has no
-entry: nothing is read or written for it. Nothing is written next to a
-`.env`.
+owner only. Entries are indexed by the instance address as
+`qbit_core.features.status.shown_host` shows it, taken from the resolved
+configuration: two instances never share an entry, and no credential
+reaches the file. An address that cannot be shown, or that holds a query
+or a fragment (`cache_key`), has no entry: nothing is read or written for
+it. Nothing is written next to a `.env`.
 
 Every read is exception-safe by construction: a missing, truncated or
 otherwise unreadable file reads back exactly like an empty cache, never
@@ -36,6 +36,7 @@ from qbit_ops.config import xdg_base_directory
 __all__ = [
     "InstanceVocabulary",
     "cache_file_path",
+    "cache_key",
     "read_instance_vocabulary",
     "merge_instance_vocabulary",
     "mark_cold_start_probe_failed",
@@ -64,14 +65,25 @@ def cache_file_path() -> Path:
     return root / CACHE_DIRECTORY / CACHE_FILENAME
 
 
+def cache_key(host: str) -> str | None:
+    """The key of `host`'s entry, or `None` when it has none.
+
+    A query or a fragment is left out of the shown address, while the
+    library may then reach another path: such an address shares no entry.
+    """
+    if "?" in host or "#" in host:
+        return None
+    return shown_host(host)
+
+
 def read_instance_vocabulary(host: str) -> InstanceVocabulary:
-    """Read one instance's cached vocabulary, indexed by its shown address.
+    """Read one instance's cached vocabulary, indexed by `cache_key`.
 
     Never raises: a missing file, an unreadable file, invalid JSON, or a
     payload shaped unexpectedly all read back as an empty, non-failed
     entry -- the same thing a cache that was never written would report.
     """
-    key = shown_host(host)
+    key = cache_key(host)
     if key is None:
         return InstanceVocabulary()
     data = _read_cache_document()
@@ -148,7 +160,7 @@ def _update_entry(
     cold_start_probe_failed: bool | None = None,
     cold_start_probe_succeeded: bool | None = None,
 ) -> None:
-    key = shown_host(host)
+    key = cache_key(host)
     if key is None:
         return
     data = _read_cache_document()

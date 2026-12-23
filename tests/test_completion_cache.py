@@ -220,6 +220,19 @@ def test_an_address_that_cannot_be_shown_has_no_entry() -> None:
     assert not cache_file_path().exists()
 
 
+@pytest.mark.parametrize("part", ["?key=UNMISTAKABLE", "#UNMISTAKABLE"])
+def test_an_address_with_a_query_or_a_fragment_has_no_entry(part: str) -> None:
+    """The library may not reach the path such an address shows."""
+    plain = "http://qbit.example/base"
+    merge_instance_vocabulary(plain, categories=["Movies"])
+
+    merge_instance_vocabulary(plain + part, categories=["Linux"])
+
+    assert read_instance_vocabulary(plain + part) == InstanceVocabulary()
+    assert read_instance_vocabulary(plain).categories == ("Movies",)
+    assert "UNMISTAKABLE" not in cache_file_path().read_text(encoding="utf-8")
+
+
 # --- the cold-start witness ---------------------------------------------------
 
 
