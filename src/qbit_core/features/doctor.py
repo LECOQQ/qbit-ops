@@ -27,6 +27,7 @@ from qbit_core.config import (
     credential_names,
 )
 from qbit_core.features.status import shown_host
+from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.compatibility import (
     CompatibilityEvidence,
     CompatibilityManifestError,
@@ -1048,7 +1049,7 @@ def _redact(error: Exception | None, config: QbitConfig | None) -> str | None:
     if error is None:
         return None
 
-    text = _URL_USERINFO_PATTERN.sub("://", str(error))
+    text = _URL_USERINFO_PATTERN.sub("://", failure_text(error))
     if config is not None:
         for secret in (config.password, config.api_key):
             if secret:

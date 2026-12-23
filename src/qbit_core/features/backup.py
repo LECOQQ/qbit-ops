@@ -17,6 +17,7 @@ from qbit_core.features.trackers import (
     redact_tracker_identity,
     sanitize_tracker_text,
 )
+from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import (
     get_field_as_string,
     get_field_as_tag_list,
@@ -703,7 +704,7 @@ def apply_backup_restore(
                     hash="",
                     name=category,
                     action="create_category",
-                    message=str(error),
+                    message=failure_text(error),
                 )
             )
 
@@ -720,7 +721,7 @@ def apply_backup_restore(
                     hash=change.hash,
                     name=change.name,
                     action="set_category",
-                    message=str(error),
+                    message=failure_text(error),
                 )
             )
 
@@ -737,7 +738,7 @@ def apply_backup_restore(
                     hash=change.hash,
                     name=change.name,
                     action="add_tags",
-                    message=str(error),
+                    message=failure_text(error),
                 )
             )
 
@@ -754,7 +755,7 @@ def apply_backup_restore(
                     hash=change.hash,
                     name=change.name,
                     action="add_trackers",
-                    message=sanitize_tracker_text(str(error)),
+                    message=sanitize_tracker_text(failure_text(error)),
                 )
             )
 

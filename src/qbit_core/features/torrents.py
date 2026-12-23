@@ -24,6 +24,7 @@ from qbit_core.features.trackers import (
     normalize_tracker_host,
     sanitize_tracker_text,
 )
+from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import (
     get_active_tracker_urls,
     get_field_as_float,
@@ -1033,7 +1034,7 @@ def apply_bulk_torrent_action(
             )
     except Exception as error:
         raise RuntimeError(
-            f"Failed to {plan.action} selected torrents: {error}"
+            f"Failed to {plan.action} selected torrents: {failure_text(error)}"
         ) from error
 
 
@@ -1183,7 +1184,9 @@ def _apply_bulk_action_to_hashes(
         try:
             _call_bulk_torrent_action(client, action, to_apply)
         except Exception as error:
-            error_message = f"Failed to {action} selected torrents: {error}"
+            error_message = (
+                f"Failed to {action} selected torrents: {failure_text(error)}"
+            )
             for torrent_hash in to_apply:
                 previous = outcomes[torrent_hash]
                 outcomes[torrent_hash] = HashActionOutcome(

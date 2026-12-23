@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.features.trackers import safe_server_text
+from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitTorrentImportMutator
 from qbit_core.shared.bencode import BencodeError, decode_torrent
@@ -446,7 +447,7 @@ def _error_message(error: Exception, batch_size: int) -> str:
         # reason of the refusal, which is kept below.
         message = f"qBittorrent could not be reached ({type(error).__name__})"
     else:
-        message = _bounded_server_text(str(error)) or (
+        message = _bounded_server_text(failure_text(error)) or (
             f"qBittorrent refused the batch ({type(error).__name__})"
         )
     if batch_size > 1:
