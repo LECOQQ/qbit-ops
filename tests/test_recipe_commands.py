@@ -17,19 +17,22 @@ import typer.main
 from qbit_ops.cli.app import app
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
-PAGES = sorted([*DOCS.glob("recipes/*.md"), *DOCS.glob("fr/recettes/*.md")])
+PAGES = sorted(
+    page
+    for pattern in ("index.md", "recipes/*.md", "fr/**/*.md")
+    for page in DOCS.glob(pattern)
+)
 
 
 def _commands(page: Path) -> list[list[str]]:
     blocks = re.findall(
-        r"```bash\n(.*?)```", page.read_text(encoding="utf-8"), re.DOTALL
+        r"```(?:bash|text)\n(.*?)```",
+        page.read_text(encoding="utf-8"),
+        re.DOTALL,
     )
-    lines = "\n".join(blocks).replace("\\\n", " ").splitlines()
-    return [
-        shlex.split(line[line.index("qbit-ops ") :])[1:]
-        for line in lines
-        if "qbit-ops " in line
-    ]
+    script = "\n".join(blocks).replace("\\\n", " ")
+    calls = re.findall(r"(?:^|[ |])qbit-ops ([a-z].*)$", script, re.MULTILINE)
+    return [shlex.split(call, comments=True) for call in calls]
 
 
 def _parse(args: list[str]) -> None:

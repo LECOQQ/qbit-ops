@@ -23,6 +23,7 @@ qbit-ops trackers status
 | It shows | Likely cause |
 |---|---|
 | one tracker `critical` | it is down, it moved, or it refuses you: [read its answer](#-read-what-the-tracker-answers) |
+| one tracker `warning` | it works for some torrents and not for others: read its answer on one that fails |
 | every tracker `critical` | the network of the machine that runs qBittorrent: VPN, DNS, container |
 | all of them `healthy` | nobody online has the part you miss: wait, or look for another release |
 
@@ -67,5 +68,8 @@ there, then start those torrents: qBittorrent checks the data, and seeds
 again.
 
 ```bash
-qbit-ops torrents start --errored --no-dry-run
+qbit-ops torrents start --errored
 ```
+
+This is a preview. Apply it with `--no-dry-run`. A torrent whose files are
+still missing stays in that state, and downloads nothing.

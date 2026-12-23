@@ -49,6 +49,32 @@ def _meta(page: str, key: str) -> str:
     return match[1]
 
 
+def _translation(page: str) -> str | None:
+    match = re.search(r"^translation: (.+)$", _text(page), re.MULTILINE)
+    if not match:
+        return None
+    address = match[1].removeprefix(".")
+    if address in {"", "fr/"}:
+        return f"{address}index.md"
+    return f"{address.removesuffix('/')}.md"
+
+
+def test_a_page_and_its_translation_name_each_other() -> None:
+    """The EN / FR switch and the search engines follow `translation`."""
+    pairs = {page: other for page in PAGES if (other := _translation(page))}
+    written = {
+        path.relative_to(DOCS).as_posix()
+        for pattern in ("index.md", "recipes/*.md", "fr/**/*.md")
+        for path in DOCS.glob(pattern)
+    }
+
+    assert pairs.keys() == written, "a page is missing from the menu"
+    assert all(pairs.get(other) == page for page, other in pairs.items())
+    for page in PAGES:
+        french = re.search(r"^lang: fr$", _text(page), re.MULTILINE)
+        assert bool(french) == page.startswith("fr/"), page
+
+
 @pytest.mark.parametrize("page", PAGES)
 def test_only_section_titles_wear_a_sign(page: str) -> None:
     (title,) = _titles(page, 1)
