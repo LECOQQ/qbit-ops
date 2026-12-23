@@ -71,8 +71,8 @@ qbit-ops init --force    # replaces an existing file
 it empty for a user and password), tests them
 against the instance, and writes them to
 `$XDG_CONFIG_HOME/qbit-ops/.env` (`~/.config/qbit-ops/.env` by default, and
-when `XDG_CONFIG_HOME` is not an absolute path) with `0600` permissions (not
-[on Windows](INSTALL.md#-on-windows)).
+when `XDG_CONFIG_HOME` is not an absolute path, once a leading `~` is
+expanded) with `0600` permissions (not [on Windows](INSTALL.md#-on-windows)).
 
 The credentials of a file belong to the host that file names. When the shell
 exports a `QBIT_HOST` for another instance, the user, password and API key of
@@ -111,8 +111,10 @@ address), the TUI stops logging in, names the cause in its banner and
 opens the same form once, with the host and user filled in and the
 cursor on the password. Closing it with `esc` leaves the banner, and
 `ctrl+o` opens the form again. An unreachable host is still retried.
-When the saved address holds credentials, the form shows it without
-them and says so in one line: put them back in the address if needed.
+When the saved address holds credentials, a query or a fragment, the
+form shows it without them and says in one line that part of the address
+is not kept: put it back in the address if needed. An address that cannot
+be shown leaves the host field empty, and the form asks for it again.
 `enter` in any field tests and saves, like the button.
 An internal error stops the TUI from refreshing: the banner says so,
 Apply and `ctrl+o` are withdrawn, and restarting is the way out.
@@ -943,9 +945,9 @@ qbit-ops torrents import archive.zip --no-dry-run --yes   # actually import
   as one torrent of a batch (20 files) is added, so a partly refused
   batch cannot be seen there and its torrents are reported as imported.
   When not every torrent is imported, the summary reads `INCOMPLETE`
-  instead of `APPLIED`. The reason of an HTTP refusal is shown with
-  addresses removed and cut to a short length; a connection that was
-  cut or timed out is shown by its error type only.
+  instead of `APPLIED`. An HTTP refusal is given as its status code,
+  without the text of the answer; a connection that was cut or timed out
+  is shown by its error type only.
 - Exit code is non-zero if nothing is importable, an API call fails,
   qBittorrent refuses or leaves pending any torrent of the import, or
   any invalid file was found -- even in dry-run, so a broken input is

@@ -367,7 +367,8 @@ def failure_text(error: BaseException) -> str:
         error, qbittorrentapi.APIConnectionError
     ):
         return str(error)
-    # The request's own address may be one a redirect of the server chose.
+    # A redirect may have sent the request to another address than the
+    # configured one: the setting is named instead.
     return _unreachable_text(
         error, error.__context__ or error, f"the address in {HOST_VARIABLE}"
     )
