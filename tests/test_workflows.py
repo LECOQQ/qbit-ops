@@ -93,7 +93,7 @@ def test_a_job_holding_the_oidc_permission_runs_no_code() -> None:
                 job
             ), f"{path.name}:{job_id} runs a script"
             assert "actions/checkout" not in job, f"{path.name}:{job_id}"
-    assert holders == 2
+    assert holders == 3  # PyPI, the image attestation, the site
 
 
 @pytest.mark.parametrize(
@@ -183,7 +183,7 @@ def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:
     aggregate = _jobs(_read("ci.yml"))["check-required"]
 
     assert "name: Check\n" in aggregate
-    assert "needs: [check, workflows, secrets]" in aggregate
+    assert "needs: [check, workflows, secrets, site]" in aggregate
 
 
 def test_the_aggregate_check_fails_unless_every_job_succeeded() -> None:
