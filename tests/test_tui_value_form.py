@@ -3,13 +3,22 @@ models."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
+from typer.testing import CliRunner
 
 from qbit_core.errors import InvalidInputError
+from qbit_core.features.torrents import (
+    NO_RATE_LIMIT_MESSAGE,
+    NO_TAG_NAME_MESSAGE,
+    CategoryNotFoundError,
+)
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
 )
+from qbit_ops.cli.app import app
 from qbit_ops.tui.value_form import (
     CategorySetDraft,
     TagsDraft,
@@ -20,7 +29,7 @@ from qbit_ops.tui.value_form import (
     throttle_current,
     throttle_verdict,
 )
-from tests.support import make_torrent
+from tests.support import FakeQbitClient, make_torrent
 
 pytestmark = pytest.mark.tui
 
@@ -97,11 +106,82 @@ def test_throttle_draft_accepts_both_directions_independently() -> None:
 
 
 def test_throttle_draft_refuses_neither_direction_named() -> None:
-    """The TUI-local counterpart of the CLI's `validate_rate_limits`
-    guard (`cli/validation.py:136`, "Provide at least one of --down or
-    --up")."""
     with pytest.raises(InvalidInputError):
         ThrottleDraft().to_plan_kwargs()
+
+
+# --- one message per refusal, on both surfaces ----------------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "refusal", "message"),
+    [
+        pytest.param(
+            ["torrents", "tag", "add", " ", "--all"],
+            lambda: TagsDraft(tags=" , ").to_plan_kwargs(),
+            NO_TAG_NAME_MESSAGE,
+            id="tags",
+        ),
+        pytest.param(
+            ["torrents", "throttle", "--all"],
+            lambda: ThrottleDraft().to_plan_kwargs(),
+            NO_RATE_LIMIT_MESSAGE,
+            id="rate-limits",
+        ),
+        pytest.param(
+            ["torrents", "category", "set", "crosseed", "--all"],
+            lambda: CategorySetDraft(category="crosseed").to_plan_kwargs(
+                known_categories=("cross-seed",)
+            ),
+            str(CategoryNotFoundError("crosseed", ["cross-seed"])),
+            id="category",
+        ),
+    ],
+)
+def test_the_cli_and_the_tui_refuse_with_the_core_message(
+    runner: CliRunner,
+    configure_qbit_backend,
+    command: list[str],
+    refusal: Callable[[], object],
+    message: str,
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent()],
+            categories={"cross-seed": {"name": "cross-seed"}},
+        )
+    )
+
+    result = runner.invoke(app, command)
+    with pytest.raises(InvalidInputError) as tui:
+        refusal()
+
+    assert message in " ".join(result.stderr.split())
+    assert str(tui.value).startswith(message)
+
+
+def test_each_surface_adds_its_own_way_to_create_a_category(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent()],
+            categories={"cross-seed": {"name": "cross-seed"}},
+        )
+    )
+
+    result = runner.invoke(
+        app, ["torrents", "category", "set", "crosseed", "--all"]
+    )
+    with pytest.raises(InvalidInputError) as tui:
+        CategorySetDraft(category="crosseed").to_plan_kwargs(
+            known_categories=("cross-seed",)
+        )
+
+    assert "--create" in result.stderr
+    assert "--" not in str(tui.value)
+    assert "create it as well" in str(tui.value)
+    assert "'cross-seed'" in str(tui.value)
 
 
 # --- format_scope ---------------------------------------------------------
