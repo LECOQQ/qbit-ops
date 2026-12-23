@@ -177,24 +177,16 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
             query_keys=(),
         )
 
+    parseable = stripped if "://" in stripped else f"//{stripped}"
     try:
         identity = normalize_tracker_host(stripped)
+        parsed = urlsplit(parseable)
+        # Read here: an address with no host still raises on its port,
+        # and the error quotes it.
+        port = parsed.port
     except ValueError:
         return SafeTrackerIdentity(
             identity="unknown",
-            scheme=None,
-            host=None,
-            port=None,
-            path_shape=None,
-            query_keys=(),
-        )
-
-    parseable = stripped if "://" in stripped else f"//{stripped}"
-    try:
-        parsed = urlsplit(parseable)
-    except ValueError:
-        return SafeTrackerIdentity(
-            identity=identity,
             scheme=None,
             host=None,
             port=None,
@@ -228,7 +220,7 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
         identity=identity,
         scheme=parsed.scheme or None,
         host=(parsed.hostname or "").lower() or None,
-        port=parsed.port,
+        port=port,
         path_shape=path_shape,
         query_keys=query_keys,
     )
@@ -509,14 +501,22 @@ def normalize_tracker_url(
     url: str,
     match_mode: TrackerMatchMode = "exact",
 ) -> str:
-    """Normalize a tracker URL before comparisons."""
+    """Normalize a tracker URL before comparisons.
+
+    An address that cannot be read is compared as written; without its
+    query and fragment in `without-query` mode.
+    """
     stripped_url = url.strip()
 
     if match_mode == "exact":
         return stripped_url.rstrip("/")
 
     if match_mode == "without-query":
-        parsed_url = urlsplit(stripped_url)
+        try:
+            parsed_url = urlsplit(stripped_url)
+        except ValueError:
+            written = stripped_url.partition("#")[0].partition("?")[0]
+            return written.rstrip("/")
         normalized_path = parsed_url.path.rstrip("/")
         return urlunsplit(
             (
@@ -1064,7 +1064,10 @@ def _match_path_passkey(
     placeholder_index: int,
 ) -> str | None:
     """Return the current passkey value if a URL matches the path template."""
-    parsed_actual = urlsplit(actual_url)
+    try:
+        parsed_actual = urlsplit(actual_url)
+    except ValueError:
+        return None
     if parsed_actual.scheme != scheme or parsed_actual.netloc != netloc:
         return None
 

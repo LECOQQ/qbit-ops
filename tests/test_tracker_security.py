@@ -137,6 +137,96 @@ def test_describe_tracker_url_never_raises_on_malformed_input(
     _assert_no_secrets(str(safe))
 
 
+PORT_SECRET = "PORT_SECRET_40521"
+# Addresses whose host or port `urllib` refuses to read, or that have none.
+_UNREADABLE_ADDRESSES = {
+    "hostless": f"udp://:{PORT_SECRET}/a",
+    "hostless-out-of-range": "udp://:99999/a",
+    "no-scheme": f":{PORT_SECRET}/a",
+    "bad-port": f"http://tracker.example:{PORT_SECRET}/a",
+    "open-bracket": f"http://[{PORT_SECRET}/a",
+    "nfkc": f"http://u:{PORT_SECRET}\u2100@tracker.example/a",
+}
+
+
+@pytest.mark.parametrize(
+    "url", _UNREADABLE_ADDRESSES.values(), ids=_UNREADABLE_ADDRESSES
+)
+def test_describe_tracker_url_quotes_nothing_of_an_unreadable_address(
+    url: str,
+) -> None:
+    safe = describe_tracker_url(url)
+
+    assert safe.port is None
+    assert PORT_SECRET.lower() not in str(safe).lower()
+
+
+_TEMPLATE = "https://tracker.example/announce/{passkey}"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "inspect", "--hash", TORRENT_A],
+        ["torrents", "inspect", "--hash", TORRENT_A, "--format", "json"],
+        ["trackers", "list"],
+        ["trackers", "inspect", "--tracker", "tracker.example"],
+        ["trackers", "remove", "--tracker", _TEMPLATE],
+        [
+            "trackers",
+            "replace",
+            "--source",
+            "tracker.example",
+            "--target",
+            "https://new.example/announce",
+            "--match",
+            "without-query",
+        ],
+        [
+            "trackers",
+            "add-if-present",
+            "--source",
+            _TEMPLATE,
+            "--target",
+            "https://new.example/announce",
+            "--match",
+            "without-query",
+        ],
+        [
+            "trackers",
+            "replace-passkey",
+            "--tracker",
+            _TEMPLATE,
+            "--passkey-stdin",
+        ],
+        ["backup", "export", "--match", "without-query"],
+    ],
+    ids=lambda command: "-".join(command[:2]),
+)
+@pytest.mark.parametrize(
+    "url", _UNREADABLE_ADDRESSES.values(), ids=_UNREADABLE_ADDRESSES
+)
+def test_an_unreadable_tracker_address_stops_no_command(
+    runner: CliRunner, configure_qbit_backend, url: str, command: list[str]
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=TORRENT_A, name="A")],
+        trackers_by_hash={
+            TORRENT_A: [
+                {"url": "https://tracker.example/announce/old", "status": 2},
+                {"url": url, "status": 2},
+            ]
+        },
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, command, input="NEWPASSKEY\n")
+
+    assert result.exit_code == 0, result.output
+    # `backup export` is the one raw export: its summary names no address.
+    assert PORT_SECRET not in result.output
+
+
 @pytest.mark.parametrize("empty_like", ["", "   ", "\t\n"])
 def test_describe_tracker_url_empty_input_has_no_path_or_query(
     empty_like: str,
