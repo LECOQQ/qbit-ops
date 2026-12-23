@@ -11,16 +11,14 @@ Only genuinely per-command wording stays per command: `--hash` and
 from a shared template where the wording allows it.
 
 Also assembles those raw option values into one `TorrentFilter`
-(`build_filter_from_options`): turning `10GiB` or `90d` into a number is
-a presentation concern, so it happens here rather than in `qbit_core`,
-which only ever sees resolved values.
+(`build_filter_from_options`): `qbit_core` parses them, and what stays
+here is how a refusal reaches the terminal.
 
 Consumed by every command group exposing a selector; kept apart from
 them so a command module reads as a list of commands rather than a wall
 of option declarations.
 """
 
-from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -31,14 +29,11 @@ from qbit_core.features.torrents import (
     TRACKER_HEALTH_FILTER_VALUES,
     build_torrent_filter,
 )
-from qbit_core.shared.parsers import (
-    parse_duration,
-    parse_duration_window,
-    parse_percentage,
-    parse_ratio,
-    parse_size,
+from qbit_core.shared.selection import (
+    STATE_FILTER_VALUES,
+    TorrentFilter,
+    parse_selector_ranges,
 )
-from qbit_core.shared.selection import STATE_FILTER_VALUES, Range, TorrentFilter
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_live import complete_live_choices
@@ -615,29 +610,23 @@ def build_filter_from_options(
             stalled=stalled,
             errored=errored,
             private=private,
-            ratio=Range(
-                min=_maybe(parse_ratio, ratio_min),
-                max=_maybe(parse_ratio, ratio_max),
-            ),
-            size=Range(
-                min=_maybe(parse_size, size_min),
-                max=_maybe(parse_size, size_max),
-            ),
-            progress=Range(
-                min=_maybe(parse_percentage, progress_min),
-                max=_maybe(parse_percentage, progress_max),
-            ),
-            uploaded=Range(
-                min=_maybe(parse_size, uploaded_min),
-                max=_maybe(parse_size, uploaded_max),
-            ),
-            seeding_time=Range(min=_maybe(parse_duration, seeded_for)),
-            added=_resolve_added_window(older_than, newer_than, moment),
-            completed_at=_resolve_relative_window(
-                completed_before, completed_within, moment
-            ),
-            last_activity=_resolve_relative_window(
-                inactive_for, active_within, moment
+            **parse_selector_ranges(
+                ratio_min=ratio_min,
+                ratio_max=ratio_max,
+                size_min=size_min,
+                size_max=size_max,
+                progress_min=progress_min,
+                progress_max=progress_max,
+                uploaded_min=uploaded_min,
+                uploaded_max=uploaded_max,
+                seeded_for=seeded_for,
+                older_than=older_than,
+                newer_than=newer_than,
+                completed_before=completed_before,
+                completed_within=completed_within,
+                inactive_for=inactive_for,
+                active_within=active_within,
+                now=moment,
             ),
         )
     except OverflowError as error:
@@ -646,23 +635,3 @@ def build_filter_from_options(
             ErrorCategory.INVALID_INPUT,
             exit_code=ExitCode.INVALID_USAGE,
         )
-
-
-def _resolve_added_window(
-    older_than: str | None, newer_than: str | None, moment: datetime
-) -> Range[datetime]:
-    """Resolve `--older-than` / `--newer-than` against `added_on`."""
-    return _resolve_relative_window(older_than, newer_than, moment)
-
-
-def _resolve_relative_window(
-    at_least_ago: str | None, within: str | None, moment: datetime
-) -> Range[datetime]:
-    """`parse_duration_window`, as the `Range` a filter takes."""
-    lower, upper = parse_duration_window(at_least_ago, within, now=moment)
-    return Range(min=lower, max=upper)
-
-
-def _maybe[T](parser: "Callable[[str], T]", value: str | None) -> T | None:
-    """Apply a parser only when the option was actually given."""
-    return None if value is None else parser(value)

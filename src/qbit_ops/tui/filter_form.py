@@ -16,20 +16,12 @@ added there cannot be silently left unclassified).
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from qbit_core.features.torrents import build_torrent_filter
-from qbit_core.shared.parsers import (
-    format_exact_duration,
-    parse_duration,
-    parse_duration_window,
-    parse_percentage,
-    parse_ratio,
-    parse_size,
-)
-from qbit_core.shared.selection import Range, TorrentFilter
+from qbit_core.shared.parsers import format_exact_duration
+from qbit_core.shared.selection import TorrentFilter, parse_selector_ranges
 
 
 def _csv(value: str) -> tuple[str, ...]:
@@ -40,20 +32,9 @@ def _join(values: tuple[str, ...]) -> str:
     return ", ".join(values)
 
 
-def _maybe[T](parser: Callable[[str], T], value: str) -> T | None:
-    stripped = value.strip()
-    return None if stripped == "" else parser(stripped)
-
-
-def _duration_ago_range(
-    since_at_least: str, since_at_most: str, *, now: datetime
-) -> tuple[datetime | None, datetime | None]:
-    """`parse_duration_window` over two text fields: blank means unset."""
-    return parse_duration_window(
-        since_at_least if since_at_least.strip() else None,
-        since_at_most if since_at_most.strip() else None,
-        now=now,
-    )
+def _given(text: str) -> str | None:
+    """A blank form field is a selector option not given."""
+    return text.strip() or None
 
 
 def _format_ago(moment: datetime | None, *, now: datetime) -> str:
@@ -126,15 +107,6 @@ class FiltersDraft:
         `build_torrent_filter` already raises, never reformulated here.
         """
         moment = now or datetime.now(tz=UTC)
-        added_min, added_max = _duration_ago_range(
-            self.added_min, self.added_max, now=moment
-        )
-        completed_at_min, completed_at_max = _duration_ago_range(
-            self.completed_at_min, self.completed_at_max, now=moment
-        )
-        last_activity_min, last_activity_max = _duration_ago_range(
-            self.last_activity_min, self.last_activity_max, now=moment
-        )
 
         return build_torrent_filter(
             categories=_csv(self.categories),
@@ -161,26 +133,24 @@ class FiltersDraft:
                 if self.private == 1
                 else (False if self.private == 2 else None)
             ),
-            ratio=Range(
-                min=_maybe(parse_ratio, self.ratio_min),
-                max=_maybe(parse_ratio, self.ratio_max),
+            **parse_selector_ranges(
+                ratio_min=_given(self.ratio_min),
+                ratio_max=_given(self.ratio_max),
+                size_min=_given(self.size_min),
+                size_max=_given(self.size_max),
+                progress_min=_given(self.progress_min),
+                progress_max=_given(self.progress_max),
+                uploaded_min=_given(self.uploaded_min),
+                uploaded_max=_given(self.uploaded_max),
+                seeded_for=_given(self.seeded_for),
+                older_than=_given(self.added_min),
+                newer_than=_given(self.added_max),
+                completed_before=_given(self.completed_at_min),
+                completed_within=_given(self.completed_at_max),
+                inactive_for=_given(self.last_activity_min),
+                active_within=_given(self.last_activity_max),
+                now=moment,
             ),
-            size=Range(
-                min=_maybe(parse_size, self.size_min),
-                max=_maybe(parse_size, self.size_max),
-            ),
-            progress=Range(
-                min=_maybe(parse_percentage, self.progress_min),
-                max=_maybe(parse_percentage, self.progress_max),
-            ),
-            uploaded=Range(
-                min=_maybe(parse_size, self.uploaded_min),
-                max=_maybe(parse_size, self.uploaded_max),
-            ),
-            seeding_time=Range(min=_maybe(parse_duration, self.seeded_for)),
-            added=Range(min=added_min, max=added_max),
-            completed_at=Range(min=completed_at_min, max=completed_at_max),
-            last_activity=Range(min=last_activity_min, max=last_activity_max),
         )
 
     @classmethod
