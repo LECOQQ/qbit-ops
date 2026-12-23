@@ -241,6 +241,8 @@ def test_an_address_with_a_query_or_a_fragment_has_no_entry(part: str) -> None:
         "http://first.example?key=UNMISTAKABLE",
         "user:UNMISTAKABLE-pw%40first.example",
         "http://user:UNMISTAKABLE/pw@first.example",
+        "ftp://user:UNMISTAKABLE-pw%40first.example",
+        "http://user:a/UNMISTAKABLE%40first.example",
     ],
 )
 def test_a_write_removes_a_key_that_is_not_its_own_shown_form(

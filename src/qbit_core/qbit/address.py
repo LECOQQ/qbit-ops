@@ -13,6 +13,8 @@ import unicodedata
 _SCHEME = re.compile(r"\Ahttps?://", re.IGNORECASE)
 # The same words without "//": what follows cannot be read as an address.
 _MISWRITTEN_SCHEME = re.compile(r"\Ahttps?:", re.IGNORECASE)
+# An "@" as written or percent-encoded, however many times over.
+AT_SIGN = re.compile(r"@|%(?:25)*40")
 # A host name or a bracketed IPv6 address, and a port: nowhere for a
 # credential, a path or a query to hide.
 _ADDRESS = re.compile(
@@ -25,7 +27,8 @@ def split_host(host: str) -> tuple[str, str, str] | None:
 
     `scheme` keeps its "://" and is empty when `host` names none. `None`
     when no part of `host` is safe to show: the address does not read as
-    one, or a later "@" may mean the split fell inside a password.
+    one, or a later "@", encoded or not, may mean the split fell inside a
+    password.
     """
     rest = _SCHEME.sub("", host)
     # Behind a real scheme, "http:" starts a user or a host of that name.
@@ -35,8 +38,8 @@ def split_host(host: str) -> tuple[str, str, str] | None:
     address = authority.rpartition("@")[2]
     tail = rest[len(authority) :]
     # NFKC: a fullwidth "@" reads as one.
-    if "@" in unicodedata.normalize("NFKC", tail):
+    if AT_SIGN.search(unicodedata.normalize("NFKC", tail)):
         return None
-    if not _ADDRESS.fullmatch(address):
+    if AT_SIGN.search(address) or not _ADDRESS.fullmatch(address):
         return None
     return host[: len(host) - len(rest)], address, tail
