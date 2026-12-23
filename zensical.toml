@@ -1,0 +1,103 @@
+# The project site, rendered from docs/ by Zensical: `make site`.
+# docs/ stays the only source, and every page still reads on GitHub.
+
+[project]
+site_name = "qbit-ops"
+site_url = "https://lecoqq.github.io/qbit-ops/"
+site_description = "Bulk torrent and tracker operations for qBittorrent, from a CLI or a TUI, with a preview before anything changes."
+repo_url = "https://github.com/LECOQQ/qbit-ops"
+repo_name = "LECOQQ/qbit-ops"
+
+# Written for people who work on qbit-ops or import it: they read the
+# repository, and some of these pages link to files outside docs/.
+exclude_docs = """
+/ARCHITECTURE.md
+/DESIGN.md
+/DEVELOPMENT.md
+/ISSUES.md
+/LIBRARY.md
+/ROADMAP_ARCHIVE.md
+"""
+
+nav = [
+  { "Home" = "index.md" },
+  { "Recipes" = [
+    { "Change your passkey" = "recipes/change-passkey.md" },
+    { "Follow a tracker that moved" = "recipes/tracker-moved.md" },
+    { "Stalled torrents" = "recipes/stalled-torrents.md" },
+    { "Free space" = "recipes/free-space.md" },
+    { "Move to another machine" = "recipes/new-machine.md" },
+    { "Categories and tags" = "recipes/categories-and-tags.md" },
+    { "Limit the speed" = "recipes/limit-speed.md" },
+  ] },
+  { "Reference" = [
+    { "Install" = "INSTALL.md" },
+    { "Commands" = "COMMANDS.md" },
+    { "Errors and exit codes" = "ERRORS_AND_EXIT_CODES.md" },
+    { "qBittorrent compatibility" = "COMPATIBILITY.md" },
+    { "MCP server" = "MCP.md" },
+  ] },
+  # Shown on the French pages only (overrides/partials/nav.html).
+  { "Français" = [
+    { "Accueil" = "fr/index.md" },
+    { "Recettes" = [
+      { "Changer sa passkey" = "fr/recettes/changer-sa-passkey.md" },
+      { "Suivre un tracker qui a déménagé" = "fr/recettes/tracker-demenage.md" },
+      { "Torrents bloqués" = "fr/recettes/torrents-bloques.md" },
+      { "Libérer de la place" = "fr/recettes/liberer-de-la-place.md" },
+      { "Changer de machine" = "fr/recettes/changer-de-machine.md" },
+      { "Catégories et tags" = "fr/recettes/categories-et-tags.md" },
+      { "Limiter la vitesse" = "fr/recettes/limiter-la-vitesse.md" },
+    ] },
+    { "Référence, en anglais" = [
+      { "Install" = "INSTALL.md" },
+      { "Commands" = "COMMANDS.md" },
+      { "Errors and exit codes" = "ERRORS_AND_EXIT_CODES.md" },
+      { "qBittorrent compatibility" = "COMPATIBILITY.md" },
+      { "MCP server" = "MCP.md" },
+    ] },
+  ] },
+]
+
+extra_css = ["stylesheets/site.css"]
+
+# Shows the EN / FR switch (overrides/partials/alternate.html).
+[project.extra]
+alternate = true
+
+[project.theme]
+logo = "assets/site-logo.webp"
+favicon = "assets/site-favicon.png"
+icon.repo = "fontawesome/brands/github"
+font = false
+language = "en"
+# The home page, and two partials that follow the language of a page,
+# which Zensical sets per site: its texts and its menu.
+custom_dir = "overrides"
+features = [
+  "content.code.copy",
+  "navigation.expand",
+  "navigation.top",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+# Naming any extension drops the default set, so the ones docs/ needs
+# are all here.
+[project.markdown_extensions]
+attr_list = {}
+"pymdownx.highlight" = { pygments_lang_class = true }
+"pymdownx.superfences" = {}
+# The anchors GitHub gives the same headings ("🪟 On Windows" is
+# `#-on-windows`), so one link works in both places.
+toc = { permalink = true, slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } } }

@@ -1,0 +1,10 @@
+{#-
+  Zensical knows one language per site. A page whose front matter says
+  `lang: fr` gets it for `<html lang>` and for the texts of the
+  interface; every other page keeps the language of the site.
+-#}
+{% set meta = (page and page.meta) or {} %}
+{% set language = meta.lang or config.theme.language or "en" %}
+{% import "partials/languages/" ~ language ~ ".html" as lang %}
+{% import "partials/languages/en.html" as fallback %}
+{% macro t(key) %}{{ lang.t(key) or fallback.t(key) or key }}{% endmacro %}

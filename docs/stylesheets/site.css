@@ -1,0 +1,269 @@
+/* The look of the project site.
+
+   One colour family: the orange of the TUI (hue 62), greys warmed by a
+   trace of it, and its complement, a blue, for the text between quotes.
+   Orange means "this opens something", and nothing else. Text reaches a
+   contrast of 4.5 on both grounds, in both schemes. */
+
+@font-face { font-family: "Inter"; src: url("../assets/fonts/inter-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("../assets/fonts/inter-latin-600-normal.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: "Montserrat"; src: url("../assets/fonts/montserrat-latin-600-normal.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: "Fira Code"; src: url("../assets/fonts/fira-code-latin-400-normal.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+
+:root {
+  --qo-text: "Inter", system-ui, sans-serif;
+  --qo-title: "Montserrat", system-ui, sans-serif;
+  --qo-code: "Fira Code", ui-monospace, monospace;
+}
+
+body[data-md-color-scheme="slate"] {
+  --qo-bg: #1b1815;
+  --qo-panel: #25211d;
+  --qo-line: #3b3530;
+  --qo-fg: #f0ece5;
+  --qo-soft: #b2aba3;
+  --qo-accent: #faa24b;
+  --qo-string: #89c2ed;
+  --qo-ok: #79d28d;
+  --qo-term: #100e0c;
+}
+
+body[data-md-color-scheme="default"] {
+  --qo-bg: #f9f5ee;
+  --qo-panel: #f0eae1;
+  --qo-line: #dcd5ca;
+  --qo-fg: #27221d;
+  --qo-soft: #635951;
+  --qo-accent: #a04a04;
+  --qo-string: #1b5d88;
+  --qo-ok: #27713d;
+  --qo-term: #1b1815;
+}
+
+body[data-md-color-scheme] {
+  --md-text-font-family: var(--qo-text);
+  --md-code-font-family: var(--qo-code);
+  --md-default-bg-color: var(--qo-bg);
+  --md-default-bg-color--light: color-mix(in srgb, var(--qo-bg) 88%, transparent);
+  --md-default-fg-color: var(--qo-fg);
+  --md-default-fg-color--light: var(--qo-soft);
+  --md-default-fg-color--lighter: var(--qo-soft);
+  --md-default-fg-color--lightest: var(--qo-line);
+  --md-typeset-color: var(--qo-fg);
+  --md-primary-fg-color: var(--qo-accent);
+  --md-accent-fg-color: var(--qo-accent);
+  --md-accent-fg-color--transparent: transparent;
+  --md-typeset-table-color: var(--qo-line);
+  --md-typeset-table-color--light: transparent;
+  --md-code-bg-color: var(--qo-panel);
+  --md-code-fg-color: var(--qo-fg);
+  --md-code-hl-comment-color: var(--qo-soft);
+  --md-code-hl-string-color: var(--qo-string);
+  --md-code-hl-function-color: var(--qo-fg);
+  --md-code-hl-keyword-color: var(--qo-fg);
+  --md-code-hl-constant-color: var(--qo-fg);
+  --md-code-hl-name-color: var(--qo-fg);
+  --md-code-hl-number-color: var(--qo-fg);
+  --md-code-hl-operator-color: var(--qo-soft);
+  --md-code-hl-variable-color: var(--qo-fg);
+  --md-code-hl-special-color: var(--qo-soft);
+  background-color: var(--qo-bg);
+}
+
+/* Titles and links */
+.md-typeset :is(h1, h2, h3), .md-header__title {
+  font-family: var(--qo-title);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.md-typeset h1 { font-size: 2.1em; line-height: 1.2; margin-bottom: 0.7em; }
+.md-typeset h2 { font-size: 1.35em; margin-top: 2.4em; }
+.md-typeset :is(p, li) { text-wrap: pretty; }
+.md-typeset a, .md-typeset a:is(:hover, :focus) { color: var(--qo-accent); text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.md-typeset a:is(:hover, :focus) { text-decoration-thickness: 2px; }
+.md-typeset a code { color: inherit; }
+
+/* The bar keeps the name of the project; the theme would swap it for the
+   title of the page once that one has scrolled away. */
+.md-header .md-header__topic:first-child { z-index: 0; opacity: 1; pointer-events: auto; transform: none; transition: none; }
+.md-header .md-header__topic + .md-header__topic { display: none; }
+
+/* Header. On a wide screen it follows the columns of the page: the name
+   over the menu, the search over the text, the rest at the right end. */
+.md-header { border-bottom: 1px solid var(--qo-line); box-shadow: none !important; }
+.md-header__button.md-logo { padding: 0; }
+.md-header__button.md-logo img { height: 2.1rem; }
+.md-search__button { border: 1px solid var(--qo-line); border-radius: 0.5rem; background-color: var(--qo-panel) !important; }
+.md-search__button:is(:hover, :focus-visible) { border-color: var(--qo-soft); }
+@media (min-width: 76.25em) {
+  .md-header__inner { height: 2.8rem; }
+  .md-header__button.md-logo { margin: 0 0 0 1rem; }
+  .md-header__title { flex: 0 0 9.6rem; margin: 0 0 0 0.5rem; }
+  .md-search { flex: 0 1 17rem; margin-right: auto; }
+  .md-search__button { width: 100%; height: 1.7rem; }
+  .md-header__inner > .md-search { order: 1; }
+  .md-header__inner > .qo-lang { order: 2; }
+  .md-header__inner > [data-md-component="palette"] { order: 3; }
+  .md-header__inner > .md-header__source { order: 4; }
+}
+
+/* GitHub: its mark, then version, stars and forks on one line. The name
+   of the repository shows until GitHub has answered. */
+.md-header__source { width: auto; max-width: none; margin: 0 0.6rem 0 0.4rem !important; }
+.md-header .md-source { display: flex; align-items: center; color: var(--qo-soft); }
+.md-header .md-source:hover { color: var(--qo-fg); opacity: 1; }
+.md-header .md-source__icon { width: auto; height: auto; }
+.md-header .md-source__icon svg { width: 1rem; height: 1rem; margin: 0 !important; }
+.md-header .md-source__repository { max-width: none; margin: 0 0 0 0.5rem !important; padding: 0 !important; font-size: 0.65rem; }
+.md-header .md-source__repository--active { font-size: 0; }
+.md-header .md-source__facts { gap: 0.6rem; margin: 0; font-size: 0.65rem; opacity: 1; }
+.md-header .md-source__fact { display: inline-flex; align-items: center; gap: 0.2rem; }
+.md-header .md-source__fact::before { margin: 0; }
+
+/* EN / FR */
+.qo-lang {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0 0.6rem;
+  color: var(--qo-soft);
+  font-family: var(--qo-title);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.qo-lang [aria-current] { color: var(--qo-fg); }
+.qo-lang a { padding: 0.5rem 0; }
+.qo-lang a:is(:hover, :focus-visible) { color: var(--qo-accent); }
+
+/* Menu: a rule beside the open page, no filled pill */
+.md-nav--primary .md-nav__link { color: var(--qo-soft); }
+.md-nav--primary .md-nav__link:is(:hover, .md-nav__link--active) { color: var(--qo-fg); }
+.md-nav__link--active, .md-nav__item .md-nav__link--active {
+  background: none;
+  border-radius: 0;
+  box-shadow: inset 2px 0 0 var(--qo-accent);
+  color: var(--qo-fg);
+  font-weight: 600;
+}
+
+/* Small capitals for the labels; the title of the home page is the only
+   sentence that wears them. */
+.md-nav--primary .md-nav__item--nested > .md-nav__link,
+.md-nav--secondary > .md-nav__title,
+.md-typeset table:not([class]) th {
+  color: var(--qo-soft);
+  font-family: var(--qo-title);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* What you type is a panel; what qbit-ops answers is a terminal */
+.md-typeset .highlight pre > code { border-radius: 0.6rem; }
+.md-typeset .language-bash.highlight pre > code { box-shadow: inset 0 0 0 1px var(--qo-line); }
+.md-typeset .language-text.highlight pre > code {
+  background: var(--qo-term);
+  box-shadow: inset 0 0 0 1px var(--qo-line);
+  color: #f0ece5;
+}
+.md-typeset .language-text.highlight .md-code__nav { display: none; }
+.md-code__nav { margin: 0.15rem; background-color: var(--qo-panel) !important; }
+.md-code__button { color: var(--qo-soft); }
+.md-typeset :not(pre) > code { border-radius: 0.3rem; box-shadow: none; }
+
+/* A table is as wide as the text around it, and as large */
+.md-typeset__scrollwrap { margin: 1.2em 0; }
+.md-typeset__table { display: block; padding: 0; }
+.md-typeset table:not([class]) { display: table; width: 100%; border: 0; border-radius: 0; font-size: 1em; }
+.md-typeset table:not([class]) :is(th, td) { padding: 0.65em 1.5em 0.65em 0; vertical-align: baseline; }
+.md-typeset table:not([class]) :is(th, td):last-child { padding-right: 0; }
+.md-typeset table:not([class]) :is(th, td):first-child { text-align: left !important; } /* on the edge of the text */
+.md-typeset table:not([class]) th { border-bottom: 1px solid var(--qo-line); }
+@media (min-width: 45em) { .md-typeset td code { white-space: nowrap; } } /* an option stays whole */
+.md-typeset th code { text-transform: none; } /* a file name keeps its case */
+
+/* What the page says back: a command copied, the way up */
+.md-dialog, [dir="ltr"] .md-dialog {
+  right: auto;
+  left: 50%;
+  bottom: 1.6rem;
+  min-width: 0;
+  padding: 0.5rem 0.9rem 0.5rem 0.7rem;
+  background-color: var(--qo-panel);
+  border: 1px solid var(--qo-line);
+  border-radius: 0.6rem;
+  box-shadow: 0 0.4rem 1.4rem rgb(0 0 0 / 0.22);
+  transform: translate(-50%, 0.6rem);
+}
+.md-dialog--active, [dir="ltr"] .md-dialog--active { transform: translate(-50%, 0); }
+.md-dialog__inner { display: flex; align-items: center; gap: 0.45rem; color: var(--qo-fg); font-weight: 600; }
+.md-dialog__inner::before {
+  width: 0.45rem;
+  height: 0.22rem;
+  margin: -0.12rem 0.1rem 0 0;
+  border: solid var(--qo-ok);
+  border-width: 0 0 2px 2px;
+  content: "";
+  transform: rotate(-45deg);
+}
+[dir="ltr"] .md-top {
+  right: 1.2rem;
+  bottom: 1.2rem;
+  margin: 0;
+  padding: 0.55rem;
+  border: 1px solid var(--qo-line);
+  background-color: var(--qo-panel);
+  box-shadow: none;
+  color: var(--qo-soft);
+  font-size: 0;
+  gap: 0;
+  transform: none;
+}
+[dir="ltr"] .md-top[hidden] { transform: translateY(0.2rem); }
+.md-top:is(:hover, :focus-visible) { background-color: var(--qo-panel); border-color: var(--qo-soft); color: var(--qo-fg); }
+
+/* Footer: what it is, where to go, the small print. On a wide screen the
+   three sit under the menu, the text and the contents of the page. */
+.qo-footer { margin-top: 3rem; border-top: 1px solid var(--qo-line); background: none; color: var(--qo-soft); font-size: 0.7rem; line-height: 1.5; }
+.qo-footer__inner { display: grid; gap: 1.6rem 2rem; padding: 1.8rem 0.8rem 1.4rem; }
+.qo-footer p, .qo-footer ul { margin: 0; padding: 0; list-style: none; }
+.qo-footer strong { display: block; margin-bottom: 0.4rem; color: var(--qo-fg); font-family: var(--qo-title); font-weight: 600; }
+.qo-footer__name { max-width: 16rem; }
+.qo-footer__name strong { font-size: 0.85rem; }
+.qo-footer__links { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.4rem, 1fr)); gap: 1.4rem; }
+.qo-footer a { display: inline-block; padding: 0.15rem 0; }
+.qo-footer a:is(:hover, :focus-visible) { color: var(--qo-accent); text-decoration: underline; text-underline-offset: 0.2em; }
+.qo-footer__legal { padding-right: 3rem !important; font-size: 0.62rem; } /* clear of the round button */
+.qo-footer__legal a { display: inline; padding: 0; text-decoration: underline; text-underline-offset: 0.2em; }
+@media (min-width: 45em) {
+  .qo-footer__inner { grid-template-columns: 11rem minmax(0, 1fr); }
+  .qo-footer__links { display: flex; justify-content: center; gap: 3rem; }
+  .qo-footer__legal { grid-column: 1 / -1; }
+}
+@media (min-width: 76.25em) {
+  .qo-footer__inner { grid-template-columns: 10.3rem minmax(0, 1fr) 10.3rem; padding-inline: 1rem; }
+  .qo-footer__legal { grid-column: auto; padding: 0.15rem 0 0 !important; }
+  .qo-footer__legal span { display: block; margin-bottom: 0.3rem; }
+}
+
+/* Home: the mascot stands beside the promise */
+.qo-home h1 {
+  max-width: 14em;
+  margin: 0 0 0.55em;
+  font-size: 2.9em;
+  font-variant-caps: small-caps;
+  letter-spacing: -0.02em;
+  line-height: 0.95;
+  word-spacing: -0.06em;
+}
+.qo-home h1 + p { max-width: 34em; color: var(--qo-soft); font-size: 1.12em; }
+.qo-home .qo-mascot { float: right; width: 9.5rem; margin: -0.6rem 0 0.5rem 1.5rem; }
+.qo-home img:not(.qo-mascot) { margin-top: 0.8rem; border-radius: 0.8rem; }
+@media (max-width: 44.9em) {
+  .md-code__nav { display: none; } /* it would cover the command */
+  .qo-home h1 { font-size: 2.1em; }
+  .qo-home .qo-mascot { width: 5.2rem; margin: 0 0 0.4rem 0.8rem; }
+}

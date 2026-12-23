@@ -1,0 +1,23 @@
+{#- For search engines, which two pages say the same in two languages;
+    for chats and forums, the card shown under a shared link. -#}
+{% extends "base.html" %}
+{% block extrahead %}
+  {% set french = page and page.meta and page.meta.lang == "fr" %}
+  {% if page and page.meta and page.meta.translation %}
+    {% set other = "" if page.meta.translation == "." else page.meta.translation %}
+    <link rel="alternate" hreflang="{{ 'fr' if french else 'en' }}" href="{{ page.canonical_url }}">
+    <link rel="alternate" hreflang="{{ 'en' if french else 'fr' }}" href="{{ config.site_url }}{{ other }}">
+  {% endif %}
+  {% if page and page.canonical_url %}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ config.site_name }}">
+    <meta property="og:locale" content="{{ 'fr_FR' if french else 'en_US' }}">
+    <meta property="og:url" content="{{ page.canonical_url }}">
+    <meta property="og:title" content="{{ (page.meta.title if page.meta and page.meta.title else page.title) | e }}">
+    <meta property="og:description" content="{{ (page.meta.description if page.meta and page.meta.description else config.site_description) | e }}">
+    <meta property="og:image" content="{{ config.site_url }}assets/social-preview.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
+{% endblock %}

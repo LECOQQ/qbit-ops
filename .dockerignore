@@ -47,6 +47,10 @@ Makefile
 # Documentation and assets (README.md is kept: it is the wheel's
 # long description and poetry-core fails the build without it).
 docs
+overrides
+site
+zensical.toml
+.cache
 CHANGELOG.md
 CONTRIBUTING.md
 PHILOSOPHY.md
