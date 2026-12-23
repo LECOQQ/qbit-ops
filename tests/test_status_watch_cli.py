@@ -41,7 +41,9 @@ def _install_backend(
     monkeypatch.setattr(
         error_boundary, "load_qbit_config", lambda: make_config()
     )
-    monkeypatch.setattr(error_boundary, "create_qbit_client", lambda: client)
+    monkeypatch.setattr(
+        error_boundary, "create_qbit_client", lambda config: client
+    )
 
 
 def _stop_after_n_sleeps(
@@ -494,7 +496,7 @@ def test_watch_builds_the_client_once_across_iterations(
     )
     build_calls = 0
 
-    def _factory() -> FakeQbitClient:
+    def _factory(config: Any) -> FakeQbitClient:
         nonlocal build_calls
         build_calls += 1
         return client
@@ -536,7 +538,7 @@ def test_watch_reconnects_once_after_a_dropped_session(
     )
     build_calls = 0
 
-    def _factory() -> _ExpiringClient:
+    def _factory(config: Any) -> _ExpiringClient:
         nonlocal build_calls
         build_calls += 1
         return client
@@ -556,7 +558,62 @@ def test_watch_reconnects_once_after_a_dropped_session(
     assert rids == [0, 0], "the kept library is dropped too"
 
 
-# --- Regression: one-shot status is unaffected ------------------------
+@pytest.mark.parametrize("second_login_fails", [False, True])
+def test_watch_names_the_instance_it_reconnected_to(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    second_login_fails: bool,
+) -> None:
+    """The configuration changes while the connection is lost: what comes
+    next carries the name of the instance it was asked of."""
+    first, second = "http://first.example:8080", "http://second.example:8080"
+    configured = first
+
+    class _LostClient(FakeQbitClient):
+        def sync_maindata(self, rid: str | int = 0) -> Any:
+            nonlocal configured
+            if configured == first and rid:
+                configured = second
+                raise OSError("connection lost")
+            return super().sync_maindata(rid)
+
+    def _factory(config: Any) -> FakeQbitClient:
+        if config.host == second:
+            if second_login_fails:
+                raise OSError("no answer")
+            return FakeQbitClient(torrents=[make_torrent(hash="b" * 40)])
+        return _LostClient(
+            torrents=[
+                make_torrent(hash="a" * 40),
+                make_torrent(hash="c" * 40),
+            ]
+        )
+
+    monkeypatch.setattr(
+        error_boundary,
+        "load_qbit_config",
+        lambda: make_config(host=configured),
+    )
+    # The real factory runs: a second read of its own would reach another
+    # instance than the one named.
+    monkeypatch.setattr(
+        "qbit_ops.app_services.load_qbit_config",
+        lambda: make_config(host="http://unnamed.example:8080"),
+    )
+    monkeypatch.setattr("qbit_ops.app_services._create_qbit_client", _factory)
+    _stop_after_n_sleeps(monkeypatch, 3)
+
+    result = runner.invoke(app, ["status", "--watch", "--format", "jsonl"])
+
+    seen = [
+        (line["connection"]["host"], line["transfers"]["total"])
+        for line in map(json.loads, result.stdout.splitlines())
+    ]
+    third = None if second_login_fails else 1
+    assert seen == [(first, 2), (first, None), (second, third)]
+
+
+# --- Regression: one-shot status is unaffected------------------------
 
 
 def test_one_shot_status_table_is_unaffected_by_watch_support(

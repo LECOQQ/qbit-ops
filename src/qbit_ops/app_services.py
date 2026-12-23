@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from qbit_core.config import QbitConfig
 from qbit_core.features.status import (
     InstanceStats,
     LibraryCache,
@@ -41,10 +42,13 @@ __all__ = [
 ]
 
 
-def create_qbit_client() -> Any:
-    """Zero-arg CLI/TUI entry point: load `.env` config, then delegate to
-    `qbit_core.qbit.client.create_qbit_client(config)`."""
-    return _create_qbit_client(load_qbit_config())
+def create_qbit_client(config: QbitConfig | None = None) -> Any:
+    """CLI/TUI entry point: load `.env` config, then delegate to
+    `qbit_core.qbit.client.create_qbit_client(config)`.
+
+    A caller that shows the host passes the `config` it read it from.
+    """
+    return _create_qbit_client(config or load_qbit_config())
 
 
 @dataclass(frozen=True)
