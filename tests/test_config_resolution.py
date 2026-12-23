@@ -58,6 +58,9 @@ NAMED = _file("named")
 HOST_ONLY = "QBIT_HOST=http://project-host:1\n"
 EMPTY_PASSWORD = "QBIT_PASSWORD=\n"
 ONE = {"QBIT_USER": "shell-user"}
+OTHER_HOST = {"QBIT_HOST": "http://shell-host:1"}
+USER_HOST_LINE = "QBIT_HOST=http://user-host:1\n"
+KEY_FILE = USER_HOST_LINE + "QBIT_API_KEY=qbt_user\n"
 ALL = {
     "QBIT_HOST": "http://shell-host:1",
     "QBIT_USER": "shell-user",
@@ -81,7 +84,7 @@ def _observe(tmp_path: Path) -> dict[str, object]:
         config = load_qbit_config()
         loaded: object = [config.host, config.username, config.password]
     except ConfigError as error:
-        missing = str(error).split(": ", 1)[1].split(". Run")[0]
+        missing = str(error).split(": ", 1)[1].split(". ")[0]
         loaded = f"missing {missing}"
     labels = {
         tmp_path / "project" / ".env": "project",
@@ -299,6 +302,89 @@ SCENARIOS = {
             user=USER,
         ),
         _expected(f"missing {ALL_THREE}", None, [EXPLICIT]),
+    ),
+    "an exported host of another instance leaves the user file's login": (
+        World(shell=OTHER_HOST, user=USER),
+        _expected(
+            "missing QBIT_USER, QBIT_PASSWORD",
+            None,
+            ["QBIT_HOST:environment"],
+        ),
+    ),
+    "another instance and an exported user": (
+        World(shell={**OTHER_HOST, **ONE}, user=USER),
+        _expected(
+            "missing QBIT_PASSWORD",
+            None,
+            ["QBIT_HOST:environment", "QBIT_USER:environment"],
+        ),
+    ),
+    "another instance and an exported password": (
+        World(shell={**OTHER_HOST, "QBIT_PASSWORD": "shell-pass"}, user=USER),
+        _expected(
+            "missing QBIT_USER",
+            None,
+            ["QBIT_HOST:environment", "QBIT_PASSWORD:environment"],
+        ),
+    ),
+    "another instance and an exported key": (
+        World(shell={**OTHER_HOST, "QBIT_API_KEY": "qbt_shell"}, user=USER),
+        _expected(
+            ["http://shell-host:1", "", ""],
+            None,
+            ["QBIT_HOST:environment", "QBIT_API_KEY:environment"],
+        ),
+    ),
+    "another instance leaves the user file's key": (
+        World(shell=OTHER_HOST, user=KEY_FILE),
+        _expected(
+            f"missing {ALL_THREE.removeprefix('QBIT_HOST, ')}",
+            None,
+            ["QBIT_HOST:environment"],
+        ),
+    ),
+    "another instance leaves the named file's login": (
+        World(shell=OTHER_HOST, user=USER, named=NAMED),
+        _expected(
+            "missing QBIT_USER, QBIT_PASSWORD",
+            None,
+            [EXPLICIT, "QBIT_HOST:environment"],
+        ),
+    ),
+    "another instance than the user file, and a project file": (
+        World(
+            shell={"QBIT_HOST": "http://project-host:1"},
+            project=PROJECT,
+            user=USER,
+        ),
+        _expected(
+            "missing QBIT_USER, QBIT_PASSWORD",
+            None,
+            ["QBIT_HOST:environment"],
+            list(CONNECTION),
+        ),
+    ),
+    "the user file's instance, spelled otherwise": (
+        World(shell={"QBIT_HOST": "HTTP://USER-HOST:1/"}, user=USER),
+        _expected(
+            ["HTTP://USER-HOST:1/", "user-user", "user-pass"],
+            "user",
+            ["QBIT_HOST:environment"],
+        ),
+    ),
+    "a user file without a host names no other instance": (
+        World(shell=OTHER_HOST, user=USER.replace(USER_HOST_LINE, "")),
+        _expected(
+            ["http://shell-host:1", "user-user", "user-pass"],
+            "user",
+            ["QBIT_HOST:environment"],
+        ),
+    ),
+    "an empty exported host names no instance": (
+        World(shell={"QBIT_HOST": ""}, user=USER),
+        _expected(
+            "missing QBIT_HOST", "user", ["QBIT_HOST:environment"]
+        ),
     ),
 }
 

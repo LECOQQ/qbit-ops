@@ -74,6 +74,12 @@ against the instance, and writes them to
 when `XDG_CONFIG_HOME` is not an absolute path) with `0600` permissions (not
 [on Windows](INSTALL.md#-on-windows)).
 
+The credentials of a file belong to the host that file names. When the shell
+exports a `QBIT_HOST` for another instance, the user, password and API key of
+the file (the user file or `QBIT_OPS_ENV_FILE`) are not used: the
+configuration is incomplete, and the error names the variables to export with
+the host. A file without a host takes whatever host the shell gives.
+
 - 🔎 **The test informs, it does not forbid.** A failed connection is
   reported and the write is offered anyway: an instance that is not
   started yet is as ordinary as a typo.

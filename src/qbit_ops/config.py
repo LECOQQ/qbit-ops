@@ -92,16 +92,26 @@ def load_qbit_config() -> QbitConfig:
 
     if missing_variables:
         variables = ", ".join(missing_variables)
+        stand_in = (
+            ""
+            if api_key
+            else f" {API_KEY_VARIABLE} can stand in for {USER_VARIABLE} "
+            f"and {PASSWORD_VARIABLE}."
+        )
+        withheld = _resolve().withheld
+        if withheld is not None:
+            raise ConfigError(
+                f"Missing required environment variable(s): {variables}. "
+                f"The exported {HOST_VARIABLE} names another instance than "
+                f"{withheld}, so the credentials of that file are not used. "
+                f"Export them with {HOST_VARIABLE}, or unset "
+                f"{HOST_VARIABLE} to use the file." + stand_in
+            )
         raise ConfigError(
             "Missing required environment variable(s): "
             f"{variables}. Run 'qbit-ops init' to create "
             f"{get_user_env_file()}, or set them in the environment."
-            + (
-                ""
-                if api_key
-                else f" {API_KEY_VARIABLE} can stand in for {USER_VARIABLE} "
-                f"and {PASSWORD_VARIABLE}."
-            )
+            + stand_in
         )
 
     return QbitConfig(
@@ -176,6 +186,8 @@ class _Resolution:
     project_file: Path | None  # the `.env` of the current directory
     project_names: tuple[str, ...]  # connection names it supplied
     ignored: tuple[str, ...]  # connection names it carried, left unread
+    # The file whose credentials were left out, its host being another one.
+    withheld: Path | None
 
 
 def _resolve() -> _Resolution:
@@ -195,11 +207,16 @@ def _resolve() -> _Resolution:
     directory redefine QBIT_HOST alone and have the real credentials
     (QBIT_API_KEY, or QBIT_USER and QBIT_PASSWORD) filled in from the
     trusted user file -- silently redirecting them to another host.
+
+    For the same reason the credentials of a file never complete an
+    exported QBIT_HOST that names another instance than the file's own
+    QBIT_HOST. A file without a host names none.
     """
     added: dict[str, str] = {}
     origin: dict[str, Path] = {}
     project_file: Path | None = None
     ignored: list[str] = []
+    withheld: Path | None = None
 
     # A key from a file never wins over a username or password the shell
     # provides: the shell outranks every file.
@@ -209,7 +226,19 @@ def _resolve() -> _Resolution:
     )
 
     def take(env_file: Path, values: dict[str, str | None], connection: bool):
+        nonlocal withheld
+        file_host = normalize_value(values.get(HOST_VARIABLE) or "")
+        elsewhere = bool(file_host) and shell_host_contradicts(file_host)
         for name, value in values.items():
+            if (
+                elsewhere
+                and connection
+                and name in CONNECTION_VARIABLES
+                and name != HOST_VARIABLE
+            ):
+                if (value or "").strip() and name not in os.environ:
+                    withheld = env_file
+                continue
             if (
                 value is None
                 or name in os.environ
@@ -268,6 +297,7 @@ def _resolve() -> _Resolution:
         project_file=project_file,
         project_names=tuple(n for n in supplied if origin[n] == project_file),
         ignored=tuple(ignored),
+        withheld=withheld,
     )
 
 

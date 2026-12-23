@@ -1174,6 +1174,78 @@ def test_a_config_home_under_the_home_directory_is_followed(
     )
 
 
+def _file_for_another_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> list[object]:
+    """A complete file for one instance, the shell naming another; return
+    what each client built from it would be given."""
+    target = tmp_path / "config" / "qbit-ops" / ".env"
+    if named:
+        target = tmp_path / "named.env"
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(target))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        "QBIT_HOST=http://file.invalid:1\n"
+        "QBIT_USER=UNMISTAKABLE-file-user\n"
+        "QBIT_PASSWORD=UNMISTAKABLE-file-password\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("QBIT_HOST", "http://shell.invalid:1")
+    monkeypatch.chdir(tmp_path)
+    built: list[object] = []
+    monkeypatch.setattr(
+        "qbittorrentapi.Client",
+        lambda *args, **kwargs: built.append(kwargs),
+    )
+    return built
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["user-file", "env-file"])
+def test_the_refusal_names_the_variables_and_shows_no_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    _file_for_another_instance(tmp_path, monkeypatch, named)
+
+    with pytest.raises(ConfigError) as refusal:
+        load_qbit_config()
+
+    message = str(refusal.value)
+    for name in ("QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD", "QBIT_API_KEY"):
+        assert name in message
+    for value in ("file.invalid", "shell.invalid", "UNMISTAKABLE"):
+        assert value not in message
+    assert "qbit-ops init" not in message
+
+
+@pytest.mark.parametrize("command", ["status", "doctor"])
+def test_no_client_is_built_from_another_instances_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    built = _file_for_another_instance(tmp_path, monkeypatch, named=False)
+
+    result = CliRunner().invoke(app, [command])
+
+    assert built == []
+    assert result.exit_code == {"status": 4, "doctor": 2}[command]
+    assert "UNMISTAKABLE" not in result.stdout + result.stderr
+
+
+def test_the_mcp_server_builds_no_client_from_another_instances_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from qbit_ops.mcp import server
+
+    built = _file_for_another_instance(tmp_path, monkeypatch, named=False)
+    monkeypatch.setattr(server, "_cached_client", None)
+    monkeypatch.setattr(server, "_refused_login", None)
+
+    with pytest.raises(ConfigError):
+        server._call(lambda client: "unreached")
+
+    assert built == []
+
+
 def _write_env_file(path: Path) -> None:
     """Write a complete qbit-ops env file."""
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -23,6 +23,7 @@ from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, Static
 from textual.worker import Worker, WorkerState
+from typer.testing import CliRunner
 
 from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
 from qbit_core.errors import (
@@ -36,6 +37,7 @@ from qbit_core.features.connection_setup import (
     render_env_file,
 )
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
+from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
 from qbit_ops.tui.app import _CREDENTIALS_DROPPED_NOTE, QbitOpsTuiApp
 from qbit_ops.tui.modals.setup import SetupScreen
@@ -1585,6 +1587,48 @@ async def test_ctrl_o_reloads_the_configuration_it_wrote(
     assert not any(name in os.environ for name in CONNECTION_VARIABLES)
 
 
+async def test_a_file_for_another_instance_is_not_used_at_start_up(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`qbit-ops tui` opens the form, and only what is typed there reaches
+    the shell's host."""
+    _config_file(isolated_target, FIRST)
+    monkeypatch.setenv("QBIT_HOST", NEW_HOST)
+    wire = _Wire(monkeypatch)
+    started: dict[str, Any] = {}
+    monkeypatch.setattr(
+        "qbit_ops.tui.app.run_tui", lambda **kwargs: started.update(kwargs)
+    )
+    assert CliRunner().invoke(cli_app, ["tui"]).exit_code == 0
+    assert (started["needs_setup"], started["host"]) == (True, None)
+    app = QbitOpsTuiApp(
+        host=started["host"],
+        client_factory=started["client_factory"],
+        refresh_interval=LARGE_INTERVAL,
+        needs_setup=started["needs_setup"],
+    )
+    monkeypatch.setattr(app, "notify", lambda *args, **kwargs: None)
+
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert app._setup_screen() is not None
+        assert wire.built == []
+
+        form = _form(app)
+        form.query_one("#setup-host", Input).value = NEW_HOST
+        form.query_one("#setup-user", Input).value = NEW_USER
+        form.query_one("#setup-password", Input).value = NEW_PASSWORD
+        await pilot.pause()
+        await _press_save(app, pilot)
+        if app._setup_screen() is not None:  # confirm replacing the file
+            await _press_save(app, pilot)
+        await _settle(app, pilot)
+
+        assert wire.reads[-1] == (NEW_HOST, NEW_USER, NEW_PASSWORD, "")
+
+    assert {login[2] for login in wire.built} == {NEW_PASSWORD}
+
+
 @pytest.mark.parametrize("source", ["shell", "env-file"])
 async def test_what_outranks_the_written_file_keeps_winning_and_is_said(
     isolated_target: Path,
@@ -1592,13 +1636,15 @@ async def test_what_outranks_the_written_file_keeps_winning_and_is_said(
     monkeypatch: pytest.MonkeyPatch,
     source: str,
 ) -> None:
-    _config_file(isolated_target, FIRST)
     # The typed instance, spelled otherwise: it is not a contradiction.
     exported = "HTTP://NEW.EXAMPLE:8080/"
     if source == "shell":
+        # The file names the exported instance, so it may complete it.
+        _config_file(isolated_target, (NEW_HOST, USER, PASSWORD, ""))
         monkeypatch.setenv("QBIT_HOST", exported)
         winner: Login = (exported, USER, NEW_PASSWORD, "")
     else:
+        _config_file(isolated_target, FIRST)
         winner = FIRST
         other = tmp_path / "named.env"
         _config_file(other, FIRST)
