@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from qbit_core.errors import InvalidInputError
-from qbit_core.shared.selection import TorrentFilter
+from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
 from qbit_ops.tui.filter_form import (
     CLI_ONLY_TORRENT_FILTER_FIELDS,
     PANE_FIELDS,
@@ -17,8 +17,21 @@ from qbit_ops.tui.filter_form import (
     pane_applied_count,
     pane_has_pending_edits,
 )
+from tests.support import make_torrent
 
 _NOW = datetime(2024, 1, 1, tzinfo=UTC)
+
+# Form field, filter family, the end it bounds, the torrent key compared.
+_DATE_FIELDS = (
+    ("added_min", "added", "max", "added_on"),
+    ("added_max", "added", "min", "added_on"),
+    ("completed_at_min", "completed_at", "max", "completion_on"),
+    ("completed_at_max", "completed_at", "min", "completion_on"),
+    ("last_activity_min", "last_activity", "max", "last_activity"),
+    ("last_activity_max", "last_activity", "min", "last_activity"),
+)
+_REOPENED = _NOW + timedelta(hours=1, milliseconds=500)
+_APPLIED_AGAIN = _REOPENED + timedelta(minutes=7, milliseconds=250)
 
 
 def test_every_torrent_filter_field_is_classified_exactly_once() -> None:
@@ -191,3 +204,104 @@ def test_pane_applied_count_reads_the_applied_filter_not_the_draft() -> None:
 def test_a_pane_with_nothing_applied_counts_zero() -> None:
     assert pane_applied_count("Trackers", TorrentFilter()) == 0
     assert pane_applied_count("State", TorrentFilter()) == 0
+
+
+def _posed(name: str, typed: str, *, now: datetime = _NOW) -> TorrentFilter:
+    draft = FiltersDraft()
+    setattr(draft, name, typed)
+    return draft.to_filter(now=now)
+
+
+@pytest.mark.parametrize("typed", ["12h", "36h"])
+@pytest.mark.parametrize(("name", "family", "edge", "key"), _DATE_FIELDS)
+def test_a_reopened_date_filter_applies_the_same_selection(
+    name: str, family: str, edge: str, key: str, typed: str
+) -> None:
+    applied = _posed(name, typed)
+    bound = getattr(getattr(applied, family), edge)
+    torrents = [
+        make_torrent(**{key: int(bound.timestamp()) + offset})
+        for offset in (-1, 1)
+    ]
+    selected = [matches_cheap_filters(t, applied) for t in torrents]
+
+    draft = FiltersDraft.from_filter(applied, now=_REOPENED)
+    again = draft.to_filter(now=_APPLIED_AGAIN)
+
+    assert sorted(selected) == [False, True]
+    assert [matches_cheap_filters(t, again) for t in torrents] == selected
+    assert again == applied
+
+
+@pytest.mark.parametrize(("name", "family", "edge", "key"), _DATE_FIELDS)
+def test_a_reopened_date_never_reads_wider_than_its_bound(
+    name: str, family: str, edge: str, key: str
+) -> None:
+    applied = _posed(name, "12h")
+    bound = getattr(getattr(applied, family), edge)
+
+    text = getattr(FiltersDraft.from_filter(applied, now=_REOPENED), name)
+
+    # "At least" rounds the half second up, "within" rounds it down.
+    assert text == ("13h 1s" if name.endswith("_min") else "13h")
+    typed_back = _posed(name, text, now=_REOPENED)
+    moved = getattr(getattr(typed_back, family), edge)
+    assert moved <= bound if edge == "max" else moved >= bound
+
+
+@pytest.mark.parametrize(("name", "family", "edge", "key"), _DATE_FIELDS)
+def test_a_date_bound_ahead_of_the_clock_reopens(
+    name: str, family: str, edge: str, key: str
+) -> None:
+    applied = _posed(name, "12h")
+
+    skewed = _NOW - timedelta(days=1)
+    draft = FiltersDraft.from_filter(applied, now=skewed)
+
+    assert getattr(draft, name) == "0s"
+    assert draft.to_filter(now=skewed) == applied
+
+
+def test_editing_one_date_leaves_the_other_bounds_where_they_were() -> None:
+    applied = FiltersDraft(added_min="12h", last_activity_max="36h").to_filter(
+        now=_NOW
+    )
+    draft = FiltersDraft.from_filter(applied, now=_REOPENED)
+    draft.added_min = "2d"
+
+    edited = draft.to_filter(now=_APPLIED_AGAIN)
+
+    assert edited.added.max == _APPLIED_AGAIN - timedelta(days=2)
+    assert edited.last_activity == applied.last_activity
+
+
+def test_a_typed_date_is_checked_against_the_kept_one() -> None:
+    applied = FiltersDraft(added_min="36h").to_filter(now=_NOW)
+    draft = FiltersDraft.from_filter(applied, now=_REOPENED)
+    draft.added_max = "12h"
+
+    with pytest.raises(InvalidInputError):
+        draft.to_filter(now=_APPLIED_AGAIN)
+
+
+@pytest.mark.parametrize(("name", "family", "edge", "key"), _DATE_FIELDS)
+def test_only_an_edited_date_shows_as_pending(
+    name: str, family: str, edge: str, key: str
+) -> None:
+    applied = _posed(name, "12h")
+    draft = FiltersDraft.from_filter(applied, now=_NOW)
+
+    # `pane_has_pending_edits` runs long after `_NOW`, as the clock does.
+    assert not pane_has_pending_edits("Measures", draft, applied)
+    setattr(draft, name, "2d")
+    assert pane_has_pending_edits("Measures", draft, applied)
+    setattr(draft, name, "")
+    assert pane_has_pending_edits("Measures", draft, applied)
+
+    setattr(draft, name, "36h")
+    committed = draft.to_filter(now=_REOPENED)
+    draft.keep_dates(committed)
+
+    assert not pane_has_pending_edits("Measures", draft, committed)
+    assert draft.to_filter(now=_APPLIED_AGAIN) == committed
+    assert pane_has_pending_edits("Measures", FiltersDraft(), committed)

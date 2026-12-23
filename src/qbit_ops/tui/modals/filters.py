@@ -268,6 +268,8 @@ class FiltersScreen(QbitModal):
         app = cast("QbitOpsTuiApp", self.app)
         app.controller.set_filters(filters)
         self._applied = filters
+        # A second Apply of the same text must return the same bounds.
+        draft.keep_dates(filters)
         app._render_filter_summary()
         app._render_table()
         app._render_details_panels()
