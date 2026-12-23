@@ -24,7 +24,6 @@ shell, not just the command -- see the module docstring of
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +31,7 @@ from typing import Any
 
 from qbit_core.features.status import shown_host
 from qbit_core.shared.private_file import write_private_text
+from qbit_ops.config import xdg_base_directory
 
 __all__ = [
     "InstanceVocabulary",
@@ -60,8 +60,7 @@ class InstanceVocabulary:
 
 def cache_file_path() -> Path:
     """Return the completion cache file, in the user's cache directory."""
-    configured = Path(os.environ.get("XDG_CACHE_HOME", ""))
-    root = configured if configured.is_absolute() else Path.home() / ".cache"
+    root = xdg_base_directory("XDG_CACHE_HOME", ".cache")
     return root / CACHE_DIRECTORY / CACHE_FILENAME
 
 

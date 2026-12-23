@@ -54,6 +54,7 @@ __all__ = [
     "ConfigError",
     "load_qbit_config",
     "get_user_env_file",
+    "xdg_base_directory",
     "collect_masking_sources",
     "describe_connection_config_source",
     "load_small_caps_titles_preference",
@@ -381,14 +382,18 @@ def _get_default_env_files() -> list[Path]:
 
 def get_user_env_file() -> Path:
     """Return the user-level qbit-ops env file path."""
-    xdg_config_home = os.getenv("XDG_CONFIG_HOME")
-    config_home = (
-        Path(xdg_config_home).expanduser()
-        if xdg_config_home
-        else Path.home() / ".config"
-    )
-
+    config_home = xdg_base_directory("XDG_CONFIG_HOME", ".config")
     return config_home / APP_CONFIG_DIR / PROJECT_ENV_FILE
+
+
+def xdg_base_directory(variable: str, fallback: str) -> Path:
+    """The XDG base directory `variable` names, else `~/<fallback>`.
+
+    The specification has a relative value ignored: it would follow the
+    working directory. `~` is expanded first.
+    """
+    configured = Path(os.path.expanduser(os.environ.get(variable, "")))
+    return configured if configured.is_absolute() else Path.home() / fallback
 
 
 def describe_connection_config_source() -> Path | None:
