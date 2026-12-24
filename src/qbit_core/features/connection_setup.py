@@ -9,6 +9,7 @@ Prompting and rendering stay in the two façades.
 from __future__ import annotations
 
 import errno
+import os
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -185,7 +186,9 @@ def write_connection_env_file(
     A write that the folder or a mount refuses raises an `OSError` of the
     same class that names the folder and a way out.
     """
-    if target.exists() and not force:
+    # Unlike `Path.exists`, does not raise in a folder that cannot be entered:
+    # the write does, and says so.
+    if os.path.exists(target) and not force:
         raise EnvFileExistsError(target)
 
     try:
