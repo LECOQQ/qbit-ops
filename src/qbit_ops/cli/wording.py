@@ -112,6 +112,10 @@ _REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
         "--no-tracker cannot be combined with --tracker-health: a torrent "
         "with no tracker has no tracker health."
     ),
+    RefusalCode.NO_TRACKER_WITH_UNREGISTERED: lambda _: (
+        "--no-tracker cannot be combined with --unregistered: a torrent with "
+        "no tracker is not unregistered from one."
+    ),
     RefusalCode.INVALID_NAME_PATTERN: lambda details: (
         f"--name-regex is not a valid regular expression: {details['reason']}."
     ),
@@ -127,7 +131,7 @@ _REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
     RefusalCode.NO_SELECTOR: lambda _: (
         "Provide --hash, --all, or at least one filter (--category, "
         "--state, --tracker, --completed, --incomplete, --active, "
-        "--inactive, --stalled, --errored)."
+        "--inactive, --stalled, --errored, --unregistered)."
     ),
     RefusalCode.SEARCH_NEEDS_NO_TRACKER: lambda details: (
         "torrents search does not support tracker-derived filters "

@@ -191,6 +191,7 @@ def test_default_filter_is_empty() -> None:
         TorrentFilter(trackers_excluded=("tracker.example",)),
         TorrentFilter(has_trackers=False),
         TorrentFilter(tracker_health=("critical",)),
+        TorrentFilter(unregistered=True),
     ],
 )
 def test_every_single_field_makes_a_filter_non_empty(
@@ -237,6 +238,7 @@ def test_is_empty_covers_every_declared_field() -> None:
         "trackers_excluded",
         "has_trackers",
         "tracker_health",
+        "unregistered",
     }
 
     assert {f.name for f in fields(TorrentFilter)} == covered
@@ -293,6 +295,7 @@ _NON_DEFAULT_VALUE_BY_FIELD: dict[str, Any] = {
     "trackers_excluded": ("tracker.example",),
     "has_trackers": False,
     "tracker_health": ("critical",),
+    "unregistered": True,
 }
 
 

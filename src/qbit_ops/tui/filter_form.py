@@ -6,11 +6,11 @@ that must be able to disagree -- a plain dataclass of strings compared
 against another is what makes that comparison possible without
 touching a single widget.
 
-Every one of `TorrentFilter`'s 27 fields is reachable here except the
-three `INSPECTION_ONLY_FILTER_FIELDS`, which the `Trackers` pane
+Every one of `TorrentFilter`'s 28 fields is reachable here except the
+four `INSPECTION_ONLY_FILTER_FIELDS`, which the `Trackers` pane
 declares CLI-only instead of exposing (see `PANE_FIELDS` and
 `CLI_ONLY_TORRENT_FILTER_FIELDS` below; `tests/test_tui_filter_form.py`
-derives the 27 from `dataclasses.fields(TorrentFilter)`, so a field
+derives the 28 from `dataclasses.fields(TorrentFilter)`, so a field
 added there cannot be silently left unclassified).
 """
 
@@ -121,7 +121,7 @@ class FiltersDraft:
     last_activity_max: str = ""
     seeded_for: str = ""
 
-    # -- trackers (the one exposed field; the other three are CLI-only)
+    # -- trackers (the one exposed field; the other four are CLI-only)
     no_trackers: bool = False
 
     def __post_init__(self) -> None:
@@ -374,6 +374,7 @@ CLI_ONLY_TORRENT_FILTER_FIELDS: tuple[str, ...] = (
     "trackers",
     "trackers_excluded",
     "tracker_health",
+    "unregistered",
 )
 
 

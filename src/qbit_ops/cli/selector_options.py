@@ -441,6 +441,18 @@ TrackerHealthOption = Annotated[
         autocompletion=complete_choices(TRACKER_HEALTH_FILTER_VALUES),
     ),
 ]
+UnregisteredOption = Annotated[
+    bool,
+    typer.Option(
+        "--unregistered",
+        help=(
+            "Only torrents their tracker no longer registers: every enabled "
+            "tracker refuses them with a known message. With --tracker, only "
+            "that tracker is judged, and the torrent may still work on "
+            "another one."
+        ),
+    ),
+]
 
 # --- privacy ----------------------------------------------------------------
 
@@ -590,6 +602,7 @@ def build_filter_from_options(
     exclude_tracker: list[str] = [],  # noqa: B006
     no_tracker: bool = False,
     tracker_health: list[str] = [],  # noqa: B006
+    unregistered: bool = False,
     completed: bool = False,
     incomplete: bool = False,
     active: bool = False,
@@ -643,6 +656,7 @@ def build_filter_from_options(
             trackers_excluded=exclude_tracker,
             has_trackers=False if no_tracker else None,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             completed=completed,
             incomplete=incomplete,
             active=active,

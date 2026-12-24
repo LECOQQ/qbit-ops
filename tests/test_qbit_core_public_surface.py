@@ -143,6 +143,10 @@ _FROZEN_SURFACE: dict[str, str] = {
         read_transfer_settings set_alternative_limits set_alternative_mode
         set_global_limits
     """,
+    "qbit_core.features.unregistered": """
+        KNOWN_UNREGISTERED_MESSAGES UnregisteredMessage are_unregistered
+        is_unregistered_message
+    """,
     "qbit_core.features.version": """
         VersionReport collect_version_report version_report_to_json_dict
     """,

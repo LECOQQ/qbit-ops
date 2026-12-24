@@ -121,6 +121,7 @@ from qbit_ops.cli.selector_options import (
     ThrottleHashOption,
     TrackerHealthOption,
     TrackerOption,
+    UnregisteredOption,
     UploadedMaxOption,
     UploadedMinOption,
     UploadLimitOption,
@@ -176,6 +177,7 @@ def _build_selection_request(
     exclude_tracker: list[str],
     no_tracker: bool,
     tracker_health: list[str],
+    unregistered: bool,
     private: bool | None,
     ratio_min: str | None,
     ratio_max: str | None,
@@ -226,6 +228,7 @@ def _build_selection_request(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -450,6 +453,7 @@ def list_qbit_torrents(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -540,6 +544,7 @@ def list_qbit_torrents(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             tracker=tracker,
             completed=completed,
             incomplete=incomplete,
@@ -644,6 +649,7 @@ def show_torrent_stats(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -704,6 +710,7 @@ def show_torrent_stats(
         exclude_tracker=exclude_tracker,
         no_tracker=no_tracker,
         tracker_health=tracker_health,
+        unregistered=unregistered,
         private=private,
         ratio_min=ratio_min,
         ratio_max=ratio_max,
@@ -847,6 +854,7 @@ def inspect_qbit_torrent(
     tracker: TrackerOption = [],  # noqa: B006
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
+    unregistered: UnregisteredOption = False,
     completed: CompletedOption = False,
     incomplete: IncompleteOption = False,
     active: ActiveOption = False,
@@ -906,6 +914,7 @@ def inspect_qbit_torrent(
             tracker=tracker,
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
+            unregistered=unregistered,
             completed=completed,
             incomplete=incomplete,
             active=active,
@@ -1048,6 +1057,7 @@ def search_qbit_torrents(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     completed: CompletedOption = False,
     incomplete: IncompleteOption = False,
     active: ActiveOption = False,
@@ -1093,8 +1103,9 @@ def search_qbit_torrents(
 
     A filter narrows the corpus searched; it never widens it, and a
     filter from `INSPECTION_ONLY_FILTER_FIELDS` (`--tracker`,
-    `--exclude-tracker`, `--tracker-health`) is refused before any
-    qBittorrent call -- use `torrents list` for those criteria instead.
+    `--exclude-tracker`, `--tracker-health`, `--unregistered`) is refused
+    before any qBittorrent call -- use `torrents list` for those criteria
+    instead.
     Costs exactly one `torrents_info()` regardless of corpus size. To
     act on a result, copy its hash and pass it to the mutating command
     you want (`torrents pause --hash ...`); `search` never produces a
@@ -1119,6 +1130,7 @@ def search_qbit_torrents(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             completed=completed,
             incomplete=incomplete,
             active=active,
@@ -1193,6 +1205,7 @@ def pause(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1247,6 +1260,7 @@ def pause(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1301,6 +1315,7 @@ def resume(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1355,6 +1370,7 @@ def resume(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1409,6 +1425,7 @@ def start(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1463,6 +1480,7 @@ def start(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1517,6 +1535,7 @@ def reannounce(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1571,6 +1590,7 @@ def reannounce(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1625,6 +1645,7 @@ def delete(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1711,6 +1732,7 @@ def delete(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1778,6 +1800,7 @@ def category_set(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1838,6 +1861,7 @@ def category_set(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1894,6 +1918,7 @@ def category_clear(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1949,6 +1974,7 @@ def category_clear(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -2007,6 +2033,7 @@ def tag_add(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2068,6 +2095,7 @@ def tag_add(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -2127,6 +2155,7 @@ def tag_remove(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2189,6 +2218,7 @@ def tag_remove(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -2246,6 +2276,7 @@ def throttle(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2312,6 +2343,7 @@ def throttle(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             tracker_health=tracker_health,
+            unregistered=unregistered,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,

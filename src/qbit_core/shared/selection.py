@@ -433,6 +433,7 @@ class TorrentFilter:
     trackers_excluded: tuple[str, ...] = ()
     has_trackers: bool | None = None
     tracker_health: tuple[str, ...] = ()
+    unregistered: bool = False
 
     @property
     def is_empty(self) -> bool:
@@ -468,6 +469,7 @@ INSPECTION_ONLY_FILTER_FIELDS: tuple[str, ...] = (
     "trackers",
     "trackers_excluded",
     "tracker_health",
+    "unregistered",
 )
 
 
@@ -640,6 +642,12 @@ def validate_torrent_filter(filters: TorrentFilter) -> None:
         raise InvalidInputError(
             "A torrent with no tracker has no tracker health.",
             code=RefusalCode.NO_TRACKER_WITH_HEALTH,
+        )
+
+    if filters.has_trackers is False and filters.unregistered:
+        raise InvalidInputError(
+            "A torrent with no tracker is not unregistered from one.",
+            code=RefusalCode.NO_TRACKER_WITH_UNREGISTERED,
         )
 
     if filters.name_regex is not None:
@@ -1159,6 +1167,7 @@ def torrent_filter_to_dict(filters: TorrentFilter) -> dict[str, Any]:
         "trackers_excluded": list(filters.trackers_excluded),
         "has_trackers": filters.has_trackers,
         "tracker_health": list(filters.tracker_health),
+        "unregistered": filters.unregistered,
     }
 
 
@@ -1226,6 +1235,8 @@ def describe_torrent_filter(filters: TorrentFilter) -> str:
     _append_values(parts, "tracker", filters.trackers)
     _append_values(parts, "exclude-tracker", filters.trackers_excluded)
     _append_values(parts, "tracker-health", filters.tracker_health)
+    if filters.unregistered:
+        parts.append("unregistered")
     if filters.has_trackers is not None:
         parts.append("has-tracker" if filters.has_trackers else "no-tracker")
 

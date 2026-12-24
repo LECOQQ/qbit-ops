@@ -84,6 +84,7 @@ from qbit_ops.cli.selector_options import (
     TagAllOption,
     TagOption,
     TrackerHealthOption,
+    UnregisteredOption,
     UploadedMaxOption,
     UploadedMinOption,
     build_filter_from_options,
@@ -377,6 +378,7 @@ def list_trackers(
     state: StateOption = [],  # noqa: B006
     tracker: ReportTrackerOption = None,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
+    unregistered: UnregisteredOption = False,
     completed: CompletedOption = False,
     incomplete: IncompleteOption = False,
     active: ActiveOption = False,
@@ -492,6 +494,7 @@ def list_trackers(
             exclude_state=exclude_state,
             tracker=[] if tracker is None else [tracker],
             tracker_health=tracker_health,
+            unregistered=unregistered,
             completed=completed,
             incomplete=incomplete,
             active=active,
@@ -558,6 +561,7 @@ def trackers_status_command(
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
     state: StateOption = [],  # noqa: B006
     tracker: ReportTrackerOption = None,
+    unregistered: UnregisteredOption = False,
     completed: CompletedOption = False,
     incomplete: IncompleteOption = False,
     active: ActiveOption = False,
@@ -629,6 +633,7 @@ def trackers_status_command(
             state=state,
             exclude_state=exclude_state,
             tracker=[] if tracker is None else [tracker],
+            unregistered=unregistered,
             completed=completed,
             incomplete=incomplete,
             active=active,
