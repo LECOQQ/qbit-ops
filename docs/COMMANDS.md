@@ -357,6 +357,7 @@ SELECT ──► INSPECT ──► PLAN ──► APPLY
 | `--tracker HOST` | Repeatable. Announces to one of these trackers, matched on `host[:port]`. |
 | `--tracker-health VERDICT` | Repeatable. This torrent's **own** endpoints aggregate to that verdict: `healthy`, `warning`, `critical`, `disabled` or `unknown`. |
 | `--no-tracker` | Has **no configured tracker** -- read from the bulk listing's tracker count, so DHT/PeX/LSD never count as one. |
+| `--unregistered` | Every enabled tracker refuses the torrent with a **known message** saying it is not registered. |
 
 `--tracker-health` asks about *this torrent's* trackers, not about a
 tracker in general. A torrent on three trackers of which one is dead is
@@ -380,6 +381,29 @@ qbit-ops explain torrent --hash <one of them>   # same verdict, with evidence
 
 `--no-tracker` and `--tracker-health` together are refused before any
 API call: a torrent with no tracker has no tracker health.
+
+`--unregistered` is the tracker's own verdict, narrower than a tracker
+that fails. The messages are a closed list, each as public tracker
+software writes it (`qbit_core.features.unregistered`), compared whole,
+case and spacing aside. A refused passkey, a tracker that is down, a
+torrent awaiting approval or a wording qbit-ops does not know stays a
+failure. One tracker that works, or has not been contacted yet, keeps the
+torrent out; disabled trackers and DHT/PeX/LSD count for nothing.
+
+With `--tracker`, only the named tracker is judged: the torrent may still
+work on another one, and `delete` removes it all the same. Leave
+`--tracker` out to select only what no tracker registers.
+
+```bash
+qbit-ops torrents list --unregistered
+qbit-ops torrents delete --unregistered --dry-run
+```
+
+`explain torrent` reports such a torrent as unregistered, whether it is
+seeding, downloading, stalled or fetching metadata, and `explain tracker`
+counts the torrents it no longer registers. Both quote the message and
+suggest a previewed `torrents delete`. `--no-tracker` and
+`--unregistered` together are refused.
 
 **Exclusions** -- every family has one: `--exclude-category`,
 `--exclude-tag`, `--exclude-state`, `--exclude-save-path`,
@@ -476,14 +500,14 @@ character in a name is shown, never written as such. `--limit` applies,
 ### Cost
 
 One listing call, then the cheap filters, and only then, if you asked
-for `--tracker`, `--exclude-tracker` or `--tracker-health`, the trackers
-of the surviving torrents. qBittorrent sends them with a listing when it
+for `--tracker`, `--exclude-tracker`, `--tracker-health` or
+`--unregistered`, the trackers of the surviving torrents. qBittorrent sends them with a listing when it
 can; an older server takes one tracker lookup per surviving torrent, and
 filtering first is what keeps that count proportional to your selection
 instead of your whole instance. `--no-tracker` needs no lookup at all.
 
-Combining them costs nothing extra: `--tracker` and `--tracker-health`
-are both answered from that single pass, never from two.
+Combining them costs nothing extra: `--tracker`, `--tracker-health` and
+`--unregistered` are answered from that single pass, never from two.
 
 ### Sorting `torrents list`
 
@@ -554,11 +578,17 @@ three declared options there, but every one of them is **refused**
 before any qBittorrent call rather than applied -- see "Finding a
 torrent by name" below.
 
+`--unregistered` is offered on `torrents list`, `torrents stats`,
+`torrents inspect`, `trackers list`, `trackers status` and every
+torrent-level mutation above. The tracker operations do not take it, and
+`torrents search` refuses it like the other tracker filters.
+
 The same filters always select the same torrents, whichever command
 consumes them -- listing, inspecting or mutating.
 
 The tracker operations accept every filter **except** the tracker
-family (`--tracker`, `--exclude-tracker`, `--no-tracker`). On those
+family (`--tracker`, `--exclude-tracker`, `--no-tracker`,
+`--unregistered`). On those
 commands `--tracker`, `--source` or the old passkey already names what is
 acted on, so a second tracker notion on the same line would be
 ambiguous.
