@@ -406,6 +406,9 @@ TRACKER_READS: dict[str, Callable[[FakeQbitClient], Any]] = {
     "torrents list --tracker": lambda client: select_torrents(
         client, _BY_TRACKER
     ),
+    "torrents list --unregistered": lambda client: select_torrents(
+        client, TorrentFilter(unregistered=True)
+    ),
     "trackers list and status": lambda client: collect_tracker_status(
         client, TorrentFilter()
     ),
