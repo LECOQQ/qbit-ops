@@ -218,8 +218,8 @@ jobs:
             tests/test_tui_tab_bar.py
             tests/test_usage_exit_codes_cli.py
             tests/test_version_cli.py
-            # Writing the connection file; the neighbours of these tests
-            # assert POSIX modes and links.
+            # Writing the connection file. Their neighbours are not run here:
+            # they assert POSIX modes (the written file's among them) and links.
             tests/test_connection_setup.py::test_the_written_key_file_has_only_the_key_and_the_host
             tests/test_connection_setup.py::test_switching_back_to_a_password_drops_the_old_key
             tests/test_connection_setup.py::test_a_written_value_is_read_back_unchanged
@@ -234,9 +234,16 @@ jobs:
             tests/test_tui_setup.py::test_a_successful_form_writes_and_then_shows_the_library
             tests/test_tui_setup.py::test_windows_setup_writes_the_file_and_promises_no_mode
           )
+          # Not run here:
+          # - `doctor` cuts a path as long as a Windows temporary folder in
+          #   its table, on any system; `--format json` gives it whole;
+          # - Windows holds no file whose name has a control character, so
+          #   the archive case alone plays that check.
           poetry run pytest -n auto \
             -m "not docker and not network and not image and not install" \
-            "${tests[@]}"
+            "${tests[@]}" \
+            --deselect tests/test_doctor_cli.py::test_the_table_says_why_the_credentials_of_a_file_are_left_out \
+            --deselect "tests/test_torrents_import_cli.py::test_import_failure_text_shows_control_characters_visibly[folder]"
 
       - name: Check that the CLI entrypoint responds
         run: poetry run qbit-ops --help

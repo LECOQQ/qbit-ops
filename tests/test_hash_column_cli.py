@@ -207,7 +207,9 @@ def test_a_long_name_does_not_cost_a_table_its_borders(
 ) -> None:
     out = _run(runner, configure_qbit_backend, monkeypatch, command, 120)
 
-    assert "┃" in out, out
+    # Rich draws thin borders on a legacy Windows console.
+    border = "│" if rendering.console.legacy_windows else "┃"
+    assert border in out, out
     assert LONG_NAMES[0] not in out
     for value in (FIRST_HASH, *_SHORT_VALUES[command]):
         assert value in out, out

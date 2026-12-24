@@ -381,17 +381,30 @@ def test_import_pending_torrents_are_reported_and_exit_non_zero(
     assert result.exit_code == ExitCode.ERROR
 
 
+@pytest.mark.parametrize("source", ["folder", "archive"])
 def test_import_failure_text_shows_control_characters_visibly(
     runner: CliRunner,
     configure_qbit_backend,
     tmp_path: Path,
+    source: str,
 ) -> None:
-    _write_torrent(tmp_path, "a\x1b[31mb\nImport incomplete: 99 of 99")
+    """Windows holds no file of such a name, but an archive can."""
+    name = "a\x1b[31mb\nImport incomplete: 99 of 99"
+    if source == "folder":
+        _write_torrent(tmp_path, name)
+        path = tmp_path
+    else:
+        path = tmp_path / "archive.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(f"{name}.torrent", _build_torrent(name))
     configure_qbit_backend(client=FakeQbitClient(torrents_add_answer="Fails."))
 
     result = runner.invoke(
-        app, ["torrents", "import", str(tmp_path), "--no-dry-run", "--yes"]
+        app, ["torrents", "import", str(path), "--no-dry-run", "--yes"]
     )
+
+    # The failing entry is named, so the two checks below look at it.
+    assert "Import incomplete: 99" in result.stderr
 
     assert "\x1b" not in result.stderr
     assert not any(

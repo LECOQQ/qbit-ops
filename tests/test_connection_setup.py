@@ -102,9 +102,9 @@ def test_build_connection_config_rejects_a_key_that_cannot_be_a_header(
     assert key not in str(refusal.value)
 
 
-def test_the_written_key_file_has_only_the_key_and_the_host(
+def _write_a_key_file_over_a_password_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv(APP_ENV_FILE_VARIABLE, raising=False)
     for variable in CONNECTION_VARIABLES:
@@ -118,13 +118,28 @@ def test_the_written_key_file_has_only_the_key_and_the_host(
         build_connection_config(host="http://h:1", api_key=_KEY),
         force=True,
     )
+    return target
+
+
+def test_the_written_key_file_has_only_the_key_and_the_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _write_a_key_file_over_a_password_one(tmp_path, monkeypatch)
 
     assigned = [
         line.split("=", 1)[0] for line in target.read_text().splitlines()
     ]
     assert assigned == ["QBIT_HOST", "QBIT_API_KEY"]
-    assert _file_mode(target) == ENV_FILE_MODE
     assert load_qbit_config().api_key == _KEY
+
+
+def test_the_written_key_file_is_limited_to_its_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """POSIX only: Windows has no file mode."""
+    target = _write_a_key_file_over_a_password_one(tmp_path, monkeypatch)
+
+    assert _file_mode(target) == ENV_FILE_MODE
 
 
 def test_switching_back_to_a_password_drops_the_old_key(
