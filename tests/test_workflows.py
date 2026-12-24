@@ -171,7 +171,7 @@ def test_every_test_listed_for_windows_exists() -> None:
     )
 
     assert listed
-    assert job.count("--deselect ") == 2
+    assert job.count("--deselect ") == 1
     assert len(listed) == len(set(listed))
     for entry in listed:
         name, _, node = entry.partition("::")

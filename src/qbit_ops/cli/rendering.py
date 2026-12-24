@@ -988,8 +988,9 @@ def render_doctor_table(report: DoctorReport) -> None:
         )
         table.add_column("Code")
         table.add_column("Status")
-        table.add_column("Message")
-        table.add_column("Remediation")
+        # A path is one word, to be read whole: fold it rather than cut it.
+        table.add_column("Message", overflow="fold")
+        table.add_column("Remediation", overflow="fold")
 
         for check in report.checks:
             if check.section != section:

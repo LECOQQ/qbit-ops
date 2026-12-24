@@ -114,11 +114,18 @@ def test_local_configuration_failure_exits_two(
     assert payload["checks"][0]["status"] == "fail"
 
 
-def test_the_table_says_why_the_credentials_of_a_file_are_left_out(
-    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+# One word longer than a column of the doctor table, short enough for the
+# 260 characters of a Windows path.
+_LONG_FOLDER = "a-long-folder-name-" * 5
+_MESSAGE_COLUMN = 3
+_REMEDIATION_COLUMN = 4
+
+
+def _write_env_file_in_a_long_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / _LONG_FOLDER))
     monkeypatch.delenv(APP_ENV_FILE_VARIABLE, raising=False)
     for variable in CONNECTION_VARIABLES:
         monkeypatch.delenv(variable, raising=False)
@@ -130,15 +137,10 @@ def test_the_table_says_why_the_credentials_of_a_file_are_left_out(
         'QBIT_PASSWORD="UNMISTAKABLE-file-pw"\n',
         encoding="utf-8",
     )
-    monkeypatch.setenv("QBIT_HOST", "http://shell.example:8080")
 
-    report = json.loads(
-        runner.invoke(app, ["doctor", "--format", "json"]).stdout
-    )
-    table = runner.invoke(app, ["doctor"]).stdout
 
-    check = report["checks"][0]
-    assert check["remediation"] == check["detail"]
+def _cfg001_cell(table: str, column: int) -> str:
+    """A cell of the CFG001 row, its folded lines joined, without spaces."""
     cells: list[str] = []
     in_row = False
     for line in ANSI_ESCAPE_PATTERN.sub("", table).splitlines():
@@ -149,11 +151,56 @@ def test_the_table_says_why_the_credentials_of_a_file_are_left_out(
         if columns[1].strip():
             in_row = columns[1].strip() == "CFG001"
         if in_row:
-            cells.append(columns[4])
-    shown = "".join("".join(cells).split())
+            cells.append(columns[column])
+    return "".join("".join(cells).split())
+
+
+@pytest.mark.parametrize("width", [80, 200])
+def test_the_table_says_why_the_credentials_of_a_file_are_left_out(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    width: int,
+) -> None:
+    monkeypatch.setattr(m.console, "width", width)
+    _write_env_file_in_a_long_folder(monkeypatch, tmp_path)
+    monkeypatch.setenv("QBIT_HOST", "http://shell.example:8080")
+
+    report = json.loads(
+        runner.invoke(app, ["doctor", "--format", "json"]).stdout
+    )
+    table = runner.invoke(app, ["doctor"]).stdout
+
+    check = report["checks"][0]
+    assert check["remediation"] == check["detail"]
+    assert _LONG_FOLDER in check["remediation"]
+    shown = _cfg001_cell(table, _REMEDIATION_COLUMN)
     assert shown == "".join(check["remediation"].split())
     for value in ("file.example", "shell.example", "UNMISTAKABLE"):
         assert value not in table
+
+
+@pytest.mark.parametrize("width", [80, 200])
+def test_the_table_shows_the_loaded_file_whole(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    width: int,
+) -> None:
+    monkeypatch.setattr(m.console, "width", width)
+    _write_env_file_in_a_long_folder(monkeypatch, tmp_path)
+    configure_qbit_backend(client=_healthy_client())
+
+    report = json.loads(
+        runner.invoke(app, ["doctor", "--format", "json"]).stdout
+    )
+    table = runner.invoke(app, ["doctor"]).stdout
+
+    message = report["checks"][0]["message"]
+    assert _LONG_FOLDER in message
+    shown = _cfg001_cell(table, _MESSAGE_COLUMN)
+    assert shown == "".join(message.split())
 
 
 def test_unreachable_qbittorrent_exits_two(
