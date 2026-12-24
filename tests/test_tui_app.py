@@ -32,13 +32,16 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import re
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import sleep
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 import pytest
 from rich.cells import cell_len
@@ -76,6 +79,7 @@ from qbit_core.features.torrents import CategoryNotFoundError
 from qbit_core.shared.selection import TorrentFilter
 from qbit_core.shared.sorting import SortDirection, SortField, SortOrder
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.app_services import create_qbit_client
 from qbit_ops.tui.app import (
     SEARCH_DEBOUNCE_SECONDS,
     ActionsScreen,
@@ -143,7 +147,7 @@ from qbit_ops.tui.widgets.status_bar import (
     FooterTotal,
     GlobalRateDisplay,
 )
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_config, make_torrent
 
 pytestmark = pytest.mark.tui
 
@@ -9808,3 +9812,138 @@ async def test_reopening_a_date_filter_and_applying_it_changes_nothing(
         await pilot.pause()
         pending, tabs = marks()
         assert pending != "" and "*" in tabs
+
+
+_BODY_MARKER = "UNMISTAKABLE-BODY-OF-A-PROXY-PAGE"
+
+
+class _FakeWebApi:
+    """A WebUI on 127.0.0.1 whose `broken` paths answer 200 with a page."""
+
+    ANSWERS: dict[str, object] = {
+        "auth/login": "Ok.",
+        "app/version": "v5.0.0",
+        "app/webapiVersion": "2.11.0",
+        "transfer/info": {"dl_info_speed": 0, "up_info_speed": 0},
+        "sync/maindata": {"rid": 1, "full_update": True, "torrents": {}},
+        "torrents/info": [make_torrent()],
+        "torrents/trackers": [],
+    }
+
+    def __init__(self) -> None:
+        self.broken: set[str] = set()
+        web = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            def _answer(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = urlsplit(self.path).path.removeprefix("/api/v2/")
+                body = web.ANSWERS.get(path, "")
+                text = body if isinstance(body, str) else json.dumps(body)
+                if path in web.broken:
+                    text = f"<html>{_BODY_MARKER}</html>"
+                data = text.encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+
+            do_GET = do_POST = do_HEAD = _answer
+
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.host = f"http://127.0.0.1:{self.server.server_port}"
+
+
+@pytest.fixture
+def web_api() -> Iterator[_FakeWebApi]:
+    web = _FakeWebApi()
+    threading.Thread(target=web.server.serve_forever, daemon=True).start()
+    yield web
+    web.server.shutdown()
+    web.server.server_close()
+
+
+def _web_app(web: _FakeWebApi) -> QbitOpsTuiApp:
+    return QbitOpsTuiApp(
+        client_factory=lambda: create_qbit_client(make_config(host=web.host)),
+        host=web.host,
+        refresh_interval=3600,
+        system_clipboard_copy=lambda _text: True,
+    )
+
+
+def _screen_text(app: QbitOpsTuiApp) -> str:
+    return " ".join(
+        str(widget.render()) for widget in app.screen.query(Static)
+    )
+
+
+async def test_a_page_in_place_of_the_listing_keeps_the_screen_and_recovers(
+    web_api: _FakeWebApi,
+) -> None:
+    app = _web_app(web_api)
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        table = app.query_one("#torrents", DataTable)
+        assert table.row_count == 1
+
+        web_api.broken = {"transfer/info"}
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+
+        state = app.controller.state
+        assert state.connection is ConnectionState.RECONNECTING
+        assert state.stale
+        assert table.row_count == 1
+        banner = str(app.query_one("#banner", ConnectionBanner).render())
+        assert "could not be read" in banner
+        assert _BODY_MARKER not in _screen_text(app)
+
+        web_api.broken = set()
+        app._start_periodic_refresh()
+        await _settle(app, pilot)
+        assert state.connection is ConnectionState.CONNECTED
+        assert not state.stale
+
+
+async def test_a_page_in_place_of_the_trackers_does_not_halt_the_app(
+    web_api: _FakeWebApi,
+) -> None:
+    app = _web_app(web_api)
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        web_api.broken = {"torrents/trackers"}
+
+        await pilot.press("enter")
+        await _settle(app, pilot)
+
+        assert app.controller.state.connection is not ConnectionState.HALTED
+        assert app.controller.state.focused_tracker_fetch_failed
+        assert _BODY_MARKER not in _screen_text(app)
+
+
+async def test_a_page_in_place_of_the_preview_read_is_not_quoted(
+    web_api: _FakeWebApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _web_app(web_api)
+    notices: list[str] = []
+    monkeypatch.setattr(
+        app, "notify", lambda message, **_: notices.append(str(message))
+    )
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        web_api.broken = {"torrents/info"}
+
+        app._open_preview_for_action("pause", (make_torrent()["hash"],))
+        await _settle(app, pilot)
+
+        assert not isinstance(app.screen, PreviewScreen)
+        assert any("could not be read" in notice for notice in notices)
+        assert not any(_BODY_MARKER in notice for notice in notices)
