@@ -58,6 +58,7 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
 )
 from qbit_core.qbit.client import (
+    UNREADABLE_ANSWER_MESSAGE,
     failure_text,
     is_refused_login,
     is_unreadable_answer,
@@ -1786,7 +1787,6 @@ def _classify_failure(error: Exception) -> RecoverableFailure | None:
     """`classify_recoverable_qbit_failure`, plus an unreadable answer."""
     if is_unreadable_answer(error):
         return RecoverableFailure(
-            "qbittorrent_unavailable",
-            "The answer from the address in QBIT_HOST could not be read.",
+            "qbittorrent_unavailable", UNREADABLE_ANSWER_MESSAGE
         )
     return classify_recoverable_qbit_failure(error)

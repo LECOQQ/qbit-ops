@@ -60,7 +60,11 @@ from qbit_core.qbit.client import (
 )
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
-from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.exit_codes import (
+    DoctorExitCode,
+    ExitCode,
+    StatusExitCode,
+)
 from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.support import all_imported_modules
@@ -1721,6 +1725,80 @@ def test_a_ban_exits_like_bad_credentials_and_doctor_names_it(
     assert banned[3]["status"] == refused[3]["status"] == "fail"
     assert "banned" in banned[3]["message"]
     assert banned[3]["remediation"] != refused[3]["remediation"]
+
+
+# --- a login answered by something else, such as a proxy page
+
+# A server that copies what it received: the password is in the page.
+_PAGE = f"<html>body-{_MARK} secret-{_MARK}</html>".encode()
+
+
+@pytest.mark.parametrize(
+    "page",
+    [_PAGE, b"\n  <!DOCTYPE html>" + _PAGE, b"\xef\xbb\xbf" + _PAGE],
+    ids=["html", "blanks-first", "byte-order-mark"],
+)
+def test_a_page_answering_the_login_is_not_a_refusal_and_is_not_kept(
+    login_server: _LoginServer, page: bytes
+) -> None:
+    client = create_qbit_client(login_server.config, request_timeout=5.0)
+    login_server.expired, login_server.body = True, page
+
+    for _ in range(2):
+        with pytest.raises(QbitConnectionError) as raised:
+            client.app_version()
+        assert not is_refused_login(raised.value)
+        assert "could not be read" in str(raised.value)
+        trace = "".join(traceback.format_exception(raised.value))
+        assert _MARK not in trace
+    login_server.body = b"Ok."
+
+    assert client.app_version() == "Ok."
+    assert login_server.requests.count(("POST", _LOGIN)) == 4
+
+
+def test_a_login_redirected_to_a_page_is_not_a_refusal(
+    fakes: _Fakes,
+) -> None:
+    fake = fakes.plain_front
+    fake.routes[("POST", _LOGIN)] = (302, "/portal")
+    fake.answers[("GET", "/portal")] = (200, _PAGE)
+
+    error = _refusal(_config(fake, "http"))
+
+    assert type(error) is QbitConnectionError
+    assert not is_refused_login(error)
+    assert _MARK not in "".join(traceback.format_exception(error))
+
+
+@pytest.mark.parametrize(
+    ("command", "exit_code", "said"),
+    [
+        (["doctor", "--format", "json"], DoctorExitCode.FAILURE, True),
+        (["status"], StatusExitCode.UNAVAILABLE, True),
+        # `version` reports an unreachable instance without a sentence.
+        (["version"], ExitCode.SUCCESS, False),
+        (["connection", "check"], ExitCode.ERROR, True),
+        (["torrents", "list"], ExitCode.ERROR, True),
+    ],
+    ids=["doctor", "status", "version", "connection", "torrents"],
+)
+def test_a_command_reads_a_page_on_the_login_as_no_answer(
+    login_server: _LoginServer,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    command: list[str],
+    exit_code: int,
+    said: bool,
+) -> None:
+    login_server.body = _PAGE
+    monkeypatch.setenv("QBIT_HOST", login_server.config.host)
+
+    result = runner.invoke(app, command)
+
+    assert result.exit_code == exit_code
+    assert ("could not be read" in result.output) is said
+    assert _MARK not in result.output
 
 
 # --- API key ---------------------------------------------------------------

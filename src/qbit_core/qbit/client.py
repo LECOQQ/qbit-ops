@@ -46,6 +46,7 @@ from qbit_core.errors import (
 from qbit_core.qbit.address import split_host
 
 __all__ = [
+    "UNREADABLE_ANSWER_MESSAGE",
     "RecoverableFailure",
     "classify_recoverable_qbit_failure",
     "create_qbit_client",
@@ -68,6 +69,13 @@ _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
 _LOGIN_PATH = "/auth/login"
+# Whether the login of the current thread was answered by a page.
+_login_watch = threading.local()
+# What may come before the first `<` of a page: a byte order mark, blanks.
+_BEFORE_A_PAGE = b"\xef\xbb\xbf \t\r\n"
+UNREADABLE_ANSWER_MESSAGE = (
+    f"The answer from the address in {HOST_VARIABLE} could not be read."
+)
 # What a network can do to a request: `requests` errors are `OSError`s, a
 # malformed address is a `ValueError`. Anything else is a defect.
 _LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
@@ -168,6 +176,7 @@ def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
                 # Without the frames of the earlier raises, which would pile
                 # up on the stored object.
                 raise refusal.with_traceback(None)
+            _login_watch.page = False
             try:
                 log_in(*args, **kwargs)
             except qbittorrentapi.HTTP403Error:
@@ -178,6 +187,13 @@ def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
                     _BANNED_MESSAGE.format(names=credential_names(config))
                 )
             except qbittorrentapi.LoginFailed:
+                # The library says this of a page too, which is not a refusal:
+                # nothing is kept, and the next call signs in. Any other
+                # answer stays one, so no login is repeated to it.
+                if _login_watch.page:
+                    raise QbitConnectionError(
+                        UNREADABLE_ANSWER_MESSAGE
+                    ) from None
                 refusal = QbitAuthenticationError(
                     "Authentication to qBittorrent failed. Check "
                     f"{credential_names(config)}."
@@ -230,7 +246,15 @@ def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
     error answer would put the password in it. The status says what the
     library and qbit-ops read: a ban, a refusal. The body of an answer
     below 400 is left alone: `Ok.` and `Fails.` are read as they are.
+
+    Also notes whether the last answer is a page, such as a proxy's, which
+    qBittorrent never writes to a login. A redirect may lead the login to
+    another path, so every answer is looked at.
     """
+    _login_watch.page = (
+        response.status_code < 300
+        and response.content.lstrip(_BEFORE_A_PAGE).startswith(b"<")
+    )
     if response.status_code >= 400 and urlsplit(response.url).path.endswith(
         _LOGIN_PATH
     ):
