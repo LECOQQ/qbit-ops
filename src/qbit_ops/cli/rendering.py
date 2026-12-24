@@ -2335,6 +2335,8 @@ def bulk_delete_confirmation_message(plan: BulkTorrentActionPlan) -> str:
     shared = len(plan.files.shared) if plan.files else 0
     if not plan.delete_files:
         scope = "(downloaded data is kept on disk)"
+    elif not shared and plan.delete_shared_files:
+        scope = "and their downloaded data, even files other torrents use"
     elif not shared:
         scope = "and their downloaded data"
     elif plan.delete_shared_files:
@@ -2371,6 +2373,11 @@ def print_bulk_delete_listing(
         print_bulk_torrent_details(plan, applied=applied)
     else:
         _print_delete_names(plan, applied=applied)
+    if plan.delete_shared_files:
+        console.print(
+            "With --delete-shared-files, files that other torrents use are "
+            "deleted too."
+        )
     _print_shared_files(plan, applied=applied, verbose=verbose)
     _print_freed_space(plan)
 
