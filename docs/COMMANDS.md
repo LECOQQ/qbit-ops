@@ -230,7 +230,7 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
 
 ## 📤 Output
 
-Read commands support `table`, `json`, `jsonl`, and sometimes `csv`. Unsupported formats fail before contacting qBittorrent. In `csv`, a cell that starts like a spreadsheet formula (`=`, `+`, `-`, `@`, tab, carriage return) and is not a plain number is prefixed with `'`, so a hostile torrent name is shown as text.
+Read commands support `table`, `json`, `jsonl`, and sometimes `csv`. Unsupported formats fail before contacting qBittorrent. In `csv`, a cell that starts like a spreadsheet formula (`=`, `+`, `-`, `@`, tab, carriage return) and is not a plain number is prefixed with `'`, so a hostile torrent name is shown as text. When stdout is a terminal, the control characters of a `csv` cell are written as `\xNN` or `\uNNNN`; a pipe or a file receives them unchanged. A lone surrogate, which no output can encode, is always written as `\uNNNN`.
 
 `init` and `tui` are absent from the matrix below: neither takes a `--format`, because neither produces a report to serialize.
 
