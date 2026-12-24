@@ -673,13 +673,20 @@ def test_the_formula_is_written_apart_from_the_token() -> None:
     moved = "if: steps.moved.outputs.changed == 'true'\n"
 
     assert jobs["formula"].count(moved) == 2
-    for step in ("upload-artifact@", "download-artifact@"):
-        job = jobs["formula" if step.startswith("up") else "bump-tap"]
-        handed = job.split(step, 1)[1].split("      - name:", 1)[0]
-        assert "name: tap-formula\n" in handed, step
+    upload = jobs["formula"].split("- name: Hand the formula over\n", 1)[1]
+    upload = upload.split("      - name:", 1)[0]
+    assert upload.startswith("        id: formula\n")
+    assert "upload-artifact@" in upload
+    handed = "\n      formula: ${{ steps.formula.outputs.artifact-id }}\n"
+    assert handed in jobs["formula"]
+    # Fetched by id: a name would also match a later upload of the same run.
+    fetch = jobs["bump-tap"].split("download-artifact@", 1)[1]
+    fetch = fetch.split("      - name:", 1)[0]
+    assert "artifact-ids: ${{ needs.formula.outputs.formula }}\n" in fetch
+    assert "\n          name:" not in fetch
     # Nothing but that file crosses over: the job holding the token checks the
     # tap out itself, at its own main.
-    assert "needs.formula" not in jobs["bump-tap"]
+    assert jobs["bump-tap"].count("needs.formula") == 1
     assert "\n          ref: " in jobs["bump-tap"].split("repository:", 1)[0]
     assert "ref:" not in jobs["bump-tap"].split("repository:", 1)[1]
 

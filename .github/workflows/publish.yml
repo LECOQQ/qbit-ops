@@ -178,6 +178,10 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
 
+    # The one upload `bump-tap` takes from this job, fetched by its id.
+    outputs:
+      formula: ${{ steps.formula.outputs.artifact-id }}
+
     steps:
       - name: Check out this repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -272,6 +276,7 @@ jobs:
           fi
 
       - name: Hand the formula over
+        id: formula
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tap-formula
@@ -322,7 +327,7 @@ jobs:
       - name: Fetch the formula
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: tap-formula
+          artifact-ids: ${{ needs.formula.outputs.formula }}
           path: ${{ runner.temp }}/formula
 
       - name: Refuse a formula that changes more than the release and resources
