@@ -45,10 +45,11 @@ _FILE_CHOOSERS = (
     "PYTHON_DOTENV_DISABLED",
 )
 _DOTENV_OFF = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED
-# A line that starts as a `QBIT_HOST` one, whatever follows the name.
+# A line that names `QBIT_HOST` before any `=` or comment, whatever comes
+# before the name (`set`, `$env:`, an invisible character) and in any case.
 _HOST_LINE = re.compile(
-    rf"^[^\S\n]*(?:export[^\S\n]+)?['\"]?{HOST_VARIABLE}(?![\w.-])",
-    re.MULTILINE,
+    rf"^[^#=\n]*(?<!\w){HOST_VARIABLE}(?![\w.-])",
+    re.MULTILINE | re.IGNORECASE,
 )
 # The only names a warning spells out; any other is counted. What reads as a
 # name in a badly written file can be half of a secret.
@@ -109,7 +110,9 @@ class WithheldCredentialsError(ConfigError):
 
 def load_qbit_config() -> QbitConfig:
     """Load qBittorrent configuration from `.env` and environment variables."""
-    values = _load_env_files()
+    # One read of the files: a pipe gives its content once.
+    resolution = _resolve()
+    values = _load_env_files(resolution)
 
     missing_variables: list[str] = []
     host = _read_required_env(values, HOST_VARIABLE, missing_variables)
@@ -136,15 +139,15 @@ def load_qbit_config() -> QbitConfig:
             else f" {API_KEY_VARIABLE} can stand in for {USER_VARIABLE} "
             f"and {PASSWORD_VARIABLE}."
         )
-        withheld = _resolve().withheld
+        withheld = resolution.withheld
         if withheld is not None:
             raise WithheldCredentialsError(
                 f"Missing required environment variable(s): {variables}. "
                 f"The {HOST_VARIABLE} line of {withheld} does not name the "
                 "exported instance, so the credentials of that file are not "
                 "used. "
-                f"Export them with {HOST_VARIABLE}, or unset "
-                f"{HOST_VARIABLE} to go back to the files." + stand_in
+                f"Export them with {HOST_VARIABLE}, fix or remove that line, "
+                f"or unset {HOST_VARIABLE} to go back to the files." + stand_in
             )
         raise ConfigError(
             "Missing required environment variable(s): "
@@ -366,23 +369,28 @@ def _resolve() -> _Resolution:
     )
 
 
-def _load_env_files() -> dict[str, str]:
+def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     """Resolve the configuration; return the values of `PROJECT_ENV_VARIABLES`.
 
     Those five names are never written to `os.environ`, so for them it is
     always the shell's. The other variables of the trusted files (a proxy,
     a certificate bundle...) are added to it unless the shell has them.
-    A NUL byte in a value to use is refused before anything is written.
+    A NUL byte or a name no environment takes is refused before anything is
+    written.
     """
     global _ignored_from_project, _left_out
-    resolution = _resolve()
+    resolution = resolution or _resolve()
     _ignored_from_project = resolution.ignored
-    _left_out = resolution.left_out
+    # A later read of a pipe is empty: keep what may still be to say.
+    _left_out = resolution.left_out or _left_out
     for name, value in resolution.added.items():
+        origin = resolution.origin[name]
+        if "=" in name or "\0" in name:
+            raise ConfigError(f"A variable name in {origin} cannot be set.")
         if "\0" in value:
-            raise ConfigError(
-                f"{name} in {resolution.origin[name]} holds a NUL byte."
-            )
+            # An unknown name may be part of a secret split over two lines.
+            shown = name if name in _SHOWN_NAMES else "A variable"
+            raise ConfigError(f"{shown} in {origin} holds a NUL byte.")
     values = {
         name: os.environ[name]
         for name in PROJECT_ENV_VARIABLES
@@ -411,7 +419,7 @@ def _read_env_file(
         override=override,
     ).dict()
     unread_host_line = any(
-        (binding.error or binding.key != HOST_VARIABLE)
+        binding.key != HOST_VARIABLE
         and _HOST_LINE.search(binding.original.string)
         for binding in parse_stream(StringIO(text))
     )
@@ -506,7 +514,8 @@ def take_ignored_connection_warning() -> str | None:
             sentences.append(
                 f"Not used, the file's {HOST_VARIABLE} not naming the "
                 f"exported instance: {'; '.join(parts)}. Export what this "
-                f"instance needs, or unset {HOST_VARIABLE}."
+                "instance needs, fix or remove that line, or unset "
+                f"{HOST_VARIABLE}."
             )
     return " ".join(sentences) or None
 

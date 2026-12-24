@@ -89,14 +89,18 @@ written: `127.0.0.1:8080` and `http://127.0.0.1:8080` are not the same one.
 
 A file that names no host is not affected by this rule. A `QBIT_HOST` line
 that is empty or cannot be read is not that case: with a host exported,
-nothing of that file is used either. The rule compares each file with the
-shell only, not two files with each other.
+nothing of that file is used either. Any uncommented line that names
+`QBIT_HOST` before an `=` is such a line, in any case and whatever stands
+before the name (`set`, `$env:`, an invisible character). The rule compares
+each file with the shell only, not two files with each other.
 
 - 🔁 Migration: if you export `QBIT_HOST` and counted on a proxy, a
   certificate bundle or any other variable of a file that names another host,
   export that variable in the shell too, or write a file for that instance,
   point `QBIT_OPS_ENV_FILE` at it and unset `QBIT_HOST`. When both mean the
-  same instance, write the host the same way in the two places.
+  same instance, write the host the same way in the two places. If a file is
+  left aside over an empty or unreadable `QBIT_HOST` line, fix or remove that
+  line.
 
 - 🔎 **The test informs, it does not forbid.** A failed connection is
   reported and the write is offered anyway: an instance that is not
