@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
 
 from qbit_core.features.torrent_import import (
     IMPORT_BATCH_SIZE,
@@ -907,32 +908,24 @@ def test_apply_import_does_not_print_the_host_of_a_cut_connection(
     assert result.failed[0].message.strip()
 
 
-class _HttpRefusal(OSError):
-    """An HTTP error as the client library raises it: an OSError that
-    carries the status and the reason of the refusal."""
-
-    http_status_code = 415
-
-
-def test_apply_import_keeps_the_reason_of_an_http_error(tmp_path: Path) -> None:
-    client, plan, _ = _plan_of(tmp_path, 1)
-    client._answers = [_HttpRefusal("Torrent file is not valid")]
-
-    result = apply_torrent_import(client, plan)
-
-    assert "Torrent file is not valid" in result.failed[0].message
-    assert "could not be reached" not in result.failed[0].message
-
-
-def test_apply_import_makes_the_reason_of_an_http_error_safe(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("body", "from_the_body"),
+    [("Torrent file is not valid", "valid"), (_hostile_text(), "forged")],
+    ids=["plain", "hostile"],
+)
+def test_apply_import_names_an_http_error_by_its_status(
+    tmp_path: Path, body: str, from_the_body: str
 ) -> None:
     client, plan, _ = _plan_of(tmp_path, 1)
-    client._answers = [_HttpRefusal(_hostile_text())]
+    # What the client library raises: the body of the answer is its text.
+    client._answers = [qbittorrentapi.UnsupportedMediaType415Error(body)]
 
     result = apply_torrent_import(client, plan)
 
-    _assert_safe(result.failed[0].message)
+    message = result.failed[0].message
+    assert "415" in message
+    assert from_the_body not in message
+    assert "could not be reached" not in message
 
 
 def test_apply_import_reports_a_timeout_by_its_type_only(
