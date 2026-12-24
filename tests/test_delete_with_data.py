@@ -290,6 +290,80 @@ def test_entries_that_keep_their_files_are_removed_first() -> None:
     assert client.deleted_hashes == [([A], False), ([C], True)]
 
 
+def test_a_kept_torrent_keeps_its_files_from_its_selected_neighbour() -> None:
+    torrents = [
+        _torrent(A, "/data/R"),
+        _torrent(C, "/data/R/e2"),
+        _torrent(B, "/data/R/e1"),
+    ]
+
+    assert _run(torrents, A, C) == {A: False, C: False}
+
+
+def test_kept_files_spread_along_a_chain_of_selected_torrents() -> None:
+    d = "d" * 40
+    client = _client([_loose(A), _loose(C), _loose(d), _loose(B)])
+    client.files_by_hash.update(
+        {A: ["1", "2"], C: ["2", "3"], d: ["3"], B: ["1"]}
+    )
+
+    plan = apply_bulk_torrent_action(client, _plan(client, A, C, d))
+
+    assert _removed(client) == {A: False, C: False, d: False}
+    assert plan.files is not None
+    assert plan.files.freed_bytes == 0
+
+
+def test_a_selected_torrent_without_a_path_keeps_only_its_own() -> None:
+    torrents = [
+        _torrent(A, None),
+        _torrent(C, "/data/other"),
+        _torrent(B, "/data/zzz"),
+    ]
+
+    assert _run(torrents, A, C) == {A: False, C: True}
+
+
+def test_a_selected_torrent_being_moved_still_protects_its_path() -> None:
+    torrents = [
+        _torrent(A, "/data/film", state="moving"),
+        _torrent(C, "/data/film"),
+        _torrent(B, "/data/other"),
+    ]
+
+    assert _run(torrents, A, C) == {A: False, C: False}
+
+
+def test_what_the_preview_kept_protects_its_files_at_apply() -> None:
+    client = _client(
+        [
+            _torrent(A, "/data/film"),
+            _torrent(C, "/data/c"),
+            _torrent(B, "/data/film"),
+        ]
+    )
+    plan = _plan(client, A, C)
+
+    del client.torrents[2]
+    client.torrents[1]["content_path"] = "/data/film/c.mkv"
+    apply_bulk_torrent_action(client, plan)
+
+    assert _removed(client) == {A: False, C: False}
+
+
+def test_the_override_names_only_what_outside_torrents_use() -> None:
+    torrents = [
+        _torrent(A, "/data/R"),
+        _torrent(C, "/data/R/e2"),
+        _torrent(B, "/data/R/e1"),
+    ]
+
+    report = _plan(_client(torrents), A, C, override=True).files
+
+    assert report is not None
+    assert [entry.hash for entry in report.shared] == [A]
+
+
 def test_without_data_no_file_is_judged() -> None:
     client = _client([_torrent(A, "/data/film"), _torrent(B, "/data/film")])
 

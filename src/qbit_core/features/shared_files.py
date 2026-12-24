@@ -56,10 +56,11 @@ class TorrentRef:
 
 @dataclass(frozen=True)
 class SharedFiles:
-    """One selected torrent whose files are, or may be, used outside the
-    selection. `used_by` names those torrents; it is empty only when the
-    selected torrent's own path is unknown, or when the library lists a
-    missing or repeated hash."""
+    """One selected torrent whose files are, or may be, used by a torrent
+    that stays: outside the selection, or selected and keeping its files.
+    `used_by` names those torrents; it is empty only when the selected
+    torrent's own path is unknown, or when the library lists a missing or
+    repeated hash."""
 
     hash: str
     name: str
@@ -86,6 +87,8 @@ class _Entry:
     key: str
     ref: TorrentRef
     path: _Path | None
+    # The content path as reported, even when `path` cannot rely on it.
+    reported: _Path | None
     rootless: bool
     size: int | None
     on_disk: int | None
@@ -125,13 +128,14 @@ def _entry(item: Any) -> _Entry:
         content = None
     # A torrent being moved reports a path its files may have left, and one
     # without a state may be.
-    unreliable = content is None or state is None or state == "moving"
-    path = None if content is None or unreliable else _segments(content)
+    reported = None if content is None else _segments(content)
+    path = None if state is None or state == "moving" else reported
     folders = (_text(item, "save_path"), _text(item, "download_path"))
     return _Entry(
         key=torrent_hash.lower(),
         ref=TorrentRef(torrent_hash, get_field_as_string(item, "name")),
         path=path,
+        reported=reported,
         # No root folder: the content path is the whole download folder.
         rootless=path in {_segments(folder) for folder in folders if folder},
         size=_count(item, "size"),
@@ -293,6 +297,46 @@ def _shared_with_outside(
     return shared
 
 
+def _spread_kept(
+    selected: Sequence[_Entry],
+    shared: dict[str, SharedFiles],
+    claims: Mapping[str, tuple[_Path, ...]],
+    unread: set[str],
+) -> None:
+    """A torrent that keeps its files protects them from the rest of the
+    selection too. Each selected torrent leaves the index once."""
+    by_key = {entry.key: entry for entry in selected}
+    waiting = _Index()
+    for entry in selected:
+        if entry.key not in shared:
+            waiting.add(entry.key, claims.get(entry.key, ()))
+
+    keepers = [entry for entry in selected if entry.key in shared]
+    while keepers:
+        keeper = keepers.pop()
+        reported = () if keeper.reported is None else (keeper.reported,)
+        for found in waiting.overlapping(claims.get(keeper.key, reported)):
+            while found:
+                key = found.pop()
+                if key in shared:
+                    continue
+                entry = by_key[key]
+                unproven = keeper.path is None or bool(
+                    unread & {keeper.key, key}
+                )
+                shared[key] = SharedFiles(
+                    hash=entry.ref.hash,
+                    name=entry.ref.name,
+                    reason=(
+                        SharedReason.UNPROVEN
+                        if unproven
+                        else SharedReason.SHARED
+                    ),
+                    used_by=(keeper.ref,),
+                )
+                keepers.append(entry)
+
+
 def _freed(
     deleted: Sequence[_Entry], claims: Mapping[str, tuple[_Path, ...]]
 ) -> tuple[int | None, bool]:
@@ -415,6 +459,8 @@ def judge_delete_files(
             shared[key] = SharedFiles(key, key, SharedReason.OWN_PATH_UNKNOWN)
     for previous in already_kept:
         shared.setdefault(previous.hash.lower(), previous)
+    if not delete_shared_files:
+        _spread_kept(selected, shared, claims, unread)
 
     deleted = [
         entry
