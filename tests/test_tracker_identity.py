@@ -71,6 +71,11 @@ WRITTEN_HOSTS = {
     "::1:8080//announce": "::1:8080",
     "::ffff:192.0.2.1//announce": "::ffff:192.0.2.1",
     "fe80:://announce": "fe80::",
+    # A first group that is not empty reads as a host and a port.
+    "fe80::/announce": "fe80::",
+    "2001:db8::5": "2001:db8::5",
+    "2001:db8::5/announce": "2001:db8::5",
+    "2001:db8::5:8080": "2001:db8::5:8080",
     "host.example//announce?to=http://other.example": "host.example",
     "HOST.Example:2710//announce#http://other.example": "host.example:2710",
     "192.0.2.1///announce/http://other.example": "192.0.2.1",
@@ -106,9 +111,12 @@ def _assert_identity(url: str, identity: str | None) -> None:
 def test_an_announced_address_keeps_its_identity(authority: str) -> None:
     for scheme in SCHEMES:
         for tail in TAILS:
-            _assert_identity(
-                f"{scheme}{authority}{tail}", AUTHORITIES[authority]
-            )
+            expected = AUTHORITIES[authority]
+            # Alone, an unbracketed IPv6 address reads as it is written.
+            alone = not scheme and not tail.startswith("?")
+            if authority == "2001:db8::5" and alone:
+                expected = authority
+            _assert_identity(f"{scheme}{authority}{tail}", expected)
 
 
 @pytest.mark.parametrize("url", WRITTEN_HOSTS)
@@ -135,6 +143,10 @@ ROUND_TRIPS = [
     "::1//announce",
     "::ffff:192.0.2.1//announce",
     "fe80:://announce",
+    "fe80::/announce",
+    "2001:db8::5",
+    "2001:db8::5/announce",
+    "[::1]/announce",
     "host.example//announce?to=http://other.example",
     "host.example:2710//announce?to=http://other.example",
 ]
