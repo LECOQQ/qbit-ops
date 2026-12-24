@@ -1254,12 +1254,19 @@ def test_plan_tracker_replacement_matches_nothing() -> None:
 
 
 def _sanitizing_time(text: str) -> float:
-    """Best CPU time of three runs, so a busy machine weighs little."""
+    """Best CPU time of a call in three runs, so a busy machine weighs little.
+
+    A run repeats the call for a tenth of a second: the CPU clock of Windows
+    moves in steps of 16 ms.
+    """
     timings = []
     for _ in range(3):
+        calls = 0
         started = time.process_time()
-        sanitize_tracker_text(text)
-        timings.append(time.process_time() - started)
+        while (elapsed := time.process_time() - started) < 0.1:
+            sanitize_tracker_text(text)
+            calls += 1
+        timings.append(elapsed / calls)
     return min(timings)
 
 

@@ -166,9 +166,12 @@ def test_a_gate_added_to_make_reaches_the_windows_job() -> None:
 def test_every_test_listed_for_windows_exists() -> None:
     """A renamed test would only fail on the Windows runner otherwise."""
     job = _jobs(_read("ci.yml"))["windows"]
-    listed = re.findall(r"^ +\"?(tests/[^\"\n]+)\"?$", job, re.M)
+    listed = re.findall(
+        r"^ +(?:--deselect )?\"?(tests/[^\"\s]+)\"?(?: \\)?$", job, re.M
+    )
 
     assert listed
+    assert job.count("--deselect ") == 2
     assert len(listed) == len(set(listed))
     for entry in listed:
         name, _, node = entry.partition("::")
