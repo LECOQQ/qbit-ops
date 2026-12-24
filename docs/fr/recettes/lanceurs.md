@@ -1,6 +1,6 @@
 ---
 title: "Piloter qBittorrent depuis Raycast, Alfred, rofi ou PowerToys Run"
-description: "Un court script par lanceur : lisez l'état, cherchez vos torrents, mettez-en en pause ou relancez-les, avec un aperçu avant tout changement."
+description: "Un court script par lanceur : lisez l'état, cherchez vos torrents, mettez-les en pause ou relancez-les, avec un aperçu avant tout changement."
 lang: fr
 translation: recipes/launchers/
 ---
@@ -90,8 +90,9 @@ lisez la liste dans la boîte de dialogue avant de choisir `Apply`.
 
 ## 🎩 Alfred, sous macOS
 
-Un « workflow » (il demande le Powerpack) de deux objets, tous deux en
-`/bin/bash` et « with input as argv ». Le premier demande aussi `jq`.
+Un workflow de deux objets, à créer avec le Powerpack d'Alfred. Réglez-les
+tous deux sur `/bin/bash` et « with input as argv » ; le premier demande
+aussi `jq`.
 
 Un « Script Filter », avec un mot-clé comme `qb` et un argument obligatoire.
 Il écrit le

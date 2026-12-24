@@ -8,7 +8,7 @@ translation: recipes/change-passkey/
 # Changer sa passkey sur tous ses torrents
 
 Un tracker privé met votre passkey dans l'URL d'annonce de chaque torrent.
-Une fois réinitialisée, tous ces torrents s'annoncent encore avec
+Quand il la réinitialise, tous ces torrents s'annoncent encore avec
 l'ancienne, tant que leur URL n'est pas modifiée. Une seule commande les
 corrige tous.
 

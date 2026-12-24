@@ -56,7 +56,7 @@ quitté la liste.
 ## 🛑 Vérifier deux choses d'abord
 
 - **Le cross-seed.** Les fichiers qu'un torrent conservé utilise aussi
-  restent sur le disque, et l'aperçu le nomme. Le torrent sélectionné est
+  restent sur le disque, et l'aperçu le signale. Le torrent sélectionné est
   quand même retiré : pour continuer à le partager aussi, épargnez-le avec
   `--exclude-tag`. `--delete-shared-files` supprime les fichiers malgré tout,
   et casse l'autre torrent.
