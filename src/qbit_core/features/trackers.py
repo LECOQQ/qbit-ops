@@ -1673,7 +1673,8 @@ def apply_tracker_passkey_replacement(
     """Apply a previously built plan. Mutates exactly `plan.changes`.
 
     Stops at the first failure with a `RuntimeError` that names no key and
-    says how many torrents were updated.
+    says how many torrents were updated. A `KeyboardInterrupt` carries the
+    same count.
     """
     failure: str | None = None
     for updated, change in enumerate(plan.changes):
@@ -1688,6 +1689,12 @@ def apply_tracker_passkey_replacement(
                 client.torrents_remove_trackers(
                     torrent_hash=change.hash, urls=list(change.remove_urls)
                 )
+        except KeyboardInterrupt:
+            raise KeyboardInterrupt(
+                f"Interrupted: {updated} of {len(plan.changes)} torrent(s) "
+                "were updated. Run the same command again with the same keys "
+                "to finish."
+            ) from None
         except Exception as error:
             advice = (
                 "Once the cause is fixed, run the same command again with the "
