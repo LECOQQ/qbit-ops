@@ -1174,6 +1174,12 @@ _PASSKEY_PATTERN = re.compile(r"[A-Za-z0-9_~-]+")
 _PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 # Path words a masked form may show: anything else can be a secret.
 _SHOWN_PATH_WORDS = frozenset({"announce", "announce.php", "tracker"})
+# The other parts it shows, each only when it is well formed.
+_SHOWN_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
+_SHOWN_HOST = re.compile(
+    r"(?:[\w.~-]*|\[[0-9A-Fa-f:.]+(?:%25[\w.~-]+)?\])(?::\d{1,5})?"
+)
+_SHOWN_NAME = re.compile(r"[a-z_]{1,16}")
 
 
 def check_passkey_template(template: str) -> None:
@@ -1312,6 +1318,9 @@ def _masked_netloc(netloc: str, passkeys: tuple[str, ...]) -> str:
     if at:
         holds_a_key = any(_passkey_spans(userinfo, key) for key in passkeys)
         userinfo = "<key>" if holds_a_key else "<secret>"
+    # What is not a host and port may be a secret cut at the wrong place.
+    if not _SHOWN_HOST.fullmatch(host):
+        return f"{userinfo}{at}<secret>"
     spans = sorted(
         span for passkey in passkeys for span in _passkey_spans(host, passkey)
     )
@@ -1319,13 +1328,13 @@ def _masked_netloc(netloc: str, passkeys: tuple[str, ...]) -> str:
 
 
 def _masked_parameter(parameter: str, passkeys: tuple[str, ...]) -> str:
-    name, equals, value = parameter.partition("=")
-    if not equals:
-        return _masked_token(name, passkeys)
-    spans = sorted(
-        span for passkey in passkeys for span in _passkey_spans(name, passkey)
-    )
-    name = _replace_spans(name, spans, "<key>")
+    name, _, value = parameter.partition("=")
+    # With no value, or only padding, what precedes `=` is not a name.
+    if not value.strip("="):
+        return _masked_token(parameter, passkeys)
+    holds_a_key = any(_passkey_spans(name, key) for key in passkeys)
+    if holds_a_key or not _SHOWN_NAME.fullmatch(name):
+        name = _masked_token(name, passkeys)
     return f"{name}={_masked_token(value, passkeys)}"
 
 
@@ -1336,8 +1345,8 @@ def _masked_url_form(url: str, passkeys: tuple[str, ...]) -> str:
     qBittorrent holds. A host is shown, as on every tracker surface.
     """
     scheme, marker, rest = url.partition("://")
-    if not marker:
-        scheme, rest = "", url
+    if not marker or not _SHOWN_SCHEME.fullmatch(scheme):
+        scheme, marker, rest = "", "", url
     netloc, slash, tail = re.split(r"([/?#]|$)", rest, maxsplit=1)
     tail, hash_sign, fragment = (slash + tail).partition("#")
     path, question, query = tail.partition("?")

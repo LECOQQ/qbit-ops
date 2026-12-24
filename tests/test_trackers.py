@@ -1656,6 +1656,66 @@ def test_passkey_change_stopped_between_edit_and_removal_finishes_again() -> (
 
 
 @pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        (
+            "https://t.example/{old}?{other}==",
+            "https://t.example/<key>?<secret>",
+        ),
+        (
+            "https://t.example/{old}?{other}=1",
+            "https://t.example/<key>?<secret>=<n>",
+        ),
+        (
+            "https://t.example/{old}?authkey=1&torrent_pass={other}",
+            "https://t.example/<key>?authkey=<n>&torrent_pass=<secret>",
+        ),
+        (
+            "https://t.example/{old}?abcdefghijklmnopq=1",
+            "https://t.example/<key>?<secret>=<n>",
+        ),
+        (
+            "https://user:{other}/x@t.example/{old}",
+            "https://<secret>/<secret>/<key>",
+        ),
+        ("https://%4F{rest}.t.example/{old}", "https://<secret>/<key>"),
+        ("https://{other};t.example/{old}", "https://<secret>/<key>"),
+        ("https://{other}\\t.example/{old}", "https://<secret>/<key>"),
+        ("https://[2001:db8::1]:80/{old}", "https://[2001:db8::1]:80/<key>"),
+        (
+            "t.example/{other}?u=https://a.example/{old}",
+            "t.example/<secret>?u=<secret><key>",
+        ),
+        ("{other}!://t.example/{old}", "<secret>//<secret>/<key>"),
+    ],
+    ids=[
+        "padded-bare-parameter",
+        "secret-as-a-name",
+        "word-names",
+        "long-name",
+        "slash-in-a-password",
+        "encoded-host",
+        "semicolon-in-the-host",
+        "backslash-in-the-host",
+        "ipv6-host",
+        "no-scheme-with-a-marker-later",
+        "malformed-scheme",
+    ],
+)
+def test_passkey_form_masks_what_may_be_a_second_secret(
+    url: str, shown: str
+) -> None:
+    other = "UNMISTAKABLE-OTHER-PASSKEY"
+    url = url.format(old=OLD_KEY, other=other, rest=OLD_KEY[1:])
+    client = FakeQbitClient(trackers_by_hash={"hash-a": [{"url": url}]})
+
+    plan = plan_passkey_rotation(_inspection(client), OLD_KEY, NEW_KEY)
+
+    (form,) = plan.forms
+    assert form.form == shown
+
+
+@pytest.mark.parametrize(
     "url",
     [
         "https://{key}.t.example/announce",
