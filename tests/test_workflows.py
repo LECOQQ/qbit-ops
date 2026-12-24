@@ -105,6 +105,22 @@ def test_the_pypi_publication_refuses_a_run_without_a_release_tag(
     assert _run(script, TAG=tag, GITHUB_REF=ref).returncode == 1
 
 
+@pytest.mark.parametrize("name", ("publish.yml",))
+def test_a_publication_checks_out_the_commit_of_its_run(name: str) -> None:
+    """That commit is the one the tag guard checks."""
+    checkouts = [
+        step.split("      - name:", 1)[0]
+        for job in _jobs(_read(name)).values()
+        for step in job.split("actions/checkout@")[1:]
+    ]
+    # A checkout of another repository takes its own main.
+    ours = [step for step in checkouts if "repository:" not in step]
+
+    assert ours
+    for step in ours:
+        assert "\n          ref: ${{ github.sha }}\n" in step, step
+
+
 def test_a_publication_by_hand_skips_the_files_already_on_pypi() -> None:
     job = _jobs(_read("publish.yml"))["publish"]
 
