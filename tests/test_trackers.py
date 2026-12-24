@@ -8,10 +8,12 @@ import traceback
 from typing import Any
 
 import pytest
+import qbittorrentapi
 
 import qbit_core
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.trackers import (
+    PasskeyReplacementPlan,
     TrackerRemovalChange,
     TrackerRemovalPlan,
     TrackerReplacementChange,
@@ -1569,6 +1571,109 @@ def test_passkey_apply_failure_says_how_far_it_got_and_names_no_key() -> None:
         assert key.lower() not in shown.lower()
 
 
+def _announce(*keys: str) -> list[dict[str, str]]:
+    return [{"url": f"https://t.example/announce/{key}"} for key in keys]
+
+
+def _urls(client: "FakeQbitClient") -> dict[str, list[str]]:
+    return {
+        name: [entry["url"] for entry in entries]
+        for name, entries in client.trackers_by_hash.items()
+    }
+
+
+_PATH_TEMPLATE = "https://t.example/announce/{passkey}"
+OTHER_KEY = "UNMISTAKABLE-OTHER-PASSKEY"
+
+
+@pytest.mark.parametrize(
+    ("held", "template"),
+    [
+        # The new URL is already on the torrent, after or before the old one.
+        ([OLD_KEY, NEW_KEY], None),
+        ([NEW_KEY, OLD_KEY], None),
+        ([OLD_KEY, NEW_KEY], _PATH_TEMPLATE),
+        # Two old keys of one template lead to the same new URL.
+        ([OLD_KEY, OTHER_KEY], _PATH_TEMPLATE),
+        ([OLD_KEY, OTHER_KEY, NEW_KEY], _PATH_TEMPLATE),
+    ],
+)
+def test_passkey_change_removes_an_old_url_it_cannot_edit(
+    held: list[str], template: str | None
+) -> None:
+    client = _AppliesChanges(
+        trackers_by_hash={
+            "hash-a": _announce(OLD_KEY),
+            "hash-b": _announce(*held),
+            "hash-c": _announce(OLD_KEY),
+        }
+    )
+    plan = _passkey_plan(client, template)
+
+    stale = [key for key in held if key != NEW_KEY]
+    edits = 0 if NEW_KEY in held else 1
+    assert plan.replaced_url_count == 2 + edits
+    assert plan.removed_url_count == len(stale) - edits
+    apply_tracker_passkey_replacement(client, plan)
+
+    assert _urls(client) == {
+        name: [f"https://t.example/announce/{NEW_KEY}"]
+        for name in ("hash-a", "hash-b", "hash-c")
+    }
+    assert _passkey_plan(client, template).changes == ()
+
+
+def test_passkey_change_stopped_between_edit_and_removal_finishes_again() -> (
+    None
+):
+    class _RemovalFailsOnce(_AppliesChanges):
+        failed = False
+
+        def torrents_remove_trackers(
+            self, torrent_hash: str, urls: list[str]
+        ) -> None:
+            if not self.failed:
+                self.failed = True
+                raise RuntimeError("gone")
+            super().torrents_remove_trackers(torrent_hash, urls)
+
+    client = _RemovalFailsOnce(
+        trackers_by_hash={"hash-a": _announce(OLD_KEY, OTHER_KEY)}
+    )
+    with pytest.raises(RuntimeError, match="0 of 1"):
+        apply_tracker_passkey_replacement(
+            client, _passkey_plan(client, _PATH_TEMPLATE)
+        )
+
+    apply_tracker_passkey_replacement(
+        client, _passkey_plan(client, _PATH_TEMPLATE)
+    )
+
+    assert _urls(client) == {
+        "hash-a": [f"https://t.example/announce/{NEW_KEY}"]
+    }
+
+
+def test_passkey_change_refused_with_409_says_what_to_do() -> None:
+    class _Conflicts(FakeQbitClient):
+        def torrents_edit_tracker(
+            self, torrent_hash: str, original_url: str, new_url: str
+        ) -> None:
+            raise qbittorrentapi.Conflict409Error(f"{new_url} already there")
+
+    client = _Conflicts(trackers_by_hash={"hash-a": _announce(OLD_KEY)})
+    plan = plan_passkey_rotation(_inspection(client), OLD_KEY, NEW_KEY)
+
+    with pytest.raises(RuntimeError) as failed:
+        apply_tracker_passkey_replacement(client, plan)
+
+    message = str(failed.value)
+    assert "409" in message
+    assert "remove the old URL" in message
+    assert "Once the cause is fixed" not in message
+    assert NEW_KEY not in message
+
+
 @pytest.mark.parametrize(
     ("url", "shown"),
     [
@@ -1581,6 +1686,16 @@ def test_redact_tracker_identity_keeps_the_brackets_of_an_ipv6_address(
     url: str, shown: str
 ) -> None:
     assert redact_tracker_identity(url) == shown
+
+
+def _passkey_plan(
+    client: "FakeQbitClient", template: str | None
+) -> PasskeyReplacementPlan:
+    """Plan a rotation from `OLD_KEY`, or a template change to `NEW_KEY`."""
+    inspection = _inspection(client)
+    if template is None:
+        return plan_passkey_rotation(inspection, OLD_KEY, NEW_KEY)
+    return plan_tracker_passkey_replacement(inspection, template, NEW_KEY)
 
 
 def _inspection(client: "FakeQbitClient") -> Inspection:
@@ -1645,5 +1760,39 @@ class FakeQbitClient:
         original_url: str,
         new_url: str,
     ) -> None:
-        """Record fake tracker replacements."""
+        """Record fake tracker replacements.
+
+        Like qBittorrent, refuses a new URL the torrent already has.
+        """
+        urls = [entry["url"] for entry in self.trackers_by_hash[torrent_hash]]
+        if new_url in urls:
+            raise qbittorrentapi.Conflict409Error()
         self.edited_trackers.append((torrent_hash, original_url, new_url))
+
+
+class _AppliesChanges(FakeQbitClient):
+    """A tracker double whose edits and removals change what it holds."""
+
+    def torrents_edit_tracker(
+        self,
+        torrent_hash: str,
+        original_url: str,
+        new_url: str,
+    ) -> None:
+        super().torrents_edit_tracker(torrent_hash, original_url, new_url)
+        self.trackers_by_hash[torrent_hash] = [
+            {"url": new_url} if entry["url"] == original_url else entry
+            for entry in self.trackers_by_hash[torrent_hash]
+        ]
+
+    def torrents_remove_trackers(
+        self,
+        torrent_hash: str,
+        urls: list[str],
+    ) -> None:
+        super().torrents_remove_trackers(torrent_hash, urls)
+        self.trackers_by_hash[torrent_hash] = [
+            entry
+            for entry in self.trackers_by_hash[torrent_hash]
+            if entry["url"] not in urls
+        ]
