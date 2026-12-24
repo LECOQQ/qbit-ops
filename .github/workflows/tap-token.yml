@@ -7,6 +7,9 @@ name: Tap token
 # pull request with no head -- which only a token allowed to push and to open
 # pull requests reaches; 401 or 403 means a right is gone. Nothing is created
 # on the tap.
+#
+# A second job, daily and holding no token, fails when a bump did not land:
+# the tap's formula trails PyPI by more than a day.
 
 on:
   pull_request:

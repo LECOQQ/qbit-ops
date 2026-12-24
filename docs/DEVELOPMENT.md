@@ -546,7 +546,7 @@ a dependency can run its build code. `bump-tap` then opens a pull request
 on `LECOQQ/homebrew-qbit-ops`, which merges once the tap's checks pass.
 One bump stays open at a time: the branch of the same release is rebuilt,
 the older ones are closed, and a bump older than the formula or than an
-open one does nothing. Branches of forks are ignored.
+open one opens nothing. Branches of forks are ignored.
 
 A failed resource refresh opens no pull request: the tap keeps the
 previous release rather than a new one on old dependencies. Re-run the
