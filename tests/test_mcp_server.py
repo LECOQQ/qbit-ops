@@ -314,6 +314,28 @@ def _serve(monkeypatch: pytest.MonkeyPatch, client: object) -> None:
     monkeypatch.setattr(app_services, "create_qbit_client", lambda: client)
 
 
+@pytest.mark.parametrize("blank", ["", "\u00a0 "])
+@pytest.mark.parametrize(
+    ("name", "parameter"),
+    [
+        ("find_torrents", "category"),
+        ("find_torrents", "name_contains"),
+        ("aggregate_stats", "category"),
+    ],
+)
+def test_a_blank_text_filter_is_refused_not_dropped(
+    monkeypatch: pytest.MonkeyPatch, name: str, parameter: str, blank: str
+) -> None:
+    client = FakeQbitClient()
+    _serve(monkeypatch, client)
+
+    is_error, text, _ = _ask(name, {parameter: blank})
+
+    assert is_error
+    assert f"The {parameter} parameter was given an empty text" in text
+    assert server._cached_client is None, "refused before any login"
+
+
 @pytest.mark.parametrize("name", ["find_torrents", "aggregate_stats"])
 def test_an_unknown_state_group_is_answered_with_its_reason(
     monkeypatch: pytest.MonkeyPatch, name: str

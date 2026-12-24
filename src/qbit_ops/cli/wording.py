@@ -93,6 +93,9 @@ _REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
         f"Supported values: {details['supported']}."
     ),
     RefusalCode.BLANK_TRACKER: _blank_tracker,
+    RefusalCode.BLANK_TEXT: lambda details: (
+        f"--{details['criterion']} was given an empty text."
+    ),
     RefusalCode.UNKNOWN_SORT_FIELD: lambda details: (
         f"Unknown --sort value '{details['value']}'. "
         f"Supported values: {details['supported']}."

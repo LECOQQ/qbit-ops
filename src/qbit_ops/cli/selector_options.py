@@ -24,7 +24,7 @@ from typing import Annotated
 
 import typer
 
-from qbit_core.errors import ErrorCategory
+from qbit_core.errors import ErrorCategory, InvalidInputError, RefusalCode
 from qbit_core.features.torrents import (
     TRACKER_HEALTH_FILTER_VALUES,
     build_torrent_filter,
@@ -42,6 +42,7 @@ from qbit_ops.cli.validation import (
     check_tracker_host,
     check_tracker_hosts,
 )
+from qbit_ops.cli.wording import cli_message
 
 CATEGORY_FILTER_HELP = (
     "Restrict to a category (repeatable; combines with OR). Use "
@@ -686,6 +687,14 @@ def build_filter_from_options(
     except OverflowError as error:
         error_boundary.fail(
             str(error),
+            ErrorCategory.INVALID_INPUT,
+            exit_code=ExitCode.INVALID_USAGE,
+        )
+    except InvalidInputError as error:
+        if error.code is not RefusalCode.BLANK_TEXT:
+            raise
+        error_boundary.fail(
+            cli_message(error),
             ErrorCategory.INVALID_INPUT,
             exit_code=ExitCode.INVALID_USAGE,
         )
