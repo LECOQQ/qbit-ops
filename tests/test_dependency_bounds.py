@@ -20,9 +20,15 @@ def _spec(declared: str | dict[str, str]) -> SpecifierSet:
 
 
 def _holds_floor(spec: SpecifierSet, floor: str) -> bool:
-    """Whether `spec` refuses everything below `floor`; it may ask for more."""
+    """Whether `spec` refuses everything below `floor`; it may ask for more.
+
+    `>=`, `~=`, `==` (with or without `.*`) and `>` set such a bound when
+    their version is at or above the floor. No other operator counts: `!=`,
+    `<` and `<=` leave the older versions in, and `===` compares text.
+    """
     return any(
-        bound.operator == ">=" and Version(bound.version) >= Version(floor)
+        bound.operator in {">=", "~=", "==", ">"}
+        and Version(bound.version.removesuffix(".*")) >= Version(floor)
         for bound in spec
     )
 
@@ -48,6 +54,15 @@ def test_runtime_dependency_floor(package: str, floor: str) -> None:
         (">=1.1.1", False),
         ("<2", False),
         ("*", False),
+        ("~=1.3", True),
+        ("~=1.1", False),
+        ("==1.2.0", True),
+        ("==1.3.*", True),
+        ("==1.1.*", False),
+        (">1.2.0", True),
+        (">1.1.9", False),
+        ("!=1.1.0", False),
+        ("<=2.0", False),
     ],
 )
 def test_a_floor_may_be_raised_and_never_lowered(
