@@ -953,9 +953,7 @@ def test_a_value_of_one_tracker_url_is_masked_in_another_message() -> None:
     ],
     ids=repr,
 )
-def test_a_message_keeps_the_words_no_url_hides(
-    url: object, kept: int
-) -> None:
+def test_a_message_keeps_the_words_no_url_hides(url: object, kept: int) -> None:
     trackers = [{"url": url, "status": 4, "msg": "announce.php: compact"}]
 
     details = get_safe_tracker_details(trackers)
