@@ -2334,6 +2334,8 @@ def passkey_summary_rows(
         "modified": len(plan.changes),
         "replaced_urls": plan.replaced_url_count,
     }
+    if plan.removed_url_count:
+        rows["removed_urls"] = plan.removed_url_count
     if plan.not_covered is not None:
         rows["not_covered"] = plan.not_covered
     rows["status"] = status
@@ -2382,9 +2384,12 @@ def passkey_confirmation_message(plan: PasskeyReplacementPlan) -> str:
 
     Never includes the old or new passkey, or any tracker URL.
     """
+    urls = f"{plan.replaced_url_count} tracker URL(s) total"
+    if plan.removed_url_count:
+        urls += f", {plan.removed_url_count} old one(s) removed"
     return (
         f"Update the passkey on {len(plan.changes)} torrent(s) "
-        f"({plan.replaced_url_count} tracker URL(s) total)? An incorrect "
+        f"({urls})? An incorrect "
         "passkey will break every affected torrent's announce until "
         "corrected."
     )
