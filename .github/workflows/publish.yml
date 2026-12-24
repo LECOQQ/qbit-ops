@@ -326,13 +326,11 @@ jobs:
           path: ${{ runner.temp }}/formula
 
       - name: Refuse a formula that changes more than the release and resources
+        # The script writes the tap's formula itself, from the bytes it judged.
         run: |
           python3 source/scripts/bump_homebrew_formula.py \
             tap/Formula/qbit-ops.rb --version "$TAG" \
             --rendered "$RUNNER_TEMP/formula/qbit-ops.rb"
-
-      - name: Put the formula in the tap
-        run: cp "$RUNNER_TEMP/formula/qbit-ops.rb" tap/Formula/qbit-ops.rb
 
       - name: Open the bump as a pull request, merged once the tap's checks pass
         # Never pushed to the tap's main: its checks (syntax, style, install and
