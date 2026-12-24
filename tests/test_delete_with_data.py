@@ -405,6 +405,8 @@ def test_a_failed_second_call_says_what_left_and_what_is_unconfirmed() -> None:
     assert [change.hash for change in error.unconfirmed] == [C]
     assert error.plan.files is not None
     assert [entry.hash for entry in error.plan.files.shared] == [A]
+    assert error.plan.files.freed_bytes is None
+    assert error.plan.files.freed_is_minimum is False
 
 
 @pytest.mark.parametrize("selected", [(A,), (C,)])

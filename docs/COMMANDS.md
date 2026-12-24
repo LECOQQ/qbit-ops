@@ -955,7 +955,8 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
   - The torrents that keep their files are removed first. If the delete
     then fails, the error names what was removed and what is unconfirmed
     (`--format json`: `status` `incomplete`, `removed_hashes` and
-    `unconfirmed_hashes`). List the library again before retrying.
+    `unconfirmed_hashes`; `modified` counts the removed ones and
+    `freed_bytes` is `null`). List the library again before retrying.
   - Hardlinks, symlinks and two mount points of one folder are not
     detected. Once the torrent is removed, qbit-ops cannot delete the
     files it kept.
