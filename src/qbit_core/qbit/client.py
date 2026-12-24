@@ -80,6 +80,8 @@ _HOST_CHECK = (
 )
 # What may come before the first `<` of a page: a byte order mark, blanks.
 _BEFORE_A_PAGE = b"\xef\xbb\xbf \t\r\n"
+# How a list of objects starts, empty or not.
+_LIST_OF_OBJECTS = re.compile(rb"(?:\xef\xbb\xbf)?\s*\[\s*[{\]]")
 UNREADABLE_ANSWER_MESSAGE = (
     f"The answer from the address in {HOST_VARIABLE} could not be read."
 )
@@ -105,7 +107,7 @@ def create_qbit_client(
     that passes its own `requests_args={"hooks": ...}` to a request
     replaces it, by its own choice.
     """
-    hooks: list[Any] = [_refuse_downgrade_redirect]
+    hooks: list[Any] = [_refuse_downgrade_redirect, _refuse_unreadable_answer]
     requests_args: dict[str, Any] = {"hooks": {"response": hooks}}
     if request_timeout is not None:
         if request_timeout <= 0:
@@ -254,6 +256,27 @@ def _masking_hook(secret: str) -> Any:
     return hook
 
 
+def _refuse_unreadable_answer(response: Any, *_: Any, **__: Any) -> Any:
+    """Refuse a 200 answer that cannot be what was asked for.
+
+    The library hands a page, such as a proxy's, over as a version, and
+    reads any JSON value as a list, an empty one included: no torrents,
+    or no trackers.
+    """
+    if response.status_code != 200:
+        return response
+    path = urlsplit(response.url).path
+    if path.endswith(("/app/version", "/app/webapiVersion")):
+        if response.content.lstrip(_BEFORE_A_PAGE).startswith(b"<"):
+            # The library's own error for an answer it cannot read.
+            raise qbittorrentapi.APIError(UNREADABLE_ANSWER_MESSAGE)
+    elif path.endswith(("/torrents/info", "/torrents/trackers")):
+        if not _LIST_OF_OBJECTS.match(response.content):
+            # Not JSON: the library says it could not read the answer.
+            response._content = b"<"
+    return response
+
+
 def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
     """Drop the body of a refused login, and keep the status.
 
@@ -329,7 +352,10 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
             if isinstance(error, qbittorrentapi.HTTP401Error):
                 said = f"{said} {_HOST_CHECK}"
             raise QbitAuthenticationError(said) from None
-        raise _connection_failure(error, config) from _shown_cause(error)
+        if not is_unreadable_answer(error):
+            raise _connection_failure(error, config) from _shown_cause(error)
+        # A page: refused below, as any answer that is no version.
+        version = ""
     found = _WEB_API_VERSION.fullmatch(str(version).strip())
     if found is None:
         # A proxy page, an empty answer: not qBittorrent, so not a verdict
@@ -413,7 +439,7 @@ def failure_text(error: BaseException) -> str:
     if isinstance(error, qbittorrentapi.HTTPError):
         return _answered_text(error)
     # Its text quotes the whole answer, such as a proxy's page.
-    if isinstance(error, InvalidVersion):
+    if is_unreadable_answer(error):
         return UNREADABLE_ANSWER_MESSAGE
     # The redirect guard raises a connection error with a text of its own.
     if isinstance(error, _DowngradeRedirectRefused) or not isinstance(
@@ -661,8 +687,9 @@ def classify_recoverable_qbit_failure(
     """Classify an exception as a recoverable connection/auth failure.
 
     Returns `None` when `error` is not `QbitAuthenticationError`,
-    `QbitConnectionError`, a refused request, or a bare `OSError` (which
-    covers `qbittorrentapi.APIConnectionError` and its subclasses).
+    `QbitConnectionError`, a refused request, an unreadable answer, or a
+    bare `OSError` (which covers `qbittorrentapi.APIConnectionError` and
+    its subclasses).
     Callers must let a `None` result propagate as an internal error
     rather than silently degrading it to "unavailable".
     """
@@ -678,7 +705,9 @@ def classify_recoverable_qbit_failure(
         return RecoverableFailure("authentication_failed", said)
     if isinstance(error, _InvalidAddress):
         return RecoverableFailure("configuration_invalid", failure_text(error))
-    if isinstance(error, QbitConnectionError | OSError):
+    if isinstance(error, QbitConnectionError | OSError) or (
+        is_unreadable_answer(error)
+    ):
         return RecoverableFailure(
             "qbittorrent_unavailable", failure_text(error)
         )
