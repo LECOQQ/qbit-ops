@@ -8,6 +8,7 @@ Prompting and rendering stay in the two façades.
 
 from __future__ import annotations
 
+import errno
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.config import (
+    ANY_CREDENTIALS,
     API_KEY_VARIABLE,
     CONNECTION_VARIABLES,
     HOST_VARIABLE,
@@ -170,21 +172,58 @@ def write_connection_env_file(
     readable by others never holds the key, and a failed write keeps the
     old content. A target that is a symlink stays one: its destination is
     written. On Windows the mode restricts nobody (`write_private_text`).
+
+    A write that the folder or a mount refuses raises an `OSError` of the
+    same class that names the folder and a way out.
     """
     if target.exists() and not force:
         raise EnvFileExistsError(target)
 
-    target.parent.mkdir(mode=ENV_DIRECTORY_MODE, parents=True, exist_ok=True)
     try:
-        destination = target.resolve() if target.is_symlink() else target
-    except RuntimeError:  # a loop raises before Python 3.13 ...
-        destination = target
-    if destination.is_symlink():  # ... and resolves to a link from 3.13
-        raise OSError(f"{target} is a loop of symbolic links.")
-    write_private_text(
-        destination, render_env_file(config), temp_prefix=".qbit-ops-env-"
-    )
+        target.parent.mkdir(
+            mode=ENV_DIRECTORY_MODE, parents=True, exist_ok=True
+        )
+        try:
+            destination = target.resolve() if target.is_symlink() else target
+        except RuntimeError:  # a loop raises before Python 3.13 ...
+            destination = target
+        if destination.is_symlink():  # ... and resolves to a link from 3.13
+            raise OSError("the connection file is a loop of symbolic links.")
+        write_private_text(
+            destination, render_env_file(config), temp_prefix=".qbit-ops-env-"
+        )
+    except OSError as error:
+        said = _why_not_written(error)
+        if said is None:
+            raise
+        raise type(error)(said) from error
     return target
+
+
+def _why_not_written(error: OSError) -> str | None:
+    """Name the folder that refused the write and what can be done, or
+    `None` when `error` says enough by itself."""
+    way_out = f"set {HOST_VARIABLE} with {ANY_CREDENTIALS} in the environment."
+    # A replacement has a destination; a file mounted on its own refuses it.
+    if error.filename2 is not None and error.errno in (
+        errno.EBUSY,
+        errno.EXDEV,
+    ):
+        folder = Path(error.filename2).parent
+        return (
+            f"the file in {folder} cannot be replaced ({error.strerror}), as "
+            f"a file mounted on its own cannot. Mount {folder} instead, or "
+            f"{way_out}"
+        )
+    refused = (errno.EACCES, errno.EPERM, errno.EROFS)
+    if error.filename is not None and error.errno in refused:
+        folder = Path(error.filename).parent
+        return (
+            f"the folder {folder} cannot be written to ({error.strerror}), "
+            "and the new file is created there. Make it writable, or "
+            f"{way_out}"
+        )
+    return None
 
 
 class MaskingKind(StrEnum):
