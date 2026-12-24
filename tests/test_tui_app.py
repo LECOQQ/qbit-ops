@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 import pytest
 from rich.cells import cell_len
 from rich.text import Text
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.color import Color
@@ -5267,6 +5268,35 @@ async def test_category_verdict_is_silent_while_creation_is_checked() -> None:
                     await pilot.click("#v-create")
                 await pilot.pause()
                 assert str(verdict.content) == expected, toggle
+
+
+async def test_category_suggestion_survives_keys_typed_ahead_of_enter() -> (
+    None
+):
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha")],
+        categories={"cross-seed": {"name": "cross-seed"}},
+    )
+    app = _app(client)
+    async with app.run_test(size=NARROW_SIZE) as pilot:
+        verdict = await _open_category_set(app, pilot)
+        suggested = CategoryNotFoundError("crosseed", ("cross-seed",))
+
+        # Posted without waiting: the field's change events are still
+        # queued when enter is handled.
+        for key in [*"crosseed", "enter"]:
+            character = key if len(key) == 1 else None
+            app.post_message(events.Key(key, character))
+        await pilot.pause()
+        await pilot.pause()
+
+        assert isinstance(app.screen, CategorySetScreen)
+        assert str(verdict.content).startswith(f"✕ {suggested}")
+
+        for expected in ("", f"✕ {suggested}"):
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+            assert str(verdict.content)[: len(expected) or None] == expected
 
 
 async def test_category_set_verdict_neutralizes_a_hostile_category() -> None:
