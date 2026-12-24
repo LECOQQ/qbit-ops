@@ -1931,9 +1931,9 @@ def test_a_key_that_cannot_be_sent_is_a_configuration_error_everywhere(
         result = runner.invoke(app, command)
         seen += [result.stdout, result.stderr, _chain(result.exception)]
         shown = result.stdout + result.stderr
-        # Each command keeps its own code for a configuration error, as
-        # for a missing host: 4 for `status`, 2 for `doctor`, 1 otherwise.
-        assert result.exit_code == {"status": 4, "doctor": 2}.get(command[0], 1)
+        # A configuration error exits 4 everywhere but `doctor`, whose 2
+        # says its report holds a critical finding.
+        assert result.exit_code == {"doctor": 2}.get(command[0], 4)
         assert "QBIT_API_KEY" in shown
         assert "Internal error" not in shown
 
