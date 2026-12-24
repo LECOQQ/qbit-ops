@@ -34,6 +34,7 @@ import ast
 import asyncio
 import re
 import threading
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import sleep
@@ -198,7 +199,11 @@ RESPONSIVE_SIZES = [(80, 24), (100, 30), (120, 35), (160, 45)]
 # terminal width of `N` yields a header width of `N - 2`.
 BRAND_COMPACT_SIZE = (60, 24)  # header width 58: inside the compact band
 BRAND_TEXT_ONLY_SIZE = (45, 20)  # header width 43: below the compact band
-WAIT_TIMEOUT = 5.0  # seconds a test will wait on a real threading.Event
+# Every wait below is on a real `threading.Event`, set by the step it waits
+# for. This bound only keeps a forgotten event from hanging the run, so it is
+# far above any step: on a busy machine a test that presses a dozen keys while
+# a call is held back can take more than a minute.
+WAIT_TIMEOUT = 300.0
 
 
 def _app(
@@ -347,6 +352,28 @@ async def _type_into_search(pilot: Pilot[None], text: str) -> None:
     await pilot.pause()
 
 
+# Every event a fake call is held on, set when its test ends.
+_HELD: list[threading.Event] = []
+
+
+def _held_event() -> threading.Event:
+    event = threading.Event()
+    _HELD.append(event)
+    return event
+
+
+@pytest.fixture(autouse=True)
+async def _release_held_calls() -> AsyncIterator[None]:
+    """Let every held call return once its test ends: a failing test would
+    otherwise keep its thread, and the run, until `WAIT_TIMEOUT`.
+
+    Async, so it is torn down before the loop, which waits for its threads.
+    """
+    yield
+    while _HELD:
+        _HELD.pop().set()
+
+
 class BlockingClient(FakeQbitClient):
     """A `FakeQbitClient` whose `sync_maindata()`, made by every refresh,
     blocks on a real `threading.Event` until released.
@@ -360,7 +387,7 @@ class BlockingClient(FakeQbitClient):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.entered = threading.Event()
-        self.release = threading.Event()
+        self.release = _held_event()
         self.entry_count = 0
         """Incremented the instant a call *starts*, unlike the base
         class's counters (incremented once the call goes through) -- the
@@ -370,6 +397,10 @@ class BlockingClient(FakeQbitClient):
     def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
         self.entry_count += 1
         self.entered.set()
+        # On the UI thread it would hold back the very test that releases
+        # it: fail at once instead of waiting out the bound.
+        if threading.current_thread() is threading.main_thread():
+            raise AssertionError("sync_maindata() called on the UI thread")
         if not self.release.wait(timeout=WAIT_TIMEOUT):
             raise TimeoutError("test forgot to release BlockingClient")
         return super().sync_maindata(rid)
@@ -378,9 +409,9 @@ class BlockingClient(FakeQbitClient):
 class BlockingTrackerClient(FakeQbitClient):
     """A `FakeQbitClient` whose `torrents_trackers()` blocks per-hash.
 
-    Each hash gets its own pair of events, so a test can independently
-    control the completion order of concurrent focused-detail fetches
-    for different torrents (A -> B -> C).
+    Each hash gets its own pair of events, so a test can hold and release
+    the focused-detail fetch of each torrent. Remote calls take turns: a
+    later fetch is entered once the earlier one returns.
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -392,7 +423,7 @@ class BlockingTrackerClient(FakeQbitClient):
         return self._entered.setdefault(torrent_hash, threading.Event())
 
     def release_event(self, torrent_hash: str) -> threading.Event:
-        return self._release.setdefault(torrent_hash, threading.Event())
+        return self._release.setdefault(torrent_hash, _held_event())
 
     def torrents_trackers(self, torrent_hash: str) -> list[dict[str, Any]]:
         self.entered_event(torrent_hash).set()
@@ -404,9 +435,9 @@ class BlockingTrackerClient(FakeQbitClient):
 class OrderedTrackerClient(FakeQbitClient):
     """A `FakeQbitClient` whose successive `torrents_trackers()` calls
     block on caller-supplied events and return caller-supplied payloads,
-    in call order -- used to prove a later-issued (manual `r`) request
-    is never overwritten by an earlier one, even if the earlier one
-    happens to *complete* after it.
+    in call order -- used to prove the result of an earlier request is
+    not applied once a later one (manual `r`) has been asked. Remote
+    calls take turns, so the second is entered once the first returns.
     """
 
     def __init__(
@@ -417,6 +448,7 @@ class OrderedTrackerClient(FakeQbitClient):
     ) -> None:
         super().__init__(*args, **kwargs)
         self._responses = responses
+        _HELD.extend(release for release, _ in responses)
         self._call_index = 0
         self.entered: list[threading.Event] = [
             threading.Event() for _ in responses
@@ -2658,8 +2690,7 @@ def test_search_highlight_follows_the_visible_form_of_a_name() -> None:
 async def test_stale_detail_fetch_never_overwrites_a_newer_focus() -> None:
     """A slow tracker-detail fetch (dispatched by an earlier modal-open
     or refresh) for a torrent the user has since focused away from must
-    never overwrite a newer torrent's displayed details -- regardless
-    of which fetch actually completes first -- see
+    never show under the newer torrent's focus -- see
     `TuiController.apply_tracker_details_success`'s `request_id` guard.
     """
     hash_a, hash_b = "a" * 40, "b" * 40
@@ -2683,21 +2714,21 @@ async def test_stale_detail_fetch_never_overwrites_a_newer_focus() -> None:
         # explicitly requested (as the Details modal does on open).
         app._focus_torrent(hash_a)
         worker_a = app.action_refresh_details()
+        await asyncio_wait_for_event(client.entered_event(hash_a))
 
         # The user navigates away before A's fetch resolves.
         app._focus_torrent(hash_b)
         worker_b = app.action_refresh_details()
 
-        # B's fetch resolves first...
+        # A's late, now-stale result must not show under B's focus. Remote
+        # calls take turns, so B's fetch starts once A's returns.
+        client.release_event(hash_a).set()
+        await asyncio_wait_for_event(client.entered_event(hash_b))
+        await _settle_one(app, pilot, worker_a)
+        assert app.controller.state.focused_tracker_details is None
+
         client.release_event(hash_b).set()
         await _settle_one(app, pilot, worker_b)
-        details = app.controller.state.focused_tracker_details
-        assert details is not None and "b.example" in details[0]["tracker"]
-
-        # ...then A's late, now-stale fetch resolves -- it must not
-        # overwrite B's already-displayed details.
-        client.release_event(hash_a).set()
-        await _settle_one(app, pilot, worker_a)
         details = app.controller.state.focused_tracker_details
         assert details is not None and "b.example" in details[0]["tracker"]
         assert app.controller.state.focused_hash == hash_b
@@ -2751,12 +2782,14 @@ async def test_manual_refresh_wins_over_an_earlier_slower_request() -> None:
         await asyncio_wait_for_event(client.entered[0])
 
         manual_worker = app.action_refresh_details()
+        # Remote calls take turns: the manual one waits for the slow one.
+        slow_release.set()
         await asyncio_wait_for_event(client.entered[1])
+        await _settle_one(app, pilot, first_worker)
+        assert app.controller.state.focused_tracker_details is None
 
         fast_release.set()
         await _settle_one(app, pilot, manual_worker)
-        slow_release.set()
-        await _settle_one(app, pilot, first_worker)
 
         details = app.controller.state.focused_tracker_details
         assert details is not None
@@ -4907,7 +4940,7 @@ class BlockingMutationClient(FakeQbitClient):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.entered = threading.Event()
-        self.release = threading.Event()
+        self.release = _held_event()
         self.entry_count = 0
 
     def torrents_pause(self, torrent_hashes: Any) -> None:
@@ -8348,9 +8381,12 @@ async def test_the_graph_draws_its_whole_axis_on_the_very_first_frame() -> None:
     app = _app(client)
 
     async with app.run_test(size=WIDE_SIZE) as pilot:
+        # The sampler fires the moment the page appears, then on its timer:
+        # stopped and drained, so no sample can land on the frame read below.
+        assert app._sample_timer is not None
+        app._sample_timer.stop()
         await _settle(app, pilot)
-        # The sampler fires the moment the page appears, so an honest
-        # "first frame" has to be asked for: a fresh window, rendered.
+        # An honest "first frame" has to be asked for: a fresh window, rendered.
         app.controller.state.rate_history = RateHistory()
         app._render_overview()
         await pilot.pause()
