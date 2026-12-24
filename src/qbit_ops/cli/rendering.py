@@ -2344,6 +2344,8 @@ def bulk_torrent_summary_rows(
     """
     if plan.torrent_hash is not None:
         selector_kind, selector_value = "hash", plan.torrent_hash
+    elif plan.from_list:
+        selector_kind, selector_value = "hashes", f"{plan.matched} listed"
     elif plan.select_all:
         selector_kind, selector_value = "all", "*"
     else:
