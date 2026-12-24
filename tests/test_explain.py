@@ -1,5 +1,7 @@
 """Test the `explain` domain model: torrent and tracker explanations."""
 
+from typing import Any
+
 import pytest
 
 from qbit_core.features.explain import (
@@ -120,6 +122,7 @@ def test_stalled_upload_without_network_load_is_info() -> None:
     ]
     assert len(downloaded_evidence) == 1
     assert downloaded_evidence[0].value == 0
+    assert any(item.code == "tracker_health" for item in finding.evidence)
     assert "network" in finding.explanation.lower()
     assert any(
         "reset" in limitation.lower() for limitation in finding.limitations
@@ -1084,7 +1087,7 @@ def test_an_almost_whole_availability_is_not_rounded_up() -> None:
     ids=repr,
 )
 def test_an_unproved_stall_says_the_cause_is_not_known(
-    torrent: dict[str, object],
+    torrent: dict[str, Any],
 ) -> None:
     finding = _finding(_client([_WORKING], progress=0.4, **torrent))
 
@@ -1259,7 +1262,7 @@ def test_a_magnet_without_metadata_is_still_looking_for_its_file_list(
     ids=repr,
 )
 def test_a_reached_share_limit_leaves_nothing_to_do(
-    state: str, torrent: dict[str, object]
+    state: str, torrent: dict[str, Any]
 ) -> None:
     finding = _finding(_client(state=state, progress=1.0, **torrent))
 

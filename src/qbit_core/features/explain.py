@@ -755,7 +755,7 @@ def _share_limits_reached(
     """
     evidence: tuple[Evidence, ...] = ()
     reached: list[str] = []
-    if snapshot.state.endswith("UP") is False or not snapshot.progress >= 1:
+    if not snapshot.state.endswith("UP") or not snapshot.progress >= 1:
         return evidence, reached
 
     ratio, max_ratio = snapshot.ratio, snapshot.max_ratio
@@ -850,6 +850,16 @@ def _stalled_finding(
     uploading = snapshot.state == "stalledUP"
     code = "TORRENT_STALLED_UP" if uploading else "TORRENT_STALLED_DL"
     title = "Stalled upload" if uploading else "Stalled download"
+    health, tracker_limitation = _summarize_torrent_tracker_health(
+        endpoints, tracker_collection_failed=tracker_collection_failed
+    )
+    evidence = common
+    if health is not None:
+        evidence += (
+            Evidence(
+                "tracker_health", "Trackers", health.value, "torrents_trackers"
+            ),
+        )
 
     if is_stalled_up_without_network_load(
         snapshot.state, snapshot.downloaded, snapshot.progress
@@ -863,7 +873,7 @@ def _stalled_finding(
                 "downloaded from the network, it was assembled from data "
                 "already on disk."
             ),
-            evidence=common
+            evidence=evidence
             + (
                 Evidence(
                     "downloaded",
@@ -885,16 +895,6 @@ def _stalled_finding(
         if uploading
         else f"{name} is stalled at {_percent(snapshot.progress)}"
     )
-    health, tracker_limitation = _summarize_torrent_tracker_health(
-        endpoints, tracker_collection_failed=tracker_collection_failed
-    )
-    evidence = common
-    if health is not None:
-        evidence += (
-            Evidence(
-                "tracker_health", "Trackers", health.value, "torrents_trackers"
-            ),
-        )
     answer_evidence, _ = _tracker_answer(endpoints)
     seen_evidence, seen = _last_seen_complete(snapshot)
     evidence += answer_evidence + _swarm_evidence(snapshot)

@@ -3988,10 +3988,12 @@ async def test_the_keys_an_explanation_names_reach_only_that_torrent(
     reannounce: bool, keys_before: tuple[str, ...], opened_from: str
 ) -> None:
     other, explained = "a" * 40, "b" * 40
+    # An explanation names one gesture: each comes from its own situation.
+    state = "stalledUP" if reannounce else "uploading"
     client = FakeQbitClient(
         torrents=[
-            make_torrent(hash=other, name="Alpha", state="stalledUP"),
-            make_torrent(hash=explained, name="Beta", state="stalledUP"),
+            make_torrent(hash=other, name="Alpha", state=state),
+            make_torrent(hash=explained, name="Beta", state=state),
         ],
         trackers_by_hash={other: [], explained: []},
     )
@@ -9285,10 +9287,7 @@ def test_cli_and_tui_show_the_same_evidence_for_every_torrent_finding() -> None:
         cli_values, tui_values = _evidence_texts(report)
 
         assert cli_values == tui_values, state
-        # A torrent completed from disk needs no tracker to be explained.
-        if state in ("error", "stalledDL") or (
-            state == "stalledUP" and downloaded
-        ):
+        if state in ("error", "stalledUP", "stalledDL"):
             assert {"Critical", "down"} & set(cli_values), state
 
     assert codes == {
