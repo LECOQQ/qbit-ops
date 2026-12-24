@@ -50,7 +50,8 @@ _DOTENV_OFF = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED
 # What makes a line one of `QBIT_HOST`, comments aside and in any case,
 # whatever comes before the name (`set`, `$env:`, an invisible character):
 # the name before any `=`, or an `=` or `:` right after it.
-_HOST_ASSIGNED = rf"""[^#\n]*(?<!\w){HOST_VARIABLE}["'`\s]*[=:]"""
+# A `${NAME}` reference, its default included, assigns nothing.
+_HOST_ASSIGNED = rf"""[^#\n]*(?<!\w)(?<!\$\{{){HOST_VARIABLE}["'`\s]*[=:]"""
 _HOST_LINE = re.compile(
     rf"[^#=\n]*(?<!\w){HOST_VARIABLE}(?![\w.-])|{_HOST_ASSIGNED}",
     re.IGNORECASE,
