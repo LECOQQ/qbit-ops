@@ -124,17 +124,10 @@ def load_export_file(path: Path) -> dict[str, Any]:
     """Load a backup or tracker export JSON file."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        # A lone surrogate escape parses, but no output can print it.
-        json.dumps(payload, ensure_ascii=False).encode("utf-8")
     except OSError as error:
         raise BackupExportError(
             f"Unable to read export file {path}: {error}"
         ) from error
-    except UnicodeEncodeError:
-        raise BackupExportError(
-            f"Invalid JSON in export file {path}: "
-            "it holds text that is not valid Unicode"
-        ) from None
     except UnicodeDecodeError:
         # `from None`: the decoding error holds the whole file.
         raise BackupExportError(

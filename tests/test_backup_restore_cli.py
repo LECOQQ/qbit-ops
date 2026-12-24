@@ -17,6 +17,7 @@ from qbit_core.features.backup import (
     load_export_file,
     write_export_file,
 )
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from tests.support import (
@@ -27,6 +28,7 @@ from tests.support import (
 )
 
 TORRENT_HASH = "hash-a"
+FULL_HASH = "0123456789abcdef0123456789abcdef01234567"
 
 
 def _write_export(tmp_path: Path, torrents: list[dict[str, Any]]) -> Path:
@@ -751,6 +753,198 @@ def test_diff_table_never_counts_an_uncompared_field_as_zero(
         if line.startswith(("category", "tag changes"))
     )
     assert [value for value in rows.values()] == ["unknown", "unknown"]
+
+
+def test_diff_table_keeps_the_count_beside_a_partly_uncompared_field(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    recorded = {"name": "T", "category": "tv", "tags": ["a"]}
+    paths = []
+    for name, changed in (("old.json", "tv"), ("new.json", "films")):
+        torrents = [
+            {**recorded, "hash": "h1", "category": changed},
+            {"hash": "h2", "name": "U"},
+        ]
+        path = tmp_path / name
+        path.write_text(json.dumps({"torrents": torrents}), encoding="utf-8")
+        paths.append(str(path))
+
+    result = runner.invoke(app, ["backup", "diff", *paths])
+
+    rows = dict(
+        line.split(" changes")
+        for line in result.stdout.splitlines()
+        if line.startswith(("category changes", "tag changes"))
+    )
+    assert {name: value.strip() for name, value in rows.items()} == {
+        "category": "1 (unknown for 1)",
+        "tag": "0 (unknown for 1)",
+    }
+
+
+def _column(out: str, header: str, next_header: str | None) -> str:
+    """Join what one column of the last table holds, folded or not."""
+    lines = out.splitlines()
+    headed = [i for i, line in enumerate(lines) if header in line]
+    assert headed, f"no {header!r} column:\n{out}"
+    top = headed[0]
+    start = lines[top].index(header)
+    end = lines[top].index(next_header) if next_header else None
+    return "".join(line[start:end].strip() for line in lines[top + 1 :])
+
+
+_SHARED_START = "movies/documentaries/"
+_LONG_WORD = "abcdefghij" * 6
+
+
+@pytest.mark.parametrize(
+    ("field", "old", "new"),
+    [
+        pytest.param(
+            "category",
+            _SHARED_START + "nature-4k-remux",
+            _SHARED_START + "history-4k-remux",
+            id="categories-with-the-same-start",
+        ),
+        pytest.param(
+            "category",
+            _LONG_WORD[:-1] + "Y",
+            _LONG_WORD[:-1] + "Z",
+            id="60-characters-without-a-space",
+        ),
+        pytest.param(
+            "tags",
+            _SHARED_START + "nature-4k-remux",
+            _SHARED_START + "history-4k-remux",
+            id="long-tags",
+        ),
+        pytest.param(
+            "tags",
+            _SHARED_START + "keep",
+            _LONG_WORD,
+            id="60-character-tag-without-a-space",
+        ),
+    ],
+)
+def test_diff_table_at_80_columns_keeps_the_torrent_and_both_values(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    field: str,
+    old: str,
+    new: str,
+) -> None:
+    monkeypatch.setattr(rendering.console, "width", 80)
+    entry = {"hash": FULL_HASH, "name": "Some Torrent Name"}
+    paths = []
+    for filename, value in (("old.json", old), ("new.json", new)):
+        path = tmp_path / filename
+        recorded = value if field == "category" else [value]
+        path.write_text(
+            json.dumps({"torrents": [{**entry, field: recorded}]}),
+            encoding="utf-8",
+        )
+        paths.append(str(path))
+
+    result = runner.invoke(app, ["backup", "diff", *paths])
+
+    # Tags are listed as added then removed: the new value comes first.
+    headers, values = (
+        (("Baseline", "Target"), (old, new))
+        if field == "category"
+        else (("Tags Added", "Tags Removed"), (new, old))
+    )
+    out = result.stdout
+    assert result.exit_code == ExitCode.NO_MATCH, result.output
+    assert _column(out, "Hash", headers[0]) == FULL_HASH, out
+    assert _column(out, "Name", "Hash") == "SomeTorrentName", out
+    assert _column(out, headers[0], headers[1]) == values[0], out
+    assert _column(out, headers[1], None) == values[1], out
+
+
+# What a JSON `\udcff` escape reads as: a character no output can encode.
+_UNPRINTABLE = "x\udcff"
+_SHOWN = "x\\udcff"
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        return [s for item in value.items() for s in _strings(list(item))]
+    if isinstance(value, list):
+        return [s for item in value for s in _strings(item)]
+    return [value] if isinstance(value, str) else []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [[], ["--reveal-sensitive"], ["--format", "json"], ["--format", "jsonl"]],
+    ids=["table", "revealed", "json", "jsonl"],
+)
+def test_diff_shows_a_character_no_output_can_encode(
+    runner: CliRunner, tmp_path: Path, options: list[str]
+) -> None:
+    url = f"http://{_UNPRINTABLE}.example/announce"
+    paths = _write_pair(
+        tmp_path,
+        {"category": "", "tags": []},
+        {
+            "category": _UNPRINTABLE,
+            "tags": [_UNPRINTABLE],
+            "normalized_trackers": [url],
+        },
+    )
+    added = {"hash": "h2", "name": _UNPRINTABLE}
+    payload = json.loads(Path(paths[1]).read_text(encoding="utf-8"))
+    payload["torrents"].append(added)
+    payload["tracker_usage"] = {url: 1}
+    Path(paths[1]).write_text(json.dumps(payload), encoding="utf-8")
+
+    result = runner.invoke(app, ["backup", "diff", *paths, *options])
+    same = runner.invoke(app, ["backup", "diff", paths[1], paths[1], *options])
+
+    assert same.exit_code == ExitCode.SUCCESS, same.output
+    assert result.exit_code == ExitCode.NO_MATCH, result.output
+    if "--format" not in options:
+        assert _SHOWN in result.stdout
+        return
+    shown = _strings(json.loads(result.stdout))
+    assert _SHOWN in shown
+    assert not any("\udcff" in text for text in shown)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [["--verbose"], ["--no-dry-run", "--yes", "--format", "json"]],
+    ids=["details", "applied-json"],
+)
+def test_restore_shows_a_character_no_output_can_encode(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    options: list[str],
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=TORRENT_HASH, name=_UNPRINTABLE, category="")
+        ]
+    )
+    configure_qbit_backend(client=client)
+    export_file = _write_export(
+        tmp_path,
+        [_export_torrent(category=_UNPRINTABLE, tags=[_UNPRINTABLE])],
+    )
+
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), *options]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    if "json" not in options:
+        assert _SHOWN in result.stdout
+        return
+    assert _SHOWN in _strings(json.loads(result.stdout))
+    # Shown differently, sent as the export holds it.
+    assert client.created_categories == [_UNPRINTABLE]
 
 
 @pytest.mark.parametrize("command", ["diff", "restore"])

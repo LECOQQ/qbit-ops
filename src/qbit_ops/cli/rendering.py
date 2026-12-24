@@ -544,6 +544,11 @@ _TEXT_COLUMNS = frozenset(
         "Matching Endpoints",
         "Trackers Added",
         "Trackers Removed",
+        # The changed categories and tags of `backup diff`.
+        "Baseline",
+        "Target",
+        "Tags Added",
+        "Tags Removed",
     }
 )
 # Text that wraps between words: never narrower than its longest one.
@@ -2165,6 +2170,8 @@ def print_backup_diff(report: dict[str, Any]) -> None:
                 ]
                 for change in report["category_changes"]
             ],
+            # A cut value could hide where the two differ.
+            fold_columns={"Baseline", "Target"},
         )
 
     if report["tag_changes"]:
@@ -2180,6 +2187,7 @@ def print_backup_diff(report: dict[str, Any]) -> None:
                 ]
                 for change in report["tag_changes"]
             ],
+            fold_columns={"Tags Added", "Tags Removed"},
         )
 
     tracker_usage = report["tracker_usage"]
@@ -2911,6 +2919,23 @@ def print_backup_restore_details(
     print_table("Details", ["Action", "Field", "Name", "Hash", "Detail"], rows)
 
 
+def spell_out_surrogates(value: Any) -> Any:
+    """Spell lone surrogates as `\\udXXX` text, throughout a JSON payload.
+
+    An export file can hold one; a JSON reader refuses or alters it.
+    """
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode("utf-8")
+    if isinstance(value, dict):
+        return {
+            spell_out_surrogates(key): spell_out_surrogates(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [spell_out_surrogates(item) for item in value]
+    return value
+
+
 def backup_restore_result_to_dict(
     plan: BackupRestorePlan,
     result: BackupRestoreResult | None,
@@ -2946,4 +2971,4 @@ def backup_restore_result_to_dict(
             ],
         }
 
-    return payload
+    return spell_out_surrogates(payload)
