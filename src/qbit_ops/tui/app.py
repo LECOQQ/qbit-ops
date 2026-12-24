@@ -85,6 +85,7 @@ from qbit_ops.config import (
     get_user_env_file,
     load_qbit_config,
     shell_host_contradicts,
+    without_settings_of_another_instance,
 )
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.formatting import (
@@ -2135,7 +2136,8 @@ class QbitOpsTuiApp(App[None]):
         """Run on a background thread: one login attempt, never raises
         for a recognized unreachable/rejected instance."""
         assert self._setup_config is not None
-        return try_connection(self._setup_config)
+        with without_settings_of_another_instance(self._setup_config.host):
+            return try_connection(self._setup_config)
 
     def _on_setup_worker_state_changed(
         self, event: Worker.StateChanged
