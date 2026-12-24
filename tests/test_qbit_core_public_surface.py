@@ -89,8 +89,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.features.torrent_import": """
         AddOutcome AddSource TorrentAddPlan TorrentImportError
         TorrentImportPlan TorrentImportResult apply_torrent_add
-        apply_torrent_import parse_add_sources plan_torrent_add
-        plan_torrent_import
+        apply_torrent_import is_absolute_path parse_add_sources
+        plan_torrent_add plan_torrent_import
     """,
     "qbit_core.features.torrents": """
         BulkHashActionResult BulkTorrentActionPlan CategoryNotFoundError
