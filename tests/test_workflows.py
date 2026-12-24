@@ -123,6 +123,27 @@ def test_a_publication_checks_out_the_commit_of_its_run(name: str) -> None:
         assert "\n          ref: ${{ github.sha }}\n" in step, step
 
 
+# The setup actions that write the GitHub Actions cache unless told not to.
+CACHE_SWITCHES = {
+    "docker/setup-qemu-action@": "cache-image: false",
+    "docker/setup-buildx-action@": "cache-binary: false",
+}
+
+
+def test_a_publication_takes_nothing_from_the_actions_cache() -> None:
+    seen = []
+    for name in PUBLICATIONS:
+        text = _read(name)
+        assert "type=gha" not in text, name
+        for action, switch in CACHE_SWITCHES.items():
+            for step in text.split(f"uses: {action}")[1:]:
+                step = step.split("      - name:", 1)[0]
+                assert f"\n          {switch}\n" in step, name
+                seen.append(action)
+
+    assert sorted(seen) == sorted(CACHE_SWITCHES)
+
+
 def test_a_publication_by_hand_skips_the_files_already_on_pypi() -> None:
     job = _jobs(_read("publish.yml"))["publish"]
 
