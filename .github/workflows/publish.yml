@@ -159,25 +159,21 @@ jobs:
           # the files listed there are left as they are, the missing ones sent.
           skip-existing: true
 
-  bump-tap:
-    name: Bump the Homebrew tap
+  formula:
+    name: Write the Homebrew formula
     needs: publish
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
-    # Nothing is written in THIS repository, so the default token needs
-    # no scope at all. Write access to the tap comes from the PAT below,
-    # which `GITHUB_TOKEN` could never provide: it is confined to the
-    # repository the workflow runs in.
+    # Resolving the resources can run the build code of a dependency: this
+    # job holds no secret and no scope, and only hands a file over.
     permissions: {}
-
-    concurrency:
-      # One bump of the tap at a time, and a running one is never cut.
-      group: homebrew-tap
-      cancel-in-progress: false
 
     env:
       TAG: ${{ inputs.tag }}
-      TAP_REPO: LECOQQ/homebrew-qbit-ops
+
+    outputs:
+      base: ${{ steps.tap.outputs.base }}
 
     steps:
       - name: Check out this repository
@@ -187,15 +183,16 @@ jobs:
           ref: ${{ env.TAG }}
           path: source
 
-      # The bump step below pushes the tap's branch with the checkout token.
-      - name: Check out the tap # zizmor: ignore[artipacked]
+      - name: Check out the tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: LECOQQ/homebrew-qbit-ops
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          persist-credentials: false
           path: tap
-          # A bump may be rebased onto a main that moved during the job.
-          fetch-depth: 0
+
+      - name: Note where the tap stands
+        id: tap
+        run: echo "base=$(git -C tap rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Require the formula to already exist
         # Separated from the bump below so an unseeded tap fails in one
@@ -231,6 +228,90 @@ jobs:
           done
           echo "::error::PyPI never listed $version after 6 attempts."
           exit 75
+
+      - name: Tell whether the formula moved
+        id: moved
+        run: |
+          changed=true
+          if git -C tap diff --quiet; then changed=false; fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Homebrew
+        if: steps.moved.outputs.changed == 'true'
+        uses: Homebrew/actions/setup-homebrew@b4c226ae32acab42c7c2c0745ad224a1e9958022 # 2026.11.30.1
+
+      - name: Refresh the formula resources
+        # A failure stops the bump: a new release on the previous release's
+        # dependencies could pass the tap's checks and still be wrong.
+        if: steps.moved.outputs.changed == 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          taps="$(brew --repository)/Library/Taps/lecoqq"
+          mkdir -p "$taps"
+          ln -sfn "$GITHUB_WORKSPACE/tap" "$taps/homebrew-qbit-ops"
+          brew trust lecoqq/qbit-ops || true
+          # The release is minutes old: its own cooldown is skipped, the one
+          # of its dependencies still applies.
+          brew update-python-resources --install-dependencies \
+            --ignore-main-package-cooldown lecoqq/qbit-ops/qbit-ops
+          formula=tap/Formula/qbit-ops.rb
+          if ! grep -Fqx '  pypi_packages package_name: "qbit-ops[tui]"' \
+              "$formula" ||
+            ! grep -Fqx '  resource "textual" do' "$formula"; then
+            echo "::error::The refreshed formula lost the tui extra."
+            exit 1
+          fi
+
+      - name: Hand the formula over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tap-formula
+          path: tap/Formula/qbit-ops.rb
+          if-no-files-found: error
+          overwrite: true
+
+  bump-tap:
+    name: Bump the Homebrew tap
+    needs: formula
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # Nothing is written in THIS repository, so the default token needs
+    # no scope at all. Write access to the tap comes from the PAT given to
+    # the last step alone, which `GITHUB_TOKEN` could never provide: it is
+    # confined to the repository the workflow runs in.
+    permissions: {}
+
+    concurrency:
+      # One bump of the tap at a time, and a running one is never cut.
+      group: homebrew-tap
+      cancel-in-progress: false
+
+    env:
+      TAG: ${{ inputs.tag }}
+      TAP_REPO: LECOQQ/homebrew-qbit-ops
+
+    steps:
+      - name: Check out the tap where the formula was written
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: LECOQQ/homebrew-qbit-ops
+          ref: ${{ needs.formula.outputs.base }}
+          persist-credentials: false
+          path: tap
+          # A bump may be rebased onto a main that moved since.
+          fetch-depth: 0
+
+      - name: Fetch the formula
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: tap-formula
+          path: ${{ runner.temp }}/formula
+
+      - name: Put the formula in the tap
+        run: cp "$RUNNER_TEMP/formula/qbit-ops.rb" tap/Formula/qbit-ops.rb
 
       - name: Open the bump as a pull request, merged once the tap's checks pass
         # Never pushed to the tap's main: its checks (syntax, style, install and
@@ -297,8 +378,16 @@ jobs:
           # the tap keeps the subject Homebrew readers expect inside a
           # subject line this project's own tooling can parse.
           git commit -m "build: qbit-ops ${version}"
+          # The token stays in the environment: no argument and no file holds
+          # it, the helper reads it when git asks.
+          push_branch() {
+            # shellcheck disable=SC2016
+            git -c credential.helper= \
+              -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+              push --force origin "$branch"
+          }
           # A re-run rebuilds the branch over whatever an earlier one left.
-          git push --force origin "$branch"
+          push_branch
           if [ -z "$ours" ]; then
             url="$(gh pr create --repo "$TAP_REPO" --base main \
               --head "$branch" --title "build: qbit-ops ${version}" \
@@ -324,7 +413,7 @@ jobs:
               exit "$failed"
             fi
             git rebase -X theirs origin/main
-            git push --force origin "$branch"
+            push_branch
           fi
           armed="$(gh pr view "$ours" --repo "$TAP_REPO" \
             --json autoMergeRequest --jq '.autoMergeRequest != null')"

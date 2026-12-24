@@ -539,11 +539,19 @@ hence a new tag.
 
 ### Homebrew tap
 
-Once PyPI has the release, the `bump-tap` job of `publish.yml` opens a
-pull request on `LECOQQ/homebrew-qbit-ops`, which merges once the tap's
-checks pass. One bump stays open at a time: the branch of the same
-release is rebuilt, the older ones are closed, and a bump older than the
-formula or than an open one does nothing. Branches of forks are ignored.
+Once PyPI has the release, two jobs of `publish.yml` move the tap.
+`formula` points the formula at the new sdist and refreshes its resources
+with `brew update-python-resources`; it holds no secret, since resolving
+a dependency can run its build code. `bump-tap` then opens a pull request
+on `LECOQQ/homebrew-qbit-ops`, which merges once the tap's checks pass.
+One bump stays open at a time: the branch of the same release is rebuilt,
+the older ones are closed, and a bump older than the formula or than an
+open one does nothing. Branches of forks are ignored.
+
+A failed resource refresh opens no pull request: the tap keeps the
+previous release rather than a new one on old dependencies. Re-run the
+failed jobs; if the step itself is wrong, its fix only reaches the next
+tag, so bump the tap by hand with `brew update-python-resources` there.
 
 `tap-token.yml` runs two checks: once a month that the tap token can
 still write (nothing is created), and once a day that the formula is not

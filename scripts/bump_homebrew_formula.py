@@ -11,8 +11,8 @@ cannot carry this value -- the file it would hash has not been made yet.
 
 Rewrites exactly two lines: the formula's own `url` and `sha256`. The
 `resource` blocks are left alone -- they pin the dependency closure, and
-regenerating those is `brew update-python-resources`, a different job
-needing Homebrew itself.
+regenerating those is `brew update-python-resources`, which needs
+Homebrew itself and runs as the next step of the workflow.
 
 Idempotent: a formula already pointing at the requested artifact is left
 untouched and reported as such, so a re-run cannot produce an empty
