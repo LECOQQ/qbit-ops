@@ -472,8 +472,11 @@ def test_a_third_party_name_is_shown_as_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("COLUMNS", "200")
-    magnet = f"magnet:?xt=urn:btih:{HASH}&dn=%5Bbold%5Dx"
+    client.preferences = dict(MANUAL, save_path="/data/\x1b[2J[red]")
+    magnet = f"magnet:?xt=urn:btih:{HASH}&dn=%5Bbold%5Dx%1B%5D0%3By"
 
     result = _run(runner, magnet)
 
     assert "[bold]x" in result.output
+    assert "[red]" in result.output
+    assert "\x1b" not in result.output
