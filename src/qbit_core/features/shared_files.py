@@ -22,6 +22,7 @@ __all__ = [
     "SharedFiles",
     "SharedReason",
     "TorrentRef",
+    "estimate_freed_bytes",
     "judge_delete_files",
 ]
 
@@ -204,7 +205,7 @@ def _claims(
 ) -> tuple[dict[str, tuple[_Path, ...]], set[str]]:
     """The paths each torrent claims, and those claiming a whole folder
     because their file list could not be read."""
-    claims = {
+    claims: dict[str, tuple[_Path, ...]] = {
         entry.key: (entry.path,)
         for entry in (*selected, *outside)
         if entry.path is not None
@@ -302,6 +303,46 @@ def _freed(
         ):
             minimum = True
     return total, minimum and total is not None
+
+
+def _others(found: Iterable[set[str]], key: str) -> bool:
+    return any(len(keys) > 1 or (keys and key not in keys) for keys in found)
+
+
+def estimate_freed_bytes(
+    client: QbitTorrentContentReader,
+) -> dict[str, int | None]:
+    """Bytes a delete with data of each torrent alone would free, keyed by
+    lowercase hash: `0` when others use its files, `None` when unknown.
+
+    Reads the library once, then at most `MAX_FILE_LIST_READS` file lists.
+    """
+    entries = [_entry(item) for item in client.torrents_info()]
+    claims, unread = _claims(client, entries, ())
+    proven, unproven = _Index(), _Index()
+    pathless: set[str] = set()
+    for entry in entries:
+        if entry.path is None:
+            pathless.add(entry.key)
+        index = unproven if entry.key in unread else proven
+        index.add(entry.key, claims.get(entry.key, ()))
+
+    freed: dict[str, int | None] = {}
+    for entry in entries:
+        paths = claims.get(entry.key, ())
+        if entry.path is None:
+            freed[entry.key] = None
+        elif entry.key not in unread and _others(
+            proven.overlapping(paths), entry.key
+        ):
+            freed[entry.key] = 0
+        elif _others(
+            (pathless, *proven.overlapping(paths)), entry.key
+        ) or _others(unproven.overlapping(paths), entry.key):
+            freed[entry.key] = None
+        else:
+            freed[entry.key] = entry.on_disk
+    return freed
 
 
 def judge_delete_files(

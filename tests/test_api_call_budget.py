@@ -35,7 +35,10 @@ from qbit_core.features.backup import (
     plan_backup_restore,
 )
 from qbit_core.features.explain import explain_torrent
-from qbit_core.features.shared_files import MAX_FILE_LIST_READS
+from qbit_core.features.shared_files import (
+    MAX_FILE_LIST_READS,
+    estimate_freed_bytes,
+)
 from qbit_core.features.stats import collect_torrent_stats
 from qbit_core.features.torrents import (
     TorrentBulkAction,
@@ -309,6 +312,28 @@ def test_a_delete_with_data_bounds_its_file_list_reads(torrents: int) -> None:
 
     reads = [name for name, _, _ in client.calls].count("torrents_files")
     assert reads == min(torrents, MAX_FILE_LIST_READS)
+
+
+@pytest.mark.parametrize("torrents", [3, 120])
+def test_estimating_freed_space_reads_the_library_once(torrents: int) -> None:
+    """One listing, then at most `MAX_FILE_LIST_READS` file lists."""
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=f"{index:040x}",
+                save_path="/data",
+                content_path="/data",
+            )
+            for index in range(torrents)
+        ]
+    )
+
+    estimate_freed_bytes(client)
+
+    assert [name for name, _, _ in client.calls] == [
+        "torrents_info",
+        *["torrents_files"] * min(torrents, MAX_FILE_LIST_READS),
+    ]
 
 
 # --- Tracker reads --------------------------------------------------------
