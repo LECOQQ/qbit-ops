@@ -547,8 +547,9 @@ def settings_for_a_try(host: str) -> Iterator[None]:
     use again, and the records of its load with them.
 
     For a caller that holds the requests of that instance back meanwhile.
-    A file that cannot be read changes nothing, and a pipe, which gives
-    its content once, is not read again.
+    When `host` is the instance in use and the files now name another one,
+    its settings in use stay. A file that cannot be read changes nothing,
+    and a pipe, which gives its content once, is not read again.
     """
     global _files_host, _ignored_from_project, _left_out, _key_note
     with _files_lock:
@@ -558,7 +559,16 @@ def settings_for_a_try(host: str) -> Iterator[None]:
         named = os.environ.get(APP_ENV_FILE_VARIABLE)
         with suppress(ConfigError, OSError):
             if not (named and Path(named).expanduser().is_fifo()):
-                _load_env_files()
+                resolution = _resolve()
+                files_name = _connection_values(resolution).get(
+                    HOST_VARIABLE, ""
+                )
+                # Under an exported host, a file for another one is left out.
+                another = resolution.left_out or (
+                    _instance(files_name) != _instance(host)
+                )
+                if not (another and _instance(host) == _instance(records[0])):
+                    _load_env_files(resolution)
     try:
         with without_settings_of_another_instance(host):
             yield

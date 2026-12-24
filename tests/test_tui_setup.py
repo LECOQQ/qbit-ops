@@ -1055,6 +1055,59 @@ async def test_a_try_uses_what_the_file_gives_at_that_moment(
         assert os.environ.get(name) == "old"
 
 
+async def test_a_try_of_the_instance_in_use_keeps_its_own_settings(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "NO_PROXY"
+    monkeypatch.setenv(name, "")
+    monkeypatch.delenv(name)
+    _forget_project_env_history()
+
+    def _write(host: str, value: str) -> None:
+        connection = render_env_file(QbitConfig(host, "o", "p"))
+        isolated_target.parent.mkdir(parents=True, exist_ok=True)
+        isolated_target.write_text(f"{connection}{name}={value}\n", "utf-8")
+
+    _write(OLD_HOST, "old")
+    tried: list[tuple[str, str | None]] = []
+
+    def _try(config: QbitConfig) -> Any:
+        tried.append((config.host, os.environ.get(name)))
+        raise QbitConnectionError(UNREACHABLE)
+
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", _try
+    )
+
+    def _in_use() -> FakeQbitClient:
+        load_qbit_config()
+        return FakeQbitClient()
+
+    app = QbitOpsTuiApp(
+        client_factory=_in_use,
+        host=OLD_HOST,
+        refresh_interval=60,
+        needs_setup=False,
+    )
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: os.environ.get(name) == "old")
+        # The file is edited for another instance; the one in use is typed
+        # back into the form.
+        _write(NEW_HOST, "new")
+        await pilot.press("ctrl+o")
+        await _wait_for(pilot, lambda: _form_ready(app))
+        _form(app).query_one("#setup-host", Input).value = OLD_HOST
+        _form(app).query_one("#setup-password", Input).value = NEW_PASSWORD
+        await pilot.pause()
+        _form(app).query_one("#setup-save", Button).press()
+        await _wait_for(pilot, lambda: bool(tried))
+        await pilot.pause()
+
+        assert tried == [(OLD_HOST, "old")]
+        assert os.environ.get(name) == "old"
+
+
 async def test_the_banner_says_what_the_command_line_says_of_a_broken_file(
     isolated_target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
