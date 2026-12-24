@@ -88,9 +88,10 @@ _BARE_USERINFO_PATTERN = re.compile(
 # a command (cursor moves, screen clears, OSC clipboard writes). The
 # bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E and U+2066
 # to U+2069) reorder what is shown around them. U+200D is not one of them: it
-# composes emoji.
+# composes emoji. A lone surrogate cannot be encoded: writing it would raise.
 _CONTROL_CHARACTER_PATTERN = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
+    r"\ud800-\udfff]"
 )
 
 
@@ -99,11 +100,11 @@ def make_control_characters_visible(
 ) -> str:
     """Replace control characters with a visible `\\xNN` or `\\uNNNN` form.
 
-    C0, DEL, C1 and the bidirectional controls. The one neutralization
-    applied to third-party text (a torrent name, a tracker message, a server
-    error) before it can reach a terminal. `keep_layout` leaves line breaks
-    and tabs alone, for a message that qbit-ops wrote itself and that may
-    span several lines.
+    C0, DEL, C1, the bidirectional controls and lone surrogates. The one
+    neutralization applied to third-party text (a torrent name, a tracker
+    message, a server error) before it can reach a terminal. `keep_layout`
+    leaves line breaks and tabs alone, for a message that qbit-ops wrote
+    itself and that may span several lines.
     """
 
     def replace(match: re.Match[str]) -> str:

@@ -566,6 +566,24 @@ def test_delete_shared_files_is_an_explicit_override(
 
 
 @pytest.mark.parametrize("verbose", [[], ["--verbose"]])
+def test_delete_reports_a_name_that_cannot_be_encoded(
+    runner: CliRunner,
+    configure_qbit_backend,
+    verbose: list[str],
+) -> None:
+    client = _cross_seed("x\ud800y")
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, [*_WITH_DATA, "--no-dry-run", "--yes", *verbose]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert client.deleted_hashes == [([TORRENT_A_HASH], False)]
+    assert "x\\ud800y" in result.stdout
+
+
+@pytest.mark.parametrize("verbose", [[], ["--verbose"]])
 def test_delete_shared_files_shows_in_a_preview_without_sharers(
     runner: CliRunner,
     configure_qbit_backend,
