@@ -11,6 +11,7 @@ credentials.
 """
 
 import json
+import re
 import time
 
 import pytest
@@ -537,8 +538,14 @@ def test_mutation_verbose_summary_never_leaks_secrets(
 # --- stderr / exception messages -----------------------------------
 
 
-def test_print_error_sanitizes_embedded_urls() -> None:
+def test_print_error_sanitizes_embedded_urls(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     print_error(f"Failed to connect: {FULL_URL}")
+
+    shown = capsys.readouterr().err
+    assert "<redacted-url>" in shown
+    _assert_no_secrets(shown)
 
 
 def test_apply_failure_sanitizes_upstream_exception(
@@ -794,3 +801,328 @@ def test_backup_export_is_the_sole_raw_export_and_is_opt_in_by_command(
 
     assert result.exit_code == 0
     _assert_no_secrets(result.stdout)
+
+
+# --- replace-passkey: two keys, neither one ever written -------------
+
+OLD_KEY = "UNMISTAKABLE-OLD-PASSKEY"
+NEW_KEY = "UNMISTAKABLE-NEW-PASSKEY"
+_BOTH_KEYS = f"{OLD_KEY}\n{NEW_KEY}\n"
+
+
+def _client_holding_the_old_key(
+    client_class: type[FakeQbitClient] = FakeQbitClient,
+) -> FakeQbitClient:
+    return client_class(
+        torrents=[
+            make_torrent(hash=TORRENT_A, name="A"),
+            make_torrent(hash=TORRENT_B, name="B"),
+        ],
+        trackers_by_hash={
+            TORRENT_A: [
+                {
+                    "url": f"https://t.example/announce/{OLD_KEY}",
+                    "status": 2,
+                }
+            ],
+            TORRENT_B: [
+                {
+                    "url": f"https://{OLD_KEY}.t.example/announce",
+                    "status": 2,
+                }
+            ],
+        },
+    )
+
+
+def _assert_no_key(result: object) -> None:
+    text = f"{result.output} {result.exception!r}".lower()  # type: ignore[attr-defined]
+    for key in (OLD_KEY, NEW_KEY):
+        assert key.lower() not in text, f"leaked a key in: {text!r}"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [[], ["--verbose"], ["--no-dry-run", "--yes", "--verbose"]],
+    ids=["preview", "verbose", "applied"],
+)
+def test_replace_passkey_takes_both_keys_on_stdin_and_shows_neither(
+    runner: CliRunner, configure_qbit_backend, options: list[str]
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin", *options],
+        input=_BOTH_KEYS,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "https://t.example/announce/<key>" in result.output
+    assert "https://<key>.t.example/announce" in result.output
+    assert len(client.edited_trackers) == (2 if "--yes" in options else 0)
+    _assert_no_key(result)
+
+
+def test_replace_passkey_asks_for_the_old_key_then_the_new_one(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+    make_interactive(monkeypatch)
+    asked: list[str] = []
+    answers = iter([OLD_KEY, NEW_KEY])
+
+    def _ask(label: str) -> str:
+        asked.append(label)
+        return next(answers)
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.prompt_secret", _ask)
+
+    result = runner.invoke(app, ["trackers", "replace-passkey"])
+
+    assert result.exit_code == 0, result.output
+    assert asked == ["Old passkey", "New passkey"]
+    assert "https://t.example/announce/<key>" in result.output
+    _assert_no_key(result)
+
+
+@pytest.mark.parametrize("interactive_output", [False, True])
+def test_replace_passkey_never_prompts_without_a_terminal_input(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    interactive_output: bool,
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+    if interactive_output:
+        # stderr on a terminal, stdin still a pipe.
+        monkeypatch.setattr(
+            "qbit_ops.cli.rendering.is_interactive_terminal", lambda: True
+        )
+
+    def _never(label: str) -> str:
+        raise AssertionError("prompted")
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.prompt_secret", _never)
+
+    result = runner.invoke(
+        app, ["trackers", "replace-passkey"], input=_BOTH_KEYS
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "--passkey-stdin" in result.output
+    assert client.calls == []
+    _assert_no_key(result)
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "",
+        f"{OLD_KEY}\n",
+        OLD_KEY,
+        f"\n{NEW_KEY}\n",
+        f"{OLD_KEY}\n\n",
+        f"{OLD_KEY}\n{OLD_KEY}\n",
+        f"{OLD_KEY} \n{NEW_KEY}\n",
+        f"{OLD_KEY}\n{NEW_KEY}/x\n",
+        f"{OLD_KEY}\n{NEW_KEY}\x1b\n",
+        f"shortkey\n{NEW_KEY}\n",
+    ],
+)
+def test_replace_passkey_refuses_bad_keys_before_any_call(
+    runner: CliRunner, configure_qbit_backend, typed: str
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["trackers", "replace-passkey", "--passkey-stdin"], input=typed
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert client.calls == []
+    _assert_no_key(result)
+
+
+def test_replace_passkey_refuses_stdin_that_is_not_text(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_client_holding_the_old_key())
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin"],
+        input=b"\xff\xfe\n\xff\n",
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [OLD_KEY],
+        [OLD_KEY, NEW_KEY],
+        [f"--passkey={NEW_KEY}"],
+        [f"--old-passkey={OLD_KEY}"],
+        [f"--passkey-stdin={NEW_KEY}"],
+        ["--tracker", f"https://t.example/announce/{OLD_KEY}"],
+        ["--tracker", f"https://t.example:{OLD_KEY}/{{passkey}}"],
+    ],
+)
+def test_replace_passkey_never_echoes_a_key_given_as_an_argument(
+    runner: CliRunner, configure_qbit_backend, arguments: list[str]
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["trackers", "replace-passkey", *arguments], input=_BOTH_KEYS
+    )
+
+    refused_by_the_parser = arguments[0] != "--tracker"
+    assert result.exit_code == (
+        ExitCode.INVALID_USAGE if refused_by_the_parser else ExitCode.ERROR
+    ), result.output
+    assert client.calls == []
+    _assert_no_key(result)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "https://t.example/announce",
+        "https://[t.example/{passkey}",
+        "https://{passkey}.t.example/announce",
+    ],
+)
+def test_replace_passkey_reports_a_malformed_template_as_usage(
+    runner: CliRunner, configure_qbit_backend, template: str
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [
+            "trackers",
+            "replace-passkey",
+            "--tracker",
+            template,
+            "--passkey-stdin",
+        ],
+        input=f"{NEW_KEY}\n",
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "Internal error" not in result.output
+    assert client.calls == []
+    _assert_no_key(result)
+
+
+@pytest.mark.parametrize("typed", ["a/b", "a?b", "a b", "a\x1bb"])
+def test_replace_passkey_template_refuses_a_key_that_would_break_the_url(
+    runner: CliRunner, configure_qbit_backend, typed: str
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [
+            "trackers",
+            "replace-passkey",
+            "--tracker",
+            "https://t.example/announce/{passkey}",
+            "--passkey-stdin",
+        ],
+        input=f"{typed}\n",
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert client.calls == []
+
+
+def test_replace_passkey_template_says_what_it_does_not_cover(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[
+                make_torrent(hash=TORRENT_A, name="A"),
+                make_torrent(hash=TORRENT_B, name="B"),
+            ],
+            trackers_by_hash={
+                TORRENT_A: [
+                    {"url": f"https://t.example/announce/{OLD_KEY}"},
+                ],
+                TORRENT_B: [{"url": "http://t.example/x"}],
+            },
+        )
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "trackers",
+            "replace-passkey",
+            "--tracker",
+            "https://t.example/announce/{passkey}",
+            "--passkey-stdin",
+        ],
+        input=f"{NEW_KEY}\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert re.search(r"not covered\W+1\b", result.output), result.output
+    _assert_no_key(result)
+
+
+def test_replace_passkey_failure_mid_way_names_no_key(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    class _FailsOnSecond(FakeQbitClient):
+        def torrents_edit_tracker(self, *args, **kwargs):  # type: ignore[override]
+            if self.edited_trackers:
+                raise RuntimeError(f"refused {OLD_KEY} then {NEW_KEY}")
+            super().torrents_edit_tracker(*args, **kwargs)
+
+    client = _client_holding_the_old_key(_FailsOnSecond)
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [
+            "trackers",
+            "replace-passkey",
+            "--passkey-stdin",
+            "--no-dry-run",
+            "--yes",
+        ],
+        input=_BOTH_KEYS,
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "1 of 2" in result.output
+    _assert_no_key(result)
+
+
+def test_replace_passkey_exits_no_match_when_no_url_holds_the_old_key(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_client_holding_the_old_key())
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin"],
+        input=f"UNMISTAKABLE-ABSENT-PASSKEY\n{NEW_KEY}\n",
+    )
+
+    assert result.exit_code == ExitCode.NO_MATCH, result.output
+    assert "UNMISTAKABLE-ABSENT-PASSKEY" not in result.output
