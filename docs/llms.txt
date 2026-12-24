@@ -13,6 +13,8 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 - [Move to another machine](https://lecoqq.github.io/qbit-ops/recipes/new-machine/): from Windows to Docker or from a PC to a server, when the folders change names.
 - [Categories and tags](https://lecoqq.github.io/qbit-ops/recipes/categories-and-tags/): rename a category or a tag, tag by tracker or by name.
 - [Limit the speed](https://lecoqq.github.io/qbit-ops/recipes/limit-speed/): a rate limit on a category, a tracker or a tag.
+- [Add a magnet](https://lecoqq.github.io/qbit-ops/recipes/add-magnet/): add a magnet link from the terminal, with a preview.
+- [Launchers](https://lecoqq.github.io/qbit-ops/recipes/launchers/): Raycast, Alfred, rofi and PowerToys Run scripts for status, search, pause and start.
 
 ## Reference
 

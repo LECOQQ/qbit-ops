@@ -1,6 +1,6 @@
 ---
-title: "Agir en masse sur les torrents et les trackers de qBittorrent"
-description: "Une CLI et une TUI pour qBittorrent qui montrent ce qu'un changement groupé va toucher avant de l'appliquer : passkeys, trackers, catégories, suppressions."
+title: "CLI et TUI pour changer trackers et passkeys en masse dans qBittorrent"
+description: "Un outil de terminal pour votre seedbox ou votre serveur : changez passkeys, trackers et catégories sur tous vos torrents qBittorrent, avec un aperçu d'abord."
 lang: fr
 template: home.html
 translation: .
@@ -44,6 +44,9 @@ Rien n'a encore changé. La même commande avec `--no-dry-run` l'applique.
 | ralentir une catégorie ou un tracker | [`torrents throttle`](recettes/limiter-la-vitesse.md) |
 | remettre catégories, tags et trackers | [`backup restore`](../COMMANDS.md#-restoring-from-a-backup-export) |
 | laisser un agent regarder, sans rien changer | [le serveur MCP](../MCP.md) |
+| retirer les torrents qu'un tracker a supprimés | [`torrents delete --unregistered`](recettes/torrents-bloques.md#-les-torrents-retirés-par-le-tracker) |
+| ajouter un lien magnet depuis le terminal | [`torrents add`](recettes/ajouter-un-magnet.md) |
+| mettre en pause ou relancer depuis un lanceur | [Raycast, Alfred, rofi, PowerToys Run](recettes/lanceurs.md) |
 
 ## Installer
 

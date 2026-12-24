@@ -1,6 +1,6 @@
 ---
-title: "Bulk torrent and tracker operations for qBittorrent"
-description: "A qBittorrent CLI and TUI that shows what a bulk change will touch before it touches anything: passkeys, trackers, categories, deletions."
+title: "qBittorrent CLI and TUI for bulk tracker and passkey changes"
+description: "A terminal tool for your seedbox or home server: change passkeys, trackers and categories on every qBittorrent torrent, and see what will change first."
 template: home.html
 translation: fr/
 ---
@@ -41,6 +41,9 @@ Nothing has changed yet. The same command with `--no-dry-run` applies it.
 | rename a category, tag by tracker | [`torrents category set`](recipes/categories-and-tags.md) |
 | slow down a category or a tracker | [`torrents throttle`](recipes/limit-speed.md) |
 | put categories, tags and trackers back | [`backup restore`](COMMANDS.md#-restoring-from-a-backup-export) |
+| remove the torrents a tracker dropped | [`torrents delete --unregistered`](recipes/stalled-torrents.md#-torrents-the-tracker-removed) |
+| add a magnet link from the terminal | [`torrents add`](recipes/add-magnet.md) |
+| pause or start torrents from a launcher | [Raycast, Alfred, rofi, PowerToys Run](recipes/launchers.md) |
 | let an agent look, and change nothing | [the MCP server](MCP.md) |
 
 ## Install
