@@ -38,6 +38,10 @@ from qbit_ops.cli import error_boundary
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.validation import (
+    check_tracker_host,
+    check_tracker_hosts,
+)
 
 CATEGORY_FILTER_HELP = (
     "Restrict to a category (repeatable; combines with OR). Use "
@@ -105,6 +109,7 @@ TrackerOption = Annotated[
         "--tracker",
         help=TRACKER_FILTER_HELP,
         autocompletion=complete_live_choices("tracker_hosts"),
+        callback=check_tracker_hosts,
     ),
 ]
 # The `trackers` report commands take a single `--tracker` and apply it
@@ -121,6 +126,7 @@ ReportTrackerOption = Annotated[
         "--tracker",
         help=REPORT_TRACKER_FILTER_HELP,
         autocompletion=complete_live_choices("tracker_hosts"),
+        callback=check_tracker_host,
     ),
 ]
 CompletedOption = Annotated[
@@ -381,6 +387,7 @@ ExcludeTrackerOption = Annotated[
             "(repeatable). Requires a per-torrent tracker lookup."
         ),
         autocompletion=complete_live_choices("tracker_hosts"),
+        callback=check_tracker_hosts,
     ),
 ]
 NoTrackerOption = Annotated[

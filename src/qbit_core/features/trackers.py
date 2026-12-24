@@ -583,20 +583,27 @@ def normalize_tracker_host(value: str) -> str:
     default port (`https://host:443` stays `host:443`, distinct from
     `host`). Does not accept qBittorrent's DHT/PeX/LSD pseudo-tracker
     markers (e.g. `"** [DHT] **"`) -- callers must filter those out first.
+
+    Returns `""` for a blank value. Any other value that names no host, or
+    whose host or port cannot be read, raises `InvalidInputError`, which
+    never quotes it: a passkey may sit anywhere in it.
     """
     stripped = value.strip()
+    if stripped == "":
+        return ""
     parseable = stripped if "://" in stripped else f"//{stripped}"
-    parsed = urlsplit(parseable)
+    try:
+        parsed = urlsplit(parseable)
+        port = parsed.port
+    except ValueError:
+        # `from None`: the parser's own message quotes the value.
+        raise InvalidInputError(_UNREADABLE_TRACKER_MESSAGE) from None
     host = (parsed.hostname or "").lower()
+    if host == "" or parsed.netloc.endswith(":"):
+        raise InvalidInputError(_UNREADABLE_TRACKER_MESSAGE)
 
-    if host == "":
-        # Not parseable as a netloc at all (e.g. a bare word with no dot
-        # and no port) -- fall back to the raw value with any path
-        # dropped, so a plain hostname-looking string still matches.
-        return stripped.split("/", 1)[0].lower()
-
-    if parsed.port is not None:
-        return f"{host}:{parsed.port}"
+    if port is not None:
+        return f"{host}:{port}"
 
     return host
 
@@ -1071,6 +1078,11 @@ def apply_tracker_replacement(
 
 
 PASSKEY_PLACEHOLDER = "{passkey}"
+
+_UNREADABLE_TRACKER_MESSAGE = (
+    "A tracker must be a host, a host:port or a URL that names a host. "
+    "The value is not repeated: it may hold a passkey."
+)
 
 
 def _parse_passkey_template(

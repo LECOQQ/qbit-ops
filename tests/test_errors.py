@@ -70,7 +70,7 @@ def test_explain_tracker_blank_tracker_rejected_before_api_call(
         app, ["explain", "tracker", "--tracker", blank_tracker]
     )
 
-    assert result.exit_code == ExitCode.ERROR
+    assert result.exit_code == ExitCode.INVALID_USAGE
     assert calls == []
 
 
@@ -100,7 +100,7 @@ def test_trackers_inspect_blank_tracker_rejected_before_api_call(
         app, ["trackers", "inspect", "--tracker", blank_tracker]
     )
 
-    assert result.exit_code == ExitCode.ERROR
+    assert result.exit_code == ExitCode.INVALID_USAGE
     assert calls == []
 
 
@@ -1084,7 +1084,8 @@ def test_ambiguous_source_candidates_are_neutralized_on_six_lines(
     configure_qbit_backend,
     command: str,
 ) -> None:
-    source = "#host\nforged\tcell\x9b2j"
+    # Parsing drops the line break and the tab, and keeps the other two.
+    source = "ho\nst\x1bfor\tged\x9b2j"
     configure_qbit_backend(
         client=FakeQbitClient(
             torrents=[make_torrent(), make_torrent(hash="b" * 40)],
@@ -1108,7 +1109,7 @@ def test_ambiguous_source_candidates_are_neutralized_on_six_lines(
     )
 
     _assert_no_control_characters(result.stderr)
-    assert "#host\\x0aforged\\x09cell\\x9b2j" in result.stderr
+    assert "host\\x1bforged\\x9b2j" in result.stderr
     assert len(result.stderr.splitlines()) == 6
 
 

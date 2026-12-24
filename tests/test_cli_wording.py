@@ -19,6 +19,7 @@ from qbit_core.features.explain import (
     ExplanationSeverity,
     NextAction,
     NextStep,
+    explain_tracker,
 )
 from qbit_core.features.torrents import build_torrent_filter, search_torrents
 from qbit_core.features.tracker_status import (
@@ -42,6 +43,7 @@ from qbit_core.shared.selection import (
 from qbit_core.shared.sorting import parse_torrent_sort_field
 from qbit_ops.cli import wording
 from qbit_ops.cli.app import app
+from qbit_ops.cli.commands import explain as explain_command
 from qbit_ops.command_lines import cli_command
 from qbit_ops.mcp import server, tools
 from qbit_ops.tui import formatting
@@ -296,13 +298,21 @@ def test_a_cli_command_prints_the_cli_wording(
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
-@pytest.mark.parametrize("tracker", ["/x", "/"])
 def test_a_refusal_nothing_catches_names_the_cli_flag(
     configure_qbit_backend: Callable[..., None],
-    tracker: str,
+    monkeypatch: pytest.MonkeyPatch,
     output_format: str,
 ) -> None:
     configure_qbit_backend(client=FakeQbitClient())
+    # The parser stops a blank value: the core's own refusal of one is
+    # reached behind it.
+    monkeypatch.setattr(
+        explain_command,
+        "explain_tracker",
+        lambda client, _tracker, **kwargs: explain_tracker(
+            client, " ", **kwargs
+        ),
+    )
 
     result = CliRunner().invoke(
         app,
@@ -310,7 +320,7 @@ def test_a_refusal_nothing_catches_names_the_cli_flag(
             "explain",
             "tracker",
             "--tracker",
-            tracker,
+            "t.example",
             "--format",
             output_format,
         ],
