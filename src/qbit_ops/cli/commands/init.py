@@ -1,5 +1,6 @@
 """Register the root-level `init` command: guided connection setup."""
 
+import os
 from functools import partial
 from pathlib import Path
 from typing import Annotated, NoReturn
@@ -58,7 +59,7 @@ def register(app: typer.Typer) -> None:
                 ErrorCategory.CONFIGURATION,
             )
 
-        if target.exists() and not force:
+        if os.path.exists(target) and not force:
             _fail_already_exists(target)
 
         config = _prompt_for_config()

@@ -805,10 +805,11 @@ def _get_default_env_files() -> list[Path]:
     Tests must isolate `HOME`/`XDG_CONFIG_HOME` and the working directory,
     or this can resolve a real `.env` and hit a live qBittorrent instance.
     """
-    return [
-        Path.cwd() / PROJECT_ENV_FILE,
-        get_user_env_file(),
-    ]
+    try:
+        folder = Path.cwd()
+    except OSError:  # deleted: the relative name then finds nothing
+        folder = Path()
+    return [folder / PROJECT_ENV_FILE, get_user_env_file()]
 
 
 def _default_files_to_read() -> list[Path]:

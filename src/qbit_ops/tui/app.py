@@ -2194,7 +2194,7 @@ class QbitOpsTuiApp(App[None]):
         if not attempt.ok:
             reasons.append(attempt.detail or "Connection failed.")
         target = get_user_env_file()
-        if target.exists():
+        if os.path.exists(target):
             reasons.append(f"{target} already exists.")
 
         if reasons:

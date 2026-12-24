@@ -8,6 +8,7 @@ terminal or reaches a real instance.
 from __future__ import annotations
 
 import io
+import os
 import re
 import stat
 import threading
@@ -511,6 +512,48 @@ def test_an_exported_key_is_named_as_beating_the_saved_password(
 
     assert "QBIT_API_KEY" in result.stderr
     assert _KEY not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0,
+    reason="needs a mode that refuses entry",
+)
+@pytest.mark.parametrize("args", [["init"], ["init", "--force"]])
+def test_a_folder_that_cannot_be_entered_is_a_refused_write(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+) -> None:
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+    folder = isolated_target.parent
+    folder.mkdir(parents=True)
+    folder.chmod(0o600)
+
+    try:
+        result = runner.invoke(app, args)
+    finally:
+        folder.chmod(0o700)
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "Could not write" in result.stderr
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the folder cannot be removed")
+def test_init_saves_from_a_directory_that_was_deleted(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+    os.rmdir(Path.cwd())
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert isolated_target.is_file()
 
 
 def test_the_written_file_is_owner_only(
