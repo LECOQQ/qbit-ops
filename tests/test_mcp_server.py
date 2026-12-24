@@ -343,6 +343,35 @@ def test_a_truncated_hash_and_an_unknown_one_are_told_apart(
     assert unknown != f"Error executing tool {name}"
 
 
+@pytest.mark.parametrize("name", ["find_torrents", "aggregate_stats"])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"tracker": "/x"},
+        {"tracker": " "},
+        {"tracker": f"http://{_SECRET}@host:abc/announce"},
+        {"tracker": "t.example"},
+        {"tracker": None},
+        {_SECRET: 1},
+    ],
+)
+def test_a_filter_the_tool_does_not_take_is_refused_not_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    extra: dict[str, object],
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    _serve(monkeypatch, client)
+
+    is_error, text, content = _ask(name, {"category": None, **extra})
+
+    assert is_error
+    assert content is None
+    assert "state_group, category" in text
+    assert _SECRET not in text
+    assert server._cached_client is None, "refused before any login"
+
+
 @pytest.mark.parametrize(
     ("name", "body"),
     [("inspect_torrent", "inspect_torrent"), ("explain_torrent", "explain")],
