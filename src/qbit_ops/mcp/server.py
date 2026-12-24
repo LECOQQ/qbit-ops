@@ -20,7 +20,9 @@ from collections.abc import Callable
 from typing import Any
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, InputRequiredResult
 
 from qbit_core.config import ANY_CREDENTIALS, HOST_VARIABLE
 from qbit_core.errors import (
@@ -34,7 +36,31 @@ from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_ops.mcp import tools
 
-server = MCPServer(
+# The SDK drops an argument a tool does not declare: on these, a filter
+# dropped that way answers for the whole library.
+_SELECTING_TOOLS = frozenset({"find_torrents", "aggregate_stats"})
+
+
+class _Server(MCPServer):
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: Context[Any, Any] | None = None,
+    ) -> CallToolResult | InputRequiredResult:
+        if name in _SELECTING_TOOLS:
+            tool = next(t for t in await self.list_tools() if t.name == name)
+            accepted = tool.input_schema["properties"]
+            if arguments.keys() - accepted.keys():
+                # Names the caller sent are its data: none is repeated.
+                raise ToolError(
+                    f"{name} only takes {', '.join(accepted)}. Another "
+                    "argument is refused, never ignored."
+                )
+        return await super().call_tool(name, arguments, context)
+
+
+server = _Server(
     name="qbit-ops",
     instructions=(
         "Read-only, bounded access to a qBittorrent library. Start with "

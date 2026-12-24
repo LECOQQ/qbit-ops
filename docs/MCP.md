@@ -49,9 +49,11 @@ request for five thousand torrents comes back as one bounded page, and
 is paid in calls, never in context.
 
 A call that cannot be answered comes back as an error that says why: an
-unknown state group, a malformed hash (a full infohash has 40 characters), a
-hash no torrent has, a refused login, a configuration or a connection that
-does not work. An unexpected failure is answered with the tool name only.
+unknown state group, an argument `find_torrents` or `aggregate_stats` does not
+take (a filter is never silently dropped), a malformed hash (a full infohash has
+40 characters), a hash no torrent has, a refused login, a configuration or a
+connection that does not work. An unexpected failure is answered with the tool
+name only.
 A configuration error carries no local path: `qbit-ops doctor`, on the machine
 that runs the server, says what is wrong.
 
