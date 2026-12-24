@@ -1230,8 +1230,9 @@ def fill_passkey_template(template: str, passkey: str) -> str:
     return _build_path_passkey_url(stripped_template, position, passkey)
 
 
-# Longer than any word of an announce URL (`announce`, `torrents`), any
-# scheme and any port; private tracker keys run from 16 characters up.
+# Longer than the words of an announce path (`announce`, `torrents`), any
+# scheme and any port; private tracker keys run from 16 characters up. A
+# host name can be longer: the preview shows it.
 PASSKEY_MIN_LENGTH = 10
 
 _PASSKEY_PATTERN = re.compile(r"[A-Za-z0-9_~-]+")
@@ -1286,14 +1287,19 @@ def check_passkey_pair(old_passkey: str, new_passkey: str) -> None:
         )
 
 
+def _belongs_to_a_word(character: str) -> bool:
+    # `_` and `~` can be part of a key; `-` separates, as in `u-<key>`.
+    return character.isalnum() or character in "_~"
+
+
 def _ends_a_word(url: str, index: int) -> bool:
     """Tell whether a key may start at `index`: a separator comes before."""
     if index == 0:
         return True
     escape = url[max(index - 3, 0) : index]
     if _PERCENT_ESCAPE.fullmatch(escape):
-        return not chr(int(escape[1:], 16)).isalnum()
-    return not url[index - 1].isalnum() and url[index - 1] != "%"
+        return not _belongs_to_a_word(chr(int(escape[1:], 16)))
+    return not _belongs_to_a_word(url[index - 1]) and url[index - 1] != "%"
 
 
 def _starts_a_word(url: str, index: int) -> bool:
@@ -1302,8 +1308,8 @@ def _starts_a_word(url: str, index: int) -> bool:
         return True
     escape = url[index : index + 3]
     if _PERCENT_ESCAPE.fullmatch(escape):
-        return not chr(int(escape[1:], 16)).isalnum()
-    return not url[index].isalnum()
+        return not _belongs_to_a_word(chr(int(escape[1:], 16)))
+    return not _belongs_to_a_word(url[index])
 
 
 def _passkey_spans(url: str, passkey: str) -> list[tuple[int, int]]:
@@ -1327,7 +1333,8 @@ def _replace_spans(
     copied = 0
     for start, end in spans:
         pieces.extend((text[copied:start], replacement))
-        copied = end
+        # One key can sit inside another: never go back.
+        copied = max(copied, end)
     pieces.append(text[copied:])
     return "".join(pieces)
 
@@ -1360,7 +1367,7 @@ def _masked_token(token: str, passkeys: tuple[str, ...]) -> str:
     copied = 0
     for start, end in spans:
         shown.extend((kept(token[copied:start]), "<key>"))
-        copied = end
+        copied = max(copied, end)
     shown.append(kept(token[copied:]))
     return "".join(shown)
 
@@ -1648,6 +1655,7 @@ def apply_tracker_passkey_replacement(
     Stops at the first failure with a `RuntimeError` that names no key and
     says how many torrents were updated.
     """
+    failure: str | None = None
     for updated, change in enumerate(plan.changes):
         try:
             for source_url, target_url in change.stale_urls:
@@ -1680,9 +1688,11 @@ def apply_tracker_passkey_replacement(
                 f"{_failure_text(error)} -- {updated} of {len(plan.changes)} "
                 f"torrent(s) were updated before it. {advice}"
             )
-            # The library's own error can quote the URL, keys included: it
-            # must not follow into a traceback.
-            raise RuntimeError(_hide_passkeys(message, plan.passkeys)) from None
+            failure = _hide_passkeys(message, plan.passkeys)
+        # Raised out of the handler: the library's own error can quote the
+        # URL, keys included, and must not stay as this one's context.
+        if failure is not None:
+            raise RuntimeError(failure)
 
 
 def _get_matching_tracker_urls(

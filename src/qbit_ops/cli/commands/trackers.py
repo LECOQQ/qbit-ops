@@ -1059,11 +1059,15 @@ def _read_new_passkey(*, passkey_stdin: bool) -> str:
         )
     except InvalidInputError as error:
         error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
-    # Any of these would cut the URL the key is written into.
-    if not new_passkey.isprintable() or set(new_passkey) & set(" /?#&"):
+    # Any of these would cut or rewrite the URL the key is written into.
+    if (
+        not new_passkey.isprintable()
+        or set(new_passkey) & set(" /?#&%")
+        or new_passkey in {".", ".."}
+    ):
         error_boundary.fail(
-            "The new passkey must not hold a blank, a control character or "
-            "a URL separator.",
+            "The new passkey must not hold a blank, a control character, "
+            "'%' or a URL separator, nor be '.' or '..'.",
             ErrorCategory.INVALID_INPUT,
         )
     return new_passkey
