@@ -521,7 +521,9 @@ gh run rerun <run-id> --failed
 
 When the run can no longer be re-run, dispatch it again from the tag:
 the upload step skips the files PyPI already lists and the rest of the
-run carries on.
+run carries on. The new run builds the files again, and stops before the
+Homebrew tap if one differs from the file PyPI serves. This recovery needs
+a tag whose own workflow has it: not v0.8.0 or an earlier one.
 
 ```bash
 gh workflow run publish.yml --ref vX.Y.Z -f tag=vX.Y.Z
@@ -540,24 +542,42 @@ hence a new tag.
 ### Homebrew tap
 
 Once PyPI has the release, two jobs of `publish.yml` move the tap.
-`formula` points the formula at the new sdist and refreshes its resources
-with `brew update-python-resources`; it holds no secret, since resolving
-a dependency can run its build code. `bump-tap` then opens a pull request
-on `LECOQQ/homebrew-qbit-ops`, which merges once the tap's checks pass.
-One bump stays open at a time: the branch of the same release is rebuilt,
-the older ones are closed, and a bump older than the formula or than an
-open one opens nothing. Branches of forks are ignored.
+`formula` checks that PyPI serves exactly the files this run built, points
+the formula at the new sdist and refreshes its resources with
+`brew update-python-resources`; it holds no secret, since resolving a
+dependency can run its build code. `bump-tap` refuses a formula handed
+over that changes more than the release and the `resource` blocks, then
+opens a pull request on `LECOQQ/homebrew-qbit-ops`, which merges once the
+tap's checks pass. One bump stays open at a time: the branch of the same
+release is rebuilt, the older ones are closed, and a bump older than the
+formula or than an open one opens nothing. Branches of forks are ignored.
 
-A failed resource refresh opens no pull request: the tap keeps the
-previous release rather than a new one on old dependencies. Re-run the
-failed jobs; if the step itself is wrong, its fix only reaches the next
-tag, so bump the tap by hand with `brew update-python-resources` there.
+Look at the run after each release. A failure in `formula`, such as a
+file on PyPI that is not the one built or a resource refresh that fails,
+opens no pull request: the tap keeps the previous release. Re-run the
+failed jobs after a network or service failure. If `bump-tap` refused the
+formula because the tap's `main` changed in between, dispatch the workflow
+again from the tag instead, since a re-run judges the same file.
+
+A step that is itself wrong is only fixed by the next tag: bump the tap by
+hand, in this order, then open a pull request there.
+
+```bash
+brew tap lecoqq/qbit-ops
+brew trust lecoqq/qbit-ops
+cd "$(brew --repository lecoqq/qbit-ops)"
+python3 /path/to/qbit-ops/scripts/bump_homebrew_formula.py \
+  Formula/qbit-ops.rb --version X.Y.Z
+brew update-python-resources --ignore-main-package-cooldown \
+  lecoqq/qbit-ops/qbit-ops
+```
 
 `tap-token.yml` runs two checks: once a month that the tap token can
 still write (nothing is created), and once a day that the formula is not
-behind PyPI by more than 24 hours. The daily check holds no token; a
-failure means the bump of a release did not land, so look at its
-`bump-tap` job and at the pull request on the tap.
+behind PyPI by more than 24 hours. The daily check holds no token. When
+it is red, the formula trails PyPI, or the check could not read PyPI or
+the formula: its log says which. For a late formula, look at the release's
+`formula` and `bump-tap` jobs and at the pull request on the tap.
 
 ## Guidelines
 
