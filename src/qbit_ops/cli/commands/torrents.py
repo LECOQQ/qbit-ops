@@ -917,7 +917,9 @@ def inspect_qbit_torrent(
                 {"torrent": None, "hash": torrent_hash}
             )
         else:
-            typer.echo(f"No torrent found for hash prefix: {torrent_hash}")
+            rendering.print_line(
+                f"No torrent found for hash prefix: {torrent_hash}"
+            )
 
         exit_if_no_targeted_matches(0)
         return

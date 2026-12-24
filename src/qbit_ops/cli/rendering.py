@@ -238,13 +238,14 @@ def transient_spinner(message: str, *, enabled: bool) -> Generator[None]:
 
     No-ops when `enabled` is False. Rich's `Console.status()` clears its
     live line on any exit path (completion, exception, `KeyboardInterrupt`),
-    so nothing is left in scrollback.
+    so nothing is left in scrollback. `message` is literal text: it can
+    name a host, whose brackets are not markup.
     """
     if not enabled:
         yield
         return
 
-    with err_console.status(message, spinner="dots"):
+    with err_console.status(literal(message), spinner="dots"):
         yield
 
 
@@ -271,14 +272,18 @@ def transient_progress(
 
     with Progress(
         SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
+        TextColumn(
+            "{task.description}", style="progress.description", markup=False
+        ),
         BarColumn(),
         MofNCompleteColumn(),
         TimeElapsedColumn(),
         console=err_console,
         transient=True,
     ) as progress:
-        task_id = progress.add_task(message, total=total)
+        task_id = progress.add_task(
+            make_control_characters_visible(message), total=total
+        )
 
         def _advance(completed: int, total: int) -> None:
             progress.update(task_id, completed=completed, total=total)
@@ -291,9 +296,12 @@ def confirm(prompt: str) -> bool:
 
     Only meant to be called once the caller has already established the
     context is an interactive terminal; this does not check
-    `err_console.is_terminal` itself.
+    `err_console.is_terminal` itself. `prompt` is literal text: it names
+    trackers, whose brackets are not markup.
     """
-    return Confirm.ask(prompt, console=err_console, default=False)
+    return Confirm.ask(
+        literal(prompt, "prompt"), console=err_console, default=False
+    )
 
 
 def prompt_line(label: str, *, default: str | None = None) -> str:
@@ -303,13 +311,26 @@ def prompt_line(label: str, *, default: str | None = None) -> str:
     established the context is interactive.
     """
     if default is None:
-        return Prompt.ask(label, console=err_console)
-    return Prompt.ask(label, console=err_console, default=default)
+        return Prompt.ask(literal(label, "prompt"), console=err_console)
+    return Prompt.ask(
+        literal(label, "prompt"), console=err_console, default=default
+    )
 
 
 def prompt_secret(label: str) -> str:
     """Ask for one secret on stderr, without echoing it."""
-    return Prompt.ask(label, console=err_console, password=True)
+    return Prompt.ask(
+        literal(label, "prompt"), console=err_console, password=True
+    )
+
+
+def print_line(message: str) -> None:
+    """Print one plain line on stdout, control characters made visible.
+
+    Neither wrapped nor highlighted, unlike `print_notice`: for a line
+    that a script may read.
+    """
+    typer.echo(make_control_characters_visible(message))
 
 
 def print_notice(message: str) -> None:
@@ -383,28 +404,32 @@ def print_ambiguous_hash_error(
 
     displayed = candidates[:MAX_DISPLAYED_HASH_CANDIDATES]
     for candidate in displayed:
-        short_hash = candidate.hash[:12]
         err_console.print(
             _highlighted(
-                Text.assemble(f"  {short_hash}…  ", literal(candidate.name))
+                Text.assemble(
+                    "  ",
+                    literal(candidate.hash[:12]),
+                    "…  ",
+                    literal(candidate.name),
+                )
             )
         )
 
     remaining = len(candidates) - len(displayed)
     if remaining > 0:
-        err_console.print(f"  … and {remaining} more.")
+        err_console.print(_highlighted(literal(f"  … and {remaining} more.")))
 
     err_console.print()
     err_console.print("Use a longer prefix.")
 
 
-_MUTATION_STATUS_LABELS: dict[MutationStatus, str] = {
-    MutationStatus.PREVIEW: "[yellow]PREVIEW (dry-run)[/yellow]",
-    MutationStatus.APPLIED: "[bold green]APPLIED[/bold green]",
-    MutationStatus.INCOMPLETE: "[bold red]INCOMPLETE[/bold red]",
-    MutationStatus.CANCELLED: "[bold red]CANCELLED[/bold red]",
-    MutationStatus.NO_MATCH: "[yellow]NO_MATCH[/yellow]",
-    MutationStatus.NO_CHANGES: "[cyan]NO_CHANGES[/cyan]",
+_MUTATION_STATUS_LABELS: dict[MutationStatus, tuple[str, str]] = {
+    MutationStatus.PREVIEW: ("PREVIEW (dry-run)", "yellow"),
+    MutationStatus.APPLIED: ("APPLIED", "bold green"),
+    MutationStatus.INCOMPLETE: ("INCOMPLETE", "bold red"),
+    MutationStatus.CANCELLED: ("CANCELLED", "bold red"),
+    MutationStatus.NO_MATCH: ("NO_MATCH", "yellow"),
+    MutationStatus.NO_CHANGES: ("NO_CHANGES", "cyan"),
 }
 
 
@@ -457,10 +482,14 @@ def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
         plain = key.replace("_", " ")
         done, pending = _SUMMARY_LABELS.get(key, (plain, plain))
         label = done if written else pending
-        table.add_row(label, literal(_summary_value(value)))
+        table.add_row(literal(label), literal(_summary_value(value)))
 
     if status is not None:
-        table.add_row("status", _MUTATION_STATUS_LABELS[status])
+        # Assembled: the style covers the words, not the cell padding.
+        table.add_row(
+            "status",
+            Text.assemble(literal(*_MUTATION_STATUS_LABELS[status])),
+        )
 
     return table
 
@@ -596,9 +625,9 @@ def print_table(
     table = Table(title=literal(title, "table.title"), show_lines=False)
     for column in columns:
         if column == "Hash" or (fold_columns and column in fold_columns):
-            table.add_column(column, overflow="fold")
+            table.add_column(literal(column), overflow="fold")
         else:
-            table.add_column(column)
+            table.add_column(literal(column))
     cells = [
         [
             (
@@ -691,16 +720,29 @@ def build_status_renderable(
     Shared by `render_status_table()` and `live_status_display()` so
     both render identically from the same `StatusSnapshot`.
     """
-    style = _HEALTH_STYLES[snapshot.health]
-    health_label = f"[{style}]{snapshot.health.value}[/{style}]"
-    parts: list[RenderableType] = [f"[bold]qbit-ops[/bold] · {health_label}"]
+    parts: list[RenderableType] = [
+        _highlighted(
+            Text.assemble(
+                literal("qbit-ops", "bold"),
+                " · ",
+                literal(snapshot.health.value, _HEALTH_STYLES[snapshot.health]),
+            )
+        )
+    ]
 
     if watch is not None:
         refreshed_at = snapshot.generated_at.strftime("%Y-%m-%d %H:%M:%S UTC")
         parts.append(
-            f"[dim]watching · refresh every {watch.interval:g}s · "
-            f"iteration {watch.iteration} · last refresh {refreshed_at}"
-            "[/dim]"
+            _highlighted(
+                Text.assemble(
+                    literal(
+                        f"watching · refresh every {watch.interval:g}s · "
+                        f"iteration {watch.iteration} · "
+                        f"last refresh {refreshed_at}",
+                        "dim",
+                    )
+                )
+            )
         )
 
     parts.append("")
@@ -815,10 +857,17 @@ def render_doctor_table(report: DoctorReport) -> None:
     `report.checks` rather than by iterating a set or dict, so table
     order never depends on hashing.
     """
-    style = _CHECK_STATUS_STYLES[report.overall_status]
     console.print(
-        f"[bold]qbit-ops doctor[/bold] · "
-        f"[{style}]{report.overall_status.value}[/{style}]"
+        _highlighted(
+            Text.assemble(
+                literal("qbit-ops doctor", "bold"),
+                " · ",
+                literal(
+                    report.overall_status.value,
+                    _CHECK_STATUS_STYLES[report.overall_status],
+                ),
+            )
+        )
     )
     console.print()
 
@@ -828,7 +877,10 @@ def render_doctor_table(report: DoctorReport) -> None:
             sections.append(check.section)
 
     for section in sections:
-        table = Table(title=section.capitalize(), show_lines=False)
+        table = Table(
+            title=literal(section.capitalize(), "table.title"),
+            show_lines=False,
+        )
         table.add_column("Code")
         table.add_column("Status")
         table.add_column("Message")
@@ -837,10 +889,13 @@ def render_doctor_table(report: DoctorReport) -> None:
         for check in report.checks:
             if check.section != section:
                 continue
-            check_style = _CHECK_STATUS_STYLES[check.status]
             table.add_row(
                 literal(check.code),
-                f"[{check_style}]{check.status.value}[/{check_style}]",
+                Text.assemble(
+                    literal(
+                        check.status.value, _CHECK_STATUS_STYLES[check.status]
+                    )
+                ),
                 literal(check.message),
                 literal(check.remediation or ""),
             )
@@ -939,14 +994,19 @@ def render_explanation(report: ExplanationReport) -> None:
     console.print(
         _highlighted(
             Text.assemble(
-                (report.target_type.capitalize(), "bold"),
+                literal(report.target_type.capitalize(), "bold"),
                 " · ",
                 literal(report.target_identity),
             )
         )
     )
     console.print(
-        f"Severity · [{style}]{report.overall_severity.value}[/{style}]"
+        _highlighted(
+            Text.assemble(
+                "Severity · ",
+                literal(report.overall_severity.value, style),
+            )
+        )
     )
     # A single-finding report's summary is, by construction
     # (`qbit_core.features.explain.build_torrent_explanation`), the
@@ -964,7 +1024,7 @@ def render_explanation(report: ExplanationReport) -> None:
         console.print(
             _highlighted(
                 Text.assemble(
-                    (finding.severity.value.upper(), finding_style),
+                    literal(finding.severity.value.upper(), finding_style),
                     " · ",
                     literal(finding.title, "bold"),
                 )
@@ -977,11 +1037,15 @@ def render_explanation(report: ExplanationReport) -> None:
         if finding.evidence:
             console.print("  [bold]Evidence[/bold]")
             for item in finding.evidence:
-                label = literal(item.label)
-                label.pad_right(max(20 - len(label), 0))
-                value = literal(format_evidence_value(item))
                 console.print(
-                    _highlighted(Text.assemble("    ", label, " ", value))
+                    _highlighted(
+                        Text.assemble(
+                            "    ",
+                            literal(item.label.ljust(20)),
+                            " ",
+                            literal(format_evidence_value(item)),
+                        )
+                    )
                 )
 
         if finding.limitations:
@@ -1265,7 +1329,7 @@ def print_torrent_selection(
         return
 
     if not filters.is_empty:
-        typer.echo(f"Filter: {describe_torrent_filter(filters)}")
+        print_line(f"Filter: {describe_torrent_filter(filters)}")
 
     if not torrents:
         typer.echo("No torrents found.")
@@ -1429,7 +1493,7 @@ def render_torrent_stats(
 
     filters = report.request.filters
     if not filters.is_empty:
-        typer.echo(f"Filter: {describe_torrent_filter(filters)}")
+        print_line(f"Filter: {describe_torrent_filter(filters)}")
 
     console.print(build_torrent_stats_renderable(report))
 
@@ -1534,7 +1598,7 @@ def render_tracker_inventory(
         return
 
     if not report.filters.is_empty:
-        typer.echo(f"Filter: {describe_torrent_filter(report.filters)}")
+        print_line(f"Filter: {describe_torrent_filter(report.filters)}")
 
     if not report.trackers:
         typer.echo("No trackers found.")
@@ -1615,7 +1679,7 @@ def render_tracker_status(
         return
 
     if not report.filters.is_empty:
-        typer.echo(f"Filter: {describe_torrent_filter(report.filters)}")
+        print_line(f"Filter: {describe_torrent_filter(report.filters)}")
 
     if not report.trackers:
         typer.echo("No trackers found.")
@@ -1707,7 +1771,7 @@ def print_torrent_details(report: dict[str, Any]) -> None:
     # mechanisms, not announce endpoints -- but "DHT is off" is still
     # something an operator reads here rather than in the WebUI.
     if report["peer_discovery"]:
-        typer.echo(
+        print_line(
             "Peer discovery: "
             + ", ".join(
                 f"{entry['mechanism']} {entry['health']}"
@@ -1737,7 +1801,7 @@ def print_filtered_torrent_inspection(
         return
 
     if description:
-        typer.echo(f"Filter: {description}")
+        print_line(f"Filter: {description}")
 
     if not report["torrents"]:
         typer.echo("No torrents found.")
@@ -2077,16 +2141,21 @@ def print_bulk_delete_listing(
         return
 
     count = len(plan.changes)
-    console.print(
+    heading = (
         f"Deleted {count} torrent(s):"
         if applied
         else f"Torrents to delete ({count}):"
     )
+    console.print(_highlighted(literal(heading)))
     for change in plan.changes[:MAX_DISPLAYED_DELETE_NAMES]:
         console.print(Text.assemble("  ", literal(change.name)))
     hidden = count - MAX_DISPLAYED_DELETE_NAMES
     if hidden > 0:
-        console.print(f"  ... and {hidden} more (--verbose lists all).")
+        console.print(
+            _highlighted(
+                literal(f"  ... and {hidden} more (--verbose lists all).")
+            )
+        )
 
 
 def print_bulk_torrent_details(
@@ -2324,7 +2393,13 @@ def import_confirmation_message(plan: TorrentImportPlan) -> str:
 
 def print_existing_notice(count: int) -> None:
     err_console.print(
-        f"[yellow]{count} torrent(s) already present, skipped.[/yellow]"
+        _highlighted(
+            Text.assemble(
+                literal(
+                    f"{count} torrent(s) already present, skipped.", "yellow"
+                )
+            )
+        )
     )
 
 
@@ -2342,7 +2417,7 @@ def print_import_outcome(result: TorrentImportResult | None) -> None:
         + len(result.pending_hashes)
     )
     err_console.print(
-        Text(
+        literal(
             f"Import incomplete: {len(result.imported_hashes)} of {total} "
             f"torrent(s) imported, {len(result.failed)} not imported, "
             f"{len(result.pending_hashes)} pending.",
@@ -2360,7 +2435,11 @@ def print_import_outcome(result: TorrentImportResult | None) -> None:
         )
     hidden = len(result.failed) - MAX_DISPLAYED_IMPORT_FAILURES
     if hidden > 0:
-        err_console.print(f"  ... and {hidden} more (--format json lists all).")
+        err_console.print(
+            _highlighted(
+                literal(f"  ... and {hidden} more (--format json lists all).")
+            )
+        )
     if result.pending_hashes:
         err_console.print(
             "Pending torrents are accepted but not yet added by "
