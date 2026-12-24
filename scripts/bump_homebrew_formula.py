@@ -19,6 +19,10 @@ untouched and reported as such, so a re-run cannot produce an empty
 commit. A formula already past the requested release is left alone too:
 re-running an old release never takes the tap back.
 
+With `--rendered`, writes nothing and fails unless that file is the formula
+moved to the release, its `resource` blocks aside: the workflow asks this of
+the file its token-less job hands over, before pushing it.
+
 With `--max-lag-hours`, writes nothing and fails when a release newer than
 the formula has been on PyPI for longer than that.
 
@@ -36,6 +40,7 @@ import sys
 import urllib.error
 import urllib.request
 from datetime import UTC, datetime, timedelta
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +62,20 @@ URL_LINE = re.compile(r'^(?P<indent>\s*)url\s+"(?P<value>[^"]*)"', re.MULTILINE)
 SHA_LINE = re.compile(
     r'^(?P<indent>\s*)sha256\s+"(?P<value>[^"]*)"', re.MULTILINE
 )
+
+# Where PyPI serves its files, and the digest it gives each one.
+FILES_URL = r"https://files\.pythonhosted\.org/packages/(?:[A-Za-z0-9._+-]+/)*"
+SHA256 = r"[0-9a-f]{64}"
+# A `resource` block in the one form `brew update-python-resources` writes,
+# with the blank line after it.
+RESOURCE = (
+    r' {2}resource "(?P<name>[A-Za-z0-9._-]+)" do\n'
+    rf' {{4}}url "{FILES_URL}(?P<file>[A-Za-z0-9._+-]+)"\n'
+    rf' {{4}}sha256 "{SHA256}"\n'
+    r" {2}end\n\n?"
+)
+ONE_RESOURCE = re.compile(rf"^{RESOURCE}", re.MULTILINE)
+RESOURCE_RUN = re.compile(rf"^(?:{RESOURCE})+", re.MULTILINE)
 
 
 class BumpError(RuntimeError):
@@ -215,6 +234,42 @@ def bump(text: str, *, url: str, sha256: str) -> tuple[str, bool]:
     return head + tail, True
 
 
+def _canonical(name: str) -> str:
+    """A package name as PyPI compares it."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _outside_resources(text: str) -> list[str]:
+    """The parts of a formula that no run of resource blocks covers."""
+    parts, end = [], 0
+    for run in RESOURCE_RUN.finditer(text):
+        parts.append(text[end : run.start()])
+        end = run.end()
+    return [*parts, text[end:]]
+
+
+def check_rendered(expected: str, rendered: str) -> None:
+    """Refuse a formula differing from `expected` by more than resources."""
+    for block in ONE_RESOURCE.finditer(rendered):
+        own = re.escape(_canonical(block["name"])) + "-[0-9]"
+        if not re.match(own, _canonical(block["file"])):
+            raise BumpError(
+                f"The resource {block['name']} fetches {block['file']}, the "
+                "file of another name."
+            )
+    wanted = _outside_resources(expected)
+    found = _outside_resources(rendered)
+    if wanted != found:
+        lines = zip_longest(
+            "".join(wanted).split("\n"), "".join(found).split("\n")
+        )
+        line = next((got for want, got in lines if want != got), "resource")
+        raise BumpError(
+            "The rendered formula differs outside its resources, first at "
+            f"{line!r}."
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("formula", type=Path, help="path to the .rb formula")
@@ -226,6 +281,9 @@ def main(argv: list[str] | None = None) -> int:
         help="fail when a newer release has been on PyPI for longer",
     )
     parser.add_argument("--package", default="qbit-ops")
+    parser.add_argument(
+        "--rendered", type=Path, help="write nothing, judge this formula"
+    )
     parser.add_argument("--url", help="skip the PyPI lookup (testing)")
     parser.add_argument("--sha256", help="skip the PyPI lookup (testing)")
     parser.add_argument(
@@ -258,6 +316,11 @@ def main(argv: list[str] | None = None) -> int:
             url, sha256 = resolve_sdist(args.package, version)
 
         updated, changed = bump(original, url=url, sha256=sha256)
+        if args.rendered:
+            # Byte for byte: Ruby does not read newlines as Python does.
+            check_rendered(updated, args.rendered.read_bytes().decode("utf-8"))
+            print(f"{args.rendered} moves the release and resources only.")
+            return 0
     except NotListedYet as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return EXIT_NOT_LISTED

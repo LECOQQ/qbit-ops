@@ -532,7 +532,77 @@ def test_the_formula_is_written_apart_from_the_token() -> None:
         job = jobs["formula" if step.startswith("up") else "bump-tap"]
         handed = job.split(step, 1)[1].split("      - name:", 1)[0]
         assert "name: tap-formula\n" in handed, step
-    assert "ref: ${{ needs.formula.outputs.base }}" in jobs["bump-tap"]
+    # Nothing but that file crosses over: the job holding the token checks the
+    # tap out itself, at its own main.
+    assert "needs.formula" not in jobs["bump-tap"]
+    assert "\n          ref: " in jobs["bump-tap"].split("repository:", 1)[0]
+    assert "ref:" not in jobs["bump-tap"].split("repository:", 1)[1]
+
+
+CHECK_STEP = "Refuse a formula that changes more than the release and resources"
+# Served to the script in place of PyPI, by every Python the step starts.
+FAKE_PYPI = """\
+import io, os, urllib.request
+urllib.request.urlopen = lambda *a, **k: io.BytesIO(
+    open(os.environ["FAKE_LISTING"], "rb").read()
+)
+"""
+
+
+@pytest.mark.parametrize(
+    ("extra", "passes"),
+    [("", True), ('  system "true"\n', False)],
+)
+def test_the_job_holding_the_token_takes_only_a_release_and_resources(
+    tmp_path: Path, extra: str, passes: bool
+) -> None:
+    """The real check and copy steps, on a formula handed over."""
+    url = "https://files.pythonhosted.org/packages/aa/qbit_ops-0.9.0.tar.gz"
+    (tmp_path / "listing").write_text(
+        json.dumps(
+            {
+                "urls": [
+                    {
+                        "packagetype": "sdist",
+                        "url": url,
+                        "digests": {"sha256": "9" * 64},
+                    }
+                ]
+            }
+        )
+    )
+    (tmp_path / "sitecustomize.py").write_text(FAKE_PYPI)
+    (tmp_path / "source").symlink_to(REPO_ROOT)
+    formula = tmp_path / "tap" / "Formula" / "qbit-ops.rb"
+    formula.parent.mkdir(parents=True)
+    base = _formula("0.8.0")
+    formula.write_text(base)
+    rendered = tmp_path / "runner" / "formula" / "qbit-ops.rb"
+    rendered.parent.mkdir(parents=True)
+    bumped = _formula("0.9.0", "9" * 64).replace(
+        "https://files.invalid/qbit_ops-0.9.0.tar.gz", url
+    )
+    bumped = bumped.replace("end\n", f"{extra}end\n")
+    rendered.write_text(bumped)
+    job = _jobs(_read("publish.yml"))["bump-tap"]
+    names = re.findall(r"- name: (.+)", job)
+    steps = (CHECK_STEP, "Put the formula in the tap")
+    assert names.index(steps[0]) < names.index(steps[1])
+    assert names.index(steps[1]) < names.index(PR_STEP)
+
+    put = re.search(rf"- name: {steps[1]}\n        run: (.+)", job)
+    assert put
+    result = _run(
+        f"set -eo pipefail\ncd '{tmp_path}'\n"
+        f"{_run_script(job, CHECK_STEP)}\n{put.group(1)}",
+        TAG="v0.9.0",
+        RUNNER_TEMP=str(tmp_path / "runner"),
+        PYTHONPATH=str(tmp_path),
+        FAKE_LISTING=str(tmp_path / "listing"),
+    )
+
+    assert (result.returncode == 0) is passes, result.stderr
+    assert formula.read_text() == (bumped if passes else base)
 
 
 @pytest.mark.parametrize(
