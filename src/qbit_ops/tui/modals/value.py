@@ -62,6 +62,8 @@ class ValueActionScreen(QbitModal):
         super().__init__()
         self.selected = selected
         self._names = names
+        # The last refusal and what was typed when it was said.
+        self._refusal: tuple[tuple[object, ...], str] | None = None
 
     def compose_dialog(self) -> ComposeResult:
         scope = format_scope([shown(name) for name in self._names])
@@ -94,10 +96,20 @@ class ValueActionScreen(QbitModal):
         to what already exists on the instance."""
         raise NotImplementedError
 
-    def _render_verdict(self) -> None:
-        self.query_one(".v-verdict", Static).update(
-            shown(self.verdict_text(), keep_layout=True)
+    def _typed(self) -> tuple[object, ...]:
+        return tuple(
+            field.value
+            for field in (*self.query(Input), *self.query(Checkbox))
         )
+
+    def _render_verdict(self) -> None:
+        # A change event can arrive after `enter` was handled: it must not
+        # erase a refusal of the very same input.
+        if self._refusal is not None and self._refusal[0] == self._typed():
+            text = self._refusal[1]
+        else:
+            text = shown(self.verdict_text(), keep_layout=True)
+        self.query_one(".v-verdict", Static).update(text)
 
     def verdict_text(self) -> str:
         raise NotImplementedError
@@ -131,6 +143,18 @@ class ValueActionScreen(QbitModal):
         app.push_screen(ActionsScreen(hashes, names))
         app.refresh_bindings()
 
+    def preview_after_typed_keys(self) -> None:
+        """`action_preview`, queued behind the keys typed before `enter`:
+        the app handles that priority binding before the field has them."""
+        (self.app.focused or self).call_later(
+            self.app.call_later, self._preview_if_on_top
+        )
+
+    def _preview_if_on_top(self) -> None:
+        # A second `enter`, or `escape`, may have left this form meanwhile.
+        if self.app.screen is self:
+            self.action_preview()
+
     def action_preview(self) -> None:
         """`⏎`: collect the argument and open `PreviewScreen` -- never
         mutates. An invalid draft re-renders the verdict as the error
@@ -139,7 +163,8 @@ class ValueActionScreen(QbitModal):
         try:
             kwargs = self.plan_kwargs()
         except (InvalidInputError, ValueError) as error:
-            self.query_one(".v-verdict", Static).update(f"✕ {shown(error)}")
+            self._refusal = (self._typed(), f"✕ {shown(error)}")
+            self._render_verdict()
             return
         app = cast("QbitOpsTuiApp", self.app)
         hashes = tuple(torrent.hash for torrent in self.selected)

@@ -1419,7 +1419,7 @@ class QbitOpsTuiApp(App[None]):
                 self.screen.apply_draft()
                 return
             if isinstance(self.screen, ValueActionScreen):
-                self.screen.action_preview()
+                self.screen.preview_after_typed_keys()
                 return
             focused = self.focused
             if isinstance(self.screen, SetupScreen) and isinstance(
