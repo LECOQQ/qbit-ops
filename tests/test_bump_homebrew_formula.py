@@ -12,6 +12,7 @@ import io
 import json
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path
 
@@ -231,3 +232,131 @@ def test_bad_arguments_exit_2(tmp_path: Path, lone: list[str]) -> None:
         main([str(formula), "--version", "9.9.9", *lone])
 
     assert exit_.value.code == 2
+
+
+# --- Never back to an older release ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("current", "older"), [("0.4.0", "v0.3.9"), ("0.10.0", "0.9.0")]
+)
+def test_an_older_release_never_replaces_a_newer_formula(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    current: str,
+    older: str,
+) -> None:
+    text = FORMULA.replace("qbit_ops-0.4.0", f"qbit_ops-{current}")
+    formula = _formula_file(tmp_path, text)
+    _pypi_answers(monkeypatch, _listing("sdist"))
+
+    assert main([str(formula), "--version", older]) == 0
+    assert formula.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("version", ["9.9", "9.9.9rc1", "latest"])
+def test_a_version_of_another_form_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    formula = _formula_file(tmp_path)
+    _pypi_answers(monkeypatch, _listing("sdist"))
+
+    assert main([str(formula), "--version", version]) == 1
+    assert formula.read_text(encoding="utf-8") == FORMULA
+
+
+# --- The formula trailing PyPI -----------------------------------------------
+
+
+def _project(
+    releases: dict[str, float],
+    *,
+    packagetype: str = "sdist",
+    yanked: bool = False,
+) -> bytes:
+    """PyPI's project listing, each release uploaded that many hours ago."""
+    listed = {}
+    for version, hours in releases.items():
+        uploaded = datetime.now(UTC) - timedelta(hours=hours)
+        listed[version] = [
+            {
+                "packagetype": packagetype,
+                "yanked": yanked,
+                "upload_time_iso_8601": uploaded.isoformat().replace(
+                    "+00:00", "Z"
+                ),
+            }
+        ]
+    return json.dumps({"releases": listed}).encode()
+
+
+def _lag(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: object,
+    text: str = FORMULA,
+) -> int:
+    formula = _formula_file(tmp_path, text)
+    _pypi_answers(monkeypatch, answer)
+    status = main([str(formula), "--max-lag-hours", "24"])
+    assert formula.read_text(encoding="utf-8") == text
+    return status
+
+
+@pytest.mark.parametrize(
+    ("listing", "status"),
+    [
+        (_project({"0.4.0": 500}), 0),
+        (_project({"0.3.0": 500}), 0),
+        (_project({"0.4.0": 500, "0.5.0": 23}), 0),
+        (_project({"0.4.0": 500, "0.5.0": 25}), 3),
+        # A release an hour old does not hide the one missed before it.
+        (_project({"0.5.0": 48, "0.6.0": 1}), 3),
+        (_project({"0.5.0": 48}, yanked=True), 0),
+        (_project({"0.5.0": 48}, packagetype="bdist_wheel"), 0),
+        (_project({"0.5.0rc1": 48, "0.5.0.post1": 48}), 0),
+        (b'{"releases": {"0.5.0": []}}', 0),
+    ],
+)
+def test_the_lag_check_fails_only_on_a_release_missed_for_a_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    listing: bytes,
+    status: int,
+) -> None:
+    assert _lag(tmp_path, monkeypatch, listing) == status
+
+
+def test_the_lag_check_orders_releases_as_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = FORMULA.replace("qbit_ops-0.4.0", "qbit_ops-0.9.0")
+
+    assert _lag(tmp_path, monkeypatch, _project({"0.10.0": 48}), text) == 3
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _http_error(500),
+        urllib.error.URLError("no route"),
+        b"{}",
+        b'{"releases": []}',
+        b'{"releases": {"0.5.0": null}}',
+        b'{"releases": {"0.5.0": [{"packagetype": "sdist"}]}}',
+        b'{"releases": {"0.5.0": [{"packagetype": "sdist", "yanked": false,'
+        b' "upload_time_iso_8601": "2026-01-01T00:00:00"}]}}',
+    ],
+)
+def test_a_lag_check_that_cannot_read_pypi_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: object
+) -> None:
+    assert _lag(tmp_path, monkeypatch, answer) == 1
+
+
+def test_a_lag_check_on_a_formula_of_another_shape_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = FORMULA.replace("qbit_ops-0.4.0.tar.gz", "main.zip")
+
+    assert _lag(tmp_path, monkeypatch, _project({"0.5.0": 48}), text) == 1

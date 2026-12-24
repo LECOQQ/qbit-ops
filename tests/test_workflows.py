@@ -7,6 +7,7 @@ red when the guard is removed or loosened, not when a comment changes.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -188,6 +189,299 @@ def test_the_token_probe_needs_both_the_push_and_the_pull_request_right(
     assert "git/refs" in calls[0]
     assert f"sha={'0' * 40}" in calls[0]
     assert "UNMISTAKABLE" not in "".join(calls) + result.stdout
+
+
+PR_STEP = "Open the bump as a pull request, merged once the tap's checks pass"
+FAKE_GH = """\
+echo "$*" >> "$FOLDER/calls"
+case "$1 $2" in
+  "pr list") cat "$FOLDER/prs.json"; exit "${FAKE_LIST:-0}" ;;
+  "pr create") echo "https://github.invalid/tap/pull/50" ;;
+  "pr view") echo "${FAKE_ARMED:-false}" ;;
+  "pr close")
+    [ ! -x "$FOLDER/on-close" ] || "$FOLDER/on-close"
+    exit "${FAKE_CLOSE:-0}" ;;
+esac"""
+
+
+def _formula(version: str, sha: str = "0") -> str:
+    return (
+        "class QbitOps < Formula\n"
+        f'  url "https://files.invalid/qbit_ops-{version}.tar.gz"\n'
+        f'  sha256 "{sha}"\n'
+        '  license "MIT"\n'
+        "end\n"
+    )
+
+
+class _Tap:
+    """A local tap repository with its remote, and a fake `gh`."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.remote = folder / "remote.git"
+        self.clone = folder / "tap"
+        self.env = {
+            "PATH": f"{folder}:/usr/bin:/bin",
+            "HOME": str(folder),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "FOLDER": str(folder),
+        }
+        _fake(folder, "gh", FAKE_GH)
+        self.git(folder, "init", "--bare", "-b", "main", str(self.remote))
+        self.git(folder, "clone", str(self.remote), str(self.clone))
+        self.push(self.clone, "main", _formula("0.8.0"))
+
+    def git(self, cwd: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=cwd,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    def push(self, clone: Path, branch: str, formula: str) -> None:
+        (clone / "Formula").mkdir(exist_ok=True)
+        (clone / "Formula" / "qbit-ops.rb").write_text(formula)
+        self.git(clone, "add", "Formula")
+        self.git(clone, "commit", "-m", "x")
+        self.git(clone, "push", "origin", f"HEAD:refs/heads/{branch}")
+
+    def merges_on_close(self, version: str) -> None:
+        """An older bump lands on `main` while it is being closed."""
+        other = self.folder / "other"
+        self.git(self.folder, "clone", str(self.remote), str(other))
+        (other / "Formula" / "qbit-ops.rb").write_text(_formula(version, "8"))
+        self.git(other, "commit", "-am", "older")
+        _fake(
+            self.folder,
+            "on-close",
+            f'git -C "{other}" push -q origin HEAD:main 2>/dev/null || true',
+        )
+
+    def bump(
+        self,
+        version: str,
+        *prs: tuple[int, str],
+        forks: tuple[tuple[int, str], ...] = (),
+        **env: str,
+    ) -> subprocess.CompletedProcess[str]:
+        listed = [
+            {"number": number, "headRefName": head, "isCrossRepository": fork}
+            for fork, group in ((False, prs), (True, forks))
+            for number, head in group
+        ]
+        (self.folder / "prs.json").write_text(json.dumps(listed))
+        (self.clone / "Formula" / "qbit-ops.rb").write_text(
+            _formula(version, "9")
+        )
+        return subprocess.run(
+            ["bash", "-c", _step_script("publish.yml", PR_STEP)],
+            cwd=self.clone,
+            env={
+                **self.env,
+                "TAG": f"v{version}",
+                "TAP_REPO": "owner/tap",
+                "GH_TOKEN": "UNMISTAKABLE-token",
+                **env,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def branches(self) -> set[str]:
+        out = self.git(self.remote, "branch", "--format=%(refname:short)")
+        return set(out.split())
+
+    def on_remote(self, branch: str) -> str:
+        return self.git(self.remote, "show", f"{branch}:Formula/qbit-ops.rb")
+
+    def calls(self, verb: str) -> list[str]:
+        """The arguments of each `gh pr <verb>`."""
+        calls = self.folder / "calls"
+        lines = calls.read_text().splitlines() if calls.exists() else []
+        return [
+            line.removeprefix(f"pr {verb} ")
+            for line in lines
+            if line.startswith(f"pr {verb} ")
+        ]
+
+    def acted(self) -> list[str]:
+        """Every `gh` call that changes something, as "verb target"."""
+        lines = (self.folder / "calls").read_text().splitlines()
+        words = [line.split() for line in lines if line.startswith("pr ")]
+        return [
+            word[1] if word[1] == "create" else f"{word[1]} {word[2]}"
+            for word in words
+            if word[1] in ("create", "close", "merge")
+        ]
+
+
+def test_the_tap_bump_opens_one_pull_request_and_arms_it(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+
+    result = tap.bump("0.9.0")
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == ["create", "merge 50"]
+    assert "--auto --rebase" in tap.calls("merge")[0]
+    assert tap.on_remote("bump/qbit-ops-0.9.0") == _formula("0.9.0", "9")
+
+
+@pytest.mark.parametrize(
+    ("armed", "acted"), [("false", ["merge 41"]), ("true", [])]
+)
+def test_a_tap_bump_run_again_rebuilds_its_branch_and_opens_nothing(
+    tmp_path: Path, armed: str, acted: list[str]
+) -> None:
+    tap = _Tap(tmp_path)
+    earlier = tmp_path / "earlier"
+    tap.git(tmp_path, "clone", str(tap.remote), str(earlier))
+    tap.push(earlier, "bump/qbit-ops-0.9.0", _formula("0.9.0", "7"))
+
+    result = tap.bump("0.9.0", (41, "bump/qbit-ops-0.9.0"), FAKE_ARMED=armed)
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == acted
+    assert tap.on_remote("bump/qbit-ops-0.9.0") == _formula("0.9.0", "9")
+
+
+def test_a_tap_bump_closes_the_older_ones_once_its_own_is_open(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+
+    result = tap.bump(
+        "0.10.0",
+        (38, "bump/qbit-ops-0.9.0"),
+        (39, "bump/qbit-ops-0.8.1"),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == ["create", "close 38", "close 39", "merge 50"]
+    assert all("--delete-branch" in call for call in tap.calls("close"))
+
+
+def test_a_newer_open_bump_is_neither_closed_nor_doubled(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+
+    result = tap.bump(
+        "0.9.0",
+        (39, "bump/qbit-ops-0.8.1"),
+        (40, "bump/qbit-ops-0.10.0"),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == []
+    assert tap.branches() == {"main"}
+
+
+def test_a_tap_bump_never_counts_a_fork_or_another_branch(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+
+    result = tap.bump(
+        "0.9.0",
+        (2, "feature/anything"),
+        (3, "bump/qbit-ops-next"),
+        forks=(
+            (4, "bump/qbit-ops-999.0.0"),
+            (5, "bump/qbit-ops-0.9.0"),
+            (6, "bump/qbit-ops-0.1.0"),
+        ),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == ["create", "merge 50"]
+
+
+def test_a_formula_already_current_only_closes_the_older_bumps(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+    tap.push(tap.clone, "main", _formula("0.9.0", "9"))
+
+    result = tap.bump("0.9.0", (38, "bump/qbit-ops-0.8.1"))
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == ["close 38"]
+    assert tap.branches() == {"main"}
+
+
+def test_a_tap_bump_is_put_back_on_a_main_that_took_an_older_one(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+    tap.merges_on_close("0.8.5")
+
+    result = tap.bump("0.9.0", (38, "bump/qbit-ops-0.8.5"))
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == ["create", "close 38", "merge 50"]
+    branch = "bump/qbit-ops-0.9.0"
+    assert tap.on_remote(branch) == _formula("0.9.0", "9")
+    tap.git(tap.remote, "merge-base", "--is-ancestor", "main", branch)
+
+
+def test_a_tap_bump_behind_main_is_closed_not_armed(tmp_path: Path) -> None:
+    tap = _Tap(tmp_path)
+    tap.merges_on_close("0.9.1")
+
+    result = tap.bump("0.9.0", (38, "bump/qbit-ops-0.8.5"))
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == ["create", "close 38", "close 50"]
+
+
+def test_an_older_bump_that_cannot_be_closed_fails_the_job_at_the_end(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+
+    result = tap.bump("0.9.0", (38, "bump/qbit-ops-0.8.1"), FAKE_CLOSE="1")
+
+    assert result.returncode == 1, result.stderr
+    assert tap.acted() == ["create", "close 38", "merge 50"]
+
+
+def test_nothing_is_pushed_when_the_open_bumps_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+
+    result = tap.bump("0.9.0", FAKE_LIST="1")
+
+    assert result.returncode != 0
+    assert tap.acted() == []
+    assert tap.branches() == {"main"}
+
+
+def test_two_tap_bumps_never_run_at_once() -> None:
+    job = _jobs(_read("publish.yml"))["bump-tap"]
+
+    assert "group: homebrew-tap\n      cancel-in-progress: false" in job
+
+
+def test_the_lag_check_runs_daily_and_holds_no_secret() -> None:
+    text = _read("tap-token.yml")
+    jobs = _jobs(text)
+    daily = re.search(r'- cron: "(\d+ \d+ \* \* \*)"', text)
+
+    assert daily
+    assert f"github.event.schedule == '{daily.group(1)}'" in jobs["freshness"]
+    assert "--max-lag-hours 24" in jobs["freshness"]
+    assert "permissions: {}" in jobs["freshness"]
+    assert "secrets." not in jobs["freshness"]
+    assert "needs:" not in jobs["freshness"]
+    assert "needs:" not in jobs["probe"]
 
 
 @pytest.mark.parametrize("name", PUBLICATIONS)

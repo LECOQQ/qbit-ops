@@ -16,13 +16,44 @@ on:
   schedule:
     # Monthly: a fine-grained token expires.
     - cron: "17 6 1 * *"
+    # Daily: the formula follows PyPI within a day of a release.
+    - cron: "41 7 * * *"
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
+  freshness:
+    name: The formula is not behind PyPI
+    # Never on a pull request: a late tap says nothing about its change.
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 7 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    # Reads two public sources: no secret, no scope.
+    permissions: {}
+
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check out the tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: LECOQQ/homebrew-qbit-ops
+          persist-credentials: false
+          path: tap
+
+      - name: Fail when the formula trails PyPI by more than a day
+        run: |
+          python3 scripts/bump_homebrew_formula.py tap/Formula/qbit-ops.rb \
+            --max-lag-hours 24
+
   probe:
     name: The tap token can push and open pull requests
+    if: github.event_name != 'schedule' || github.event.schedule == '17 6 1 * *'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
