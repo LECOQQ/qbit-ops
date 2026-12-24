@@ -319,6 +319,12 @@ introduces; pushes to `main` and the weekly run report everything, and
 the SARIF goes to code scanning. Renovate also raises vulnerability
 alerts from the same database.
 
+A full scan that fails, after a push or on the schedule, blocks nothing:
+the `notify` job sends a plain-text `POST` with the link to the run to the
+`https://` address held in the repository's `OSV_ALERT_URL` Actions
+secret. Without the secret it says so in its log and sends nothing. A pull
+request never sends anything.
+
 ## Static analysis
 
 ```bash
@@ -368,6 +374,9 @@ Runs [gitleaks](https://github.com/gitleaks/gitleaks) against
 back to the official container image. With neither available it
 **fails** rather than skipping: a scanner that quietly does nothing
 reports "clean" for the wrong reason.
+
+The `check` job of `ci.yml` runs the tests of `.gitleaks.toml` with the
+binary of the image the Makefile pins, and fails if one is skipped.
 
 `GITLEAKS_SCOPE` is a qbit-ops word, not a gitleaks subcommand. The
 target invokes `detect`, understood by every 8.x release -- the newer
@@ -419,6 +428,7 @@ Before merging a deliberate release PR:
 ```bash
 make check-version                              # pyproject.toml <-> manifest agreement
 make check-dist                                  # build, validate and smoke the artifacts
+make check-image check-install-script            # the image and the installer
 make test-docker                                 # confirm all matrix entries pass
 python3 scripts/check_qbit_matrix_freshness.py   # flag a STALE matrix (informational only)
 ```
