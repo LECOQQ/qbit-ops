@@ -346,7 +346,10 @@ def _built(tmp_path: Path, **files: str) -> Path:
     [
         ({SDIST: "s", WHEEL: "w"}, 0, ""),
         ({SDIST: "s", WHEEL: "other"}, 1, f"{WHEEL} on PyPI is not"),
-        ({SDIST: "s"}, 1, f"{WHEEL} is built but not on PyPI"),
+        ({SDIST: "s"}, 75, f"{WHEEL} is built but not on PyPI"),
+        ({}, 75, f"{SDIST} is built but not on PyPI"),
+        ({SDIST: "other"}, 1, f"{SDIST} on PyPI is not"),
+        ({"extra.whl": "e"}, 1, "extra.whl is on PyPI but not built"),
         (
             {SDIST: "s", WHEEL: "w", "extra.whl": "e"},
             1,
@@ -369,7 +372,23 @@ def test_a_bump_needs_pypi_to_serve_exactly_the_files_built(
 
     assert main(argv) == status
     assert said in capsys.readouterr().err
-    assert (formula.read_text(encoding="utf-8") == FORMULA) is (status == 1)
+    assert (formula.read_text(encoding="utf-8") == FORMULA) is (status != 0)
+
+
+def test_a_file_pypi_lists_twice_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    formula = _formula_file(tmp_path)
+    built = _built(tmp_path, **{SDIST: "s"})
+    urls = json.loads(_dist_listing(**{SDIST: "s"}))["urls"]
+    _pypi_answers(monkeypatch, json.dumps({"urls": urls * 2}).encode())
+    argv = [str(formula), "--version", "9.9.9", "--dist", str(built)]
+
+    assert main(argv) == 1
+    assert "twice" in capsys.readouterr().err
+    assert formula.read_text(encoding="utf-8") == FORMULA
 
 
 @pytest.mark.parametrize(

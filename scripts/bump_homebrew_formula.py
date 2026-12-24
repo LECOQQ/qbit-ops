@@ -20,7 +20,8 @@ commit. A formula already past the requested release is left alone too:
 re-running an old release never takes the tap back.
 
 With `--dist`, first fails unless PyPI serves exactly the files of that
-folder, names and digests: an upload skips a file PyPI already has.
+folder, names and digests: an upload skips a file PyPI already has. Files
+that are only not listed yet exit 75, as PyPI may show them later.
 
 With `--rendered`, fails unless that file is the formula moved to the
 release, its `resource` blocks aside, then writes into the formula the very
@@ -32,7 +33,8 @@ With `--max-lag-hours`, writes nothing and fails when a release newer than
 the formula has been on PyPI for longer than that.
 
 Exit status: 0 done, 1 refused, 2 bad arguments, 3 the formula is behind,
-75 PyPI does not list the release yet -- the only outcome worth retrying.
+75 PyPI does not list the release, or all its files, yet -- the only
+outcome worth retrying.
 """
 
 from __future__ import annotations
@@ -89,7 +91,7 @@ class BumpError(RuntimeError):
 
 
 class NotListedYet(BumpError):
-    """PyPI does not list the release, which a later call may change."""
+    """PyPI does not list what is expected yet; a later call may."""
 
 
 def read_pypi(endpoint: str) -> dict[str, Any]:
@@ -162,23 +164,26 @@ def check_dist(folder: Path, package: str, version: str) -> None:
     """Refuse unless PyPI serves exactly the files of `folder`."""
     payload = read_pypi(PYPI_JSON.format(package=package, version=version))
     try:
-        listed = {
-            entry["filename"]: entry["digests"]["sha256"]
+        entries = [
+            (entry["filename"], entry["digests"]["sha256"])
             for entry in payload["urls"]
-        }
+        ]
+        listed = dict(entries)
     except (KeyError, TypeError) as error:
         raise BumpError(
             f"PyPI's listing of {package} {version} has an unexpected shape."
         ) from error
+    if len(listed) != len(entries):
+        raise BumpError(f"PyPI lists a file of {package} {version} twice.")
     built = {
         path.name: hashlib.sha256(path.read_bytes()).hexdigest()
         for path in folder.iterdir()
     }
-    gaps = [
+    unlisted = [
         f"{name} is built but not on PyPI"
         for name in sorted(built.keys() - listed.keys())
     ]
-    gaps += [
+    gaps = [
         f"{name} is on PyPI but not built"
         for name in sorted(listed.keys() - built.keys())
     ]
@@ -187,10 +192,12 @@ def check_dist(folder: Path, package: str, version: str) -> None:
         for name in sorted(built.keys() & listed.keys())
         if built[name] != listed[name]
     ]
-    if gaps:
-        raise BumpError(
+    if gaps or unlisted:
+        # A file still missing may show up; a wrong one never goes away.
+        refusal = BumpError if gaps else NotListedYet
+        raise refusal(
             f"PyPI and the build disagree on {package} {version}: "
-            f"{'; '.join(gaps)}."
+            f"{'; '.join(unlisted + gaps)}."
         )
 
 
