@@ -643,6 +643,21 @@ def production_python_files(root: Path) -> list[Path]:
     )
 
 
+def module_level_imported_roots(source: str) -> set[str]:
+    """Root package of every import written at *module top level*.
+
+    Only the module's direct statements: an import deferred inside a
+    function body, the way Textual stays optional, is not one of them.
+    """
+    roots: set[str] = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Import):
+            roots.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            roots.add(node.module.split(".")[0])
+    return roots
+
+
 def all_imported_modules(source: str) -> set[str]:
     """Every imported module at any nesting (module-level or deferred)."""
     tree = ast.parse(source)

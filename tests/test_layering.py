@@ -30,7 +30,11 @@ from typer.main import get_command
 import qbit_core
 import qbit_ops
 from qbit_ops.cli.app import app
-from tests.support import all_imported_modules, production_python_files
+from tests.support import (
+    all_imported_modules,
+    module_level_imported_roots,
+    production_python_files,
+)
 
 APP_PACKAGE_DIR = Path(qbit_ops.__file__).parent
 CORE_PACKAGE_DIR = Path(qbit_core.__file__).parent
@@ -72,7 +76,7 @@ _R1_FORBIDDEN_ROOTS = {"typer", "rich", "textual", "qbittorrentapi"}
 def _module_level_imported_modules(source: str) -> set[str]:
     """Return every dotted module path imported at *module top level*.
 
-    Unlike `_module_level_imported_roots`, keeps the full dotted path
+    Unlike `module_level_imported_roots`, keeps the full dotted path
     (e.g. `qbit_ops.tui.app`, not just `qbit_ops`), so a caller can check
     for a specific submodule rather than only its root package.
     """
@@ -86,24 +90,37 @@ def _module_level_imported_modules(source: str) -> set[str]:
     return modules
 
 
-def _module_level_imported_roots(source: str) -> set[str]:
-    """Return root module names imported at *module top level* only.
+_IMPORTS = """\
+import os.path, typer
+from rich.table import Table
 
-    Deliberately restricted to `tree.body` (the module's direct
-    statements) rather than `ast.walk`, so an import deferred inside a
-    function or method body -- e.g. `qbit_ops/main.py`'s `tui` command
-    importing `qbit_ops.tui.app`, the sanctioned mechanism that keeps
-    Textual optional -- is never mistaken for a module-level import.
-    """
-    tree = ast.parse(source)
-    roots: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                roots.add(alias.name.split(".")[0])
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            roots.add(node.module.split(".")[0])
-    return roots
+if True:
+    pass
+
+
+def later():
+    import textual.app
+    from qbit_ops.tui import app
+
+
+class Holder:
+    from mcp import server
+"""
+
+
+def test_the_module_level_reader_keeps_root_names_and_skips_bodies() -> None:
+    assert module_level_imported_roots(_IMPORTS) == {"os", "typer", "rich"}
+
+
+def test_the_whole_tree_reader_keeps_dotted_names_at_any_depth() -> None:
+    assert all_imported_modules(_IMPORTS) == {
+        "os.path",
+        "typer",
+        "rich.table",
+        "textual.app",
+        "qbit_ops.tui",
+        "mcp",
+    }
 
 
 def test_pure_modules_never_import_typer_rich_textual_or_qbittorrentapi() -> (
@@ -115,7 +132,7 @@ def test_pure_modules_never_import_typer_rich_textual_or_qbittorrentapi() -> (
     for name in _PURE_DOMAIN_MODULE_NAMES:
         path = CORE_PACKAGE_DIR / name
         assert path.is_file(), f"expected pure module {name} at {path}"
-        roots = _module_level_imported_roots(path.read_text(encoding="utf-8"))
+        roots = module_level_imported_roots(path.read_text(encoding="utf-8"))
         leaked = roots & _R1_FORBIDDEN_ROOTS
         assert not leaked, (
             f"{path} imports {leaked} at module level -- a module "
@@ -150,7 +167,7 @@ def test_mcp_import_stays_confined_to_the_mcp_server_module() -> None:
     )
 
     for path in files:
-        roots = _module_level_imported_roots(path.read_text(encoding="utf-8"))
+        roots = module_level_imported_roots(path.read_text(encoding="utf-8"))
         assert "mcp" not in roots, (
             f"{path} imports the MCP SDK at module level -- it must stay "
             "optional, and only qbit_ops/mcp/server.py may import it (R7)."
@@ -177,7 +194,7 @@ def test_textual_import_stays_confined_to_the_tui_package() -> None:
     )
 
     for path in files:
-        roots = _module_level_imported_roots(path.read_text(encoding="utf-8"))
+        roots = module_level_imported_roots(path.read_text(encoding="utf-8"))
         assert "textual" not in roots, (
             f"{path} imports textual at module level -- Textual must "
             "stay optional; only qbit_ops/tui/** may import it, and only "
@@ -199,7 +216,7 @@ def test_deferred_tui_import_in_main_is_not_flagged_as_module_level() -> None:
     )
 
     assert "qbit_ops.tui.app" in main_source
-    roots = _module_level_imported_roots(main_source)
+    roots = module_level_imported_roots(main_source)
     assert "textual" not in roots
 
     modules = _module_level_imported_modules(main_source)
