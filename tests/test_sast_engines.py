@@ -18,13 +18,13 @@ FIXTURE = ROOT / "tests" / "fixtures" / "sast"
 OPENGREP = os.environ.get("OPENGREP_BIN") or shutil.which("opengrep")
 SEMGREP = os.environ.get("SEMGREP_BIN") or shutil.which("semgrep")
 
-pytestmark = pytest.mark.skipif(
+_NEEDS_ENGINES = pytest.mark.skipif(
     not (OPENGREP and SEMGREP),
     reason="needs opengrep and semgrep (OPENGREP_BIN / SEMGREP_BIN or PATH)",
 )
 
 
-@pytest.fixture(scope="module", autouse=True)
+@pytest.fixture(scope="module")
 def _pinned_engines() -> None:
     # `sast.sh` refuses another semgrep, and another engine may find
     # something else: neither says anything about this repository.
@@ -69,6 +69,8 @@ def _findings(
     }
 
 
+@_NEEDS_ENGINES
+@pytest.mark.usefixtures("_pinned_engines")
 def test_both_engines_report_the_same_findings_on_the_same_rules(
     tmp_path: Path,
 ) -> None:
@@ -84,6 +86,8 @@ def test_both_engines_report_the_same_findings_on_the_same_rules(
     assert semgrep == opengrep
 
 
+@_NEEDS_ENGINES
+@pytest.mark.usefixtures("_pinned_engines")
 @pytest.mark.parametrize("engine", ["opengrep", "semgrep"])
 def test_a_finding_suppressed_by_nosemgrep_is_left_out_of_the_report(
     tmp_path: Path, engine: str
