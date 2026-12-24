@@ -1405,6 +1405,30 @@ async def test_the_form_says_when_the_host_comes_from_the_folder_env_file(
         assert status == (_FOLDER_HOST_NOTE if noted else "")
 
 
+async def test_the_form_opens_when_the_current_folder_is_gone(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A file chosen by an absolute path is still read then."""
+    chosen = tmp_path / "chosen.env"
+    chosen.write_text(_FILE_LINES, encoding="utf-8")
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(chosen))
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    app, _ = _running_app([FakeQbitClient()])
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+
+        form = _form(app)
+        assert form.query_one("#setup-host", Input).value == HOST
+        assert str(form.query_one("#setup-status", Static).content) == ""
+
+
 @pytest.mark.parametrize(
     ("configured", "offered"),
     [
