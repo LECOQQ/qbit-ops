@@ -364,7 +364,19 @@ jobs:
             done
           }
 
-          if git diff --quiet; then
+          # Whether main, as just fetched, already has this release or a later
+          # one: it may have moved since the formula was written.
+          main_has_it() {
+            current="$(git show origin/main:Formula/qbit-ops.rb | formula_version)"
+            if [ -z "$current" ]; then
+              echo "::error::The formula on main names no release."
+              exit 1
+            fi
+            ! newer "$version" "$current"
+          }
+
+          git fetch origin main
+          if git diff --quiet || main_has_it; then
             echo "Formula already current; nothing to open."
             close_older
             exit "$failed"
@@ -402,12 +414,7 @@ jobs:
           # back on top of main, its own lines winning.
           git fetch origin main
           if ! git merge-base --is-ancestor origin/main HEAD; then
-            current="$(git show origin/main:Formula/qbit-ops.rb | formula_version)"
-            if [ -z "$current" ]; then
-              echo "::error::The formula on main names no release."
-              exit 1
-            fi
-            if ! newer "$version" "$current"; then
+            if main_has_it; then
               echo "main already carries $current: closing #$ours."
               gh pr close "$ours" --repo "$TAP_REPO" --delete-branch
               exit "$failed"

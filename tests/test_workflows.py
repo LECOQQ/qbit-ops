@@ -416,6 +416,22 @@ def test_a_formula_already_current_only_closes_the_older_bumps(
     assert tap.branches() == {"main"}
 
 
+def test_a_tap_bump_run_after_main_took_the_release_opens_nothing(
+    tmp_path: Path,
+) -> None:
+    """The job may be run again long after the formula was written."""
+    tap = _Tap(tmp_path)
+    later = tmp_path / "later"
+    tap.git(tmp_path, "clone", str(tap.remote), str(later))
+    tap.push(later, "main", _formula("0.9.0", "9"))
+
+    result = tap.bump("0.9.0", (38, "bump/qbit-ops-0.8.1"))
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == ["close 38"]
+    assert tap.branches() == {"main"}
+
+
 def test_a_tap_bump_is_put_back_on_a_main_that_took_an_older_one(
     tmp_path: Path,
 ) -> None:
