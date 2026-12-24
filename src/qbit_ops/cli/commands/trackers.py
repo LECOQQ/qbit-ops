@@ -87,6 +87,9 @@ from qbit_ops.cli.selector_options import (
     build_filter_from_options,
 )
 from qbit_ops.cli.validation import (
+    check_passkey_tracker,
+    check_tracker_host,
+    check_tracker_source,
     format_metavar,
     validate_format_support,
     validate_sort_option,
@@ -139,6 +142,7 @@ def add_if_present(
             "way '--tracker' filters do, or a full URL with a literal "
             "'{passkey}' placeholder when one host serves more than one "
             "announce path. Never needs the source's own passkey.",
+            callback=check_tracker_source,
         ),
     ],
     target: Annotated[
@@ -251,7 +255,6 @@ def add_if_present(
     'https://new.example/announce?passkey={passkey}'.
     """
     try:
-        source = require_non_blank(source, field_name="--source")
         target = require_non_blank(target, field_name="--target")
     except InvalidInputError as error:
         error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
@@ -666,6 +669,7 @@ def inspect_tracker_usage(
         typer.Option(
             "--tracker",
             help=REPORT_TRACKER_FILTER_HELP,
+            callback=check_tracker_host,
         ),
     ],
     output_format: Annotated[
@@ -685,10 +689,6 @@ def inspect_tracker_usage(
     announce URL or passkey is never present in the output.
     """
     validate_format_support("trackers_inspect", output_format)
-    try:
-        tracker = require_non_blank(tracker, field_name="--tracker")
-    except InvalidInputError as error:
-        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
     enabled = rendering.progress_enabled(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
@@ -786,6 +786,7 @@ def replace(
             "do, or a full URL with a literal '{passkey}' placeholder "
             "when one host serves more than one announce path. Never "
             "needs the source's own passkey.",
+            callback=check_tracker_source,
         ),
     ],
     target: Annotated[
@@ -894,7 +895,6 @@ def replace(
     'https://new.example/announce?passkey={passkey}'.
     """
     try:
-        source = require_non_blank(source, field_name="--source")
         target = require_non_blank(target, field_name="--target")
     except InvalidInputError as error:
         error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
@@ -1096,6 +1096,7 @@ def replace_tracker_passkey_command(
             "'?passkey={passkey}') or as a full path segment (e.g. "
             "'/announce/{passkey}'). Without it, the old passkey is found "
             "wherever it sits.",
+            callback=check_passkey_tracker,
         ),
     ] = None,
     passkey_stdin: Annotated[
@@ -1183,7 +1184,6 @@ def replace_tracker_passkey_command(
         )
     if tracker is not None:
         try:
-            tracker = require_non_blank(tracker, field_name="--tracker")
             check_passkey_template(tracker)
         except InvalidInputError as error:
             error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
@@ -1362,6 +1362,7 @@ def remove(
             "way '--tracker' filters do, or a full URL with a literal "
             "'{passkey}' placeholder when one host serves more than one "
             "announce path. Never needs a passkey.",
+            callback=check_tracker_source,
         ),
     ],
     dry_run: Annotated[
@@ -1421,10 +1422,6 @@ def remove(
     active_within: ActiveWithinOption = None,
 ) -> None:
     """Remove a tracker from every torrent using it."""
-    try:
-        tracker = require_non_blank(tracker, field_name="--tracker")
-    except InvalidInputError as error:
-        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
     try:
         filters = build_filter_from_options(
             category=category,

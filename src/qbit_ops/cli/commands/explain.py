@@ -16,7 +16,11 @@ from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExplainExitCode
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import REPORT_TRACKER_FILTER_HELP
-from qbit_ops.cli.validation import format_metavar, validate_format_support
+from qbit_ops.cli.validation import (
+    check_tracker_host,
+    format_metavar,
+    validate_format_support,
+)
 from qbit_ops.cli.wording import with_cli_commands
 
 explain_app = typer.Typer(
@@ -103,6 +107,7 @@ def explain_tracker_command(
         typer.Option(
             "--tracker",
             help=REPORT_TRACKER_FILTER_HELP,
+            callback=check_tracker_host,
         ),
     ],
     output_format: Annotated[
@@ -122,10 +127,6 @@ def explain_tracker_command(
     -- no second collection pass.
     """
     validate_format_support("explain_tracker", output_format)
-    try:
-        tracker = require_non_blank(tracker, field_name="--tracker")
-    except InvalidInputError as error:
-        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
     enabled = rendering.progress_enabled(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),

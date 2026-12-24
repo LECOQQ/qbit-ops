@@ -10,10 +10,18 @@ mutation planning) stay in their own modules (`qbit_core.features.torrents`,
 
 from collections.abc import Callable
 
+import typer
+
 from qbit_core.errors import ErrorCategory, InvalidInputError, require_non_blank
 from qbit_core.features.torrents import (
     NO_RATE_LIMIT_MESSAGE,
     NO_TAG_NAME_MESSAGE,
+)
+from qbit_core.features.trackers import (
+    PASSKEY_PLACEHOLDER,
+    check_passkey_template,
+    make_control_characters_visible,
+    normalize_tracker_host,
 )
 from qbit_core.shared.parsers import parse_rate
 from qbit_core.shared.selection import normalize_tokens
@@ -124,6 +132,59 @@ def validate_hash_option(
         return require_non_blank(value, field_name=option_name)
     except InvalidInputError as error:
         fail(str(error), ErrorCategory.INVALID_INPUT)
+
+
+def _checked_tracker_value(value: str, *, may_be_template: bool) -> str:
+    """Return `value` stripped, or refuse it as a usage error.
+
+    No refusal quotes the value: it may hold a passkey.
+    """
+    stripped = value.strip()
+    if stripped == "":
+        raise typer.BadParameter("must not be empty or whitespace-only.")
+    try:
+        if may_be_template and PASSKEY_PLACEHOLDER in stripped:
+            check_passkey_template(stripped)
+        else:
+            normalize_tracker_host(stripped)
+    except InvalidInputError as error:
+        message = str(error)
+        raise typer.BadParameter(
+            make_control_characters_visible(message)
+        ) from None
+    return stripped
+
+
+def check_tracker_host(value: str | None) -> str | None:
+    """Option callback: one tracker, read for its host and port."""
+    if value is None:
+        return None
+    return _checked_tracker_value(value, may_be_template=False)
+
+
+def check_tracker_hosts(values: list[str]) -> list[str]:
+    """Option callback: a repeatable tracker filter."""
+    return [
+        _checked_tracker_value(value, may_be_template=False) for value in values
+    ]
+
+
+def check_tracker_source(value: str | None) -> str | None:
+    """Option callback: the tracker a mutation rewrites, which may also
+    be a `{passkey}` template.
+    """
+    if value is None:
+        return None
+    return _checked_tracker_value(value, may_be_template=True)
+
+
+def check_passkey_tracker(value: str | None) -> str | None:
+    """Option callback for `replace-passkey`: the command judges a
+    template itself, anything else is read as a host.
+    """
+    if value is not None and PASSKEY_PLACEHOLDER in value:
+        return value
+    return check_tracker_host(value)
 
 
 def validate_category_name(value: str) -> str:
