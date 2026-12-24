@@ -402,6 +402,17 @@ def _calls_of(client: FakeQbitClient, step: Callable[[], Any]) -> list[str]:
 
 
 @pytest.mark.parametrize("torrents", [3, 60])
+def test_a_status_line_costs_one_read(torrents: int) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+
+    calls = _calls_of(
+        client, lambda: status_features.read_status_glance(client)
+    )
+
+    assert calls == ["sync_maindata"]
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
 def test_the_tui_stays_within_its_refresh_budget(torrents: int) -> None:
     client = _library(torrents=torrents, embeds_trackers=True)
     controller = TuiController(client_factory=lambda: client)

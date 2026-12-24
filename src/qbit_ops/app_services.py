@@ -42,13 +42,18 @@ __all__ = [
 ]
 
 
-def create_qbit_client(config: QbitConfig | None = None) -> Any:
+def create_qbit_client(
+    config: QbitConfig | None = None, *, request_timeout: float | None = None
+) -> Any:
     """CLI/TUI entry point: load `.env` config, then delegate to
     `qbit_core.qbit.client.create_qbit_client(config)`.
 
     A caller that shows the host passes the `config` it read it from.
     """
-    return _create_qbit_client(config or load_qbit_config())
+    bound = (
+        {} if request_timeout is None else {"request_timeout": request_timeout}
+    )
+    return _create_qbit_client(config or load_qbit_config(), **bound)
 
 
 @dataclass(frozen=True)

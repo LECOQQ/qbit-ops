@@ -1,6 +1,7 @@
 """Register the root-level `status` command."""
 
 import math
+import threading
 import time
 from typing import Annotated, Any
 
@@ -9,21 +10,26 @@ import typer
 from qbit_core.errors import QbitAuthenticationError
 from qbit_core.features.status import (
     LibraryCache,
+    StatusGlance,
     StatusSnapshot,
     build_unavailable_snapshot,
     collect_status_snapshot,
     collect_watched_status,
+    read_status_glance,
     status_exit_code,
     watch_status,
 )
-from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.client import failure_text, is_qbit_error
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
-from qbit_ops.cli.rendering import OutputFormat
-from qbit_ops.cli.validation import validate_format_support
+from qbit_ops.cli.rendering import OutputFormat, StatusFormat
 from qbit_ops.config import ConfigError
 
 DEFAULT_STATUS_WATCH_INTERVAL_SECONDS = 5.0
+# A bar runs this every few seconds and must not pile up.
+BAR_REQUEST_TIMEOUT_SECONDS = 2.0
+BAR_DEADLINE_SECONDS = 4.0
+_BAR_FORMATS = (StatusFormat.bar, StatusFormat.waybar, StatusFormat.xbar)
 
 
 def _classify_recoverable_qbit_failure(error: Exception):
@@ -138,6 +144,49 @@ def _collect_status_snapshot_for_watch(
         )
 
 
+def _read_status_glance_or_none() -> StatusGlance | None:
+    """`None` for whatever keeps the status from being read, silently: a
+    bar shows one line, and it names no host and no cause."""
+    try:
+        config = error_boundary.load_qbit_config()
+        client = error_boundary.create_qbit_client(
+            config=config, request_timeout=BAR_REQUEST_TIMEOUT_SECONDS
+        )
+        return read_status_glance(client)
+    except ConfigError:
+        return None
+    except Exception as error:
+        # `TypeError`: an answer that is not a status. A library error:
+        # one it could not read, such as a proxy page.
+        if not (
+            isinstance(error, TypeError)
+            or is_qbit_error(error)
+            or _classify_recoverable_qbit_failure(error) is not None
+        ):
+            raise
+        return None
+
+
+def _read_status_glance_in_time() -> StatusGlance | None:
+    """`_read_status_glance_or_none` under one deadline: the library tries
+    a silent server several times, each with its own timeout."""
+    answers: list[StatusGlance | None] = []
+    defects: list[Exception] = []
+
+    def _read() -> None:
+        try:
+            answers.append(_read_status_glance_or_none())
+        except Exception as error:
+            defects.append(error)
+
+    reader = threading.Thread(target=_read, daemon=True)
+    reader.start()
+    reader.join(BAR_DEADLINE_SECONDS)
+    if defects:
+        raise defects[0]
+    return answers[0] if answers else None
+
+
 def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
     """Run `status --watch`: repeatedly collect, then render or serialize.
 
@@ -200,12 +249,15 @@ def register(app: typer.Typer) -> None:
     @error_boundary.catch_internal_errors
     def status(
         output_format: Annotated[
-            OutputFormat,
+            StatusFormat,
             typer.Option(
                 "--format",
-                help="Output format.",
+                help=(
+                    "Output format. bar, waybar and xbar print one short "
+                    "status for a bar and always exit 0."
+                ),
             ),
-        ] = OutputFormat.table,
+        ] = StatusFormat.table,
         quiet: Annotated[
             bool,
             typer.Option(
@@ -235,8 +287,6 @@ def register(app: typer.Typer) -> None:
         ] = None,
     ) -> None:
         """Show a bounded operational snapshot of the qBittorrent instance."""
-        validate_format_support("status", output_format)
-
         if watch:
             if quiet:
                 error_boundary.fail_status_usage(
@@ -261,7 +311,7 @@ def register(app: typer.Typer) -> None:
                     "seconds."
                 )
 
-            _run_status_watch(output_format, resolved_interval)
+            _run_status_watch(OutputFormat(output_format), resolved_interval)
             return
 
         if interval is not None:
@@ -273,8 +323,17 @@ def register(app: typer.Typer) -> None:
                 "output."
             )
 
+        if output_format in _BAR_FORMATS:
+            # Exit 0 whatever the health: a bar hides or flags the output
+            # of a command that fails.
+            rendering.print_status_line(
+                _read_status_glance_in_time(), output_format
+            )
+            return
+
+        structured_format = OutputFormat(output_format)
         enabled = rendering.progress_enabled(
-            output_format=output_format,
+            output_format=structured_format,
             quiet=quiet,
             interactive=rendering.is_interactive_terminal(),
         )
@@ -282,7 +341,7 @@ def register(app: typer.Typer) -> None:
             snapshot = _collect_status_snapshot_safely()
 
         if not quiet:
-            rendering.render_status(snapshot, output_format)
+            rendering.render_status(snapshot, structured_format)
 
         if any(a.code == "configuration_invalid" for a in snapshot.alerts):
             raise typer.Exit(code=StatusExitCode.INVALID_USAGE)

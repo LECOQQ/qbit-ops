@@ -20,7 +20,7 @@ from qbit_core.shared.selection import normalize_tokens
 from qbit_core.shared.sorting import SortDirection
 from qbit_ops.cli.error_boundary import fail
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.rendering import OutputFormat
+from qbit_ops.cli.rendering import OutputFormat, StatusFormat
 from qbit_ops.cli.wording import cli_message
 
 # Every read-only command uses the same `qbit_ops.cli.rendering.OutputFormat`
@@ -30,8 +30,8 @@ from qbit_ops.cli.wording import cli_message
 # `validate_format_support` and the CLI test suite read it, so the
 # implementation, its validation, and its tests cannot
 # drift apart.
-FORMAT_SUPPORT: dict[str, frozenset[OutputFormat]] = {
-    "status": frozenset(OutputFormat),
+FORMAT_SUPPORT: dict[str, frozenset[OutputFormat | StatusFormat]] = {
+    "status": frozenset(StatusFormat),
     "connection_check": frozenset(OutputFormat),
     "doctor": frozenset(OutputFormat),
     "version": frozenset(

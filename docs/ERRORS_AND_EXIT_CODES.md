@@ -42,6 +42,8 @@ On a fatal error:
 
 Without `--watch`, `status` writes an unreachable instance or an invalid configuration to stderr. It exits `3` for the first and `4` for the second, as `status --watch` does for a missing configuration. Its table does not repeat the message; JSON, JSONL and CSV also carry it as an alert of the report.
 
+`status --format bar`, `waybar` and `xbar` differ: an unreachable instance, a refused login, an unreadable answer or a missing configuration print a fixed `offline` line on stdout, nothing on stderr, and exit `0`, as every health does with these formats. A bar hides or flags the output of a failing command. A rejected option combination and an internal error keep their codes.
+
 Tracker credentials and announce URLs are redacted from ordinary errors and reports.
 
 ## 🔐 A refused login

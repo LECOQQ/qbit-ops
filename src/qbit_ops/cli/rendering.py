@@ -57,6 +57,7 @@ from qbit_core.features.stats import (
 )
 from qbit_core.features.status import (
     Health,
+    StatusGlance,
     StatusSnapshot,
     snapshot_to_csv_rows,
     snapshot_to_json_dict,
@@ -189,6 +190,18 @@ class OutputFormat(StrEnum):
     json = "json"
     jsonl = "jsonl"
     csv = "csv"
+
+
+class StatusFormat(StrEnum):
+    """`status` formats: the shared ones, plus one-line outputs for bars."""
+
+    table = "table"
+    json = "json"
+    jsonl = "jsonl"
+    csv = "csv"
+    bar = "bar"
+    waybar = "waybar"
+    xbar = "xbar"
 
 
 _HEALTH_STYLES: dict[Health, str] = {
@@ -855,6 +868,56 @@ def emit_status_jsonl(snapshot: StatusSnapshot) -> None:
     """Emit one status snapshot as a single, immediately flushed JSONL line."""
     typer.echo(json.dumps(snapshot_to_json_dict(snapshot), sort_keys=True))
     sys.stdout.flush()
+
+
+_XBAR_ALERT = " | color=red"
+_XBAR_OPEN = "Open qbit-ops | shell=qbit-ops param1=tui terminal=true"
+
+
+def print_status_line(
+    glance: StatusGlance | None, output_format: StatusFormat
+) -> None:
+    """Write `status` for a bar; `None` is the fixed offline line.
+
+    Only numbers and fixed words go in, so no format has to escape a
+    server's text.
+    """
+    if glance is None:
+        line, state = "offline", "offline"
+        details = ["offline"]
+    else:
+        download = format_byte_rate(glance.rates.download_bytes_per_second)
+        upload = format_byte_rate(glance.rates.upload_bytes_per_second)
+        line = (
+            f"↓ {download} ↑ {upload}, active {glance.active}, "
+            f"errors {glance.errored}"
+        )
+        state = glance.health.value
+        details = [
+            f"Download: {download}",
+            f"Upload: {upload}",
+            f"Active: {glance.active}",
+            f"Errors: {glance.errored}",
+        ]
+
+    if output_format == StatusFormat.waybar:
+        typer.echo(
+            json.dumps(
+                {"text": line, "tooltip": "\n".join(details), "class": state}
+            )
+        )
+        return
+
+    if output_format == StatusFormat.bar:
+        print_line(line)
+        return
+
+    alert = _XBAR_ALERT if glance is None or glance.errored else ""
+    print_line(line + alert)
+    print_line("---")
+    for detail in [] if glance is None else details:
+        print_line(detail)
+    print_line(_XBAR_OPEN)
 
 
 def render_doctor_table(report: DoctorReport) -> None:

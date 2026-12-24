@@ -43,6 +43,7 @@ __all__ = [
     "LIBRARY_REREAD_SECONDS",
     "LibraryCache",
     "ServerStateCache",
+    "StatusGlance",
     "StatusSnapshot",
     "TransferRates",
     "build_status_snapshot_from_data",
@@ -53,6 +54,7 @@ __all__ = [
     "collect_status_snapshot",
     "collect_watched_status",
     "read_server_versions",
+    "read_status_glance",
     "read_transfer_rates",
     "redact_host",
     "shown_host",
@@ -444,6 +446,46 @@ def collect_status_snapshot(
         transfer_info_data=transfer_info_data,
         torrents=torrents,
         host=host,
+    )
+
+
+@dataclass(frozen=True)
+class StatusGlance:
+    """What a one-line status shows: `active` torrents are those moving
+    data now."""
+
+    health: Health
+    rates: TransferRates
+    active: int
+    errored: int
+
+
+def read_status_glance(client: Any) -> StatusGlance:
+    """One `sync_maindata()` call: global rates and torrents together.
+
+    Raises `TypeError` for an answer without rates or with torrents of the
+    wrong shape, so that nothing unread shows as zero.
+    """
+    maindata = client.sync_maindata()
+    server_state = get_field(maindata, "server_state", None)
+    library = _apply_torrent_delta({}, maindata)
+    if library is None or not (
+        isinstance(server_state, Mapping)
+        and {"dl_info_speed", "up_info_speed"} <= server_state.keys()
+    ):
+        raise TypeError("sync_maindata() answered without a status.")
+
+    torrents = list(library.values())
+    snapshots = [build_torrent_snapshot(torrent) for torrent in torrents]
+    counts, _, unexplained_stalled = _count_torrents(torrents, snapshots)
+    return StatusGlance(
+        health=_compute_health(counts, unexplained_stalled),
+        rates=_transfer_rates_from_data(server_state),
+        active=sum(
+            snapshot.download_rate > 0 or snapshot.upload_rate > 0
+            for snapshot in snapshots
+        ),
+        errored=counts.errored,
     )
 
 
