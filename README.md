@@ -284,6 +284,17 @@ qbit-ops torrents list --stalled
 qbit-ops torrents reannounce --stalled --no-dry-run
 ```
 
+**Pick torrents from a list, here with `fzf`.**
+
+```bash
+qbit-ops torrents list --format lines | fzf --multi > picked.txt
+qbit-ops torrents pause --hashes-from picked.txt                 # preview
+qbit-ops torrents pause --hashes-from picked.txt --no-dry-run    # apply
+```
+
+For the torrents no tracker registers any more,
+`qbit-ops torrents delete --unregistered` previews their removal.
+
 ### ➕ Adding what comes next
 
 **Add a magnet link, a URL or a `.torrent` file, and see first where it
