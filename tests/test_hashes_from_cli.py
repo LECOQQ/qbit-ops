@@ -1,5 +1,6 @@
 """`torrents list --format lines` and `--hashes-from` at the CLI."""
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -321,6 +322,29 @@ def test_a_terminal_on_standard_input_is_refused(
 
     assert result.exit_code == 4, result.output
     assert "terminal" in result.stderr
+    assert client.calls == []
+
+
+def test_a_list_cut_by_a_non_blocking_pipe_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client()
+    _use_client(monkeypatch, client)
+    read_end, write_end = os.pipe()
+    os.set_blocking(read_end, False)
+    # The first part only: the second would arrive later.
+    os.write(write_end, f"{FIRST}\n".encode())
+
+    with open(read_end, "rb") as stream:
+        # The runner only takes text: hand it the pipe itself.
+        monkeypatch.setattr(
+            "typer.testing.make_input_stream", lambda *_: stream
+        )
+        result = _run(["pause"], "--hashes-from", "-", "--no-dry-run", "--yes")
+    os.close(write_end)
+
+    assert result.exit_code == 4, result.output
+    assert "non-blocking" in result.stderr
     assert client.calls == []
 
 
