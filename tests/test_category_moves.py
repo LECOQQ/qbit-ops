@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+from qbit_core.errors import QbitAuthenticationError
 from qbit_core.features.category_moves import CategoryMoves, MoveDoubt
 from qbit_core.features.torrents import plan_bulk_torrent_action
 from qbit_ops.cli.app import app
@@ -215,17 +216,202 @@ def test_clearing_the_category_moves_to_the_default_folder(
     assert "torrents_categories" not in [name for name, _, _ in client.calls]
 
 
-def test_the_setting_that_leaves_automatic_management_keeps_the_files() -> None:
+def test_the_setting_that_leaves_automatic_management_moves_before_5_1() -> (
+    None
+):
     client = _client(
         _torrent(_MOVES),
         _torrent(_MANUAL, auto_tmm=False),
+        _torrent(_THERE, save_path="/media/tv"),
         preferences=dict(_PREFERENCES, torrent_changed_tmm_enabled=False),
     )
 
     moves = _moves(client)
 
-    assert moves.switched_to_manual == (_MOVES,)
-    assert moves.moving == () and moves.may_move == ()
+    assert moves.switched_to_manual == (_MOVES, _THERE)
+    assert moves.moving == ()
+    assert _doubts(moves) == [(_MOVES, "moves_before_5_1")]
+
+
+# One row per state of the setting and per way of being in place. The columns
+# are the outcomes of a torrent that is: automatic and finished, of unknown
+# management and finished, automatic and unfinished, of unknown management
+# and unfinished. `False` is the setting that switches to manual management.
+_PLACES: dict[str, tuple[str, dict[str, Any], str]] = {
+    "own": ("tv", {"tv": {"savePath": "/media/tv"}}, "/media/tv"),
+    "default": ("tv", {"tv": {"savePath": ""}}, "/data/tv"),
+    "one-rule": ("tv/hd", {"tv": {"savePath": "/m"}}, "/m/hd"),
+    "cleared": ("", {}, "/data"),
+    "elsewhere": ("tv", {"tv": {"savePath": "/media/tv"}}, "/data/old"),
+}
+_MODE = "unknown_management"
+_NEW = "unfinished"
+_OLD = "moves_before_5_1"
+_UNREAD = "settings_unread"
+_IN_PLACE = (None, None, _NEW, _MODE)
+_SWITCHED_IN_PLACE = (None, None, _OLD, _MODE)
+_SWITCHED_ELSEWHERE = (_OLD, _MODE, _OLD, _MODE)
+_UNREAD_IN_PLACE = (None, None, _UNREAD, _UNREAD)
+_ALL_UNREAD = (_UNREAD,) * 4
+_OUTCOMES: dict[Any, dict[str, tuple[str | None, ...]]] = {
+    True: {
+        "own": _IN_PLACE,
+        "default": _IN_PLACE,
+        "one-rule": ("depends_on_version", _MODE, _NEW, _MODE),
+        "cleared": _IN_PLACE,
+        "elsewhere": ("moves", _MODE, _NEW, _MODE),
+    },
+    False: {
+        "own": _SWITCHED_IN_PLACE,
+        "default": _SWITCHED_IN_PLACE,
+        "one-rule": _SWITCHED_ELSEWHERE,
+        "cleared": _SWITCHED_IN_PLACE,
+        "elsewhere": _SWITCHED_ELSEWHERE,
+    },
+    "absent": {
+        "own": _UNREAD_IN_PLACE,
+        "default": _UNREAD_IN_PLACE,
+        "one-rule": _ALL_UNREAD,
+        "cleared": _UNREAD_IN_PLACE,
+        "elsewhere": _ALL_UNREAD,
+    },
+    "unread": {
+        "own": _UNREAD_IN_PLACE,
+        "default": _ALL_UNREAD,
+        "one-rule": _ALL_UNREAD,
+        "cleared": _ALL_UNREAD,
+        "elsewhere": _ALL_UNREAD,
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("column", "auto_tmm", "progress"),
+    [(0, True, 1.0), (1, None, 1.0), (2, True, 0.5), (3, None, 0.5)],
+    ids=["auto", "unknown", "auto-unfinished", "unknown-unfinished"],
+)
+@pytest.mark.parametrize("place", _PLACES)
+@pytest.mark.parametrize(
+    "setting",
+    [True, False, "absent", "unread"],
+    ids=["moves", "switches-to-manual", "absent", "unread"],
+)
+def test_silence_and_claims_depend_on_nothing_unread(
+    setting: Any,
+    place: str,
+    column: int,
+    auto_tmm: bool | None,
+    progress: float,
+) -> None:
+    category, categories, save_path = _PLACES[place]
+    preferences: dict[str, Any] = {
+        "save_path": "/data",
+        "use_subcategories": True,
+    }
+    if isinstance(setting, bool):
+        preferences["torrent_changed_tmm_enabled"] = setting
+    client = _client(
+        _torrent(auto_tmm=auto_tmm, progress=progress, save_path=save_path),
+        categories=categories,
+        preferences=preferences,
+    )
+    if setting == "unread":
+        client.transfer_settings_error = RuntimeError("unread")
+
+    moves = _moves(client, category)
+
+    outcome = _OUTCOMES[setting][place][column]
+    assert moves.moving == ((_MOVES,) if outcome == "moves" else ())
+    assert _doubts(moves) == (
+        [] if outcome in (None, "moves") else [(_MOVES, outcome)]
+    )
+    assert moves.switched_to_manual == (
+        (_MOVES,) if setting is False and auto_tmm else ()
+    )
+    if setting == "unread":
+        # Only the category's own absolute folder can still be named.
+        assert moves.destinations == (
+            ("/media/tv",) if place in ("own", "elsewhere") else ()
+        )
+
+
+@pytest.mark.parametrize(
+    ("destination", "torrent", "outcome"),
+    [
+        ("/media/tv", {"content_path": "/media/tv/Show"}, None),
+        ("/media/tv", {"content_path": "/media/tv/"}, None),
+        ("/media/tv", {"content_path": None}, None),
+        ("/", {"content_path": "/Show"}, None),
+        ("C:\\Media\\tv", {"content_path": "c:/media/TV/Show"}, None),
+        ("/media/tv", {"content_path": "/data/old/Show"}, "files_elsewhere"),
+        ("/media/tv", {"content_path": "/media/tv-old/S"}, "files_elsewhere"),
+        ("/media/tv", {"state": "moving"}, "files_elsewhere"),
+        (
+            "/media/tv",
+            {"save_path": "/data/old", "state": "moving"},
+            "files_elsewhere",
+        ),
+    ],
+    ids=[
+        "inside",
+        "the-folder-itself",
+        "no-content-path",
+        "root",
+        "windows",
+        "left-behind",
+        "sibling-folder",
+        "moving",
+        "moving-from-elsewhere",
+    ],
+)
+def test_files_not_seen_in_their_save_path_are_never_claimed(
+    destination: str, torrent: dict[str, Any], outcome: str | None
+) -> None:
+    client = _client(
+        _torrent(**{"save_path": destination, **torrent}),
+        categories={"tv": {"savePath": destination}},
+    )
+
+    moves = _moves(client)
+
+    assert moves.moving == ()
+    assert _doubts(moves) == ([] if outcome is None else [(_MOVES, outcome)])
+
+
+@pytest.mark.parametrize("read", ["app_preferences", "torrents_categories"])
+def test_a_refused_login_is_never_taken_for_an_unread_setting(
+    read: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusal = QbitAuthenticationError("refused")
+    vars(refusal)["refused_login"] = True
+    client = _client()
+
+    def refuse() -> None:
+        raise refusal
+
+    monkeypatch.setattr(client, read, refuse)
+
+    with pytest.raises(QbitAuthenticationError):
+        _moves(client)
+
+
+def test_the_setting_that_leaves_automatic_management_is_told_on_the_cli(
+    runner: CliRunner, configure_qbit_backend: Any
+) -> None:
+    preferences = dict(_PREFERENCES, torrent_changed_tmm_enabled=False)
+    configure_qbit_backend(client=_client(preferences=preferences))
+    argv = ["torrents", "category", "set", "tv", "--all", "--dry-run"]
+
+    text = runner.invoke(app, argv)
+    encoded = runner.invoke(app, [*argv, "--format", "json"])
+
+    assert "/media/tv" in text.stdout
+    payload = json.loads(encoded.stdout)
+    assert payload["switched_to_manual_hashes"] == [_MOVES]
+    assert payload["may_move"] == [
+        {"hash": _MOVES, "reason": "moves_before_5_1"}
+    ]
+    assert payload["moving_hashes"] == []
 
 
 @pytest.mark.parametrize("failing", [True, False], ids=["refused", "absent"])
