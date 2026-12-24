@@ -172,17 +172,24 @@ qbit-ops status --format waybar   # JSON for a waybar custom module
 qbit-ops status --format xbar     # xbar and SwiftBar plugin
 ```
 
-- 📏 One line: download rate, upload rate, active torrents (those moving
-  data now) and errored torrents, as in
-  `↓ 2.0 MiB/s ↑ 340.0 KiB/s, active 3, errors 0`.
+- 📏 One line: download rate, upload rate, active torrents and errored
+  torrents, as in `↓ 2.0 MiB/s ↑ 340.0 KiB/s, active 3, errors 0`.
+- 🏃 Here `active` means transferring right now. The `--active` filter is
+  wider: it keeps every torrent that is not stopped.
 - 🟰 `waybar` prints one JSON object with `text`, `tooltip` and `class`:
-  `healthy`, `warning`, `critical` or `offline`.
+  `healthy`, `warning`, `critical` or `offline`. Set
+  `"return-type": "json"` on the custom module.
 - 🍎 `xbar` adds a menu under `---`, turns the line red on errored
   torrents or offline, and offers to open the TUI. That entry needs
   `qbit-ops` on the `PATH` the menu bar application sees.
-- 🔌 A silent server, a refused login or a missing configuration prints a
-  fixed `offline` line, with no address and no cause; run `qbit-ops
-  status` to read why.
+- 🔌 A silent server, a refused login, an unreadable answer or a missing
+  configuration prints a fixed `offline` line, with no address and no
+  cause. Nothing goes to stderr, not even the warning about ignored
+  configuration. Run `qbit-ops status` to read why.
+- 🔑 Every refresh connects again, and signs in again with a password.
+  With a wrong password the bar only shows `offline`, and qBittorrent
+  ends up banning your address. Try `qbit-ops status` before you set up
+  the bar.
 - ⏱️ One read after the login, 2 seconds per request and 4 seconds in
   all, no question asked and no cache or configuration file written.
 - 🚦 These formats exit `0` whatever the health, since a bar hides or
