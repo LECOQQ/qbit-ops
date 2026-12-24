@@ -5,9 +5,8 @@ description: "Let an AI agent look at your qBittorrent library and change nothin
 
 # MCP (experimental)
 
-> **MCP dogfood status: experimental / personal.**
-> Not a supported surface. It may be extended, or deleted, depending on
-> whether it turns out to be used.
+> **Experimental.** Its tools and their answers may still change from one
+> release to the next.
 
 An MCP server exposing a **read-only, bounded** view of a qBittorrent
 library, for talking to it through an agent.
@@ -91,12 +90,3 @@ server once the access is corrected. A configuration that cannot be used is
 not retried either; an outage or an expired session is retried once. qbit-ops
 neither displays nor logs the key or the password itself, and masks the key in
 what the server sends back.
-
-## 🧹 Removing it
-
-Delete `src/qbit_ops/mcp/`, `tests/test_mcp_tools.py`,
-`tests/test_mcp_server.py` and this file, then
-`grep -ri mcp` from the repository root and clear what it finds:
-packaging, the R7 rule in `tests/test_layering.py`, and a few prose
-mentions. No domain logic lives here, and `qbit_core` does not know it
-exists -- which is what keeps that grep short.
