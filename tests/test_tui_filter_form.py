@@ -6,7 +6,8 @@ import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from textual.widgets import Static
+from textual import events
+from textual.widgets import Input, Static
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
@@ -446,6 +447,28 @@ async def test_apply_on_the_screen_clears_the_marker_of_every_field() -> None:
 
     assert still_pending == []
     assert rewritten == []
+
+
+async def test_enter_applies_the_keys_typed_ahead_of_it() -> None:
+    app = QbitOpsTuiApp(
+        client_factory=FakeQbitClient,
+        host="http://localhost:8080",
+        refresh_interval=3600,
+        system_clipboard_copy=lambda _text: True,
+    )
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = FiltersScreen(TorrentFilter())
+        await app.push_screen(screen)
+        screen.query_one("#f-categories", Input).focus()
+        await pilot.pause()
+
+        for key in [*"linux", "enter"]:
+            character = key if len(key) == 1 else None
+            app.post_message(events.Key(key, character))
+        await pilot.pause()
+        await pilot.pause()
+
+        assert app.controller.state.filters.categories == ("linux",)
 
 
 async def test_the_footer_counts_edited_fields_not_sections() -> None:

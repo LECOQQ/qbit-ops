@@ -22,6 +22,7 @@ import pytest
 import qbittorrentapi
 from rich.console import Console
 from rich.text import Text
+from textual import events
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, Static
 from textual.worker import Worker, WorkerState
@@ -1474,6 +1475,28 @@ async def test_saving_an_untouched_host_never_writes_a_display_text(
         else:
             assert written == before
         assert prefilled == offered
+
+
+async def test_enter_sends_the_keys_typed_ahead_of_it(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = _connection(monkeypatch)
+    app = _app(needs_setup=True)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        field = _form(app).query_one("#setup-password", Input)
+        field.value = ""
+        field.focus()
+        await pilot.pause()
+
+        for key in [*"typed", "enter"]:
+            character = key if len(key) == 1 else None
+            app.post_message(events.Key(key, character))
+        await _settle(app, pilot)
+
+        assert [config.password for config in attempts] == ["typed"]
 
 
 async def test_enter_in_a_field_tests_and_saves(
