@@ -519,10 +519,16 @@ gh run list --workflow publish.yml --limit 3     # find the run id
 gh run rerun <run-id> --failed
 ```
 
-Do not dispatch `publish.yml` again once the package is on PyPI and only
-a later job failed (the Homebrew bump, say): the upload step does not
-skip existing files, so it would fail on the file already published.
-Re-running only the failed job avoids that. The two publications are
+When the run can no longer be re-run, dispatch it again from the tag:
+the upload step skips the files PyPI already lists and the rest of the
+run carries on.
+
+```bash
+gh workflow run publish.yml --ref vX.Y.Z -f tag=vX.Y.Z
+```
+
+A dispatch without a release tag, or from another ref than that tag, is
+refused before anything is written. The two publications are
 independent: retry only the one that failed (`publish-container.yml`
 the same way).
 

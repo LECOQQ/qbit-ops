@@ -17,19 +17,27 @@ needing Homebrew itself.
 Idempotent: a formula already pointing at the requested artifact is left
 untouched and reported as such, so a re-run cannot produce an empty
 commit.
+
+Exit status: 0 done, 1 refused, 2 bad arguments, 75 PyPI does not list
+the release yet -- the only outcome worth retrying.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import re
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 PYPI_JSON = "https://pypi.org/pypi/{package}/{version}/json"
+
+EXIT_REFUSED = 1
+EXIT_NOT_LISTED = 75  # EX_TEMPFAIL
 
 # The formula's own url/sha are the ones before the first `resource`
 # block. Anchored on that boundary rather than on "the first match":
@@ -46,14 +54,12 @@ class BumpError(RuntimeError):
     """A refusal that names what to do about it."""
 
 
-def resolve_sdist(package: str, version: str) -> tuple[str, str]:
-    """The `(url, sha256)` of one release's source distribution.
+class NotListedYet(BumpError):
+    """PyPI does not list the release, which a later call may change."""
 
-    Reads PyPI rather than recomputing locally: the URL path is derived
-    from a digest PyPI itself assigns, so it cannot be constructed from
-    the file. Wheels are ignored -- Homebrew builds from source.
-    """
-    endpoint = PYPI_JSON.format(package=package, version=version)
+
+def read_pypi(endpoint: str) -> dict[str, Any]:
+    """The JSON document of a PyPI endpoint."""
     try:
         # `endpoint` is a fixed https PyPI URL template.
         # nosemgrep: dynamic-urllib-use-detected
@@ -61,17 +67,34 @@ def resolve_sdist(package: str, version: str) -> tuple[str, str]:
             payload = json.load(response)
     except urllib.error.HTTPError as error:
         if error.code == 404:
-            raise BumpError(
-                f"{package} {version} is not on PyPI. Publish the release "
-                "before bumping the tap -- the hash does not exist yet."
-            ) from error
+            raise NotListedYet(f"PyPI does not list {endpoint}") from error
         raise BumpError(f"PyPI returned {error.code} for {endpoint}") from error
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         raise BumpError(f"Could not reach PyPI: {error}") from error
+    except ValueError as error:
+        raise BumpError(f"PyPI sent no JSON for {endpoint}") from error
+    if not isinstance(payload, dict):
+        raise BumpError(f"PyPI sent no JSON object for {endpoint}")
+    return payload
 
-    for entry in payload.get("urls", []):
-        if entry.get("packagetype") == "sdist":
-            return entry["url"], entry["digests"]["sha256"]
+
+def resolve_sdist(package: str, version: str) -> tuple[str, str]:
+    """The `(url, sha256)` of one release's source distribution.
+
+    Reads PyPI rather than recomputing locally: the URL path is derived
+    from a digest PyPI itself assigns, so it cannot be constructed from
+    the file. Wheels are ignored -- Homebrew builds from source.
+    """
+    payload = read_pypi(PYPI_JSON.format(package=package, version=version))
+
+    try:
+        for entry in payload.get("urls", []):
+            if entry.get("packagetype") == "sdist":
+                return entry["url"], entry["digests"]["sha256"]
+    except (AttributeError, KeyError, TypeError) as error:
+        raise BumpError(
+            f"PyPI's listing of {package} {version} has an unexpected shape."
+        ) from error
 
     raise BumpError(
         f"{package} {version} has no source distribution on PyPI. A "
@@ -128,22 +151,23 @@ def main(argv: list[str] | None = None) -> int:
 
     version = args.version.removeprefix("v")
 
+    if bool(args.url) != bool(args.sha256):
+        parser.error("--url and --sha256 go together, or neither.")
+
     try:
-        if args.url and args.sha256:
+        if args.url:
             url, sha256 = args.url, args.sha256
-        elif args.url or args.sha256:
-            raise BumpError("--url and --sha256 go together, or neither.")
         else:
             url, sha256 = resolve_sdist(args.package, version)
 
         original = args.formula.read_text(encoding="utf-8")
         updated, changed = bump(original, url=url, sha256=sha256)
-    except BumpError as error:
+    except NotListedYet as error:
         print(f"ERROR: {error}", file=sys.stderr)
-        return 1
-    except OSError as error:
+        return EXIT_NOT_LISTED
+    except (BumpError, OSError, UnicodeError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
-        return 1
+        return EXIT_REFUSED
 
     if not changed:
         print(f"Already at {args.package} {version}; nothing to write.")
