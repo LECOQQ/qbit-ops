@@ -618,15 +618,12 @@ def _use_is_literal(
 
 def _safe_names(scope: ast.AST, parents: dict[ast.AST, ast.AST]) -> set[str]:
     """Names of a function whose every binding and use keeps them literal."""
-    nodes = [
-        node
-        for node in ast.walk(scope)
-        if isinstance(node, ast.Name) and _scope_of(node, parents) is scope
-    ]
     parameters = {n.arg for n in ast.walk(scope) if isinstance(n, ast.arg)}
+    # Nested functions included: a closure can fill an outer list.
     uses: dict[str, list[ast.Name]] = {}
-    for node in nodes:
-        uses.setdefault(node.id, []).append(node)
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Name):
+            uses.setdefault(node.id, []).append(node)
 
     def keeps_literal(node: ast.Name, safe: set[str]) -> bool:
         if isinstance(node.ctx, ast.Store):
@@ -696,18 +693,18 @@ def _reference_refused(
                     | {"confirm", "prompt", "input", "stdout", "stderr"}
                 )
             )
-    name = (
-        node.id
-        if isinstance(node, ast.Name)
-        else node.attr if isinstance(node, ast.Attribute) else None
-    )
-    if name in _CONSOLES and isinstance(node.ctx, ast.Load):  # type: ignore[attr-defined]
-        if isinstance(parent, ast.keyword):
-            return parent.arg != "console"
-        if attribute_of in {"print", "status"}:
-            outer = parents[parent]
-            return not (isinstance(outer, ast.Call) and outer.func is parent)
-        return attribute_of not in {"highlighter", "width", "is_terminal"}
+    match node:
+        case ast.Name(id=name, ctx=ast.Load()) | ast.Attribute(
+            attr=name, ctx=ast.Load()
+        ) if (name in _CONSOLES):
+            if isinstance(parent, ast.keyword):
+                return parent.arg != "console"
+            if attribute_of in {"print", "status"}:
+                outer = parents.get(parents[node])
+                return not (
+                    isinstance(outer, ast.Call) and outer.func is parent
+                )
+            return attribute_of not in {"highlighter", "width", "is_terminal"}
     if isinstance(node, ast.Attribute):
         if node.attr in {"stdout", "stderr", "__stdout__", "__stderr__"}:
             if ast.unparse(node.value) == "sys":
@@ -849,6 +846,8 @@ def _in_function(body: str) -> str:
         "parts = []\nalias = parts\nconsole.print(Group(*parts))",
         "parts = []\nparts += values\nconsole.print(Group(*parts))",
         "table = Table()\ntable.title = value\nconsole.print(table)",
+        "parts = []\ndef add():\n    parts.append(value)\n"
+        "console.print(Group(*parts))",
         "echo = typer.echo",
         "say = print",
         "out = sys.stdout",
