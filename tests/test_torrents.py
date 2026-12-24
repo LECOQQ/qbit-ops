@@ -86,6 +86,10 @@ class FakeQbitClient:
         self.torrents_trackers_call_order.append(torrent_hash)
         return self.trackers_by_hash[torrent_hash]
 
+    def torrents_files(self, torrent_hash: str) -> list[dict[str, str]]:
+        """No test here has a torrent without a root folder."""
+        return []
+
     def torrents_pause(self, torrent_hashes: str | list[str]) -> None:
         """Record fake torrent pauses."""
         self.paused_hashes.append(torrent_hashes)
