@@ -59,7 +59,9 @@ quitté la liste.
   restent sur le disque, et l'aperçu le signale. Le torrent sélectionné est
   quand même retiré : pour continuer à le partager aussi, épargnez-le avec
   `--exclude-tag`. `--delete-shared-files` supprime les fichiers malgré tout,
-  et casse l'autre torrent.
+  et casse l'autre torrent. qbit-ops ne voit ni les liens symboliques ni un
+  même dossier monté deux fois, et peut alors supprimer un fichier encore
+  utilisé. Épargnez ces torrents avec `--exclude-tag`.
 - **Les liens durs.** Si Sonarr ou Radarr a lié les fichiers dans votre
   médiathèque, la place ne revient qu'une fois la copie de la médiathèque
   supprimée elle aussi.

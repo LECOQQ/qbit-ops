@@ -56,7 +56,9 @@ list.
 - **Cross-seeding.** Files that a torrent you keep also uses stay on disk,
   and the preview names it. The selected torrent is still removed: to keep
   seeding it too, spare it with `--exclude-tag`. `--delete-shared-files`
-  deletes the files anyway, and breaks the other torrent.
+  deletes the files anyway, and breaks the other torrent. qbit-ops sees
+  neither symlinks nor one folder mounted twice, and can then delete a file
+  still in use: spare those torrents with `--exclude-tag`.
 - **Hard links.** If Sonarr or Radarr linked the files into your library,
   the space comes back only once the copy in the library is gone too.
 
