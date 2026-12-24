@@ -224,12 +224,17 @@ def _answer(tool: Callable[..., Any], **kwargs: Any) -> Any:
     raise ToolError(sanitize_tracker_text(reason)) from None
 
 
-def _check_filters(state_group: str | None, category: str | None) -> None:
+def _check_filters(
+    state_group: str | None,
+    category: str | None,
+    name_contains: str | None = None,
+) -> None:
     """Refuse a filter that cannot be built, before any call."""
     try:
         build_torrent_filter(
-            categories=[category] if category else (),
+            categories=() if category is None else [category],
             states=[state_group] if state_group else (),
+            name_contains=() if name_contains is None else [name_contains],
         )
     except ValueError as error:
         raise ToolError(sanitize_tracker_text(_in_tool_terms(error))) from None
@@ -245,6 +250,12 @@ def _in_tool_terms(error: ValueError) -> str:
             f"Unknown state_group value '{error.details['value']}'. "
             f"Supported values: {error.details['supported']}."
         )
+    if (
+        isinstance(error, InvalidInputError)
+        and error.code is RefusalCode.BLANK_TEXT
+    ):
+        parameter = str(error.details["criterion"]).replace("-", "_")
+        return f"The {parameter} parameter was given an empty text."
     return str(error)
 
 
@@ -280,7 +291,7 @@ def find_torrents(
     limit: int | None = None,
     offset: int = 0,
 ) -> dict[str, Any]:
-    _check_filters(state_group, category)
+    _check_filters(state_group, category, name_contains)
     return _answer(
         tools.find_torrents,
         state_group=state_group,

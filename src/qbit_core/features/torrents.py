@@ -224,6 +224,26 @@ def build_torrent_filter(
                 second=second,
             )
 
+    # `normalize_tokens` drops a blank, which would widen the selection.
+    for criterion, texts in (
+        ("category", categories),
+        ("exclude-category", categories_excluded),
+        ("tag", tags_any),
+        ("tag-all", tags_all),
+        ("exclude-tag", tags_excluded),
+        ("save-path", save_paths),
+        ("exclude-save-path", save_paths_excluded),
+        ("name-contains", name_contains),
+        ("exclude-name", name_excluded),
+        ("name-regex", () if name_regex is None else (name_regex,)),
+    ):
+        if any(not text.strip() for text in texts):
+            raise InvalidInputError(
+                f"The {criterion} filter was given an empty text.",
+                code=RefusalCode.BLANK_TEXT,
+                criterion=criterion,
+            )
+
     filters = TorrentFilter(
         categories=normalize_tokens(categories),
         categories_excluded=normalize_tokens(categories_excluded),
