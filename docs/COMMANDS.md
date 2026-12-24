@@ -804,7 +804,9 @@ every tracker URL that holds it: in the path, in a query parameter, in a
 subdomain or after a prefix (`u-<key>`), whatever the host, scheme or
 port. It asks for both keys at hidden prompts, or reads them from stdin
 with `--passkey-stdin`: the old one on the first line, the new one on the
-second.
+second. Any further line that is not empty is refused before anything is
+read from qBittorrent: send only the first line of a secret manager entry
+with `head -n 1`.
 
 The preview lists each URL form found, the key shown as `<key>`, a number
 as `<n>` and any other unrecognised word as `<secret>`, with the number of
@@ -834,6 +836,7 @@ run without `--tracker` to replace the old key in all of them.
 - ⏭️ `--yes` skips that prompt but never enables real execution by itself.
 - 🔑 `trackers replace-passkey` never takes a passkey as an argument: pipe the old key then the new one with `--passkey-stdin` (only the new one with `--tracker`), or leave it out for hidden interactive prompts. Combined with `--no-dry-run`, piping also needs `--yes`: the confirmation prompt cannot read stdin a second time.
 - 🔁 Migration: the `trackers replace-passkey` option `--new-passkey-stdin` is now `--passkey-stdin`. The old name is refused (exit `4`), so update scripts that pass it.
+- 🔁 Migration: `trackers replace-passkey --passkey-stdin` refuses a stdin holding more lines than it reads (one with `--tracker`, two without). Where a script pipes a whole entry, add `| head -n 1` for each key.
 - 🔑 `trackers add-if-present`/`replace` follow the same rule for a `--target` carrying a `{passkey}` placeholder: pipe the value with `--passkey-stdin`, or a hidden prompt asks for it. Same `--yes`-before-`--no-dry-run` requirement when piping. `--source` never needs a passkey at all -- see "Naming the tracker a mutation acts on" above.
 - 🚫 Empty selections never mean “all”.
 - 🔌 `init` is not one of them: it writes qbit-ops' own configuration
