@@ -544,8 +544,8 @@ def settings_for_a_try(host: str) -> Iterator[None]:
         from_files = dict(_from_files)
         records = (_files_host, _ignored_from_project, _left_out, _key_note)
         named = os.environ.get(APP_ENV_FILE_VARIABLE)
-        if not (named and Path(named).expanduser().is_fifo()):
-            with suppress(ConfigError):
+        with suppress(ConfigError, OSError):
+            if not (named and Path(named).expanduser().is_fifo()):
                 _load_env_files()
     try:
         with without_settings_of_another_instance(host):

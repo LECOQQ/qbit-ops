@@ -2177,6 +2177,31 @@ def test_a_try_does_not_read_a_pipe_again(
     assert os.environ["NO_PROXY"] == "piped"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX modes")
+@pytest.mark.parametrize("broken", ["unreadable", "loop", "closed-folder"])
+def test_a_try_keeps_the_settings_when_the_named_file_cannot_be_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    _user_file_alone(tmp_path, monkeypatch)
+    folder = tmp_path / "named"
+    folder.mkdir()
+    named = folder / "a.env"
+    _write_lines(named, f"{_A}NO_PROXY=old\n")
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(named))
+    load_qbit_config()
+    in_use = _settings_state()
+
+    try:
+        _break_env_file(named, broken)
+        with settings_for_a_try("http://a.invalid"):
+            assert os.environ.get("NO_PROXY") == "old"
+    finally:
+        folder.chmod(0o700)
+
+    assert _settings_state() == in_use
+
+
 def test_one_thread_at_a_time_loads_the_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
