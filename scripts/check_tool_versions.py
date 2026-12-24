@@ -31,7 +31,15 @@ import sys
 from pathlib import Path
 
 SKIPPED_DIRS = frozenset(
-    {".git", ".venv", "node_modules", "__pycache__", "dist", "build"}
+    {
+        ".git",
+        ".venv",
+        ".venv-newest",
+        "node_modules",
+        "__pycache__",
+        "dist",
+        "build",
+    }
 )
 WORKFLOW_DIRS = (".github/workflows",)
 

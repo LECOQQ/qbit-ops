@@ -23,6 +23,7 @@ CLAUDE.md
 
 # Python environments, caches and build artifacts
 .venv
+.venv-newest
 venv
 __pycache__
 *.py[cod]

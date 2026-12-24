@@ -63,7 +63,7 @@ def _outcome(test_file: str, folder: Path, ci: str | None) -> str:
 @pytest.mark.parametrize(
     ("test_file", "tools", "skipped", "run"),
     [
-        ("test_gitleaks_config.py", ["gitleaks"], "3 skipped", "3 failed"),
+        ("test_gitleaks_config.py", ["gitleaks"], "4 skipped", "4 failed"),
         (
             "test_sast_engines.py",
             ["opengrep", "semgrep"],

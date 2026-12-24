@@ -103,7 +103,16 @@ def test_no_secret_or_control_plane_path_is_ever_copied(
 
 @pytest.mark.parametrize(
     "excluded",
-    [".env", ".agents", "AGENTS.md", "tests", ".git", ".venv", "dist"],
+    [
+        ".env",
+        ".agents",
+        "AGENTS.md",
+        "tests",
+        ".git",
+        ".venv",
+        ".venv-newest",
+        "dist",
+    ],
 )
 def test_dockerignore_excludes_irrelevant_repository_files(
     excluded: str,

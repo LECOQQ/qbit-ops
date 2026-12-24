@@ -401,7 +401,10 @@ test-newest-python: ## qa: Run the test files changed since origin/main on the n
 	}
 	@tests="$(TESTS)"; \
 	if [ -z "$$tests" ]; then \
-		base="$$(git merge-base origin/main HEAD)"; \
+		base="$$(git merge-base origin/main HEAD)" || { \
+			printf 'NOTHING RUN: cannot tell what changed since origin/main (no common commit with HEAD, or no origin/main). Fetch it, or name the files: make test-newest-python TESTS="tests/test_x.py".\n' >&2; \
+			exit 1; \
+		}; \
 		tests="$$({ git diff --name-only --diff-filter=d "$$base" -- 'tests/*test_*.py'; \
 			git ls-files --others --exclude-standard -- 'tests/*test_*.py'; } | sort -u)"; \
 	fi; \
@@ -409,8 +412,10 @@ test-newest-python: ## qa: Run the test files changed since origin/main on the n
 		printf 'NOTHING RUN: no test file changed since origin/main. Name them: make test-newest-python TESTS="tests/test_x.py".\n'; \
 		exit 0; \
 	fi; \
-	$(PYTHON_NEWEST) -m venv "$(NEWEST_VENV)"; \
-	VIRTUAL_ENV="$(NEWEST_VENV)" poetry install --extras "tui mcp" --no-interaction; \
+	$(PYTHON_NEWEST) -m venv --clear "$(NEWEST_VENV)"; \
+	VIRTUAL_ENV="$(NEWEST_VENV)" CONDA_DEFAULT_ENV= POETRY_VIRTUALENVS_IN_PROJECT=false \
+		POETRY_VIRTUALENVS_PATH="$(NEWEST_VENV)/envs" \
+		poetry install --extras "tui mcp" --no-interaction; \
 	"$(NEWEST_VENV)/bin/python" -m pytest $(PYTEST_PARALLEL) \
 		-m "not docker and not network and not image and not install" $$tests
 
