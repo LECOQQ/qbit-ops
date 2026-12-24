@@ -700,7 +700,7 @@ qbit-ops trackers list --tracker-health critical
 qbit-ops trackers list --verbose
 ```
 
-The table is a fixed, five-column set by default -- it never adapts to
+The table is a fixed, six-column set by default -- it never adapts to
 the detected terminal width, so the same command renders the same
 columns whether the terminal is narrow or wide:
 
@@ -710,9 +710,10 @@ columns whether the terminal is narrow or wide:
 | `Torrents` | Retained torrents announcing to this tracker |
 | `Size` | Sum of their sizes |
 | `Uploaded` | Sum of the known uploaded bytes |
+| `Buffer` | Total uploaded minus total downloaded, signed |
 | `Ratio` | Total uploaded ÷ total downloaded |
 
-`--verbose` renders all nine columns instead, adding:
+`--verbose` renders all ten columns instead, adding:
 
 | Column | Meaning |
 | --- | --- |
@@ -721,8 +722,10 @@ columns whether the terminal is narrow or wide:
 | `Downloaded` | Sum of the known downloaded bytes |
 | `Seed Time` | Sum of the known seeding times |
 
-`json`, `jsonl` and `csv` always carry all nine measures, regardless of
+`json`, `jsonl` and `csv` always carry all ten fields, regardless of
 `--verbose` -- they are the way to read the full detail from a script.
+The buffer is `buffer_bytes`, an integer number of bytes, negative when
+more was downloaded than uploaded; it is the last CSV column.
 
 ### Sorting
 
@@ -734,13 +737,15 @@ qbit-ops trackers list --sort ratio --desc   # highest ratio first
 qbit-ops trackers list --sort uploaded       # least uploaded first
 ```
 
-Five fields: `tracker`, `torrents`, `size`, `uploaded`, `ratio` -- Tab
-completes them, and an unrecognized one is refused with the full list.
+Six fields: `tracker`, `torrents`, `size`, `uploaded`, `ratio`,
+`buffer` -- Tab completes them, and an unrecognized one is refused with
+the full list.
 `--sort` is refused together with `json`/`jsonl`/`csv`, the same rule
 `torrents list --sort` follows. Ties break by tracker identity, and a
 tracker with nothing downloaded yet -- `null` ratio, see "Reading the
 numbers" below -- sorts after every tracker with a real ratio,
-regardless of `--desc`.
+regardless of `--desc`. A tracker whose buffer is unknown sorts last the
+same way.
 
 ### The columns do not add up, on purpose
 
@@ -771,6 +776,10 @@ answer differently:
   of the per-torrent ratios. `null` when nothing was downloaded.
 - ❔ A measure qBittorrent never reported is left **out** of its
   aggregate, never counted as `0`.
+- ⚖️ The buffer is unknown when any torrent of the row lacks either
+  total: `unknown` in the table, `null` in JSON, empty in CSV. It is the
+  view of this client: a tracker may count other clients on the same
+  account and torrents removed since, so its own figure can differ.
 - ⏱️ `Seed Time` is a cumulative total nobody retypes, so it reads in
   the conventional units `torrents stats` uses for its own total (`1y`
   is 365 days, `1mo` is 30 days) rather than the filter vocabulary.
