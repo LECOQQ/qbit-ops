@@ -5,7 +5,7 @@ import re
 import stat
 import threading
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
@@ -117,6 +117,7 @@ __all__ = [
     "ConfigError",
     "WithheldCredentialsError",
     "load_qbit_config",
+    "settings_for_a_try",
     "without_settings_of_another_instance",
     "get_user_env_file",
     "xdg_base_directory",
@@ -525,6 +526,40 @@ def without_settings_of_another_instance(host: str) -> Iterator[None]:
             for name in _held_aside & _from_files.keys():
                 os.environ.setdefault(name, _from_files[name])
             _held_aside.clear()
+
+
+@contextmanager
+def settings_for_a_try(host: str) -> Iterator[None]:
+    """While `host` is tried, the settings the files give at that moment,
+    `without_settings_of_another_instance`; then those of the instance in
+    use again, and the records of its load with them.
+
+    For a caller that holds the requests of that instance back meanwhile.
+    A file that cannot be read changes nothing, and a pipe, which gives
+    its content once, is not read again.
+    """
+    global _files_host, _ignored_from_project, _left_out, _key_note
+    with _files_lock:
+        environment = dict(os.environ)
+        from_files = dict(_from_files)
+        records = (_files_host, _ignored_from_project, _left_out, _key_note)
+        named = os.environ.get(APP_ENV_FILE_VARIABLE)
+        if not (named and Path(named).expanduser().is_fifo()):
+            with suppress(ConfigError):
+                _load_env_files()
+    try:
+        with without_settings_of_another_instance(host):
+            yield
+    finally:
+        with _files_lock:
+            for name in from_files.keys() | _from_files.keys():
+                if name in environment:
+                    os.environ[name] = environment[name]
+                else:
+                    os.environ.pop(name, None)
+            _from_files.clear()
+            _from_files.update(from_files)
+            _files_host, _ignored_from_project, _left_out, _key_note = records
 
 
 def _read_env_file(
