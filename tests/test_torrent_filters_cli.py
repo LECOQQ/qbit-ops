@@ -25,6 +25,44 @@ TORRENT_C = "c" * 40
 PASSKEY_TRACKER_URL = "https://tracker.example/announce/SUPER-SECRET-PASSKEY"
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\u00a0\t"])
+@pytest.mark.parametrize(
+    "option",
+    [
+        "--category",
+        "--exclude-category",
+        "--tag",
+        "--tag-all",
+        "--exclude-tag",
+        "--save-path",
+        "--exclude-save-path",
+        "--name-contains",
+        "--exclude-name",
+        "--name-regex",
+    ],
+)
+@pytest.mark.parametrize(
+    "command",
+    [["torrents", "list"], ["torrents", "pause"], ["trackers", "list"]],
+    ids=" ".join,
+)
+def test_a_blank_text_filter_is_a_usage_error_before_any_call(
+    runner: CliRunner,
+    configure_qbit_backend,
+    command: list[str],
+    option: str,
+    blank: str,
+) -> None:
+    client = _client_with_categories_and_states()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, [*command, option, blank])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert f"{option} was given an empty text" in result.stderr
+    assert client.calls == []
+
+
 def _client_with_categories_and_states() -> FakeQbitClient:
     return FakeQbitClient(
         torrents=[

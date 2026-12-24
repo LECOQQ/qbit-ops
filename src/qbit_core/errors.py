@@ -64,6 +64,7 @@ class RefusalCode(StrEnum):
     UNKNOWN_STATE = "unknown_state"  # value, excluded, supported
     UNKNOWN_TRACKER_HEALTH = "unknown_tracker_health"  # value, supported
     BLANK_TRACKER = "blank_tracker"  # excluded
+    BLANK_TEXT = "blank_text"  # criterion
     UNKNOWN_SORT_FIELD = "unknown_sort_field"  # value, supported
     IMPOSSIBLE_RANGE = "impossible_range"  # criterion, minimum, maximum
     EMPTY_TIME_WINDOW = "empty_time_window"  # criterion

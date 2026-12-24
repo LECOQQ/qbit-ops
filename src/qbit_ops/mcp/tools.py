@@ -116,9 +116,9 @@ def find_torrents(
     arguments.
     """
     filters = build_torrent_filter(
-        categories=[category] if category else (),
+        categories=() if category is None else [category],
         states=[state_group] if state_group else (),
-        name_contains=[name_contains] if name_contains else (),
+        name_contains=() if name_contains is None else [name_contains],
     )
     selection, _ = select_torrents(client, filters)
     snapshots = selection.matched
@@ -157,7 +157,7 @@ def aggregate_stats(
     selection.
     """
     filters = build_torrent_filter(
-        categories=[category] if category else (),
+        categories=() if category is None else [category],
         states=[state_group] if state_group else (),
     )
     # `select_all` means "no filter at all" in the domain, and refuses to
