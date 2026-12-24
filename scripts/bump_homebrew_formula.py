@@ -22,9 +22,11 @@ re-running an old release never takes the tap back.
 With `--dist`, first fails unless PyPI serves exactly the files of that
 folder, names and digests: an upload skips a file PyPI already has.
 
-With `--rendered`, writes nothing and fails unless that file is the formula
-moved to the release, its `resource` blocks aside: the workflow asks this of
-the file its token-less job hands over, before pushing it.
+With `--rendered`, fails unless that file is the formula moved to the
+release, its `resource` blocks aside, then writes into the formula the very
+bytes it judged: the workflow asks this of the file its token-less job hands
+over, before pushing it. A formula already past the release is left alone
+and the file is not read.
 
 With `--max-lag-hours`, writes nothing and fails when a release newer than
 the formula has been on PyPI for longer than that.
@@ -344,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--package", default="qbit-ops")
     parser.add_argument(
-        "--rendered", type=Path, help="write nothing, judge this formula"
+        "--rendered", type=Path, help="write this formula, once judged"
     )
     parser.add_argument(
         "--dist",
@@ -388,7 +390,10 @@ def main(argv: list[str] | None = None) -> int:
         updated, changed = bump(original, url=url, sha256=sha256)
         if args.rendered:
             # Byte for byte: Ruby does not read newlines as Python does.
-            check_rendered(updated, args.rendered.read_bytes().decode("utf-8"))
+            judged = args.rendered.read_bytes()
+            check_rendered(updated, judged.decode("utf-8"))
+            if not args.check:
+                args.formula.write_bytes(judged)
             print(f"{args.rendered} moves the release and resources only.")
             return 0
     except NotListedYet as error:

@@ -407,13 +407,15 @@ TAP_FORMULA = FORMULA.replace("  end\nend\n", f"  end\n\n{INSTALL}")
 def _judge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rendered: str
 ) -> int:
+    """The formula takes the very bytes judged, or keeps its own."""
     formula = _formula_file(tmp_path, TAP_FORMULA)
     handed = tmp_path / "rendered.rb"
     handed.write_bytes(rendered.encode())
     _pypi_answers(monkeypatch, _listing("sdist"))
     argv = [str(formula), "--version", "9.9.9", "--rendered", str(handed)]
     status = main(argv)
-    assert formula.read_text(encoding="utf-8") == TAP_FORMULA
+    taken = rendered if status == 0 else TAP_FORMULA
+    assert formula.read_bytes() == taken.encode()
     return status
 
 
@@ -493,6 +495,33 @@ def test_a_formula_that_moved_anything_else_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rendered: str
 ) -> None:
     assert _judge(tmp_path, monkeypatch, rendered) == 1
+
+
+def test_a_formula_past_the_release_takes_nothing_from_the_file_handed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = TAP_FORMULA.replace("qbit_ops-0.4.0", "qbit_ops-10.0.0")
+    formula = _formula_file(tmp_path, text)
+    handed = tmp_path / "rendered.rb"
+    handed.write_text(_rendered('  license "MIT"\n', '  system "x"\n'))
+    _pypi_answers(monkeypatch, _listing("sdist"))
+    argv = [str(formula), "--version", "9.9.9", "--rendered", str(handed)]
+
+    assert main(argv) == 0
+    assert formula.read_text(encoding="utf-8") == text
+
+
+def test_a_check_of_a_rendered_formula_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    formula = _formula_file(tmp_path, TAP_FORMULA)
+    handed = tmp_path / "rendered.rb"
+    handed.write_text(_rendered())
+    _pypi_answers(monkeypatch, _listing("sdist"))
+    argv = [str(formula), "--version", "9.9.9", "--rendered", str(handed)]
+
+    assert main([*argv, "--check"]) == 0
+    assert formula.read_text(encoding="utf-8") == TAP_FORMULA
 
 
 def test_a_formula_is_not_judged_without_the_release_from_pypi(
