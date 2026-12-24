@@ -14,6 +14,7 @@ is anything needing a per-torrent tracker lookup (the INSPECT stage).
 """
 
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -48,6 +49,10 @@ from qbit_core.shared.torrent_states import (
 
 __all__ = [
     "AmbiguousTorrentHashError",
+    "HashListError",
+    "ListedHash",
+    "UnknownListedHashError",
+    "parse_hash_list",
     "Range",
     "ResolvedTorrent",
     "STATE_FILTER_VALUES",
@@ -161,6 +166,52 @@ def resolve_torrent_hash(
         raise AmbiguousTorrentHashError(value, tuple(candidates))
 
     return candidates[0]
+
+
+@dataclass(frozen=True)
+class ListedHash:
+    """One entry of a hash list, with the line it was read from."""
+
+    line: int
+    value: str
+
+
+class HashListError(TorrentSelectorError, ValueError):
+    """Refuse a whole hash list, naming a line but never quoting it.
+
+    A list read from the wrong file may hold a secret, so no message
+    repeats what a line says.
+    """
+
+
+class UnknownListedHashError(HashListError):
+    """Report a listed hash that matches no torrent."""
+
+
+_HASH_PREFIX = re.compile(r"[0-9a-fA-F]{1,64}")
+
+
+def parse_hash_list(text: str) -> tuple[ListedHash, ...]:
+    """Read one torrent hash, or prefix, from each line of `text`.
+
+    Only the first word of a line counts and blank lines are skipped.
+    A repeated value keeps its first line. A list holding no hash is
+    refused: it never stands for every torrent.
+    """
+    entries: dict[str, ListedHash] = {}
+    for line, content in enumerate(text.split("\n"), start=1):
+        words = content.split(maxsplit=1)
+        if not words:
+            continue
+        if _HASH_PREFIX.fullmatch(words[0]) is None:
+            raise HashListError(
+                f"Line {line} of the list does not start with a torrent hash."
+            )
+        value = words[0].lower()
+        entries.setdefault(value, ListedHash(line, value))
+    if not entries:
+        raise HashListError("The list holds no torrent hash.")
+    return tuple(entries.values())
 
 
 @dataclass(frozen=True)
@@ -454,6 +505,8 @@ class SelectionRequest:
     torrent_hash: str | None = None
     select_all: bool = False
     filters: TorrentFilter = field(default_factory=TorrentFilter)
+    # `None` means no list was given; an empty list selects nothing.
+    listed: tuple[ListedHash, ...] | None = None
 
     @property
     def requires_inspection(self) -> bool:
@@ -472,6 +525,7 @@ class SelectionRequest:
         """
         return (
             self.torrent_hash is not None
+            or self.listed is not None
             or self.select_all
             or not self.filters.is_empty
         )
@@ -635,7 +689,24 @@ def validate_selection_request(request: SelectionRequest) -> None:
     selector can silently mean the whole seedbox. That property is read
     from the request, never re-derived here: two spellings of "the
     operator narrowed nothing" would eventually disagree.
+
+    A hash list stands alone in the same way, and an empty one is
+    refused.
     """
+    if request.listed is not None:
+        if (
+            request.torrent_hash is not None
+            or request.select_all
+            or not request.filters.is_empty
+        ):
+            raise InvalidInputError(
+                "A list of hashes must be the only selector.",
+                code=RefusalCode.HASH_LIST_NOT_ALONE,
+            )
+        if not request.listed:
+            raise HashListError("The list holds no torrent hash.")
+        return
+
     if request.torrent_hash is not None:
         if request.select_all or not request.filters.is_empty:
             raise InvalidInputError(
@@ -677,6 +748,8 @@ def select_from_items(
     `snapshots`, when given, are `torrents` already built, in the same
     order: the criteria then pick among them instead of building again.
     """
+    if request.listed is not None:
+        return _select_listed(torrents, request.listed, request)
     if request.torrent_hash is not None:
         return _select_by_hash(torrents, request)
 
@@ -697,6 +770,51 @@ def select_from_items(
     return Selection(
         scanned=len(torrents),
         matched=_sorted_by_name(matched),
+        request=request,
+    )
+
+
+def _select_listed(
+    torrents: Sequence[Any],
+    listed: tuple[ListedHash, ...],
+    request: SelectionRequest,
+) -> Selection:
+    """Select exactly the listed torrents, or refuse the whole list.
+
+    Raises on the first entry that matches no torrent or several, so no
+    part of a list is ever acted on alone.
+    """
+    if not listed:
+        raise HashListError("The list holds no torrent hash.")
+
+    by_hash: dict[str, Any] = {}
+    for torrent in torrents:
+        torrent_hash = get_field_as_string(torrent, "hash").lower()
+        if torrent_hash:
+            by_hash[torrent_hash] = torrent
+    known = sorted(by_hash)
+
+    wanted: dict[str, None] = {}
+    for entry in listed:
+        value = entry.value.lower()
+        start = bisect_left(known, value)
+        # "g" sorts after every hexadecimal digit.
+        end = bisect_left(known, value + "g", lo=start)
+        if value == "" or end == start:
+            raise UnknownListedHashError(
+                f"Line {entry.line} of the list matches no torrent."
+            )
+        if end - start > 1:
+            raise HashListError(
+                f"Line {entry.line} of the list matches {end - start} torrents."
+            )
+        wanted[known[start]] = None
+
+    return Selection(
+        scanned=len(torrents),
+        matched=_sorted_by_name(
+            [build_torrent_snapshot(by_hash[key]) for key in wanted]
+        ),
         request=request,
     )
 

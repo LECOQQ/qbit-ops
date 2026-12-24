@@ -73,6 +73,7 @@ class RefusalCode(StrEnum):
     NO_TRACKER_WITH_HEALTH = "no_tracker_with_health"
     INVALID_NAME_PATTERN = "invalid_name_pattern"  # reason
     HASH_NOT_ALONE = "hash_not_alone"
+    HASH_LIST_NOT_ALONE = "hash_list_not_alone"
     ALL_NOT_ALONE = "all_not_alone"
     NO_SELECTOR = "no_selector"
     SEARCH_NEEDS_NO_TRACKER = "search_needs_no_tracker"  # fields

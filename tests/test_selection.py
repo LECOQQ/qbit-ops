@@ -9,15 +9,23 @@ from typing import Any, get_args
 import pytest
 import typer
 
+from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.shared.selection import (
     STATE_FILTER_VALUES,
     AmbiguousTorrentHashError,
+    HashListError,
     InvalidTorrentSelectorError,
+    ListedHash,
     Range,
     ResolvedTorrent,
+    SelectionRequest,
     TorrentFilter,
     TorrentNotFoundError,
+    UnknownListedHashError,
+    parse_hash_list,
     resolve_torrent_hash,
+    select_from_items,
+    validate_selection_request,
 )
 from qbit_core.shared.torrent_states import TorrentStateGroup
 from qbit_ops.cli.selector_options import build_filter_from_options
@@ -282,3 +290,89 @@ def test_a_relative_window_resolves_against_the_given_moment() -> None:
 
     assert shown is not None and run is not None
     assert shown.added == run.added == expected
+
+
+HEX_TORRENTS = [
+    {"hash": "abc123def456", "name": "Debian ISO"},
+    {"hash": "abc987fed654", "name": "Debian live image"},
+    {"hash": "ff00112233aa", "name": "Unrelated torrent"},
+]
+
+
+def _select_listed(text: str) -> list[str]:
+    request = SelectionRequest(listed=parse_hash_list(text))
+    selection = select_from_items(HEX_TORRENTS, request)
+    return [one.hash for one in selection.matched]
+
+
+def test_a_hash_list_keeps_the_first_word_of_each_line() -> None:
+    entries = parse_hash_list(
+        "ABC123  uploading  50%  Some name\r\n\n   \n\tff00 again\nabc123\n"
+    )
+
+    assert entries == (ListedHash(1, "abc123"), ListedHash(4, "ff00"))
+
+
+@pytest.mark.parametrize("text", ["", "\n", "  \n\t\r\n"])
+def test_a_list_without_any_hash_is_refused(text: str) -> None:
+    with pytest.raises(HashListError, match="holds no torrent hash"):
+        parse_hash_list(text)
+
+
+@pytest.mark.parametrize(
+    "word", ["not-a-hash", "abc123,", "a" * 65, "\x1b[31mabc", "0xabc"]
+)
+def test_a_malformed_line_is_named_and_never_quoted(word: str) -> None:
+    with pytest.raises(HashListError) as raised:
+        parse_hash_list(f"abc123\n\n{word}\n")
+
+    assert str(raised.value) == (
+        "Line 3 of the list does not start with a torrent hash."
+    )
+
+
+def test_a_listed_hash_resolves_like_a_single_one() -> None:
+    assert _select_listed("FF00\nabc123\nabc123def456") == [
+        "abc123def456",
+        "ff00112233aa",
+    ]
+
+
+def test_an_unknown_listed_hash_refuses_the_whole_list() -> None:
+    with pytest.raises(UnknownListedHashError) as raised:
+        _select_listed("ff00\n\nabc0")
+
+    assert str(raised.value) == "Line 3 of the list matches no torrent."
+
+
+def test_an_ambiguous_listed_prefix_refuses_the_whole_list() -> None:
+    with pytest.raises(HashListError) as raised:
+        _select_listed("ff00\nabc")
+
+    assert not isinstance(raised.value, UnknownListedHashError)
+    assert str(raised.value) == "Line 2 of the list matches 2 torrents."
+
+
+def test_an_empty_list_never_selects_everything() -> None:
+    with pytest.raises(HashListError):
+        select_from_items(HEX_TORRENTS, SelectionRequest(listed=()))
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"select_all": True},
+        {"torrent_hash": "ff00"},
+        {"filters": TorrentFilter(name_contains=("Debian",))},
+    ],
+)
+@pytest.mark.parametrize("listed", [(), (ListedHash(1, "ff00"),)])
+def test_a_list_refuses_any_other_selector(
+    listed: tuple[ListedHash, ...], other: dict[str, Any]
+) -> None:
+    request = SelectionRequest(listed=listed, **other)
+
+    with pytest.raises(InvalidInputError) as raised:
+        validate_selection_request(request)
+
+    assert raised.value.code is RefusalCode.HASH_LIST_NOT_ALONE

@@ -66,6 +66,7 @@ from qbit_core.shared.selection import (
     INSPECTION_ONLY_FILTER_FIELDS,
     STATE_FILTER_VALUES,
     InvalidTorrentSelectorError,
+    ListedHash,
     Range,
     Selection,
     SelectionRequest,
@@ -720,6 +721,8 @@ class BulkTorrentActionPlan:
     delete_shared_files: bool = False
     files: DeleteFilesReport | None = None
     moves: CategoryMoves | None = None
+    # The selection came from a list of hashes.
+    from_list: bool = False
 
 
 class _ListingRecorder:
@@ -766,6 +769,7 @@ def select_torrents_for_mutation(
     select_all: bool,
     filters: TorrentFilter,
     on_progress: Callable[[int, int], None] | None = None,
+    listed: tuple[ListedHash, ...] | None = None,
 ) -> Selection:
     """Resolve a full bulk-mutation selector to a `Selection`.
 
@@ -776,11 +780,14 @@ def select_torrents_for_mutation(
     selection, or a hash matching nothing.
     """
     request = SelectionRequest(
-        torrent_hash=torrent_hash, select_all=select_all, filters=filters
+        torrent_hash=torrent_hash,
+        select_all=select_all,
+        filters=filters,
+        listed=listed,
     )
     validate_selection_request(request)
 
-    if torrent_hash is not None:
+    if torrent_hash is not None or listed is not None:
         all_torrents = list(client.torrents_info())
         if on_progress is not None:
             on_progress(len(all_torrents), len(all_torrents))
@@ -809,10 +816,12 @@ def plan_bulk_torrent_action(
     on_progress: Callable[[int, int], None] | None = None,
     delete_shared_files: bool = False,
     categories: Mapping[str, Any] | None = None,
+    listed: tuple[ListedHash, ...] | None = None,
 ) -> BulkTorrentActionPlan:
     """Plan a bulk torrent action against a filtered torrent selection.
 
-    Read-only: never mutates the qBittorrent instance. `torrent_hash`
+    Read-only: never mutates the qBittorrent instance. `listed` stands
+    alone and raises `HashListError` as a whole. `torrent_hash`
     accepts a complete hash or an unambiguous prefix; an ambiguous
     prefix raises `AmbiguousTorrentHashError` before any plan is built,
     while an unmatched hash resolves to zero selected torrents, same as
@@ -852,6 +861,7 @@ def plan_bulk_torrent_action(
         select_all=select_all,
         filters=filters,
         on_progress=on_progress,
+        listed=listed,
     )
 
     normalized_tags = normalize_tokens(tags)
@@ -894,6 +904,7 @@ def plan_bulk_torrent_action(
         torrent_hash=selection.resolved_hash,
         select_all=select_all,
         filters=filters,
+        from_list=listed is not None,
         scanned=selection.scanned,
         matched=len(selection.matched),
         changes=tuple(changes),
