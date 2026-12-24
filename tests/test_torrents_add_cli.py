@@ -434,6 +434,20 @@ def test_a_failed_add_never_repeats_what_the_server_said(
     assert "UNMISTAKABLE" not in result.output + result.stderr
 
 
+def test_a_refused_file_never_shows_its_announce_address(
+    runner: CliRunner, client: FakeQbitClient, tmp_path: Path
+) -> None:
+    announce = f"https://tracker.example/{PASSKEY}/announce"
+    client.torrents_add_error = RuntimeError(f"refused {announce}")
+    path = _file(tmp_path, "a.torrent", _torrent("a"))
+
+    result, payload = _run_json(runner, path, *APPLY)
+
+    assert result.exit_code == 1
+    assert payload["sources"][0]["status"] == "failed"
+    assert "UNMISTAKABLE" not in result.output + result.stderr
+
+
 @pytest.mark.parametrize(
     "options",
     [(), APPLY, ("--format", "json"), (*APPLY, "--format", "json")],
