@@ -194,6 +194,11 @@ def is_interactive_terminal() -> bool:
     return err_console.is_terminal
 
 
+def output_is_a_terminal() -> bool:
+    """Report whether stdout is a TTY, a seam like the ones around it."""
+    return sys.stdout.isatty()
+
+
 def input_is_a_terminal() -> bool:
     """Report whether stdin is a TTY, a seam like the one above.
 
@@ -1259,16 +1264,25 @@ def print_csv_rows(fieldnames: list[str], rows: list[tuple[str, ...]]) -> None:
 
     Torrent names and tracker URLs come from the swarm: cells that start like
     a formula are prefixed with `'` so a spreadsheet shows them as text.
+
+    A terminal reads control characters as commands, so they are shown there;
+    a pipe or a file receives the bytes, lone surrogates excepted.
     """
+    shown = (
+        make_control_characters_visible
+        if output_is_a_terminal()
+        else spell_out_surrogates
+    )
     buffer = io.StringIO()
     # Cells are neutralised by hand below, which defusedcsv would also do.
     # nosemgrep: use-defusedcsv
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(fieldnames)
     writer.writerows(
-        tuple(_neutralise_csv_cell(cell) for cell in row) for row in rows
+        tuple(shown(_neutralise_csv_cell(cell)) for cell in row) for row in rows
     )
-    typer.echo(buffer.getvalue(), nl=False)
+    # `color=True` keeps click from stripping colour sequences out of a pipe.
+    typer.echo(buffer.getvalue(), nl=False, color=True)
 
 
 def get_optional_client_value(client: Any, method_name: str) -> str:

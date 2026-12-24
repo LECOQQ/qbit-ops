@@ -423,8 +423,8 @@ _EXACT_WRITES = {
     (
         "rendering.py",
         "print_csv_rows",
-        "typer.echo(buffer.getvalue(), nl=False)",
-    ): "CSV is machine output, its bytes are kept",
+        "typer.echo(buffer.getvalue(), nl=False, color=True)",
+    ): "CSV is machine output: cells are made visible on a terminal only",
     (
         "rendering.py",
         "print_error",
