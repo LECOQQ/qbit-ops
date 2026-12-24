@@ -126,6 +126,55 @@ def test_decode_rejects_malformed_integer(data: bytes) -> None:
 
 
 @pytest.mark.parametrize(
+    ("data", "offset"),
+    [
+        (b"iUNMISTAKABLE-BYTESe", 0),
+        (b"li" + b"1" * 5000 + b"ee", 1),
+        (b"l9UNMISTAKABLE-BYTES:xe", 1),
+        (b"d9UNMISTAKABLE-BYTES:xe", 1),
+        (b"l" + b"1" * 5000 + b":xe", 1),
+        (b"d" + b"1" * 5000 + b":xe", 1),
+    ],
+    ids=[
+        "integer",
+        "integer too long",
+        "length",
+        "key length",
+        "length too long",
+        "key length too long",
+    ],
+)
+def test_a_decode_error_gives_the_position_and_no_byte_read(
+    data: bytes, offset: int
+) -> None:
+    for read in (decode, decode_torrent):
+        if read is decode_torrent and not data.startswith(b"d"):
+            continue
+        with pytest.raises(BencodeError) as caught:
+            read(data)
+
+        message = str(caught.value)
+        assert f"at offset {offset}" in message
+        assert "UNMISTAKABLE" not in message
+        assert "11111" not in message
+
+
+def test_plan_import_quotes_no_byte_of_a_mislabelled_file(
+    tmp_path: Path,
+) -> None:
+    url = b"http://t.example/0123UNMISTAKABLE-KEY/announce"
+    path = tmp_path / "short.torrent"
+    # The declared length stops early, so the rest reads as the next key.
+    path.write_bytes(b"d8:announce17:" + url + b"4:infodee")
+
+    plan = plan_torrent_import(_FakeImportClient(), path)
+
+    [issue] = plan.invalid_entries
+    assert "UNMISTAKABLE" not in issue.message
+    assert "at offset" in issue.message
+
+
+@pytest.mark.parametrize(
     ("data", "expected"),
     [(b"i0e", 0), (b"i7e", 7), (b"i-5e", -5), (b"i1200e", 1200)],
 )
