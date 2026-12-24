@@ -258,7 +258,7 @@ def _build_selection_request(
 
 
 def _fill_completion_cache_from_torrents(
-    torrents: Sequence[TorrentSnapshot],
+    host: str, torrents: Sequence[TorrentSnapshot]
 ) -> None:
     """Feed `--category`/`--tag` completion from torrents already fetched.
 
@@ -270,7 +270,6 @@ def _fill_completion_cache_from_torrents(
     already succeeded at its real purpose, never a reason to fail it.
     """
     try:
-        host = error_boundary.load_qbit_config().host
         categories = {
             snapshot.category for snapshot in torrents if snapshot.category
         }
@@ -587,7 +586,8 @@ def list_qbit_torrents(
 
     freed = None
     with error_boundary.qbit_error_boundary():
-        client = error_boundary.create_qbit_client()
+        config = error_boundary.load_qbit_config()
+        client = error_boundary.create_qbit_client(config=config)
         with progress_cm as advance:
             selection, tracker_counts = select_torrents(
                 client, filters, on_progress=advance
@@ -595,7 +595,7 @@ def list_qbit_torrents(
             if resolved_sort and resolved_sort[0] is TorrentSortField.FREED:
                 freed = estimate_freed_bytes(client)
 
-    _fill_completion_cache_from_torrents(selection.matched)
+    _fill_completion_cache_from_torrents(config.host, selection.matched)
 
     if resolved_sort is not None:
         sort_field, sort_direction = resolved_sort

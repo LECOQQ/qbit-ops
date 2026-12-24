@@ -82,7 +82,7 @@ def _run(command: list[str], *options: str, text: str | None = None) -> Result:
 
 def _use_client(monkeypatch: pytest.MonkeyPatch, client: object) -> None:
     monkeypatch.setattr(
-        "qbit_ops.cli.error_boundary.create_qbit_client", lambda: client
+        "qbit_ops.cli.error_boundary.create_qbit_client", lambda **_: client
     )
 
 

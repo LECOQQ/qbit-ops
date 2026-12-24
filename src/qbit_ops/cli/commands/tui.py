@@ -5,10 +5,11 @@ command ever loads it.
 """
 
 import math
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
+from qbit_core.config import QbitConfig
 from qbit_core.errors import ErrorCategory
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
@@ -96,10 +97,14 @@ def register(app: typer.Typer) -> None:
 
         from qbit_ops.tui.app import run_tui
 
+        # The first client is built from the settings the header names; a
+        # later one reads them as they are by then.
+        unused: list[QbitConfig] = []
         host: str | None = None
         needs_setup = False
         try:
-            host = error_boundary.load_qbit_config().host
+            unused.append(error_boundary.load_qbit_config())
+            host = unused[0].host
         except (MissingVariablesError, WithheldCredentialsError):
             # Absent *or* incomplete: the same form answers both, and
             # `qbit-ops tui` must never send someone to another command
@@ -107,8 +112,13 @@ def register(app: typer.Typer) -> None:
             # as every command reports it.
             needs_setup = True
 
+        def client_factory() -> Any:
+            return error_boundary.create_qbit_client(
+                config=unused.pop() if unused else None
+            )
+
         run_tui(
-            client_factory=error_boundary.create_qbit_client,
+            client_factory=client_factory,
             host=host,
             refresh_interval=interval,
             needs_setup=needs_setup,
