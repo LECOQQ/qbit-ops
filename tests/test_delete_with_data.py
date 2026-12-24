@@ -738,6 +738,33 @@ def test_a_keep_spread_from_a_torrent_without_a_path_is_unproven() -> None:
     assert [ref.hash for ref in kept.used_by] == [A]
 
 
+def test_a_sharer_stays_named_when_the_list_leaves_its_folder() -> None:
+    client = _client([_loose(A), _torrent(C, "/data/film")])
+    client.files_by_hash[A] = ["../tv/e.mkv"]
+
+    report = _plan(client, A).files
+
+    assert report is not None
+    (kept,) = report.shared
+    assert [ref.hash for ref in kept.used_by] == [C]
+
+
+def test_an_unread_torrent_reached_by_a_keep_is_not_proven_shared() -> None:
+    client = _client([_loose(C, "/data/R"), _loose(A), _torrent(B, "/data/y")])
+    client.files_by_hash.update({A: ["R/x", "y"], C: []})
+
+    assert _judge(client, A, C).reason is SharedReason.UNPROVEN
+
+
+def test_a_keep_spread_from_an_unread_list_is_unproven() -> None:
+    client = _client(
+        [_loose(A), _torrent(C, "/data/e2"), _torrent(B, "/data/film")]
+    )
+    client.files_by_hash[A] = []
+
+    assert _judge(client, A, C).reason is SharedReason.UNPROVEN
+
+
 def test_a_crowded_folder_counts_every_kept_torrent_once() -> None:
     crowd = [f"{index:040x}" for index in range(30)]
     client = _client(
