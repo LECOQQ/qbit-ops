@@ -183,10 +183,11 @@ def aggregate_stats(
 
 
 def _full(snapshot: TorrentSnapshot) -> dict[str, Any]:
-    """Every `TorrentSnapshot` field, once an agent has narrowed to a
-    single torrent -- `tags` included, the same raw membership list the
+    """The `TorrentSnapshot` fields an agent gets, once it has narrowed to
+    a single torrent -- `tags` included, the same raw membership list the
     model itself carries it for: a caller that already holds this
-    projection never needs a second call just to read it.
+    projection never needs a second call just to read it. What it
+    withholds is declared in `tests/test_torrent_snapshot_projection.py`.
     """
     return {
         "hash": snapshot.hash,
@@ -212,10 +213,10 @@ def _full(snapshot: TorrentSnapshot) -> dict[str, Any]:
 
 
 def inspect_torrent(client: Any, torrent_hash: str) -> dict[str, Any] | None:
-    """Every field of one explicitly chosen torrent.
+    """The full projection of one explicitly chosen torrent.
 
     Unbounded on purpose: one torrent is a bounded answer. This is where
-    every snapshot field belongs -- see `_full` -- after an agent has
+    the wide projection belongs -- see `_full` -- after an agent has
     narrowed to a single item, not before.
 
     Asks upstream for that hash alone. Fetching the whole library to

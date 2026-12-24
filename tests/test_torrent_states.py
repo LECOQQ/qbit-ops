@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -193,6 +195,210 @@ def test_zero_bytes_and_zero_seconds_are_measures_not_unknowns() -> None:
     assert snapshot.downloaded == 0
     assert snapshot.uploaded == 0
     assert snapshot.seeding_time == 0
+
+
+# --- The fields read from the list for paths, swarm, queue and limits -------
+
+_LIST_FIELDS = {
+    "content_path": "content_path",
+    "save_path": "save_path",
+    "auto_tmm": "auto_tmm",
+    "has_metadata": "has_metadata",
+    "connected_seeds": "num_seeds",
+    "connected_leechers": "num_leechs",
+    "swarm_seeds": "num_complete",
+    "swarm_leechers": "num_incomplete",
+    "queue_position": "priority",
+    "seen_complete_at": "seen_complete",
+    "never_seen_complete": "seen_complete",
+    "ratio_limit": "ratio_limit",
+    "seeding_time_limit_minutes": "seeding_time_limit",
+    "inactive_seeding_time_limit_minutes": "inactive_seeding_time_limit",
+    "max_ratio": "max_ratio",
+    "max_seeding_time_minutes": "max_seeding_time",
+    "max_inactive_seeding_time_minutes": "max_inactive_seeding_time",
+}
+
+
+def test_build_torrent_snapshot_reads_the_list_fields() -> None:
+    snapshot = build_torrent_snapshot(
+        make_torrent(
+            content_path="/downloads/movies/Sample",
+            save_path="/downloads/movies",
+            auto_tmm=False,
+            has_metadata=True,
+            num_seeds=1,
+            num_leechs=2,
+            num_complete=3,
+            num_incomplete=4,
+            priority=5,
+            seen_complete=1_700_000_000,
+            ratio_limit=1.5,
+            seeding_time_limit=60,
+            inactive_seeding_time_limit=70,
+            max_ratio=2,
+            max_seeding_time=80,
+            max_inactive_seeding_time=90,
+        )
+    )
+
+    assert {name: getattr(snapshot, name) for name in _LIST_FIELDS} == {
+        "content_path": "/downloads/movies/Sample",
+        "save_path": "/downloads/movies",
+        "auto_tmm": False,
+        "has_metadata": True,
+        "connected_seeds": 1,
+        "connected_leechers": 2,
+        "swarm_seeds": 3,
+        "swarm_leechers": 4,
+        "queue_position": 5,
+        "seen_complete_at": datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC),
+        "never_seen_complete": False,
+        "ratio_limit": 1.5,
+        "seeding_time_limit_minutes": 60,
+        "inactive_seeding_time_limit_minutes": 70,
+        "max_ratio": 2.0,
+        "max_seeding_time_minutes": 80,
+        "max_inactive_seeding_time_minutes": 90,
+    }
+
+
+def test_list_fields_qbittorrent_never_sent_read_as_absent() -> None:
+    snapshot = build_torrent_snapshot(make_torrent())
+
+    assert {getattr(snapshot, name) for name in _LIST_FIELDS} == {None}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "",
+        "5",
+        [],
+        {},
+        float("nan"),
+        float("inf"),
+        2**63,
+    ],
+    ids=repr,
+)
+def test_a_malformed_list_field_reads_as_absent(value: object) -> None:
+    # A string is the expected type of the two paths only.
+    text = {"content_path", "save_path"} if value == "5" else set()
+    torrent = make_torrent(**dict.fromkeys(_LIST_FIELDS.values(), value))
+
+    snapshot = build_torrent_snapshot(torrent)
+
+    for name in _LIST_FIELDS.keys() - text:
+        assert getattr(snapshot, name) is None, name
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_a_boolean_is_never_read_as_a_number_or_a_path(value: bool) -> None:
+    flags = {"auto_tmm", "has_metadata"}
+    torrent = make_torrent(**dict.fromkeys(_LIST_FIELDS.values(), value))
+
+    snapshot = build_torrent_snapshot(torrent)
+
+    for name in _LIST_FIELDS:
+        expected = value if name in flags else None
+        assert getattr(snapshot, name) is expected, name
+
+
+@pytest.mark.parametrize("value", [-2, -1])
+def test_share_limit_markers_stay_distinct_values(value: int) -> None:
+    limits = (
+        "ratio_limit",
+        "seeding_time_limit",
+        "inactive_seeding_time_limit",
+        "max_ratio",
+        "max_seeding_time",
+        "max_inactive_seeding_time",
+    )
+    snapshot = build_torrent_snapshot(
+        make_torrent(**dict.fromkeys(limits, value))
+    )
+
+    for name, source in _LIST_FIELDS.items():
+        if source in limits:
+            assert getattr(snapshot, name) == value, name
+
+
+@pytest.mark.parametrize("value", [-1, 0])
+def test_a_torrent_outside_the_queue_keeps_the_reported_marker(
+    value: int,
+) -> None:
+    snapshot = build_torrent_snapshot(make_torrent(priority=value))
+
+    assert snapshot.queue_position == value
+
+
+@pytest.mark.parametrize("value", [0, -1, -2, -3600])
+def test_a_null_or_negative_seen_complete_date_means_never(value: int) -> None:
+    snapshot = build_torrent_snapshot(make_torrent(seen_complete=value))
+
+    assert snapshot.never_seen_complete is True
+    assert snapshot.seen_complete_at is None
+
+
+def test_an_unreadable_seen_complete_date_is_not_read_as_never() -> None:
+    snapshot = build_torrent_snapshot(make_torrent(seen_complete=10**18))
+
+    assert snapshot.never_seen_complete is None
+    assert snapshot.seen_complete_at is None
+
+
+def test_a_negative_peer_count_is_unknown_and_zero_is_a_count() -> None:
+    fields = ("num_seeds", "num_leechs", "num_complete", "num_incomplete")
+
+    unknown = build_torrent_snapshot(make_torrent(**dict.fromkeys(fields, -1)))
+    none_of_them = build_torrent_snapshot(
+        make_torrent(**dict.fromkeys(fields, 0))
+    )
+
+    for name, source in _LIST_FIELDS.items():
+        if source in fields:
+            assert getattr(unknown, name) is None, name
+            assert getattr(none_of_them, name) == 0, name
+
+
+def test_the_paths_stay_out_of_the_snapshot_repr() -> None:
+    snapshot = build_torrent_snapshot(
+        make_torrent(
+            content_path="/private/content-marker",
+            save_path="/private/save-marker",
+        )
+    )
+
+    assert "marker" not in repr(snapshot)
+
+
+_CAPTURES = sorted(
+    Path(__file__).parent.glob(
+        "compatibility/fixtures/captured-container/*/torrent_complete.json"
+    )
+)
+
+
+@pytest.mark.parametrize(
+    "capture", _CAPTURES, ids=[path.parent.name for path in _CAPTURES]
+)
+def test_captured_payloads_fill_every_list_field(capture: Path) -> None:
+    payload = json.loads(capture.read_text(encoding="utf-8"))
+
+    snapshot = build_torrent_snapshot(payload["payload"])
+
+    absent = {name for name in _LIST_FIELDS if getattr(snapshot, name) is None}
+    assert snapshot.never_seen_complete is True
+    # qBittorrent 4.x has no `has_metadata`.
+    assert absent == {"seen_complete_at"} | (
+        {"has_metadata"} if capture.parent.name < "qbit-5" else set()
+    )
+
+
+def test_the_captures_are_found() -> None:
+    assert _CAPTURES
 
 
 def test_the_per_torrent_ratio_is_qbittorrents_own_value() -> None:

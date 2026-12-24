@@ -69,7 +69,9 @@ timestamp) are defined once, in `qbit/fields.py`, and imported by both
 the filtering layer and the model. A measure a bounded filter treats as
 never reported is therefore also absent from the model -- never `0`,
 never 1970. `tests/test_selection_predicates.py` asserts that agreement
-on the same raw payload.
+on the same raw payload. A marker that carries a meaning stays a value:
+the share limits keep `-2` (global setting) and `-1` (no limit), and the
+queue position keeps `0` (outside the queue).
 
 `tests/test_qbit_architecture.py` refuses a raw read of a measure outside
 `qbit_core/qbit/`. Each admitted read is listed there one by one with its

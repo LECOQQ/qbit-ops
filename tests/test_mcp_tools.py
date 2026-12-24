@@ -23,6 +23,7 @@ from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.mcp import tools
 from tests.support import FakeQbitClient, make_torrent, mutating_client_methods
+from tests.test_torrent_snapshot_projection import FIELD_PROJECTIONS, MCP_FULL
 
 SECRET_PASSKEY = "SUPER_SECRET_PASSKEY_918273"
 PASSKEY_URL = f"https://tracker.example/announce/{SECRET_PASSKEY}"
@@ -173,11 +174,10 @@ def test_inspect_resolves_a_full_hash_case_insensitively() -> None:
 
 
 def test_inspect_exposes_exactly_the_snapshot_field_set() -> None:
-    """`inspect_torrent` promises *every* `TorrentSnapshot` field, once
-    an agent has narrowed to one torrent -- so the guard compares `_full`
-    against the model itself, not a hand-copied list of names. A field
-    the model gains and this projection quietly drops would pass a test
-    that only checks "is `tags` there", so this checks the whole set.
+    """`inspect_torrent` carries every `TorrentSnapshot` field but those
+    `FIELD_PROJECTIONS` withholds from it by name -- so the guard compares
+    `_full` against the model itself, and a field the model gains is
+    either exposed or withheld on purpose.
     """
     client = FakeQbitClient(
         torrents=[make_torrent(hash="f" * 40, name="F", tags="beta, alpha")]
@@ -187,7 +187,12 @@ def test_inspect_exposes_exactly_the_snapshot_field_set() -> None:
 
     assert found is not None
     model_fields = {field.name for field in dataclasses.fields(TorrentSnapshot)}
-    assert set(found) == model_fields
+    withheld = {
+        name
+        for name, projections in FIELD_PROJECTIONS.items()
+        if MCP_FULL not in projections
+    }
+    assert set(found) == model_fields - withheld
     assert found["tags"] == ["alpha", "beta"]
 
 
