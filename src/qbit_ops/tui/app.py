@@ -84,8 +84,8 @@ from qbit_ops.config import (
     describe_connection_config_source,
     get_user_env_file,
     load_qbit_config,
+    settings_for_a_try,
     shell_host_contradicts,
-    without_settings_of_another_instance,
 )
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.formatting import (
@@ -2146,7 +2146,7 @@ class QbitOpsTuiApp(App[None]):
         """Run on a background thread: one login attempt, never raises
         for a recognized unreachable/rejected instance.
 
-        What is held aside for it is so for the whole process, so no
+        The settings of a try are those of the whole process, so no
         request of the instance in use runs meanwhile: the one under way
         ends first. `None` when the form was left before that.
         """
@@ -2154,7 +2154,7 @@ class QbitOpsTuiApp(App[None]):
             config = self._setup_config
             if config is None:
                 return None
-            with without_settings_of_another_instance(config.host):
+            with settings_for_a_try(config.host):
                 return try_connection(config)
 
     def _on_setup_worker_state_changed(

@@ -935,6 +935,73 @@ async def test_the_form_changes_no_setting_under_a_request_in_flight(
             await _wait_for(pilot, lambda: name not in os.environ)
 
 
+@pytest.mark.parametrize("ending", ["answered", "left"])
+async def test_a_try_uses_what_the_file_gives_at_that_moment(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    name = "NO_PROXY"
+    monkeypatch.setenv(name, "")
+    monkeypatch.delenv(name)
+    _forget_project_env_history()
+
+    def _write(host: str, value: str) -> None:
+        connection = render_env_file(QbitConfig(host, "o", "p"))
+        isolated_target.parent.mkdir(parents=True, exist_ok=True)
+        isolated_target.write_text(f"{connection}{name}={value}\n", "utf-8")
+
+    _write(OLD_HOST, "old")
+    release = _held_event()
+    tried: list[tuple[str, str | None]] = []
+
+    def _try(config: QbitConfig) -> Any:
+        tried.append((config.host, os.environ.get(name)))
+        assert release.wait(timeout=WAIT_TIMEOUT), "test deadlocked"
+        raise QbitConnectionError(UNREACHABLE)
+
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", _try
+    )
+    asked: list[str | None] = []
+
+    class _Recording(FakeQbitClient):
+        def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+            asked.append(os.environ.get(name))
+            return super().sync_maindata(rid)
+
+    def _in_use() -> FakeQbitClient:
+        # As the real factory does, which reads the files at each login.
+        load_qbit_config()
+        return _Recording()
+
+    app = QbitOpsTuiApp(
+        client_factory=_in_use,
+        host=OLD_HOST,
+        refresh_interval=0.02,
+        needs_setup=False,
+    )
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: bool(asked))
+        _write(NEW_HOST, "new")
+        await pilot.press("ctrl+o")
+        await _wait_for(pilot, lambda: _form_ready(app))
+        _form(app).query_one("#setup-password", Input).value = NEW_PASSWORD
+        await pilot.pause()
+        _form(app).query_one("#setup-save", Button).press()
+        await _wait_for(pilot, lambda: bool(tried))
+        if ending == "left":
+            await pilot.press("escape")
+            await pilot.pause()
+        before = len(asked)
+        release.set()
+        await _wait_for(pilot, lambda: len(asked) > before)
+
+        assert tried == [(NEW_HOST, "new")]
+        # Nothing was saved: the instance in use has its own setting again.
+        assert set(asked) == {"old"}
+        assert os.environ.get(name) == "old"
+
+
 async def test_the_banner_says_what_the_command_line_says_of_a_broken_file(
     isolated_target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

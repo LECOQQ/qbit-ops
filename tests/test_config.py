@@ -31,6 +31,7 @@ from qbit_ops.config import (
     get_user_env_file,
     load_qbit_config,
     load_small_caps_titles_preference,
+    settings_for_a_try,
     shell_host_contradicts,
     take_ignored_connection_variables,
     take_ignored_connection_warning,
@@ -2015,6 +2016,165 @@ def test_a_load_during_a_try_brings_back_nothing_of_the_other_instance(
     _write_lines(user_file, connection)
     load_qbit_config()
     assert name not in os.environ
+
+
+_A = "QBIT_HOST=http://a.invalid\nQBIT_USER=u\nQBIT_PASSWORD=p\n"
+_B = "QBIT_HOST=http://b.invalid\nQBIT_USER=u\nQBIT_PASSWORD=p\n"
+
+
+def _user_file_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    return user_file
+
+
+def _settings_state() -> tuple[object, ...]:
+    """What a try must give back: the environment and the load's records."""
+    return (
+        dict(os.environ),
+        dict(config_module._from_files),
+        config_module._files_host,
+        config_module._ignored_from_project,
+        config_module._left_out,
+        config_module._key_note,
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "NO_PROXY",
+        "REQUESTS_CA_BUNDLE",
+        "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+    ],
+)
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(None, "new"), ("old", "new"), ("old", None)],
+    ids=["added", "changed", "removed"],
+)
+def test_a_try_has_what_the_files_give_then_and_gives_the_rest_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    before: str | None,
+    after: str | None,
+) -> None:
+    _start_from_unset(monkeypatch, name)
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, _A + (f"{name}={before}\n" if before else ""))
+    load_qbit_config()
+    in_use = _settings_state()
+    _write_lines(user_file, _A + (f"{name}={after}\n" if after else ""))
+    seen: list[str | None] = []
+
+    with (
+        pytest.raises(KeyError),
+        settings_for_a_try("http://a.invalid"),
+    ):
+        seen.append(os.environ.get(name))
+        raise KeyError
+
+    assert seen == [after]
+    assert _settings_state() == in_use
+
+
+@pytest.mark.parametrize(
+    ("tried", "seen"),
+    [("http://b.invalid", "new"), ("http://a.invalid", None)],
+    ids=["the-one-the-file-names", "the-one-in-use"],
+)
+def test_a_try_of_a_file_edited_for_another_instance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tried: str,
+    seen: str | None,
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}NO_PROXY=old\n")
+    load_qbit_config()
+    in_use = _settings_state()
+    _write_lines(user_file, f"{_B}NO_PROXY=new\n")
+
+    with settings_for_a_try(tried):
+        assert os.environ.get("NO_PROXY") == seen
+
+    assert _settings_state() == in_use
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [b"\xff", b"NO_PROXY=a\0b\n"],
+    ids=["unreadable", "refused"],
+)
+def test_a_try_keeps_the_settings_when_the_file_cannot_be_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: bytes
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}NO_PROXY=old\n")
+    load_qbit_config()
+    in_use = _settings_state()
+    user_file.write_bytes(broken)
+
+    with settings_for_a_try("http://a.invalid"):
+        assert os.environ.get("NO_PROXY") == "old"
+
+    assert _settings_state() == in_use
+
+
+def test_what_the_shell_set_wins_during_a_try(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}NO_PROXY=old\n")
+    load_qbit_config()
+    # Set by hand after the load: it is the shell's from then on.
+    monkeypatch.setenv("NO_PROXY", "shell")
+    in_use = _settings_state()
+    _write_lines(user_file, f"{_A}NO_PROXY=new\n")
+
+    with settings_for_a_try("http://a.invalid"):
+        assert os.environ.get("NO_PROXY") == "shell"
+
+    assert _settings_state() == in_use
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes")
+def test_a_try_does_not_read_a_pipe_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    _user_file_alone(tmp_path, monkeypatch)
+    pipe = tmp_path / "pipe.env"
+    os.mkfifo(pipe)
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(pipe))
+    writer = threading.Thread(
+        target=pipe.write_text, args=(f"{_A}NO_PROXY=piped\n",), daemon=True
+    )
+    writer.start()
+    load_qbit_config()
+    writer.join(timeout=10)
+    seen: list[str | None] = []
+
+    def _try() -> None:
+        with settings_for_a_try("http://a.invalid"):
+            seen.append(os.environ.get("NO_PROXY"))
+
+    trying = threading.Thread(target=_try, daemon=True)
+    trying.start()
+    trying.join(timeout=10)
+    waiting = trying.is_alive()
+    if waiting:
+        pipe.write_text("")  # lets the thread go: the failure stays here
+
+    assert not waiting, "a second read of the pipe waits for a writer"
+    assert seen == ["piped"]
+    assert os.environ["NO_PROXY"] == "piped"
 
 
 def test_one_thread_at_a_time_loads_the_files(
