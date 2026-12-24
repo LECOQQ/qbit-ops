@@ -20,12 +20,18 @@ raising, and so does any part of it that is not of the shape written
 here. A write starts from what reads back. A shell-completion callback
 that raises breaks the user's shell, not just the command -- see the
 module docstring of `completion_live.py`.
+
+A shell may put a proposed value on the command line unquoted, so only
+a plain name (`offerable_names`) or `host[:port]` (`offerable_hosts`) is
+written, read or offered.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import stat
+import unicodedata
 from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -44,14 +50,19 @@ __all__ = [
     "merge_instance_vocabulary",
     "mark_cold_start_probe_failed",
     "record_cold_start_probe",
-    "printable_strings",
+    "offerable_names",
+    "offerable_hosts",
 ]
 
 CACHE_DIRECTORY = "qbit-ops"
 CACHE_FILENAME = "completion.json"
 SCHEMA_VERSION = 1
-_LIST_FIELDS = ("categories", "tags", "tracker_hosts")
 _FLAG_FIELDS = ("cold_start_probe_failed", "cold_start_probe_succeeded")
+# Besides the letters, marks and numbers of any script.
+_NAME_PUNCTUATION = frozenset("_-.+:/")
+# A name or an IPv4 address, or IPv6 as tracker identities write it,
+# without brackets; then an optional port.
+_HOST = re.compile(r"(?!-)[\w.-]+(?::[0-9]+)?|[0-9a-f]*:[0-9a-f]*:[0-9a-f.:]*")
 
 
 @dataclass(frozen=True)
@@ -163,12 +174,14 @@ def _update_entry(
     entry = instances.setdefault(key, {})
 
     if categories is not None:
-        entry["categories"] = _merged(entry.get("categories", ()), categories)
+        entry["categories"] = _merged(
+            entry.get("categories", ()), offerable_names(categories)
+        )
     if tags is not None:
-        entry["tags"] = _merged(entry.get("tags", ()), tags)
+        entry["tags"] = _merged(entry.get("tags", ()), offerable_names(tags))
     if tracker_hosts is not None:
         entry["tracker_hosts"] = _merged(
-            entry.get("tracker_hosts", ()), tracker_hosts
+            entry.get("tracker_hosts", ()), offerable_hosts(tracker_hosts)
         )
     if cold_start_probe_failed is not None:
         entry["cold_start_probe_failed"] = cold_start_probe_failed
@@ -189,8 +202,12 @@ def _merged(
 def _sound_entry(value: dict[str, Any]) -> dict[str, Any]:
     """The fields of `InstanceVocabulary` that `value` holds well typed."""
     return {
-        name: _string_tuple(value[name])
-        for name in _LIST_FIELDS
+        name: offer(value[name]) if isinstance(value[name], list) else ()
+        for name, offer in (
+            ("categories", offerable_names),
+            ("tags", offerable_names),
+            ("tracker_hosts", offerable_hosts),
+        )
         if name in value
     } | {
         name: value[name]
@@ -199,19 +216,29 @@ def _sound_entry(value: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def printable_strings(values: Iterable[Any]) -> tuple[str, ...]:
-    """The strings of `values` that can be printed, in their order."""
-    # A lone surrogate is a `str` that raises once it is printed.
+def offerable_names(values: Iterable[Any]) -> tuple[str, ...]:
+    """The plain names of `values`, in their order; none starts with `-`."""
     return tuple(
         item
         for item in values
         if isinstance(item, str)
-        and item.encode("utf-8", "replace").decode("utf-8") == item
+        and item
+        and not item.startswith("-")
+        and all(
+            character in _NAME_PUNCTUATION
+            or unicodedata.category(character)[0] in "LMN"
+            for character in item
+        )
     )
 
 
-def _string_tuple(value: Any) -> tuple[str, ...]:
-    return printable_strings(value) if isinstance(value, list) else ()
+def offerable_hosts(values: Iterable[Any]) -> tuple[str, ...]:
+    """The `host[:port]` values of `values`, in their order."""
+    return tuple(
+        item
+        for item in values
+        if isinstance(item, str) and _HOST.fullmatch(item)
+    )
 
 
 def _read_instances() -> dict[str, dict[str, Any]]:
