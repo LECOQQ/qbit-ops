@@ -34,6 +34,7 @@ from qbit_core.features.backup import (
     export_instance_state,
     plan_backup_restore,
 )
+from qbit_core.features.explain import explain_torrent
 from qbit_core.features.stats import collect_torrent_stats
 from qbit_core.features.torrents import (
     TorrentBulkAction,
@@ -657,6 +658,29 @@ def test_a_surface_read_costs_what_it_declares(surface: str) -> None:
     step, calls = SURFACE_READS[surface]
 
     assert _calls_of(client, lambda: step(client)) == calls
+
+
+@pytest.mark.parametrize(
+    ("state", "extra"),
+    [
+        ("queuedDL", ["app_preferences"]),
+        ("stalledDL", ["transfer_info"]),
+        ("downloading", []),
+    ],
+)
+def test_explaining_a_torrent_reads_at_most_one_more_thing(
+    state: str, extra: list[str]
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=_ONE, state=state, progress=0.5)],
+        trackers_by_hash={_ONE: []},
+    )
+
+    assert _calls_of(client, lambda: explain_torrent(client, _ONE)) == [
+        "torrents_info",
+        "torrents_trackers",
+        *extra,
+    ]
 
 
 def test_a_backup_export_command_asks_each_version_once(

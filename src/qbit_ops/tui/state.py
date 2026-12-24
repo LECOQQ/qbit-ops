@@ -31,6 +31,7 @@ from qbit_core.errors import (
 from qbit_core.features.explain import (
     ExplanationReport,
     build_torrent_explanation,
+    read_queue_preferences,
 )
 from qbit_core.features.status import (
     InstanceStats,
@@ -616,6 +617,8 @@ class TuiState:
     never trackers, so they are neither listed nor counted as one."""
     focused_details_fetched_at: datetime | None = None
     focused_tracker_fetch_failed: bool = False
+    queue_preferences: Any | None = None
+    """Read when a queued torrent is explained."""
     stale: bool = False
     last_successful_refresh: datetime | None = None
     last_error: AppError | None = None
@@ -1424,7 +1427,9 @@ class TuiController:
 
     def build_explanation(self) -> ExplanationReport | None:
         """Build an `ExplanationReport` for the focused torrent -- zero
-        API calls, deterministic.
+        API calls, deterministic: the connection status comes from the
+        last refresh, the queue preferences from
+        `collect_queue_preferences`.
 
         Delegates to the same `build_torrent_explanation` the CLI's
         `explain_torrent` uses -- no second, TUI-only catalogue.
@@ -1437,11 +1442,21 @@ class TuiController:
         raw_torrent = self.raw_torrent_by_hash(self.state.focused_hash)
         if raw_torrent is None:
             return None
+        stats = self.state.instance_stats
         return build_torrent_explanation(
             raw_torrent,
             self.state.focused_tracker_details,
             generated_at=datetime.now(UTC),
+            preferences=self.state.queue_preferences,
+            connection_status=(
+                None if stats is None else stats.connection_status
+            ),
         )
+
+    def collect_queue_preferences(self, raw_torrent: Any) -> Any | None:
+        """The blocking preferences read of a queued torrent's explanation."""
+        with self._remote_operation() as client:
+            return read_queue_preferences(client, raw_torrent)
 
     def collect_tracker_details(self, torrent_hash: str) -> Any:
         """Perform the blocking `torrents_trackers()` call only.

@@ -121,8 +121,43 @@ def test_explain_torrent_table_output(
     result = runner.invoke(app, ["explain", "torrent", "--hash", TORRENT_A])
 
     assert result.exit_code == ExplainExitCode.WARNING
-    assert "Stalled upload" in result.stdout
-    assert "warning" in result.stdout.lower()
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("Debian ISO is complete and uploads nothing")
+    assert lines[1] == ""
+    assert lines[-1] == (
+        f"  Next  qbit-ops torrents reannounce --hash {TORRENT_A} --dry-run"
+    )
+    assert TORRENT_A not in lines[0]
+
+
+def test_explain_torrent_table_leads_with_the_answer(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[
+                make_torrent(
+                    hash=TORRENT_A,
+                    name="movie.mkv",
+                    state="missingFiles",
+                    save_path="/downloads/movies",
+                )
+            ],
+            trackers_by_hash={TORRENT_A: []},
+        )
+    )
+
+    result = runner.invoke(app, ["explain", "torrent", "--hash", TORRENT_A])
+
+    assert result.exit_code == ExplainExitCode.CRITICAL
+    assert result.stdout.splitlines() == [
+        "movie.mkv has lost its files: qBittorrent does not find them in "
+        "/downloads/movies. Put them back, then start it.",
+        "",
+        "  Folder               /downloads/movies",
+        "",
+        f"  Next  qbit-ops torrents start --hash {TORRENT_A} --dry-run",
+    ]
 
 
 def test_explain_torrent_jsonl_matches_json(

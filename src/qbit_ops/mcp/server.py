@@ -275,7 +275,10 @@ def aggregate_stats(
 
 @server.tool()
 def inspect_torrent(torrent_hash: str) -> dict[str, Any] | None:
-    """Every field of one torrent, by full infohash."""
+    """One torrent's state, sizes, rates, limits and tags, by full infohash.
+
+    Server folders and swarm details are not returned.
+    """
     return _one_torrent(tools.inspect_torrent, torrent_hash)
 
 

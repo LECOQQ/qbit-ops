@@ -915,3 +915,412 @@ def test_status_and_explain_agree_on_an_unexplained_stall() -> None:
     assert explain_report.overall_severity == ExplanationSeverity.WARNING
     assert status_exit_code(status_snapshot.health) == 1
     assert explanation_exit_code(explain_report.overall_severity) == 1
+
+
+# --- One rule per situation of a stuck torrent -------------------------------
+
+_WORKING = {"url": "https://tracker.example/announce", "status": 2}
+_REANNOUNCE = f"qbit-ops torrents reannounce --hash {HASH_A} --dry-run"
+_START = f"qbit-ops torrents start --hash {HASH_A} --dry-run"
+
+
+def _failing(msg: str = "", host: str = "tracker.example") -> dict[str, object]:
+    return {"url": f"https://{host}/announce", "status": 4, "msg": msg}
+
+
+def _client(
+    trackers: list[dict[str, object]] | None = None,
+    *,
+    preferences: dict[str, object] | None = None,
+    connection_status: str = "connected",
+    **torrent: object,
+) -> FakeQbitClient:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=HASH_A, name="movie.mkv", **torrent)],
+        trackers_by_hash={HASH_A: trackers or []},
+        connection_status=connection_status,
+    )
+    if preferences is not None:
+        client.preferences = preferences
+    return client
+
+
+def _finding(client: FakeQbitClient) -> ExplanationFinding:
+    report = explain_torrent(client, HASH_A)
+    assert report is not None
+    return report.findings[0]
+
+
+def _values(finding: ExplanationFinding) -> dict[str, object]:
+    return {item.code: item.value for item in finding.evidence}
+
+
+def _reads(client: FakeQbitClient) -> list[str]:
+    return [
+        name
+        for name, _, _ in client.calls
+        if name in ("app_preferences", "transfer_info")
+    ]
+
+
+def test_missing_files_name_the_folder_they_are_gone_from() -> None:
+    finding = _finding(
+        _client(state="missingFiles", save_path="/downloads/movies")
+    )
+
+    assert finding.code == "TORRENT_ERROR_STATE"
+    assert "movie.mkv" in finding.explanation
+    assert "/downloads/movies" in finding.explanation
+    assert _values(finding)["save_path"] == "/downloads/movies"
+    assert _commands(finding) == (_START,)
+
+
+def test_missing_files_without_a_known_folder_invent_none() -> None:
+    finding = _finding(_client(state="missingFiles", save_path=None))
+
+    assert "save_path" not in _values(finding)
+    assert "None" not in finding.explanation
+
+
+@pytest.mark.parametrize(
+    ("state", "progress"), [("stalledDL", 0.42), ("stalledUP", 1.0)]
+)
+def test_a_stall_with_every_tracker_failing_quotes_the_answer(
+    state: str, progress: float
+) -> None:
+    finding = _finding(
+        _client(
+            [_failing("Host not found (authoritative)")],
+            state=state,
+            progress=progress,
+            downloaded=1,
+            availability=0.4,
+            connection_status="firewalled",
+        )
+    )
+
+    values = _values(finding)
+    assert "Host not found (authoritative)" in finding.explanation
+    assert values["tracker_message"] == "Host not found (authoritative)"
+    # The first proved cause wins.
+    assert "availability" not in values
+    assert _commands(finding) == (
+        "qbit-ops trackers status --tracker tracker.example",
+    )
+
+
+def test_a_failing_tracker_is_quoted_before_a_disabled_one() -> None:
+    disabled = {
+        "url": "https://off.example/announce",
+        "status": 0,
+        "msg": "switched off",
+    }
+
+    finding = _finding(
+        _client([disabled, _failing()], state="stalledDL", progress=0.4)
+    )
+
+    assert _values(finding)["tracker"] == "tracker.example"
+    assert "switched off" not in finding.explanation
+
+
+def test_every_failing_tracker_is_counted() -> None:
+    finding = _finding(
+        _client(
+            [_failing("down"), _failing("down", "other.example")],
+            state="stalledDL",
+            progress=0.4,
+        )
+    )
+
+    assert "all 2 " in finding.explanation
+
+
+@pytest.mark.parametrize(
+    ("seen_complete", "shown"), [(1_700_000_000, "2023-11-14"), (-1, "never")]
+)
+def test_a_stall_no_peer_can_complete_says_when_it_was_last_whole(
+    seen_complete: int, shown: str
+) -> None:
+    finding = _finding(
+        _client(
+            [_WORKING],
+            state="stalledDL",
+            progress=0.42,
+            availability=0.42,
+            num_seeds=0,
+            num_complete=0,
+            seen_complete=seen_complete,
+        )
+    )
+
+    values = _values(finding)
+    assert values["availability"] == 0.42
+    assert values["seen_complete"] == shown
+    assert "whole file" in finding.explanation
+    assert _commands(finding) == (_REANNOUNCE,)
+
+
+def test_an_almost_whole_availability_is_not_rounded_up() -> None:
+    finding = _finding(
+        _client(state="stalledDL", progress=0.4, availability=0.99999)
+    )
+
+    assert _values(finding)["availability"] == 0.999
+
+
+@pytest.mark.parametrize(
+    "torrent",
+    [
+        {"state": "stalledDL", "num_seeds": 0, "num_complete": 0},
+        {"state": "stalledDL", "availability": None},
+        {"state": "stalledDL", "availability": -1},
+        {"state": "stalledDL", "availability": "0.4"},
+        {"state": "stalledDL", "availability": 1.0},
+        {"state": "stalledDL", "availability": 0.4, "num_seeds": 1},
+        {"state": "stalledDL", "availability": 0.4, "num_complete": 3},
+        {"state": "stalledUP", "availability": 0.4, "downloaded": 1},
+    ],
+    ids=repr,
+)
+def test_an_unproved_stall_says_the_cause_is_not_known(
+    torrent: dict[str, object],
+) -> None:
+    finding = _finding(_client([_WORKING], progress=0.4, **torrent))
+
+    assert "cause is not known" in finding.explanation
+    assert "availability" not in _values(finding)
+    assert "seen_complete" not in _values(finding)
+    assert _commands(finding) == (_REANNOUNCE,)
+
+
+def test_a_firewalled_connection_is_a_possible_cause_of_a_stall() -> None:
+    client = _client(
+        [_WORKING],
+        state="stalledDL",
+        progress=0.4,
+        connection_status="firewalled",
+    )
+
+    finding = _finding(client)
+
+    assert _values(finding)["connection_status"] == "firewalled"
+    assert "possible cause" in finding.explanation
+    assert _reads(client) == ["transfer_info"]
+
+
+def test_a_closed_port_stays_a_limitation_of_a_proved_cause() -> None:
+    finding = _finding(
+        _client(
+            [_WORKING],
+            state="stalledDL",
+            progress=0.4,
+            availability=0.4,
+            connection_status="firewalled",
+        )
+    )
+
+    assert "availability" in _values(finding)
+    assert any("firewalled" in line for line in finding.limitations)
+
+
+@pytest.mark.parametrize("status", ["connected", "disconnected", ""])
+def test_an_open_or_unknown_connection_blames_no_port(status: str) -> None:
+    finding = _finding(
+        _client(
+            [_WORKING],
+            state="stalledDL",
+            progress=0.4,
+            connection_status=status,
+        )
+    )
+
+    assert "possible cause" not in finding.explanation
+    assert not finding.limitations
+
+
+def test_an_unreadable_connection_status_leaves_the_explanation() -> None:
+    class NoTransferInfo(FakeQbitClient):
+        def transfer_info(self) -> dict[str, object]:
+            raise RuntimeError("unreachable")
+
+    client = NoTransferInfo(
+        torrents=[make_torrent(hash=HASH_A, state="stalledDL", progress=0.4)],
+        trackers_by_hash={HASH_A: []},
+    )
+
+    assert "connection_status" not in _values(_finding(client))
+
+
+_LIMITS = {
+    "queueing_enabled": True,
+    "max_active_downloads": 3,
+    "max_active_uploads": 4,
+    "max_active_torrents": 5,
+}
+
+
+@pytest.mark.parametrize(
+    ("state", "own", "allowed"),
+    [
+        ("queuedDL", "max_active_downloads", 3),
+        ("queuedUP", "max_active_uploads", 4),
+    ],
+)
+def test_a_queued_torrent_gives_its_position_and_the_limits(
+    state: str, own: str, allowed: int
+) -> None:
+    client = _client(preferences=_LIMITS, state=state, priority=7)
+
+    finding = _finding(client)
+
+    values = _values(finding)
+    assert finding.code == "TORRENT_QUEUED"
+    assert finding.severity is ExplanationSeverity.INFO
+    assert values["queue_position"] == 7
+    assert values[own] == allowed
+    assert values["max_active_torrents"] == 5
+    assert "position 7" in finding.explanation
+    assert _commands(finding) == ("qbit-ops torrents list --active",)
+    assert _reads(client) == ["app_preferences"]
+
+
+@pytest.mark.parametrize(
+    "preferences",
+    [
+        {},
+        {**_LIMITS, "queueing_enabled": False},
+        {**_LIMITS, "queueing_enabled": None},
+        {
+            "queueing_enabled": True,
+            "max_active_downloads": -1,
+            "max_active_torrents": "5",
+        },
+        {
+            "queueing_enabled": True,
+            "max_active_downloads": True,
+            "max_active_torrents": None,
+        },
+    ],
+    ids=repr,
+)
+def test_an_unknown_or_absent_queue_limit_is_not_named(
+    preferences: dict[str, object],
+) -> None:
+    finding = _finding(_client(preferences=preferences, state="queuedDL"))
+
+    assert not [code for code in _values(finding) if code.startswith("max_")]
+    assert "at most" not in finding.explanation
+    assert "queue_position" not in _values(finding)
+
+
+def test_unreadable_preferences_leave_the_queue_explanation() -> None:
+    client = _client(state="queuedDL", priority=2)
+    client.transfer_settings_error = RuntimeError("unreachable")
+
+    finding = _finding(client)
+
+    assert finding.code == "TORRENT_QUEUED"
+    assert _values(finding)["queue_position"] == 2
+    assert "at most" not in finding.explanation
+
+
+@pytest.mark.parametrize("state", ["metaDL", "forcedMetaDL"])
+@pytest.mark.parametrize(
+    ("trackers", "command"),
+    [
+        ([_WORKING], _REANNOUNCE),
+        ([_failing()], "qbit-ops trackers status --tracker tracker.example"),
+        ([], f"qbit-ops torrents inspect --hash {HASH_A}"),
+    ],
+    ids=["working", "failing", "none"],
+)
+def test_a_magnet_without_metadata_is_still_looking_for_its_file_list(
+    state: str, trackers: list[dict[str, object]], command: str
+) -> None:
+    client = _client(trackers, state=state, progress=0.0)
+
+    finding = _finding(client)
+
+    assert finding.code == "TORRENT_FETCHING_METADATA"
+    assert "magnet" in finding.explanation
+    assert _commands(finding) == (command,)
+    assert _reads(client) == []
+
+
+@pytest.mark.parametrize("state", ["pausedUP", "stoppedUP"])
+@pytest.mark.parametrize(
+    "torrent",
+    [
+        {"ratio": 2.0, "max_ratio": 2.0},
+        {"seeding_time": 600, "max_seeding_time": 10},
+        {"seeding_time": 0, "max_seeding_time": 0},
+    ],
+    ids=repr,
+)
+def test_a_reached_share_limit_leaves_nothing_to_do(
+    state: str, torrent: dict[str, object]
+) -> None:
+    finding = _finding(_client(state=state, progress=1.0, **torrent))
+
+    assert finding.title == "Share limit reached"
+    assert "nothing to do" in finding.explanation
+    assert finding.next_steps == ()
+
+
+@pytest.mark.parametrize(
+    "torrent",
+    [
+        # qBittorrent counts seconds, its limit counts minutes.
+        {"seeding_time": 599, "max_seeding_time": 10},
+        {"seeding_time": 60, "max_seeding_time": 10},
+        {"seeding_time": None, "max_seeding_time": 10},
+        {"seeding_time": 6000, "max_seeding_time": -1},
+        {"seeding_time": 6000, "max_seeding_time": None},
+        {"ratio": 1.99, "max_ratio": 2.0},
+        {"ratio": 5.0, "max_ratio": -1},
+        {"ratio": 5.0, "max_ratio": None},
+        {"ratio": None, "max_ratio": 0},
+        {"state": "pausedDL", "ratio": 5.0, "max_ratio": 2.0},
+        {"progress": 0.5, "ratio": 5.0, "max_ratio": 2.0},
+    ],
+    ids=repr,
+)
+def test_an_unproved_share_limit_is_not_claimed(
+    torrent: dict[str, object],
+) -> None:
+    fields = {"state": "pausedUP", "progress": 1.0, **torrent}
+
+    finding = _finding(_client(**fields))
+
+    assert finding.title == "Torrent is stopped"
+    assert "cause is not known" in finding.explanation
+    assert _commands(finding) == (_START,)
+
+
+@pytest.mark.parametrize(
+    "state", ["stalledDL", "error", "metaDL", "queuedDL", "pausedDL"]
+)
+def test_a_tracker_message_is_bounded_and_carries_no_passkey(
+    state: str,
+) -> None:
+    message = f"refused {PASSKEY_URL} " + "x" * 2000
+
+    report = explain_torrent(
+        _client([_failing(message)], state=state, progress=0.4), HASH_A
+    )
+
+    assert report is not None
+    assert SECRET_PASSKEY not in repr(report)
+    assert len(report.summary) < 400
+    assert all(
+        len(str(item.value)) <= 200 for item in report.findings[0].evidence
+    )
+
+
+def test_a_healthy_torrent_costs_no_extra_read() -> None:
+    client = _client(state="downloading", progress=0.4)
+
+    _finding(client)
+
+    assert _reads(client) == []

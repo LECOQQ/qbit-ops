@@ -232,6 +232,26 @@ def test_no_mcp_tool_output_leaks_a_save_path_or_a_tracker_passkey() -> None:
     assert PASSKEY_URL not in payload
 
 
+def test_mcp_explains_lost_files_without_naming_their_folder() -> None:
+    torrent_hash = "e" * 40
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=torrent_hash,
+                state="missingFiles",
+                save_path=SECRET_SAVE_PATH,
+            )
+        ],
+        trackers_by_hash={torrent_hash: []},
+    )
+
+    answer = tools.explain(client, torrent_hash)
+
+    assert answer is not None
+    assert "has lost its files" in answer["summary"]
+    assert SECRET_SAVE_PATH not in json.dumps(answer)
+
+
 def test_no_mcp_tool_can_mutate() -> None:
     """The read-only guarantee, proven against the client protocols that
     define what mutation *is* -- not against a list of method names
