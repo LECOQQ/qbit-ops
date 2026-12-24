@@ -9232,7 +9232,13 @@ _HELP_ROWS: dict[str, tuple[str, list[tuple[type, str, str]]]] = {
             (QbitOpsTuiApp, "right", "show_torrents"),
         ],
     ),
-    "Help": ("{}", [(QbitOpsTuiApp, "question_mark", "toggle_help")]),
+    "Help": (
+        "{} or F1",
+        [
+            (QbitOpsTuiApp, "question_mark", "toggle_help"),
+            (QbitOpsTuiApp, "f1", "toggle_help"),
+        ],
+    ),
     "Close modal / clear selection / back": (
         "{}",
         [(QbitOpsTuiApp, "escape", "dismiss_overlay")],
@@ -9248,8 +9254,11 @@ _HELP_ROWS: dict[str, tuple[str, list[tuple[type, str, str]]]] = {
         ],
     ),
     "Search (name or hash)": (
-        "{}",
-        [(QbitOpsTuiApp, "slash", "focus_search")],
+        "{} or {}",
+        [
+            (QbitOpsTuiApp, "slash", "focus_search"),
+            (QbitOpsTuiApp, "comma", "focus_search"),
+        ],
     ),
     "Filters": ("{}", [(QbitOpsTuiApp, "f", "open_filters")]),
     "Sort": ("{}", [(QbitOpsTuiApp, "s", "open_sort")]),
@@ -10118,3 +10127,262 @@ async def test_a_page_in_place_of_the_preview_read_is_not_quoted(
         assert not isinstance(app.screen, PreviewScreen)
         assert any("could not be read" in notice for notice in notices)
         assert not any(_BODY_MARKER in notice for notice in notices)
+
+
+# --- keys that need no Shift (issue #104) ---------------------------------
+
+
+async def test_comma_opens_the_search_and_is_typed_inside_it() -> None:
+    client = FakeQbitClient(torrents=[make_torrent(name="Alpha")])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+
+        await pilot.press("comma")
+        await pilot.pause()
+        search = app.query_one("#search-input", Input)
+        assert app.focused is search
+        assert search.value == ""
+
+        await pilot.press("a", "comma", "slash")
+        await pilot.pause()
+        assert search.value == "a,/"
+        assert len(app.query("#search-input")) == 1
+
+
+@pytest.mark.parametrize("workspace_key", ["g", "t"])
+async def test_f1_opens_and_closes_the_help_without_stacking_it(
+    workspace_key: str,
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await pilot.press(workspace_key)
+
+        for closing_key in ("f1", "question_mark", "escape"):
+            await pilot.press("f1")
+            await pilot.pause()
+            assert isinstance(app.screen, HelpScreen)
+            assert len(app.screen_stack) == 2
+
+            await pilot.press(closing_key)
+            await pilot.pause()
+            assert len(app.screen_stack) == 1, closing_key
+
+
+async def test_f1_from_the_search_opens_the_help_and_keeps_the_text() -> None:
+    client = FakeQbitClient(torrents=[make_torrent(name="Alpha")])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("comma")
+        await pilot.pause()
+
+        # One burst: `f1` is priority, the letters may still be queued.
+        await pilot.press("a", "l", "p", "f1")
+        await pilot.pause()
+        assert isinstance(app.screen, HelpScreen)
+
+        await pilot.press("f1")
+        await pilot.pause()
+        search = app.query_one("#search-input", Input)
+        assert search.value == "alp"
+        assert app.focused is search
+
+
+@pytest.mark.parametrize(
+    ("opening_key", "screen_class"),
+    [
+        *(entry for entry in _MODAL_ENTRY_KEYS if entry[1] is not HelpScreen),
+        ("e", ExplainScreen),
+        ("a", ActionsScreen),
+    ],
+)
+async def test_f1_opens_one_help_over_a_modal_and_returns_to_it(
+    opening_key: str, screen_class: type
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("space", opening_key)
+        await _settle(app, pilot)
+        modal = app.screen
+        assert isinstance(modal, screen_class)
+        focused = app.focused
+        depth = len(app.screen_stack)
+
+        await pilot.press("f1")
+        await pilot.pause()
+        assert isinstance(app.screen, HelpScreen)
+        assert len(app.screen_stack) == depth + 1
+
+        await pilot.press("f1")
+        await pilot.pause()
+        assert app.screen is modal
+        assert app.focused is focused
+
+
+async def test_f1_opens_nothing_over_a_preview_being_aimed() -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        app.push_screen(AimingScreen())
+        await pilot.pause()
+
+        await pilot.press("f1")
+        await pilot.pause()
+        assert isinstance(app.screen, AimingScreen)
+
+
+async def test_a_torrent_gone_under_the_help_still_closes_explain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    torrent = make_torrent()
+    client = BlockingTrackerClient(torrents=[torrent])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("e")
+        await pilot.pause()
+        await pilot.press("f1")
+        await pilot.pause()
+        assert isinstance(app.screen, HelpScreen)
+
+        monkeypatch.setattr(app.controller, "build_explanation", lambda: None)
+        client.release_event(torrent["hash"]).set()
+        await _settle(app, pilot)
+
+        assert len(app.screen_stack) == 1
+
+
+@pytest.mark.parametrize(("size", "rows"), [(NARROW_SIZE, 3), (WIDE_SIZE, 2)])
+async def test_the_command_bar_and_the_help_show_both_keys(
+    size: tuple[int, int], rows: int
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+
+    async with app.run_test(size=size) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        # A selection announces the most keys.
+        await pilot.press("space")
+        await pilot.pause()
+        bar = app.query_one("#command-bar", CommandBar)
+        painted = [bar.render_line(y).text for y in range(bar.size.height)]
+
+        # Each token whole on one painted row, and no row added.
+        for token in ("[/|,→Search]", "[?|F1→Help]"):
+            assert any(token in line for line in painted), painted
+        assert len([line for line in painted if "[" in line]) <= rows, painted
+
+        await pilot.press("f1")
+        await pilot.pause()
+        help_text = cast(HelpScreen, app.screen)._help_text()
+        assert "? or F1    Help" in help_text
+        assert "/ or ,     Search" in help_text
+
+
+def _bound_twice(owner: type) -> dict[str, set[str]]:
+    """The keys one screen's binding tables give to two actions."""
+    actions: dict[str, set[str]] = {}
+    for base in owner.__mro__:
+        if not base.__module__.startswith("qbit_ops"):
+            continue
+        for binding in Binding.make_bindings(base.__dict__.get("BINDINGS", [])):
+            actions.setdefault(binding.key, set()).add(binding.action)
+    return {key: found for key, found in actions.items() if len(found) > 1}
+
+
+def _every_modal(owner: type) -> list[type]:
+    return [
+        found
+        for child in owner.__subclasses__()
+        if child.__module__.startswith("qbit_ops")
+        for found in (child, *_every_modal(child))
+    ]
+
+
+def test_no_context_gives_one_key_to_two_actions() -> None:
+    modals = _every_modal(QbitModal)
+    assert HelpScreen in modals
+    priority = {
+        binding.key: binding.action
+        for binding in Binding.make_bindings(QbitOpsTuiApp.BINDINGS)
+        if binding.priority
+    }
+
+    assert _bound_twice(QbitOpsTuiApp) == {}
+    for modal in modals:
+        assert _bound_twice(modal) == {}, modal.__name__
+        # An app priority key reaches every modal, ahead of its own. The
+        # exception is `escape`, which the app's action handles per modal.
+        for base in modal.__mro__:
+            for binding in Binding.make_bindings(
+                base.__dict__.get("BINDINGS", [])
+            ):
+                if binding.key in priority and binding.key != "escape":
+                    assert binding.action == priority[binding.key], (
+                        modal.__name__,
+                        binding.key,
+                    )
+
+
+async def test_f1_opens_no_second_help_above_a_covered_one() -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await pilot.press("f1")
+        await pilot.pause()
+        # A late result or the login form can land above the help.
+        app.push_screen(SortScreen(SortOrder()))
+        await pilot.pause()
+
+        await pilot.press("f1")
+        await pilot.pause()
+        assert isinstance(app.screen, SortScreen)
+        assert len(app.screen_stack) == 3
+
+
+async def test_details_read_under_the_help_show_after_it_closes() -> None:
+    torrent = make_torrent()
+    client = BlockingTrackerClient(
+        torrents=[torrent],
+        trackers_by_hash={
+            torrent["hash"]: [
+                {"url": "http://tracker.example/announce", "status": 2}
+            ]
+        },
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.press("f1")
+        await pilot.pause()
+        client.release_event(torrent["hash"]).set()
+        await _settle(app, pilot)
+
+        await pilot.press("f1")
+        await pilot.pause()
+        panel = app.screen.query_one(DetailsPanel)
+        shown = " ".join(str(part.content) for part in panel.query(Static))
+        assert "tracker.example" in shown, shown

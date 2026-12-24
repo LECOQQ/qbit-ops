@@ -375,7 +375,7 @@ what's pending, what's invalid, and what actually landed.
 |---|---|
 | ![Details for one torrent, trackers included](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/details.webp) | ![Frozen bulk-action preview](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/preview.webp) |
 
-Press `?` inside the TUI to see the available controls.
+Press `?` or `F1` inside the TUI to see the available controls; `/` or `,` opens the search.
 
 ## 🤖 Agent-ready (experimental)
 

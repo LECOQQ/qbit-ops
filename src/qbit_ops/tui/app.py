@@ -242,7 +242,10 @@ class QbitOpsTuiApp(App[None]):
         Binding("k", "cursor_up", "Navigate", show=False),
         Binding("down", "cursor_down", "Navigate", show=False),
         Binding("up", "cursor_up", "Navigate", show=False),
-        Binding("slash", "focus_search", "Search"),
+        # `,` needs no Shift on QWERTY, AZERTY or QWERTZ, where `/`
+        # often does. Not priority: an `Input` types it.
+        Binding("slash", "focus_search", "Search", key_display="/|,"),
+        Binding("comma", "focus_search", "Search", show=False),
         Binding("f", "open_filters", "Filters"),
         Binding("s", "open_sort", "Sort"),
         # priority=True: DataTable's own `enter` binding (select_cursor)
@@ -278,7 +281,11 @@ class QbitOpsTuiApp(App[None]):
         # no `fn` and no `alt` (excluded -- window managers intercept
         # it, see `modals/filters.py`).
         Binding("ctrl+o", "reconfigure", "Reconfigure"),
-        Binding("question_mark", "toggle_help", "Help"),
+        # No space in these displays: the command bar wraps at one.
+        Binding("question_mark", "toggle_help", "Help", key_display="?|F1"),
+        # priority=True: `f1` also opens the help from a text field and
+        # over a modal, where the bindings above do not reach.
+        Binding("f1", "toggle_help", "Help", show=False, priority=True),
         # priority=True so escape always wins over whatever has focus.
         Binding("escape", "dismiss_overlay", "Back", show=False, priority=True),
     ]
@@ -974,14 +981,14 @@ class QbitOpsTuiApp(App[None]):
         self._last_row_values.pop(torrent_hash, None)
 
     def _render_details_panels(self) -> None:
-        # `self.query()` only ever searches `App.default_screen` -- the
-        # Details modal's own `DetailsPanel` lives on whichever screen
-        # is currently on top of `screen_stack`, so this must query
-        # `self.screen` instead (a harmless no-op when nothing is open,
-        # since `DetailsPanel` no longer lives outside the modal).
+        # `self.query()` only ever searches `App.default_screen`: the
+        # Details modal's `DetailsPanel` is on a screen of the stack, not
+        # always the top one, since the help opens over it. A no-op when
+        # no modal is open.
         state = self.controller.state
-        for panel in self.screen.query(DetailsPanel):
-            panel.render_state(state, app_width=self.size.width)
+        for screen in self.screen_stack:
+            for panel in screen.query(DetailsPanel):
+                panel.render_state(state, app_width=self.size.width)
 
     # -- context-aware footer ---------------------------------------------
 
@@ -1255,6 +1262,7 @@ class QbitOpsTuiApp(App[None]):
 
         report = self.controller.build_explanation()
         if report is None:
+            self._close_help()
             self.pop_screen()
             self.notify("Torrent no longer available.", severity="warning")
             return
@@ -2194,6 +2202,7 @@ class QbitOpsTuiApp(App[None]):
         # where it is already `False`.
         self._instance_lists_requested = False
         self.needs_setup = False
+        self._close_help()
         self.pop_screen()
         wrote = f"Wrote {shown(written)}{private_mode_note()}."
         if self.controller.state.connection is ConnectionState.HALTED:
@@ -2264,8 +2273,18 @@ class QbitOpsTuiApp(App[None]):
         self.refresh_bindings()
 
     def action_toggle_help(self) -> None:
-        self.push_screen(HelpScreen())
+        # One help at most, even with another screen on top of it.
+        if isinstance(self.screen, HelpScreen):
+            self.pop_screen()
+        elif not any(isinstance(s, HelpScreen) for s in self.screen_stack):
+            self.push_screen(HelpScreen())
         self.refresh_bindings()
+
+    def _close_help(self) -> None:
+        """Drop a help on top, before a late result closes the screen
+        under it."""
+        if isinstance(self.screen, HelpScreen):
+            self.pop_screen()
 
     def action_dismiss_overlay(self) -> None:
         """Close a modal, return focus from a text input to the table,
