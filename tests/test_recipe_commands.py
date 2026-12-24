@@ -24,14 +24,24 @@ PAGES = sorted(
 )
 
 
+def _blocks(text: str, languages: str) -> str:
+    blocks = re.findall(rf"```(?:{languages})\n(.*?)```", text, re.DOTALL)
+    return "\n".join(blocks).replace("\\\n", " ")
+
+
 def _commands(page: Path) -> list[list[str]]:
-    blocks = re.findall(
-        r"```(?:bash|text)\n(.*?)```",
-        page.read_text(encoding="utf-8"),
-        re.DOTALL,
+    text = page.read_text(encoding="utf-8")
+    calls = re.findall(
+        r"(?:^|[ |])qbit-ops ([a-z].*)$",
+        _blocks(text, "bash|text"),
+        re.MULTILINE,
     )
-    script = "\n".join(blocks).replace("\\\n", " ")
-    calls = re.findall(r"(?:^|[ |])qbit-ops ([a-z].*)$", script, re.MULTILINE)
+    # A script names its action in a variable, and closes a command with shell
+    # syntax that is not part of it.
+    scripts = re.sub(r'"?\$[Aa]ction\b"?', "pause", _blocks(text, "sh|powershell"))
+    calls += re.findall(
+        r"(?:^|[ |(])qbit-ops ([a-z][^|;)\n]*)", scripts, re.MULTILINE
+    )
     return [shlex.split(call, comments=True) for call in calls]
 
 
