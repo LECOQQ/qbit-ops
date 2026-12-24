@@ -140,7 +140,8 @@ For a long-lived setup, see the
 The variables of a `.env` file belong to the instance its `QBIT_HOST` names.
 When the shell exports a `QBIT_HOST` for another instance, nothing of that
 file is used, its proxy and certificate settings included: export what the
-other instance needs, or give it a file of its own. See
+other instance needs, or give it a file of its own. A `QBIT_HOST` line that
+is empty or cannot be read counts the same way. See
 [Getting connected](COMMANDS.md#-getting-connected).
 
 ## ⌨️ Then turn on completion

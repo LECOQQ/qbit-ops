@@ -78,12 +78,18 @@ A file belongs to the host it names. When the shell exports a `QBIT_HOST` for
 another instance, nothing of that file is used, be it the user file,
 `QBIT_OPS_ENV_FILE` or the `.env` of the current directory: not the user,
 password or API key, and not its other variables, such as a proxy, a
-certificate bundle, the certificate check opt-out or a display setting.
-qbit-ops names on stderr what it leaves aside, never a value. If credentials
-are then missing, the error names the variables to export with the host. The
-scheme and the port are part of the instance, as written: `127.0.0.1:8080`
-and `http://127.0.0.1:8080` are not the same one. A file without a host
-applies to whatever host the shell gives.
+certificate bundle, the certificate check opt-out or a display setting. The
+file's `NO_PROXY` and certificate authority go with the rest, so a proxy
+exported by the shell applies to that connection.
+qbit-ops names on stderr the settings it knows and counts the others, never a
+value. If credentials are then missing, the error names the variables to
+export with the host. The scheme and the port are part of the instance, as
+written: `127.0.0.1:8080` and `http://127.0.0.1:8080` are not the same one.
+
+A file that names no host is not affected by this rule. A `QBIT_HOST` line
+that is empty or cannot be read is not that case: with a host exported,
+nothing of that file is used either. The rule compares each file with the
+shell only, not two files with each other.
 
 - 🔁 Migration: if you export `QBIT_HOST` and counted on a proxy, a
   certificate bundle or any other variable of a file that names another host,

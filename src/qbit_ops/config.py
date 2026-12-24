@@ -1,14 +1,17 @@
 """Load qBittorrent connection settings from the environment."""
 
 import os
+import re
+import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from dotenv import dotenv_values
 from dotenv.main import DotEnv
+from dotenv.parser import parse_stream
 
 from qbit_core.config import (
     ANY_CREDENTIALS,
@@ -42,14 +45,39 @@ _FILE_CHOOSERS = (
     "PYTHON_DOTENV_DISABLED",
 )
 _DOTENV_OFF = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED
+# A line that starts as a `QBIT_HOST` one, whatever follows the name.
+_HOST_LINE = re.compile(
+    rf"^[^\S\n]*(?:export[^\S\n]+)?['\"]?{HOST_VARIABLE}(?![\w.-])",
+    re.MULTILINE,
+)
+# The only names a warning spells out; any other is counted. What reads as a
+# name in a badly written file can be half of a secret.
+_SHOWN_NAMES = frozenset(
+    {
+        *PROJECT_ENV_VARIABLES,
+        "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+        "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+        "NETRC",
+    }
+)
 
 # The connection names of the working-directory `.env` the last pass left
 # unread because the shell provides some; whether
 # `take_ignored_connection_variables` said so already.
 _ignored_from_project: tuple[str, ...] = ()
 _ignored_reported = False
-# Per file for another instance than the exported one, the names the last
-# pass left aside; whether `take_ignored_connection_warning` said so already.
+# Per file whose QBIT_HOST does not name the exported instance, the names the
+# last pass left aside; whether `take_ignored_connection_warning` said so.
 _left_out: tuple[tuple[Path, tuple[str, ...]], ...] = ()
 _left_out_reported = False
 
@@ -75,8 +103,8 @@ class ConfigError(RuntimeError):
 
 
 class WithheldCredentialsError(ConfigError):
-    """The credentials of a file are left out, its host being another one
-    than the exported one. The message names no host and no value."""
+    """The credentials of a file are left out, its QBIT_HOST line not naming
+    the exported instance. The message names no host and no value."""
 
 
 def load_qbit_config() -> QbitConfig:
@@ -112,8 +140,9 @@ def load_qbit_config() -> QbitConfig:
         if withheld is not None:
             raise WithheldCredentialsError(
                 f"Missing required environment variable(s): {variables}. "
-                f"The exported {HOST_VARIABLE} names another instance than "
-                f"{withheld}, so the credentials of that file are not used. "
+                f"The {HOST_VARIABLE} line of {withheld} does not name the "
+                "exported instance, so the credentials of that file are not "
+                "used. "
                 f"Export them with {HOST_VARIABLE}, or unset "
                 f"{HOST_VARIABLE} to go back to the files." + stand_in
             )
@@ -195,15 +224,22 @@ class _Resolution:
     project_file: Path | None  # the `.env` of the current directory
     project_names: tuple[str, ...]  # connection names it supplied
     ignored: tuple[str, ...]  # connection names it carried, left unread
-    # The file whose credentials were left out, its host being another one.
+    # The file whose credentials were left out, `_leaves_aside` saying so.
     withheld: Path | None
     # Every name each such file would have supplied.
     left_out: tuple[tuple[Path, tuple[str, ...]], ...]
 
 
-def _names_another_instance(values: dict[str, str | None]) -> bool:
-    host = normalize_value(values.get(HOST_VARIABLE) or "")
-    return bool(host) and shell_host_contradicts(host)
+def _leaves_aside(
+    values: dict[str, str | None], unread_host_line: bool
+) -> bool:
+    """Whether an exported host rules a file out. One with no `QBIT_HOST`
+    line names no instance; an empty or unread line does not show that the
+    file is for the exported one."""
+    if not unread_host_line and HOST_VARIABLE not in values:
+        return False
+    host = "" if unread_host_line else values[HOST_VARIABLE] or ""
+    return shell_host_contradicts(host)
 
 
 def _resolve() -> _Resolution:
@@ -224,9 +260,10 @@ def _resolve() -> _Resolution:
     (QBIT_API_KEY, or QBIT_USER and QBIT_PASSWORD) filled in from the
     trusted user file -- silently redirecting them to another host.
 
-    A file whose QBIT_HOST names another instance than the exported one
-    supplies nothing at all: its credentials, certificate and proxy settings
-    belong to that instance. A file without a host names none.
+    With a host exported, a file whose QBIT_HOST names another instance, is
+    empty or cannot be read supplies nothing at all: its credentials,
+    certificate and proxy settings may belong to another instance. A file
+    with no QBIT_HOST line names none.
     """
     added: dict[str, str] = {}
     origin: dict[str, Path] = {}
@@ -279,10 +316,12 @@ def _resolve() -> _Resolution:
         # interpolation, and `PYTHON_DOTENV_DISABLED` turns it off.
         env_file = Path(explicit_env_file).expanduser()
         off = os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold()
-        read = DotEnv(env_file, encoding="utf-8", override=False)
-        with _readable(env_file):
-            values = {} if off in _DOTENV_OFF else read.dict()
-        take(env_file, values, True, _names_another_instance(values))
+        values, unread_host_line = (
+            ({}, False)
+            if off in _DOTENV_OFF
+            else _read_env_file(env_file, override=False)
+        )
+        take(env_file, values, True, _leaves_aside(values, unread_host_line))
     else:
         claimed = False
         user_env_file = get_user_env_file()
@@ -290,18 +329,17 @@ def _resolve() -> _Resolution:
             (os.environ.get(name) or "").strip()
             for name in CONNECTION_VARIABLES
         )
-        for env_file in _get_default_env_files():
+        for env_file in _default_files_to_read():
             if not env_file.is_file():
                 continue
             if env_file == user_env_file:
-                with _readable(env_file):
-                    values = dotenv_values(env_file)
-                elsewhere = _names_another_instance(values)
+                values, unread_host_line = _read_env_file(env_file)
+                elsewhere = _leaves_aside(values, unread_host_line)
             else:
                 project_file = env_file
-                values = _read_project_env(env_file)
+                values, unread_host_line = _read_project_env(env_file)
                 # Before its connection names are dropped, the host with them.
-                elsewhere = _names_another_instance(values)
+                elsewhere = _leaves_aside(values, unread_host_line)
                 if shell_provides_connection:
                     # A line without `=` carries nothing; `QBIT_USER=` does.
                     ignored += [
@@ -358,8 +396,42 @@ def _load_env_files() -> dict[str, str]:
     return values
 
 
-def _read_project_env(env_file: Path) -> dict[str, str | None]:
-    """The values of the working-directory `.env` that may be used.
+def _read_env_file(
+    env_file: Path, *, interpolate: bool = True, override: bool = True
+) -> tuple[dict[str, str | None], bool]:
+    """The values of `env_file`, and whether one of its lines starts as a
+    `QBIT_HOST` one without having been read as one: an open quote, stray
+    text, or a quote opened above it. Read once, as a pipe gives it once."""
+    with _readable(env_file):
+        text = _file_text(env_file)
+    values = DotEnv(
+        None,
+        stream=StringIO(text),
+        interpolate=interpolate,
+        override=override,
+    ).dict()
+    unread_host_line = any(
+        (binding.error or binding.key != HOST_VARIABLE)
+        and _HOST_LINE.search(binding.original.string)
+        for binding in parse_stream(StringIO(text))
+    )
+    return values, unread_host_line
+
+
+def _file_text(env_file: Path) -> str:
+    """The text of `env_file`; a path that is neither a file nor a pipe
+    holds nothing, as `dotenv` has it."""
+    try:
+        mode = env_file.stat().st_mode
+    except OSError:
+        return ""
+    if not (stat.S_ISREG(mode) or stat.S_ISFIFO(mode)):
+        return ""
+    return env_file.read_text(encoding="utf-8")
+
+
+def _read_project_env(env_file: Path) -> tuple[dict[str, str | None], bool]:
+    """`_read_env_file`, cut to what a working-directory `.env` may set.
 
     A working-directory `.env` belongs to whatever project the shell
     happens to be in. It may only set qbit-ops variables: `HTTP_PROXY`,
@@ -368,13 +440,12 @@ def _read_project_env(env_file: Path) -> dict[str, str | None]:
     variables into a value this process then sends credentials to, so it
     stays literal. Loading, `doctor` and `init` all read it through here.
     """
-    with _readable(env_file):
-        values = dotenv_values(env_file, interpolate=False)
+    values, unread_host_line = _read_env_file(env_file, interpolate=False)
     return {
         variable: value
         for variable, value in values.items()
         if variable in PROJECT_ENV_VARIABLES
-    }
+    }, unread_host_line
 
 
 @contextmanager
@@ -407,9 +478,9 @@ def take_ignored_connection_variables() -> tuple[str, ...]:
 
 def take_ignored_connection_warning() -> str | None:
     """What to say, once, about configuration left unused: the connection
-    names of the working directory's `.env`, and what a file for another
-    instance than the exported one holds. `None` when there is nothing to
-    say. Names only, never a value."""
+    names of the working directory's `.env`, and what a file holds whose
+    QBIT_HOST does not name the exported instance. `None` when there is
+    nothing to say. Known names and a count of the others, never a value."""
     global _left_out_reported
     sentences: list[str] = []
     names = take_ignored_connection_variables()
@@ -421,23 +492,21 @@ def take_ignored_connection_warning() -> str | None:
             f"together, or point {APP_ENV_FILE_VARIABLE} at a file."
         )
     if not _left_out_reported:
-        _left_out_reported = bool(_left_out)
         parts: list[str] = []
         for env_file, left_out in _left_out:
-            # A badly quoted value can be read as a name: show none that
-            # is not shaped like one.
-            shown = ", ".join(
-                name
-                for name in left_out
-                if name.isascii() and name.isidentifier()
-            )
-            if shown:
-                parts.append(f"{shown} in {env_file}")
+            listed = ", ".join(n for n in left_out if n in _SHOWN_NAMES)
+            others = sum(n not in _SHOWN_NAMES for n in left_out)
+            if others:
+                counted = f"{others} other{'s' if others > 1 else ''}"
+                listed = f"{listed} and {counted}" if listed else counted
+            if listed:
+                parts.append(f"{listed} in {env_file}")
+        _left_out_reported = bool(parts)
         if parts:
             sentences.append(
-                f"Not used, the exported {HOST_VARIABLE} naming another "
-                f"instance than the file's: {'; '.join(parts)}. Export what "
-                f"this instance needs, or unset {HOST_VARIABLE}."
+                f"Not used, the file's {HOST_VARIABLE} not naming the "
+                f"exported instance: {'; '.join(parts)}. Export what this "
+                f"instance needs, or unset {HOST_VARIABLE}."
             )
     return " ".join(sentences) or None
 
@@ -462,6 +531,17 @@ def _get_default_env_files() -> list[Path]:
         Path.cwd() / PROJECT_ENV_FILE,
         get_user_env_file(),
     ]
+
+
+def _default_files_to_read() -> list[Path]:
+    """The default env files, the user file alone when the current
+    directory's `.env` is that same file."""
+    project_file, user_file = _get_default_env_files()
+    try:
+        same = project_file.samefile(user_file)
+    except OSError:
+        same = False
+    return [user_file] if same else [project_file, user_file]
 
 
 def get_user_env_file() -> Path:
