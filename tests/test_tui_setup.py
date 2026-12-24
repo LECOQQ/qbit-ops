@@ -46,6 +46,7 @@ from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     _forget_project_env_history,
     get_user_env_file,
+    load_qbit_config,
 )
 from qbit_ops.tui import app as tui_app
 from qbit_ops.tui.app import (
@@ -719,6 +720,130 @@ async def test_the_form_tries_an_instance_without_what_a_file_set_for_another(
         assert tried == [seen]
         # Nothing was written: the instance in use keeps its setting.
         assert os.environ.get(name) == "1"
+
+
+def _type_new_instance(app: QbitOpsTuiApp) -> None:
+    screen = _form(app)
+    screen.query_one("#setup-host", Input).value = NEW_HOST
+    screen.query_one("#setup-user", Input).value = NEW_USER
+    screen.query_one("#setup-password", Input).value = NEW_PASSWORD
+
+
+@pytest.mark.parametrize("unreachable", [False, True], ids=["up", "down"])
+async def test_nothing_reaches_the_instance_in_use_while_another_is_tried(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unreachable: bool,
+) -> None:
+    name = "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE"
+    monkeypatch.setenv(name, "")
+    monkeypatch.delenv(name)
+    _forget_project_env_history()
+    isolated_target.parent.mkdir(parents=True, exist_ok=True)
+    isolated_target.write_text(
+        render_env_file(QbitConfig(OLD_HOST, "o", "p")) + f"{name}=1\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("qbit_ops.tui.app.GRAPH_SAMPLE_INTERVAL_SECONDS", 0.02)
+    release = _held_event()
+    tried: list[str | None] = []
+
+    def _try(config: QbitConfig) -> Any:
+        tried.append(os.environ.get(name))
+        assert release.wait(timeout=WAIT_TIMEOUT), "test deadlocked"
+        tried.append(os.environ.get(name))
+        raise QbitConnectionError(UNREACHABLE)
+
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", _try
+    )
+    logins: list[None] = []
+    clients: list[FakeQbitClient] = []
+
+    def _in_use() -> FakeQbitClient:
+        # As the real factory does, which reads the files at each login.
+        load_qbit_config()
+        logins.append(None)
+        if unreachable:
+            raise QbitConnectionError(UNREACHABLE)
+        clients.append(FakeQbitClient())
+        return clients[-1]
+
+    def _sent() -> int:
+        return len(logins) + sum(len(client.calls) for client in clients)
+
+    app = QbitOpsTuiApp(
+        client_factory=_in_use,
+        host=OLD_HOST,
+        refresh_interval=0.02,
+        needs_setup=False,
+    )
+    ticks = {"refresh": 0, "sample": 0}
+    for method, key in (
+        ("_start_periodic_refresh", "refresh"),
+        ("_start_rate_sample", "sample"),
+    ):
+        setattr(app, method, _counted(getattr(app, method), ticks, key))
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: _sent() > 0)
+        await pilot.press("ctrl+o")
+        await _wait_for(pilot, lambda: _form_ready(app))
+        _type_new_instance(app)
+        await pilot.pause()
+        _form(app).query_one("#setup-save", Button).press()
+        await _wait_for(pilot, lambda: bool(tried))
+
+        before = _sent()
+        goal = {key: seen + 5 for key, seen in ticks.items()}
+        await _wait_for(
+            pilot, lambda: all(ticks[key] >= goal[key] for key in goal)
+        )
+        await pilot.pause(0.05)
+        assert _sent() == before
+
+        release.set()
+        await _wait_for(pilot, lambda: _sent() > before)
+
+    assert tried == [None, None]
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["waited", "left"])
+async def test_the_try_starts_once_the_request_under_way_is_over(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch, left: bool
+) -> None:
+    _write_existing_env_file(isolated_target)
+    attempts = _connection(monkeypatch)
+    answer = _held_event()
+    asked = threading.Event()
+
+    class _Slow(FakeQbitClient):
+        def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+            asked.set()
+            assert answer.wait(timeout=WAIT_TIMEOUT), "test deadlocked"
+            return super().sync_maindata(rid)
+
+    client = _Slow()
+    app, _ = _running_app([client])
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, asked.is_set)
+        await pilot.press("ctrl+o")
+        await _wait_for(pilot, lambda: _form_ready(app))
+        _type_new_instance(app)
+        await pilot.pause()
+        _form(app).query_one("#setup-save", Button).press()
+        await pilot.pause(0.1)
+        assert attempts == []
+
+        if left:
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app._setup_screen() is None
+        answer.set()
+        await _settle(app, pilot)
+
+        assert len(attempts) == (0 if left else 1)
 
 
 async def test_escaping_a_reconfigure_drops_a_stale_test_result(

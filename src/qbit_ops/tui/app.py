@@ -483,9 +483,12 @@ class QbitOpsTuiApp(App[None]):
         # account for, even if nothing is asked of qBittorrent for it.
         tick = self.controller.open_rate_slot()
         self._render_overview()
-        if self._sample_worker is not None and self._sample_worker.is_running:
-            # An instance slower than a second: this tick asks nothing
-            # and its slot stays unmeasured, which is the truth.
+        if self._testing_connection() or (
+            self._sample_worker is not None and self._sample_worker.is_running
+        ):
+            # An instance slower than a second, or the form is trying a
+            # connection: this tick asks nothing and its slot stays
+            # unmeasured, which is the truth.
             return
         self._sample_tick = tick
         generation = self.controller.connection_generation
@@ -527,8 +530,11 @@ class QbitOpsTuiApp(App[None]):
         Coalesces rather than queues: a tick that fires while the
         previous refresh (or a mutation) is still in flight is skipped,
         not deferred -- `action_apply_plan` triggers a refresh
-        explicitly right after a mutation completes instead.
+        explicitly right after a mutation completes instead. None runs
+        while the form is trying a connection.
         """
+        if self._testing_connection():
+            return
         if (
             self._refresh_worker is not None
             and not self._refresh_worker.is_finished
@@ -2117,10 +2123,7 @@ class QbitOpsTuiApp(App[None]):
             self._complete_setup(config, force=True)
             return
 
-        if (
-            self._setup_worker is not None
-            and not self._setup_worker.is_finished
-        ):
+        if self._testing_connection():
             return
 
         self._setup_config = config
@@ -2132,12 +2135,27 @@ class QbitOpsTuiApp(App[None]):
             exit_on_error=False,
         )
 
-    def _setup_worker_body(self) -> ConnectionAttempt:
+    def _testing_connection(self) -> bool:
+        """Whether a try of the form is under way, a left one included."""
+        return (
+            self._setup_worker is not None
+            and not self._setup_worker.is_finished
+        )
+
+    def _setup_worker_body(self) -> ConnectionAttempt | None:
         """Run on a background thread: one login attempt, never raises
-        for a recognized unreachable/rejected instance."""
-        assert self._setup_config is not None
-        with without_settings_of_another_instance(self._setup_config.host):
-            return try_connection(self._setup_config)
+        for a recognized unreachable/rejected instance.
+
+        What is held aside for it is so for the whole process, so no
+        request of the instance in use runs meanwhile: the one under way
+        ends first. `None` when the form was left before that.
+        """
+        with self.controller.requests_held_back():
+            config = self._setup_config
+            if config is None:
+                return None
+            with without_settings_of_another_instance(config.host):
+                return try_connection(config)
 
     def _on_setup_worker_state_changed(
         self, event: Worker.StateChanged
@@ -2156,14 +2174,15 @@ class QbitOpsTuiApp(App[None]):
                 )
             return
         config = self._setup_config
+        attempt = cast("ConnectionAttempt | None", event.worker.result)
         if (
             event.state is not WorkerState.SUCCESS
             or screen is None
             or config is None
+            or attempt is None
         ):
             return
 
-        attempt = cast(ConnectionAttempt, event.worker.result)
         reasons: list[str] = []
         if not attempt.ok:
             reasons.append(attempt.detail or "Connection failed.")
