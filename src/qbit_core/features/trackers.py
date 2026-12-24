@@ -216,6 +216,12 @@ def tracker_message_sanitizer(
     return sanitize
 
 
+_KNOWN_PARAMETERS = frozenset(
+    "auth authkey compact hash info_hash passkey peer_id port secret token "
+    "torrent_pass user".split()
+)
+
+
 @dataclass(frozen=True)
 class SafeTrackerIdentity:
     """A tracker announce URL reduced to secret-free structural fields.
@@ -223,7 +229,8 @@ class SafeTrackerIdentity:
     `path_shape` never reveals path content: every non-empty segment
     becomes a uniform `<secret>` placeholder, since qbit-ops cannot
     reliably distinguish a fixed path element from a secret one.
-    `query_keys` carries parameter names only, never values.
+    `query_keys` carries the parameter names it knows, never a value; any
+    other name reads `<secret>`.
     """
 
     identity: str
@@ -283,10 +290,16 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
     named_query_segments = "&".join(
         segment for segment in parsed.query.split("&") if "=" in segment
     )
+    # A key can sit where a name goes (`?KEY=1`): only a known word is shown,
+    # or three characters at most, which cannot be a key.
     query_keys = tuple(
         sorted(
             {
-                key
+                (
+                    key
+                    if len(key) <= 3 or key.lower() in _KNOWN_PARAMETERS
+                    else "<secret>"
+                )
                 for key, _value in parse_qsl(
                     named_query_segments, keep_blank_values=True
                 )

@@ -259,6 +259,28 @@ def test_describe_tracker_url_query_keys_excludes_a_leading_bare_token() -> (
     assert safe.query_keys == ("x",)
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        f"{SECRET_PASSKEY}=1",
+        f"{SECRET_PASSKEY}=",
+        f"{SECRET_PASSKEY}==",
+        "0123456789abcdef0123456789abcdef=1",
+        "abcdefghijkl==",
+        "abcdefghijkl=1",
+        "%41bc123=1",
+    ],
+)
+def test_describe_tracker_url_names_only_a_known_parameter(
+    query: str,
+) -> None:
+    safe = describe_tracker_url(
+        f"https://tracker.example/announce?{query}&info_hash=1"
+    )
+
+    assert safe.query_keys == ("<secret>", "info_hash")
+
+
 def test_describe_tracker_url_query_keys_still_reports_a_blank_value() -> None:
     """The fix must not regress the legitimate case: `passkey=` (a real
     name with a blank value) still reports `passkey` as a key."""
