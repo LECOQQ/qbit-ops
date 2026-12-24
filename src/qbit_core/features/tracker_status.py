@@ -25,8 +25,8 @@ from qbit_core.features.trackers import (
     TrackerHealth,
     classify_raw_tracker_status,
     compute_tracker_aggregate_health,
-    sanitize_tracker_text,
     tracker_host_or_none,
+    tracker_message_sanitizer,
 )
 from qbit_core.qbit.fields import get_field_as_string, get_raw_tracker_status
 from qbit_core.shared.inspection import select_and_inspect
@@ -322,6 +322,7 @@ def collect_tracker_status(
 
         torrent = inspected.snapshot
         identities_for_torrent: set[str] = set()
+        sanitize = tracker_message_sanitizer(inspected.raw_trackers)
         for raw_tracker in inspected.raw_trackers:
             url = get_field_as_string(raw_tracker, "url")
             if url == "" or _is_pseudo_tracker_url(url):
@@ -338,9 +339,7 @@ def collect_tracker_status(
             raw_status = get_raw_tracker_status(raw_tracker)
             health, enabled = classify_raw_tracker_status(raw_status)
             raw_message = get_field_as_string(raw_tracker, "msg")
-            message = (
-                sanitize_tracker_text(raw_message) if raw_message else None
-            )
+            message = sanitize(raw_message) if raw_message else None
 
             observation = TrackerEndpointObservation(
                 torrent_hash=torrent.hash,

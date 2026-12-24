@@ -3,7 +3,11 @@
 import pytest
 
 from qbit_core.errors import InvalidInputError
-from qbit_core.features.torrents import build_torrent_filter
+from qbit_core.features.explain import explain_torrent
+from qbit_core.features.torrents import (
+    build_torrent_filter,
+    get_safe_tracker_details,
+)
 from qbit_core.features.tracker_status import (
     TrackerHealth,
     TrackerSortField,
@@ -15,7 +19,10 @@ from qbit_core.features.tracker_status import (
     tracker_status_report_to_csv_rows,
     tracker_status_report_to_dict,
 )
-from qbit_core.features.trackers import normalize_tracker_host
+from qbit_core.features.trackers import (
+    inspect_tracker,
+    normalize_tracker_host,
+)
 from qbit_core.shared.sorting import SortDirection
 from qbit_ops.cli.wording import cli_message
 from tests.support import FakeQbitClient, make_torrent
@@ -868,3 +875,91 @@ def test_parse_tracker_sort_field_rejects_unknown_and_lists_all_five() -> None:
     assert "Unknown --sort value 'host'" in message
     for field in TrackerSortField:
         assert field.value in message
+
+
+# --- A message that echoes a value of the torrent's tracker URLs ------------
+
+_BARE_KEY = "UNMISTAKABLE-BARE-KEY-2412"
+_SLASHED_KEY = "UNMISTAKABLE/SLASHED=KEY"
+_SLASHED_URL = (
+    "https://tracker.example/announce?key=UNMISTAKABLE%2FSLASHED%3DKEY"
+)
+
+
+def _every_surface(trackers: list[dict[str, object]]) -> tuple[object, ...]:
+    """What the core hands to a surface for a torrent with `trackers`."""
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=HASH_A, name="T1", state="stalledDL", progress=0.4
+            )
+        ],
+        trackers_by_hash={HASH_A: trackers},
+    )
+    return (
+        explain_torrent(client, HASH_A),
+        collect_tracker_status(client, build_torrent_filter()),
+        inspect_tracker(client, tracker="tracker.example"),
+        get_safe_tracker_details(trackers),
+    )
+
+
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        (f"https://tracker.example/announce/{_BARE_KEY}", _BARE_KEY),
+        (f"https://tracker.example/{_BARE_KEY}/announce", _BARE_KEY),
+        (f"https://tracker.example/announce?passkey={_BARE_KEY}", _BARE_KEY),
+        (f"https://tracker.example/announce?{_BARE_KEY}", _BARE_KEY),
+        (f"https://user:{_BARE_KEY}@tracker.example/announce", _BARE_KEY),
+        (f"https://{_BARE_KEY}@tracker.example/announce", _BARE_KEY),
+        (f"udp://tracker.example/announce#{_BARE_KEY}", _BARE_KEY),
+        (_SLASHED_URL, _SLASHED_KEY),
+        (_SLASHED_URL, "unmistakable%2fslashed%3dkey"),
+    ],
+)
+def test_a_message_echoing_a_value_of_the_url_is_masked(
+    url: str, key: str
+) -> None:
+    trackers = [{"url": url, "status": 4, "msg": f"unknown key {key}, retry"}]
+
+    seen = repr(_every_surface(trackers))
+
+    assert key not in seen
+    assert seen.count("unknown key <secret>, retry") >= 3
+
+
+def test_a_value_of_one_tracker_url_is_masked_in_another_message() -> None:
+    trackers: list[dict[str, object]] = [
+        {"url": f"https://off.example/{_BARE_KEY}/announce", "status": 2},
+        {
+            "url": "https://tracker.example/announce",
+            "status": 4,
+            "msg": f"unknown key {_BARE_KEY}",
+        },
+    ]
+
+    assert _BARE_KEY not in repr(_every_surface(trackers))
+
+
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        ("https://tracker.example/announce", 1),
+        ("https://tracker.example/announce.php?compact=1", 1),
+        ("http://[::1/announce", 1),
+        ("", 0),
+        (None, 0),
+    ],
+    ids=repr,
+)
+def test_a_message_keeps_the_words_no_url_hides(
+    url: object, kept: int
+) -> None:
+    trackers = [{"url": url, "status": 4, "msg": "announce.php: compact"}]
+
+    details = get_safe_tracker_details(trackers)
+
+    assert [detail["message"] for detail in details] == (
+        ["announce.php: compact"] * kept
+    )

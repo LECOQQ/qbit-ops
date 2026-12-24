@@ -5,16 +5,19 @@ primitives defined here (`redact_tracker_identity`,
 `normalize_tracker_host`, `describe_tracker_url`,
 `sanitize_tracker_text`) before rendering anything derived from a
 tracker announce URL or tracker-provided message. Sanitization is
-always structural (strip anything shaped like a credential-bearing
-URL), never specific to a known password or passkey value.
+structural (strip anything shaped like a credential-bearing URL) and
+never relies on a configured password or passkey. A tracker-provided
+message goes through `tracker_message_sanitizer`, which also masks the
+values its torrent's own tracker URLs carry.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import cache
 from typing import Any, Literal
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from qbit_core.errors import RefusalCode
 from qbit_core.qbit.client import failure_text
@@ -58,6 +61,7 @@ __all__ = [
     "redact_tracker_identity",
     "sanitize_tracker_text",
     "tracker_host_or_none",
+    "tracker_message_sanitizer",
 ]
 
 TrackerMatchMode = Literal["exact", "without-query"]
@@ -136,6 +140,68 @@ def sanitize_tracker_text(text: str) -> str:
     sanitized = _PERCENT_ENCODED_URL_PATTERN.sub("<redacted-url>", sanitized)
     sanitized = _BARE_USERINFO_PATTERN.sub("<redacted-userinfo>", sanitized)
     return sanitized.strip()
+
+
+# A shorter value is a word or a flag more often than a credential, and
+# masking it would garble the message.
+_MASKED_MIN_LENGTH = 8
+_ANNOUNCE_PATHS = frozenset({"announce", "announce.php", "scrape.php"})
+
+
+def _url_values(url: str) -> list[str]:
+    """The parts of a tracker URL that may hold a credential.
+
+    Split by hand: a URL that `urlsplit` refuses still has its parts masked.
+    """
+    _, separator, rest = url.strip().partition("://")
+    rest = rest if separator else url.strip()
+    netloc = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    before_fragment, _, fragment = rest[len(netloc) :].partition("#")
+    path, _, query = before_fragment.partition("?")
+    userinfo = netloc.rpartition("@")[0]
+    values = [userinfo, *userinfo.split(":"), fragment]
+    for part in (*path.split("/"), *query.split("&")):
+        _, _, value = part.partition("=")
+        # A trailing `=` is padding, not the name of a parameter.
+        values.append(value if value.strip("=") else part)
+    return values
+
+
+def tracker_message_sanitizer(
+    trackers: Iterable[Any],
+) -> Callable[[str], str]:
+    """`sanitize_tracker_text` for the messages of one torrent's trackers.
+
+    A tracker may echo a passkey back outside any URL, so the values found
+    in the torrent's own tracker URLs are masked too. Nothing is parsed
+    until a message needs it.
+    """
+    urls = [get_field_as_string(tracker, "url") for tracker in trackers]
+
+    @cache
+    def url_values() -> re.Pattern[str] | None:
+        values = {
+            form
+            for url in urls
+            for value in _url_values(url)
+            for form in (value, unquote(value))
+            if len(form) >= _MASKED_MIN_LENGTH
+            and form.lower() not in _ANNOUNCE_PATHS
+        }
+        if not values:
+            return None
+        # Longest first, so that no value leaves the tail of another.
+        longest_first = sorted(values, key=len, reverse=True)
+        return re.compile(
+            "|".join(map(re.escape, longest_first)), re.IGNORECASE
+        )
+
+    def sanitize(message: str) -> str:
+        text = sanitize_tracker_text(message)
+        pattern = url_values()
+        return pattern.sub("<secret>", text) if pattern else text
+
+    return sanitize
 
 
 @dataclass(frozen=True)
@@ -643,6 +709,7 @@ def inspect_tracker(
         active_tracker_count = inspected.tracker_count
 
         matching_endpoints: list[dict[str, Any]] = []
+        sanitize = tracker_message_sanitizer(raw_trackers)
         for raw_tracker in raw_trackers:
             url = get_field_as_string(raw_tracker, "url")
             if url == "":
@@ -655,9 +722,7 @@ def inspect_tracker(
             raw_status = get_raw_tracker_status(raw_tracker)
             health, enabled = classify_raw_tracker_status(raw_status)
             raw_message = get_field_as_string(raw_tracker, "msg")
-            message = (
-                sanitize_tracker_text(raw_message) if raw_message else None
-            )
+            message = sanitize(raw_message) if raw_message else None
 
             matching_endpoints.append(
                 {
