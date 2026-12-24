@@ -379,9 +379,16 @@ def print_error(message: str, *, keep_layout: bool = False) -> None:
     qbit-ops composes itself on several lines, whose third-party parts
     are already neutralized at composition.
     """
-    text = literal(sanitize_tracker_text(message), keep_layout=keep_layout)
     err_console.print(
-        _highlighted(Text.assemble(("✗ ERROR", "bold red"), " ", text))
+        _highlighted(
+            Text.assemble(
+                ("✗ ERROR", "bold red"),
+                " ",
+                literal(
+                    sanitize_tracker_text(message), keep_layout=keep_layout
+                ),
+            )
+        )
     )
 
 
