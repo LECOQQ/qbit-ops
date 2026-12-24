@@ -89,7 +89,7 @@ from qbit_ops.app_services import (
     collect_tui_refresh,
     create_qbit_client,
 )
-from qbit_ops.config import ConfigError
+from qbit_ops.config import ConfigError, describe_config_error
 from qbit_ops.tui.state_colours import CAUTION, FAILURE
 
 TuiBulkAction = Literal[
@@ -563,8 +563,8 @@ def connection_policy(
             return ConnectionPolicy(
                 logs_in=False,
                 offers_apply=False,
-                banner=f"[bold {FAILURE}]Configuration invalid"
-                f"[/bold {FAILURE}] -- fix .env and restart, or press ctrl+o.",
+                banner=f"[bold {FAILURE}]{detail}[/bold {FAILURE}] "
+                "-- fix it and restart, or press ctrl+o.",
             )
         case ConnectionState.HALTED:
             return ConnectionPolicy(
@@ -1038,7 +1038,7 @@ class TuiController:
                 AppError(
                     category=ErrorCategory.CONFIGURATION,
                     code="configuration_invalid",
-                    message=failure_text(error),
+                    message=sanitize_tracker_text(describe_config_error(error)),
                 )
             )
             return

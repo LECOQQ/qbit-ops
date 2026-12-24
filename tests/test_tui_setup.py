@@ -40,11 +40,14 @@ from qbit_core.features.connection_setup import (
     ConnectionAttempt,
     render_env_file,
 )
+from qbit_core.features.trackers import make_control_characters_visible
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
+    ConfigError,
     _forget_project_env_history,
+    describe_config_error,
     get_user_env_file,
     load_qbit_config,
 )
@@ -844,6 +847,55 @@ async def test_the_try_starts_once_the_request_under_way_is_over(
         await _settle(app, pilot)
 
         assert len(attempts) == (0 if left else 1)
+
+
+async def test_the_banner_says_what_the_command_line_says_of_a_broken_file(
+    isolated_target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / "broken\x1b.env"
+    env_file.write_text(
+        f"QBIT_HOST={OLD_HOST}\nQBIT_USER={USER}\n"
+        f"QBIT_PASSWORD={PASSWORD}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+
+    def _factory() -> FakeQbitClient:
+        load_qbit_config()
+        return FakeQbitClient()
+
+    app = QbitOpsTuiApp(
+        client_factory=_factory,
+        host=OLD_HOST,
+        refresh_interval=LARGE_INTERVAL,
+        needs_setup=False,
+    )
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        env_file.write_bytes(b"\xff")
+        app.controller.reset_connection(OLD_HOST)
+        app._start_periodic_refresh()
+        # Not `_settle`: it raises on the failed refresh itself.
+        await _wait_for(
+            pilot,
+            lambda: (
+                app.controller.state.connection is ConnectionState.CONFIG_FAILED
+            ),
+        )
+        await _wait_for(
+            pilot, lambda: not any(w.is_running for w in app.workers)
+        )
+        await pilot.pause()
+
+        with pytest.raises(ConfigError) as failure:
+            load_qbit_config()
+        said = make_control_characters_visible(
+            describe_config_error(failure.value)
+        )
+        assert "broken\\x1b.env" in said
+        assert said in _banner(app)
+        assert "\x1b" not in _banner(app)
 
 
 async def test_escaping_a_reconfigure_drops_a_stale_test_result(
