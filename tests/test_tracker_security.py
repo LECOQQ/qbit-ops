@@ -949,6 +949,34 @@ def test_replace_passkey_says_when_no_url_holds_the_old_key(
     _assert_no_key(result)
 
 
+def test_replace_passkey_interrupted_says_how_far_it_got(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    class _Interrupted(FakeQbitClient):
+        def torrents_edit_tracker(
+            self, torrent_hash: str, original_url: str, new_url: str
+        ) -> None:
+            if self.edited_trackers:
+                raise KeyboardInterrupt
+            super().torrents_edit_tracker(torrent_hash, original_url, new_url)
+
+    client = _client_holding_the_old_key(_Interrupted)
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin", "--no-dry-run"]
+        + ["--yes"],
+        input=f"{OLD_KEY}\n{NEW_KEY}\n",
+    )
+
+    assert result.exit_code == 130, result.output
+    shown = " ".join(result.output.split())
+    assert "1 of 2 torrent(s) were updated" in shown
+    assert "same command again" in shown
+    _assert_no_key(result)
+
+
 def _assert_no_key(result: object) -> None:
     text = f"{result.output} {result.exception!r}".lower()  # type: ignore[attr-defined]
     for key in (OLD_KEY, NEW_KEY):

@@ -1280,6 +1280,9 @@ def replace_tracker_passkey_command(
             apply_tracker_passkey_replacement(client, plan)
         except RuntimeError as error:
             error_boundary.fail(cli_message(error))
+        except KeyboardInterrupt as interrupt:
+            rendering.print_warning(str(interrupt))
+            raise
 
     applied = run_mutation(
         operation=MutationOperation.TRACKERS_REPLACE_PASSKEY,
