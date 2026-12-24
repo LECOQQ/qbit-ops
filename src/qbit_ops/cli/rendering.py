@@ -185,6 +185,15 @@ def is_interactive_terminal() -> bool:
     return err_console.is_terminal
 
 
+def input_is_a_terminal() -> bool:
+    """Report whether stdin is a TTY, a seam like the one above.
+
+    A hidden prompt reads the terminal even when stdin is a pipe, so a
+    command expecting piped secrets would wait for them to be typed.
+    """
+    return sys.stdin.isatty()
+
+
 class OutputFormat(StrEnum):
     """Expose the shared machine/human output formats for read commands."""
 
@@ -2382,15 +2391,31 @@ def passkey_summary_rows(
     Deliberately excludes every field derived from `change.stale_urls`:
     only counts ever reach this summary.
     """
-    return {
+    rows: dict[str, Any] = {
         "scanned": plan.scanned,
         "matched": plan.matched,
         "matched_source": plan.matched_source,
         "already_up_to_date": plan.already_up_to_date,
         "modified": len(plan.changes),
         "replaced_urls": plan.replaced_url_count,
-        "status": status,
     }
+    if plan.not_covered is not None:
+        rows["not_covered"] = plan.not_covered
+    rows["status"] = status
+    return rows
+
+
+def print_passkey_forms(plan: PasskeyReplacementPlan) -> None:
+    """Print the URL forms holding the old passkey, every secret masked."""
+    if not plan.forms:
+        return
+
+    print_table(
+        "Tracker URL forms",
+        ["Form", "Torrents"],
+        [[form.form, str(form.torrent_count)] for form in plan.forms],
+        fold_columns={"Form"},
+    )
 
 
 def print_passkey_details(

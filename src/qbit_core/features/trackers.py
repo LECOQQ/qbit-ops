@@ -16,7 +16,7 @@ from enum import StrEnum
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from qbit_core.errors import RefusalCode
+from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import (
     get_field_as_string,
@@ -28,10 +28,12 @@ from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.selection import SelectionRequest
 
 __all__ = [
+    "PASSKEY_MIN_LENGTH",
     "PASSKEY_PLACEHOLDER",
     "AmbiguousSourceError",
     "PasskeyReplacementChange",
     "PasskeyReplacementPlan",
+    "PasskeyUrlForm",
     "SafeTrackerIdentity",
     "TrackerAdditionChange",
     "TrackerAdditionPlan",
@@ -45,12 +47,15 @@ __all__ = [
     "apply_tracker_passkey_replacement",
     "apply_tracker_removal",
     "apply_tracker_replacement",
+    "check_passkey_pair",
+    "check_passkey_template",
     "describe_tracker_url",
     "export_tracker_state",
     "fill_passkey_template",
     "inspect_tracker",
     "make_control_characters_visible",
     "normalize_tracker_host",
+    "plan_passkey_rotation",
     "plan_tracker_addition",
     "plan_tracker_passkey_replacement",
     "plan_tracker_removal",
@@ -426,11 +431,21 @@ class PasskeyReplacementChange:
 
 
 @dataclass(frozen=True)
-class PasskeyReplacementPlan:
-    """Plan for `plan_tracker_passkey_replacement`.
+class PasskeyUrlForm:
+    """One shape of URL holding the old passkey, every secret masked."""
 
-    Never carries the raw new passkey or new URLs outside of each
-    change's `stale_urls` (see `PasskeyReplacementChange`).
+    form: str
+    torrent_count: int
+
+
+@dataclass(frozen=True)
+class PasskeyReplacementPlan:
+    """Plan for `plan_tracker_passkey_replacement` or `plan_passkey_rotation`.
+
+    Never carries a raw passkey or new URL outside of `passkeys` and each
+    change's `stale_urls`, both kept out of `repr`. A template plan has no
+    `forms`; a rotation has no `tracker_template`, and its `not_covered`
+    is `None`.
     """
 
     tracker_template: str = field(repr=False)
@@ -439,6 +454,10 @@ class PasskeyReplacementPlan:
     matched_source: int
     already_up_to_date: int
     changes: tuple[PasskeyReplacementChange, ...]
+    forms: tuple[PasskeyUrlForm, ...] = ()
+    # Torrents with a URL on the template's host that the template misses.
+    not_covered: int | None = None
+    passkeys: tuple[str, ...] = field(default=(), repr=False)
 
     @property
     def replaced_url_count(self) -> int:
@@ -464,6 +483,8 @@ def redact_tracker_identity(url: str) -> str:
     parseable = stripped if "://" in stripped else f"//{stripped}"
     parsed = urlsplit(parseable)
     host = (parsed.hostname or "").lower()
+    if ":" in host:
+        host = f"[{host}]"
     netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
     if parsed.scheme:
         return f"{parsed.scheme}://{netloc}"
@@ -1131,6 +1152,274 @@ def fill_passkey_template(template: str, passkey: str) -> str:
     return _build_path_passkey_url(stripped_template, position, passkey)
 
 
+# Longer than any word of an announce URL (`announce`, `torrents`), any
+# scheme and any port; private tracker keys run from 16 characters up.
+PASSKEY_MIN_LENGTH = 10
+
+_PASSKEY_PATTERN = re.compile(r"[A-Za-z0-9_~-]+")
+_PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
+# Path words a masked form may show: anything else can be a secret.
+_SHOWN_PATH_WORDS = frozenset({"announce", "announce.php", "tracker"})
+
+
+def check_passkey_template(template: str) -> None:
+    """Refuse a template that `replace-passkey` cannot read.
+
+    Raises `InvalidInputError`, never quoting the template: it may hold a
+    key typed by mistake.
+    """
+    try:
+        parsed = urlsplit(template.strip())
+        parsed.port  # noqa: B018 - raises on an unreadable port
+        _parse_passkey_template(template)
+        readable = bool(parsed.scheme and parsed.hostname)
+    except (RuntimeError, ValueError):
+        readable = False
+
+    if not readable:
+        raise InvalidInputError(
+            "The tracker template must be a tracker URL with one "
+            f"'{PASSKEY_PLACEHOLDER}' placeholder, as a query parameter "
+            "value or as a full path segment."
+        )
+
+
+def check_passkey_pair(old_passkey: str, new_passkey: str) -> None:
+    """Refuse keys that `plan_passkey_rotation` cannot replace safely.
+
+    Raises `InvalidInputError`, never quoting either key.
+    """
+    for label, passkey in (("old", old_passkey), ("new", new_passkey)):
+        if not _PASSKEY_PATTERN.fullmatch(passkey):
+            raise InvalidInputError(
+                f"The {label} passkey must be one word of letters, digits, "
+                "'-', '_' or '~': no blank, separator or control character."
+            )
+        if len(passkey) < PASSKEY_MIN_LENGTH:
+            raise InvalidInputError(
+                f"The {label} passkey is too short to be one: at least "
+                f"{PASSKEY_MIN_LENGTH} characters."
+            )
+
+    # A second run would find the old key again, inside the new one.
+    if _passkey_spans(new_passkey, old_passkey):
+        raise InvalidInputError(
+            "The new passkey is the old one, or holds it as a part."
+        )
+
+
+def _ends_a_word(url: str, index: int) -> bool:
+    """Tell whether a key may start at `index`: a separator comes before."""
+    if index == 0:
+        return True
+    escape = url[max(index - 3, 0) : index]
+    if _PERCENT_ESCAPE.fullmatch(escape):
+        return not chr(int(escape[1:], 16)).isalnum()
+    return not url[index - 1].isalnum() and url[index - 1] != "%"
+
+
+def _starts_a_word(url: str, index: int) -> bool:
+    """Tell whether a key may end at `index`: a separator comes after."""
+    if index == len(url):
+        return True
+    escape = url[index : index + 3]
+    if _PERCENT_ESCAPE.fullmatch(escape):
+        return not chr(int(escape[1:], 16)).isalnum()
+    return not url[index].isalnum()
+
+
+def _passkey_spans(url: str, passkey: str) -> list[tuple[int, int]]:
+    """Locate a key where it stands alone between separators, case exact."""
+    spans: list[tuple[int, int]] = []
+    start = url.find(passkey)
+    while start != -1:
+        end = start + len(passkey)
+        if _ends_a_word(url, start) and _starts_a_word(url, end):
+            spans.append((start, end))
+            start = url.find(passkey, end)
+        else:
+            start = url.find(passkey, start + 1)
+    return spans
+
+
+def _replace_spans(
+    text: str, spans: list[tuple[int, int]], replacement: str
+) -> str:
+    pieces: list[str] = []
+    copied = 0
+    for start, end in spans:
+        pieces.extend((text[copied:start], replacement))
+        copied = end
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
+def _hide_passkeys(text: str, passkeys: tuple[str, ...]) -> str:
+    """Mask every occurrence of each key, whatever its case or neighbours."""
+    for passkey in passkeys:
+        text = re.sub(re.escape(passkey), "<secret>", text, flags=re.IGNORECASE)
+    return text
+
+
+def _masked_token(token: str, passkeys: tuple[str, ...]) -> str:
+    """Show a key as `<key>`, a number as `<n>`, the unknown as `<secret>`."""
+
+    def kept(piece: str) -> str:
+        # Three characters cannot be a key: `u-` in `u-KEY`.
+        if len(piece) <= 3 or piece.lower() in _SHOWN_PATH_WORDS:
+            return piece
+        return "<secret>"
+
+    spans = sorted(
+        span for passkey in passkeys for span in _passkey_spans(token, passkey)
+    )
+    if not spans:
+        if token.lower() in _SHOWN_PATH_WORDS or not token:
+            return token
+        return "<n>" if token.isdigit() else "<secret>"
+
+    shown: list[str] = []
+    copied = 0
+    for start, end in spans:
+        shown.extend((kept(token[copied:start]), "<key>"))
+        copied = end
+    shown.append(kept(token[copied:]))
+    return "".join(shown)
+
+
+def _masked_netloc(netloc: str, passkeys: tuple[str, ...]) -> str:
+    userinfo, at, host = netloc.rpartition("@")
+    if at:
+        holds_a_key = any(_passkey_spans(userinfo, key) for key in passkeys)
+        userinfo = "<key>" if holds_a_key else "<secret>"
+    spans = sorted(
+        span for passkey in passkeys for span in _passkey_spans(host, passkey)
+    )
+    return f"{userinfo}{at}{_replace_spans(host, spans, '<key>')}"
+
+
+def _masked_parameter(parameter: str, passkeys: tuple[str, ...]) -> str:
+    name, equals, value = parameter.partition("=")
+    if not equals:
+        return _masked_token(name, passkeys)
+    spans = sorted(
+        span for passkey in passkeys for span in _passkey_spans(name, passkey)
+    )
+    name = _replace_spans(name, spans, "<key>")
+    return f"{name}={_masked_token(value, passkeys)}"
+
+
+def _masked_url_form(url: str, passkeys: tuple[str, ...]) -> str:
+    """Return a tracker URL's shape, fit for a preview.
+
+    Cut by hand rather than by `urlsplit`, which refuses some addresses
+    qBittorrent holds. A host is shown, as on every tracker surface.
+    """
+    scheme, marker, rest = url.partition("://")
+    if not marker:
+        scheme, rest = "", url
+    netloc, slash, tail = re.split(r"([/?#]|$)", rest, maxsplit=1)
+    tail, hash_sign, fragment = (slash + tail).partition("#")
+    path, question, query = tail.partition("?")
+
+    form = (
+        f"{scheme}{marker}{_masked_netloc(netloc, passkeys)}"
+        + "/".join(
+            _masked_token(segment, passkeys) for segment in path.split("/")
+        )
+        + question
+        + "&".join(
+            _masked_parameter(parameter, passkeys)
+            for parameter in query.split("&")
+        )
+        + hash_sign
+        + _masked_token(fragment, passkeys)
+    )
+    # The last net: a key glued to other text, or written in another case.
+    return _hide_passkeys(form, passkeys)
+
+
+def plan_passkey_rotation(
+    inspection: Inspection,
+    old_passkey: str,
+    new_passkey: str,
+) -> PasskeyReplacementPlan:
+    """Plan replacing an old passkey wherever a tracker URL holds it.
+
+    Pure, like every planner. The key is replaced only where it stands
+    alone between separators of the URL, with its exact case; every other
+    character of the URL is left as it is. Raises `InvalidInputError` for
+    keys `check_passkey_pair` refuses.
+    """
+    check_passkey_pair(old_passkey, new_passkey)
+    passkeys = (old_passkey, new_passkey)
+
+    matched_source = 0
+    already_up_to_date = 0
+    changes: list[PasskeyReplacementChange] = []
+    torrents_by_form: dict[str, int] = {}
+
+    for inspected in inspection.torrents:
+        stale_urls: dict[str, str] = {}
+        holds_new_passkey = False
+        for url in inspected.active_tracker_urls:
+            spans = _passkey_spans(url, old_passkey)
+            if spans:
+                stale_urls[url] = _replace_spans(url, spans, new_passkey)
+            elif _passkey_spans(url, new_passkey):
+                holds_new_passkey = True
+
+        if not stale_urls:
+            if holds_new_passkey:
+                matched_source += 1
+                already_up_to_date += 1
+            continue
+
+        matched_source += 1
+        for form in {_masked_url_form(url, passkeys) for url in stale_urls}:
+            torrents_by_form[form] = torrents_by_form.get(form, 0) + 1
+        changes.append(
+            PasskeyReplacementChange(
+                hash=inspected.snapshot.hash,
+                name=inspected.snapshot.name,
+                stale_url_count=len(stale_urls),
+                stale_urls=tuple(stale_urls.items()),
+            )
+        )
+
+    return PasskeyReplacementPlan(
+        tracker_template="",
+        scanned=inspection.selection.scanned,
+        matched=len(inspection.torrents),
+        matched_source=matched_source,
+        already_up_to_date=already_up_to_date,
+        changes=tuple(changes),
+        forms=tuple(
+            PasskeyUrlForm(form=form, torrent_count=count)
+            for form, count in sorted(
+                torrents_by_form.items(), key=lambda item: (-item[1], item[0])
+            )
+        ),
+        passkeys=passkeys,
+    )
+
+
+def _query_passkeys(url: str, parameter: str) -> list[str]:
+    """Return the non-empty values a URL gives its passkey parameter."""
+    return [
+        value
+        for key, value in parse_qsl(urlsplit(url).query)
+        if key == parameter
+    ]
+
+
+def _hostname_or_none(url: str) -> str | None:
+    try:
+        return urlsplit(url).hostname
+    except ValueError:
+        return None
+
+
 def plan_tracker_passkey_replacement(
     inspection: Inspection,
     tracker_template: str,
@@ -1145,7 +1434,8 @@ def plan_tracker_passkey_replacement(
     '{passkey}' placeholder, either as a query parameter value or a
     full path segment. Neither `tracker_template` nor the plan's
     summary fields carry `new_passkey`; it only appears inside each
-    change's `stale_urls` (see `PasskeyReplacementChange`).
+    change's `stale_urls` (see `PasskeyReplacementChange`). A URL with no
+    key at that position is left as it is, and counted in `not_covered`.
     """
     scheme, netloc, mode, position = _parse_passkey_template(tracker_template)
     template_path_segments = (
@@ -1163,7 +1453,10 @@ def plan_tracker_passkey_replacement(
 
     matched_source = 0
     already_up_to_date = 0
+    not_covered = 0
     changes: list[PasskeyReplacementChange] = []
+    template_host = _hostname_or_none(tracker_template.strip())
+    old_passkeys: set[str] = set()
 
     for inspected in inspection.torrents:
         torrent_hash = inspected.snapshot.hash
@@ -1172,9 +1465,14 @@ def plan_tracker_passkey_replacement(
 
         if mode == "query":
             assert isinstance(position, str)
-            matching_urls = _get_matching_tracker_urls(
+            matching_urls = []
+            for url in _get_matching_tracker_urls(
                 trackers, query_base_url, "without-query"
-            )
+            ):
+                current = _query_passkeys(url, position)
+                if current:
+                    matching_urls.append(url)
+                    old_passkeys.update(current)
             stale_urls = {
                 matching_url: updated_url
                 for matching_url in matching_urls
@@ -1201,6 +1499,7 @@ def plan_tracker_passkey_replacement(
                     continue
 
                 matching_urls.append(tracker_entry_url)
+                old_passkeys.add(current_passkey)
                 if current_passkey == new_passkey:
                     continue
 
@@ -1209,6 +1508,13 @@ def plan_tracker_passkey_replacement(
                     position,
                     new_passkey,
                 )
+
+        covered = set(matching_urls)
+        if any(
+            url not in covered and _hostname_or_none(url) == template_host
+            for url in trackers
+        ):
+            not_covered += 1
 
         if not matching_urls:
             continue
@@ -1235,6 +1541,12 @@ def plan_tracker_passkey_replacement(
         matched_source=matched_source,
         already_up_to_date=already_up_to_date,
         changes=tuple(changes),
+        not_covered=not_covered,
+        # A value of a few characters is no key, and masking it would eat
+        # the words of an error message.
+        passkeys=tuple(
+            key for key in (*sorted(old_passkeys), new_passkey) if len(key) > 3
+        ),
     )
 
 
@@ -1242,8 +1554,12 @@ def apply_tracker_passkey_replacement(
     client: Any,
     plan: PasskeyReplacementPlan,
 ) -> None:
-    """Apply a previously built plan. Mutates exactly `plan.changes`."""
-    for change in plan.changes:
+    """Apply a previously built plan. Mutates exactly `plan.changes`.
+
+    Stops at the first failure with a `RuntimeError` that names no key and
+    says how many torrents were updated.
+    """
+    for updated, change in enumerate(plan.changes):
         try:
             for source_url, target_url in change.stale_urls:
                 client.torrents_edit_tracker(
@@ -1252,12 +1568,17 @@ def apply_tracker_passkey_replacement(
                     new_url=target_url,
                 )
         except Exception as error:
-            raise RuntimeError(
+            message = (
                 "Failed to update tracker passkey on torrent "
                 f"'{make_control_characters_visible(change.name)}' "
                 f"({change.hash}): "
-                f"{_failure_text(error)}"
-            ) from error
+                f"{_failure_text(error)} -- {updated} of {len(plan.changes)} "
+                "torrent(s) were updated before it. Once the cause is fixed, "
+                "run the same command again with the same keys to finish."
+            )
+            # The library's own error can quote the URL, keys included: it
+            # must not follow into a traceback.
+            raise RuntimeError(_hide_passkeys(message, plan.passkeys)) from None
 
 
 def _get_matching_tracker_urls(
