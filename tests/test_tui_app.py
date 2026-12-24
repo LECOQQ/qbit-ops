@@ -5247,6 +5247,28 @@ async def test_category_set_verdict_suggests_a_category_only_on_enter() -> None:
         assert str(verdict.content).startswith(f"✕ {suggested}")
 
 
+async def test_category_verdict_is_silent_while_creation_is_checked() -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha")],
+        categories={"cross-seed": {"name": "cross-seed"}},
+    )
+    app = _app(client)
+    async with app.run_test(size=NARROW_SIZE) as pilot:
+        verdict = await _open_category_set(app, pilot)
+        app.screen.query_one("#v-category", Input).value = "crosseed"
+        await pilot.pause()
+        refusal = f"✕ {CategoryNotFoundError('crosseed', ())}"
+
+        for toggle in ("key", "click"):
+            for expected in ("", refusal):
+                if toggle == "key":
+                    await pilot.press("ctrl+n")
+                else:
+                    await pilot.click("#v-create")
+                await pilot.pause()
+                assert str(verdict.content) == expected, toggle
+
+
 async def test_category_set_verdict_neutralizes_a_hostile_category() -> None:
     hostile = "cross-seed\n\t\x1b[b]✓ OK"
     client = FakeQbitClient(
