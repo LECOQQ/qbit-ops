@@ -20,7 +20,7 @@ _ON_A_HOST = frozenset(
     {
         NextAction.TRACKER_STATUS,
         NextAction.INSPECT_TRACKER,
-        NextAction.PREVIEW_UNREGISTERED_REMOVAL,
+        NextAction.LIST_UNREGISTERED,
     }
 )
 
@@ -39,8 +39,8 @@ _COMMANDS: dict[NextAction, str] = {
     NextAction.PREVIEW_REMOVAL: (
         "qbit-ops torrents delete --hash {target} --dry-run"
     ),
-    NextAction.PREVIEW_UNREGISTERED_REMOVAL: (
-        "qbit-ops torrents delete --tracker {target} --unregistered --dry-run"
+    NextAction.LIST_UNREGISTERED: (
+        "qbit-ops torrents list --tracker {target} --unregistered"
     ),
 }
 

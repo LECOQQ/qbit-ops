@@ -21,6 +21,7 @@ from qbit_core.features.unregistered import (
     is_unregistered_message,
 )
 from qbit_ops.cli.app import app
+from qbit_ops.command_lines import cli_command
 from tests.support import FakeQbitClient, make_torrent
 from tests.test_hashes_from_cli import TORRENT_MUTATIONS, _mutations
 
@@ -506,11 +507,13 @@ def test_explain_tracker_counts_what_it_no_longer_registers() -> None:
     assert first.code == "TRACKER_UNREGISTERED_TORRENTS"
     assert "1 of the 2 torrents" in first.explanation
     assert GONE in first.explanation
-    assert [step.target for step in first.next_steps] == ["one.example"]
+    assert [cli_command(step) for step in first.next_steps] == [
+        "qbit-ops torrents list --tracker one.example --unregistered"
+    ]
     assert second.code == "TRACKER_MIXED_ENDPOINT_HEALTH"
 
 
-def test_explain_tracker_that_refuses_every_torrent_says_only_that() -> None:
+def test_explain_tracker_that_refuses_every_torrent_keeps_its_reads() -> None:
     client = FakeQbitClient(
         torrents=[make_torrent(hash=DEAD, name="Dead")],
         trackers_by_hash={DEAD: [_endpoint(ONE, NOT_WORKING, GONE)]},
@@ -519,9 +522,19 @@ def test_explain_tracker_that_refuses_every_torrent_says_only_that() -> None:
     report = explain_tracker(client, "one.example")
 
     assert report is not None
-    (finding,) = report.findings
-    assert finding.code == "TRACKER_UNREGISTERED_TORRENTS"
-    assert finding.severity.value == "critical"
+    refused, health = report.findings
+    assert refused.code == "TRACKER_UNREGISTERED_TORRENTS"
+    assert refused.severity.value == "critical"
+    assert health.code == "TRACKER_ALL_ENDPOINTS_FAILING"
+    assert [
+        cli_command(step)
+        for finding in report.findings
+        for step in finding.next_steps
+    ] == [
+        "qbit-ops torrents list --tracker one.example --unregistered",
+        "qbit-ops trackers inspect --tracker one.example",
+        "qbit-ops doctor",
+    ]
 
 
 def test_explain_tracker_counts_nothing_it_cannot_select() -> None:
@@ -563,13 +576,12 @@ def test_the_quoted_message_is_bounded_and_carries_no_passkey() -> None:
         ),
         (
             ["explain", "tracker", "--tracker", "one.example"],
-            "qbit-ops torrents delete --tracker one.example --unregistered "
-            "--dry-run",
+            "qbit-ops torrents list --tracker one.example --unregistered",
         ),
     ],
     ids=["torrent", "tracker"],
 )
-def test_the_proposed_command_runs_as_a_preview(
+def test_the_proposed_command_runs_and_changes_nothing(
     command: list[str], proposed: str, configure_qbit_backend: Any
 ) -> None:
     client = _client(_endpoint(ONE, NOT_WORKING, GONE))
