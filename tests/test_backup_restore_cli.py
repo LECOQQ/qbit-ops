@@ -673,3 +673,170 @@ def test_export_with_a_taken_temp_name_fails_and_removes_nothing(
 
     assert foreign.read_text(encoding="utf-8") == "someone else's"
     assert list(tmp_path.iterdir()) == [foreign]
+
+
+# --- backup diff: category, tags and unreadable files --------------------
+
+
+def _write_pair(
+    tmp_path: Path, baseline: dict[str, Any], target: dict[str, Any]
+) -> list[str]:
+    paths: list[str] = []
+    for name, fields in (("old.json", baseline), ("new.json", target)):
+        path = tmp_path / name
+        entry = {"hash": "h1", "name": "T", "normalized_trackers": []}
+        path.write_text(
+            json.dumps({"torrents": [{**entry, **fields}]}), encoding="utf-8"
+        )
+        paths.append(str(path))
+    return paths
+
+
+def test_diff_shows_category_and_tag_changes(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    url = "https://a.example/UNMISTAKABLE-TAG/announce"
+    paths = _write_pair(
+        tmp_path,
+        {"category": "", "tags": ["keep", "old"]},
+        {"category": "[red]x[/red]", "tags": ["new\x1b[2J", "keep", url]},
+    )
+
+    text = runner.invoke(app, ["backup", "diff", *paths])
+    machine = runner.invoke(app, ["backup", "diff", *paths, "--format", "json"])
+
+    assert "UNMISTAKABLE" not in text.stdout + machine.stdout
+
+    assert text.exit_code == ExitCode.NO_MATCH
+    assert "[red]x[/red]" in text.stdout
+    assert "(none)" in text.stdout
+    assert "new\\x1b[2J" in text.stdout
+    assert "\x1b[2J" not in text.stdout
+    assert machine.exit_code == ExitCode.NO_MATCH
+    report = json.loads(machine.stdout)
+    assert report["category_changes"][0]["target"] == "[red]x[/red]"
+    assert report["tag_changes"][0]["removed"] == ["old"]
+    assert report["summary"]["tag_changes"] == 1
+
+
+def test_diff_of_an_older_export_says_unknown_and_exits_zero(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    paths = _write_pair(tmp_path, {}, {"category": "tv", "tags": ["a"]})
+
+    text = runner.invoke(app, ["backup", "diff", *paths])
+    machine = runner.invoke(app, ["backup", "diff", *paths, "--format", "json"])
+
+    assert text.exit_code == ExitCode.SUCCESS
+    assert "unknown" in text.stdout
+    assert "identical" not in text.stdout
+    assert machine.exit_code == ExitCode.SUCCESS
+    assert json.loads(machine.stdout)["summary"]["identical"] is None
+
+
+def test_diff_table_never_counts_an_uncompared_field_as_zero(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    paths = _write_pair(
+        tmp_path,
+        {"normalized_trackers": ["a.example"]},
+        {"normalized_trackers": ["b.example"]},
+    )
+
+    result = runner.invoke(app, ["backup", "diff", *paths])
+
+    rows = dict(
+        line.rsplit(maxsplit=1)
+        for line in result.stdout.splitlines()
+        if line.startswith(("category", "tag changes"))
+    )
+    assert [value for value in rows.values()] == ["unknown", "unknown"]
+
+
+@pytest.mark.parametrize("command", ["diff", "restore"])
+def test_a_file_that_is_not_utf8_exits_one(
+    runner: CliRunner, tmp_path: Path, command: str
+) -> None:
+    export_file = tmp_path / "export.json"
+    export_file.write_bytes("é".encode("latin-1"))
+    arguments = [str(export_file)] * (2 if command == "diff" else 1)
+
+    result = runner.invoke(app, ["backup", command, *arguments])
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "Internal error" not in result.stderr
+
+
+# --- backup export: destination checked before any request ---------------
+
+
+def _destination(tmp_path: Path, case: str) -> Path:
+    if case == "missing folder":
+        return tmp_path / "absent" / "export.json"
+    if case == "folder in place":
+        (tmp_path / "export.json").mkdir()
+        return tmp_path / "export.json"
+    if case == "folder is a file":
+        (tmp_path / "file").write_text("kept", encoding="utf-8")
+        return tmp_path / "file" / "export.json"
+    if case == "name too long":
+        return tmp_path / ("n" * 300)
+    (tmp_path / "locked").mkdir(mode=0o500)
+    return tmp_path / "locked" / "export.json"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing folder",
+        "folder in place",
+        "folder is a file",
+        "name too long",
+        pytest.param(
+            "folder not writable",
+            marks=pytest.mark.skipif(
+                not hasattr(os, "geteuid") or os.geteuid() == 0,
+                reason="needs POSIX permissions and a non-root user",
+            ),
+        ),
+    ],
+)
+def test_export_refuses_a_destination_before_any_request(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case: str,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=[]))
+    opened: list[str] = []
+    monkeypatch.setattr(
+        "qbit_ops.cli.error_boundary.create_qbit_client",
+        lambda: opened.append("client"),
+    )
+    output = _destination(tmp_path, case)
+    before = sorted(tmp_path.rglob("*"))
+
+    result = runner.invoke(app, ["backup", "export", "--output", str(output)])
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "Unable to write export file" in result.stderr
+    assert opened == []
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges")
+def test_export_still_replaces_a_symlink_to_a_folder(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=[]))
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    output = tmp_path / "export.json"
+    output.symlink_to(folder, target_is_directory=True)
+
+    result = runner.invoke(app, ["backup", "export", "--output", str(output)])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert not output.is_symlink()
+    assert list(folder.iterdir()) == []

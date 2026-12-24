@@ -42,6 +42,8 @@ On a fatal error:
 
 Without `--watch`, `status` writes an unreachable instance or an invalid configuration to stderr. It exits `3` for the first and `4` for the second, as `status --watch` does for a missing configuration. Its table does not repeat the message; JSON, JSONL and CSV also carry it as an alert of the report.
 
+`backup diff` exits `0` when it finds no difference and `2` when the two exports differ, category and tags included. A category or tags that an export does not record are not a difference: the report calls them unknown. `backup diff` and `backup restore` exit `1` on a file that is not a valid export, for example not UTF-8, truncated or nested too deeply. `backup export --output` exits `1` without any request when the destination is a folder, or its folder is missing or not writable.
+
 Tracker credentials and announce URLs are redacted from ordinary errors and reports.
 
 ## 🔐 A refused login

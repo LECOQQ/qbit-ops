@@ -1950,6 +1950,15 @@ def print_search_results(
     print_summary(summary)
 
 
+def _compared_count(changed: int, unknown: int, shared: int) -> str | int:
+    """A change count that never reads as 0 for what was not compared."""
+    if not unknown:
+        return changed
+    if unknown == shared:
+        return "unknown"
+    return f"{changed} (unknown for {unknown})"
+
+
 def print_backup_diff(report: dict[str, Any]) -> None:
     summary = report["summary"]
 
@@ -1957,6 +1966,16 @@ def print_backup_diff(report: dict[str, Any]) -> None:
         typer.echo("Backup diff: exports are identical.")
         return
 
+    if summary["identical"] is None:
+        print_line(
+            "Backup diff: no difference found, but not everything could be "
+            f"compared. Torrents with unknown category: "
+            f"{summary['category_unknown']}; unknown tags: "
+            f"{summary['tags_unknown']} (an export does not record them)."
+        )
+        return
+
+    shared = summary["baseline"]["torrents"] - summary["removed_torrents"]
     print_summary(
         {
             "baseline": summary["baseline"]["source"],
@@ -1964,6 +1983,14 @@ def print_backup_diff(report: dict[str, Any]) -> None:
             "added_torrents": summary["added_torrents"],
             "removed_torrents": summary["removed_torrents"],
             "changed_torrents": summary["changed_torrents"],
+            "category_changes": _compared_count(
+                summary["category_changes"],
+                summary["category_unknown"],
+                shared,
+            ),
+            "tag_changes": _compared_count(
+                summary["tag_changes"], summary["tags_unknown"], shared
+            ),
             "tracker_usage_added": summary["tracker_usage_added"],
             "tracker_usage_removed": summary["tracker_usage_removed"],
             "tracker_usage_changed": summary["tracker_usage_changed"],
@@ -2003,6 +2030,36 @@ def print_backup_diff(report: dict[str, Any]) -> None:
                     torrent["normalized_trackers"]["removed"],
                 ]
                 for torrent in report["changed_torrents"]
+            ],
+        )
+
+    if report["category_changes"]:
+        print_table(
+            "Changed Categories",
+            ["Name", "Hash", "Baseline", "Target"],
+            [
+                [
+                    change["name"],
+                    change["hash"],
+                    change["baseline"] or "(none)",
+                    change["target"] or "(none)",
+                ]
+                for change in report["category_changes"]
+            ],
+        )
+
+    if report["tag_changes"]:
+        print_table(
+            "Changed Tags",
+            ["Name", "Hash", "Tags Added", "Tags Removed"],
+            [
+                [
+                    change["name"],
+                    change["hash"],
+                    change["added"],
+                    change["removed"],
+                ]
+                for change in report["tag_changes"]
             ],
         )
 

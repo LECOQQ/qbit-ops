@@ -124,14 +124,40 @@ def load_export_file(path: Path) -> dict[str, Any]:
     """Load a backup or tracker export JSON file."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
+        # A lone surrogate escape parses, but no output can print it.
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
     except OSError as error:
         raise BackupExportError(
             f"Unable to read export file {path}: {error}"
         ) from error
-    except json.JSONDecodeError as error:
+    except UnicodeEncodeError:
         raise BackupExportError(
-            f"Invalid JSON in export file {path}: {error.msg}"
+            f"Invalid JSON in export file {path}: "
+            "it holds text that is not valid Unicode"
+        ) from None
+    except UnicodeDecodeError:
+        # `from None`: the decoding error holds the whole file.
+        raise BackupExportError(
+            f"Export file {path} is not UTF-8 text."
+        ) from None
+    except json.JSONDecodeError as error:
+        reason = (
+            "it starts with a byte order mark (BOM); "
+            "save it as UTF-8 without one"
+            if error.doc.startswith("\ufeff")
+            else error.msg
+        )
+        raise BackupExportError(
+            f"Invalid JSON in export file {path}: {reason}"
         ) from error
+    except ValueError:
+        raise BackupExportError(
+            f"Invalid JSON in export file {path}: a number has too many digits"
+        ) from None
+    except RecursionError:
+        raise BackupExportError(
+            f"Invalid JSON in export file {path}: nested too deeply"
+        ) from None
 
     if not isinstance(payload, dict):
         raise BackupExportError(
@@ -154,6 +180,13 @@ def load_export_file(path: Path) -> dict[str, Any]:
                 f"torrent #{index + 1} (hash {entry.get('hash')!r}): "
                 "expected a list of strings."
             )
+        category = entry.get("category") if isinstance(entry, dict) else None
+        if category is not None and not isinstance(category, str):
+            raise BackupExportError(
+                f"Export file {path} has an invalid 'category' value for "
+                f"torrent #{index + 1} (hash {entry.get('hash')!r}): "
+                "expected a string."
+            )
 
     tracker_usage = payload.get("tracker_usage", {})
     if not isinstance(tracker_usage, dict):
@@ -171,7 +204,12 @@ def diff_backup_exports(
     baseline_source: str = "baseline",
     target_source: str = "target",
 ) -> dict[str, Any]:
-    """Compare two export payloads and report tracker-related differences."""
+    """Compare the trackers, category and tags of two export payloads.
+
+    A category or tags that either side does not record are counted as
+    unknown for that torrent, never compared. `summary.identical` is
+    `None` when no difference was found but something was unknown.
+    """
     baseline_torrents = _index_torrents_by_hash(baseline["torrents"])
     target_torrents = _index_torrents_by_hash(target["torrents"])
     baseline_usage = _normalize_tracker_usage(baseline.get("tracker_usage", {}))
@@ -195,10 +233,39 @@ def diff_backup_exports(
     )
 
     changed_torrents: list[dict[str, Any]] = []
+    category_changes: list[dict[str, Any]] = []
+    tag_changes: list[dict[str, Any]] = []
+    category_unknown = 0
+    tags_unknown = 0
     for hash_value, baseline_torrent in baseline_torrents.items():
         target_torrent = target_torrents.get(hash_value)
         if target_torrent is None:
             continue
+
+        torrent_ref = {
+            "hash": baseline_torrent["hash"],
+            "name": baseline_torrent["name"],
+        }
+        old_category = baseline_torrent["category"]
+        new_category = target_torrent["category"]
+        if old_category is None or new_category is None:
+            category_unknown += 1
+        elif old_category != new_category:
+            category_changes.append(
+                {
+                    **torrent_ref,
+                    "baseline": old_category,
+                    "target": new_category,
+                }
+            )
+        old_tags = baseline_torrent["tags"]
+        new_tags = target_torrent["tags"]
+        if old_tags is None or new_tags is None:
+            tags_unknown += 1
+        else:
+            changes = _diff_sorted_values(old_tags, new_tags)
+            if changes["added"] or changes["removed"]:
+                tag_changes.append({**torrent_ref, **changes})
 
         tracker_changes = _diff_sorted_values(
             baseline_torrent.get("normalized_trackers", []),
@@ -208,22 +275,23 @@ def diff_backup_exports(
             continue
 
         changed_torrents.append(
-            {
-                "hash": baseline_torrent["hash"],
-                "name": baseline_torrent["name"],
-                "normalized_trackers": tracker_changes,
-            }
+            {**torrent_ref, "normalized_trackers": tracker_changes}
         )
 
     tracker_usage_diff = _diff_tracker_usage(baseline_usage, target_usage)
-    identical = (
-        not added_torrents
-        and not removed_torrents
-        and not changed_torrents
-        and not tracker_usage_diff["added"]
-        and not tracker_usage_diff["removed"]
-        and not tracker_usage_diff["changed"]
+    differs = bool(
+        added_torrents
+        or removed_torrents
+        or changed_torrents
+        or category_changes
+        or tag_changes
+        or tracker_usage_diff["added"]
+        or tracker_usage_diff["removed"]
+        or tracker_usage_diff["changed"]
     )
+    identical: bool | None = not differs
+    if not differs and (category_unknown or tags_unknown):
+        identical = None
 
     return {
         "summary": {
@@ -244,21 +312,30 @@ def diff_backup_exports(
             "tracker_usage_added": len(tracker_usage_diff["added"]),
             "tracker_usage_removed": len(tracker_usage_diff["removed"]),
             "tracker_usage_changed": len(tracker_usage_diff["changed"]),
+            "category_changes": len(category_changes),
+            "category_unknown": category_unknown,
+            "tag_changes": len(tag_changes),
+            "tags_unknown": tags_unknown,
         },
         "added_torrents": added_torrents,
         "removed_torrents": removed_torrents,
         "changed_torrents": changed_torrents,
+        "category_changes": category_changes,
+        "tag_changes": tag_changes,
         "tracker_usage": tracker_usage_diff,
     }
 
 
 def has_backup_diff(report: dict[str, Any]) -> bool:
     """Return whether a backup diff report contains any difference."""
-    return not report["summary"]["identical"]
+    # `identical` is None when something is unknown but nothing differs.
+    return report["summary"]["identical"] is False
 
 
 def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
     """Reduce a diff report's tracker fields to safe `host[:port]` identities.
+
+    URLs inside category and tag names are removed too.
 
     `backup diff`'s default rendering: `report` (from
     `diff_backup_exports`) is computed against raw, exact tracker URLs
@@ -283,6 +360,25 @@ def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
         }
         for torrent in report["changed_torrents"]
     ]
+    # Category and tag names are free text: one may hold an announce URL.
+    redacted_category_changes = [
+        {
+            **change,
+            "baseline": sanitize_tracker_text(change["baseline"]),
+            "target": sanitize_tracker_text(change["target"]),
+        }
+        for change in report["category_changes"]
+    ]
+    redacted_tag_changes = [
+        {
+            **change,
+            "added": [sanitize_tracker_text(tag) for tag in change["added"]],
+            "removed": [
+                sanitize_tracker_text(tag) for tag in change["removed"]
+            ],
+        }
+        for change in report["tag_changes"]
+    ]
 
     tracker_usage = report["tracker_usage"]
     redacted_usage = {
@@ -296,6 +392,8 @@ def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
         "added_torrents": report["added_torrents"],
         "removed_torrents": report["removed_torrents"],
         "changed_torrents": redacted_changed_torrents,
+        "category_changes": redacted_category_changes,
+        "tag_changes": redacted_tag_changes,
         "tracker_usage": redacted_usage,
     }
 
@@ -354,12 +452,17 @@ def _index_torrents_by_hash(
                 "Export torrent entries must include a hash."
             )
 
+        category = torrent.get("category")
+        tags = torrent.get("tags")
         indexed_torrents[hash_value.lower()] = {
             "hash": hash_value,
             "name": str(torrent.get("name", hash_value)),
             "normalized_trackers": _as_string_list(
                 torrent.get("normalized_trackers", [])
             ),
+            # None: not recorded, which is not the same as none set.
+            "category": category if isinstance(category, str) else None,
+            "tags": _as_string_list(tags) if isinstance(tags, list) else None,
         }
 
     return indexed_torrents
@@ -374,7 +477,7 @@ def _normalize_tracker_usage(tracker_usage: Any) -> dict[str, int]:
     for tracker_url, torrent_count in tracker_usage.items():
         try:
             normalized_usage[str(tracker_url)] = int(torrent_count)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
 
     return normalized_usage
@@ -636,7 +739,7 @@ def plan_backup_restore(
         torrent_hash = get_field_as_string(live_torrent, "hash")
         name = get_field_as_string(live_torrent, "name")
 
-        desired_category = str(entry.get("category", "")).strip()
+        desired_category = str(entry.get("category") or "").strip()
         current_category = get_field_as_string(live_torrent, "category").strip()
         if desired_category != "" and current_category == "":
             category_changes.append(
