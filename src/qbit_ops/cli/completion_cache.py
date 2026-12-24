@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.features.status import shown_host
+from qbit_core.features.trackers import make_control_characters_visible
 from qbit_core.shared.private_file import write_private_text
 from qbit_ops.config import xdg_base_directory
 
@@ -183,7 +184,7 @@ def _update_entry(
 def _merged(
     existing: Iterable[str], new_values: Iterable[str]
 ) -> tuple[str, ...]:
-    return tuple(sorted(set(existing) | set(new_values)))
+    return tuple(sorted(set(existing) | set(printable_strings(new_values))))
 
 
 def _sound_entry(value: dict[str, Any]) -> dict[str, Any]:
@@ -200,13 +201,14 @@ def _sound_entry(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def printable_strings(values: Iterable[Any]) -> tuple[str, ...]:
-    """The strings of `values` that can be printed, in their order."""
-    # A lone surrogate is a `str` that raises once it is printed.
+    """The strings of `values` a terminal shows as written, in their order."""
+    # A line break would make two proposals of one name, and a lone
+    # surrogate raises once it is printed.
     return tuple(
         item
         for item in values
         if isinstance(item, str)
-        and item.encode("utf-8", "replace").decode("utf-8") == item
+        and make_control_characters_visible(item) == item
     )
 
 
