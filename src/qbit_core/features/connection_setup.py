@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import errno
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -163,7 +164,11 @@ def _encode_value(value: str) -> str:
 
 
 def write_connection_env_file(
-    target: Path, config: QbitConfig, *, force: bool = False
+    target: Path,
+    config: QbitConfig,
+    *,
+    force: bool = False,
+    merge: Callable[[str, str], str] | None = None,
 ) -> Path:
     """Write `config` to `target` at `0600`, refusing to clobber.
 
@@ -172,6 +177,10 @@ def write_connection_env_file(
     readable by others never holds the key, and a failed write keeps the
     old content. A target that is a symlink stays one: its destination is
     written. On Windows the mode restricts nobody (`write_private_text`).
+
+    `merge` gets the text of the file being replaced and that of the
+    connection, and returns what to write; without it the connection is
+    all the file holds.
 
     A write that the folder or a mount refuses raises an `OSError` of the
     same class that names the folder and a way out.
@@ -189,9 +198,12 @@ def write_connection_env_file(
             destination = target
         if destination.is_symlink():  # ... and resolves to a link from 3.13
             raise OSError("the connection file is a loop of symbolic links.")
-        write_private_text(
-            destination, render_env_file(config), temp_prefix=".qbit-ops-env-"
-        )
+        text = render_env_file(config)
+        if merge is not None and destination.is_file():
+            # A file that cannot be read has no line to keep.
+            with suppress(OSError, UnicodeDecodeError):
+                text = merge(destination.read_text(encoding="utf-8"), text)
+        write_private_text(destination, text, temp_prefix=".qbit-ops-env-")
     except OSError as error:
         said = _why_not_written(error)
         if said is None:

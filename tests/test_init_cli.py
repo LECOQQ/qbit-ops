@@ -10,8 +10,10 @@ from __future__ import annotations
 import io
 import re
 import stat
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,7 @@ from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
 from qbit_core.errors import QbitConnectionError
 from qbit_core.features.connection_setup import ENV_FILE_MODE
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
+from qbit_ops.app_services import create_qbit_client
 from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
@@ -216,6 +219,122 @@ def test_force_overwrites_an_existing_file(
         host=HOST, username=USER, password=PASSWORD
     )
     assert REPOSITORY_URL in result.stdout
+
+
+_OTHER_LINES = (
+    "# how this machine reaches it\n",
+    "NO_PROXY=127.0.0.1\n",
+    'REQUESTS_CA_BUNDLE="/etc/first\nsecond"\n',
+)
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["file", "symlink"])
+@pytest.mark.parametrize(
+    ("host_line", "kept"),
+    [
+        (f"QBIT_HOST={HOST}\n", True),
+        (f'export QBIT_HOST="{HOST}/"\n', True),
+        ("", True),
+        ("QBIT_HOST=http://other.example:8080\n", False),
+        ("QBIT_HOST=\n", False),
+        (f"set QBIT_HOST {HOST}\n", False),
+    ],
+    ids=["same", "same-spelled", "none", "another", "empty", "unread"],
+)
+def test_force_keeps_the_other_lines_of_a_file_for_the_same_instance(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    linked: bool,
+    host_line: str,
+    kept: bool,
+) -> None:
+    for name in ("NO_PROXY", "REQUESTS_CA_BUNDLE"):
+        monkeypatch.setenv(name, "unset below, restored after")
+        monkeypatch.delenv(name)
+    isolated_target.parent.mkdir(parents=True)
+    written = tmp_path / "elsewhere.env" if linked else isolated_target
+    before = "".join(
+        [
+            _OTHER_LINES[0],
+            host_line,
+            "QBIT_API_KEY=UNMISTAKABLE-old-key\n",
+            'QBIT_PASSWORD="UNMISTAKABLE-old\nover two lines"\n',
+            *_OTHER_LINES[1:],
+            'QBIT_USER="never closed\n',
+        ]
+    )
+    written.write_text(before, encoding="utf-8")
+    if linked:
+        isolated_target.symlink_to(written)
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init", "--force"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert isolated_target.is_symlink() is linked
+    text = written.read_text(encoding="utf-8")
+    assert [line in text for line in _OTHER_LINES] == [kept] * 3
+    assert "UNMISTAKABLE-old" not in text
+    assert load_qbit_config() == QbitConfig(
+        host=HOST, username=USER, password=PASSWORD
+    )
+
+
+@contextmanager
+def _listener() -> Iterator[tuple[int, list[str]]]:
+    """A local server that records the path of every request."""
+    seen: list[str] = []
+
+    class _Recorder(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            seen.append(self.path)
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200)
+            self.send_header("Content-Length", "3")
+            self.end_headers()
+            self.wfile.write(b"Ok.")
+
+        do_GET = do_POST
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Keep the test output quiet."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Recorder)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_port, seen
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_the_login_after_saving_again_does_not_go_through_the_shell_proxy(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("NO_PROXY", "no_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "unset below, restored after")
+        monkeypatch.delenv(name)
+    with _listener() as (port, reached), _listener() as (proxy, proxied):
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy}")
+        host = f"http://127.0.0.1:{port}"
+        isolated_target.parent.mkdir(parents=True)
+        isolated_target.write_text(
+            f"QBIT_HOST={host}\nNO_PROXY=127.0.0.1\n", encoding="utf-8"
+        )
+        _answer_prompts(monkeypatch, hosts=[host])
+        _connection(monkeypatch)
+        assert runner.invoke(app, ["init", "--force"]).exit_code == 0
+
+        create_qbit_client()
+
+    assert (proxied, bool(reached)) == ([], True)
 
 
 # --- a host the shell contradicts ----------------------------------------

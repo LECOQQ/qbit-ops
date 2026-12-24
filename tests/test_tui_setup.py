@@ -554,6 +554,25 @@ def _write_existing_env_file(target: Path) -> None:
     target.write_text(f'QBIT_HOST="{OLD_HOST}"\n', encoding="utf-8")
 
 
+async def test_saving_the_same_instance_keeps_the_other_lines_of_its_file(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _connection(monkeypatch)
+    isolated_target.parent.mkdir(parents=True, exist_ok=True)
+    isolated_target.write_text(
+        f"QBIT_HOST={HOST}\n# kept\nNO_PROXY=127.0.0.1\n", encoding="utf-8"
+    )
+    app = _app(needs_setup=True)
+    async with app.run_test() as pilot:
+        await _fill_form(app, pilot)
+        await _press_save(app, pilot)
+        await _press_save(app, pilot)  # the file exists: confirm
+
+    text = isolated_target.read_text(encoding="utf-8")
+    assert "# kept\nNO_PROXY=127.0.0.1\n" in text
+    assert PASSWORD in text
+
+
 async def test_reconfiguring_a_running_tui_talks_to_the_new_instance(
     isolated_target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
