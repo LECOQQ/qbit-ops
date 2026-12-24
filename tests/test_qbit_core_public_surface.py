@@ -97,6 +97,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         BulkHashActionResult BulkTorrentActionPlan CategoryNotFoundError
         HashActionOutcome HashActionStatus NO_RATE_LIMIT_MESSAGE
         NO_TAG_NAME_MESSAGE TRACKER_HEALTH_FILTER_VALUES TorrentBulkAction
+        PartialDeleteError
         apply_bulk_torrent_action build_bulk_action_plan_from_snapshot
         build_torrent_filter get_peer_discovery_details
         get_safe_tracker_details inspect_filtered_torrents inspect_torrent

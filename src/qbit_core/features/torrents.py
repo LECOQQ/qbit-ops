@@ -88,6 +88,7 @@ __all__ = [
     "HashActionStatus",
     "NO_RATE_LIMIT_MESSAGE",
     "NO_TAG_NAME_MESSAGE",
+    "PartialDeleteError",
     "TRACKER_HEALTH_FILTER_VALUES",
     "TorrentBulkAction",
     "apply_bulk_torrent_action",
@@ -1078,6 +1079,8 @@ def apply_bulk_torrent_action(
             plan = _delete_with_data(client, plan, hashes)
         else:
             _call_bulk_torrent_action(client, plan.action, hashes)
+    except PartialDeleteError:
+        raise
     except Exception as error:
         raise RuntimeError(
             f"Failed to {plan.action} selected torrents: {failure_text(error)}"
@@ -1105,15 +1108,64 @@ def _delete_with_data(
 
     # Entries that keep their files go first: if the second call fails,
     # no file has been removed yet.
+    removed: list[str] = []
     for delete_files, group in (
         (False, [value for value in hashes if value.lower() in kept]),
         (True, [value for value in hashes if value.lower() not in kept]),
     ):
-        if group:
+        if not group:
+            continue
+        try:
             _call_bulk_torrent_action(
                 client, "delete", group, delete_files=delete_files
             )
+        except Exception as error:
+            if not removed:
+                raise
+            changes = {change.hash: change for change in plan.changes}
+            raise PartialDeleteError(
+                failure_text(error),
+                plan,
+                removed=tuple(changes[value] for value in removed),
+                unconfirmed=tuple(changes[value] for value in group),
+            ) from error
+        removed.extend(group)
     return plan
+
+
+MAX_NAMED_IN_FAILURE = 10
+
+
+def _named(changes: Sequence[BulkTorrentChange]) -> str:
+    names = ", ".join(
+        change.name for change in changes[:MAX_NAMED_IN_FAILURE]
+    )
+    hidden = len(changes) - MAX_NAMED_IN_FAILURE
+    return f"{names} and {hidden} more" if hidden > 0 else names
+
+
+class PartialDeleteError(RuntimeError):
+    """A delete with data failed once part of it ran: `removed` left with
+    their files kept, `unconfirmed` may or may not have left. `plan` is the
+    plan as applied."""
+
+    def __init__(
+        self,
+        cause: str,
+        plan: BulkTorrentActionPlan,
+        *,
+        removed: tuple[BulkTorrentChange, ...],
+        unconfirmed: tuple[BulkTorrentChange, ...],
+    ) -> None:
+        super().__init__(
+            f"Failed to delete selected torrents: {cause.rstrip('.')}. "
+            f"Removed with their files kept ({len(removed)}): "
+            f"{_named(removed)}. Not confirmed ({len(unconfirmed)}): "
+            f"{_named(unconfirmed)}. List the library again before retrying."
+        )
+        self.plan = plan
+        self.removed = removed
+        self.unconfirmed = unconfirmed
 
 
 class HashActionStatus(StrEnum):

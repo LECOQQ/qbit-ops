@@ -12,6 +12,7 @@ from qbit_core.features import shared_files
 from qbit_core.features.shared_files import SharedReason
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
+    PartialDeleteError,
     apply_bulk_torrent_action,
     plan_bulk_torrent_action,
 )
@@ -362,6 +363,56 @@ def test_the_override_names_only_what_outside_torrents_use() -> None:
 
     assert report is not None
     assert [entry.hash for entry in report.shared] == [A]
+
+
+class _FailingCall(FakeQbitClient):
+    """The nth `torrents_delete` times out."""
+
+    failing = 2
+
+    def torrents_delete(self, *args: Any, **kwargs: Any) -> None:
+        if len(self.deleted_hashes) == self.failing - 1:
+            raise ConnectionError("Read timed out")
+        super().torrents_delete(*args, **kwargs)
+
+
+def test_a_failed_second_call_says_what_left_and_what_is_unconfirmed() -> None:
+    client = _FailingCall(
+        torrents=[
+            _torrent(A, "/data/film"),
+            _torrent(B, "/data/film"),
+            _torrent(C, "/data/other"),
+        ]
+    )
+    plan = _plan(client, A, C)
+
+    with pytest.raises(PartialDeleteError) as raised:
+        apply_bulk_torrent_action(client, plan)
+
+    error = raised.value
+    assert [change.hash for change in error.removed] == [A]
+    assert [change.hash for change in error.unconfirmed] == [C]
+    assert error.plan.files is not None
+    assert [entry.hash for entry in error.plan.files.shared] == [A]
+
+
+@pytest.mark.parametrize("selected", [(A,), (C,)])
+def test_a_failed_first_call_is_a_plain_failure(
+    selected: tuple[str, ...],
+) -> None:
+    client = _FailingCall(
+        torrents=[
+            _torrent(A, "/data/film"),
+            _torrent(B, "/data/film"),
+            _torrent(C, "/data/other"),
+        ]
+    )
+    client.failing = 1
+
+    with pytest.raises(RuntimeError) as raised:
+        apply_bulk_torrent_action(client, _plan(client, *selected))
+
+    assert not isinstance(raised.value, PartialDeleteError)
 
 
 def test_without_data_no_file_is_judged() -> None:

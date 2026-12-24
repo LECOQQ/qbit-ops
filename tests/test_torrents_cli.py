@@ -594,6 +594,44 @@ def test_delete_confirmation_says_which_data_is_kept(
     assert "keeping the data of 1" in _one_line(result.stderr)
 
 
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_delete_failing_between_its_calls_says_what_is_left_to_check(
+    runner: CliRunner,
+    configure_qbit_backend,
+    output: str,
+) -> None:
+    class SecondCallFails(FakeQbitClient):
+        def torrents_delete(self, *args: Any, **kwargs: Any) -> None:
+            if self.deleted_hashes:
+                raise ConnectionError("Read timed out")
+            super().torrents_delete(*args, **kwargs)
+
+    client = SecondCallFails(torrents=_cross_seed("B").torrents)
+    client.torrents.append(
+        make_torrent(
+            hash=TORRENT_B_HASH,
+            name="Alone",
+            category="go",
+            content_path="/data/alone",
+        )
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, [*_WITH_DATA, "--format", output, "--no-dry-run", "--yes"]
+    )
+
+    assert result.exit_code == ExitCode.ERROR
+    said = _one_line(result.stderr)
+    assert "Removed with their files kept (1): A." in said
+    assert "Not confirmed (1): Alone." in said
+    if output == "json":
+        payload = json.loads(result.stdout)
+        assert payload["status"] == "incomplete"
+        assert payload["removed_hashes"] == [TORRENT_A_HASH]
+        assert payload["unconfirmed_hashes"] == [TORRENT_B_HASH]
+
+
 def test_delete_json_says_what_was_kept(
     runner: CliRunner,
     configure_qbit_backend,
