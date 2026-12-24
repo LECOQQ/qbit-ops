@@ -873,6 +873,82 @@ def test_replace_passkey_shows_the_old_urls_it_removes(
         ]
 
 
+def _client_holding(*keys: str) -> FakeQbitClient:
+    """One torrent per key, each with that key in its announce path."""
+    hashes = [f"{index:040x}" for index in range(len(keys))]
+    return FakeQbitClient(
+        torrents=[
+            make_torrent(hash=torrent_hash, name="t") for torrent_hash in hashes
+        ],
+        trackers_by_hash={
+            torrent_hash: [
+                {"url": f"https://t.example/announce/{key}", "status": 2}
+            ]
+            for torrent_hash, key in zip(hashes, keys, strict=True)
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("keys", "count"),
+    [
+        ([OLD_KEY], 0),
+        ([OLD_KEY, f"x{OLD_KEY}"], 1),
+        ([OLD_KEY, f"x{OLD_KEY}", OLD_KEY.lower(), f"%55{OLD_KEY[1:]}"], 3),
+        ([OLD_KEY.lower()], 1),
+        ([NEW_KEY, f"{OLD_KEY}_v2"], 1),
+    ],
+    ids=["exact", "glued", "audit-shapes", "other-case-only", "beside-new"],
+)
+def test_replace_passkey_counts_the_old_key_it_leaves_written_otherwise(
+    runner: CliRunner,
+    configure_qbit_backend,
+    keys: list[str],
+    count: int,
+) -> None:
+    configure_qbit_backend(client=_client_holding(*keys))
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin"],
+        input=f"{OLD_KEY}\n{NEW_KEY}\n",
+    )
+
+    shown = " ".join(result.output.split())
+    found = re.search(r"old key written otherwise\W+(\d+)", shown)
+    assert (int(found.group(1)) if found else 0) == count, shown
+    _assert_no_key(result)
+
+
+@pytest.mark.parametrize(
+    ("keys", "said"),
+    [
+        ([NEW_KEY, NEW_KEY], True),
+        ([NEW_KEY, OLD_KEY], False),
+        ([NEW_KEY, OLD_KEY.lower()], False),
+    ],
+    ids=["only-the-new-one", "both", "old-written-otherwise"],
+)
+def test_replace_passkey_says_when_no_url_holds_the_old_key(
+    runner: CliRunner,
+    configure_qbit_backend,
+    keys: list[str],
+    said: bool,
+) -> None:
+    configure_qbit_backend(client=_client_holding(*keys))
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin"],
+        input=f"{OLD_KEY}\n{NEW_KEY}\n",
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    shown = " ".join(result.output.split())
+    assert ("swapped" in shown) is said, shown
+    _assert_no_key(result)
+
+
 def _assert_no_key(result: object) -> None:
     text = f"{result.output} {result.exception!r}".lower()  # type: ignore[attr-defined]
     for key in (OLD_KEY, NEW_KEY):

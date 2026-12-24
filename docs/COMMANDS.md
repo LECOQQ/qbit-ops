@@ -861,6 +861,12 @@ only your two keys being hidden there.
   the URL, with its exact case. Every other character of the URL stays as
   it was. Letters, digits, `_` and `~` belong to a word: a key glued to one
   of them is left as it is, while `-` separates (`u-<key>`).
+- A URL that keeps the old key written otherwise (another case, glued to
+  other text, or percent-encoded) is left as it is, and the summary counts
+  the torrents concerned as `old key written otherwise`.
+- When no URL holds the old key and some already hold the new one, the
+  summary says so: the change was already made, or the two keys were given
+  in the wrong order.
 - A passkey is one word of letters, digits, `-`, `_` or `~`, at least 10
   characters long. The new one must differ from the old one and must not
   hold it as a part, so that running the command again changes nothing.
