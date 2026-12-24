@@ -19,29 +19,29 @@ in 5.3.1). qbit-ops changes the URL you name, and leaves the rest alone.
 ## 🧭 Before you start
 
 - qbit-ops [installed](../INSTALL.md) and connected (`qbit-ops init`).
-- Your new passkey, from your account page on the tracker.
-- The shape of the announce URL. In qBittorrent, open the Trackers tab of
-  one torrent, and write `{passkey}` where your key is:
+- Your old passkey and your new one, from your account page on the tracker.
 
-| Your key is | You type |
-|---|---|
-| at the end | `https://tracker.example/announce/{passkey}` |
-| in the middle | `https://tracker.example/{passkey}/announce` |
-| a parameter | `https://tracker.example/announce?passkey={passkey}` |
-
-`{passkey}` is typed as it is, never replaced by your key.
+No URL to type: qbit-ops finds the old key wherever it sits in your tracker
+URLs, at the end, in the middle or in a parameter. The old key is also in
+qBittorrent, in the Trackers tab of any of those torrents.
 
 ## 👀 Preview
 
 ```bash
-qbit-ops trackers replace-passkey \
-  --tracker "https://tracker.example/announce/{passkey}"
+qbit-ops trackers replace-passkey
 ```
 
-It asks for the new passkey at a hidden prompt, then says what would
-change:
+It asks for both keys at hidden prompts, then says what would change:
 
 ```text
+                      Tracker URL forms
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┓
+┃ Form                                           ┃ Torrents ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━┩
+│ https://tracker.example/announce/<key>         │ 298      │
+│ https://tracker.example/announce?passkey=<key> │ 14       │
+└────────────────────────────────────────────────┴──────────┘
+               Summary
 scanned            2418
 matched            2418
 matched source     312
@@ -51,8 +51,8 @@ would replace URLs 312
 status             PREVIEW (dry-run)
 ```
 
-Nothing has changed yet. `matched source` is the number of torrents on
-that tracker, whichever key they hold today. Add `--verbose` to see their
+Nothing has changed yet. `matched source` is the number of torrents that
+hold the old key, and the keys are never shown. Add `--verbose` to see the
 names, or a filter such as `--category sonarr` to start with a few.
 
 ## ✅ Apply
@@ -60,13 +60,10 @@ names, or a filter such as `--category sonarr` to start with a few.
 The same command, with `--no-dry-run`:
 
 ```bash
-qbit-ops trackers replace-passkey \
-  --tracker "https://tracker.example/announce/{passkey}" \
-  --no-dry-run
+qbit-ops trackers replace-passkey --no-dry-run
 ```
 
-It asks for the passkey again, shows the same summary, and waits for your
-`y`.
+It asks for both keys again, shows the same summary, and waits for your `y`.
 
 ## 🩺 Check
 
@@ -80,27 +77,58 @@ qbit-ops trackers status --tracker tracker.example
 
 Write the port too if the announce URL has one: `tracker.example:6969`.
 
-A typo in the key? [Apply](#-apply) again with the right one: the command
-finds the torrents by the shape of the URL, not by the key.
+A typo in the new key? Run the command again, with the mistyped key as the
+old one. Refused because one key holds the other? Give the
+[URL shape](#-one-url-shape-only) instead.
+
+## 🎯 One URL shape only
+
+To change one address and nothing else, or when you no longer have the old
+key, give the shape of the announce URL, with `{passkey}` typed as it is
+where the key sits:
+
+```bash
+qbit-ops trackers replace-passkey \
+  --tracker "https://tracker.example/announce/{passkey}"
+```
+
+It asks for the new key only:
+
+```text
+               Summary
+scanned            2418
+matched            2418
+matched source     298
+already up to date 0
+would modify       298
+would replace URLs 298
+not covered        14
+status             PREVIEW (dry-run)
+```
+
+`not covered` counts the torrents with a URL on the same host that this
+shape does not change: run without `--tracker` to replace the old key in
+all of them.
 
 ## 📜 From a script
 
-Pipe the key in, from a password manager for example:
+Pipe the old key, then the new one, from a password manager for example:
 
 ```bash
-pass show tracker/passkey | head -n 1 | qbit-ops trackers replace-passkey \
-  --tracker "https://tracker.example/announce/{passkey}" \
-  --passkey-stdin --no-dry-run --yes
+{ pass show tracker/old-passkey | head -n 1
+  pass show tracker/new-passkey | head -n 1; } |
+  qbit-ops trackers replace-passkey --passkey-stdin --no-dry-run --yes
 ```
 
-`--yes` is required here: the key already uses the standard input, so
-there is no way left to answer the confirmation. No option takes the key
-itself, which would leave it in your shell history. Up to version 0.8.0,
-`--passkey-stdin` is spelled `--new-passkey-stdin` on this command.
+`--yes` is required here: the keys already use the standard input, so there
+is no way left to answer the confirmation. No option takes a key itself,
+which would leave it in your shell history. With `--tracker`, pipe the new
+key alone.
 
 ## 🧯 When it says `NO_MATCH`
 
-No torrent has a URL of that shape. Compare it with the one in qBittorrent:
+No tracker URL holds the old key: compare it with the one in qBittorrent,
+upper and lower case included. With `--tracker`, no URL has that shape:
 `http` or `https`, the port and the path must be the same.
 `qbit-ops trackers list` shows the hosts your library uses.
 
