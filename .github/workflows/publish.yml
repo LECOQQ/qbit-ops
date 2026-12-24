@@ -316,7 +316,7 @@ jobs:
           repository: LECOQQ/homebrew-qbit-ops
           persist-credentials: false
           path: tap
-          # A bump may be rebased onto a main that moved since.
+          # Telling whether main moved since needs the history.
           fetch-depth: 0
 
       - name: Fetch the formula
@@ -434,8 +434,8 @@ jobs:
           # older one in place.
           close_older
 
-          # An older bump may have merged before it was closed: put this one
-          # back on top of main, its own lines winning.
+          # An older bump may have merged before it was closed. The branch is
+          # never rebased: only the very file judged above reaches the tap.
           git fetch origin main
           if ! git merge-base --is-ancestor origin/main HEAD; then
             if main_has_it; then
@@ -443,8 +443,8 @@ jobs:
               gh pr close "$ours" --repo "$TAP_REPO" --delete-branch
               exit "$failed"
             fi
-            git rebase -X theirs origin/main
-            push_branch
+            echo "::error::The tap's main moved under #$ours, left unarmed: dispatch again from the tag."
+            exit 1
           fi
           armed="$(gh pr view "$ours" --repo "$TAP_REPO" \
             --json autoMergeRequest --jq '.autoMergeRequest != null')"
