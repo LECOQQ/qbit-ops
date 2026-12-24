@@ -154,21 +154,21 @@ def read_hash_list(
     *,
     dry_run: bool,
     assume_yes: bool,
-    passkey_stdin: bool = False,
+    stdin_taken_by: str | None = None,
 ) -> tuple[ListedHash, ...] | None:
     """Read the `--hashes-from` list, or `None` when the option is absent.
 
     Every refusal comes before any API call. Standard input that carries
-    the list can neither confirm nor carry a passkey.
+    the list can neither confirm nor serve `stdin_taken_by`.
     """
     if source is None:
         return None
     from_stdin = _is_standard_input(source)
     if from_stdin:
-        if passkey_stdin:
+        if stdin_taken_by is not None:
             fail(
-                "--passkey-stdin cannot be used when --hashes-from reads "
-                "standard input: both would read it.",
+                "--hashes-from cannot read standard input here: "
+                f"{stdin_taken_by}. Give it a file.",
                 ErrorCategory.INVALID_INPUT,
             )
         if not dry_run and not assume_yes:

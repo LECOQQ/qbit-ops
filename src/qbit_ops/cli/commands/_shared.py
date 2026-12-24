@@ -18,7 +18,15 @@ from qbit_core.shared.execution import (
     MutationOperation,
     MutationStatus,
 )
-from qbit_core.shared.selection import UnknownListedHashError
+from qbit_core.shared.inspection import Inspection, select_and_inspect
+from qbit_core.shared.selection import (
+    HashListError,
+    ListedHash,
+    SelectionRequest,
+    TorrentFilter,
+    UnknownListedHashError,
+    validate_selection_request,
+)
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.wording import CONFIRM_REMEDY, cli_message
@@ -164,6 +172,35 @@ def fail_selection(error: ValueError) -> NoReturn:
             str(error), ErrorCategory.NOT_FOUND, exit_code=ExitCode.NO_MATCH
         )
     error_boundary.fail(cli_message(error))
+
+
+def tracker_selection(
+    filters: TorrentFilter, listed: tuple[ListedHash, ...] | None
+) -> SelectionRequest:
+    """Select by `filters`, or by the list, which then stands alone.
+
+    Without a list no filter still means every torrent.
+    """
+    request = SelectionRequest(filters=filters, listed=listed)
+    if listed is not None:
+        try:
+            validate_selection_request(request)
+        except ValueError as error:
+            fail_selection(error)
+    return request
+
+
+def inspect_selection(
+    client: Any,
+    request: SelectionRequest,
+    *,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> Inspection:
+    """`select_and_inspect`, refusing a list that matches badly."""
+    try:
+        return select_and_inspect(client, request, on_progress=on_progress)
+    except HashListError as error:
+        fail_selection(error)
 
 
 def resolve_tracker_target(

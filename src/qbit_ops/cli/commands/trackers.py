@@ -33,14 +33,14 @@ from qbit_core.features.trackers import (
     plan_tracker_replacement,
 )
 from qbit_core.shared.execution import MutationOperation
-from qbit_core.shared.inspection import select_and_inspect
-from qbit_core.shared.selection import SelectionRequest
 from qbit_core.shared.sorting import SortDirection
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.commands._shared import (
     exit_if_no_targeted_matches,
+    inspect_selection,
     resolve_tracker_target,
     run_mutation,
+    tracker_selection,
 )
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_cache import merge_instance_vocabulary
@@ -60,6 +60,7 @@ from qbit_ops.cli.selector_options import (
     ExcludeSavePathOption,
     ExcludeStateOption,
     ExcludeTagOption,
+    HashesFromOption,
     InactiveForOption,
     InactiveOption,
     IncompleteOption,
@@ -91,6 +92,7 @@ from qbit_ops.cli.validation import (
     check_passkey_tracker,
     check_tracker_source,
     format_metavar,
+    read_hash_list,
     validate_format_support,
     validate_sort_option,
 )
@@ -102,6 +104,8 @@ trackers_app = typer.Typer(help="Manage qBittorrent trackers.")
 # parse (`qbit_core.features.tracker_status`) -- not a real tracker
 # identity, so it must never be offered as a `--tracker` completion.
 _UNKNOWN_TRACKER_IDENTITY = "unknown"
+
+_PASSKEY_ON_STDIN = "--passkey-stdin reads it"
 
 
 def _fill_completion_cache_from_report(report: TrackerStatusReport) -> None:
@@ -192,6 +196,7 @@ def add_if_present(
     completed_within: CompletedWithinOption = None,
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
+    hashes_from: HashesFromOption = None,
     dry_run: Annotated[
         bool,
         typer.Option(
@@ -259,6 +264,13 @@ def add_if_present(
     except InvalidInputError as error:
         error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
 
+    # Read before the target's passkey: standard input may carry either.
+    listed = read_hash_list(
+        hashes_from,
+        dry_run=dry_run,
+        assume_yes=assume_yes,
+        stdin_taken_by=_PASSKEY_ON_STDIN if passkey_stdin else None,
+    )
     target = resolve_tracker_target(
         target,
         passkey_stdin=passkey_stdin,
@@ -305,6 +317,7 @@ def add_if_present(
         )
     except ValueError as error:
         error_boundary.fail(cli_message(error))
+    request = tracker_selection(filters, listed)
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -314,9 +327,9 @@ def add_if_present(
         with rendering.transient_progress(
             "Scanning torrents...", enabled=enabled
         ) as advance:
-            inspection = select_and_inspect(
+            inspection = inspect_selection(
                 client,
-                SelectionRequest(filters=filters),
+                request,
                 on_progress=advance,
             )
             try:
@@ -887,6 +900,7 @@ def replace(
     completed_within: CompletedWithinOption = None,
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
+    hashes_from: HashesFromOption = None,
 ) -> None:
     """Replace a tracker on every torrent using it.
 
@@ -899,6 +913,13 @@ def replace(
     except InvalidInputError as error:
         error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
 
+    # Read before the target's passkey: standard input may carry either.
+    listed = read_hash_list(
+        hashes_from,
+        dry_run=dry_run,
+        assume_yes=assume_yes,
+        stdin_taken_by=_PASSKEY_ON_STDIN if passkey_stdin else None,
+    )
     target = resolve_tracker_target(
         target,
         passkey_stdin=passkey_stdin,
@@ -945,6 +966,7 @@ def replace(
         )
     except ValueError as error:
         error_boundary.fail(cli_message(error))
+    request = tracker_selection(filters, listed)
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -954,9 +976,9 @@ def replace(
         with rendering.transient_progress(
             "Scanning torrents...", enabled=enabled
         ) as advance:
-            inspection = select_and_inspect(
+            inspection = inspect_selection(
                 client,
-                SelectionRequest(filters=filters),
+                request,
                 on_progress=advance,
             )
             try:
@@ -1166,6 +1188,7 @@ def replace_tracker_passkey_command(
     completed_within: CompletedWithinOption = None,
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
+    hashes_from: HashesFromOption = None,
 ) -> None:
     """Replace a tracker's passkey wherever it sits in the tracker URLs.
 
@@ -1188,6 +1211,13 @@ def replace_tracker_passkey_command(
         except InvalidInputError as error:
             error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
 
+    # The passkeys come from standard input or need it to be a terminal.
+    listed = read_hash_list(
+        hashes_from,
+        dry_run=dry_run,
+        assume_yes=assume_yes,
+        stdin_taken_by="the passkeys use it",
+    )
     if passkey_stdin:
         if not assume_yes and not dry_run:
             # The confirmation prompt reads from the same stdin the
@@ -1253,6 +1283,7 @@ def replace_tracker_passkey_command(
         )
     except ValueError as error:
         error_boundary.fail(cli_message(error))
+    request = tracker_selection(filters, listed)
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -1262,9 +1293,9 @@ def replace_tracker_passkey_command(
         with rendering.transient_progress(
             "Scanning torrents...", enabled=enabled
         ) as advance:
-            inspection = select_and_inspect(
+            inspection = inspect_selection(
                 client,
-                SelectionRequest(filters=filters),
+                request,
                 on_progress=advance,
             )
             if tracker is None:
@@ -1420,8 +1451,10 @@ def remove(
     completed_within: CompletedWithinOption = None,
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
+    hashes_from: HashesFromOption = None,
 ) -> None:
     """Remove a tracker from every torrent using it."""
+    listed = read_hash_list(hashes_from, dry_run=dry_run, assume_yes=assume_yes)
     try:
         filters = build_filter_from_options(
             category=category,
@@ -1461,6 +1494,7 @@ def remove(
         )
     except ValueError as error:
         error_boundary.fail(cli_message(error))
+    request = tracker_selection(filters, listed)
 
     enabled = rendering.progress_enabled(
         interactive=rendering.is_interactive_terminal()
@@ -1470,9 +1504,9 @@ def remove(
         with rendering.transient_progress(
             "Scanning torrents...", enabled=enabled
         ) as advance:
-            inspection = select_and_inspect(
+            inspection = inspect_selection(
                 client,
-                SelectionRequest(filters=filters),
+                request,
                 on_progress=advance,
             )
             plan = plan_tracker_removal(

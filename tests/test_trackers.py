@@ -949,6 +949,7 @@ FIELDS_SHOWN_IN_REPR = {
         "action",
         "torrent_hash",
         "select_all",
+        "from_list",
         "filters",
         "scanned",
         "matched",

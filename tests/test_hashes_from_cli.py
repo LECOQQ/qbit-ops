@@ -424,3 +424,197 @@ def test_the_calls_do_not_grow_with_the_list(
         names.append([call[0] for call in calls if call[0] != "torrents_files"])
 
     assert names[0] == names[1]
+
+
+OLD_PASSKEY = "UNMISTAKABLE-OLD-PASSKEY"
+NEW_PASSKEY = "UNMISTAKABLE-NEW-PASSKEY"
+OLD_URL = f"https://old.example/announce?passkey={OLD_PASSKEY}"
+NEW_URL = "https://new.example/announce"
+TEMPLATE = "https://old.example/announce?passkey={passkey}"
+
+TRACKER_MUTATORS = {
+    "torrents_add_trackers",
+    "torrents_remove_trackers",
+    "torrents_edit_tracker",
+}
+
+# Command and what it reads from standard input besides the list.
+TRACKER_MUTATIONS = [
+    pytest.param(
+        ["add-if-present", "--source", "old.example", "--target", NEW_URL],
+        None,
+        id="add",
+    ),
+    pytest.param(
+        ["replace", "--source", "old.example", "--target", NEW_URL],
+        None,
+        id="replace",
+    ),
+    pytest.param(
+        ["replace-passkey", "--tracker", TEMPLATE, "--passkey-stdin"],
+        f"{NEW_PASSKEY}\n",
+        id="passkey",
+    ),
+    pytest.param(["remove", "--tracker", "old.example"], None, id="remove"),
+]
+
+
+def _tracker_client() -> FakeQbitClient:
+    hashes = (FIRST, SECOND, THIRD)
+    return FakeQbitClient(
+        torrents=[
+            {"hash": one, "name": one[:4], "category": "old"} for one in hashes
+        ],
+        trackers_by_hash={one: [{"url": OLD_URL}] for one in hashes},
+    )
+
+
+def _trackers(
+    command: list[str], *options: str, text: str | None = None
+) -> Result:
+    return runner.invoke(app, ["trackers", *command, *options], input=text)
+
+
+def _changed_torrents(client: FakeQbitClient) -> set[str]:
+    return {call[1][0] for call in client.calls if call[0] in TRACKER_MUTATORS}
+
+
+@pytest.mark.parametrize(("command", "text"), TRACKER_MUTATIONS)
+def test_a_list_changes_the_trackers_of_the_listed_torrents_only(
+    command: list[str],
+    text: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _tracker_client()
+    _use_client(monkeypatch, client)
+    source = _list_file(tmp_path, f"aaaa some text\n{SECOND}\naaaa\n")
+
+    result = _trackers(
+        command,
+        "--hashes-from",
+        source,
+        "--no-dry-run",
+        "--yes",
+        text=text,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert _changed_torrents(client) == {FIRST, SECOND}
+    assert "UNMISTAKABLE" not in result.output
+
+
+@pytest.mark.parametrize(("command", "text"), TRACKER_MUTATIONS)
+@pytest.mark.parametrize(
+    ("content", "others", "exit_code", "message"),
+    [
+        ("\n \n", [], 1, "The list holds no torrent hash."),
+        ("\n \n", ["--category", "old"], 1, "The list holds no torrent hash."),
+        ("aaaa\n", ["--category", "old"], 1, "Use --hashes-from alone"),
+        ("aaaa\ndddd\n", [], 2, "Line 2 of the list matches no torrent."),
+        ("aaaa\nUNMISTAKABLE-NOT-A-HASH\n", [], 1, "Line 2 of the list"),
+    ],
+    ids=["empty", "empty-filter", "filter", "unknown", "malformed"],
+)
+def test_a_bad_list_changes_no_tracker(
+    command: list[str],
+    text: str | None,
+    content: str,
+    others: list[str],
+    exit_code: int,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _tracker_client()
+    _use_client(monkeypatch, client)
+    source = _list_file(tmp_path, content)
+
+    result = _trackers(
+        command,
+        "--hashes-from",
+        source,
+        *others,
+        "--no-dry-run",
+        "--yes",
+        text=text,
+    )
+
+    assert result.exit_code == exit_code, result.output
+    assert message in result.stderr
+    assert "UNMISTAKABLE" not in result.output
+    assert _changed_torrents(client) == set()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["add-if-present", "--source", "old.example", "--target", NEW_URL],
+        ["replace", "--source", "old.example", "--target", NEW_URL],
+        ["remove", "--tracker", "old.example"],
+    ],
+    ids=["add", "replace", "remove"],
+)
+def test_a_list_from_standard_input_narrows_a_tracker_change(
+    command: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _tracker_client()
+    _use_client(monkeypatch, client)
+    options = ["--hashes-from", "-", "--no-dry-run"]
+
+    refused = _trackers(command, *options, text=f"{SECOND}\n")
+
+    assert refused.exit_code == 1, refused.output
+    assert "needs --yes" in refused.stderr
+    assert client.calls == []
+
+    applied = _trackers(command, *options, "--yes", text=f"{SECOND}\n")
+
+    assert applied.exit_code == 0, applied.output
+    assert _changed_torrents(client) == {SECOND}
+
+
+@pytest.mark.parametrize("source", ["-", "/dev/stdin"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        [
+            "add-if-present",
+            "--source",
+            "old.example",
+            "--target",
+            NEW_URL + "?passkey={passkey}",
+            "--passkey-stdin",
+        ],
+        [
+            "replace",
+            "--source",
+            "old.example",
+            "--target",
+            NEW_URL + "?passkey={passkey}",
+            "--passkey-stdin",
+        ],
+        ["replace-passkey", "--tracker", TEMPLATE, "--passkey-stdin"],
+        ["replace-passkey", "--tracker", TEMPLATE],
+    ],
+    ids=["add", "replace", "passkey-piped", "passkey-prompted"],
+)
+def test_the_list_and_a_passkey_cannot_share_standard_input(
+    command: list[str], source: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _tracker_client()
+    _use_client(monkeypatch, client)
+
+    result = _trackers(
+        command,
+        "--hashes-from",
+        source,
+        "--no-dry-run",
+        "--yes",
+        text=f"{SECOND}\n",
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "cannot read standard input here" in result.stderr
+    assert SECOND not in result.output
+    assert client.calls == []
