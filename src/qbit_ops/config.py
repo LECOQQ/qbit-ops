@@ -4,7 +4,7 @@ import os
 import re
 import stat
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from io import StringIO
@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from dotenv.main import DotEnv
 from dotenv.parser import parse_stream
+from dotenv.variables import parse_variables
 
 from qbit_core.config import (
     ANY_CREDENTIALS,
@@ -509,18 +510,37 @@ def _read_env_file(
     text, or a quote opened above it. Read once, as a pipe gives it once."""
     with _readable(env_file):
         text = _file_text(env_file)
-    values = DotEnv(
-        None,
-        stream=StringIO(text),
-        interpolate=interpolate,
-        override=override,
-    ).dict()
+    written = DotEnv(None, stream=StringIO(text), interpolate=False).parse()
+    values = _resolved(written, override) if interpolate else dict(written)
     unread_host_line = any(
         binding.key != HOST_VARIABLE
         and _HOST_LINE.search(binding.original.string)
         for binding in parse_stream(StringIO(text))
     )
     return values, unread_host_line
+
+
+def _resolved(
+    written: Iterable[tuple[str, str | None]], override: bool
+) -> dict[str, str | None]:
+    """`dotenv`'s `${NAME}` resolution, over the shell and this file alone:
+    what an earlier pass added to `os.environ` is not the shell's."""
+    shell: dict[str, str | None] = {
+        name: value
+        for name, value in os.environ.items()
+        if _set_by_the_shell(name)
+    }
+    values: dict[str, str | None] = {}
+    known = dict(shell)
+    for name, value in written:
+        if value is not None:
+            value = "".join(
+                atom.resolve(known) for atom in parse_variables(value)
+            )
+        values[name] = value
+        if override or name not in shell:
+            known[name] = value
+    return values
 
 
 def _file_mode(env_file: Path) -> int:
