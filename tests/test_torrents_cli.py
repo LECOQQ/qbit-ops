@@ -1489,6 +1489,85 @@ def test_list_reads_and_shows_freed_space_only_when_sorting_by_it(
     assert "Frees" not in result.stdout
 
 
+def test_list_says_why_a_freed_space_is_unknown(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_by_freed_space())
+
+    result = runner.invoke(
+        app, ["torrents", "list", "--sort", "freed"], env={"COLUMNS": "200"}
+    )
+
+    (line,) = [
+        line
+        for line in result.stdout.splitlines()
+        if line.startswith("Frees unknown:")
+    ]
+    assert "size on disk" in line
+    assert "path" not in line
+
+
+def test_list_says_nothing_more_when_every_freed_space_is_known(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_library(("Mine", "go", "/data/film")))
+
+    result = runner.invoke(
+        app, ["torrents", "list", "--sort", "freed"], env={"COLUMNS": "200"}
+    )
+
+    assert "Frees" in result.stdout
+    assert "Frees unknown" not in result.stdout
+
+
+def test_list_marks_a_freed_space_that_may_be_higher(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    client = _library(("Mine", "go", "/data/film"))
+    client.torrents[0]["total_size"] = 5_000_000
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["torrents", "list", "--sort", "freed"], env={"COLUMNS": "200"}
+    )
+
+    assert "≥ 1.0 KiB" in result.stdout
+
+
+def test_list_keeps_the_name_readable_at_80_columns(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rendering.console, "width", 80)
+    client = _library(("Example.Show.S01.1080p.WEB", "tv-shows", "/data/film"))
+    client.torrents[0]["completed"] = 115 * 1024**3
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["torrents", "list", "--sort", "freed"])
+
+    assert "Example.S" in result.stdout
+    assert "115.0 GiB" in result.stdout
+
+
+def test_delete_says_when_more_than_the_total_may_be_freed(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(
+        client=_library(
+            ("Pack", "go", "/data/show"),
+            ("Episode", "go", "/data/show/e1"),
+        )
+    )
+
+    preview = runner.invoke(app, _WITH_DATA)
+    as_json = runner.invoke(app, [*_WITH_DATA, "--format", "json"])
+
+    assert "Frees at least 1.0 KiB of" in _one_line(preview.stdout)
+    assert json.loads(as_json.stdout)["freed_bytes"] == 1024
+    assert json.loads(as_json.stdout)["freed_bytes_is_minimum"] is True
+
+
 def test_list_desc_without_sort_is_rejected(
     runner: CliRunner, configure_qbit_backend
 ) -> None:

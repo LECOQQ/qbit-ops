@@ -572,7 +572,10 @@ def list_qbit_torrents(
         selection = replace(
             selection,
             matched=sort_torrent_snapshots(
-                selection.matched, sort_field, sort_direction, freed=freed
+                selection.matched,
+                sort_field,
+                sort_direction,
+                freed=None if freed is None else freed.freed,
             ),
         )
 
