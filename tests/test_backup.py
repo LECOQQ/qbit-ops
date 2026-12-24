@@ -265,6 +265,42 @@ def test_redacted_diff_removes_urls_from_category_and_tag_names() -> None:
     assert report["category_changes"][0]["baseline"] == url
 
 
+def test_redacted_diff_removes_addresses_from_every_torrent_name() -> None:
+    name = "t.example/announce?passkey=UNMISTAKABLE-PASSKEY"
+    changed = {"hash": "hash-a", "name": name}
+    baseline = {
+        "torrents": [
+            {**changed, "category": "a", "tags": [], "normalized_trackers": []},
+            {"hash": "hash-b", "name": name},
+        ]
+    }
+    target = {
+        "torrents": [
+            {
+                **changed,
+                "category": "b",
+                "tags": ["t"],
+                "normalized_trackers": ["https://t.example/announce"],
+            },
+            {"hash": "hash-c", "name": name},
+        ]
+    }
+
+    report = diff_backup_exports(baseline, target)
+    redacted = redact_backup_diff(report)
+
+    sections = (
+        "added_torrents",
+        "removed_torrents",
+        "changed_torrents",
+        "category_changes",
+        "tag_changes",
+    )
+    assert all(redacted[section] for section in sections)
+    assert "UNMISTAKABLE" not in json.dumps(redacted)
+    assert report["added_torrents"][0]["name"] == name
+
+
 def test_diff_skips_a_usage_count_too_large_to_be_a_number() -> None:
     payload = {"torrents": [], "tracker_usage": {"t": float("inf")}}
 

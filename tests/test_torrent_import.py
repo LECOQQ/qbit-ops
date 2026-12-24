@@ -1060,8 +1060,10 @@ def test_the_size_of_a_file_source_is_read_or_left_unknown(
     [
         "announce?UNMISTAKABLE",
         "user:UNMISTAKABLE@tracker.example",
+        "passkey:" + "0" * 12,
+        "authkey:" + "0" * 12,
     ],
-    ids=["query", "credentials"],
+    ids=["query", "credentials", "labelled passkey", "labelled authkey"],
 )
 def test_a_name_that_could_carry_a_link_is_not_shown(
     tmp_path: Path, name: str

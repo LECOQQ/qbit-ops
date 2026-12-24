@@ -97,6 +97,25 @@ _BARE_USERINFO_PATTERN = re.compile(
     r"(?<![\w.%+-])[\w.%+-]+:[\w.%+-]+@[\w.-]+(?::\d+)?\S*"
 )
 
+# A tracker address written without a scheme: a dotted host or a port, then a
+# path ending in `announce` or a query value. The lookbehind starts a match
+# only at the head of a word, and the tail is searched once per word, which
+# keeps both linear.
+_SCHEMELESS_HOST_PATTERN = re.compile(
+    r"(?<![\w.-])(?:[\w-]{1,63}(?:\.[\w-]{1,63})+(?::\d{1,5})?"
+    r"|[\w-]{1,63}:\d{1,5})/"
+)
+_ADDRESS_TAIL_PATTERN = re.compile(r"/announce(?:\.php)?(?![\w-])|\?[^#=?]*=")
+_WORD_PATTERN = re.compile(r"\S+")
+
+# A tracker key after its own name (`passkey:KEY`). Without the name, a bare
+# key cannot be told from an info hash or an ordinary word.
+_LABELLED_KEY_PATTERN = re.compile(
+    r"\b(passkey|authkey|torrent_pass)([:=] {0,2})(?=[\w~-]{0,64}\d)"
+    r"[\w~-]{8,}",
+    re.IGNORECASE,
+)
+
 
 # C0 (including ESC), DEL and C1 (U+0080 to U+009F): what a terminal reads as
 # a command (cursor moves, screen clears, OSC clipboard writes). The
@@ -142,15 +161,25 @@ def _failure_text(error: Exception) -> str:
     return safe_server_text(failure_text(error))
 
 
-def sanitize_tracker_text(text: str) -> str:
-    """Strip URLs, percent-encoded URLs, and bare userinfo from free text.
+def _without_schemeless_address(word: re.Match[str]) -> str:
+    text = word.group()
+    host = _SCHEMELESS_HOST_PATTERN.search(text)
+    if host is None or not _ADDRESS_TAIL_PATTERN.search(text, host.end() - 1):
+        return text
+    return f"{text[: host.start()]}<redacted-url>"
 
-    Purely structural -- recognizes URL/userinfo shape, never a
-    specific password or passkey value.
+
+def sanitize_tracker_text(text: str) -> str:
+    """Strip tracker addresses, bare userinfo and named keys from free text.
+
+    URLs, percent-encoded or written without a scheme. Purely structural --
+    recognizes a shape, never a specific password or passkey value.
     """
     sanitized = _URL_PATTERN.sub("<redacted-url>", text)
     sanitized = _PERCENT_ENCODED_URL_PATTERN.sub("<redacted-url>", sanitized)
     sanitized = _BARE_USERINFO_PATTERN.sub("<redacted-userinfo>", sanitized)
+    sanitized = _WORD_PATTERN.sub(_without_schemeless_address, sanitized)
+    sanitized = _LABELLED_KEY_PATTERN.sub(r"\1\2<secret>", sanitized)
     return sanitized.strip()
 
 
@@ -158,6 +187,17 @@ def sanitize_tracker_text(text: str) -> str:
 # masking it would garble the message.
 _MASKED_MIN_LENGTH = 8
 _ANNOUNCE_PATHS = frozenset({"announce", "announce.php", "scrape.php"})
+# A word of a host or of a value is a key when it is long and mixes letters
+# and digits.
+_KEY_WORD_PATTERN = re.compile(r"[A-Za-z0-9]{16,}")
+
+
+def _key_words(part: str) -> list[str]:
+    return [
+        word
+        for word in _KEY_WORD_PATTERN.findall(part)
+        if not word.isdigit() and not word.isalpha()
+    ]
 
 
 def _url_values(url: str) -> list[str]:
@@ -176,6 +216,9 @@ def _url_values(url: str) -> list[str]:
         _, _, value = part.partition("=")
         # A trailing `=` is padding, not the name of a parameter.
         values.append(value if value.strip("=") else part)
+    host = netloc.rpartition("@")[2]
+    # A key can be a label of the host, or one word of `dl-KEY`.
+    values.extend([w for part in (host, *values) for w in _key_words(part)])
     return values
 
 
