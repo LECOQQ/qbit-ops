@@ -34,6 +34,7 @@ from qbit_core.errors import (
 from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
+from qbit_ops import __version__
 from qbit_ops.mcp import tools
 
 
@@ -73,6 +74,7 @@ server = _Server(
         "a large library is explored by drilling down, never by listing "
         "it whole."
     ),
+    version=__version__,
 )
 
 # Derived, never copied: a state token the classifier could not produce
