@@ -35,7 +35,7 @@ PASSKEY_URL = f"https://tracker.example/announce/{SECRET_PASSKEY}"
 
 def _commands(finding: ExplanationFinding) -> tuple[str, ...]:
     """The finding's next steps as the command lines the CLI prints."""
-    return tuple(map(cli_command, finding.next_steps))
+    return tuple(filter(None, map(cli_command, finding.next_steps)))
 
 
 # --- Torrent explanation: severity/exit code mapping -------------------------

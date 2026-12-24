@@ -1241,11 +1241,12 @@ _KEY_NAMES: Final = {
 }
 
 
-def _format_next_step(step: NextStep) -> str:
+def _format_next_step(step: NextStep) -> str | None:
     """The keys that carry out `step`, else the command line that does."""
     gesture = _NEXT_GESTURES.get(step.action)
     if gesture is None:
-        return f"  $ {shown(cli_command(step))}"
+        command = cli_command(step)
+        return None if command is None else f"  $ {shown(command)}"
     keys, outcome = gesture
     names = ", ".join(map(_KEY_NAMES.__getitem__, keys))
     return f"  Back in the list, press {names}{outcome}."
@@ -1269,10 +1270,13 @@ def _format_finding(finding: ExplanationFinding) -> str:
         lines.append("[bold]Limitations[/bold]")
         lines.extend(f"  - {shown(item)}" for item in finding.limitations)
 
-    if finding.next_steps:
+    next_lines = list(
+        filter(None, map(_format_next_step, finding.next_steps))
+    )
+    if next_lines:
         lines.append("")
         lines.append("[bold]Consider[/bold]")
-        lines.extend(map(_format_next_step, finding.next_steps))
+        lines.extend(next_lines)
 
     return "\n".join(lines)
 
