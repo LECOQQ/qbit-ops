@@ -26,10 +26,10 @@ from qbit_core.features.trackers import (
     make_control_characters_visible,
 )
 from qbit_ops.tui.app import QbitOpsTuiApp
-from qbit_ops.tui.modals.help import HelpScreen
 from tests.support import FakeQbitClient, make_torrent
 from tests.test_tui_app import (
     WAIT_TIMEOUT,
+    _AnotherModal,
     _held_event,
     _release_held_calls,  # noqa: F401  (autouse: releases every held call)
 )
@@ -362,7 +362,7 @@ async def test_the_notification_of_an_action_is_painted_as_written(
         app.screen.query_one("#preview-apply", Button).press()
         while not client.entered.is_set():
             await pilot.pause()
-        await app.push_screen(HelpScreen(), wait_for_dismiss=False)
+        await app.push_screen(_AnotherModal(), wait_for_dismiss=False)
         client.release.set()
         await _settle(app, pilot)
         # What a toast paints is its own `render`, run on the stored text.

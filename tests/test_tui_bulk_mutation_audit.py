@@ -51,6 +51,7 @@ from tests.test_tui_app import (
     LARGE_INTERVAL,
     WAIT_TIMEOUT,
     WIDE_SIZE,
+    _AnotherModal,
     _app,
     _FakeCompletedWorker,
     _goto_torrents,
@@ -1566,15 +1567,15 @@ async def test_completion_never_pops_an_unrelated_modal() -> None:
         await asyncio_wait_for_event(client.entered)
 
         # Something else lands on top of the applying Preview.
-        app.push_screen(HelpScreen())
+        app.push_screen(_AnotherModal())
         await pilot.pause()
-        assert isinstance(app.screen, HelpScreen)
+        assert isinstance(app.screen, _AnotherModal)
 
         client.release.set()
         await _settle(app, pilot)
 
         # The unrelated modal is untouched...
-        assert isinstance(app.screen, HelpScreen)
+        assert isinstance(app.screen, _AnotherModal)
         # ...and the mutation still really happened...
         assert client.paused_hashes == [[HASH_A]]
         # ...and its outcome was preserved rather than dropped.
@@ -1870,14 +1871,14 @@ async def test_hidden_preview_is_not_stranded_after_completion() -> None:
         await pilot.pause()
         await asyncio_wait_for_event(client.entered)
 
-        app.push_screen(HelpScreen())
+        app.push_screen(_AnotherModal())
         await pilot.pause()
 
         client.release.set()
         await _settle(app, pilot)
 
         # The unrelated modal is untouched and still on top.
-        assert isinstance(app.screen, HelpScreen)
+        assert isinstance(app.screen, _AnotherModal)
         # The Preview exists, is no longer applying, and its controls
         # are usable again.
         assert preview in app.screen_stack
@@ -1887,7 +1888,7 @@ async def test_hidden_preview_is_not_stranded_after_completion() -> None:
             preview.query_one("#preview-apply", Button).label
         )
 
-        await pilot.press("escape")  # close Help
+        await pilot.press("escape")  # close the other modal
         await pilot.pause()
         assert app.screen is preview
 
@@ -1915,12 +1916,12 @@ async def test_hidden_preview_cancel_button_dismisses_after_reveal() -> None:
         await pilot.click(app.screen.query_one("#preview-apply", Button))
         await pilot.pause()
         await asyncio_wait_for_event(client.entered)
-        app.push_screen(HelpScreen())
+        app.push_screen(_AnotherModal())
         await pilot.pause()
         client.release.set()
         await _settle(app, pilot)
 
-        await pilot.press("escape")  # close Help
+        await pilot.press("escape")  # close the other modal
         await pilot.pause()
         assert app.screen is preview
 

@@ -53,7 +53,8 @@ from textual.color import Color
 from textual.content import Content
 from textual.coordinate import Coordinate
 from textual.pilot import Pilot
-from textual.screen import Screen
+from textual.screen import ModalScreen, Screen
+from textual.widget import Widget
 from textual.widgets import (
     Button,
     DataTable,
@@ -78,6 +79,7 @@ from qbit_core.features.explain import (
 )
 from qbit_core.features.status import TransferRates
 from qbit_core.features.torrents import CategoryNotFoundError
+from qbit_core.shared.execution import MutationStatus
 from qbit_core.shared.selection import TorrentFilter
 from qbit_core.shared.sorting import SortDirection, SortField, SortOrder
 from qbit_core.shared.torrent_states import TorrentSnapshot
@@ -92,6 +94,7 @@ from qbit_ops.tui.app import (
     FiltersScreen,
     FilterSummary,
     HelpScreen,
+    MainScreen,
     OverviewPanel,
     PreviewScreen,
     QbitOpsTuiApp,
@@ -310,6 +313,11 @@ async def _goto_torrents(app: QbitOpsTuiApp, pilot: Pilot) -> None:
     """Switch to the Torrents workspace and pump one message cycle."""
     await pilot.press("t")
     await pilot.pause()
+
+
+class _AnotherModal(ModalScreen[None]):
+    """A window that is not the help: the help over a preview closes when
+    the result arrives, any other window stays."""
 
 
 async def _apply_filters_and_close(app: QbitOpsTuiApp, pilot: Pilot) -> None:
@@ -7464,7 +7472,7 @@ async def test_the_top_and_bottom_strips_carry_no_panel_background() -> None:
 
 async def test_search_footer_replaces_search_token_in_same_row() -> None:
     """No separate `search:`/Total row above the footer: the
-    `[/→Search]` token inside `CommandBar` itself is replaced in place
+    `[/|,→Search]` token inside `CommandBar` itself is replaced in place
     by the pipe-delimited `|search: xxx|` token, restored once search
     closes -- the right-aligned `|Total: y|` token lives in the
     separate `FooterTotal` sibling instead."""
@@ -10307,38 +10315,44 @@ def _bound_twice(owner: type) -> dict[str, set[str]]:
     return {key: found for key, found in actions.items() if len(found) > 1}
 
 
-def _every_modal(owner: type) -> list[type]:
-    return [
-        found
-        for child in owner.__subclasses__()
-        if child.__module__.startswith("qbit_ops")
-        for found in (child, *_every_modal(child))
-    ]
+def _package_subclasses(owner: type) -> set[type]:
+    """Every subclass the package declares, past Textual's own in between."""
+    found: set[type] = set()
+    for child in owner.__subclasses__():
+        if child.__module__.startswith("qbit_ops"):
+            found.add(child)
+        found |= _package_subclasses(child)
+    return found
 
 
 def test_no_context_gives_one_key_to_two_actions() -> None:
-    modals = _every_modal(QbitModal)
-    assert HelpScreen in modals
-    priority = {
-        binding.key: binding.action
-        for binding in Binding.make_bindings(QbitOpsTuiApp.BINDINGS)
-        if binding.priority
-    }
+    widgets = _package_subclasses(Widget)
+    modals = {w for w in widgets if issubclass(w, QbitModal)}
+    assert {HelpScreen, MainScreen, CommandBar} <= widgets
+    app_bindings = list(Binding.make_bindings(QbitOpsTuiApp.BINDINGS))
 
     assert _bound_twice(QbitOpsTuiApp) == {}
-    for modal in modals:
-        assert _bound_twice(modal) == {}, modal.__name__
-        # An app priority key reaches every modal, ahead of its own. The
-        # exception is `escape`, which the app's action handles per modal.
-        for base in modal.__mro__:
+    for widget in widgets:
+        assert _bound_twice(widget) == {}, widget.__name__
+        # Off a modal every app key is live beside the widget's own; on
+        # one, only the priority keys, `escape` being handled per modal.
+        app_keys = {
+            binding.key: binding.action
+            for binding in app_bindings
+            if widget not in modals
+            or (binding.priority and binding.key != "escape")
+        }
+        for base in widget.__mro__:
+            if not base.__module__.startswith("qbit_ops"):
+                continue
             for binding in Binding.make_bindings(
                 base.__dict__.get("BINDINGS", [])
             ):
-                if binding.key in priority and binding.key != "escape":
-                    assert binding.action == priority[binding.key], (
-                        modal.__name__,
-                        binding.key,
-                    )
+                action = binding.action.removeprefix("app.")
+                assert app_keys.get(binding.key, action) == action, (
+                    widget.__name__,
+                    binding.key,
+                )
 
 
 async def test_f1_opens_no_second_help_above_a_covered_one() -> None:
@@ -10386,3 +10400,136 @@ async def test_details_read_under_the_help_show_after_it_closes() -> None:
         panel = app.screen.query_one(DetailsPanel)
         shown = " ".join(str(part.content) for part in panel.query(Static))
         assert "tracker.example" in shown, shown
+
+
+async def _start_a_held_pause(
+    app: QbitOpsTuiApp, pilot: Pilot, *, lock: threading.Lock | None = None
+) -> None:
+    """Select the torrent, preview a pause and press Apply; `lock`, taken
+    once the preview is read, holds the apply before it is sent."""
+    await pilot.press("space")
+    await pilot.press("a")
+    await pilot.pause()
+    await pilot.click(app.screen.query_one("#actions-pause", Button))
+    await _settle(app, pilot)
+    if lock is not None:
+        lock.acquire()
+    await pilot.click(app.screen.query_one("#preview-apply", Button))
+    await pilot.pause()
+
+
+@pytest.mark.parametrize("ending", ["applied", "failed", "cancelled"])
+async def test_f1_while_applying_still_opens_the_result(
+    monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    client = BlockingMutationClient(
+        torrents=[make_torrent(state="downloading")]
+    )
+    if ending == "failed":
+        record = client._record
+
+        def refuse(name: str, *args: Any, **kwargs: Any) -> None:
+            if name == "torrents_pause":
+                raise RuntimeError("refused")
+            record(name, *args, **kwargs)
+
+        monkeypatch.setattr(client, "_record", refuse)
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        lock = app.controller._remote_lock
+        try:
+            await _start_a_held_pause(
+                app, pilot, lock=lock if ending == "cancelled" else None
+            )
+            if ending != "cancelled":
+                await asyncio_wait_for_event(client.entered)
+
+            await pilot.press("f1")
+            await pilot.pause()
+            assert isinstance(app.screen, HelpScreen)
+            app.controller.state.stale |= ending == "cancelled"
+        finally:
+            # A thread left on the test's lock would hang the run.
+            if ending == "cancelled" and lock.locked():
+                lock.release()
+        client.release.set()
+        await _settle(app, pilot)
+
+        assert [type(s) for s in app.screen_stack[1:]] == [ResultScreen]
+        assert client.entry_count == (0 if ending == "cancelled" else 1)
+        outcome = cast(ResultScreen, app.screen).outcome
+        assert (outcome.status is MutationStatus.APPLIED) is (
+            ending == "applied"
+        )
+        assert (outcome.error_category is not None) is (ending == "failed")
+
+
+async def test_a_help_over_another_window_stays_when_apply_ends() -> None:
+    client = BlockingMutationClient(
+        torrents=[make_torrent(state="downloading")]
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await _start_a_held_pause(app, pilot)
+        await asyncio_wait_for_event(client.entered)
+        app.push_screen(SortScreen(SortOrder()))
+        await pilot.press("f1")
+        await pilot.pause()
+
+        client.release.set()
+        await _settle(app, pilot)
+
+        assert [type(s) for s in app.screen_stack[1:]] == [
+            PreviewScreen,
+            SortScreen,
+            HelpScreen,
+        ]
+
+
+@pytest.mark.parametrize(
+    "button, left",
+    [("#actions-pause", [PreviewScreen]), ("#actions-cancel", [])],
+)
+async def test_a_button_pressed_before_f1_closes_its_own_window(
+    button: str, left: list[type]
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent(state="downloading")])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("space")
+        await pilot.press("a")
+        await pilot.pause()
+
+        # The press is handled after the help is up.
+        app.screen.query_one(button, Button).press()
+        app.action_toggle_help()
+        await _settle(app, pilot)
+
+        assert [type(s) for s in app.screen_stack[1:]] == left
+
+
+async def test_a_sort_picked_before_f1_closes_the_sort_window() -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("s")
+        await pilot.pause()
+
+        picked = app.screen.query(RadioButton).last()
+        picked.value = True
+        app.action_toggle_help()
+        await _settle(app, pilot)
+
+        assert len(app.screen_stack) == 1

@@ -18,14 +18,18 @@ the widths from drifting apart again.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, Final, NamedTuple
+from typing import TYPE_CHECKING, Any, ClassVar, Final, NamedTuple, cast
 
 from textual.app import ComposeResult
+from textual.await_complete import AwaitComplete
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
 
 from qbit_ops.tui.formatting import _format_command_bar
+
+if TYPE_CHECKING:
+    from qbit_ops.tui.app import QbitOpsTuiApp
 
 # The scale, and the only place it is written as numbers outside the
 # stylesheet. `tests/test_tui_app.py` pins the two together, so a width
@@ -208,6 +212,12 @@ class QbitModal(ModalScreen[None]):
         # every hint that focus brings. Same signal `CommandBar` uses.
         self.bindings_updated_signal.subscribe(self, self._render_hints)
         self._render_hints(self)
+
+    def dismiss(self, result: None = None) -> AwaitComplete:
+        # Textual pops the top screen, not this one, and a press handled
+        # late can find the help opened over this window.
+        cast("QbitOpsTuiApp", self.app)._close_help(self)
+        return super().dismiss(result)
 
     def _render_hints(self, _screen: object) -> None:
         self.query_one(f"#{self.DIALOG_ID}").border_subtitle = self.key_hints()
