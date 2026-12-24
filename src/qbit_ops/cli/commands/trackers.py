@@ -396,7 +396,7 @@ def list_trackers(
         bool,
         typer.Option(
             "--verbose",
-            help="Show all nine columns instead of the five-column default.",
+            help="Show all ten columns instead of the six-column default.",
         ),
     ] = False,
     sort: Annotated[
@@ -436,9 +436,14 @@ def list_trackers(
     library total; `--verbose`'s `Excl` column counts the torrents this
     tracker is the only identity of.
 
-    Table output is a fixed five-column set (Tracker, Torrents, Size,
-    Uploaded, Ratio) that never adapts to the detected terminal width;
-    `--verbose` renders all nine columns instead. `--format json`,
+    Buffer is uploaded minus downloaded, signed, as this client sees it:
+    a tracker also counts other clients on the same account and torrents
+    removed since, so its own figure can differ. Rows do not add up to
+    a total. It is unknown when a torrent of the row lacks either total.
+
+    Table output is a fixed six-column set (Tracker, Torrents, Size,
+    Uploaded, Buffer, Ratio) that never adapts to the detected terminal
+    width; `--verbose` renders all ten columns instead. `--format json`,
     `jsonl` and `csv` always carry every measure regardless of
     `--verbose`.
 
