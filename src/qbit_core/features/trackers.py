@@ -123,7 +123,8 @@ _WORD_PATTERN = re.compile(r"\S+")
 # the name, a bare key cannot be told from an info hash or an ordinary word.
 _LABELLED_KEY_PATTERN = re.compile(
     r"(?<![A-Za-z0-9])((?:passkey|pass_key|authkey|torrent_pass)"
-    r"[\"']?(?: {0,2}[:=] {0,2}| {1,2}(?:is {1,2})?)[\"']?)"
+    r"[\"']?(?:[ \t]{0,2}[:=][ \t]{0,2}"
+    r"|[ \t]{1,2}(?:is(?::[ \t]{0,2}|[ \t]{1,2}))?)[\"']?)"
     r"(?=[\w~-]{0,64}\d)[\w~-]{8,}",
     re.IGNORECASE,
 )
