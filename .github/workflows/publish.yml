@@ -16,13 +16,14 @@ name: Publish to PyPI
 # a documented exception to that rule, which is why it is the trigger.
 # https://docs.github.com/en/actions/concepts/security/github_token
 #
-# Five jobs, so that the one holding the OIDC permission runs no code of
-# its own: `build` resolves and builds the package with no `id-token` and
+# Six jobs, so that none holding the OIDC permission runs code of this
+# project: `build` resolves and builds the package with no `id-token` and
 # uploads `dist/` right away; `verify` downloads that artifact to check and
 # install it (twine and pip resolve dependencies the lock does not pin, so
 # they stay out of `build`); `publish` only downloads the artifacts and
 # hands them to the PyPI action; `formula` then writes the Homebrew formula,
-# and `bump-tap` sends it to the tap.
+# and `bump-tap` sends it to the tap. Beside the last two, `mcp-registry`
+# starts mcp-registry.yml, which lists the MCP server.
 # Like the container publication, the run must start from the release tag:
 # the PEP 740 attestation the PyPI action stores names the commit of the run.
 on:
@@ -472,3 +473,29 @@ jobs:
               --match-head-commit "$(git rev-parse HEAD)"
           fi
           exit "$failed"
+
+  # The MCP registry reads the package from PyPI, so this only follows the
+  # upload. It starts a workflow of its own: the OIDC identity of a run
+  # names its workflow file. No job waits for it: when it fails the run
+  # shows it, and neither the publication nor the tap bump loses anything.
+  mcp-registry:
+    name: Start the MCP registry listing
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    # The default token may dispatch a workflow of this repository, and that
+    # is all it gets: no checkout, no third-party code.
+    permissions:
+      actions: write
+
+    env:
+      TAG: ${{ inputs.tag }}
+
+    steps:
+      - name: Dispatch the registry listing from the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run mcp-registry.yml \
+            --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG"

@@ -588,6 +588,51 @@ it is red, the formula trails PyPI, or the check could not read PyPI or
 the formula: its log says which. For a late formula, look at the release's
 `formula` and `bump-tap` jobs and at the pull request on the tap.
 
+### MCP registry
+
+After the upload, the `mcp-registry` job of `publish.yml` dispatches
+`mcp-registry.yml` from the release tag, and that workflow sends
+`server.json` to the [MCP registry](https://registry.modelcontextprotocol.io),
+still in preview. It is a file of its own because the OIDC identity of a run
+names its workflow file: the registry's publisher runs under another identity
+than the upload to PyPI. Release Please moves the version in `server.json`,
+and the registry ties the name in it to the `mcp-name` comment of the README
+that PyPI shows. No secret is stored: the run exchanges its OIDC token with
+the registry.
+
+The listing is a run of its own: its failure does not turn the publication
+run red, so look at it after each release, then at
+<https://registry.modelcontextprotocol.io/v0/servers?search=qbit-ops>.
+
+```bash
+gh run list --workflow mcp-registry.yml --limit 3
+```
+
+After a network or registry error, or if it never started, dispatch it from
+the tag; a version already listed with the same entry is accepted:
+
+```bash
+gh workflow run mcp-registry.yml --ref vX.Y.Z -f tag=vX.Y.Z
+```
+
+An entry the registry refuses is fixed on `main` and listed by the next
+release, since the run reads `server.json` from the tag. This needs a tag
+that holds `mcp-registry.yml`: not v0.8.0 or an earlier one.
+
+`mcp-publisher` is pinned by version and archive digest; move both together,
+after checking the signature of the new archive. With the archive and its
+`.sigstore.json` file downloaded from the release:
+
+```bash
+cosign verify-blob \
+  --bundle mcp-publisher_linux_amd64.tar.gz.sigstore.json \
+  --certificate-identity \
+  https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  mcp-publisher_linux_amd64.tar.gz
+sha256sum mcp-publisher_linux_amd64.tar.gz
+```
+
 ## Guidelines
 
 - Keep `--dry-run` as the default for any new modifying command.
