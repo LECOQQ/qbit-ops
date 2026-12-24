@@ -487,7 +487,7 @@ def test_only_an_open_bump_into_main_supersedes(tmp_path: Path) -> None:
 
 
 def test_the_tap_is_checked_out_with_its_history() -> None:
-    """The bump may be rebased onto a main that moved since."""
+    """Telling whether `main` moved since the checkout needs the history."""
     job = _jobs(_read("publish.yml"))["bump-tap"]
     checkout = job.split("- name: Check out the tap", 1)[1]
 
@@ -560,7 +560,7 @@ def test_the_open_bump_stays_when_main_went_back_on_the_release(
     assert tap.acted() == []
 
 
-def test_a_tap_bump_is_put_back_on_a_main_that_took_an_older_one(
+def test_a_tap_bump_under_which_main_moved_is_neither_rebased_nor_armed(
     tmp_path: Path,
 ) -> None:
     tap = _Tap(tmp_path)
@@ -568,11 +568,28 @@ def test_a_tap_bump_is_put_back_on_a_main_that_took_an_older_one(
 
     result = tap.bump("0.9.0", (38, "bump/qbit-ops-0.8.5"))
 
-    assert result.returncode == 0, result.stderr
-    assert tap.acted() == ["create", "close 38", "merge 50"]
+    assert result.returncode == 1, result.stderr
+    assert tap.acted() == ["create", "close 38"]
     branch = "bump/qbit-ops-0.9.0"
     assert tap.on_remote(branch) == _formula("0.9.0", "9")
-    tap.git(tap.remote, "merge-base", "--is-ancestor", "main", branch)
+    # Still on the `main` that was judged: nothing was merged into the file.
+    before = tap.git(tap.remote, "rev-parse", "main~1")
+    assert tap.git(tap.remote, "rev-parse", f"{branch}~1") == before
+
+
+def test_a_formula_on_main_that_names_no_release_stops_the_bump(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+    later = tmp_path / "later"
+    tap.git(tmp_path, "clone", str(tap.remote), str(later))
+    tap.push(later, "main", "class QbitOps < Formula\nend\n")
+
+    result = tap.bump("0.9.0", (41, "bump/qbit-ops-0.9.0"))
+
+    assert result.returncode == 1, result.stderr
+    assert tap.acted() == []
+    assert tap.branches() == {"main"}
 
 
 def test_a_tap_bump_behind_main_is_closed_not_armed(tmp_path: Path) -> None:
