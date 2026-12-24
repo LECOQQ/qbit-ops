@@ -13,8 +13,8 @@ Every command here is a preview. Read its numbers, then run it again with
 
 - **Files can move.** A torrent in *Automatic Torrent Management* follows
   its category: qBittorrent moves its files to the folder of the new one.
-  The preview does not say so. That mode is off unless you turned it on, in
-  the options or on the torrent itself.
+  The preview says how many torrents move, and where to. That mode is off
+  unless you turned it on, in the options or on the torrent itself.
 - **Sonarr and Radarr** find their downloads by category. Change it in
   their download client settings too, or they lose track of them.
 

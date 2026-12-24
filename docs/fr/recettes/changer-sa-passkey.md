@@ -25,7 +25,7 @@ touche pas au reste.
 - Votre ancienne passkey et la nouvelle, sur la page de votre compte du
   tracker.
 
-Aucune URL à taper : qbit-ops retrouve l'ancienne clé où qu'elle soit dans
+Aucune URL à taper : qbit-ops retrouve l'ancienne clé où qu'elle soit dans
 vos URL de tracker, à la fin, au milieu ou en paramètre. L'ancienne se lit
 aussi dans qBittorrent, dans l'onglet Trackers d'un de ces torrents.
 
@@ -36,7 +36,7 @@ qbit-ops trackers replace-passkey
 ```
 
 La commande demande les deux clés sans les afficher, puis dit ce qui
-changerait :
+changerait :
 
 ```text
                       Tracker URL forms
@@ -63,7 +63,7 @@ quelques-uns.
 
 ## ✅ L'application
 
-La même commande, avec `--no-dry-run` :
+La même commande, avec `--no-dry-run` :
 
 ```bash
 qbit-ops trackers replace-passkey --no-dry-run
@@ -74,31 +74,31 @@ Elle redemande les deux clés, montre le même résumé, et attend votre `y`.
 ## 🩺 La vérification
 
 Demandez à ces torrents de s'annoncer maintenant, puis lisez l'état du
-tracker une minute plus tard :
+tracker une minute plus tard :
 
 ```bash
 qbit-ops torrents reannounce --tracker tracker.example --no-dry-run
 qbit-ops trackers status --tracker tracker.example
 ```
 
-Écrivez aussi le port si l'URL d'annonce en a un : `tracker.example:6969`.
+Écrivez aussi le port si l'URL d'annonce en a un : `tracker.example:6969`.
 
-Une faute de frappe dans la nouvelle clé ? Relancez la commande en donnant
-la clé mal tapée comme ancienne. Refusé parce qu'une clé contient l'autre ?
+Une faute de frappe dans la nouvelle clé ? Relancez la commande en donnant
+la clé mal tapée comme ancienne. Refusé parce qu'une clé contient l'autre ?
 Donnez plutôt la [forme de l'URL](#-une-seule-forme-durl).
 
 ## 🎯 Une seule forme d'URL
 
 Pour changer une adresse et rien d'autre, ou si vous n'avez plus l'ancienne
 clé, donnez la forme de l'URL d'annonce, en écrivant `{passkey}` tel quel à
-la place de la clé :
+la place de la clé :
 
 ```bash
 qbit-ops trackers replace-passkey \
   --tracker "https://tracker.example/announce/{passkey}"
 ```
 
-La commande ne demande alors que la nouvelle clé :
+La commande ne demande alors que la nouvelle clé :
 
 ```text
                Summary
@@ -113,13 +113,13 @@ status             PREVIEW (dry-run)
 ```
 
 `not covered` compte les torrents qui ont une URL sur le même hôte que cette
-forme ne change pas : lancez la commande sans `--tracker` pour remplacer
+forme ne change pas : lancez la commande sans `--tracker` pour remplacer
 l'ancienne clé dans toutes.
 
 ## 📜 Depuis un script
 
 Envoyez l'ancienne clé puis la nouvelle par un tube, depuis un gestionnaire
-de mots de passe par exemple :
+de mots de passe par exemple :
 
 ```bash
 { pass show tracker/old-passkey | head -n 1
@@ -127,17 +127,17 @@ de mots de passe par exemple :
   qbit-ops trackers replace-passkey --passkey-stdin --no-dry-run --yes
 ```
 
-`--yes` est obligatoire ici : les clés occupent déjà l'entrée standard, il ne
+`--yes` est obligatoire ici : les clés occupent déjà l'entrée standard, il ne
 reste aucun moyen de répondre à la confirmation. Aucune option ne prend une
 clé elle-même, qui resterait dans l'historique du shell. Avec `--tracker`,
 envoyez la nouvelle clé seule.
 
 ## 🧯 Si la réponse est `NO_MATCH`
 
-Aucune URL de tracker ne contient l'ancienne clé : comparez-la avec celle de
+Aucune URL de tracker ne contient l'ancienne clé : comparez-la avec celle de
 qBittorrent, majuscules comprises. Avec `--tracker`, aucune URL n'a cette
-forme : `http` ou `https`, le port et le chemin doivent être les mêmes.
+forme : `http` ou `https`, le port et le chemin doivent être les mêmes.
 `qbit-ops trackers list` montre les hôtes de votre bibliothèque.
 
-Le tracker a aussi changé d'adresse ?
+Le tracker a aussi changé d'adresse ?
 [Suivre un tracker qui a déménagé](tracker-demenage.md).

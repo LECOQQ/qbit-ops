@@ -29,7 +29,18 @@ qbit-ops torrents delete --tracker tracker.example \
 ```
 
 `--with-data` deletes the files as well. Without it, the torrents leave
-qBittorrent, the files stay, and no space is freed.
+qBittorrent, the files stay, and no space is freed. With it, the preview
+ends with what you get back, here with one cross-seeded torrent:
+
+```text
+Files kept on disk for 1 torrent(s):
+  ubuntu-24.04.3-desktop-amd64.iso: these files are also used by 1 torrent(s) outside the selection:
+ubuntu-24.04.3-desktop-amd64.iso
+Those torrents are still removed; only their files stay. Use --delete-shared-files to delete their
+files anyway.
+Frees 4.0 GiB of 8.0 GiB selected.
+Hardlinks are not detected: a file linked elsewhere frees no space.
+```
 
 Spare some of them with a tag:
 
@@ -42,9 +53,10 @@ list.
 
 ## 🛑 Check two things first
 
-- **Cross-seeding.** When two torrents share the same files, deleting one
-  with its data breaks the other. qbit-ops does not warn you yet: spare
-  those torrents with `--exclude-tag` or `--exclude-category`.
+- **Cross-seeding.** Files that a torrent you keep also uses stay on disk,
+  and the preview names it. The selected torrent is still removed: to keep
+  seeding it too, spare it with `--exclude-tag`. `--delete-shared-files`
+  deletes the files anyway, and breaks the other torrent.
 - **Hard links.** If Sonarr or Radarr linked the files into your library,
   the space comes back only once the copy in the library is gone too.
 
