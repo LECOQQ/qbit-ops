@@ -53,6 +53,7 @@ __all__ = [
     "is_qbit_error",
     "is_refused_login",
     "is_request_refused",
+    "is_unreadable_answer",
 ]
 
 _BANNED_MESSAGE = (
@@ -565,6 +566,15 @@ def is_refused_login(error: Exception) -> bool:
     towards a ban.
     """
     return getattr(error, "refused_login", False)
+
+
+def is_unreadable_answer(error: BaseException) -> bool:
+    """Return whether an answer arrived that the library could not read.
+
+    It raises a bare `APIError` then, whose text quotes the answer: never
+    show it.
+    """
+    return type(error) is qbittorrentapi.APIError
 
 
 @dataclass(frozen=True)

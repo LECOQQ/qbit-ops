@@ -57,7 +57,11 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
     tracker_host_or_none,
 )
-from qbit_core.qbit.client import failure_text, is_refused_login
+from qbit_core.qbit.client import (
+    failure_text,
+    is_refused_login,
+    is_unreadable_answer,
+)
 from qbit_core.qbit.fields import (
     get_field_as_int,
     get_field_as_string,
@@ -77,6 +81,7 @@ from qbit_core.shared.torrent_states import (
     is_stopped_state,
 )
 from qbit_ops.app_services import (
+    RecoverableFailure,
     TuiRefreshCache,
     TuiRefreshResult,
     classify_recoverable_qbit_failure,
@@ -1026,7 +1031,7 @@ class TuiController:
             )
             return
 
-        failure = classify_recoverable_qbit_failure(error)
+        failure = _classify_failure(error)
         if failure is None:
             raise error
         # Force reconnect (a fresh login) on the next attempt rather than
@@ -1527,7 +1532,7 @@ class TuiController:
         """
         if request_id != self._detail_request_id:
             return
-        failure = classify_recoverable_qbit_failure(error)
+        failure = _classify_failure(error)
         if failure is None:
             raise error
         self.state.last_error = AppError(
@@ -1769,9 +1774,19 @@ def _classify_one_mutation_error(
     if isinstance(error, ConfigError):
         return (ErrorCategory.CONFIGURATION, failure_text(error))
 
-    failure = classify_recoverable_qbit_failure(error)
+    failure = _classify_failure(error)
     if failure is None:
         return None
     if failure.code == "authentication_failed":
         return (ErrorCategory.AUTHENTICATION, failure.message)
     return (ErrorCategory.UNAVAILABLE, failure.message)
+
+
+def _classify_failure(error: Exception) -> RecoverableFailure | None:
+    """`classify_recoverable_qbit_failure`, plus an unreadable answer."""
+    if is_unreadable_answer(error):
+        return RecoverableFailure(
+            "qbittorrent_unavailable",
+            "The answer from the address in QBIT_HOST could not be read.",
+        )
+    return classify_recoverable_qbit_failure(error)
