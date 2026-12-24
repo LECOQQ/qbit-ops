@@ -285,10 +285,6 @@ def test_diff_skips_a_usage_count_too_large_to_be_a_number() -> None:
             b'{"torrents": [], "x": ' + b"9" * 5000 + b"}", id="huge-number"
         ),
         pytest.param(
-            b'{"torrents": [{"hash": "a", "category": "\\ud800"}]}',
-            id="lone-surrogate",
-        ),
-        pytest.param(
             b'{"torrents": [{"hash": "a", "category": 5}]}',
             id="category-not-text",
         ),
@@ -302,6 +298,19 @@ def test_load_export_file_refuses_what_it_cannot_read(
 
     with pytest.raises(BackupExportError):
         load_export_file(export_file)
+
+
+def test_load_export_file_keeps_a_lone_surrogate_as_written(
+    tmp_path: Path,
+) -> None:
+    export_file = tmp_path / "export.json"
+    export_file.write_bytes(
+        b'{"torrents": [{"hash": "a", "category": "\\ud800"}]}'
+    )
+
+    payload = load_export_file(export_file)
+
+    assert payload["torrents"][0]["category"] == "\ud800"
 
 
 def test_restore_plan_reads_a_null_category_as_not_recorded() -> None:
