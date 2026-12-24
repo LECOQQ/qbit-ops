@@ -9985,7 +9985,7 @@ async def test_a_page_in_place_of_the_listing_keeps_the_screen_and_recovers(
 
         web_api.broken = {"transfer/info"}
         app._start_periodic_refresh()
-        await _settle(app, pilot)
+        await _settle_refresh(app, pilot)
 
         state = app.controller.state
         assert state.connection is ConnectionState.RECONNECTING
@@ -9997,9 +9997,64 @@ async def test_a_page_in_place_of_the_listing_keeps_the_screen_and_recovers(
 
         web_api.broken = set()
         app._start_periodic_refresh()
-        await _settle(app, pilot)
+        await _settle_refresh(app, pilot)
         assert state.connection is ConnectionState.CONNECTED
         assert not state.stale
+
+
+async def _settle_refresh(app: QbitOpsTuiApp, pilot: Pilot) -> None:
+    """The refresh alone: a rate sample that fails is not an incident, but
+    waiting for every worker would raise it."""
+    await _settle_one(app, pilot, app._refresh_worker)
+
+
+async def test_a_page_on_every_path_the_login_included_recovers_by_itself(
+    web_api: _FakeWebApi,
+) -> None:
+    app = _web_app(web_api)
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        table = app.query_one("#torrents", DataTable)
+        state = app.controller.state
+
+        web_api.broken = set(web_api.ANSWERS)
+        for _ in range(2):
+            app._start_periodic_refresh()
+            await _settle_refresh(app, pilot)
+            assert state.connection is ConnectionState.RECONNECTING
+            assert table.row_count == 1
+            banner = str(app.query_one("#banner", ConnectionBanner).render())
+            assert "could not be read" in banner
+            assert not isinstance(app.screen, SetupScreen)
+            assert _BODY_MARKER not in _screen_text(app)
+
+        web_api.broken = set()
+        app._start_periodic_refresh()
+        await _settle_refresh(app, pilot)
+        assert state.connection is ConnectionState.CONNECTED
+
+
+async def test_a_page_on_every_path_at_the_first_launch_recovers_by_itself(
+    web_api: _FakeWebApi,
+) -> None:
+    web_api.broken = set(web_api.ANSWERS)
+    app = _web_app(web_api)
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle_refresh(app, pilot)
+        state = app.controller.state
+        assert state.connection is ConnectionState.RECONNECTING
+        assert not isinstance(app.screen, SetupScreen)
+        banner = str(app.query_one("#banner", ConnectionBanner).render())
+        assert "could not be read" in banner
+        assert _BODY_MARKER not in _screen_text(app)
+
+        web_api.broken = set()
+        app._start_periodic_refresh()
+        await _settle_refresh(app, pilot)
+        await _goto_torrents(app, pilot)
+        assert state.connection is ConnectionState.CONNECTED
+        assert app.query_one("#torrents", DataTable).row_count == 1
 
 
 async def test_a_page_in_place_of_the_trackers_does_not_halt_the_app(
