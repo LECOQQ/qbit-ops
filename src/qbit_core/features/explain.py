@@ -28,6 +28,7 @@ from qbit_core.features.tracker_status import (
     collect_tracker_status,
 )
 from qbit_core.features.trackers import TrackerHealth
+from qbit_core.features.unregistered import are_unregistered
 from qbit_core.qbit.fields import get_field_as_string, get_optional_field
 from qbit_core.shared.parsers import format_byte_rate
 from qbit_core.shared.selection import (
@@ -129,6 +130,8 @@ class NextAction(StrEnum):
     DIAGNOSE = "diagnose"
     START_TORRENT = "start_torrent"
     LIST_ACTIVE = "list_active"
+    PREVIEW_REMOVAL = "preview_removal"
+    PREVIEW_UNREGISTERED_REMOVAL = "preview_unregistered_removal"
 
 
 @dataclass(frozen=True)
@@ -425,10 +428,11 @@ def _build_torrent_finding(
     """Evaluate the torrent rule catalogue; the first proven cause wins.
 
     In order: files missing; any other error; data being checked or moved;
-    waiting in the queue; no metadata yet; stopped (share limit reached,
-    else no cause claimed); stalled (every tracker failing, complete from
-    local data, no reachable peer with the whole file, firewalled
-    connection, else unknown); active; unrecognized state.
+    waiting in the queue; unregistered by every enabled tracker (unless
+    stopped); no metadata yet; stopped (share limit reached, else no cause
+    claimed); stalled (every tracker failing, complete from local data, no
+    reachable peer with the whole file, firewalled connection, else
+    unknown); active; unrecognized state.
 
     A missing value proves nothing: the rule that needs it does not fire.
     """
@@ -476,6 +480,13 @@ def _build_torrent_finding(
         )
     if state in _QUEUED_STATES:
         return _queued_finding(snapshot, name, common, preferences)
+    announcing = state in _METADATA_STATES or snapshot.state_group in (
+        "stalled",
+        "seeding",
+        "downloading",
+    )
+    if announcing and are_unregistered(endpoints):
+        return _unregistered_finding(snapshot, name, common, endpoints)
     if state in _METADATA_STATES:
         return _metadata_finding(snapshot, name, common, endpoints)
     if snapshot.state_group == "stopped":
@@ -727,6 +738,30 @@ def _all_trackers_failing(endpoints: list[dict[str, Any]]) -> str:
     else:
         subject = "every one of its trackers is failing"
     return f"{subject} ({answer})" if answer else subject
+
+
+def _unregistered_finding(
+    snapshot: TorrentSnapshot,
+    name: str,
+    common: tuple[Evidence, ...],
+    endpoints: list[dict[str, Any]],
+) -> ExplanationFinding:
+    evidence, answer = _tracker_answer(endpoints)
+    return ExplanationFinding(
+        code="TORRENT_UNREGISTERED",
+        severity=ExplanationSeverity.WARNING,
+        title="Unregistered by its tracker",
+        explanation=(
+            f"{name} is unregistered: no tracker it announces to registers "
+            f"it any more ({answer})."
+        ),
+        evidence=common + evidence,
+        limitations=(
+            "This is the last answer of its trackers; qbit-ops cannot tell "
+            "why the torrent is not registered.",
+        ),
+        next_steps=(_about(NextAction.PREVIEW_REMOVAL, snapshot),),
+    )
 
 
 def _metadata_finding(
@@ -1083,6 +1118,15 @@ def explain_tracker(
 
     aggregate = report.trackers[0]
     findings = [_build_tracker_finding(aggregate)]
+    if aggregate.unregistered_count:
+        unregistered = _build_unregistered_tracker_finding(
+            aggregate, findings[0].severity
+        )
+        # When every torrent is refused, the health finding says no more.
+        if aggregate.unregistered_count == aggregate.torrent_count:
+            findings = [unregistered]
+        else:
+            findings.insert(0, unregistered)
 
     if report.collection_errors > 0:
         findings.append(_build_partial_collection_finding(report, aggregate))
@@ -1192,6 +1236,49 @@ def _build_tracker_finding(aggregate: TrackerAggregate) -> ExplanationFinding:
         evidence=tuple(evidence),
         limitations=tuple(limitations),
         next_steps=tuple(next_steps),
+    )
+
+
+def _build_unregistered_tracker_finding(
+    aggregate: TrackerAggregate,
+    health_severity: ExplanationSeverity,
+) -> ExplanationFinding:
+    count, total = aggregate.unregistered_count, aggregate.torrent_count
+    message = _bounded(aggregate.unregistered_message or "")
+    noun = "torrent" if total == 1 else "torrents"
+    return ExplanationFinding(
+        code="TRACKER_UNREGISTERED_TORRENTS",
+        severity=(
+            health_severity if count == total else ExplanationSeverity.WARNING
+        ),
+        title="Unregistered torrents",
+        explanation=(
+            f"This tracker leaves {count} of the {total} {noun} announcing "
+            f"to it unregistered (it answers: {message})."
+        ),
+        evidence=(
+            Evidence(
+                "unregistered_torrents",
+                "Unregistered torrents",
+                count,
+                "trackers_status",
+            ),
+            Evidence("torrent_count", "Torrents", total, "trackers_status"),
+            Evidence(
+                "tracker_message",
+                "Tracker message",
+                message,
+                "trackers_status",
+            ),
+        ),
+        limitations=(
+            "A torrent counted here may still work on another tracker.",
+        ),
+        next_steps=(
+            NextStep(
+                NextAction.PREVIEW_UNREGISTERED_REMOVAL, aggregate.identity
+            ),
+        ),
     )
 
 

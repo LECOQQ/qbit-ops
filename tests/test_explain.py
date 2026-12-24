@@ -1185,11 +1185,12 @@ def test_every_tracker_failing_beats_completed_from_disk(
         _client(endpoints, state="stalledUP", progress=1.0, downloaded=0)
     )
 
+    assert finding.code == "TORRENT_UNREGISTERED"
     assert finding.severity is ExplanationSeverity.WARNING
     assert "Unregistered torrent" in finding.explanation
     assert "needs no peer" not in finding.explanation
     assert _commands(finding) == (
-        "qbit-ops trackers status --tracker tracker.example",
+        f"qbit-ops torrents delete --hash {HASH_A} --dry-run",
     )
 
 
