@@ -135,9 +135,9 @@ def test_the_tap_bump_retries_only_a_release_pypi_does_not_list_yet(
     )
     _fake(tmp_path, "sleep", "exit 0")
 
-    # The runner's default shell: `bash -eo pipefail`.
+    # The runner's default shell: `bash -e {0}`.
     result = _run(
-        f"cd '{tmp_path}'\nset -eo pipefail\n{script}",
+        f"cd '{tmp_path}'\nset -e\n{script}",
         PATH=f"{tmp_path}:/usr/bin:/bin",
         FOLDER=str(tmp_path),
         TAG="v1.2.3",
@@ -179,6 +179,15 @@ def test_the_files_on_pypi_are_compared_before_the_formula_moves() -> None:
     assert job.index(BUILT) < job.index(f"- name: {POINT_STEP}")
 
 
+# A branch on a commit that does not exist, then a pull request with no head.
+PROBES = (
+    "api --include -X POST repos/LECOQQ/homebrew-qbit-ops/git/refs "
+    f"-f ref=refs/heads/probe/no-such-commit -f sha={'0' * 40}",
+    "api --include -X POST repos/LECOQQ/homebrew-qbit-ops/pulls "
+    "-f title=probe -f base=main -f head=probe/no-such-branch",
+)
+
+
 @pytest.mark.parametrize(
     ("answers", "expected", "asked"),
     [
@@ -208,7 +217,7 @@ def test_the_token_probe_needs_both_the_push_and_the_pull_request_right(
     )
 
     result = _run(
-        f"set -eo pipefail\n{script}",
+        f"set -e\n{script}",
         PATH=f"{tmp_path}:/usr/bin:/bin",
         FOLDER=str(tmp_path),
         GH_TOKEN="UNMISTAKABLE-token",
@@ -216,9 +225,7 @@ def test_the_token_probe_needs_both_the_push_and_the_pull_request_right(
 
     calls = (tmp_path / "calls").read_text().splitlines()
     assert result.returncode == expected, result.stdout
-    assert len(calls) == asked
-    assert "git/refs" in calls[0]
-    assert f"sha={'0' * 40}" in calls[0]
+    assert calls == list(PROBES[:asked])
     assert "UNMISTAKABLE" not in "".join(calls) + result.stdout
 
 
@@ -714,7 +721,7 @@ def test_the_job_holding_the_token_takes_only_a_release_and_resources(
     put = re.search(rf"- name: {steps[1]}\n        run: (.+)", job)
     assert put
     result = _run(
-        f"set -eo pipefail\ncd '{tmp_path}'\n"
+        f"set -e\ncd '{tmp_path}'\n"
         f"{_run_script(job, CHECK_STEP)}\n{put.group(1)}",
         TAG="v0.9.0",
         RUNNER_TEMP=str(tmp_path / "runner"),
@@ -876,6 +883,20 @@ def test_the_release_job_dispatches_both_publications_from_the_tag() -> None:
     assert 'tag="${{' not in text
 
 
+def test_no_publication_goes_on_past_a_failed_check() -> None:
+    publish = _jobs(_read("publish.yml"))
+
+    assert "\n    needs: [build, verify]\n" in publish["publish"]
+    for job_id, job in publish.items():
+        assert "\n    if:" not in job, job_id
+    for name in PUBLICATIONS:
+        job = next(iter(_jobs(_read(name)).values()))
+        guard = job.split(f"- name: {GUARD_STEP}\n", 1)[1]
+        assert "if:" not in guard.split("- name:", 1)[0], name
+    for name in (*PUBLICATIONS, "tap-token.yml"):
+        assert "continue-on-error" not in _read(name), name
+
+
 def test_the_tap_bump_stays_behind_the_publication() -> None:
     publish = _jobs(_read("publish.yml"))
 
@@ -995,9 +1016,9 @@ def test_the_trial_stops_on_an_image_that_does_not_build_or_report_the_release(
     )
     docker.chmod(0o755)
 
-    # The runner's default shell: `bash -eo pipefail`.
+    # The runner's default shell: `bash -e {0}`.
     result = _run(
-        f"set -eo pipefail\n{script}",
+        f"set -e\n{script}",
         PATH=f"{tmp_path}:/usr/bin:/bin",
         VERSION="1.2.3",
         FAKE_BUILD=build,
