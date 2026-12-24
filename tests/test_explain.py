@@ -5,6 +5,8 @@ import pytest
 from qbit_core.features.explain import (
     ExplanationFinding,
     ExplanationSeverity,
+    NextAction,
+    NextStep,
     build_torrent_explanation,
     evidence_to_dict,
     explain_torrent,
@@ -230,7 +232,11 @@ def test_stalled_download_with_healthy_trackers() -> None:
     assert report is not None
     finding = report.findings[0]
     assert finding.code == "TORRENT_STALLED_DL"
-    assert "not attributable to tracker connectivity" in finding.explanation
+    values = {item.code: item.value for item in finding.evidence}
+    assert values["tracker_health"] == "healthy"
+    assert finding.next_steps == (
+        NextStep(NextAction.REANNOUNCE_TORRENT, HASH_A),
+    )
 
 
 def test_stalled_download_with_failing_trackers() -> None:
@@ -250,7 +256,10 @@ def test_stalled_download_with_failing_trackers() -> None:
     assert report is not None
     finding = report.findings[0]
     assert finding.code == "TORRENT_STALLED_DL"
-    assert "currently failing" in finding.explanation
+    values = {item.code: item.value for item in finding.evidence}
+    assert values["tracker_health"] == "critical"
+    assert values["tracker"] == "tracker.example"
+    assert "tracker.example" in finding.explanation
     assert any(
         "trackers status --tracker tracker.example" in command
         for command in _commands(finding)
@@ -483,6 +492,7 @@ def test_pure_builder_matches_explain_torrent_for_the_same_torrent() -> None:
         torrent,
         get_safe_tracker_details(raw_trackers),
         generated_at=via_client.generated_at if via_client else None,
+        connection_status=client.connection_status,
     )
 
     assert via_client is not None

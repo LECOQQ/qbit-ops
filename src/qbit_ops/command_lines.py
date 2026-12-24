@@ -15,6 +15,10 @@ _COMMANDS: dict[NextAction, str] = {
     NextAction.TRACKER_STATUS: "qbit-ops trackers status --tracker {target}",
     NextAction.INSPECT_TRACKER: "qbit-ops trackers inspect --tracker {target}",
     NextAction.DIAGNOSE: "qbit-ops doctor",
+    NextAction.START_TORRENT: (
+        "qbit-ops torrents start --hash {target} --dry-run"
+    ),
+    NextAction.LIST_ACTIVE: "qbit-ops torrents list --active",
 }
 
 

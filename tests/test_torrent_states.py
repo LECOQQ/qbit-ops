@@ -217,7 +217,10 @@ _LIST_FIELDS = {
     "max_ratio": "max_ratio",
     "max_seeding_time_minutes": "max_seeding_time",
     "max_inactive_seeding_time_minutes": "max_inactive_seeding_time",
+    "availability": "availability",
 }
+
+_FRACTIONAL_FIELDS = {"ratio_limit", "max_ratio", "availability"}
 
 
 def test_build_torrent_snapshot_reads_the_list_fields() -> None:
@@ -239,6 +242,7 @@ def test_build_torrent_snapshot_reads_the_list_fields() -> None:
             max_ratio=2,
             max_seeding_time=80,
             max_inactive_seeding_time=90,
+            availability=2.5,
         )
     )
 
@@ -260,6 +264,7 @@ def test_build_torrent_snapshot_reads_the_list_fields() -> None:
         "max_ratio": 2.0,
         "max_seeding_time_minutes": 80,
         "max_inactive_seeding_time_minutes": 90,
+        "availability": 2.5,
     }
 
 
@@ -304,6 +309,30 @@ def test_a_boolean_is_never_read_as_a_number_or_a_path(value: bool) -> None:
     for name in _LIST_FIELDS:
         expected = value if name in flags else None
         assert getattr(snapshot, name) is expected, name
+
+
+@pytest.mark.parametrize("value", [1.5, float("-inf"), -(2**63) - 1], ids=repr)
+def test_a_number_of_the_wrong_kind_reads_as_absent(value: float) -> None:
+    fractional = _FRACTIONAL_FIELDS if value == 1.5 else set()
+    torrent = make_torrent(**dict.fromkeys(_LIST_FIELDS.values(), value))
+
+    snapshot = build_torrent_snapshot(torrent)
+
+    for name in _LIST_FIELDS.keys() - fractional:
+        assert getattr(snapshot, name) is None, name
+    for name in fractional:
+        assert getattr(snapshot, name) == 1.5, name
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(-1, None), (-0.5, None), (0, 0.0), (2.5, 2.5)]
+)
+def test_an_untracked_availability_is_unknown(
+    value: float, expected: float | None
+) -> None:
+    snapshot = build_torrent_snapshot(make_torrent(availability=value))
+
+    assert snapshot.availability == expected
 
 
 @pytest.mark.parametrize("value", [-2, -1])
@@ -391,8 +420,9 @@ def test_captured_payloads_fill_every_list_field(capture: Path) -> None:
 
     absent = {name for name in _LIST_FIELDS if getattr(snapshot, name) is None}
     assert snapshot.never_seen_complete is True
-    # qBittorrent 4.x has no `has_metadata`.
-    assert absent == {"seen_complete_at"} | (
+    # qBittorrent 4.x has no `has_metadata`. A complete torrent reports an
+    # availability of -1.
+    assert absent == {"seen_complete_at", "availability"} | (
         {"has_metadata"} if capture.parent.name < "qbit-5" else set()
     )
 

@@ -313,12 +313,23 @@ def test_a_refusal_nothing_catches_names_the_cli_flag(
     assert "--tracker" in result.output
 
 
+@pytest.mark.parametrize(
+    ("state", "command"),
+    [
+        ("uploading", f"qbit-ops torrents inspect --hash {HASH}"),
+        ("stalledUP", f"qbit-ops torrents reannounce --hash {HASH} --dry-run"),
+        ("pausedDL", f"qbit-ops torrents start --hash {HASH} --dry-run"),
+        ("queuedDL", "qbit-ops torrents list --active"),
+    ],
+)
 def test_explain_prints_command_lines(
     configure_qbit_backend: Callable[..., None],
+    state: str,
+    command: str,
 ) -> None:
     configure_qbit_backend(
         client=FakeQbitClient(
-            torrents=[make_torrent(hash=HASH, name="A", state="stalledUP")]
+            torrents=[make_torrent(hash=HASH, name="A", state=state)]
         )
     )
 
@@ -327,10 +338,7 @@ def test_explain_prints_command_lines(
     )
 
     commands = json.loads(result.output)["findings"][0]["next_commands"]
-    assert commands[:2] == [
-        f"qbit-ops torrents inspect --hash {HASH}",
-        f"qbit-ops torrents reannounce --hash {HASH} --dry-run",
-    ]
+    assert commands == [command]
 
 
 def test_mcp_names_its_own_parameter() -> None:
@@ -344,7 +352,7 @@ def test_mcp_names_its_own_parameter() -> None:
 
 def test_mcp_suggests_only_tools_its_client_has() -> None:
     client = FakeQbitClient(
-        torrents=[make_torrent(hash=HASH, name="A", state="stalledUP")]
+        torrents=[make_torrent(hash=HASH, name="A", state="uploading")]
     )
 
     answer = tools.explain(client, HASH)
