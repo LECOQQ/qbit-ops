@@ -1270,9 +1270,7 @@ def _format_finding(finding: ExplanationFinding) -> str:
         lines.append("[bold]Limitations[/bold]")
         lines.extend(f"  - {shown(item)}" for item in finding.limitations)
 
-    next_lines = list(
-        filter(None, map(_format_next_step, finding.next_steps))
-    )
+    next_lines = list(filter(None, map(_format_next_step, finding.next_steps)))
     if next_lines:
         lines.append("")
         lines.append("[bold]Consider[/bold]")

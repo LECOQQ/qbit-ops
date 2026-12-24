@@ -16,9 +16,7 @@ _HOST = re.compile(
     r"(?:\w[\w.-]*|[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*)(?::\d{1,5})?",
     re.IGNORECASE,
 )
-_ON_A_HOST = frozenset(
-    {NextAction.TRACKER_STATUS, NextAction.INSPECT_TRACKER}
-)
+_ON_A_HOST = frozenset({NextAction.TRACKER_STATUS, NextAction.INSPECT_TRACKER})
 
 _COMMANDS: dict[NextAction, str] = {
     NextAction.INSPECT_TORRENT: "qbit-ops torrents inspect --hash {target}",
