@@ -92,27 +92,39 @@ _PERCENT_ENCODED_URL_PATTERN = re.compile(
 
 # Matches a bare `userinfo@host[:port]` fragment with no scheme prefix,
 # narrower than a generic `\S+:\S+@\S+` so it doesn't fire on ordinary
-# prose containing a colon and an "@".
+# prose containing a colon and an "@", nor on a ratio (`24:96@web`).
 _BARE_USERINFO_PATTERN = re.compile(
-    r"(?<![\w.%+-])[\w.%+-]+:[\w.%+-]+@[\w.-]+(?::\d+)?\S*"
+    r"(?<![\w.%+-])(?!\d{1,3}:\d{1,3}@)"
+    r"[\w.%+-]+:[\w.%+-]+@[\w.-]+(?::\d+)?\S*"
 )
 
-# A tracker address written without a scheme: a dotted host or a port, then a
-# path ending in `announce` or a query value. The lookbehind starts a match
-# only at the head of a word, and the tail is searched once per word, which
-# keeps both linear.
+# A tracker address written without a scheme: a dotted host, a port or a
+# bracketed IPv6 address, then a path. It is masked only if it carries a key.
+# The lookbehind starts a match only at the head of a word, and the word is
+# read once after it, which keeps both linear.
 _SCHEMELESS_HOST_PATTERN = re.compile(
-    r"(?<![\w.-])(?:[\w-]{1,63}(?:\.[\w-]{1,63})+(?::\d{1,5})?"
+    r"(?<![\w.-])(?:\[[0-9A-Fa-f:.]{2,45}\](?::\d{1,5})?"
+    r"|[\w-]{1,63}(?:\.[\w-]{1,63})+\.?(?::\d{1,5})?"
     r"|[\w-]{1,63}:\d{1,5})/"
 )
-_ADDRESS_TAIL_PATTERN = re.compile(r"/announce(?:\.php)?(?![\w-])|\?[^#=?]*=")
+# A host with neither dot nor port reads like a folder: it is taken for a
+# host before an `announce` or `scrape` path only.
+_BARE_HOST_PATTERN = re.compile(r"(?<![\w.-])[\w-]{1,63}\.?/")
+_ANNOUNCE_SEGMENT_PATTERN = re.compile(
+    r"/(?:announce|scrape)(?:\.php)?(?![\w-])", re.IGNORECASE
+)
+_KEY_PARAMETER_PATTERN = re.compile(
+    r"[?&][\w-]{0,32}?(?:pass|key|token|auth|secret|sig)=[^&]",
+    re.IGNORECASE,
+)
 _WORD_PATTERN = re.compile(r"\S+")
 
-# A tracker key after its own name (`passkey:KEY`). Without the name, a bare
-# key cannot be told from an info hash or an ordinary word.
+# A tracker key after its own name (`passkey:KEY`, `passkey is KEY`). Without
+# the name, a bare key cannot be told from an info hash or an ordinary word.
 _LABELLED_KEY_PATTERN = re.compile(
-    r"\b(passkey|authkey|torrent_pass)([:=] {0,2})(?=[\w~-]{0,64}\d)"
-    r"[\w~-]{8,}",
+    r"(?<![A-Za-z0-9])((?:passkey|pass_key|authkey|torrent_pass)"
+    r"[\"']?(?: {0,2}[:=] {0,2}| {1,2}(?:is {1,2})?)[\"']?)"
+    r"(?=[\w~-]{0,64}\d)[\w~-]{8,}",
     re.IGNORECASE,
 )
 
@@ -161,10 +173,29 @@ def _failure_text(error: Exception) -> str:
     return safe_server_text(failure_text(error))
 
 
+def _carries_a_key(address: str) -> bool:
+    """Say whether a host and what follows it hold a key.
+
+    A long word mixing letters and digits, a parameter named after a key, or
+    before `announce` a path segment long enough to be one.
+    """
+    if _key_words(address) or _KEY_PARAMETER_PATTERN.search(address):
+        return True
+    if not _ANNOUNCE_SEGMENT_PATTERN.search(address):
+        return False
+    segments = address.partition("?")[0].split("/")[1:]
+    return any(
+        len(segment) >= _MASKED_MIN_LENGTH and any(map(str.isdigit, segment))
+        for segment in segments
+    )
+
+
 def _without_schemeless_address(word: re.Match[str]) -> str:
     text = word.group()
     host = _SCHEMELESS_HOST_PATTERN.search(text)
-    if host is None or not _ADDRESS_TAIL_PATTERN.search(text, host.end() - 1):
+    if host is None and _ANNOUNCE_SEGMENT_PATTERN.search(text):
+        host = _BARE_HOST_PATTERN.search(text)
+    if host is None or not _carries_a_key(text[host.start() :]):
         return text
     return f"{text[: host.start()]}<redacted-url>"
 
@@ -179,7 +210,7 @@ def sanitize_tracker_text(text: str) -> str:
     sanitized = _PERCENT_ENCODED_URL_PATTERN.sub("<redacted-url>", sanitized)
     sanitized = _BARE_USERINFO_PATTERN.sub("<redacted-userinfo>", sanitized)
     sanitized = _WORD_PATTERN.sub(_without_schemeless_address, sanitized)
-    sanitized = _LABELLED_KEY_PATTERN.sub(r"\1\2<secret>", sanitized)
+    sanitized = _LABELLED_KEY_PATTERN.sub(r"\1<secret>", sanitized)
     return sanitized.strip()
 
 
