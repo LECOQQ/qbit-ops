@@ -150,11 +150,33 @@ def test_the_tap_bump_retries_only_a_release_pypi_does_not_list_yet(
     assert all(call.endswith("--version v1.2.3 --dist dist") for call in calls)
 
 
+BUILT = (
+    "          artifact-ids: ${{ needs.build.outputs.dist }}\n"
+    "          path: dist/\n"
+)
+
+
+def test_the_built_files_are_fetched_by_the_id_of_their_upload() -> None:
+    """An id names one upload, where a name can be taken again."""
+    jobs = _jobs(_read("publish.yml"))
+
+    assert "      dist: ${{ steps.dist.outputs.artifact-id }}\n" in (
+        jobs["build"]
+    )
+    assert "        id: dist\n        uses: actions/upload-artifact@" in (
+        jobs["build"]
+    )
+    for name in ("verify", "publish", "formula"):
+        needs = re.search(r"^    needs: (.+)$", jobs[name], re.MULTILINE)
+        assert needs and "build" in needs.group(1), name
+        assert jobs[name].count(BUILT) == 1, name
+        assert "name: dist\n" not in jobs[name], name
+
+
 def test_the_files_on_pypi_are_compared_before_the_formula_moves() -> None:
     job = _jobs(_read("publish.yml"))["formula"]
-    fetch = job.index("          name: dist\n          path: dist/\n")
 
-    assert fetch < job.index(f"- name: {POINT_STEP}")
+    assert job.index(BUILT) < job.index(f"- name: {POINT_STEP}")
 
 
 @pytest.mark.parametrize(
@@ -753,7 +775,7 @@ def test_the_release_job_dispatches_both_publications_from_the_tag() -> None:
 def test_the_tap_bump_stays_behind_the_publication() -> None:
     publish = _jobs(_read("publish.yml"))
 
-    assert "needs: publish\n" in publish["formula"]
+    assert "needs: [build, publish]\n" in publish["formula"]
     assert "needs: formula\n" in publish["bump-tap"]
     assert "permissions: {}" in publish["formula"]
     assert "permissions: {}" in publish["bump-tap"]
