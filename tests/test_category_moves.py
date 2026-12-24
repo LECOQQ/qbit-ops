@@ -184,6 +184,22 @@ def test_in_place_under_one_version_rule_only_is_a_may() -> None:
 
 
 @pytest.mark.parametrize(
+    "save_path", ["/m/hd", "/data/old"], ids=["in-place", "elsewhere"]
+)
+def test_an_unknown_older_version_rule_keeps_the_move_a_may(
+    save_path: str,
+) -> None:
+    preferences = dict(_PREFERENCES, use_subcategories=True)
+    client = _client(
+        _torrent(save_path=save_path),
+        categories={"a:b": {"savePath": "/m"}},
+        preferences=preferences,
+    )
+
+    assert _doubts(_moves(client, "a:b/hd")) == [(_MOVES, MoveDoubt.VERSION)]
+
+
+@pytest.mark.parametrize(
     ("save_path", "moving"),
     [("c:/Media/tv", ()), ("D:\\Media\\TV", (_MOVES,))],
     ids=["same-folder", "other-drive"],
