@@ -260,9 +260,11 @@ def test_applying_batches_rather_than_calling_once_per_torrent(
     assert len(mutations) == APPLY_CALL_BUDGET[action], mutations
 
 
+@pytest.mark.parametrize("override", [False, True])
 @pytest.mark.parametrize("torrents", [3, 60])
 def test_a_delete_with_data_reads_the_library_once_per_step(
     torrents: int,
+    override: bool,
 ) -> None:
     """Judging shared files costs no listing at preview and one at apply,
     with no file list when every torrent has a root folder."""
@@ -278,7 +280,11 @@ def test_a_delete_with_data_reads_the_library_once_per_step(
     )
 
     plan = plan_bulk_torrent_action(
-        client, "delete", torrent_hash=f"{0:040x}", delete_files=True
+        client,
+        "delete",
+        torrent_hash=f"{0:040x}",
+        delete_files=True,
+        delete_shared_files=override,
     )
     assert [name for name, _, _ in client.calls] == ["torrents_info"]
 

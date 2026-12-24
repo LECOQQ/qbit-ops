@@ -1093,18 +1093,21 @@ def _delete_with_data(
     plan: BulkTorrentActionPlan,
     hashes: list[str],
 ) -> BulkTorrentActionPlan:
-    """The only path that removes data. Without the override the library
-    is read and judged again, on top of what the plan already kept."""
-    kept: set[str] = set()
-    if not plan.delete_shared_files:
-        report = judge_delete_files(
-            client,
-            client.torrents_info(),
-            hashes,
-            already_kept=plan.files.shared if plan.files else (),
-        )
-        plan = replace(plan, files=report)
-        kept = {entry.hash.lower() for entry in report.shared}
+    """The only path that removes data. The library is read and judged
+    again, on top of what the plan already listed."""
+    report = judge_delete_files(
+        client,
+        client.torrents_info(),
+        hashes,
+        delete_shared_files=plan.delete_shared_files,
+        already_kept=plan.files.shared if plan.files else (),
+    )
+    plan = replace(plan, files=report)
+    kept = (
+        set[str]()
+        if plan.delete_shared_files
+        else {entry.hash.lower() for entry in report.shared}
+    )
 
     # Entries that keep their files go first: if the second call fails,
     # no file has been removed yet.
