@@ -17,8 +17,10 @@ import pytest
 from typer.testing import CliRunner
 
 import qbit_ops.cli.commands.tui as tui_module
+from qbit_core.config import CONNECTION_VARIABLES
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
+from qbit_ops.config import APP_ENV_FILE_VARIABLE
 
 
 @pytest.fixture
@@ -91,6 +93,45 @@ def test_tui_missing_extra_fails_before_creating_a_client(
     # Nothing may claim qbit-ops is unavailable from an index: it is
     # published, and `uv tool install qbit-ops` is the documented path.
     assert "not published" not in result.stderr.lower()
+
+
+@pytest.mark.parametrize(
+    "flags", [[], ["--small-caps-titles"]], ids=["plain", "small-caps"]
+)
+@pytest.mark.parametrize(
+    ("content", "said"),
+    [
+        (b"\xff", "is not valid UTF-8 text"),
+        (
+            b"QBIT_HOST=http://qbit.example:8080\nQBIT_API_KEY=a\tb\n",
+            "QBIT_API_KEY holds",
+        ),
+    ],
+    ids=["unreadable file", "invalid key"],
+)
+def test_tui_refuses_a_broken_configuration_as_other_commands_do(
+    flags: list[str],
+    content: bytes,
+    said: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+) -> None:
+    env_file = tmp_path / "broken.env"
+    env_file.write_bytes(content)
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+    for variable in CONNECTION_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    launched: list[object] = []
+    monkeypatch.setattr(
+        "qbit_ops.tui.app.run_tui", lambda **options: launched.append(options)
+    )
+
+    result = runner.invoke(app, ["tui", *flags])
+
+    assert launched == []
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert said in " ".join(result.stderr.split())
 
 
 def test_tui_rejects_non_positive_interval(runner: CliRunner) -> None:
