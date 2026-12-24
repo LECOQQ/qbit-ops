@@ -338,12 +338,14 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
         )
 
     parseable = stripped if "://" in stripped else f"//{stripped}"
+    bare_ipv6 = _is_unbracketed_ipv6(stripped.split("/", 1)[0].lower())
     try:
         identity = _announced_tracker_host(stripped)
         parsed = urlsplit(parseable)
-        # Not read without a host: an unbracketed IPv6 address has no
-        # port the parser can give.
-        port = parsed.port if parsed.hostname else None
+        # The parser would read the first group of an unbracketed IPv6
+        # address as its host, and fail on the rest as a port.
+        hostname = None if bare_ipv6 else parsed.hostname
+        port = parsed.port if hostname else None
     except ValueError:
         return SafeTrackerIdentity(
             identity="unknown",
@@ -385,7 +387,7 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
     return SafeTrackerIdentity(
         identity=identity,
         scheme=parsed.scheme or None,
-        host=(parsed.hostname or "").lower() or None,
+        host=(hostname or "").lower() or None,
         port=port,
         path_shape=path_shape,
         query_keys=query_keys,
@@ -712,6 +714,9 @@ def _announced_tracker_host(url: str) -> str:
     stripped = url.strip()
     if stripped == "":
         return ""
+    written = stripped.split("/", 1)[0].lower()
+    if _is_unbracketed_ipv6(written):
+        return written
     try:
         parsed = urlsplit(stripped if "://" in stripped else f"//{stripped}")
         host = (parsed.hostname or "").lower()
@@ -720,9 +725,8 @@ def _announced_tracker_host(url: str) -> str:
             return host if port is None else f"{host}:{port}"
     except ValueError:
         raise InvalidInputError(_UNREADABLE_TRACKER_MESSAGE) from None
-    # The parser found no host: an IPv6 address written without brackets,
-    # or a `://` further on in the address, still leaves one up front.
-    written = stripped.split("/", 1)[0].lower()
+    # The parser found no host: a `://` further on in the address still
+    # leaves one up front.
     if not _names_a_host(written, stripped):
         raise InvalidInputError(_UNREADABLE_TRACKER_MESSAGE)
     return written
