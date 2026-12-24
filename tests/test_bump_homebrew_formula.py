@@ -130,6 +130,20 @@ def test_the_script_is_executable() -> None:
     assert path.stat().st_mode & 0o111, f"{path} must be executable"
 
 
+def test_the_manual_bump_updates_brew_before_running_the_script() -> None:
+    root = Path(__file__).resolve().parent.parent
+    guide = (root / "docs" / "DEVELOPMENT.md").read_text(encoding="utf-8")
+    section = guide.split("\n### Homebrew tap\n", 1)[1].split("\n## ", 1)[0]
+    lines = section.split("```bash\n", 1)[1].split("```", 1)[0].splitlines()
+    script = next(
+        number
+        for number, line in enumerate(lines)
+        if "bump_homebrew_formula.py" in line
+    )
+
+    assert "brew update" in lines[:script]
+
+
 # --- Exit status through the entry point -------------------------------------
 
 

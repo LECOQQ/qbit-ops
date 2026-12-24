@@ -522,8 +522,9 @@ gh run rerun <run-id> --failed
 When the run can no longer be re-run, dispatch it again from the tag:
 the upload step skips the files PyPI already lists and the rest of the
 run carries on. The new run builds the files again, and stops before the
-Homebrew tap if one differs from the file PyPI serves. This recovery needs
-a tag whose own workflow has it: not v0.8.0 or an earlier one.
+Homebrew tap if one differs from the file PyPI serves: bump the tap by hand
+then, as [below](#homebrew-tap). This recovery needs a tag whose own
+workflow has it: not v0.8.0 or an earlier one.
 
 ```bash
 gh workflow run publish.yml --ref vX.Y.Z -f tag=vX.Y.Z
@@ -550,19 +551,25 @@ over that changes more than the release and the `resource` blocks, then
 opens a pull request on `LECOQQ/homebrew-qbit-ops`, which merges once the
 tap's checks pass. One bump stays open at a time: the branch of the same
 release is rebuilt, the older ones are closed, and a bump older than the
-formula or than an open one opens nothing. Branches of forks are ignored.
+formula or than an open one opens nothing. An open bump to a release `main`
+already has is closed. Branches of forks are ignored.
 
 Look at the run after each release. A failure in `formula`, such as a
 file on PyPI that is not the one built or a resource refresh that fails,
 opens no pull request: the tap keeps the previous release. Re-run the
-failed jobs after a network or service failure. If `bump-tap` refused the
-formula because the tap's `main` changed in between, dispatch the workflow
-again from the tag instead, since a re-run judges the same file.
+failed jobs after a network or service failure. A refresh that fails on a
+dependency published less than a day ago passes once it is older: re-run
+the job the next day. If `bump-tap` refused the formula because the tap's
+`main` changed in between, or stopped because it moved while the bump was
+pushed, dispatch the workflow again from the tag instead, since a re-run
+judges the same file.
 
 A step that is itself wrong is only fixed by the next tag: bump the tap by
-hand, in this order, then open a pull request there.
+hand, in this order, with `python3` 3.11 or later, then open a pull request
+there.
 
 ```bash
+brew update
 brew tap lecoqq/qbit-ops
 brew trust lecoqq/qbit-ops
 cd "$(brew --repository lecoqq/qbit-ops)"
