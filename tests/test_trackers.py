@@ -955,6 +955,8 @@ FIELDS_SHOWN_IN_REPR = {
         "changes",
         "skipped",
         "delete_files",
+        "delete_shared_files",
+        "files",
         "category",
         "tags",
         "category_needs_creation",
