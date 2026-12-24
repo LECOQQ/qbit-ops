@@ -52,11 +52,13 @@ jobs:
       dist: ${{ steps.dist.outputs.artifact-id }}
 
     steps:
+      # Every checkout takes the commit of the run, which the step below holds
+      # to the tag.
       - name: Checkout the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: ${{ env.TAG }}
+          ref: ${{ github.sha }}
 
       - name: Require the run to start from the release tag
         # Before any project code: the attestation stored with the upload names
@@ -187,7 +189,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: ${{ env.TAG }}
+          ref: ${{ github.sha }}
           path: source
 
       - name: Check out the tap
@@ -312,7 +314,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: ${{ env.TAG }}
+          ref: ${{ github.sha }}
           path: source
 
       - name: Check out the tap
