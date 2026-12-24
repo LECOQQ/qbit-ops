@@ -10057,6 +10057,31 @@ async def test_a_page_on_every_path_at_the_first_launch_recovers_by_itself(
         assert app.query_one("#torrents", DataTable).row_count == 1
 
 
+async def test_a_page_on_the_version_read_by_a_pause_is_never_shown(
+    web_api: _FakeWebApi,
+) -> None:
+    """The library reads the Web API version to pick the pause path, and
+    quotes what it cannot parse."""
+    app = _web_app(web_api)
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("space", "a")
+        await pilot.pause()
+        await pilot.click(app.screen.query_one("#actions-pause", Button))
+        await _settle(app, pilot)
+        assert isinstance(app.screen, PreviewScreen)
+
+        web_api.broken = {"app/webapiVersion"}
+        await pilot.click(app.screen.query_one("#preview-apply", Button))
+        await _settle(app, pilot)
+
+        assert isinstance(app.screen, ResultScreen)
+        shown = _screen_text(app)
+        assert _BODY_MARKER not in shown
+        assert "could not be read" in shown
+
+
 async def test_a_page_in_place_of_the_trackers_does_not_halt_the_app(
     web_api: _FakeWebApi,
 ) -> None:
