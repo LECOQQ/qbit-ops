@@ -516,6 +516,15 @@ def test_a_formula_that_moved_anything_else_is_refused(
     assert _judge(tmp_path, monkeypatch, rendered) == 1
 
 
+def test_a_refused_formula_says_how_to_recover_from_a_moved_tap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _judge(tmp_path, monkeypatch, _rendered("class ", "class  ")) == 1
+    assert "dispatch again from the tag" in capsys.readouterr().err
+
+
 def test_a_formula_past_the_release_takes_nothing_from_the_file_handed_over(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
