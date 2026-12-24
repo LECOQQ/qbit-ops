@@ -94,7 +94,6 @@ prints the [JSON that Alfred reads](https://www.alfredapp.com/help/workflows/inp
 PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 qbit-ops torrents search "$1" --format json |
   jq --arg status "$(qbit-ops status --format bar)" '{items: ([.matches[] | {
-    uid: .hash,
     title: .name,
     subtitle: "\(.state), \(.progress * 100 | floor)%",
     arg: "\(if .state | test("^(paused|stopped)") then "start" else "pause" end) \(.hash) \(.name)"
