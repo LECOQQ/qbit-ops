@@ -32,6 +32,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from packaging.version import InvalidVersion
 from requests.adapters import BaseAdapter
 from requests.exceptions import InvalidURL
 from requests.models import Response
@@ -58,6 +59,7 @@ from qbit_core.qbit.client import (
     failure_text,
     is_qbit_error,
     is_refused_login,
+    is_unreadable_answer,
 )
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
@@ -1403,6 +1405,13 @@ _REFUSALS = [
     pytest.param(403, _BAN_BODY, QbitBannedError, id="banned"),
     pytest.param(200, b"Fails.", QbitAuthenticationError, id="fails-text"),
     pytest.param(401, b"Unauthorized", QbitAuthenticationError, id="401"),
+    # A page under a refusal status is still a refusal, not a proxy's page.
+    pytest.param(
+        401,
+        b"<html><body>401 Authorization Required</body></html>",
+        QbitAuthenticationError,
+        id="401-page",
+    ),
 ]
 # Marks what a message or a trace must never carry.
 _MARK = "ZQX"
@@ -2832,6 +2841,11 @@ def _in_the_mode(server: _LoginServer, mode: str) -> QbitConfig:
         server.body = b"2.14.1"
         return QbitConfig(host=server.config.host, api_key=_KEY)
     return server.config
+
+
+def test_a_version_the_library_cannot_parse_is_an_unreadable_answer() -> None:
+    assert is_unreadable_answer(InvalidVersion("<html>"))
+    assert not is_unreadable_answer(ValueError("<html>"))
 
 
 @pytest.mark.parametrize("mode", ["password", "key"])
