@@ -47,11 +47,18 @@ _FILE_CHOOSERS = (
     "PYTHON_DOTENV_DISABLED",
 )
 _DOTENV_OFF = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED
-# A line that names `QBIT_HOST` before any `=` or comment, whatever comes
-# before the name (`set`, `$env:`, an invisible character) and in any case.
+# What makes a line one of `QBIT_HOST`, comments aside and in any case,
+# whatever comes before the name (`set`, `$env:`, an invisible character):
+# the name before any `=`, or an `=` or `:` right after it.
+_HOST_ASSIGNED = rf"""[^#\n]*(?<!\w){HOST_VARIABLE}["'`\s]*[=:]"""
 _HOST_LINE = re.compile(
-    rf"^[^#=\n]*(?<!\w){HOST_VARIABLE}(?![\w.-])",
-    re.MULTILINE | re.IGNORECASE,
+    rf"[^#=\n]*(?<!\w){HOST_VARIABLE}(?![\w.-])|{_HOST_ASSIGNED}",
+    re.IGNORECASE,
+)
+# The continuation lines of a quoted value may quote the name in passing:
+# only an assignment there is judged.
+_HOST_CONTINUATION = re.compile(
+    rf"^{_HOST_ASSIGNED}", re.MULTILINE | re.IGNORECASE
 )
 # The only names a warning spells out; any other is counted. What reads as a
 # name in a badly written file can be half of a secret.
@@ -514,10 +521,18 @@ def _read_env_file(
     values = _resolved(written, override) if interpolate else dict(written)
     unread_host_line = any(
         binding.key != HOST_VARIABLE
-        and _HOST_LINE.search(binding.original.string)
+        and _names_the_host(binding.original.string)
         for binding in parse_stream(StringIO(text))
     )
     return values, unread_host_line
+
+
+def _names_the_host(lines: str) -> bool:
+    """Whether what `dotenv` read as one binding holds a `QBIT_HOST` line."""
+    first, _, continuation = lines.lstrip().partition("\n")
+    return bool(
+        _HOST_LINE.match(first) or _HOST_CONTINUATION.search(continuation)
+    )
 
 
 def _resolved(

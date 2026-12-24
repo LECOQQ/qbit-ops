@@ -89,10 +89,15 @@ written: `127.0.0.1:8080` and `http://127.0.0.1:8080` are not the same one.
 
 A file that names no host is not affected by this rule. A `QBIT_HOST` line
 that is empty or cannot be read is not that case: with a host exported,
-nothing of that file is used either. Any uncommented line that names
-`QBIT_HOST` before an `=` is such a line, in any case and whatever stands
-before the name (`set`, `$env:`, an invisible character). The rule compares
-each file with the shell only, not two files with each other.
+nothing of that file is used either. Such a line names `QBIT_HOST`, in any
+case and before any `#`, in one of two ways: before the first `=` of the line,
+or anywhere in the line, followed by `=` or `:` (quotes and spaces may stand
+between). So `set QBIT_HOST x`, `$env:QBIT_HOST = x` and `A=1; QBIT_HOST=x`
+are such lines, while `MY_QBIT_HOST=x` and `QBIT_HOST` in a trailing comment
+are not. On the second and later lines of a quoted value, only the second way
+counts, so a note that merely mentions the name does not leave the file aside.
+The rule compares each file with the shell only, not two files with each
+other.
 
 - 🔁 Migration: if you export `QBIT_HOST` and counted on a proxy, a
   certificate bundle or any other variable of a file that names another host,
