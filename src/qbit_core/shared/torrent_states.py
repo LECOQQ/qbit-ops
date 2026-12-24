@@ -93,9 +93,10 @@ def is_stalled_up_without_network_load(
 
     Shared by `qbit_core.features.status`'s health computation and
     `qbit_core.features.explain`'s per-torrent findings so the two
-    surfaces can never disagree about the same torrent (mirrors
+    surfaces read the same arithmetic (mirrors
     `qbit_core.features.torrents.compute_torrent_tracker_health`'s role
-    for tracker health).
+    for tracker health). `explain` reads trackers, which `status` does
+    not: it reports a torrent whose every tracker fails as stalled.
 
     Known false positive: a torrent whose transfer counters were reset
     presents the same arithmetic. Callers must surface this as a
@@ -206,8 +207,9 @@ class TorrentSnapshot:
     A swarm count of `0` does not prove an empty swarm: qBittorrent falls
     back on the peers it knows when no tracker gave a figure.
 
-    `content_path` and `save_path` are third-party text, kept out of
-    `repr`.
+    `content_path`, `save_path` and `download_path` (the folder of an
+    unfinished torrent, when it has one of its own) are third-party text,
+    kept out of `repr`.
     """
 
     hash: str
@@ -231,6 +233,7 @@ class TorrentSnapshot:
     last_activity_at: datetime | None
     content_path: str | None = field(default=None, repr=False)
     save_path: str | None = field(default=None, repr=False)
+    download_path: str | None = field(default=None, repr=False)
     auto_tmm: bool | None = None
     has_metadata: bool | None = None
     connected_seeds: int | None = None
@@ -347,6 +350,7 @@ def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
         last_activity_at=timestamp_field(torrent, "last_activity"),
         content_path=_text(torrent, "content_path"),
         save_path=_text(torrent, "save_path"),
+        download_path=_text(torrent, "download_path"),
         auto_tmm=get_optional_bool(torrent, "auto_tmm"),
         has_metadata=get_optional_bool(torrent, "has_metadata"),
         connected_seeds=_count(torrent, "num_seeds"),

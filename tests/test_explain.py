@@ -1066,7 +1066,14 @@ def test_a_stall_no_peer_can_complete_says_when_it_was_last_whole(
 
 def test_an_almost_whole_availability_is_not_rounded_up() -> None:
     finding = _finding(
-        _client(state="stalledDL", progress=0.4, availability=0.99999)
+        _client(
+            [_WORKING],
+            state="stalledDL",
+            progress=0.4,
+            availability=0.99999,
+            num_seeds=0,
+            num_complete=0,
+        )
     )
 
     assert _values(finding)["availability"] == 0.999
@@ -1089,7 +1096,10 @@ def test_an_almost_whole_availability_is_not_rounded_up() -> None:
 def test_an_unproved_stall_says_the_cause_is_not_known(
     torrent: dict[str, Any],
 ) -> None:
-    finding = _finding(_client([_WORKING], progress=0.4, **torrent))
+    # No seed anywhere unless the case says otherwise, so each case fails
+    # the availability rule on its own field alone.
+    fields = {"num_seeds": 0, "num_complete": 0, **torrent}
+    finding = _finding(_client([_WORKING], progress=0.4, **fields))
 
     assert "cause is not known" in finding.explanation
     assert "availability" not in _values(finding)
@@ -1119,6 +1129,8 @@ def test_a_closed_port_stays_a_limitation_of_a_proved_cause() -> None:
             state="stalledDL",
             progress=0.4,
             availability=0.4,
+            num_seeds=0,
+            num_complete=0,
             connection_status="firewalled",
         )
     )
@@ -1153,6 +1165,214 @@ def test_an_unreadable_connection_status_leaves_the_explanation() -> None:
     )
 
     assert "connection_status" not in _values(_finding(client))
+
+
+@pytest.mark.parametrize(
+    "endpoints",
+    [
+        [_failing("Unregistered torrent")],
+        [
+            _failing("Unregistered torrent"),
+            {"url": "https://off.example/announce", "status": 0},
+        ],
+    ],
+    ids=["one", "one_and_a_disabled_one"],
+)
+def test_every_tracker_failing_beats_completed_from_disk(
+    endpoints: list[dict[str, object]],
+) -> None:
+    finding = _finding(
+        _client(endpoints, state="stalledUP", progress=1.0, downloaded=0)
+    )
+
+    assert finding.severity is ExplanationSeverity.WARNING
+    assert "Unregistered torrent" in finding.explanation
+    assert "needs no peer" not in finding.explanation
+    assert _commands(finding) == (
+        "qbit-ops trackers status --tracker tracker.example",
+    )
+
+
+@pytest.mark.parametrize(
+    "endpoints",
+    [
+        [],
+        [{"url": "https://tracker.example/announce", "status": 1}],
+        [_failing("down"), {**_WORKING, "url": "https://other.example/a"}],
+    ],
+    ids=["no_tracker", "not_contacted", "one_healthy"],
+)
+def test_completed_from_disk_needs_no_peer_without_a_proved_failure(
+    endpoints: list[dict[str, object]],
+) -> None:
+    finding = _finding(
+        _client(endpoints, state="stalledUP", progress=1.0, downloaded=0)
+    )
+
+    assert finding.severity is ExplanationSeverity.INFO
+    assert "needs no peer" in finding.explanation
+
+
+_CONTACTING = {"url": "https://tracker.example/announce", "status": 1}
+_NO_SEED = {"num_seeds": 0, "num_complete": 0}
+
+
+@pytest.mark.parametrize(
+    ("trackers", "connection_status", "torrent"),
+    [
+        pytest.param(
+            [_CONTACTING], "connected", _NO_SEED, id="no_tracker_answered"
+        ),
+        pytest.param([], "connected", _NO_SEED, id="no_tracker_at_all"),
+        pytest.param([_WORKING], "connected", {}, id="no_seed_count"),
+        pytest.param(
+            [_WORKING], "connected", {"num_seeds": 0}, id="no_swarm_count"
+        ),
+        pytest.param(
+            [_WORKING], "connected", {"num_complete": 0}, id="no_seed_heard"
+        ),
+        pytest.param(
+            [_WORKING], "disconnected", _NO_SEED, id="disconnected_client"
+        ),
+        pytest.param(
+            [_failing("Host not found"), _CONTACTING],
+            "connected",
+            {**_NO_SEED, "availability": 0.0},
+            id="one_failing_one_silent",
+        ),
+    ],
+)
+def test_an_absent_swarm_proves_no_missing_piece(
+    trackers: list[dict[str, object]],
+    connection_status: str,
+    torrent: dict[str, Any],
+) -> None:
+    fields = {"availability": 0.42, **torrent}
+
+    finding = _finding(
+        _client(
+            trackers,
+            connection_status=connection_status,
+            state="stalledDL",
+            progress=0.4,
+            **fields,
+        )
+    )
+
+    assert "whole file" not in finding.explanation
+    assert "availability" not in _values(finding)
+
+
+def test_a_failed_tracker_read_proves_no_missing_piece() -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=HASH_A,
+                state="stalledDL",
+                progress=0.4,
+                availability=0.42,
+                num_seeds=0,
+                num_complete=0,
+            )
+        ],
+        tracker_error_hashes={HASH_A},
+    )
+
+    finding = _finding(client)
+
+    assert "whole file" not in finding.explanation
+
+
+@pytest.mark.parametrize(
+    ("trackers", "connection_status", "torrent"),
+    [
+        pytest.param(
+            [_CONTACTING], "connected", {"num_leechs": 2}, id="a_peer"
+        ),
+        pytest.param(
+            [_failing("down"), _WORKING], "connected", {}, id="a_tracker"
+        ),
+        pytest.param([_WORKING], "firewalled", {}, id="firewalled"),
+        pytest.param([_WORKING], "", {}, id="status_not_sent"),
+    ],
+)
+def test_a_heard_swarm_without_a_whole_file_is_the_cause(
+    trackers: list[dict[str, object]],
+    connection_status: str,
+    torrent: dict[str, Any],
+) -> None:
+    finding = _finding(
+        _client(
+            trackers,
+            connection_status=connection_status,
+            state="stalledDL",
+            progress=0.4,
+            availability=0.42,
+            **{**_NO_SEED, **torrent},
+        )
+    )
+
+    assert "whole file" in finding.explanation
+
+
+@pytest.mark.parametrize(
+    ("state", "progress"), [("stalledDL", 0.4), ("metaDL", 0.0)]
+)
+def test_the_command_targets_the_quoted_tracker(
+    state: str, progress: float
+) -> None:
+    trackers = [
+        _failing("Unregistered torrent", "zulu.example"),
+        _failing("", "alpha.example"),
+    ]
+
+    finding = _finding(_client(trackers, state=state, progress=progress))
+
+    assert _values(finding)["tracker"] == "zulu.example"
+    assert _commands(finding) == (
+        "qbit-ops trackers status --tracker zulu.example",
+    )
+
+
+_INCOMPLETE = "/downloads/incomplete"
+
+
+@pytest.mark.parametrize(
+    ("paths", "named"),
+    [
+        (
+            {
+                "content_path": f"{_INCOMPLETE}/movie.mkv",
+                "download_path": _INCOMPLETE,
+            },
+            f"{_INCOMPLETE}/movie.mkv",
+        ),
+        ({"download_path": _INCOMPLETE}, _INCOMPLETE),
+        ({}, None),
+        ({"content_path": "", "download_path": 5}, None),
+    ],
+    ids=["content_path", "download_path", "neither", "malformed"],
+)
+def test_missing_files_of_an_unfinished_torrent_name_no_final_folder(
+    paths: dict[str, object], named: str | None
+) -> None:
+    finding = _finding(
+        _client(
+            state="missingFiles",
+            progress=0.4,
+            save_path="/downloads/movies",
+            **paths,
+        )
+    )
+
+    assert "/downloads/movies" not in finding.explanation
+    assert "/downloads/movies" not in _values(finding).values()
+    assert "None" not in finding.explanation
+    if named is not None:
+        assert named in finding.explanation
+        assert named in _values(finding).values()
+    else:
+        assert not {"content_path", "download_path"} & set(_values(finding))
 
 
 _LIMITS = {

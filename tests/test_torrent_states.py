@@ -202,6 +202,7 @@ def test_zero_bytes_and_zero_seconds_are_measures_not_unknowns() -> None:
 _LIST_FIELDS = {
     "content_path": "content_path",
     "save_path": "save_path",
+    "download_path": "download_path",
     "auto_tmm": "auto_tmm",
     "has_metadata": "has_metadata",
     "connected_seeds": "num_seeds",
@@ -228,6 +229,7 @@ def test_build_torrent_snapshot_reads_the_list_fields() -> None:
         make_torrent(
             content_path="/downloads/movies/Sample",
             save_path="/downloads/movies",
+            download_path="/downloads/incomplete",
             auto_tmm=False,
             has_metadata=True,
             num_seeds=1,
@@ -249,6 +251,7 @@ def test_build_torrent_snapshot_reads_the_list_fields() -> None:
     assert {name: getattr(snapshot, name) for name in _LIST_FIELDS} == {
         "content_path": "/downloads/movies/Sample",
         "save_path": "/downloads/movies",
+        "download_path": "/downloads/incomplete",
         "auto_tmm": False,
         "has_metadata": True,
         "connected_seeds": 1,
@@ -289,8 +292,9 @@ def test_list_fields_qbittorrent_never_sent_read_as_absent() -> None:
     ids=repr,
 )
 def test_a_malformed_list_field_reads_as_absent(value: object) -> None:
-    # A string is the expected type of the two paths only.
-    text = {"content_path", "save_path"} if value == "5" else set()
+    # A string is the expected type of the three paths only.
+    paths = {"content_path", "save_path", "download_path"}
+    text = paths if value == "5" else set()
     torrent = make_torrent(**dict.fromkeys(_LIST_FIELDS.values(), value))
 
     snapshot = build_torrent_snapshot(torrent)
@@ -397,6 +401,7 @@ def test_the_paths_stay_out_of_the_snapshot_repr() -> None:
         make_torrent(
             content_path="/private/content-marker",
             save_path="/private/save-marker",
+            download_path="/private/download-marker",
         )
     )
 
@@ -421,8 +426,8 @@ def test_captured_payloads_fill_every_list_field(capture: Path) -> None:
     absent = {name for name in _LIST_FIELDS if getattr(snapshot, name) is None}
     assert snapshot.never_seen_complete is True
     # qBittorrent 4.x has no `has_metadata`. A complete torrent reports an
-    # availability of -1.
-    assert absent == {"seen_complete_at", "availability"} | (
+    # availability of -1, and an empty `download_path`.
+    assert absent == {"seen_complete_at", "availability", "download_path"} | (
         {"has_metadata"} if capture.parent.name < "qbit-5" else set()
     )
 
