@@ -209,19 +209,19 @@ def _with_cli_remediation(check: DoctorCheck) -> DoctorCheck:
 
 
 def with_cli_remediations(
-    report: DoctorReport, *, withheld: str | None = None
+    report: DoctorReport, *, explained: str | None = None
 ) -> DoctorReport:
     """Return `report` with the remediations that name a CLI command.
 
-    `withheld` says why the credentials of a file are left out. It is then
-    the remediation of CFG001, the table showing no detail and `init`
-    having nothing to add.
+    `explained` is what is wrong in the configuration when a variable being
+    unset is not the whole story. It is then the remediation of CFG001, the
+    table showing no detail and `init` having nothing to add.
     """
     checks = tuple(map(_with_cli_remediation, report.checks))
-    if withheld is not None:
+    if explained is not None:
         checks = tuple(
             (
-                replace(check, remediation=withheld)
+                replace(check, remediation=explained)
                 if check.code == "CFG001"
                 else check
             )

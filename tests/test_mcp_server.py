@@ -34,6 +34,7 @@ from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     CONNECTION_VARIABLES,
     ConfigError,
+    describe_config_error,
 )
 from qbit_ops.mcp import tools
 from tests.support import FakeQbitClient, make_torrent
@@ -519,6 +520,8 @@ def test_a_configuration_failure_shows_no_local_path(
 
     assert is_error
     assert str(tmp_path) not in text
+    # Named a configuration error as on the other surfaces.
+    assert describe_config_error(ConfigError("")) in text
     for named_in_text in ("QBIT_HOST", "QBIT_API_KEY", "qbit-ops init"):
         assert named_in_text in text
 

@@ -18,8 +18,8 @@ from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.cli.wording import with_cli_remediations
 from qbit_ops.config import (
     ConfigError,
+    MissingVariablesError,
     QbitConfig,
-    WithheldCredentialsError,
     describe_connection_config_source,
     unused_credential_variables,
 )
@@ -55,10 +55,13 @@ def _collect_doctor_report() -> DoctorReport:
             connection_outcome = ConnectionOutcome.CONNECTION_FAILED
             connection_error = error
 
-    withheld = (
-        str(config_error)
-        if isinstance(config_error, WithheldCredentialsError)
-        else None
+    # What is wrong in a file, or why one is left out: 'init' answers
+    # neither.
+    explained = (
+        None
+        if config_error is None
+        or isinstance(config_error, MissingVariablesError)
+        else str(config_error)
     )
     return with_cli_remediations(
         collect_doctor_report(
@@ -70,7 +73,7 @@ def _collect_doctor_report() -> DoctorReport:
             config_source=config_source,
             ignored_credentials=ignored_credentials,
         ),
-        withheld=withheld,
+        explained=explained,
     )
 
 

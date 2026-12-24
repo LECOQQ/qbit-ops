@@ -111,6 +111,15 @@ class WithheldCredentialsError(ConfigError):
     the exported instance. The message names no host and no value."""
 
 
+class MissingVariablesError(ConfigError):
+    """Every file was read; a variable the connection takes is not set."""
+
+
+def describe_config_error(error: ConfigError) -> str:
+    """The one way a configuration error reads, on every surface."""
+    return f"Configuration error: {error}"
+
+
 def load_qbit_config() -> QbitConfig:
     """Load qBittorrent configuration from `.env` and environment variables."""
     # One read of the files: a pipe gives its content once.
@@ -152,7 +161,7 @@ def load_qbit_config() -> QbitConfig:
                 f"Export them with {HOST_VARIABLE}, fix or remove that line, "
                 f"or unset {HOST_VARIABLE} to go back to the files." + stand_in
             )
-        raise ConfigError(
+        raise MissingVariablesError(
             "Missing required environment variable(s): "
             f"{variables}. Run 'qbit-ops init' to create "
             f"{get_user_env_file()}, or set them in the environment." + stand_in
@@ -336,7 +345,9 @@ def _resolve() -> _Resolution:
             for name in CONNECTION_VARIABLES
         )
         for env_file in _default_files_to_read():
-            if not env_file.is_file():
+            with _readable(env_file):
+                present = stat.S_ISREG(_file_mode(env_file))
+            if not present:
                 continue
             if env_file == user_env_file:
                 values, unread_host_line = _read_env_file(env_file)
@@ -442,13 +453,19 @@ def _read_env_file(
     return values, unread_host_line
 
 
+def _file_mode(env_file: Path) -> int:
+    """What is at `env_file`, 0 when nothing is. A loop of links or a folder
+    that cannot be searched raises: the file may well be there."""
+    try:
+        return env_file.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
+
+
 def _file_text(env_file: Path) -> str:
     """The text of `env_file`; a path that is neither a file nor a pipe
     holds nothing, as `dotenv` has it."""
-    try:
-        mode = env_file.stat().st_mode
-    except OSError:
-        return ""
+    mode = _file_mode(env_file)
     if not (stat.S_ISREG(mode) or stat.S_ISFIFO(mode)):
         return ""
     return env_file.read_text(encoding="utf-8")

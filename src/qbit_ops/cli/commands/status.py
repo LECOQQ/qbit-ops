@@ -27,7 +27,11 @@ from qbit_core.qbit.client import failure_text, is_qbit_error
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.rendering import OutputFormat, StatusFormat
-from qbit_ops.config import ConfigError, take_ignored_connection_warning
+from qbit_ops.config import (
+    ConfigError,
+    describe_config_error,
+    take_ignored_connection_warning,
+)
 
 DEFAULT_STATUS_WATCH_INTERVAL_SECONDS = 5.0
 # A bar runs this every few seconds and must not pile up.
@@ -54,7 +58,7 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
     try:
         config = error_boundary.load_qbit_config()
     except ConfigError as error:
-        message = f"Configuration error: {error}"
+        message = describe_config_error(error)
         rendering.print_error(message)
         return build_unavailable_snapshot(
             code="configuration_invalid",
@@ -206,7 +210,7 @@ def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
     try:
         config = error_boundary.load_qbit_config()
     except ConfigError as error:
-        error_boundary.fail_status_usage(f"Configuration error: {error}")
+        error_boundary.fail_configuration(error)
 
     iteration = 0
     cache = _WatchClient(config.host)
@@ -248,6 +252,8 @@ def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
             )
     except KeyboardInterrupt:
         raise typer.Exit(code=ExitCode.SUCCESS) from None
+    except ConfigError as error:
+        error_boundary.fail_configuration(error)
     except Exception as error:
         rendering.print_error(
             f"Unexpected error in status --watch: {failure_text(error)}"
