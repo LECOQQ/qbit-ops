@@ -171,6 +171,7 @@ def _call(tool: Callable[..., Any], **kwargs: Any) -> Any:
     propagate at once: another attempt changes neither.
     """
     global _refused_login
+    from qbit_core.qbit.client import is_unreadable_answer
     from qbit_ops.app_services import classify_recoverable_qbit_failure
 
     for last_attempt in (False, True):
@@ -185,6 +186,8 @@ def _call(tool: Callable[..., Any], **kwargs: Any) -> Any:
                 last_attempt
                 or failure is None
                 or failure.code == "configuration_invalid"
+                # It was answered: a second login would change nothing.
+                or is_unreadable_answer(error)
             ):
                 raise
             _drop_client()
