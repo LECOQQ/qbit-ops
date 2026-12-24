@@ -226,7 +226,25 @@ PR_STEP = "Open the bump as a pull request, merged once the tap's checks pass"
 FAKE_GH = """\
 echo "$*" >> "$FOLDER/calls"
 case "$1 $2" in
-  "pr list") cat "$FOLDER/prs.json"; exit "${FAKE_LIST:-0}" ;;
+  "pr list")
+    # As `gh` answers: the filters asked for, and only the fields asked for.
+    state=open base= fields=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --state) state="$2" ;;
+        --base) base="$2" ;;
+        --json) fields="$2" ;;
+      esac
+      shift
+    done
+    jq --arg state "$state" --arg base "$base" --arg fields "$fields" '
+      [ .[]
+        | select($state == "all" or .state == $state)
+        | select($base == "" or .baseRefName == $base)
+        | with_entries(select(
+            .key as $key | $fields | split(",") | index($key))) ]
+      ' "$FOLDER/prs.json"
+    exit "${FAKE_LIST:-0}" ;;
   "pr create") echo "https://github.invalid/tap/pull/50" ;;
   "pr view") echo "${FAKE_ARMED:-false}" ;;
   "pr close")
@@ -297,11 +315,25 @@ class _Tap:
         version: str,
         *prs: tuple[int, str],
         forks: tuple[tuple[int, str], ...] = (),
+        closed: tuple[tuple[int, str], ...] = (),
+        elsewhere: tuple[tuple[int, str], ...] = (),
         **env: str,
     ) -> subprocess.CompletedProcess[str]:
         listed = [
-            {"number": number, "headRefName": head, "isCrossRepository": fork}
-            for fork, group in ((False, prs), (True, forks))
+            {
+                "number": number,
+                "headRefName": head,
+                "isCrossRepository": False,
+                "state": "open",
+                "baseRefName": "main",
+                **changed,
+            }
+            for changed, group in (
+                ({}, prs),
+                ({"isCrossRepository": True}, forks),
+                ({"state": "closed"}, closed),
+                ({"baseRefName": "next"}, elsewhere),
+            )
             for number, head in group
         ]
         (self.folder / "prs.json").write_text(json.dumps(listed))
@@ -432,6 +464,27 @@ def test_a_tap_bump_never_counts_a_fork_or_another_branch(
 
     assert result.returncode == 0, result.stderr
     assert tap.acted() == ["create", "merge 50"]
+
+
+def test_only_an_open_bump_into_main_supersedes(tmp_path: Path) -> None:
+    tap = _Tap(tmp_path)
+
+    result = tap.bump(
+        "0.9.0",
+        closed=((40, "bump/qbit-ops-0.10.0"),),
+        elsewhere=((42, "bump/qbit-ops-0.11.0"),),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == ["create", "merge 50"]
+
+
+def test_the_tap_is_checked_out_with_its_history() -> None:
+    """The bump may be rebased onto a main that moved since."""
+    job = _jobs(_read("publish.yml"))["bump-tap"]
+    checkout = job.split("- name: Check out the tap", 1)[1]
+
+    assert "\n          fetch-depth: 0\n" in checkout.split("- name:", 1)[0]
 
 
 def test_a_formula_already_current_only_closes_the_older_bumps(
@@ -757,17 +810,31 @@ def test_two_tap_bumps_never_run_at_once() -> None:
 
 
 def test_the_lag_check_runs_daily_and_holds_no_secret() -> None:
-    text = _read("tap-token.yml")
-    jobs = _jobs(text)
-    daily = re.search(r'- cron: "(\d+ \d+ \* \* \*)"', text)
+    jobs = _jobs(_read("tap-token.yml"))
 
-    assert daily
-    assert f"github.event.schedule == '{daily.group(1)}'" in jobs["freshness"]
     assert "--max-lag-hours 24" in jobs["freshness"]
     assert "permissions: {}" in jobs["freshness"]
     assert "secrets." not in jobs["freshness"]
     assert "needs:" not in jobs["freshness"]
     assert "needs:" not in jobs["probe"]
+
+
+def test_each_schedule_of_the_token_workflow_runs_its_own_job() -> None:
+    """Whole conditions: a pull request never runs the daily check."""
+    text = _read("tap-token.yml")
+    jobs = _jobs(text)
+    daily = re.search(r'- cron: "(\d+ \d+ \* \* \*)"', text)
+    monthly = re.search(r'- cron: "(\d+ \d+ \d+ \* \*)"', text)
+
+    assert daily and monthly and text.count("- cron:") == 2
+    assert (
+        "\n    if: github.event_name == 'workflow_dispatch' || "
+        f"github.event.schedule == '{daily[1]}'\n"
+    ) in jobs["freshness"]
+    assert (
+        "\n    if: github.event_name != 'schedule' || "
+        f"github.event.schedule == '{monthly[1]}'\n"
+    ) in jobs["probe"]
 
 
 @pytest.mark.parametrize("name", PUBLICATIONS)
