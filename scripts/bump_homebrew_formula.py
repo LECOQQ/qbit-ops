@@ -337,7 +337,8 @@ def check_rendered(expected: str, rendered: str) -> None:
         line = next((got for want, got in lines if want != got), "resource")
         raise BumpError(
             "The rendered formula differs outside its resources, first at "
-            f"{line!r}."
+            f"{line!r}. The tap's main may also have moved since the formula "
+            "was written: if so, dispatch again from the tag."
         )
 
 
