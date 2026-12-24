@@ -130,7 +130,7 @@ def test_the_tap_bump_retries_only_a_release_pypi_does_not_list_yet(
     _fake(
         tmp_path,
         "python3",
-        'echo x >> "$FOLDER/calls"\n'
+        'echo "$*" >> "$FOLDER/calls"\n'
         'exit "$(sed -n "$(wc -l < "$FOLDER/calls")p" "$FOLDER/statuses")"',
     )
     _fake(tmp_path, "sleep", "exit 0")
@@ -145,7 +145,16 @@ def test_the_tap_bump_retries_only_a_release_pypi_does_not_list_yet(
     )
 
     assert result.returncode == expected, result.stdout
-    assert len((tmp_path / "calls").read_text().split()) == attempts
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert len(calls) == attempts
+    assert all(call.endswith("--version v1.2.3 --dist dist") for call in calls)
+
+
+def test_the_files_on_pypi_are_compared_before_the_formula_moves() -> None:
+    job = _jobs(_read("publish.yml"))["formula"]
+    fetch = job.index("          name: dist\n          path: dist/\n")
+
+    assert fetch < job.index(f"- name: {POINT_STEP}")
 
 
 @pytest.mark.parametrize(

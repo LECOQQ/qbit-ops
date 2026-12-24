@@ -19,6 +19,9 @@ untouched and reported as such, so a re-run cannot produce an empty
 commit. A formula already past the requested release is left alone too:
 re-running an old release never takes the tap back.
 
+With `--dist`, first fails unless PyPI serves exactly the files of that
+folder, names and digests: an upload skips a file PyPI already has.
+
 With `--rendered`, writes nothing and fails unless that file is the formula
 moved to the release, its `resource` blocks aside: the workflow asks this of
 the file its token-less job hands over, before pushing it.
@@ -33,6 +36,7 @@ Exit status: 0 done, 1 refused, 2 bad arguments, 3 the formula is behind,
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import re
@@ -128,6 +132,42 @@ def resolve_sdist(package: str, version: str) -> tuple[str, str]:
         f"{package} {version} has no source distribution on PyPI. A "
         "Homebrew formula builds from source and cannot use a wheel."
     )
+
+
+def check_dist(folder: Path, package: str, version: str) -> None:
+    """Refuse unless PyPI serves exactly the files of `folder`."""
+    payload = read_pypi(PYPI_JSON.format(package=package, version=version))
+    try:
+        listed = {
+            entry["filename"]: entry["digests"]["sha256"]
+            for entry in payload["urls"]
+        }
+    except (KeyError, TypeError) as error:
+        raise BumpError(
+            f"PyPI's listing of {package} {version} has an unexpected shape."
+        ) from error
+    built = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in folder.iterdir()
+    }
+    gaps = [
+        f"{name} is built but not on PyPI"
+        for name in sorted(built.keys() - listed.keys())
+    ]
+    gaps += [
+        f"{name} is on PyPI but not built"
+        for name in sorted(listed.keys() - built.keys())
+    ]
+    gaps += [
+        f"{name} on PyPI is not the file built"
+        for name in sorted(built.keys() & listed.keys())
+        if built[name] != listed[name]
+    ]
+    if gaps:
+        raise BumpError(
+            f"PyPI and the build disagree on {package} {version}: "
+            f"{'; '.join(gaps)}."
+        )
 
 
 def _split_head(text: str) -> tuple[str, str]:
@@ -284,6 +324,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--rendered", type=Path, help="write nothing, judge this formula"
     )
+    parser.add_argument(
+        "--dist",
+        type=Path,
+        help="fail unless PyPI serves the files of this folder",
+    )
     parser.add_argument("--url", help="skip the PyPI lookup (testing)")
     parser.add_argument("--sha256", help="skip the PyPI lookup (testing)")
     parser.add_argument(
@@ -301,9 +346,12 @@ def main(argv: list[str] | None = None) -> int:
             return check_lag(args.formula, args.package, args.max_lag_hours)
 
         version = args.version.removeprefix("v")
+        requested = _release(version)
+        if args.dist:
+            check_dist(args.dist, args.package, version)
         original = args.formula.read_text(encoding="utf-8")
         current = formula_version(original, args.package)
-        if _release(current) > _release(version):
+        if _release(current) > requested:
             print(
                 f"The formula is already at {current}, newer than {version}; "
                 "nothing to write."
