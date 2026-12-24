@@ -1120,7 +1120,9 @@ def test_replace_passkey_reports_a_malformed_template_as_usage(
     _assert_no_key(result)
 
 
-@pytest.mark.parametrize("typed", ["a/b", "a?b", "a b", "a\x1bb"])
+@pytest.mark.parametrize(
+    "typed", ["a/b", "a?b", "a b", "a\x1bb", ".", "..", "a%2Fb", "a%b"]
+)
 def test_replace_passkey_template_refuses_a_key_that_would_break_the_url(
     runner: CliRunner, configure_qbit_backend, typed: str
 ) -> None:
