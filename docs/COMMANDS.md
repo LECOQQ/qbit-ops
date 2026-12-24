@@ -834,8 +834,8 @@ only your two keys being hidden there.
 - A torrent cannot hold the same URL twice: where the new URL is already
   there, or two old URLs lead to it, the old URL is removed instead of
   edited, and counted as `removed URLs`.
-- A failure part way says how many torrents were updated. Run the same
-  command again with the same keys to finish.
+- A failure part way, or Ctrl-C (exit `130`), says how many torrents were
+  updated. Run the same command again with the same keys to finish.
 
 `--tracker` changes one URL shape only, given with a `{passkey}`
 placeholder (`https://tracker.example/announce/{passkey}`): it replaces
