@@ -88,12 +88,15 @@ _key_note_reported = False
 # What the last pass added to `os.environ` from a file that can be read
 # again: not the shell's, unless its value changed since.
 _from_files: dict[str, str] = {}
+# The host of the last pass, the instance those settings were read for.
+_files_host = ""
 
 __all__ = [
     "QbitConfig",
     "ConfigError",
     "WithheldCredentialsError",
     "load_qbit_config",
+    "without_settings_of_another_instance",
     "get_user_env_file",
     "xdg_base_directory",
     "collect_masking_sources",
@@ -419,7 +422,7 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     A NUL byte or a name no environment takes is refused before anything is
     written.
     """
-    global _ignored_from_project, _left_out, _key_note
+    global _ignored_from_project, _left_out, _key_note, _files_host
     resolution = resolution or _resolve()
     _ignored_from_project = resolution.ignored
     # A later read of a pipe is empty: keep what may still be to say.
@@ -450,7 +453,28 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
             # What a pipe gave cannot be read again: it stays.
             if not resolution.origin[name].is_fifo():
                 _from_files[name] = value
+    _files_host = normalize_value(values.get(HOST_VARIABLE, ""))
     return values
+
+
+@contextmanager
+def without_settings_of_another_instance(host: str) -> Iterator[None]:
+    """Leave aside, while `host` is tried, what a file set for another
+    instance; what the shell set stays."""
+    aside: dict[str, str] = {}
+    if _files_host and _instance(host) != _instance(_files_host):
+        aside = {
+            name: value
+            for name, value in _from_files.items()
+            if os.environ.get(name) == value
+        }
+    for name in aside:
+        os.environ.pop(name, None)
+    try:
+        yield
+    finally:
+        for name, value in aside.items():
+            os.environ.setdefault(name, value)
 
 
 def _read_env_file(
@@ -583,8 +607,10 @@ def _forget_project_env_history() -> None:
     """Reset what earlier passes recorded; for tests."""
     global _ignored_from_project, _ignored_reported
     global _left_out, _left_out_reported, _key_note, _key_note_reported
+    global _files_host
     _key_note, _key_note_reported = "", False
     _from_files.clear()
+    _files_host = ""
     _ignored_from_project = ()
     _ignored_reported = False
     _left_out = ()

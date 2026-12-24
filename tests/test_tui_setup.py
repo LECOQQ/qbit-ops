@@ -41,7 +41,11 @@ from qbit_core.features.connection_setup import (
 )
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.cli.app import app as cli_app
-from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
+from qbit_ops.config import (
+    APP_ENV_FILE_VARIABLE,
+    _forget_project_env_history,
+    get_user_env_file,
+)
 from qbit_ops.tui import app as tui_app
 from qbit_ops.tui.app import (
     _ADDRESS_PART_DROPPED_NOTE,
@@ -667,6 +671,52 @@ async def test_escape_cancels_a_reconfigure_and_keeps_the_old_connection(
         assert len(created) == 1, "cancelling must not reconnect"
 
     assert not isolated_target.exists()
+
+
+@pytest.mark.parametrize(
+    ("tried_host", "seen"),
+    [(NEW_HOST, None), (f"{OLD_HOST}/", "1")],
+    ids=["another instance", "the same one"],
+)
+async def test_the_form_tries_an_instance_without_what_a_file_set_for_another(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tried_host: str,
+    seen: str | None,
+) -> None:
+    name = "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE"
+    monkeypatch.setenv(name, "")
+    monkeypatch.delenv(name)
+    _forget_project_env_history()
+    isolated_target.parent.mkdir(parents=True, exist_ok=True)
+    isolated_target.write_text(
+        render_env_file(QbitConfig(OLD_HOST, "o", "p")) + f"{name}=1\n",
+        encoding="utf-8",
+    )
+    tried: list[str | None] = []
+
+    def _factory(config: QbitConfig) -> Any:
+        tried.append(os.environ.get(name))
+        return object()
+
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", _factory
+    )
+    app, _ = _running_app([FakeQbitClient()])
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+        screen = _form(app)
+        screen.query_one("#setup-host", Input).value = tried_host
+        screen.query_one("#setup-user", Input).value = NEW_USER
+        screen.query_one("#setup-password", Input).value = NEW_PASSWORD
+        await pilot.pause()
+        await _press_save(app, pilot)
+
+        assert tried == [seen]
+        # Nothing was written: the instance in use keeps its setting.
+        assert os.environ.get(name) == "1"
 
 
 async def test_escaping_a_reconfigure_drops_a_stale_test_result(
