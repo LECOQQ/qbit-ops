@@ -47,7 +47,7 @@ def _exit_if_backup_diff(report: dict[str, Any]) -> None:
 
 def _check_export_destination(path: Path) -> None:
     """Refuse a destination that cannot be written, creating nothing."""
-    problem = ""
+    problem: str | None = None
     try:
         # `lstat`, not `is_dir`: a symlink there is replaced, and from
         # Python 3.14 `is_dir` answers False instead of raising.
@@ -57,12 +57,12 @@ def _check_export_destination(path: Path) -> None:
         pass
     except OSError:
         problem = "the path cannot be accessed"
-    if not problem:
+    if problem is None:
         if not path.parent.is_dir():
             problem = "its folder does not exist"
         elif not os.access(path.parent, os.W_OK | os.X_OK):
             problem = "its folder is not writable"
-    if problem:
+    if problem is not None:
         error_boundary.fail(f"Unable to write export file {path}: {problem}")
 
 
