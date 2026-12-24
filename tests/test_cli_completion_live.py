@@ -17,7 +17,10 @@ calls through `configure_qbit_backend` -- see
 below.
 """
 
+import json
 import re
+import shutil
+import subprocess
 import threading
 import time
 import tomllib
@@ -432,6 +435,175 @@ def test_the_first_probe_offers_no_value_that_cannot_be_printed(
 
     assert _complete(f"qbit-ops torrents list {option} ", 4) == ["Movies"]
     assert len(calls) == 1
+
+
+# Each payload only creates an empty file when a shell acts on it.
+_ACTIVE_NAMES = (
+    "a b",
+    "a --with-data",
+    "a$(>made)",
+    "a`>made`",
+    "a;>made",
+    "a&>made",
+    "a|>made",
+    "a>made",
+    "a<made",
+    "a(b)",
+    "a{b,c}",
+    "a*",
+    "a?",
+    "a[b]",
+    "a'b",
+    'a"b',
+    "a\\b",
+    "a!b",
+    "#a",
+    "~",
+    "a=b",
+    "a,b",
+    "a%b",
+    "a@b",
+    "a^b",
+    "-a",
+    "",
+    "a\u00a0b",
+)
+_PLAIN_NAMES = (
+    "2024",
+    "FLAC+MP3",
+    "Movies_4K",
+    "Se\u0301ries",
+    "S\u00e9ries",
+    "a:b",
+    "sonarr.cross",
+    "tv/anime",
+    "x-y",
+    "\u5199\u771f",
+)
+_ACTIVE_HOSTS = (
+    "zz$(>made)",
+    "zz\\$(>made)",
+    "a;>made",
+    "a b",
+    "a*",
+    "host:port",
+    "host:",
+    "user@host",
+    "host/path",
+    "[::1]:80",
+    "-host",
+    "",
+)
+_PLAIN_HOSTS = (
+    "192.0.2.1:2710",
+    "2001:db8::1",
+    "2001:db8::1:8080",
+    "::1",
+    "my_tracker.local",
+    "tracker.example",
+    "tracker.example:8080",
+    "xn--e1afmkfd.example",
+)
+
+
+def _words_bash_reads(value: str, directory: Path) -> list[str]:
+    """What bash makes of `value` typed unquoted, as completion inserts it."""
+    bash = shutil.which("bash")
+    assert bash is not None
+    result = subprocess.run(
+        [
+            bash,
+            "--norc",
+            "--noprofile",
+            "-c",
+            'eval "set -- --option $1"; printf \'%s\\0\' "$@"',
+            "bash",
+            value,
+        ],
+        cwd=directory,
+        env={"PATH": "", "LC_ALL": "C.UTF-8"},
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    return result.stdout.decode().split("\0")[:-1]
+
+
+@pytest.mark.parametrize(
+    ("option", "field", "plain", "active"),
+    [
+        ("--category", "categories", _PLAIN_NAMES, _ACTIVE_NAMES),
+        ("--tag", "tags", _PLAIN_NAMES, _ACTIVE_NAMES),
+        ("--tracker", "tracker_hosts", _PLAIN_HOSTS, _ACTIVE_HOSTS),
+    ],
+)
+def test_nothing_proposed_acts_on_a_bash_line(
+    option: str,
+    field: str,
+    plain: tuple[str, ...],
+    active: tuple[str, ...],
+    tmp_path: Path,
+    configure_qbit_backend,
+) -> None:
+    # A cache as an earlier version wrote it, every value kept.
+    cache_file_path().parent.mkdir(parents=True)
+    cache_file_path().write_text(
+        json.dumps({"instances": {HOST: {field: [*active, *plain]}}})
+    )
+    configure_qbit_backend(config=make_config(host=HOST))
+    shell_directory = tmp_path / "shell"
+    shell_directory.mkdir()
+
+    proposed = _complete(f"qbit-ops torrents list {option} ", 4)
+
+    for value in proposed:
+        assert _words_bash_reads(value, shell_directory) == ["--option", value]
+    assert list(shell_directory.iterdir()) == []
+    assert proposed == list(plain)
+
+
+@pytest.mark.parametrize(
+    ("option", "plain"), [("--category", "Movies"), ("--tag", "Movies")]
+)
+def test_the_first_probe_offers_only_plain_names(
+    option: str, plain: str, configure_qbit_backend
+) -> None:
+    names = [*_ACTIVE_NAMES, plain]
+    configure_qbit_backend(
+        config=make_config(host=HOST),
+        client=FakeQbitClient(
+            categories={name: {} for name in names}, tags=names
+        ),
+    )
+
+    assert _complete(f"qbit-ops torrents list {option} ", 4) == [plain]
+    written = json.loads(cache_file_path().read_text(encoding="utf-8"))
+    entry = written["instances"][HOST]
+    assert (entry["categories"], entry["tags"]) == ([plain], [plain])
+
+
+def test_an_announced_address_that_is_not_a_host_is_never_offered(
+    runner, configure_qbit_backend
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=TORRENT_A)],
+        trackers_by_hash={
+            TORRENT_A: [
+                {"url": "http://zz$(>made)/announce"},
+                {"url": "http://[2001:db8::1]:8080/announce"},
+                {"url": "https://tracker.example/announce"},
+            ]
+        },
+    )
+    configure_qbit_backend(config=make_config(host=HOST), client=client)
+
+    result = runner.invoke(app, ["trackers", "list"])
+
+    assert result.exit_code == 0
+    assert _complete("qbit-ops torrents list --tracker ", 4) == [
+        "2001:db8::1:8080",
+        "tracker.example",
+    ]
 
 
 # --- acceptance criterion 8: no passkey ever reaches the cache file ----------

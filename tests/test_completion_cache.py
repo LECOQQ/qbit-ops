@@ -217,6 +217,29 @@ def test_a_value_that_no_terminal_can_print_is_not_read() -> None:
     assert read_instance_vocabulary(HOST).categories == ("Movies",)
 
 
+_CONTROLLED_NAMES = ["two\nlines", "tab\there", "\x1b[2J", "\u202ereversed"]
+
+
+@pytest.mark.parametrize("field", ["categories", "tags"])
+def test_a_name_with_a_control_character_is_never_proposed(field: str) -> None:
+    """A line break would make two proposals of one name."""
+    entry = {field: [*_CONTROLLED_NAMES, "Movies"]}
+    _plant(json.dumps({"instances": {HOST: entry}}))
+
+    assert getattr(read_instance_vocabulary(HOST), field) == ("Movies",)
+
+
+def test_a_name_with_a_control_character_is_not_written() -> None:
+    merge_instance_vocabulary(
+        HOST,
+        categories=[*_CONTROLLED_NAMES, "Movies"],
+        tags=[*_CONTROLLED_NAMES, "kept"],
+    )
+
+    written = json.loads(cache_file_path().read_text())["instances"][HOST]
+    assert (written["categories"], written["tags"]) == (["Movies"], ["kept"])
+
+
 def test_a_write_keeps_only_well_formed_fields() -> None:
     other = "http://seedbox.example:8080"
     damaged = json.dumps(

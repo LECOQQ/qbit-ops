@@ -36,7 +36,7 @@ from qbit_ops.cli import error_boundary
 from qbit_ops.cli.completion_cache import (
     cache_key,
     mark_cold_start_probe_failed,
-    printable_strings,
+    offerable_names,
     read_instance_vocabulary,
     record_cold_start_probe,
 )
@@ -94,7 +94,7 @@ def _values_for(vocabulary: Vocabulary) -> tuple[str, ...]:
 
     categories, tags = probed
     record_cold_start_probe(host, categories=categories, tags=tags)
-    return printable_strings(categories if vocabulary == "categories" else tags)
+    return offerable_names(categories if vocabulary == "categories" else tags)
 
 
 def _cold_start_probe(
