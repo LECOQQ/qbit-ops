@@ -179,6 +179,163 @@ def test_the_trial_stops_on_an_image_that_does_not_build_or_report_the_release(
     assert result.returncode == expected, result.stdout
 
 
+def _fake(folder: Path, name: str, body: str) -> None:
+    """Put a shell double of a command in `folder`."""
+    command = folder / name
+    command.write_text(f"#!/bin/sh\n{body}\n")
+    command.chmod(0o755)
+
+
+def test_ci_takes_gitleaks_from_the_image_the_makefile_pins(
+    tmp_path: Path,
+) -> None:
+    job = _jobs(_read("ci.yml"))["check"]
+    script = _run_script(job, "Install gitleaks")
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    pin = re.search(r"^GITLEAKS_VERSION := (\S+@sha256:\w+)$", makefile, re.M)
+    assert pin
+    _fake(
+        tmp_path,
+        "docker",
+        'echo "$@" >> "$CALLS"\n'
+        '[ "$1" = create ] && echo box\n'
+        '[ "$1" = cp ] && printf "#!/bin/sh\\n" > "$3" && chmod +x "$3"\n'
+        "exit 0",
+    )
+
+    result = _run(
+        f"cd '{REPO_ROOT}'\n{script}",
+        PATH=f"{tmp_path}:/usr/bin:/bin",
+        CALLS=str(tmp_path / "calls"),
+        GITHUB_PATH=str(tmp_path / "path"),
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[0] == f"create zricethezav/gitleaks:{pin.group(1)}"
+    tools = Path((tmp_path / "path").read_text().strip())
+    assert (tools / "gitleaks").exists()
+    assert job.index("- name: Install gitleaks") < job.index("- name: Run CI")
+
+
+@pytest.mark.parametrize(
+    ("report", "status", "expected"),
+    [
+        ("PASSED tests/test_gitleaks_config.py::test_x", "0", 0),
+        ("SKIPPED [1] tests/test_gitleaks_config.py:46: not on PATH", "0", 1),
+        ("FAILED tests/test_gitleaks_config.py::test_x", "1", 1),
+    ],
+)
+def test_ci_fails_when_a_gitleaks_test_did_not_run(
+    tmp_path: Path, report: str, status: str, expected: int
+) -> None:
+    job = _jobs(_read("ci.yml"))["check"]
+    script = _run_script(job, "Show that the gitleaks tests ran")
+    _fake(tmp_path, "poetry", 'echo "$FAKE_REPORT"\nexit "$FAKE_STATUS"')
+
+    result = _run(
+        script,
+        PATH=f"{tmp_path}:/usr/bin:/bin",
+        FAKE_REPORT=report,
+        FAKE_STATUS=status,
+    )
+
+    assert result.returncode == expected, result.stdout
+
+
+ALERT_URL = "https://alerts.invalid/UNMISTAKABLE-topic?auth=a&b={c}[1]"
+
+
+def _send_alert(
+    tmp_path: Path, url: str, *, status: str = "200", curl_exit: str = "0"
+) -> subprocess.CompletedProcess[str]:
+    job = _jobs(_read("security.yml"))["notify"]
+    _fake(
+        tmp_path,
+        "curl",
+        'printf "%s\\n" "$@" > "$FOLDER/argv"\ncat > "$FOLDER/stdin"\n'
+        'printf "%s" "$FAKE_STATUS"\nexit "$FAKE_EXIT"',
+    )
+    return _run(
+        _run_script(job, "Send the alert"),
+        PATH=f"{tmp_path}:/usr/bin:/bin",
+        FOLDER=str(tmp_path),
+        ALERT_URL=url,
+        RUN_URL="https://example.invalid/runs/1",
+        FAKE_STATUS=status,
+        FAKE_EXIT=curl_exit,
+    )
+
+
+def test_without_the_alert_secret_the_step_says_so_and_sends_nothing(
+    tmp_path: Path,
+) -> None:
+    result = _send_alert(tmp_path, "")
+
+    assert result.returncode == 0, result.stdout
+    assert "OSV_ALERT_URL" in result.stdout
+    assert not (tmp_path / "argv").exists()
+
+
+def test_the_alert_address_reaches_curl_on_its_standard_input_only(
+    tmp_path: Path,
+) -> None:
+    result = _send_alert(tmp_path, ALERT_URL)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "stdin").read_text() == f'url = "{ALERT_URL}"\n'
+    assert "UNMISTAKABLE" not in (tmp_path / "argv").read_text()
+    assert "UNMISTAKABLE" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("status", "curl_exit"), [("500", "0"), ("302", "0"), ("000", "6")]
+)
+def test_an_undelivered_alert_fails_without_naming_the_address(
+    tmp_path: Path, status: str, curl_exit: str
+) -> None:
+    result = _send_alert(
+        tmp_path, ALERT_URL, status=status, curl_exit=curl_exit
+    )
+
+    assert result.returncode == 1
+    assert status in result.stdout
+    assert "UNMISTAKABLE" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://alerts.invalid/UNMISTAKABLE-topic",
+        "https://alerts.invalid/UNMISTAKABLE topic",
+        'https://alerts.invalid/UNMISTAKABLE"',
+        "https://alerts.invalid/UNMISTAKABLE\\n",
+        'https://alerts.invalid/UNMISTAKABLE\noutput = "x"',
+    ],
+)
+def test_an_alert_address_of_another_form_is_refused_unsent(
+    tmp_path: Path, url: str
+) -> None:
+    result = _send_alert(tmp_path, url)
+
+    assert result.returncode == 1
+    assert not (tmp_path / "argv").exists()
+    assert "UNMISTAKABLE" not in result.stdout + result.stderr
+
+
+def test_the_alert_secret_stays_out_of_pull_requests() -> None:
+    text = _read("security.yml")
+    job = _jobs(text)["notify"]
+
+    assert text.count("secrets.OSV_ALERT_URL") == 1
+    assert "secrets.OSV_ALERT_URL" in job
+    assert "needs: scan-scheduled" in job
+    assert (
+        "if: ${{ !cancelled() && needs.scan-scheduled.result == 'failure' && "
+        "(github.event_name == 'push' || github.event_name == 'schedule') }}"
+    ) in job
+
+
 def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:
     aggregate = _jobs(_read("ci.yml"))["check-required"]
 

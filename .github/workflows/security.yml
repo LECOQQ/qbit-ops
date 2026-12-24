@@ -53,6 +53,47 @@ jobs:
         --lockfile=poetry.lock
       upload-sarif: true
 
+  # The full scan runs after the merge and weekly, where a red run blocks
+  # nothing and can go unread: it is also reported to the address kept in the
+  # `OSV_ALERT_URL` secret, as a plain-text POST. Never on a pull request.
+  notify:
+    name: Report a failed full scan
+    needs: scan-scheduled
+    if: ${{ !cancelled() && needs.scan-scheduled.result == 'failure' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Send the alert
+        env:
+          ALERT_URL: ${{ secrets.OSV_ALERT_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ALERT_URL" ]; then
+            echo "The OSV_ALERT_URL secret is not set: no alert sent."
+            exit 0
+          fi
+          # Nothing that could add a line to the curl configuration.
+          pattern='^https://[^[:space:]"\\]+$'
+          if ! [[ $ALERT_URL =~ $pattern ]]; then
+            echo "::error::OSV_ALERT_URL is not a single https:// address."
+            exit 1
+          fi
+          # The address goes through the standard input, never an argument,
+          # and curl stays silent: its errors would name the host.
+          status="$(printf 'url = "%s"\n' "$ALERT_URL" |
+            curl --config - --silent --globoff --max-time 30 --retry 2 \
+              --output /dev/null --write-out '%{http_code}' \
+              --data-raw "The full dependency scan failed: $RUN_URL" 2>/dev/null)" || true
+          case "$status" in
+            2??) echo "Alert sent." ;;
+            *)
+              echo "::error::The alert was not delivered (HTTP status ${status})."
+              exit 1
+              ;;
+          esac
+
   scan:
     name: Scan
     runs-on: ubuntu-latest

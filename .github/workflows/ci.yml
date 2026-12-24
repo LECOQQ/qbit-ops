@@ -22,6 +22,7 @@ jobs:
   check:
     name: Check CI (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # No skip for the release commit: its pull_request run waits for an
     # approval that never comes (github-actions[bot] counts as a
     # first-time contributor), so this push run is the only check it gets.
@@ -58,8 +59,31 @@ jobs:
           virtualenvs-create: true
           virtualenvs-in-project: true
 
+      # The tests that run gitleaks skip without the binary. It is copied out
+      # of the image the Makefile pins by digest, so the version has one pin.
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          image="zricethezav/gitleaks:$(sed -n 's/^GITLEAKS_VERSION := //p' Makefile)"
+          tools="$(mktemp -d)"
+          container="$(docker create "$image")"
+          docker cp "$container:/usr/bin/gitleaks" "${tools}/gitleaks"
+          docker rm "$container" >/dev/null
+          "${tools}/gitleaks" version
+          echo "$tools" >> "$GITHUB_PATH"
+
       - name: Run CI
         run: make ci
+
+      - name: Show that the gitleaks tests ran
+        run: |
+          set -euo pipefail
+          report="$(mktemp)"
+          poetry run pytest tests/test_gitleaks_config.py -rA | tee "$report"
+          if grep -q '^SKIPPED' "$report"; then
+            echo '::error::A gitleaks test was skipped.'
+            exit 1
+          fi
 
   workflows:
     name: Lint the workflows
