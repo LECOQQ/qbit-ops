@@ -11,20 +11,23 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
 from qbit_core.qbit.fields import get_field_as_string, get_optional_field
 from qbit_core.qbit.protocols import QbitTorrentContentReader
+from qbit_core.shared.torrent_states import is_checking_state
 
 __all__ = [
     "MAX_FILE_LIST_READS",
     "MAX_USED_BY",
     "DeleteFilesReport",
+    "FreedEstimate",
     "SharedFiles",
     "SharedReason",
     "TorrentRef",
+    "UnknownFreed",
     "estimate_freed_bytes",
     "judge_delete_files",
 ]
@@ -93,6 +96,29 @@ class DeleteFilesReport:
     read_limit_reached: bool = False
 
 
+class UnknownFreed(StrEnum):
+    """Why the space a delete would free is unknown."""
+
+    NO_PATH = "no_path"
+    FILE_LIST = "file_list"
+    SIZE_ON_DISK = "size_on_disk"
+    LISTING = "listing"
+
+
+@dataclass(frozen=True)
+class FreedEstimate:
+    """Bytes a delete with data of each torrent alone would free, keyed by
+    lowercase hash: `0` when others use its files, `None` when unknown.
+
+    `at_least` holds the torrents that may free more, and
+    `unknown_because` says why each `None` is one.
+    """
+
+    freed: dict[str, int | None]
+    at_least: frozenset[str] = frozenset()
+    unknown_because: Mapping[str, UnknownFreed] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class _Entry:
     key: str
@@ -103,6 +129,8 @@ class _Entry:
     rootless: bool
     size: int | None
     on_disk: int | None
+    # Deselected files may be on disk beyond what `on_disk` counts.
+    partial: bool
 
 
 def _segments(path: str) -> _Path:
@@ -142,6 +170,13 @@ def _entry(item: Any) -> _Entry:
     reported = None if content is None else _segments(content)
     path = None if state is None or state == "moving" else reported
     folders = (_text(item, "save_path"), _text(item, "download_path"))
+    size = _count(item, "size")
+    total_size = _count(item, "total_size")
+    on_disk = None if state == "missingFiles" else _count(item, "completed")
+    # A check counts `completed` up from nothing until it has seen every piece.
+    if on_disk is not None and state and is_checking_state(state):
+        if size is None or on_disk < size:
+            on_disk = None
     return _Entry(
         key=torrent_hash.lower(),
         ref=TorrentRef(torrent_hash, get_field_as_string(item, "name")),
@@ -149,8 +184,11 @@ def _entry(item: Any) -> _Entry:
         reported=reported,
         # No root folder: the content path is the whole download folder.
         rootless=path in {_segments(folder) for folder in folders if folder},
-        size=_count(item, "size"),
-        on_disk=None if state == "missingFiles" else _count(item, "completed"),
+        size=size,
+        on_disk=on_disk,
+        partial=(
+            size is not None and total_size is not None and total_size > size
+        ),
     )
 
 
@@ -424,6 +462,7 @@ def _freed(
             total = (total or 0) + max(known)
         if (
             len(known) < len(members)
+            or any(e.partial for e in members)
             or len({(claims[e.key], e.on_disk) for e in members}) > 1
         ):
             minimum = True
@@ -436,15 +475,19 @@ def _others(found: Iterable[set[str]], key: str) -> bool:
 
 def estimate_freed_bytes(
     client: QbitTorrentContentReader,
-) -> dict[str, int | None]:
-    """Bytes a delete with data of each torrent alone would free, keyed by
-    lowercase hash: `0` when others use its files, `None` when unknown.
+) -> FreedEstimate:
+    """Estimate what a delete with data of each torrent alone would free.
 
     Reads the library once, then at most `MAX_FILE_LIST_READS` file lists.
     """
     entries = [_entry(item) for item in client.torrents_info()]
     if _indistinct(entries):
-        return {entry.key: None for entry in entries}
+        return FreedEstimate(
+            freed={entry.key: None for entry in entries},
+            unknown_because={
+                entry.key: UnknownFreed.LISTING for entry in entries
+            },
+        )
     claims, unread, _ = _claims(client, entries, ())
     proven, unproven = _Index(), _Index()
     pathless: set[str] = set()
@@ -455,21 +498,32 @@ def estimate_freed_bytes(
         index.add(entry.key, claims.get(entry.key, ()))
 
     freed: dict[str, int | None] = {}
+    at_least: set[str] = set()
+    because: dict[str, UnknownFreed] = {}
     for entry in entries:
         paths = claims.get(entry.key, ())
-        if entry.path is None:
-            freed[entry.key] = None
-        elif entry.key not in unread and _others(
-            proven.overlapping(paths), entry.key
-        ):
-            freed[entry.key] = 0
-        elif _others(
-            (pathless, *proven.overlapping(paths)), entry.key
-        ) or _others(unproven.overlapping(paths), entry.key):
-            freed[entry.key] = None
+        if entry.path is None or _others((pathless,), entry.key):
+            unknown = UnknownFreed.NO_PATH
         else:
-            freed[entry.key] = entry.on_disk
-    return freed
+            unknown = UnknownFreed.FILE_LIST
+        if entry.path is not None and entry.key not in unread:
+            if _others(proven.overlapping(paths), entry.key):
+                freed[entry.key] = 0
+                continue
+        if (
+            entry.path is None
+            or _others((pathless, *proven.overlapping(paths)), entry.key)
+            or _others(unproven.overlapping(paths), entry.key)
+        ):
+            freed[entry.key] = None
+            because[entry.key] = unknown
+            continue
+        freed[entry.key] = entry.on_disk
+        if entry.on_disk is None:
+            because[entry.key] = UnknownFreed.SIZE_ON_DISK
+        elif entry.partial:
+            at_least.add(entry.key)
+    return FreedEstimate(freed, frozenset(at_least), because)
 
 
 def judge_delete_files(

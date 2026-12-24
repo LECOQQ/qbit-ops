@@ -194,7 +194,7 @@ def test_a_listing_without_distinct_hashes_keeps_the_files(
     assert [kept.reason for kept in plan.files.shared] == [
         SharedReason.UNPROVEN
     ]
-    assert shared_files.estimate_freed_bytes(client)[A] is None
+    assert _estimate(client)[A] is None
 
 
 def test_the_override_cannot_count_a_listing_without_distinct_hashes() -> None:
@@ -656,6 +656,9 @@ def test_partly_overlapping_torrents_free_at_least_the_largest() -> None:
         pytest.param({"completed": -1}, id="negative"),
         pytest.param({"completed": "1000"}, id="not-a-number"),
         pytest.param({"state": "missingFiles"}, id="missing-files"),
+        pytest.param({"state": "checkingUP", "completed": 0}, id="checking"),
+        pytest.param({"state": "checkingDL"}, id="checking-partial"),
+        pytest.param({"state": "checkingUP", "size": None}, id="checking-size"),
     ],
 )
 def test_an_unknown_size_on_disk_is_never_zero(unknown: dict) -> None:
@@ -688,20 +691,99 @@ def test_each_torrent_alone_frees_its_files_or_nothing() -> None:
         ]
     )
 
-    assert shared_files.estimate_freed_bytes(client) == {A: 0, B: 0, C: 250}
+    assert _estimate(client) == {A: 0, B: 0, C: 250}
+
+
+def _estimate(client: FakeQbitClient) -> dict[str, int | None]:
+    return shared_files.estimate_freed_bytes(client).freed
 
 
 def test_one_torrent_without_a_path_leaves_the_others_unknown() -> None:
     client = _client([_torrent(A, "/data/film"), _torrent(B, None)])
 
-    assert shared_files.estimate_freed_bytes(client) == {A: None, B: None}
+    assert _estimate(client) == {A: None, B: None}
 
 
 def test_a_lone_torrent_in_its_folder_needs_no_file_list() -> None:
     client = _client([_loose(A)])
 
-    assert shared_files.estimate_freed_bytes(client) == {A: 1000}
+    assert _estimate(client) == {A: 1000}
     assert "torrents_files" not in [c[0] for c in client.calls]
+
+
+@pytest.mark.parametrize(
+    ("torrents", "cause"),
+    [
+        pytest.param([_torrent(A, None)], "no_path", id="own-path"),
+        pytest.param(
+            [_torrent(A, "/data/film"), _torrent(B, None)],
+            "no_path",
+            id="another-without-path",
+        ),
+        pytest.param(
+            [_torrent(A, "/data/film", completed=None)],
+            "size_on_disk",
+            id="size-on-disk",
+        ),
+        pytest.param(
+            [_torrent(A, "/data/film"), _torrent(A, "/data/other")],
+            "listing",
+            id="repeated-hash",
+        ),
+        pytest.param(
+            [_torrent(A, "/data/film"), _loose(B)],
+            "file_list",
+            id="unread-list",
+        ),
+    ],
+)
+def test_an_unknown_estimate_says_why(torrents: list[dict], cause: str) -> None:
+    estimate = shared_files.estimate_freed_bytes(_client(torrents))
+
+    assert estimate.freed[A] is None
+    assert estimate.unknown_because[A] == cause
+
+
+@pytest.mark.parametrize(
+    ("total", "more"),
+    [
+        pytest.param({"total_size": 5000}, True, id="deselected-files"),
+        pytest.param({"total_size": 1000}, False, id="every-file"),
+        pytest.param({}, False, id="no-total"),
+    ],
+)
+def test_deselected_files_may_free_more_than_counted(
+    total: dict, more: bool
+) -> None:
+    torrents = [
+        _torrent(A, "/data/film", size=1000, **total),
+        _torrent(B, "/data/other"),
+    ]
+
+    estimate = shared_files.estimate_freed_bytes(_client(torrents))
+
+    assert estimate.freed[A] == 1000
+    assert (A in estimate.at_least) is more
+    assert _freed(torrents, A)[2] is more
+
+
+def test_a_shared_torrent_frees_nothing_rather_than_at_least() -> None:
+    torrents = [
+        _torrent(A, "/data/film", size=1000, total_size=5000),
+        _torrent(B, "/data/film"),
+    ]
+
+    estimate = shared_files.estimate_freed_bytes(_client(torrents))
+
+    assert estimate.freed[A] == 0
+    assert A not in estimate.at_least
+
+
+@pytest.mark.parametrize("state", ["checkingUP", "checkingDL"])
+def test_a_check_that_has_found_everything_gives_the_size(state: str) -> None:
+    client = _client([_torrent(A, "/data/film", state=state, size=1000)])
+
+    assert _estimate(client) == {A: 1000}
 
 
 @pytest.mark.parametrize("torrents", [3, 60])
@@ -846,7 +928,7 @@ def test_a_loose_torrent_is_estimated_from_its_file_list(
     client = _client([_torrent(A, "/data/film"), _loose(B)])
     client.files_by_hash[B] = listing
 
-    assert shared_files.estimate_freed_bytes(client) == expected
+    assert _estimate(client) == expected
 
 
 def test_only_the_guarded_function_can_delete_data() -> None:
