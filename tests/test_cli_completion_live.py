@@ -386,6 +386,21 @@ def test_completion_offers_no_value_that_cannot_be_printed(
     assert _complete("qbit-ops torrents list --category ", 4) == ["Movies"]
 
 
+@pytest.mark.parametrize("option", ["--category", "--tag"])
+def test_the_first_probe_offers_no_value_that_cannot_be_printed(
+    option: str, configure_qbit_backend
+) -> None:
+    calls = configure_qbit_backend(
+        config=make_config(host=HOST),
+        client=FakeQbitClient(
+            categories={"\ud800": {}, "Movies": {}}, tags=["\ud800", "Movies"]
+        ),
+    )
+
+    assert _complete(f"qbit-ops torrents list {option} ", 4) == ["Movies"]
+    assert len(calls) == 1
+
+
 # --- acceptance criterion 8: no passkey ever reaches the cache file ----------
 
 
