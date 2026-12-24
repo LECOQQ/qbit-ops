@@ -16,7 +16,11 @@ import pytest
 
 import qbit_core
 import qbit_ops
-from tests.support import all_imported_modules, production_python_files
+from tests.support import (
+    all_imported_modules,
+    module_level_imported_roots,
+    production_python_files,
+)
 
 PACKAGE_DIR = Path(qbit_ops.__file__).parent
 CORE_DIR = Path(qbit_core.__file__).parent
@@ -28,19 +32,6 @@ def _all_production_files() -> list[Path]:
     return production_python_files(PACKAGE_DIR) + production_python_files(
         CORE_DIR
     )
-
-
-def _module_level_imported_roots(source: str) -> set[str]:
-    """Return root module names imported at *module top level* only."""
-    tree = ast.parse(source)
-    roots: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                roots.add(alias.name.split(".")[0])
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            roots.add(node.module.split(".")[0])
-    return roots
 
 
 def test_qbittorrentapi_import_is_confined_to_the_qbit_boundary() -> None:
@@ -86,7 +77,7 @@ def test_qbit_boundary_files_are_the_only_ones_importing_qbittorrentapi() -> (
     import it is supposed to own (an empty allowlist would make the
     negative test above meaningless)."""
     client_source = (BOUNDARY_DIR / "client.py").read_text(encoding="utf-8")
-    roots = _module_level_imported_roots(client_source)
+    roots = module_level_imported_roots(client_source)
     assert "qbittorrentapi" in roots
 
 
