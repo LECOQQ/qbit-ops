@@ -85,6 +85,150 @@ jobs:
             exit 1
           fi
 
+  # The oldest supported Python on Windows, where `os.fchmod` does not exist.
+  # The tests are a written list: much of the suite assumes POSIX file modes,
+  # links and shell scripts. ShellCheck and the agent checks stay on Linux.
+  windows:
+    name: Check CI (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # A Windows runner would otherwise check the files out with CRLF.
+      - name: Keep the committed line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Read the oldest supported Python
+        id: python
+        run: echo "version=$(sed -n 's/^python = "\^\([0-9.]*\)"$/\1/p' pyproject.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ steps.python.outputs.version }}
+
+      - name: Read the Poetry version
+        id: poetry
+        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Poetry
+        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
+        with:
+          version: ${{ steps.poetry.outputs.version }}
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+
+      - name: Install the dependencies
+        run: poetry install --extras "tui mcp" --no-interaction --no-ansi
+
+      # Pyright judges for the system it runs on: a POSIX-only call in the
+      # product fails here. The tests are left to the Linux jobs.
+      - name: Check lint, format and types
+        run: |
+          set -euo pipefail
+          poetry run ruff check demo scripts src tests
+          poetry run black --check demo scripts src tests
+          poetry run pyright src scripts demo
+
+      - name: Check versions, links, translation and hygiene
+        run: |
+          set -euo pipefail
+          python scripts/check_version_sync.py
+          python scripts/check_tool_versions.py
+          python scripts/check_doc_links.py
+          python scripts/check_readme_translation.py
+          python scripts/check_ai_hygiene.py
+
+      - name: Run the tests listed for Windows
+        run: |
+          set -euo pipefail
+          tests=(
+            tests/test_api_call_budget.py
+            tests/test_app_services.py
+            tests/test_cli_completion.py
+            tests/test_cli_flag_names.py
+            tests/test_cli_help_snapshot.py
+            tests/test_cli_wording.py
+            tests/test_csv_formula_injection.py
+            tests/test_doctor_cli.py
+            tests/test_execution.py
+            tests/test_explain.py
+            tests/test_explain_cli.py
+            tests/test_failure_text.py
+            tests/test_hash_column_cli.py
+            tests/test_instances.py
+            tests/test_mcp_server.py
+            tests/test_mcp_tools.py
+            tests/test_mutation_cli.py
+            tests/test_parsers.py
+            tests/test_progress.py
+            tests/test_progress_call_parity.py
+            tests/test_progress_cli.py
+            tests/test_qbit_compatibility.py
+            tests/test_qbit_fields.py
+            tests/test_qbit_library_http_boundary.py
+            tests/test_qbit_protocols.py
+            tests/test_read_output_snapshot.py
+            tests/test_search_cli.py
+            tests/test_search_filter_parity.py
+            tests/test_selection.py
+            tests/test_selection_filters_cli.py
+            tests/test_selection_model.py
+            tests/test_selection_output_contract.py
+            tests/test_selection_predicates.py
+            tests/test_shared_inspection.py
+            tests/test_sorting.py
+            tests/test_stats.py
+            tests/test_stats_cli.py
+            tests/test_status.py
+            tests/test_status_watch_cli.py
+            tests/test_terminal_writes.py
+            tests/test_torrent_filters_cli.py
+            tests/test_torrent_snapshot_projection.py
+            tests/test_torrent_states.py
+            tests/test_torrents.py
+            tests/test_torrents_add_cli.py
+            tests/test_torrents_category_tag.py
+            tests/test_torrents_cli.py
+            tests/test_torrents_import_cli.py
+            tests/test_torrents_throttle.py
+            tests/test_tracker_health_filter.py
+            tests/test_tracker_security.py
+            tests/test_tracker_status.py
+            tests/test_tracker_status_cli.py
+            tests/test_trackers.py
+            tests/test_usage_exit_codes_cli.py
+            tests/test_version_cli.py
+            # Writing the connection file; the neighbours of these tests
+            # assert POSIX modes and links.
+            tests/test_connection_setup.py::test_the_written_key_file_has_only_the_key_and_the_host
+            tests/test_connection_setup.py::test_switching_back_to_a_password_drops_the_old_key
+            tests/test_connection_setup.py::test_a_written_value_is_read_back_unchanged
+            tests/test_connection_setup.py::test_a_failed_write_keeps_the_old_file_and_leaves_nothing_behind
+            tests/test_connection_setup.py::test_the_file_is_written_where_fchmod_does_not_exist
+            tests/test_connection_setup.py::test_writing_over_an_existing_file_is_refused
+            tests/test_connection_setup.py::test_force_overwrites_an_existing_file
+            tests/test_init_cli.py::test_init_writes_the_three_answers_at_the_user_config_path
+            "tests/test_init_cli.py::test_init_promises_a_mode_only_where_it_means_something[True-]"
+            tests/test_init_cli.py::test_force_overwrites_an_existing_file
+            tests/test_init_cli.py::test_switching_to_a_password_with_force_drops_the_old_key
+            tests/test_tui_setup.py::test_a_successful_form_writes_and_then_shows_the_library
+            tests/test_tui_setup.py::test_windows_setup_writes_the_file_and_promises_no_mode
+          )
+          poetry run pytest -n auto \
+            -m "not docker and not network and not image and not install" \
+            "${tests[@]}"
+
+      - name: Check that the CLI entrypoint responds
+        run: poetry run qbit-ops --help
+
   workflows:
     name: Lint the workflows
     runs-on: ubuntu-latest
@@ -146,7 +290,7 @@ jobs:
 
   check-required:
     name: Check
-    needs: [check, workflows, secrets, site]
+    needs: [check, windows, workflows, secrets, site]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
