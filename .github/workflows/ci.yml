@@ -157,6 +157,7 @@ jobs:
             tests/test_cli_help_snapshot.py
             tests/test_cli_wording.py
             tests/test_csv_formula_injection.py
+            tests/test_delete_with_data.py
             tests/test_doctor_cli.py
             tests/test_execution.py
             tests/test_explain.py
