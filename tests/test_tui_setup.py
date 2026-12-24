@@ -573,6 +573,35 @@ async def test_saving_the_same_instance_keeps_the_other_lines_of_its_file(
     assert PASSWORD in text
 
 
+async def test_a_rate_sample_never_sends_a_login_of_its_own() -> None:
+    logins: list[None] = []
+
+    def _refused() -> FakeQbitClient:
+        logins.append(None)
+        raise QbitConnectionError("502 Bad Gateway")
+
+    app = QbitOpsTuiApp(
+        client_factory=_refused,
+        host=OLD_HOST,
+        refresh_interval=LARGE_INTERVAL,
+    )
+    async with app.run_test() as pilot:
+        await _wait_for(
+            pilot,
+            lambda: app.controller.state.connection
+            is not ConnectionState.CONNECTING,
+        )
+        for _ in range(3):
+            app._start_rate_sample()
+            await _wait_for(
+                pilot,
+                lambda: app._sample_worker is None
+                or app._sample_worker.is_finished,
+            )
+
+    assert len(logins) == 1
+
+
 async def test_reconfiguring_a_running_tui_talks_to_the_new_instance(
     isolated_target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

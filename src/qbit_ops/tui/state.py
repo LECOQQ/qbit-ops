@@ -996,7 +996,16 @@ class TuiController:
         self.state.categories_available = categories
         self.state.tags_available = tags
 
-    def collect_transfer_rates(self) -> TransferRates:
+    def has_client(self) -> bool:
+        """Whether a session is open on the current configuration."""
+        return (
+            self._client is not None
+            and self._client_generation == self._connection_generation
+        )
+
+    def collect_transfer_rates(
+        self, still_wanted: Callable[[], bool] | None = None
+    ) -> TransferRates:
         """One `transfer_info()` call, and nothing else. Worker threads only.
 
         The graph's own second-by-second sample. Deliberately *not* the
@@ -1004,7 +1013,7 @@ class TuiController:
         would be an absurd price, and the two numbers this needs are the
         cheapest call qBittorrent offers.
         """
-        with self._remote_operation() as client:
+        with self._remote_operation(still_wanted) as client:
             return read_transfer_rates(client)
 
     def open_rate_slot(self) -> int:
