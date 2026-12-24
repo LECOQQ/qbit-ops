@@ -109,15 +109,16 @@ _FROZEN_SURFACE: dict[str, str] = {
         tracker_status_report_to_csv_rows tracker_status_report_to_dict
     """,
     "qbit_core.features.trackers": """
-        AmbiguousSourceError PASSKEY_PLACEHOLDER PasskeyReplacementChange
-        PasskeyReplacementPlan SafeTrackerIdentity TrackerAdditionChange
-        TrackerAdditionPlan TrackerHealth TrackerMatchMode
-        TrackerRemovalChange TrackerRemovalPlan TrackerReplacementChange
-        TrackerReplacementPlan apply_tracker_addition
-        apply_tracker_passkey_replacement apply_tracker_removal
-        apply_tracker_replacement describe_tracker_url export_tracker_state
+        AmbiguousSourceError PASSKEY_MIN_LENGTH PASSKEY_PLACEHOLDER
+        PasskeyReplacementChange PasskeyReplacementPlan PasskeyUrlForm
+        SafeTrackerIdentity TrackerAdditionChange TrackerAdditionPlan
+        TrackerHealth TrackerMatchMode TrackerRemovalChange
+        TrackerRemovalPlan TrackerReplacementChange TrackerReplacementPlan
+        apply_tracker_addition apply_tracker_passkey_replacement
+        apply_tracker_removal apply_tracker_replacement check_passkey_pair
+        check_passkey_template describe_tracker_url export_tracker_state
         fill_passkey_template inspect_tracker make_control_characters_visible
-        normalize_tracker_host plan_tracker_addition
+        normalize_tracker_host plan_passkey_rotation plan_tracker_addition
         plan_tracker_passkey_replacement plan_tracker_removal
         plan_tracker_replacement redact_tracker_identity
         sanitize_tracker_text tracker_host_or_none

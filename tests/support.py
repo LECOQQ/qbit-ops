@@ -653,6 +653,9 @@ def make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "qbit_ops.cli.rendering.is_interactive_terminal", lambda: True
     )
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.input_is_a_terminal", lambda: True
+    )
 
 
 def use_windows_os(monkeypatch: pytest.MonkeyPatch) -> None:

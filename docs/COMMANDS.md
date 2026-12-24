@@ -466,7 +466,7 @@ consumes them -- listing, inspecting or mutating.
 
 The tracker operations accept every filter **except** the tracker
 family (`--tracker`, `--exclude-tracker`, `--no-tracker`). On those
-commands `--tracker` or `--source` already names the tracker being
+commands `--tracker`, `--source` or the old passkey already names what is
 acted on, so a second tracker notion on the same line would be
 ambiguous.
 
@@ -797,13 +797,42 @@ rule removes the possibility instead of documenting the trap.
 an absent `instance` block is simply absent instead of leaving empty
 columns; `jsonl` emits exactly one compact document.
 
+## 🔑 Rotating a passkey
+
+`trackers replace-passkey` replaces your old passkey with the new one in
+every tracker URL that holds it: in the path, in a query parameter, in a
+subdomain or after a prefix (`u-<key>`), whatever the host, scheme or
+port. It asks for both keys at hidden prompts, or reads them from stdin
+with `--passkey-stdin`: the old one on the first line, the new one on the
+second.
+
+The preview lists each URL form found, the key shown as `<key>`, a number
+as `<n>` and any other unrecognised word as `<secret>`, with the number of
+torrents using it.
+
+- The old key is replaced only where it stands alone between separators of
+  the URL, with its exact case. Every other character of the URL stays as
+  it was.
+- A passkey is one word of letters, digits, `-`, `_` or `~`, at least 10
+  characters long. The new one must differ from the old one and must not
+  hold it as a part, so that running the command again changes nothing.
+- A failure part way says how many torrents were updated. Run the same
+  command again with the same keys to finish.
+
+`--tracker` changes one URL shape only, given with a `{passkey}`
+placeholder (`https://tracker.example/announce/{passkey}`): it replaces
+whatever key sits there and reads the new passkey alone. A URL with no key
+at that place is left as it is. The `not covered` count says how many
+torrents have a URL on the same host that the template does not change;
+run without `--tracker` to replace the old key in all of them.
+
 ## ⚠️ Mutation rules
 
 - 🧪 Mutations default to dry-run.
 - ▶️ `--no-dry-run` requests real execution.
 - ❓ Low-risk mutations apply without a prompt; medium/high-risk mutations (tracker changes, `torrents delete`) prompt in an interactive terminal.
 - ⏭️ `--yes` skips that prompt but never enables real execution by itself.
-- 🔑 `trackers replace-passkey` never takes the new passkey as an argument: pipe it with `--passkey-stdin` (`echo "$PASSKEY" | qbit-ops trackers replace-passkey ... --passkey-stdin`), or leave it out for a hidden interactive prompt. Combined with `--no-dry-run`, piping it also needs `--yes`: the confirmation prompt cannot read stdin a second time.
+- 🔑 `trackers replace-passkey` never takes a passkey as an argument: pipe the old key then the new one with `--passkey-stdin` (only the new one with `--tracker`), or leave it out for hidden interactive prompts. Combined with `--no-dry-run`, piping also needs `--yes`: the confirmation prompt cannot read stdin a second time.
 - 🔁 Migration: the `trackers replace-passkey` option `--new-passkey-stdin` is now `--passkey-stdin`. The old name is refused (exit `4`), so update scripts that pass it.
 - 🔑 `trackers add-if-present`/`replace` follow the same rule for a `--target` carrying a `{passkey}` placeholder: pipe the value with `--passkey-stdin`, or a hidden prompt asks for it. Same `--yes`-before-`--no-dry-run` requirement when piping. `--source` never needs a passkey at all -- see "Naming the tracker a mutation acts on" above.
 - 🚫 Empty selections never mean “all”.

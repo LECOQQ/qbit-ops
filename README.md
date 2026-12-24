@@ -203,29 +203,32 @@ deliberately do not sum to your library total; the reason is in
 
 ### 🔀 Surviving a tracker that moved, or died
 
-Four commands, one shape: name the tracker, preview what it would touch,
+Four commands, one shape: say what changes, preview what it would touch,
 then apply. Each one walks your whole library so you never have to open
 a torrent to fix it.
 
 **Rotate a leaked passkey everywhere at once.**
 
 ```bash
-qbit-ops trackers replace-passkey \
-  --tracker "https://tracker.example/announce/{passkey}"
+qbit-ops trackers replace-passkey
 ```
 
-`{passkey}` marks where the secret sits in the URL - you type those nine
-characters, never a passkey. It asks for the new one at a hidden prompt.
+It asks for the old passkey and the new one at hidden prompts, finds the
+old one wherever it sits in your tracker URLs, and previews the URL forms
+with the key masked. Neither key ever goes on the command line.
 
-To drive it from a script, pipe the value in instead, and add `--yes`
-alongside `--no-dry-run`: stdin is then busy carrying the passkey, so the
-confirmation cannot read your answer there too.
+To drive it from a script, pipe the old key then the new one, and add
+`--yes` alongside `--no-dry-run`: stdin is then busy carrying the keys, so
+the confirmation cannot read your answer there too.
 
 ```bash
-pass show tracker/passkey | qbit-ops trackers replace-passkey \
-  --tracker "https://tracker.example/announce/{passkey}" \
-  --passkey-stdin --no-dry-run --yes
+{ pass show tracker/old-passkey | head -n 1
+  pass show tracker/new-passkey | head -n 1; } |
+  qbit-ops trackers replace-passkey --passkey-stdin --no-dry-run --yes
 ```
+
+`--tracker "https://tracker.example/announce/{passkey}"` changes one URL
+shape only, whatever key it holds, and then reads the new passkey alone.
 
 **Follow a tracker that changed address.**
 
