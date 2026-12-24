@@ -1614,6 +1614,15 @@ _HOSTLESS_LINES = {
     "next-line": "NOTE\x85QBIT_HOST=http://file.invalid:1",
     "form-feed": "NOTE\x0cQBIT_HOST=http://file.invalid:1",
     "vertical-tab": "NOTE\x0bQBIT_HOST=http://file.invalid:1",
+    "after-assignment": "export A=1 QBIT_HOST=http://file.invalid:1",
+    "after-semicolon": "A=1; QBIT_HOST=http://file.invalid:1",
+    "chained": "export A=1 && export QBIT_HOST=http://file.invalid:1",
+    "unit-file": 'Environment="QBIT_HOST=http://file.invalid:1"',
+    "json-after-equals": '{"a": "b=c", "QBIT_HOST": "http://file.invalid:1"}',
+    "assigned-line-separator": "A=1\u2028QBIT_HOST=http://file.invalid:1",
+    "assigned-next-line": "A=1\x85QBIT_HOST=http://file.invalid:1",
+    "assigned-form-feed": "A=1\x0cQBIT_HOST=http://file.invalid:1",
+    "assigned-vertical-tab": "A=1\x0bQBIT_HOST=http://file.invalid:1",
 }
 
 
@@ -1657,6 +1666,9 @@ def test_a_file_whose_host_line_gives_no_host_is_left_aside(
         "QBIT_HOSTNAME=",
         "NOTE=set QBIT_HOST here",
         'NOTE="an open quote',
+        "A=1  # QBIT_HOST=http://file.invalid:1",
+        "A=1 MY_QBIT_HOST=http://file.invalid:1",
+        "NOTE='first\nqbit_host is documented\nlast'",
         f"QBIT_HOST=\nQBIT_HOST={_SHELL_HOST}",
         f"export QBIT_HOST={_SHELL_HOST}  # this one",
         f'\ufeffQBIT_HOST="{_SHELL_HOST}"',
