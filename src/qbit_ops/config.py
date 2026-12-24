@@ -584,6 +584,40 @@ def settings_for_a_try(host: str) -> Iterator[None]:
             _files_host, _ignored_from_project, _left_out, _key_note = records
 
 
+def keep_other_lines(host: str, existing: str, connection: str) -> str:
+    """`connection` in place of the connection lines of `existing`, the
+    other lines around it kept -- unless that file names another instance
+    than `host`, or has a host line that was not read: then `connection`
+    alone. A line `dotenv` cannot read is dropped.
+    """
+    bindings = list(parse_stream(StringIO(existing)))
+    values = _resolved(
+        ((b.key, b.value) for b in bindings if b.key is not None), True
+    )
+    named = values.get(HOST_VARIABLE)
+    if HOST_VARIABLE in values and _instance(named or "") != _instance(host):
+        return connection
+    if any(
+        b.key != HOST_VARIABLE and _names_the_host(b.original.string)
+        for b in bindings
+    ):
+        return connection
+    parts: list[str] = []
+    pending = connection
+    for binding in bindings:
+        text = binding.original.string
+        if binding.key in CONNECTION_VARIABLES:
+            # The blank lines above it stay.
+            parts += [text[: len(text) - len(text.lstrip())], pending]
+            pending = ""
+        elif not binding.error:
+            parts.append(text)
+    kept = "".join(parts)
+    if pending and kept and not kept.endswith("\n"):
+        kept += "\n"
+    return kept + pending
+
+
 def _read_env_file(
     env_file: Path, *, interpolate: bool = True, override: bool = True
 ) -> tuple[dict[str, str | None], bool]:

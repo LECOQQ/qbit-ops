@@ -1,5 +1,6 @@
 """Register the root-level `init` command: guided connection setup."""
 
+from functools import partial
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -24,6 +25,7 @@ from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.config import (
     collect_masking_sources,
     get_user_env_file,
+    keep_other_lines,
     shell_host_contradicts,
 )
 
@@ -127,7 +129,12 @@ def _test_connection(config: QbitConfig) -> ConnectionAttempt:
 
 def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
     try:
-        written = write_connection_env_file(target, config, force=force)
+        written = write_connection_env_file(
+            target,
+            config,
+            force=force,
+            merge=partial(keep_other_lines, config.host),
+        )
     except EnvFileExistsError as error:
         _fail_already_exists(error.path)
     except OSError as error:
