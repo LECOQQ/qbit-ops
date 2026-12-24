@@ -71,6 +71,7 @@ class RefusalCode(StrEnum):
     NO_TRACKER_WITH_TRACKER = "no_tracker_with_tracker"
     NO_TRACKER_WITH_EXCLUSION = "no_tracker_with_exclusion"
     NO_TRACKER_WITH_HEALTH = "no_tracker_with_health"
+    NO_TRACKER_WITH_UNREGISTERED = "no_tracker_with_unregistered"
     INVALID_NAME_PATTERN = "invalid_name_pattern"  # reason
     HASH_NOT_ALONE = "hash_not_alone"
     HASH_LIST_NOT_ALONE = "hash_list_not_alone"

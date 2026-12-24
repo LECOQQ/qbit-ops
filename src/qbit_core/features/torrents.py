@@ -36,8 +36,10 @@ from qbit_core.features.trackers import (
     describe_tracker_url,
     has_tracker_host,
     normalize_tracker_host,
+    tracker_host_or_none,
     tracker_message_sanitizer,
 )
+from qbit_core.features.unregistered import are_unregistered
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import (
     get_active_tracker_urls,
@@ -182,6 +184,7 @@ def build_torrent_filter(
     trackers_excluded: Sequence[str] = (),
     has_trackers: bool | None = None,
     tracker_health: Sequence[str] = (),
+    unregistered: bool = False,
     completed: bool = False,
     incomplete: bool = False,
     active: bool = False,
@@ -250,6 +253,7 @@ def build_torrent_filter(
         ),
         has_trackers=has_trackers,
         tracker_health=_normalize_tracker_health(tracker_health),
+        unregistered=unregistered,
         completed=True if completed else (False if incomplete else None),
         active=True if active else (False if inactive else None),
         stalled=True if stalled else None,
@@ -450,18 +454,38 @@ def matches_tracker_health(
     *,
     lookup_failed: bool = False,
 ) -> bool:
-    """Apply the `--tracker-health` criterion to one inspected torrent.
+    """Apply the criteria on tracker answers to one inspected torrent.
 
-    Runs after INSPECT, in memory. A torrent with no verdict -- lookup
-    failed, or no endpoint reported -- matches no health value at all:
-    knowing nothing about a torrent must never be enough to pause it.
+    Runs after INSPECT, in memory: `--tracker-health` and
+    `--unregistered`. A torrent with no verdict -- lookup failed, or no
+    endpoint reported -- matches neither: knowing nothing about a
+    torrent must never be enough to pause it.
+
+    `--unregistered` judges every tracker of the torrent, or only the
+    named ones when `--tracker` is given.
     """
+    if not filters.tracker_health and not filters.unregistered:
+        return True
+
+    if lookup_failed:
+        return False
+
+    trackers = list(raw_trackers)
+    if filters.unregistered:
+        judged = [
+            tracker
+            for tracker in trackers
+            if not filters.trackers
+            or tracker_host_or_none(get_field_as_string(tracker, "url"))
+            in filters.trackers
+        ]
+        if not are_unregistered(get_safe_tracker_details(judged)):
+            return False
+
     if not filters.tracker_health:
         return True
 
-    endpoints = (
-        None if lookup_failed else get_safe_tracker_details(raw_trackers)
-    )
+    endpoints = get_safe_tracker_details(trackers)
     health = compute_torrent_tracker_health(endpoints)
     return health is not None and health.value in filters.tracker_health
 

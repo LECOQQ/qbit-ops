@@ -1382,6 +1382,7 @@ _INSPECTION_ONLY_FILTER_SAMPLES: tuple[tuple[str, TorrentFilter], ...] = (
         TorrentFilter(trackers_excluded=("tracker.example",)),
     ),
     ("tracker_health", TorrentFilter(tracker_health=("healthy",))),
+    ("unregistered", TorrentFilter(unregistered=True)),
 )
 
 

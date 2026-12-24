@@ -75,6 +75,7 @@ def test_every_torrent_filter_field_is_classified_exactly_once() -> None:
         "trackers_excluded",  # named, not exposed
         "has_trackers",
         "tracker_health",  # named, not exposed
+        "unregistered",  # named, not exposed
     }
     assert exposed_via_draft == all_fields
     assert all_fields - cli_only == exposed_via_draft - cli_only

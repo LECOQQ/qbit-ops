@@ -194,6 +194,11 @@ _REFUSALS: list[tuple[Callable[[], object], str]] = [
         "with no tracker has no tracker health.",
     ),
     (
+        _filtered(unregistered=True, has_trackers=False),
+        "--no-tracker cannot be combined with --unregistered: a torrent with "
+        "no tracker is not unregistered from one.",
+    ),
+    (
         _built(name_regex="("),
         "--name-regex is not a valid regular expression: missing ), "
         "unterminated subpattern at position 0.",
@@ -213,7 +218,7 @@ _REFUSALS: list[tuple[Callable[[], object], str]] = [
         _selected(),
         "Provide --hash, --all, or at least one filter (--category, --state, "
         "--tracker, --completed, --incomplete, --active, --inactive, "
-        "--stalled, --errored).",
+        "--stalled, --errored, --unregistered).",
     ),
     (
         lambda: search_torrents(
@@ -222,8 +227,8 @@ _REFUSALS: list[tuple[Callable[[], object], str]] = [
             filters=TorrentFilter(trackers=("v",)),
         ),
         "torrents search does not support tracker-derived filters "
-        "(trackers, trackers_excluded, tracker_health); use `torrents list` "
-        "for those criteria instead.",
+        "(trackers, trackers_excluded, tracker_health, unregistered); use "
+        "`torrents list` for those criteria instead.",
     ),
     (
         lambda: collect_tracker_status(

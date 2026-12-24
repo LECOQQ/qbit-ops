@@ -270,6 +270,7 @@ _CLI_INSPECTION_ONLY_FILTER_ARGV: dict[str, list[str]] = {
     "trackers": ["--tracker", "tracker.example"],
     "trackers_excluded": ["--exclude-tracker", "tracker.example"],
     "tracker_health": ["--tracker-health", "healthy"],
+    "unregistered": ["--unregistered"],
 }
 
 
