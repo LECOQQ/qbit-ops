@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.features.torrents import plan_bulk_torrent_action
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from tests.support import FakeQbitClient, make_interactive, make_torrent
@@ -562,6 +563,42 @@ def test_delete_shared_files_is_an_explicit_override(
     assert client.deleted_hashes == [([TORRENT_A_HASH], True)]
     said = _one_line(result.stdout)
     assert "Shared or unproven files deleted for 1 torrent(s):" in said
+
+
+@pytest.mark.parametrize("verbose", [[], ["--verbose"]])
+def test_delete_shared_files_shows_in_a_preview_without_sharers(
+    runner: CliRunner,
+    configure_qbit_backend,
+    verbose: list[str],
+) -> None:
+    configure_qbit_backend(client=_cross_seed())
+
+    result = runner.invoke(
+        app, [*_WITH_DATA, "--delete-shared-files", *verbose]
+    )
+
+    assert "--delete-shared-files" in _one_line(result.stdout)
+
+
+@pytest.mark.parametrize("others", [(), ("B",)])
+def test_delete_shared_files_changes_the_question(
+    others: tuple[str, ...],
+) -> None:
+    client = _cross_seed(*others)
+    plain, override = (
+        plan_bulk_torrent_action(
+            client,
+            "delete",
+            torrent_hash=TORRENT_A_HASH,
+            delete_files=True,
+            delete_shared_files=shared,
+        )
+        for shared in (False, True)
+    )
+
+    assert rendering.bulk_delete_confirmation_message(
+        override
+    ) != rendering.bulk_delete_confirmation_message(plain)
 
 
 def test_delete_shared_files_without_with_data_is_refused(

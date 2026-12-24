@@ -216,6 +216,19 @@ def test_the_override_deletes_the_shared_files_and_still_names_them() -> None:
     assert [ref.hash for ref in applied.files.shared[0].used_by] == [B]
 
 
+def test_the_override_reads_again_and_names_a_new_sharer() -> None:
+    client = _client([_torrent(A, "/data/film")])
+    plan = _plan(client, A, override=True)
+    assert plan.files is not None and plan.files.shared == ()
+
+    client.torrents.append(_torrent(B, "/data/film"))
+    applied = apply_bulk_torrent_action(client, plan)
+
+    assert _removed(client) == {A: True}
+    assert applied.files is not None
+    assert [ref.hash for ref in applied.files.shared[0].used_by] == [B]
+
+
 def test_a_torrent_added_after_the_preview_keeps_the_files() -> None:
     client = _client([_torrent(A, "/data/film")])
     plan = _plan(client, A)
