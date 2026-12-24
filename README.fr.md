@@ -1,4 +1,4 @@
-<!-- translates: README.md 9e825a8a3827 -->
+<!-- translates: README.md 1527e60ed81c -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -156,6 +156,15 @@ status    PREVIEW (dry-run)
 
 Rien n'est supprimé : relisez la sélection, ajoutez `--no-dry-run`, et
 c'est *exactement cette sélection* qui sera traitée.
+
+## ➕ Ajouter la suite
+
+**Ajoutez un lien magnet, une URL ou un fichier `.torrent`, en voyant
+d'abord où il atterrira.**
+
+```bash
+qbit-ops torrents add 'magnet:?xt=urn:btih:...' ./debian.torrent --category linux
+```
 
 Les trackers à problème, les torrents bloqués et la recherche ont leurs
 exemples dans le [README anglais](https://github.com/LECOQQ/qbit-ops/blob/main/README.md#-greatest-hits).

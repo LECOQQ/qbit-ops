@@ -281,6 +281,15 @@ qbit-ops torrents list --stalled
 qbit-ops torrents reannounce --stalled --no-dry-run
 ```
 
+### ➕ Adding what comes next
+
+**Add a magnet link, a URL or a `.torrent` file, and see first where it
+will land.**
+
+```bash
+qbit-ops torrents add 'magnet:?xt=urn:btih:...' ./debian.torrent --category linux
+```
+
 ## 🛡️ Safety by default
 
 - 🧪 **Dry-run first.** Nothing changes unless `--no-dry-run` is explicit.
