@@ -22,6 +22,8 @@ A command line that does not parse (unknown option or subcommand, missing argume
 
 A value that the command checks itself exits `1`: for example `--state zzz`, `--sort zzz`, `--tracker-health zzz`, `--older-than zzz`, `--size-min zzz`, or an existing format that the command does not offer.
 
+`--hashes-from` stops before any change. It exits `4` when the list cannot be read (missing or unreadable file, over 16 MiB, not UTF-8, a terminal on standard input), `2` when a line matches no torrent, and `1` when the list holds no hash, a line is not a hash or matches several torrents, another selector comes with it, or standard input is asked to also carry a passkey or to apply without `--yes`.
+
 ## 📤 Structured output
 
 On a successful machine-readable invocation:
