@@ -1011,8 +1011,9 @@ qbit-ops torrents import archive.zip --no-dry-run --yes   # actually import
 
 `torrents add SOURCE...` takes magnet links, `http` or `https` URLs and
 `.torrent` files, in any mix. A magnet link or a URL is handed to
-qBittorrent as given: qbit-ops never downloads it. A file is added as
-`torrents import` adds it.
+qBittorrent as given: qbit-ops never downloads it. The content of a file
+is read and checked first, then sent. Write the `magnet:?`, `urn:btih:`
+and `urn:btmh:` prefixes in lower case: qBittorrent reads no other.
 
 ```bash
 qbit-ops torrents add 'magnet:?xt=urn:btih:...'                  # preview
@@ -1026,7 +1027,10 @@ qbit-ops torrents add https://example.com/a.torrent --category linux --stopped
 - 🛑 Every source is checked before anything is sent: a magnet without a
   valid infohash, another URL scheme, a missing, oversized or invalid
   file, or a source given twice stops the whole command and nothing is
-  added.
+  added. So does an option that cannot be taken as given: a relative
+  `--save-path` (qBittorrent would put it under its default folder), a
+  `--category` with a backslash, a leading or trailing slash or `//`, or a
+  link given to `--save-path`, `--category` or `--tag`.
 - 🔎 The preview shows each source, its size (`unknown` for a magnet or a
   URL), whether it is already there, and where the data will go: the
   explicit `--save-path`, the folder of the category, or qBittorrent's
@@ -1034,9 +1038,12 @@ qbit-ops torrents add https://example.com/a.torrent --category linux --stopped
   these torrents, so the path given is the one used.
 - 🔁 A torrent already in qBittorrent is reported and not sent again. A
   URL cannot be compared before qBittorrent has downloaded it.
-- 🔑 A magnet link is shown by its name and hash, a URL by its host only:
-  no tracker address, passkey or query string is printed, in any format.
-  The arguments you type stay in your shell history.
+- 🔑 The preview and the result show a magnet link by its name and hash, a
+  URL by its host only: the tracker addresses, passkeys and query strings
+  of a source are not printed back. A name that could carry a link or
+  credentials is not shown. A long host label that mixes in digits is
+  masked: this is a heuristic, so a key written as a short or all-letter
+  subdomain is shown. The arguments you type stay in your shell history.
 - 📨 Each source gets its own add call. `added` means qBittorrent accepted
   it, `sent` that a URL was handed over and not yet downloaded (check
   `torrents list`), `pending` that it is held, `failed` that it was
