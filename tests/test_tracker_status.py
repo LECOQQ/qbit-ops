@@ -879,7 +879,7 @@ def test_parse_tracker_sort_field_rejects_unknown_and_lists_all_five() -> None:
 
 # --- A message that echoes a value of the torrent's tracker URLs ------------
 
-_BARE_KEY = "UNMISTAKABLE-BARE-KEY-2412"
+_BARE_KEY = "UNMISTAKABLE-BARE-KEY-0123"
 _SLASHED_KEY = "UNMISTAKABLE/SLASHED=KEY"
 _SLASHED_URL = (
     "https://tracker.example/announce?key=UNMISTAKABLE%2FSLASHED%3DKEY"
