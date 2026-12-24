@@ -931,24 +931,39 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
   the files from disk -- without it, only the torrent entry is removed
   from qBittorrent.
 - 🔗 **Shared files are kept.** With `--with-data`, a selected torrent
-  whose files a torrent outside the selection uses (a cross-seed) is
-  removed and its files stay; the preview names the others.
-  `--delete-shared-files` deletes them anyway, never implied by `--yes`.
-  When every torrent sharing them is selected, the files go.
+  whose files a torrent that stays also uses (a cross-seed) is removed and
+  its files stay; the preview names the torrents using them.
+  `--delete-shared-files` deletes them anyway, never implied by `--yes`,
+  and the preview and the question say so. When every torrent sharing them
+  is selected, the files go.
+  - A selected torrent that keeps its files protects them from the rest of
+    the selection too.
   - Paths are compared as qBittorrent reports them, ignoring case,
-    separator and Unicode form; one path inside another counts.
-  - What cannot be told is kept: a torrent being moved, a path not
-    reported, or an unreadable file list. One torrent outside the
-    selection with no reliable path keeps every selected torrent's files,
-    and the preview names it.
+    separator, Unicode form and the trailing dots and spaces Windows
+    ignores; one path inside another counts.
+  - What cannot be told is kept: a torrent being moved or without a state,
+    a path not reported, a file list that is unreadable or cannot be
+    relied on, or a listing with a missing or repeated hash. One torrent
+    outside the selection with no reliable path keeps every selected
+    torrent's files, and the preview names it: wait until qBittorrent gives
+    its path, or remove it first if it has no files yet.
   - A torrent without a root folder reports its whole download folder:
-    its file list is read, at most 50 lists per preview or apply.
+    its file list is read, at most 50 lists per preview or apply. Past
+    that, a torrent counts as using its whole folder, and the preview says
+    so.
   - The library is read again before deleting, and can only keep more.
+  - The torrents that keep their files are removed first. If the delete
+    then fails, the error names what was removed and what is unconfirmed
+    (`--format json`: `status` `incomplete`, `removed_hashes` and
+    `unconfirmed_hashes`). List the library again before retrying.
   - Hardlinks, symlinks and two mount points of one folder are not
     detected. Once the torrent is removed, qbit-ops cannot delete the
     files it kept.
   - `--format json` adds `delete_shared_files` and `shared_files`
-    (`hash`, `name`, `reason`, `kept`, `used_by`).
+    (`hash`, `name`, `reason`, `kept`, `used_by`, `used_by_count`);
+    `used_by` names at most 20 torrents and `used_by_count` counts them all.
+- 🔁 Migration: `--with-data` used to delete the files of every selected
+  torrent. A script that relies on it adds `--delete-shared-files`.
 - 📏 **The preview ends with the space freed**, next to the size selected:
   "Frees 412.0 GiB of 1.1 TiB selected.". Files kept on disk free
   nothing, files several selected torrents share count once, and an
