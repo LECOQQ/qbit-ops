@@ -777,6 +777,9 @@ def test_delete_failing_between_its_calls_says_what_is_left_to_check(
             name="Alone",
             category="go",
             content_path="/data/alone",
+            completed=1024,
+            size=1024,
+            total_size=4096,
         )
     )
     configure_qbit_backend(client=client)
@@ -794,6 +797,9 @@ def test_delete_failing_between_its_calls_says_what_is_left_to_check(
         assert payload["status"] == "incomplete"
         assert payload["removed_hashes"] == [TORRENT_A_HASH]
         assert payload["unconfirmed_hashes"] == [TORRENT_B_HASH]
+        assert payload["modified"] == 1
+        assert payload["freed_bytes"] is None
+        assert payload["freed_bytes_is_minimum"] is False
 
 
 def test_delete_json_says_what_was_kept(

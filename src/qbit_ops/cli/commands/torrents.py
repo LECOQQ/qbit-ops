@@ -396,6 +396,7 @@ def _print_partial_delete(error: PartialDeleteError) -> None:
         dry_run=False,
         applied=True,
     )
+    payload["modified"] = len(error.removed)
     payload["removed_hashes"] = [change.hash for change in error.removed]
     payload["unconfirmed_hashes"] = [
         change.hash for change in error.unconfirmed

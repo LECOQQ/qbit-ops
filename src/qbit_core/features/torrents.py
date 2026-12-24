@@ -1126,9 +1126,12 @@ def _delete_with_data(
             if not removed:
                 raise
             changes = {change.hash: change for change in plan.changes}
+            # The failing call is the one that deletes files: nothing says
+            # what was freed.
+            freed = replace(report, freed_bytes=None, freed_is_minimum=False)
             raise PartialDeleteError(
                 failure_text(error),
-                plan,
+                replace(plan, files=freed),
                 removed=tuple(changes[value] for value in removed),
                 unconfirmed=tuple(changes[value] for value in group),
             ) from error
