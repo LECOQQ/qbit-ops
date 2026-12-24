@@ -1124,7 +1124,11 @@ def _delete_with_data(
             )
         except Exception as error:
             if not removed:
-                raise
+                # A request that timed out may still have been carried out.
+                raise RuntimeError(
+                    f"{failure_text(error).rstrip('.')}. Removal not "
+                    "confirmed: list the library again before retrying."
+                ) from error
             changes = {change.hash: change for change in plan.changes}
             # The failing call is the one that deletes files: nothing says
             # what was freed.

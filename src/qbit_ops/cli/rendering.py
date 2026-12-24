@@ -1515,10 +1515,12 @@ def print_torrent_selection(
 
 _UNKNOWN_FREED_LABELS = {
     UnknownFreed.NO_PATH: (
-        "a torrent has no reliable path (no metadata yet, or being moved)"
+        "a torrent has no reliable path (being moved, or without a path or "
+        "a state)"
     ),
     UnknownFreed.FILE_LIST: (
-        f"a file list was not read (at most {MAX_FILE_LIST_READS} are)"
+        "a file list could not be read or relied on (at most "
+        f"{MAX_FILE_LIST_READS} are read)"
     ),
     UnknownFreed.SIZE_ON_DISK: (
         "no reliable size on disk (files missing, or a check running)"
@@ -2493,6 +2495,11 @@ def _shared_files_line(
             f"  {entry.name}: qBittorrent gives no reliable path for "
             "these files"
         )
+    if entry.leaves_folder:
+        return (
+            f"  {entry.name}: its file list names a path that may leave "
+            "its folder"
+        )
     if not entry.used_by:
         return (
             f"  {entry.name}: qBittorrent lists a missing or repeated hash, "
@@ -2507,7 +2514,8 @@ def _shared_files_line(
     limit = len(entry.used_by) if verbose else MAX_DISPLAYED_SHARERS
     names = _first_names(entry.used_by, count, limit)
     if entry.used_by[0].hash in listed:
-        return f"  {entry.name}: {used} {names}, which keeps its files"
+        keeps = "keeps its" if count == 1 else "keep their"
+        return f"  {entry.name}: {used} {names}, which {keeps} files"
     others = f"{count} torrent(s) outside the selection"
     return f"  {entry.name}: {used} {others}: {names}"
 
@@ -2552,8 +2560,9 @@ def _print_shared_files(
         )
         console.print(
             literal(
-                f"qBittorrent gives no path yet for {len(pathless)} "
-                f"torrent(s): {names}. Wait until it does, or remove them "
+                f"qBittorrent gives no reliable path for {len(pathless)} "
+                f"torrent(s): {names}. One being moved, or without metadata "
+                "or a state, has none. Wait until it does, or remove them "
                 "first if they have no files yet."
             )
         )

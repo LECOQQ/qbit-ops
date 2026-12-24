@@ -468,8 +468,9 @@ torrent alone, shown in a `Frees` column: `0 B` when another torrent uses
 its files, `≥` before a value that may be higher (files deselected in the
 torrent), `unknown` when that cannot be told, sorted at the end. A line
 under the table says why a value is unknown: a torrent without a reliable
-path, a file list not read, no reliable size on disk (files missing, or a
-check running), or a missing or repeated hash. It reads the library once
+path (being moved, or without a path or a state), a file list that could not
+be read or relied on, no reliable size on disk (files missing, or a check
+running), or a missing or repeated hash. It reads the library once
 more, plus at most 50 file lists (see "Shared files are kept" below).
 Hardlinks are not detected. In a narrow terminal the hash folds before the
 name gets unreadable.
@@ -943,10 +944,11 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
     ignores; one path inside another counts.
   - What cannot be told is kept: a torrent being moved or without a state,
     a path not reported, a file list that is unreadable or cannot be
-    relied on, or a listing with a missing or repeated hash. One torrent
-    outside the selection with no reliable path keeps every selected
-    torrent's files, and the preview names it: wait until qBittorrent gives
-    its path, or remove it first if it has no files yet.
+    relied on (an absolute name or a `..` in it, among others), or a
+    listing with a missing or repeated hash. One torrent outside the
+    selection with no reliable path keeps every selected torrent's files,
+    and the preview names it: wait until qBittorrent gives a reliable one,
+    or remove it first if it has no files yet.
   - A torrent without a root folder reports its whole download folder:
     its file list is read, at most 50 lists per preview or apply. Past
     that, a torrent counts as using its whole folder, and the preview says
