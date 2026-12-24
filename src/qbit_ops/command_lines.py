@@ -16,7 +16,13 @@ _HOST = re.compile(
     r"(?:\w[\w.-]*|[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*)(?::\d{1,5})?",
     re.IGNORECASE,
 )
-_ON_A_HOST = frozenset({NextAction.TRACKER_STATUS, NextAction.INSPECT_TRACKER})
+_ON_A_HOST = frozenset(
+    {
+        NextAction.TRACKER_STATUS,
+        NextAction.INSPECT_TRACKER,
+        NextAction.PREVIEW_UNREGISTERED_REMOVAL,
+    }
+)
 
 _COMMANDS: dict[NextAction, str] = {
     NextAction.INSPECT_TORRENT: "qbit-ops torrents inspect --hash {target}",
@@ -30,6 +36,12 @@ _COMMANDS: dict[NextAction, str] = {
         "qbit-ops torrents start --hash {target} --dry-run"
     ),
     NextAction.LIST_ACTIVE: "qbit-ops torrents list --active",
+    NextAction.PREVIEW_REMOVAL: (
+        "qbit-ops torrents delete --hash {target} --dry-run"
+    ),
+    NextAction.PREVIEW_UNREGISTERED_REMOVAL: (
+        "qbit-ops torrents delete --tracker {target} --unregistered --dry-run"
+    ),
 }
 
 

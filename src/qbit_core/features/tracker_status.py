@@ -28,6 +28,7 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
     tracker_message_sanitizer,
 )
+from qbit_core.features.unregistered import are_unregistered
 from qbit_core.qbit.fields import get_field_as_string, get_raw_tracker_status
 from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import (
@@ -101,6 +102,10 @@ class TrackerAggregate:
     #: Uploaded minus downloaded, signed. `None` when one of the
     #: identity's torrents is missing either total.
     buffer_bytes: int | None = None
+    #: Torrents this identity no longer registers, judged on its own
+    #: endpoints: one of them may still work on another tracker.
+    unregistered_count: int = 0
+    unregistered_message: str | None = None
 
 
 @dataclass(frozen=True)
@@ -172,6 +177,21 @@ class _AggregateBuilder:
     disabled: int = 0
     unknown: int = 0
     messages_by_health: dict[TrackerHealth, str] = field(default_factory=dict)
+    unregistered: int = 0
+    unregistered_message: str | None = None
+
+    def judge(self, endpoints: list[dict[str, Any]]) -> None:
+        """Count one torrent, from its endpoints on this identity."""
+        # No selection can name the "unknown" bucket, so nothing is counted.
+        if self.identity == "unknown" or not are_unregistered(endpoints):
+            return
+        self.unregistered += 1
+        if self.unregistered_message is None:
+            self.unregistered_message = next(
+                endpoint["message"]
+                for endpoint in endpoints
+                if endpoint["health"] != TrackerHealth.DISABLED.value
+            )
 
     def record(self, observation: TrackerEndpointObservation) -> None:
         """Fold one endpoint observation into this aggregate's counters."""
@@ -244,6 +264,8 @@ class _AggregateBuilder:
                 if every_total_is_known
                 else None
             ),
+            unregistered_count=self.unregistered,
+            unregistered_message=self.unregistered_message,
         )
 
 
@@ -334,7 +356,7 @@ def collect_tracker_status(
             continue
 
         torrent = inspected.snapshot
-        identities_for_torrent: set[str] = set()
+        identities_for_torrent: dict[str, list[dict[str, Any]]] = {}
         sanitize = tracker_message_sanitizer(inspected.raw_trackers)
         for raw_tracker in inspected.raw_trackers:
             url = get_field_as_string(raw_tracker, "url")
@@ -367,14 +389,17 @@ def collect_tracker_status(
                 identity, _AggregateBuilder(identity)
             )
             builder.record(observation)
-            identities_for_torrent.add(identity)
+            identities_for_torrent.setdefault(identity, []).append(
+                {"health": health.value, "message": observation.message}
+            )
 
         # A torrent counts in full in each identity it announces to.
         # `identities_for_torrent` is built from every endpoint, disabled
         # ones included, so a torrent on an active X and a disabled Y is
         # exclusive to neither.
-        for identity in identities_for_torrent:
+        for identity, endpoints in identities_for_torrent.items():
             builder = aggregates[identity]
+            builder.judge(endpoints)
             builder.torrent_hashes.add(torrent.hash)
             builder.torrents.append(torrent)
             if len(identities_for_torrent) == 1:
