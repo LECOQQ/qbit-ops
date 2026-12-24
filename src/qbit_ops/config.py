@@ -48,6 +48,10 @@ _DOTENV_OFF = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED
 # `take_ignored_connection_variables` said so already.
 _ignored_from_project: tuple[str, ...] = ()
 _ignored_reported = False
+# Per file for another instance than the exported one, the names the last
+# pass left aside; whether `take_ignored_connection_warning` said so already.
+_left_out: tuple[tuple[Path, tuple[str, ...]], ...] = ()
+_left_out_reported = False
 
 __all__ = [
     "QbitConfig",
@@ -193,6 +197,13 @@ class _Resolution:
     ignored: tuple[str, ...]  # connection names it carried, left unread
     # The file whose credentials were left out, its host being another one.
     withheld: Path | None
+    # Every name each such file would have supplied.
+    left_out: tuple[tuple[Path, tuple[str, ...]], ...]
+
+
+def _names_another_instance(values: dict[str, str | None]) -> bool:
+    host = normalize_value(values.get(HOST_VARIABLE) or "")
+    return bool(host) and shell_host_contradicts(host)
 
 
 def _resolve() -> _Resolution:
@@ -213,15 +224,16 @@ def _resolve() -> _Resolution:
     (QBIT_API_KEY, or QBIT_USER and QBIT_PASSWORD) filled in from the
     trusted user file -- silently redirecting them to another host.
 
-    For the same reason the credentials of a file never complete an
-    exported QBIT_HOST that names another instance than the file's own
-    QBIT_HOST. A file without a host names none.
+    A file whose QBIT_HOST names another instance than the exported one
+    supplies nothing at all: its credentials, certificate and proxy settings
+    belong to that instance. A file without a host names none.
     """
     added: dict[str, str] = {}
     origin: dict[str, Path] = {}
     project_file: Path | None = None
     ignored: list[str] = []
     withheld: Path | None = None
+    left_out: list[tuple[Path, tuple[str, ...]]] = []
 
     # A key from a file never wins over a username or password the shell
     # provides: the shell outranks every file.
@@ -230,20 +242,26 @@ def _resolve() -> _Resolution:
         for name in (USER_VARIABLE, PASSWORD_VARIABLE)
     )
 
-    def take(env_file: Path, values: dict[str, str | None], connection: bool):
+    def take(
+        env_file: Path,
+        values: dict[str, str | None],
+        connection: bool,
+        elsewhere: bool,
+    ):
         nonlocal withheld
-        file_host = normalize_value(values.get(HOST_VARIABLE) or "")
-        elsewhere = bool(file_host) and shell_host_contradicts(file_host)
+        if elsewhere:
+            names = tuple(
+                name
+                for name, value in values.items()
+                if (value or "").strip()
+                and name not in os.environ
+                and name not in _FILE_CHOOSERS
+            )
+            if connection and any(n in CONNECTION_VARIABLES for n in names):
+                withheld = env_file
+            left_out.append((env_file, names))
+            return
         for name, value in values.items():
-            if (
-                elsewhere
-                and connection
-                and name in CONNECTION_VARIABLES
-                and name != HOST_VARIABLE
-            ):
-                if (value or "").strip() and name not in os.environ:
-                    withheld = env_file
-                continue
             if (
                 value is None
                 or name in os.environ
@@ -264,7 +282,7 @@ def _resolve() -> _Resolution:
         read = DotEnv(env_file, encoding="utf-8", override=False)
         with _readable(env_file):
             values = {} if off in _DOTENV_OFF else read.dict()
-        take(env_file, values, True)
+        take(env_file, values, True, _names_another_instance(values))
     else:
         claimed = False
         user_env_file = get_user_env_file()
@@ -278,9 +296,12 @@ def _resolve() -> _Resolution:
             if env_file == user_env_file:
                 with _readable(env_file):
                     values = dotenv_values(env_file)
+                elsewhere = _names_another_instance(values)
             else:
                 project_file = env_file
                 values = _read_project_env(env_file)
+                # Before its connection names are dropped, the host with them.
+                elsewhere = _names_another_instance(values)
                 if shell_provides_connection:
                     # A line without `=` carries nothing; `QBIT_USER=` does.
                     ignored += [
@@ -293,7 +314,7 @@ def _resolve() -> _Resolution:
                 for name in CONNECTION_VARIABLES
             )
             claimed = claimed or claims
-            take(env_file, values, claims)
+            take(env_file, values, claims, elsewhere)
     supplied = [name for name in CONNECTION_VARIABLES if name in added]
     return _Resolution(
         added=added,
@@ -303,6 +324,7 @@ def _resolve() -> _Resolution:
         project_names=tuple(n for n in supplied if origin[n] == project_file),
         ignored=tuple(ignored),
         withheld=withheld,
+        left_out=tuple(left_out),
     )
 
 
@@ -314,9 +336,10 @@ def _load_env_files() -> dict[str, str]:
     a certificate bundle...) are added to it unless the shell has them.
     A NUL byte in a value to use is refused before anything is written.
     """
-    global _ignored_from_project
+    global _ignored_from_project, _left_out
     resolution = _resolve()
     _ignored_from_project = resolution.ignored
+    _left_out = resolution.left_out
     for name, value in resolution.added.items():
         if "\0" in value:
             raise ConfigError(
@@ -383,24 +406,50 @@ def take_ignored_connection_variables() -> tuple[str, ...]:
 
 
 def take_ignored_connection_warning() -> str | None:
-    """The sentence that says, once, the working directory's `.env` was not
-    read; `None` when there is nothing to say. Names only, never a value."""
+    """What to say, once, about configuration left unused: the connection
+    names of the working directory's `.env`, and what a file for another
+    instance than the exported one holds. `None` when there is nothing to
+    say. Names only, never a value."""
+    global _left_out_reported
+    sentences: list[str] = []
     names = take_ignored_connection_variables()
-    if not names:
-        return None
-    return (
-        f"{', '.join(names)} in the .env of the current directory "
-        "was not read: the environment already provides a connection "
-        f"variable. Export {HOST_VARIABLE} with {ANY_CREDENTIALS} "
-        f"together, or point {APP_ENV_FILE_VARIABLE} at a file."
-    )
+    if names:
+        sentences.append(
+            f"{', '.join(names)} in the .env of the current directory "
+            "was not read: the environment already provides a connection "
+            f"variable. Export {HOST_VARIABLE} with {ANY_CREDENTIALS} "
+            f"together, or point {APP_ENV_FILE_VARIABLE} at a file."
+        )
+    if not _left_out_reported:
+        _left_out_reported = bool(_left_out)
+        parts: list[str] = []
+        for env_file, left_out in _left_out:
+            # A badly quoted value can be read as a name: show none that
+            # is not shaped like one.
+            shown = ", ".join(
+                name
+                for name in left_out
+                if name.isascii() and name.isidentifier()
+            )
+            if shown:
+                parts.append(f"{shown} in {env_file}")
+        if parts:
+            sentences.append(
+                f"Not used, the exported {HOST_VARIABLE} naming another "
+                f"instance than the file's: {'; '.join(parts)}. Export what "
+                f"this instance needs, or unset {HOST_VARIABLE}."
+            )
+    return " ".join(sentences) or None
 
 
 def _forget_project_env_history() -> None:
     """Reset what earlier passes recorded; for tests."""
     global _ignored_from_project, _ignored_reported
+    global _left_out, _left_out_reported
     _ignored_from_project = ()
     _ignored_reported = False
+    _left_out = ()
+    _left_out_reported = False
 
 
 def _get_default_env_files() -> list[Path]:

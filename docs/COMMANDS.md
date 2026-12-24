@@ -74,13 +74,22 @@ against the instance, and writes them to
 when `XDG_CONFIG_HOME` is not an absolute path, once a leading `~` is
 expanded) with `0600` permissions (not [on Windows](INSTALL.md#-on-windows)).
 
-The credentials of a file belong to the host that file names. When the shell
-exports a `QBIT_HOST` for another instance, the user, password and API key of
-the file (the user file or `QBIT_OPS_ENV_FILE`) are not used: the
-configuration is incomplete, and the error names the variables to export with
-the host. The scheme and the port are part of the instance, as written:
-`127.0.0.1:8080` and `http://127.0.0.1:8080` are not the same one. A
-file without a host takes whatever host the shell gives.
+A file belongs to the host it names. When the shell exports a `QBIT_HOST` for
+another instance, nothing of that file is used, be it the user file,
+`QBIT_OPS_ENV_FILE` or the `.env` of the current directory: not the user,
+password or API key, and not its other variables, such as a proxy, a
+certificate bundle, the certificate check opt-out or a display setting.
+qbit-ops names on stderr what it leaves aside, never a value. If credentials
+are then missing, the error names the variables to export with the host. The
+scheme and the port are part of the instance, as written: `127.0.0.1:8080`
+and `http://127.0.0.1:8080` are not the same one. A file without a host
+applies to whatever host the shell gives.
+
+- 🔁 Migration: if you export `QBIT_HOST` and counted on a proxy, a
+  certificate bundle or any other variable of a file that names another host,
+  export that variable in the shell too, or write a file for that instance,
+  point `QBIT_OPS_ENV_FILE` at it and unset `QBIT_HOST`. When both mean the
+  same instance, write the host the same way in the two places.
 
 - 🔎 **The test informs, it does not forbid.** A failed connection is
   reported and the write is offered anyway: an instance that is not

@@ -135,6 +135,14 @@ as their ref: drop `--source-ref` to verify those.
 For a long-lived setup, see the
 [Compose example](https://github.com/LECOQQ/qbit-ops/blob/main/docs/examples/docker-compose.yml).
 
+## 🔌 One file per instance
+
+The variables of a `.env` file belong to the instance its `QBIT_HOST` names.
+When the shell exports a `QBIT_HOST` for another instance, nothing of that
+file is used, its proxy and certificate settings included: export what the
+other instance needs, or give it a file of its own. See
+[Getting connected](COMMANDS.md#-getting-connected).
+
 ## ⌨️ Then turn on completion
 
 ```bash
