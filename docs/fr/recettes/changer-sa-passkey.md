@@ -22,29 +22,31 @@ touche pas au reste.
 ## 🧭 Avant de commencer
 
 - qbit-ops [installé](../../INSTALL.md) et connecté (`qbit-ops init`).
-- Votre nouvelle passkey, sur la page de votre compte du tracker.
-- La forme de l'URL d'annonce. Dans qBittorrent, ouvrez l'onglet Trackers
-  d'un torrent, et écrivez `{passkey}` à la place de votre clé :
+- Votre ancienne passkey et la nouvelle, sur la page de votre compte du
+  tracker.
 
-| Votre clé est | Vous tapez |
-|---|---|
-| à la fin | `https://tracker.example/announce/{passkey}` |
-| au milieu | `https://tracker.example/{passkey}/announce` |
-| en paramètre | `https://tracker.example/announce?passkey={passkey}` |
-
-`{passkey}` se tape tel quel, sans jamais le remplacer par votre clé.
+Aucune URL à taper : qbit-ops retrouve l'ancienne clé où qu'elle soit dans
+vos URL de tracker, à la fin, au milieu ou en paramètre. L'ancienne se lit
+aussi dans qBittorrent, dans l'onglet Trackers d'un de ces torrents.
 
 ## 👀 L'aperçu
 
 ```bash
-qbit-ops trackers replace-passkey \
-  --tracker "https://tracker.example/announce/{passkey}"
+qbit-ops trackers replace-passkey
 ```
 
-La commande demande la nouvelle passkey sans l'afficher, puis dit ce qui
-changerait :
+La commande demande les deux clés sans les afficher, puis dit ce qui
+changerait :
 
 ```text
+                      Tracker URL forms
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┓
+┃ Form                                           ┃ Torrents ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━┩
+│ https://tracker.example/announce/<key>         │ 298      │
+│ https://tracker.example/announce?passkey=<key> │ 14       │
+└────────────────────────────────────────────────┴──────────┘
+               Summary
 scanned            2418
 matched            2418
 matched source     312
@@ -54,60 +56,88 @@ would replace URLs 312
 status             PREVIEW (dry-run)
 ```
 
-Rien n'a encore changé. `matched source` compte les torrents de ce tracker,
-quelle que soit leur clé actuelle. Ajoutez `--verbose` pour voir leurs
-noms, ou un filtre comme `--category sonarr` pour commencer par
+Rien n'a encore changé. `matched source` compte les torrents qui ont
+l'ancienne clé, et les clés ne s'affichent jamais. Ajoutez `--verbose` pour
+voir les noms, ou un filtre comme `--category sonarr` pour commencer par
 quelques-uns.
 
 ## ✅ L'application
 
-La même commande, avec `--no-dry-run` :
+La même commande, avec `--no-dry-run` :
 
 ```bash
-qbit-ops trackers replace-passkey \
-  --tracker "https://tracker.example/announce/{passkey}" \
-  --no-dry-run
+qbit-ops trackers replace-passkey --no-dry-run
 ```
 
-Elle redemande la passkey, montre le même résumé, et attend votre `y`.
+Elle redemande les deux clés, montre le même résumé, et attend votre `y`.
 
 ## 🩺 La vérification
 
 Demandez à ces torrents de s'annoncer maintenant, puis lisez l'état du
-tracker une minute plus tard :
+tracker une minute plus tard :
 
 ```bash
 qbit-ops torrents reannounce --tracker tracker.example --no-dry-run
 qbit-ops trackers status --tracker tracker.example
 ```
 
-Écrivez aussi le port si l'URL d'annonce en a un : `tracker.example:6969`.
+Écrivez aussi le port si l'URL d'annonce en a un : `tracker.example:6969`.
 
-Une faute de frappe dans la clé ? Refaites
-[l'application](#-lapplication) avec la bonne : la commande retrouve les
-torrents à la forme de l'URL, pas à la clé.
+Une faute de frappe dans la nouvelle clé ? Relancez la commande en donnant
+la clé mal tapée comme ancienne. Refusé parce qu'une clé contient l'autre ?
+Donnez plutôt la [forme de l'URL](#-une-seule-forme-durl).
+
+## 🎯 Une seule forme d'URL
+
+Pour changer une adresse et rien d'autre, ou si vous n'avez plus l'ancienne
+clé, donnez la forme de l'URL d'annonce, en écrivant `{passkey}` tel quel à
+la place de la clé :
+
+```bash
+qbit-ops trackers replace-passkey \
+  --tracker "https://tracker.example/announce/{passkey}"
+```
+
+La commande ne demande alors que la nouvelle clé :
+
+```text
+               Summary
+scanned            2418
+matched            2418
+matched source     298
+already up to date 0
+would modify       298
+would replace URLs 298
+not covered        14
+status             PREVIEW (dry-run)
+```
+
+`not covered` compte les torrents qui ont une URL sur le même hôte que cette
+forme ne change pas : lancez la commande sans `--tracker` pour remplacer
+l'ancienne clé dans toutes.
 
 ## 📜 Depuis un script
 
-Envoyez la clé par un tube, depuis un gestionnaire de mots de passe par
-exemple :
+Envoyez l'ancienne clé puis la nouvelle par un tube, depuis un gestionnaire
+de mots de passe par exemple :
 
 ```bash
-pass show tracker/passkey | head -n 1 | qbit-ops trackers replace-passkey \
-  --tracker "https://tracker.example/announce/{passkey}" \
-  --passkey-stdin --no-dry-run --yes
+{ pass show tracker/old-passkey | head -n 1
+  pass show tracker/new-passkey | head -n 1; } |
+  qbit-ops trackers replace-passkey --passkey-stdin --no-dry-run --yes
 ```
 
-`--yes` est obligatoire ici : la clé occupe déjà l'entrée standard, il ne
-reste aucun moyen de répondre à la confirmation. Aucune option ne prend la
-clé elle-même, qui resterait dans l'historique du shell. Jusqu'à la version
-0.8.0, `--passkey-stdin` s'écrit `--new-passkey-stdin` sur cette commande.
+`--yes` est obligatoire ici : les clés occupent déjà l'entrée standard, il ne
+reste aucun moyen de répondre à la confirmation. Aucune option ne prend une
+clé elle-même, qui resterait dans l'historique du shell. Avec `--tracker`,
+envoyez la nouvelle clé seule.
 
 ## 🧯 Si la réponse est `NO_MATCH`
 
-Aucun torrent n'a d'URL de cette forme. Comparez-la avec celle de
-qBittorrent : `http` ou `https`, le port et le chemin doivent être les
-mêmes. `qbit-ops trackers list` montre les hôtes de votre bibliothèque.
+Aucune URL de tracker ne contient l'ancienne clé : comparez-la avec celle de
+qBittorrent, majuscules comprises. Avec `--tracker`, aucune URL n'a cette
+forme : `http` ou `https`, le port et le chemin doivent être les mêmes.
+`qbit-ops trackers list` montre les hôtes de votre bibliothèque.
 
-Le tracker a aussi changé d'adresse ?
+Le tracker a aussi changé d'adresse ?
 [Suivre un tracker qui a déménagé](tracker-demenage.md).
