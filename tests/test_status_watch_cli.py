@@ -303,7 +303,13 @@ def test_table_watch_interruption_during_collection_closes_cleanly(
     # iteration still completes and sleeps once before the second collect
     # raises, so sleep must be faked too, or this test would really wait
     # out the default 5s interval.
-    monkeypatch.setattr(status_module.time, "sleep", lambda seconds: None)
+    slept: list[float] = []
+
+    def _bounded_sleep(seconds: float) -> None:
+        slept.append(seconds)
+        assert len(slept) < 10, "the collection never interrupted the watch"
+
+    monkeypatch.setattr(status_module.time, "sleep", _bounded_sleep)
 
     result = runner.invoke(app, ["status", "--watch"])
 
@@ -402,11 +408,14 @@ def test_watch_reads_the_list_alone_from_the_reread_interval(
         if name in ("sync_maindata", "torrents_info")
     ]
     assert reads == [read, read]
-    assert [
-        json.loads(line)["transfers"]["total"]
-        for line in result.stdout.splitlines()
-    ] == [1, 1]
     assert result.exit_code == ExitCode.SUCCESS
+    one_shot = runner.invoke(app, ["status", "--format", "jsonl"])
+    lines = [json.loads(line) for line in result.stdout.splitlines()]
+    expected = json.loads(one_shot.stdout)
+    for line in (*lines, expected):
+        del line["generated_at"]
+    assert expected["transfers"]["total"] == 1
+    assert lines == [expected, expected]
 
 
 @pytest.mark.parametrize("malform_full", [False, True])

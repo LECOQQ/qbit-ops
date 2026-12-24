@@ -1251,7 +1251,8 @@ async def test_the_banner_says_what_the_command_line_says_of_a_broken_file(
 ) -> None:
     env_file = tmp_path / "broken\x1b.env"
     env_file.write_text(
-        f"QBIT_HOST={OLD_HOST}\nQBIT_USER={USER}\nQBIT_PASSWORD={PASSWORD}\n",
+        f"QBIT_HOST={OLD_HOST}\nQBIT_USER={USER}\n"
+        f"QBIT_PASSWORD={PASSWORD}\n",
         encoding="utf-8",
     )
     monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))

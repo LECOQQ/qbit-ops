@@ -25,8 +25,12 @@ PAGES = sorted(
 
 
 def _blocks(text: str, languages: str) -> str:
+    """The code of those blocks, without its comments and redirections."""
     blocks = re.findall(rf"```(?:{languages})\n(.*?)```", text, re.DOTALL)
-    return "\n".join(blocks).replace("\\\n", " ")
+    code = "\n".join(blocks).replace("\\\n", " ")
+    code = re.sub(r"(?<![^\s])#.*", "", code)
+    # A `<name>` placeholder is not a redirection: a space never follows it.
+    return re.sub(r"(?<![^\s])(?:\d|&)?>>?(?:&\d|[ \t]*[^\s|;)]+)", "", code)
 
 
 def _commands(page: Path) -> list[list[str]]:
@@ -71,6 +75,23 @@ def test_every_command_of_a_recipe_parses(page: Path) -> None:
 def test_a_command_that_does_not_exist_fails(line: str) -> None:
     with pytest.raises(Exception, match="no-such"):
         _parse(shlex.split(line))
+
+
+def test_comments_and_redirections_are_not_part_of_a_command(
+    tmp_path: Path,
+) -> None:
+    page = tmp_path / "page.md"
+    page.write_text(
+        "```bash\n# qbit-ops no-such-command\n"
+        "qbit-ops status --format json > out.json 2>&1  # qbit-ops too\n"
+        "qbit-ops torrents list 2>/dev/null >>log.txt\n```\n",
+        encoding="utf-8",
+    )
+
+    assert _commands(page) == [
+        ["status", "--format", "json"],
+        ["torrents", "list"],
+    ]
 
 
 def test_every_recipe_exists_in_both_languages() -> None:

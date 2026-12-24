@@ -2033,10 +2033,25 @@ def _user_file_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return user_file
 
 
+# What a try may set or drop.
+_TRY_NAMES = (
+    "CURL_CA_BUNDLE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "no_proxy",
+    "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+    "QBIT_HOST",
+    "REQUESTS_CA_BUNDLE",
+)
+
+
 def _settings_state() -> tuple[object, ...]:
-    """What a try must give back: the environment and the load's records."""
+    """What a try must give back: the environment and the load's records.
+    Other variables by name alone, so a failure prints none of their values."""
     return (
-        dict(os.environ),
+        sorted(os.environ),
+        {name: os.environ.get(name) for name in _TRY_NAMES},
         dict(config_module._from_files),
         config_module._files_host,
         config_module._ignored_from_project,
