@@ -68,6 +68,7 @@ import qbit_ops
 import qbit_ops.tui.app
 import qbit_ops.tui.formatting
 from qbit_core.config import CONNECTION_VARIABLES
+from qbit_core.errors import QbitConnectionError
 from qbit_core.features.explain import (
     Evidence,
     ExplanationFinding,
@@ -2652,6 +2653,27 @@ async def test_late_periodic_result_is_ignored_after_shutdown() -> None:
         app.on_worker_state_changed(event)
 
         assert _calls_besides_the_sampler(client) == calls_before
+
+
+async def test_a_preview_read_landing_after_shutdown_opens_nothing() -> None:
+    from qbit_ops.tui.app import AIM_WORKER_GROUP
+
+    app = _app(FakeQbitClient(torrents=[make_torrent()]))
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        waiting = AimingScreen()
+        app.push_screen(waiting)
+        await pilot.pause()
+        result = (waiting, 0, None, True, QbitConnectionError("gone"))
+
+        await app.action_quit()
+        await pilot.pause()
+
+    assert app.is_running is False
+    fake_worker = _FakeCompletedWorker(AIM_WORKER_GROUP, result)
+    event = Worker.StateChanged(fake_worker, WorkerState.SUCCESS)  # type: ignore[arg-type]
+    app.on_worker_state_changed(event)
 
 
 async def test_search_debounce_due_during_shutdown_does_nothing(

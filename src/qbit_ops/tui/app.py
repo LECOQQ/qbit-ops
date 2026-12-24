@@ -1726,7 +1726,7 @@ class QbitOpsTuiApp(App[None]):
         )
 
     def _on_aim_worker_state_changed(self, event: Worker.StateChanged) -> None:
-        if event.state is not WorkerState.SUCCESS:
+        if event.state is not WorkerState.SUCCESS or not self.is_running:
             return
         assert event.worker.result is not None
         waiting, generation, identity, was_fresh, aimed = event.worker.result
