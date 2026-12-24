@@ -971,6 +971,7 @@ FIELDS_SHOWN_IN_REPR = {
         "changes",
         "forms",
         "not_covered",
+        "written_otherwise",
     },
     "TorrentAddPlan": {
         "sources",
