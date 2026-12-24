@@ -55,6 +55,7 @@ from qbit_core.qbit.client import (
     _refuse_downgrade_redirect,
     classify_recoverable_qbit_failure,
     create_qbit_client,
+    failure_text,
     is_qbit_error,
     is_refused_login,
 )
@@ -1416,6 +1417,8 @@ class _LoginServer:
     # A lost session: every request but the login answers 403 until a login
     # is accepted.
     expired: bool = False
+    # Every request but the login answers 403, a new login changing nothing.
+    denied: bool = False
     login_delay: float = 0.0
     requests: list[tuple[str, str]] = field(default_factory=list)
 
@@ -1447,10 +1450,10 @@ def login_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_LoginServer]:
                 time.sleep(answer.login_delay)
                 if body == b"Ok.":
                     answer.expired = False
-            elif answer.expired:
+            elif answer.expired or answer.denied:
                 status, body = 403, b"Forbidden"
             self.send_response(status)
-            if answer.location:
+            if answer.location is not None:
                 self.send_header("Location", answer.location)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -2819,3 +2822,173 @@ def test_the_mcp_server_stops_at_the_first_refused_login(
 
     assert fakes.plain_front.logins == logins_accepted + 1
     assert requests_sent == [requests_sent[0]] * 4
+
+
+_KEY = f"key-{_MARK}"
+
+
+def _in_the_mode(server: _LoginServer, mode: str) -> QbitConfig:
+    if mode == "key":
+        server.body = b"2.14.1"
+        return QbitConfig(host=server.config.host, api_key=_KEY)
+    return server.config
+
+
+@pytest.mark.parametrize("mode", ["password", "key"])
+def test_a_401_names_the_host_check_as_well_as_the_credential(
+    login_server: _LoginServer, mode: str
+) -> None:
+    config = _in_the_mode(login_server, mode)
+    login_server.status, login_server.body = 401, b"Unauthorized"
+
+    error = _refusal(config)
+
+    assert type(error) is QbitAuthenticationError
+    assert "QBIT_HOST" in str(error)
+    assert ("QBIT_API_KEY" if mode == "key" else "QBIT_PASSWORD") in str(error)
+
+
+def test_a_login_answered_fails_does_not_blame_the_address(
+    login_server: _LoginServer,
+) -> None:
+    login_server.body = b"Fails."
+
+    error = _refusal(login_server.config)
+
+    assert type(error) is QbitAuthenticationError
+    assert "QBIT_HOST" not in str(error)
+
+
+@pytest.mark.parametrize(
+    ("mode", "named", "unnamed"),
+    [
+        ("password", ["QBIT_USER", "QBIT_PASSWORD"], ["QBIT_API_KEY"]),
+        ("key", ["QBIT_API_KEY"], ["QBIT_USER", "QBIT_PASSWORD"]),
+    ],
+)
+def test_a_request_refused_mid_run_names_only_the_credential_in_use(
+    login_server: _LoginServer,
+    mode: str,
+    named: list[str],
+    unnamed: list[str],
+) -> None:
+    client = create_qbit_client(
+        _in_the_mode(login_server, mode), request_timeout=5.0
+    )
+    login_server.denied = True
+
+    with pytest.raises(qbittorrentapi.Forbidden403Error) as raised:
+        client.torrents_info()
+    failure = classify_recoverable_qbit_failure(raised.value)
+
+    assert failure is not None
+    assert failure.code == "authentication_failed"
+    assert all(name in failure.message for name in named)
+    assert not any(name in failure.message for name in unnamed)
+
+
+@pytest.mark.parametrize("mode", ["password", "key"])
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("location", [None, ""])
+def test_a_redirect_that_leads_nowhere_is_not_an_answer(
+    login_server: _LoginServer, mode: str, status: int, location: str | None
+) -> None:
+    config = _in_the_mode(login_server, mode)
+    login_server.status = status
+    login_server.location = location
+
+    error = _refusal(config)
+
+    assert type(error) is QbitConnectionError
+    assert str(status) in str(error) and "QBIT_HOST" in str(error)
+    assert len(login_server.requests) == 1
+
+
+@pytest.mark.parametrize("mode", ["password", "key"])
+def test_a_request_redirected_nowhere_is_not_an_answer(
+    login_server: _LoginServer, mode: str
+) -> None:
+    client = create_qbit_client(
+        _in_the_mode(login_server, mode), request_timeout=5.0
+    )
+    login_server.status = 307
+
+    with pytest.raises(qbittorrentapi.APIConnectionError) as raised:
+        client.torrents_info()
+
+    assert "QBIT_HOST" in failure_text(raised.value)
+
+
+@contextlib.contextmanager
+def _echoing_login(
+    monkeypatch: pytest.MonkeyPatch, status: int, redirect: int | None
+) -> Iterator[QbitConfig]:
+    """A server that puts the login it received in an error answer, after
+    sending it elsewhere when `redirect` is given."""
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.delenv("QBITTORRENTAPI_API_KEY", raising=False)
+    password = f"secret-{_MARK}"
+
+    class _Handler(BaseHTTPRequestHandler):
+        timeout = 2.0
+
+        def do_POST(self) -> None:
+            sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            if redirect is not None and self.path == _LOGIN:
+                self.send_response(redirect)
+                self.send_header("Location", "/elsewhere")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(status, password)
+            self.send_header("Content-Length", str(len(sent)))
+            self.end_headers()
+            self.wfile.write(sent)
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Keep per-request log lines out of the test output."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
+    thread.start()
+    try:
+        yield QbitConfig(
+            host=f"http://127.0.0.1:{server.server_port}",
+            username="someone",
+            password=password,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _raised_chain(error: BaseException | None) -> Iterator[BaseException]:
+    seen: set[int] = set()
+    pending = [error]
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        pending += [current.__cause__, current.__context__]
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
+@pytest.mark.parametrize("redirect", [None, 307, 308])
+def test_a_failed_login_keeps_no_password_in_what_it_raises(
+    monkeypatch: pytest.MonkeyPatch, status: int, redirect: int | None
+) -> None:
+    with _echoing_login(monkeypatch, status, redirect) as config:
+        error = _refusal(config)
+
+    shown = [str(error), repr(error), *traceback.format_exception(error)]
+    for chained in _raised_chain(error):
+        shown += [str(chained), repr(chained)]
+        response = getattr(chained, "response", None)
+        if response is not None:
+            shown += [str(response.reason), response.text]
+    assert not [part for part in shown if config.password in part]
