@@ -1,0 +1,54 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.LECOQQ/qbit-ops",
+  "title": "qbit-ops",
+  "description": "Read-only view of a qBittorrent library: summarise, search, inspect and explain torrents",
+  "repository": {
+    "url": "https://github.com/LECOQQ/qbit-ops",
+    "source": "github"
+  },
+  "version": "0.8.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "qbit-ops",
+      "version": "0.8.0",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--from",
+          "value": "qbit-ops[mcp]==0.8.0"
+        },
+        {
+          "type": "positional",
+          "value": "qbit-ops-mcp"
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "QBIT_HOST",
+          "description": "Address of the qBittorrent Web UI",
+          "isRequired": true
+        },
+        {
+          "name": "QBIT_API_KEY",
+          "description": "Web UI API key, used instead of the user name and password",
+          "isSecret": true
+        },
+        {
+          "name": "QBIT_USER",
+          "description": "Web UI user name"
+        },
+        {
+          "name": "QBIT_PASSWORD",
+          "description": "Web UI password",
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

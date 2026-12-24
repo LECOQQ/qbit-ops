@@ -7,6 +7,7 @@ mutate real release state.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import check_version_sync as cvs
@@ -262,9 +263,84 @@ def test_cli_success_returns_zero_and_prints_to_stdout(
     manifest = _manifest(tmp_path, "0.3.0")
     monkeypatch.setattr(cvs, "PYPROJECT_PATH", pyproject)
     monkeypatch.setattr(cvs, "MANIFEST_PATH", manifest)
+    monkeypatch.setattr(cvs, "SERVER_JSON_PATH", _server(tmp_path))
 
     exit_code = cvs.main([])
 
     captured = capsys.readouterr()
     assert exit_code == 0
     assert "OK" in captured.out
+
+
+def _server(
+    tmp_path: Path,
+    entry: str = "0.3.0",
+    package: str = "0.3.0",
+    requirement: str = "qbit-ops[mcp]==0.3.0",
+) -> Path:
+    body = {
+        "version": entry,
+        "packages": [
+            {
+                "identifier": "qbit-ops",
+                "version": package,
+                "runtimeArguments": [{"value": requirement}],
+            }
+        ],
+    }
+    return _write(tmp_path, "server.json", json.dumps(body))
+
+
+def _check_server(tmp_path: Path, server: Path) -> str:
+    pyproject = _write(
+        tmp_path, "pyproject.toml", PEP621_TOML.format(version="0.3.0")
+    )
+    return cvs.check(pyproject, _manifest(tmp_path, "0.3.0"), None, server)
+
+
+@pytest.mark.parametrize(
+    ("stale", "said"),
+    [
+        ({"entry": "0.2.0"}, "server.json version"),
+        ({"package": "0.2.0"}, r"packages\[0\]\.version"),
+        ({"requirement": "qbit-ops[mcp]==0.2.0"}, "runtimeArguments"),
+        ({"requirement": "qbit-ops[mcp]"}, "runtimeArguments"),
+    ],
+)
+def test_a_registry_entry_behind_the_release_is_refused(
+    tmp_path: Path, stale: dict[str, str], said: str
+) -> None:
+    with pytest.raises(cvs.VersionSyncError, match=said):
+        _check_server(tmp_path, _server(tmp_path, **stale))
+
+
+def test_a_registry_entry_at_the_release_is_accepted(tmp_path: Path) -> None:
+    assert _check_server(tmp_path, _server(tmp_path)).startswith("OK")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [None, "{", "[]", "{}", '{"version": "0.3.0", "packages": []}'],
+)
+def test_a_registry_entry_that_cannot_be_read_is_refused(
+    tmp_path: Path, body: str | None
+) -> None:
+    server = tmp_path / "server.json"
+    if body is not None:
+        server.write_text(body, encoding="utf-8")
+
+    with pytest.raises(cvs.VersionSyncError, match="server.json"):
+        _check_server(tmp_path, server)
+
+
+def test_the_command_reads_the_registry_entry_of_the_repository(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        cvs, "SERVER_JSON_PATH", _server(tmp_path, entry="0.0.1")
+    )
+
+    assert cvs.main([]) == 1
+    assert "server.json version" in capsys.readouterr().err

@@ -9,11 +9,13 @@ import re
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 MANIFEST_PATH = REPO_ROOT / ".release-please-manifest.json"
 MANIFEST_ROOT_KEY = "."
+SERVER_JSON_PATH = REPO_ROOT / "server.json"
 
 TAG_PATTERN = re.compile(r"^v(\d+\.\d+\.\d+)$")
 
@@ -65,16 +67,44 @@ def _load_pyproject_version(path: Path) -> str:
     return canonical
 
 
-def _load_manifest_version(path: Path) -> str:
+def _load_json(path: Path) -> Any:
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         raise VersionSyncError(f"{path} not found.") from exc
 
     try:
-        data = json.loads(raw)
+        return json.loads(raw)
     except json.JSONDecodeError as exc:
         raise VersionSyncError(f"{path} is not valid JSON: {exc}") from exc
+
+
+def _check_server(path: Path, version: str) -> None:
+    """The MCP registry entry names the release three times: all must."""
+    data = _load_json(path)
+    try:
+        package = data["packages"][0]
+        stated = [
+            ("version", data["version"], version),
+            ("packages[0].version", package["version"], version),
+            (
+                "packages[0].runtimeArguments[0].value",
+                package["runtimeArguments"][0]["value"],
+                f"{package['identifier']}[mcp]=={version}",
+            ),
+        ]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise VersionSyncError(f"{path} has an unexpected shape.") from exc
+
+    for where, found, wanted in stated:
+        if found != wanted:
+            raise VersionSyncError(
+                f"{path.name} {where} is {found!r}, not {wanted!r}."
+            )
+
+
+def _load_manifest_version(path: Path) -> str:
+    data = _load_json(path)
 
     if MANIFEST_ROOT_KEY not in data:
         raise VersionSyncError(
@@ -93,7 +123,12 @@ def _parse_tag_version(tag: str) -> str:
     return match.group(1)
 
 
-def check(pyproject_path: Path, manifest_path: Path, tag: str | None) -> str:
+def check(
+    pyproject_path: Path,
+    manifest_path: Path,
+    tag: str | None,
+    server_path: Path | None = None,
+) -> str:
     """Run all consistency checks and return a success message.
 
     Raises VersionSyncError on the first failing check.
@@ -107,6 +142,9 @@ def check(pyproject_path: Path, manifest_path: Path, tag: str | None) -> str:
             f"match {manifest_path.name}[{MANIFEST_ROOT_KEY!r}] "
             f"({manifest_version!r})."
         )
+
+    if server_path is not None:
+        _check_server(server_path, pyproject_version)
 
     message = (
         f"OK: pyproject.toml and {manifest_path.name} agree on "
@@ -135,7 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        message = check(PYPROJECT_PATH, MANIFEST_PATH, args.tag)
+        message = check(
+            PYPROJECT_PATH, MANIFEST_PATH, args.tag, SERVER_JSON_PATH
+        )
     except VersionSyncError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

@@ -586,6 +586,22 @@ it is red, the formula trails PyPI, or the check could not read PyPI or
 the formula: its log says which. For a late formula, look at the release's
 `formula` and `bump-tap` jobs and at the pull request on the tap.
 
+### MCP registry
+
+After the upload, the `mcp-registry` job of `publish.yml` sends `server.json`
+to the [MCP registry](https://registry.modelcontextprotocol.io), still in
+preview. Release Please moves the version in that file, and the registry
+ties the name in it to the `mcp-name` comment of the README that PyPI shows.
+The job stores no secret: it exchanges its OIDC token with the registry.
+`mcp-publisher` is pinned by version and archive digest; move both together.
+
+A failure turns the run red and changes nothing else: PyPI and the tap keep
+the release. Re-run the failed job after a network or registry error; a
+version already listed with the same entry is accepted. An entry the
+registry refuses is fixed on `main` and listed by the next release, since
+the job reads `server.json` from the tag. Check the result after a release
+at <https://registry.modelcontextprotocol.io/v0/servers?search=qbit-ops>.
+
 ## Guidelines
 
 - Keep `--dry-run` as the default for any new modifying command.

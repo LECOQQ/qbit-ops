@@ -875,19 +875,110 @@ def test_the_tag_guard_runs_before_any_project_code(name: str) -> None:
     assert job.index(f"- name: {GUARD_STEP}") < first_run
 
 
+REGISTRY_JOB = ("publish.yml", "mcp-registry")
+FETCH_STEP = "Fetch the registry publisher"
+ENTRY_STEP = "Publish the registry entry"
+
+
 def test_a_job_holding_the_oidc_permission_runs_no_code() -> None:
-    """Next to `id-token: write`: only actions, no `run:` and no checkout."""
-    holders = 0
+    """Next to `id-token: write`: only actions, no `run:` and no checkout.
+
+    The registry job is the exception, since its publisher is a binary: the
+    tests below bound what it checks out and runs.
+    """
+    holders = []
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for job_id, job in _jobs(_read(path.name)).items():
             if "id-token: write" not in job:
                 continue
-            holders += 1
+            holders.append((path.name, job_id))
+            if (path.name, job_id) == REGISTRY_JOB:
+                continue
             assert not RUN_KEY.search(
                 job
             ), f"{path.name}:{job_id} runs a script"
             assert "actions/checkout" not in job, f"{path.name}:{job_id}"
-    assert holders == 3  # PyPI, the image attestation, the site
+    # PyPI, the image attestation, the site, the registry
+    assert len(holders) == 4
+    assert REGISTRY_JOB in holders
+
+
+def test_the_registry_job_follows_the_upload_and_nothing_waits_for_it() -> None:
+    jobs = _jobs(_read("publish.yml"))
+    job = jobs["mcp-registry"]
+
+    assert "\n    needs: publish\n" in job
+    assert "environment:" not in job  # `pypi` belongs to the upload alone
+    for job_id, other in jobs.items():
+        needs = re.search(r"\n    needs: (.+)", other)
+        assert not needs or "mcp-registry" not in needs[1], job_id
+
+
+def test_the_registry_job_runs_only_the_pinned_publisher() -> None:
+    job = _jobs(_read("publish.yml"))["mcp-registry"]
+
+    assert re.findall(r"uses: ([^@\s]+)", job) == ["actions/checkout"]
+    assert "persist-credentials: false" in job
+    assert "sparse-checkout: /server.json\n" in job
+    assert "sparse-checkout-cone-mode: false" in job
+    assert len(RUN_KEY.findall(job)) == 2
+    assert re.search(r"PUBLISHER_VERSION: \d+\.\d+\.\d+\n", job)
+    assert re.search(r"PUBLISHER_SHA256: [0-9a-f]{64}\n", job)
+
+
+def test_a_publisher_other_than_the_pinned_one_is_never_unpacked(
+    tmp_path: Path,
+) -> None:
+    job = _jobs(_read("publish.yml"))["mcp-registry"]
+    doubles = tmp_path / "bin"
+    doubles.mkdir()
+    _fake(
+        doubles,
+        "curl",
+        'while [ "$1" != "-o" ]; do shift; done\nprintf forged > "$2"',
+    )
+    _fake(doubles, "tar", f'touch "{tmp_path}/unpacked"')
+
+    done = subprocess.run(
+        ["bash", "-c", _run_script(job, FETCH_STEP)],
+        env={
+            "PATH": f"{doubles}:/usr/bin:/bin",
+            "RUNNER_TEMP": str(tmp_path),
+            "PUBLISHER_VERSION": "0.0.0",
+            "PUBLISHER_SHA256": "0" * 64,
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode != 0
+    assert not (tmp_path / "unpacked").exists()
+
+
+@pytest.mark.parametrize("failing", [None, "login", "publish"])
+def test_the_registry_entry_is_published_after_the_login_or_not_at_all(
+    tmp_path: Path, failing: str | None
+) -> None:
+    job = _jobs(_read("publish.yml"))["mcp-registry"]
+    calls = tmp_path / "calls"
+    _fake(
+        tmp_path,
+        "mcp-publisher",
+        f'echo "$*" >> "{calls}"\n[ "$1" != "{failing or ""}" ]',
+    )
+
+    done = subprocess.run(
+        ["bash", "-c", _run_script(job, ENTRY_STEP)],
+        env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+
+    ran = ["login github-oidc", "publish --skip-existing"]
+    assert calls.read_text().splitlines() == (
+        ran[:1] if failing == "login" else ran
+    )
+    assert (done.returncode == 0) is (failing is None)
 
 
 @pytest.mark.parametrize(
