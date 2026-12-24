@@ -81,6 +81,10 @@ _ignored_reported = False
 # last pass left aside; whether `take_ignored_connection_warning` said so.
 _left_out: tuple[tuple[Path, tuple[str, ...]], ...] = ()
 _left_out_reported = False
+# The key half a login of the shell left out, in words; whether
+# `take_ignored_connection_warning` said it.
+_key_note = ""
+_key_note_reported = False
 # What the last pass added to `os.environ` from a file that can be read
 # again: not the shell's, unless its value changed since.
 _from_files: dict[str, str] = {}
@@ -164,7 +168,9 @@ def load_qbit_config() -> QbitConfig:
         raise MissingVariablesError(
             "Missing required environment variable(s): "
             f"{variables}. Run 'qbit-ops init' to create "
-            f"{get_user_env_file()}, or set them in the environment." + stand_in
+            f"{get_user_env_file()}, or set them in the environment."
+            + stand_in
+            + (f" {resolution.key_note}" if resolution.key_note else "")
         )
 
     return QbitConfig(
@@ -243,6 +249,8 @@ class _Resolution:
     withheld: Path | None
     # Every name each such file would have supplied.
     left_out: tuple[tuple[Path, tuple[str, ...]], ...]
+    # What to say of a file's key half a login of the shell leaves out.
+    key_note: str
 
 
 def _leaves_aside(
@@ -289,10 +297,12 @@ def _resolve() -> _Resolution:
 
     # A key from a file never wins over a username or password the shell
     # provides: the shell outranks every file.
-    shell_credentials = any(
-        (os.environ.get(name) or "").strip()
+    shell_login = [
+        name
         for name in (USER_VARIABLE, PASSWORD_VARIABLE)
-    )
+        if (os.environ.get(name) or "").strip()
+    ]
+    key_file: Path | None = None  # the file whose key this leaves out
 
     def take(
         env_file: Path,
@@ -300,7 +310,7 @@ def _resolve() -> _Resolution:
         connection: bool,
         elsewhere: bool,
     ):
-        nonlocal withheld
+        nonlocal withheld, key_file
         if elsewhere:
             names = tuple(
                 name
@@ -320,8 +330,12 @@ def _resolve() -> _Resolution:
                 or name in added
                 or name in _FILE_CHOOSERS
                 or (name in CONNECTION_VARIABLES and not connection)
-                or (name == API_KEY_VARIABLE and shell_credentials)
             ):
+                continue
+            if name == API_KEY_VARIABLE and shell_login:
+                # Half a login is no credential of its own: say what it cost.
+                if len(shell_login) == 1 and value.strip():
+                    key_file = env_file
                 continue
             added[name], origin[name] = value, env_file
 
@@ -380,6 +394,13 @@ def _resolve() -> _Resolution:
         ignored=tuple(ignored),
         withheld=withheld,
         left_out=tuple(left_out),
+        key_note=(
+            ""
+            if key_file is None
+            else f"{API_KEY_VARIABLE} of {key_file} is not used: the "
+            f"environment provides {shell_login[0]}, and what the shell sets "
+            f"wins over a file. Unset {shell_login[0]} to use the key."
+        ),
     )
 
 
@@ -398,11 +419,12 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     A NUL byte or a name no environment takes is refused before anything is
     written.
     """
-    global _ignored_from_project, _left_out
+    global _ignored_from_project, _left_out, _key_note
     resolution = resolution or _resolve()
     _ignored_from_project = resolution.ignored
     # A later read of a pipe is empty: keep what may still be to say.
     _left_out = resolution.left_out or _left_out
+    _key_note = resolution.key_note or _key_note
     for name, value in resolution.added.items():
         origin = resolution.origin[name]
         if "=" in name or "\0" in name:
@@ -519,10 +541,11 @@ def take_ignored_connection_variables() -> tuple[str, ...]:
 
 def take_ignored_connection_warning() -> str | None:
     """What to say, once, about configuration left unused: the connection
-    names of the working directory's `.env`, and what a file holds whose
-    QBIT_HOST does not name the exported instance. `None` when there is
-    nothing to say. Known names and a count of the others, never a value."""
-    global _left_out_reported
+    names of the working directory's `.env`, what a file holds whose
+    QBIT_HOST does not name the exported instance, and a file's key that
+    half a login of the shell leaves out. `None` when there is nothing to
+    say. Known names and a count of the others, never a value."""
+    global _left_out_reported, _key_note_reported
     sentences: list[str] = []
     names = take_ignored_connection_variables()
     if names:
@@ -550,13 +573,17 @@ def take_ignored_connection_warning() -> str | None:
                 "instance needs, fix or remove that line, or unset "
                 f"{HOST_VARIABLE}."
             )
+    if _key_note and not _key_note_reported:
+        _key_note_reported = True
+        sentences.append(_key_note)
     return " ".join(sentences) or None
 
 
 def _forget_project_env_history() -> None:
     """Reset what earlier passes recorded; for tests."""
     global _ignored_from_project, _ignored_reported
-    global _left_out, _left_out_reported
+    global _left_out, _left_out_reported, _key_note, _key_note_reported
+    _key_note, _key_note_reported = "", False
     _from_files.clear()
     _ignored_from_project = ()
     _ignored_reported = False

@@ -280,9 +280,9 @@ def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
         response._content = b""
         response.reason = responses.get(response.status_code, "")
     # A later refusal of this answer names the credential in use alone.
-    vars(response)["credential_names"] = (
-        f"{USER_VARIABLE} and {PASSWORD_VARIABLE}"
-    )
+    vars(response)[
+        "credential_names"
+    ] = f"{USER_VARIABLE} and {PASSWORD_VARIABLE}"
     return response
 
 

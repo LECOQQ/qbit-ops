@@ -728,6 +728,80 @@ def test_the_key_wins_when_the_user_and_the_password_are_set_too(
     assert (config.username, config.password) == ("", "")
 
 
+@pytest.mark.parametrize(
+    ("exported", "missing"),
+    [("QBIT_USER", "QBIT_PASSWORD"), ("QBIT_PASSWORD", "QBIT_USER")],
+)
+def test_a_key_set_aside_for_half_a_login_is_said(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    exported: str,
+    missing: str,
+) -> None:
+    env_file = _key_env(
+        tmp_path, "QBIT_HOST=http://h:1", f"QBIT_API_KEY={_KEY}"
+    )
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+    monkeypatch.setenv(exported, "someone")
+
+    with pytest.raises(ConfigError) as raised:
+        load_qbit_config()
+    warning = take_ignored_connection_warning()
+
+    for said in (str(raised.value), warning or ""):
+        assert str(env_file) in said
+        assert "QBIT_API_KEY" in said and exported in said
+        assert _KEY not in said
+    assert missing in str(raised.value)
+    assert take_ignored_connection_warning() is None
+
+
+def test_a_key_set_aside_is_said_when_the_file_completes_the_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = _key_env(
+        tmp_path,
+        "QBIT_HOST=http://h:1",
+        "QBIT_PASSWORD=change-me",
+        f"QBIT_API_KEY={_KEY}",
+    )
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+    monkeypatch.setenv("QBIT_USER", "someone")
+
+    config = load_qbit_config()
+
+    assert (config.username, config.api_key) == ("someone", "")
+    warning = take_ignored_connection_warning() or ""
+    assert str(env_file) in warning and "QBIT_API_KEY" in warning
+
+
+@pytest.mark.parametrize(
+    "exported",
+    [
+        {"QBIT_USER": "someone", "QBIT_PASSWORD": "change-me"},
+        {"QBIT_USER": "someone", "QBIT_API_KEY": _KEY},
+        {"QBIT_USER": "   "},
+        {},
+    ],
+    ids=["both halves", "a key too", "a blank half", "nothing"],
+)
+def test_a_key_is_not_said_set_aside_otherwise(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    exported: dict[str, str],
+) -> None:
+    env_file = _key_env(
+        tmp_path, "QBIT_HOST=http://h:1", f"QBIT_API_KEY={_KEY}"
+    )
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))
+    for name, value in exported.items():
+        monkeypatch.setenv(name, value)
+
+    load_qbit_config()
+
+    assert take_ignored_connection_warning() is None
+
+
 def test_a_blank_key_is_an_absent_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
