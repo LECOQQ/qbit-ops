@@ -400,6 +400,11 @@ jobs:
           if git diff --quiet || main_has_it; then
             echo "Formula already current; nothing to open."
             close_older
+            # A bump to this release has nothing left to bring either.
+            if [ -n "$ours" ] && main_has_it; then
+              gh pr close "$ours" --repo "$TAP_REPO" --delete-branch \
+                --comment "main already carries $current." || failed=1
+            fi
             exit "$failed"
           fi
           git config user.name "github-actions[bot]"

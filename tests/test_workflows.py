@@ -463,6 +463,43 @@ def test_a_tap_bump_run_after_main_took_the_release_opens_nothing(
     assert tap.branches() == {"main"}
 
 
+@pytest.mark.parametrize(
+    ("main", "close_status"), [("0.9.0", 0), ("0.10.0", 0), ("0.9.0", 1)]
+)
+def test_the_open_bump_to_a_release_main_already_has_is_closed(
+    tmp_path: Path, main: str, close_status: int
+) -> None:
+    tap = _Tap(tmp_path)
+    later = tmp_path / "later"
+    tap.git(tmp_path, "clone", str(tap.remote), str(later))
+    tap.push(later, "main", _formula(main, "9"))
+
+    result = tap.bump(
+        "0.9.0", (41, "bump/qbit-ops-0.9.0"), FAKE_CLOSE=str(close_status)
+    )
+
+    assert result.returncode == close_status, result.stderr
+    assert tap.acted() == ["close 41"]
+    assert "--delete-branch" in tap.calls("close")[0]
+
+
+def test_the_open_bump_stays_when_main_went_back_on_the_release(
+    tmp_path: Path,
+) -> None:
+    """Reverted on `main` after the checkout: nothing to commit, or close."""
+    tap = _Tap(tmp_path)
+    revert = tmp_path / "revert"
+    tap.git(tmp_path, "clone", str(tap.remote), str(revert))
+    tap.push(tap.clone, "main", _formula("0.9.0", "9"))
+    tap.git(revert, "pull", "-q", "origin", "main")
+    tap.push(revert, "main", _formula("0.8.0"))
+
+    result = tap.bump("0.9.0", (41, "bump/qbit-ops-0.9.0"))
+
+    assert result.returncode == 0, result.stderr
+    assert tap.acted() == []
+
+
 def test_a_tap_bump_is_put_back_on_a_main_that_took_an_older_one(
     tmp_path: Path,
 ) -> None:
