@@ -107,7 +107,7 @@ def test_the_pypi_publication_refuses_a_run_without_a_release_tag(
     assert _run(script, TAG=tag, GITHUB_REF=ref).returncode == 1
 
 
-@pytest.mark.parametrize("name", ("publish.yml", REGISTRY))
+@pytest.mark.parametrize("name", PUBLICATIONS)
 def test_a_publication_checks_out_the_commit_of_its_run(name: str) -> None:
     """That commit is the one the tag guard checks."""
     checkouts = [
