@@ -466,7 +466,7 @@ Conventional Commits on main
   -> publish.yml builds, validates, and uploads to PyPI
 ```
 
-The run starts from the release tag, not from `main`: the first step
+The run starts from the release tag, not from `main`: the guard step
 refuses any other ref, so the attestations name the tagged commit. The
 `pypi` GitHub Environment therefore has to accept `v*` tags (a
 deployment rule of type *tag*); one limited to `main` refuses the

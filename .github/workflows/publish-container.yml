@@ -7,9 +7,9 @@ name: Publish container to GHCR
 # never move `latest` or any release tag. The only way in is a
 # dispatch carrying an already-cut stable release tag, which the guard
 # below re-validates rather than trusting. The dispatch must start from
-# that tag (`gh workflow run ... --ref vX.Y.Z`): the first step refuses
-# any other ref, so the REVISION label and the attestation cannot name a
-# commit other than the one built.
+# that tag (`gh workflow run ... --ref vX.Y.Z`): the guard step refuses
+# any other ref and the checkout takes the commit of the run, so the
+# REVISION label and the attestation name the commit that is built.
 #
 # Same rationale as publish.yml for not using `on: release`: Release
 # Please creates the GitHub Release with the default GITHUB_TOKEN, and
@@ -44,15 +44,17 @@ jobs:
       TAG: ${{ inputs.tag }}
 
     steps:
+      # The commit of the run, which the step below holds to the tag.
       - name: Checkout the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: ${{ env.TAG }}
+          ref: ${{ github.sha }}
 
       - name: Require the run to start from the release tag
-        # `github.sha` feeds the REVISION label and the attestation: on a run
-        # started from `main` it would name the head of `main`, not the tag.
+        # `github.sha` is what is checked out, and what the REVISION label and
+        # the attestation name: on a run started from `main` it would be the
+        # head of `main`, not the tag.
         run: |
           if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
             echo "::error::Dispatch this workflow from the tag (--ref $TAG), not from $GITHUB_REF."
