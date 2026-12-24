@@ -369,9 +369,8 @@ class FiltersPanel(Vertical):
             button.value = i == index
 
     def pull_draft_from_widgets(self) -> FiltersDraft:
-        """Read every widget back into a fresh `FiltersDraft` -- the
-        single point that turns "what is on screen" into the model
-        `to_filter()`/`pane_has_pending_edits` reason about."""
+        """Read every widget back into `self.draft`, in place so that it
+        keeps what `FiltersDraft.keep` tied to it, and return it."""
         d = self.draft
         d.categories = self.query_one("#f-categories", Input).value
         d.categories_excluded = self.query_one(

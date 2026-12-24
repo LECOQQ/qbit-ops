@@ -9,6 +9,7 @@ import pytest
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
+from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.filter_form import (
     CLI_ONLY_TORRENT_FILTER_FIELDS,
     PANE_FIELDS,
@@ -17,7 +18,9 @@ from qbit_ops.tui.filter_form import (
     pane_applied_count,
     pane_has_pending_edits,
 )
-from tests.support import make_torrent
+from qbit_ops.tui.modals.filters import FiltersScreen
+from qbit_ops.tui.widgets.filters import FiltersPanel
+from tests.support import FakeQbitClient, make_torrent
 
 _NOW = datetime(2024, 1, 1, tzinfo=UTC)
 
@@ -300,8 +303,141 @@ def test_only_an_edited_date_shows_as_pending(
 
     setattr(draft, name, "36h")
     committed = draft.to_filter(now=_REOPENED)
-    draft.keep_dates(committed)
+    draft.keep(committed)
 
     assert not pane_has_pending_edits("Measures", draft, committed)
     assert draft.to_filter(now=_APPLIED_AGAIN) == committed
     assert pane_has_pending_edits("Measures", FiltersDraft(), committed)
+
+
+# Form field, a value as a user types it, then a different one.
+_FIELD_EDITS: tuple[tuple[str, str | int | bool, str | int | bool], ...] = (
+    ("categories", "a,b", "a"),
+    ("categories_excluded", "a,b", "a"),
+    ("tags_any", "a,b", "a"),
+    ("tags_all", "a,b", "a"),
+    ("tags_none", "a,b", "a"),
+    ("save_paths", "/a,/b", "/a"),
+    ("save_paths_excluded", "/a,/b", "/a"),
+    ("name_contains", "a,b", "a"),
+    ("name_excluded", "a,b", "a"),
+    ("name_regex", " ^a ", "^b"),
+    ("states", "Seeding", "downloading"),
+    ("states_excluded", "Seeding", "downloading"),
+    ("completed", 1, 2),
+    ("active", 1, 2),
+    ("private", 2, 0),
+    ("stalled", True, False),
+    ("errored", True, False),
+    ("ratio_min", "1", "2"),
+    ("ratio_max", "1", "2"),
+    ("size_min", "1GiB", "2GiB"),
+    ("size_max", "1GiB", "2GiB"),
+    ("progress_min", "0.9", "0.5"),
+    ("progress_max", "99.99999999%", "50%"),
+    ("uploaded_min", "1GiB", "2GiB"),
+    ("uploaded_max", "1GiB", "2GiB"),
+    ("added_min", "48h", "3d"),
+    ("added_max", "48h", "3d"),
+    ("completed_at_min", "48h", "3d"),
+    ("completed_at_max", "48h", "3d"),
+    ("last_activity_min", "48h", "3d"),
+    ("last_activity_max", "48h", "3d"),
+    ("seeded_for", "48h", "3d"),
+    ("no_trackers", True, False),
+)
+
+
+def test_every_form_field_has_a_round_trip_case() -> None:
+    assert [name for name, _, _ in _FIELD_EDITS] == [
+        f.name for f in dataclasses.fields(FiltersDraft)
+    ]
+
+
+@pytest.mark.parametrize(("name", "typed", "changed"), _FIELD_EDITS)
+def test_an_applied_field_keeps_its_text_and_its_selection(
+    name: str, typed: str | int | bool, changed: str | int | bool
+) -> None:
+    pane = next(p for p in PANE_NAMES if name in PANE_FIELDS[p])
+    draft = FiltersDraft()
+    assert not pane_has_pending_edits(pane, draft, TorrentFilter())
+    setattr(draft, name, typed)
+    assert pane_has_pending_edits(pane, draft, TorrentFilter())
+
+    applied = draft.to_filter(now=_NOW)
+    draft.keep(applied)
+
+    assert getattr(draft, name) == typed
+    assert not pane_has_pending_edits(pane, draft, applied)
+    assert draft.to_filter(now=_APPLIED_AGAIN) == applied
+
+    reopened = FiltersDraft.from_filter(applied, now=_REOPENED)
+    assert not pane_has_pending_edits(pane, reopened, applied)
+    assert reopened.to_filter(now=_APPLIED_AGAIN) == applied
+
+    setattr(draft, name, changed)
+    assert pane_has_pending_edits(pane, draft, applied)
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "29%",
+        "99.99999999%",
+        "12.3456789%",
+        "33.333333333333336%",
+        "0.123456789",
+        "0.9999999999",
+        "1e-9",
+        *(repr(numerator / 7) for numerator in range(8)),
+    ],
+)
+@pytest.mark.parametrize("name", ["progress_min", "progress_max"])
+def test_a_progress_bound_reopens_without_moving(name: str, typed: str) -> None:
+    applied = _posed(name, typed)
+
+    reopened = FiltersDraft.from_filter(applied, now=_NOW)
+
+    assert reopened.to_filter(now=_NOW) == applied
+
+
+def test_a_filter_posed_elsewhere_is_not_hidden_by_the_kept_text() -> None:
+    draft = FiltersDraft(ratio_min="1")
+    draft.keep(draft.to_filter(now=_NOW))
+    other = _posed("ratio_min", "2")
+
+    assert pane_has_pending_edits("Measures", draft, other)
+    assert pane_has_pending_edits("Measures", draft, TorrentFilter())
+    reopened = FiltersDraft.from_filter(other, now=_NOW)
+    assert not pane_has_pending_edits("Measures", reopened, other)
+    assert reopened.to_filter(now=_NOW) == other
+
+
+async def test_apply_on_the_screen_clears_the_marker_of_every_field() -> None:
+    app = QbitOpsTuiApp(
+        client_factory=FakeQbitClient,
+        host="http://localhost:8080",
+        refresh_interval=3600,
+        system_clipboard_copy=lambda _text: True,
+    )
+    still_pending = []
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = FiltersScreen(TorrentFilter())
+        await app.push_screen(screen)
+        panel = screen.query_one(FiltersPanel)
+        for name, typed, _ in _FIELD_EDITS:
+            panel.draft = FiltersDraft()
+            setattr(panel.draft, name, typed)
+            panel._write_draft_to_widgets()
+            await pilot.pause()
+
+            assert screen.apply_draft()
+
+            draft = panel.pull_draft_from_widgets()
+            applied = app.controller.state.filters
+            if any(
+                pane_has_pending_edits(p, draft, applied) for p in PANE_NAMES
+            ):
+                still_pending.append(name)
+
+    assert still_pending == []
