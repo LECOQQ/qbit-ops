@@ -1262,7 +1262,7 @@ class QbitOpsTuiApp(App[None]):
 
         report = self.controller.build_explanation()
         if report is None:
-            self._close_help()
+            self._close_help(self._explain_screen)
             self.pop_screen()
             self.notify("Torrent no longer available.", severity="warning")
             return
@@ -1370,7 +1370,7 @@ class QbitOpsTuiApp(App[None]):
 
     def _push_search_state(self, text: str | None) -> None:
         """Push the live search text (or `None` to restore the normal
-        `[/→Search]` token) into `CommandBar`, and the right-aligned
+        `[/|,→Search]` token) into `CommandBar`, and the right-aligned
         `|Total: y|` token (or clear it) into `FooterTotal`."""
         command_bar = self.query_one("#command-bar", CommandBar)
         footer_total = self.query_one("#footer-total", FooterTotal)
@@ -1942,6 +1942,7 @@ class QbitOpsTuiApp(App[None]):
         # overlay above it is closed, the operator is left on a modal
         # that neither Escape nor Cancel will dismiss, with the whole
         # TUI stuck after a mutation that really was submitted.
+        self._close_help(preview_screen)
         preview_is_active = self.screen is preview_screen
         preview_still_exists = preview_screen in self.screen_stack
 
@@ -2202,7 +2203,7 @@ class QbitOpsTuiApp(App[None]):
         # where it is already `False`.
         self._instance_lists_requested = False
         self.needs_setup = False
-        self._close_help()
+        self._close_help(screen)
         self.pop_screen()
         wrote = f"Wrote {shown(written)}{private_mode_note()}."
         if self.controller.state.connection is ConnectionState.HALTED:
@@ -2280,10 +2281,13 @@ class QbitOpsTuiApp(App[None]):
             self.push_screen(HelpScreen())
         self.refresh_bindings()
 
-    def _close_help(self) -> None:
-        """Drop a help on top, before a late result closes the screen
-        under it."""
-        if isinstance(self.screen, HelpScreen):
+    def _close_help(self, under: Screen[Any]) -> None:
+        """Drop a help opened over `under`, before `under` closes or
+        hands over to the next screen; Textual only ever pops the top."""
+        if (
+            isinstance(self.screen, HelpScreen)
+            and self.screen_stack[-2] is under
+        ):
             self.pop_screen()
 
     def action_dismiss_overlay(self) -> None:
