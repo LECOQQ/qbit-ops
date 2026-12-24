@@ -2895,4 +2895,4 @@ tui = ["textual"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.12"
-content-hash = "fb69ea3960cd22637c1231cd4cbd52c1e0fc11cb098a75e6547de9d0cc3fb7c7"
+content-hash = "557cd794a27b38cfe235c1f9255dfaffd42bd3843a28575571f9a938352d4b6f"
