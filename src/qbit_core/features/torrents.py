@@ -7,7 +7,13 @@ Every result carries `TorrentSnapshot` directly -- display concerns
 such as the `(uncategorized)` label belong to the rendering layers.
 """
 
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, replace
 from datetime import datetime
 from difflib import get_close_matches
@@ -15,6 +21,10 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from qbit_core.errors import InvalidInputError, RefusalCode
+from qbit_core.features.category_moves import (
+    CategoryMoves,
+    judge_category_moves,
+)
 from qbit_core.features.shared_files import (
     DeleteFilesReport,
     judge_delete_files,
@@ -104,6 +114,7 @@ __all__ = [
     "list_torrent_snapshots",
     "pause_torrents_by_hash",
     "plan_bulk_torrent_action",
+    "read_categories",
     "read_torrent_items",
     "read_torrent_trackers",
     "resolve_category_availability",
@@ -111,6 +122,7 @@ __all__ = [
     "search_torrents",
     "select_torrents",
     "select_torrents_from_items",
+    "with_category_moves",
 ]
 
 TorrentBulkAction = Literal[
@@ -140,6 +152,8 @@ NO_TAG_NAME_MESSAGE = "Provide at least one non-blank tag name."
 NO_RATE_LIMIT_MESSAGE = (
     "Name at least one direction. Use 'unlimited' to remove a limit."
 )
+
+_CATEGORY_ACTIONS = ("category_set", "category_clear")
 
 # Shared unbounded defaults. `Range` is frozen, so one instance per type
 # is safe to share -- and it keeps a constructor call out of the
@@ -684,6 +698,9 @@ class BulkTorrentActionPlan:
 
     `files` is set only for a delete with data: whose files are used
     outside the selection, and so kept unless `delete_shared_files`.
+
+    `moves` is set only for a category action: which of `changes` have
+    their files moved by it.
     """
 
     action: TorrentBulkAction
@@ -702,11 +719,12 @@ class BulkTorrentActionPlan:
     upload_limit: int | None = None
     delete_shared_files: bool = False
     files: DeleteFilesReport | None = None
+    moves: CategoryMoves | None = None
 
 
 class _ListingRecorder:
-    """Keeps the library listing the selection reads, so that judging the
-    files of a delete costs no second one."""
+    """Keeps the library listing the selection reads, so that judging what
+    happens to files costs no second one."""
 
     def __init__(self, client: Any) -> None:
         self._client = client
@@ -790,6 +808,7 @@ def plan_bulk_torrent_action(
     upload_limit: int | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     delete_shared_files: bool = False,
+    categories: Mapping[str, Any] | None = None,
 ) -> BulkTorrentActionPlan:
     """Plan a bulk torrent action against a filtered torrent selection.
 
@@ -803,10 +822,13 @@ def plan_bulk_torrent_action(
 
     `category_needs_creation` is the caller's own read of
     `client.torrents_categories()` (see `resolve_category_availability`)
-    -- planning never issues that read itself, so a `category_set` dry-run
-    costs exactly the one call the caller already made. See
+    -- planning never issues that read itself. See
     `BulkTorrentActionPlan.category_needs_creation` for when it survives
     into the returned plan.
+
+    A category action also judges which files it moves (see
+    `judge_category_moves` for what that reads); pass the caller's own
+    `categories` read to save a second one.
 
     For `"tag_add"`/`"tag_remove"`/`"throttle"`, current tag membership
     and rate limits are both read from `TorrentSnapshot` -- the same
@@ -822,7 +844,8 @@ def plan_bulk_torrent_action(
     keeping; it must be asked for by name.
     """
     with_data = action == "delete" and delete_files
-    recorder = _ListingRecorder(client) if with_data else None
+    needs_listing = with_data or action in _CATEGORY_ACTIONS
+    recorder = _ListingRecorder(client) if needs_listing else None
     selection = select_torrents_for_mutation(
         recorder or client,
         torrent_hash=torrent_hash,
@@ -858,7 +881,7 @@ def plan_bulk_torrent_action(
         changes.append(BulkTorrentChange(hash=torrent.hash, name=torrent.name))
 
     files = None
-    if recorder is not None:
+    if with_data and recorder is not None:
         files = judge_delete_files(
             client,
             recorder.listing,
@@ -866,7 +889,7 @@ def plan_bulk_torrent_action(
             delete_shared_files=delete_shared_files,
         )
 
-    return BulkTorrentActionPlan(
+    plan = BulkTorrentActionPlan(
         action=action,
         torrent_hash=selection.resolved_hash,
         select_all=select_all,
@@ -884,23 +907,66 @@ def plan_bulk_torrent_action(
         delete_shared_files=with_data and delete_shared_files,
         files=files,
     )
+    if recorder is None:
+        return plan
+    return with_category_moves(
+        client, plan, recorder.listing, categories=categories
+    )
+
+
+def with_category_moves(
+    client: Any,
+    plan: BulkTorrentActionPlan,
+    library: Sequence[Any],
+    *,
+    categories: Mapping[str, Any] | None = None,
+) -> BulkTorrentActionPlan:
+    """`plan` with the file moves it causes, judged from the `library`
+    listing it was built on. Unchanged unless it is a category action."""
+    if plan.action not in _CATEGORY_ACTIONS:
+        return plan
+    hashes = {change.hash.lower() for change in plan.changes}
+    changed = [
+        build_torrent_snapshot(item)
+        for item in library
+        if get_field_as_string(item, "hash").lower() in hashes
+    ]
+    # `category_clear` carries no target, whatever the caller passed.
+    target = (plan.category or "") if plan.action == "category_set" else ""
+    return replace(
+        plan,
+        moves=judge_category_moves(
+            client, changed, target, categories=categories
+        ),
+    )
+
+
+def read_categories(client: Any) -> Mapping[str, Any]:
+    """Every category with its settings, keyed by name. One
+    `torrents_categories()` call."""
+    return client.torrents_categories()
 
 
 def resolve_category_availability(
-    client: Any, category: str, *, create: bool
+    client: Any,
+    category: str,
+    *,
+    create: bool,
+    existing: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Check `category` against `client.torrents_categories()`.
+    """Check `category` against `client.torrents_categories()`, or against
+    `existing`, the caller's own read of it.
 
     Returns whether it still needs creating. Raises
     `CategoryNotFoundError` when it is unknown and `create` is `False` --
     called before any plan is built, so `category set` on an unknown name
     refuses the same way in dry-run and in real execution.
     """
-    existing = client.torrents_categories()
-    if category in existing:
+    names = client.torrents_categories() if existing is None else existing
+    if category in names:
         return False
     if not create:
-        raise CategoryNotFoundError(category, existing)
+        raise CategoryNotFoundError(category, names)
     return True
 
 

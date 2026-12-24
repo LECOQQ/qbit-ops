@@ -61,6 +61,10 @@ _FROZEN_SURFACE: dict[str, str] = {
         EnvFileExistsError MaskingSource build_connection_config
         detect_masking_sources try_connection write_connection_env_file
     """,
+    "qbit_core.features.category_moves": """
+        CategoryMoves MoveDoubt UncertainMove describe_category_moves
+        judge_category_moves
+    """,
     "qbit_core.features.doctor": """
         CheckStatus ConnectionOutcome DoctorCheck DoctorReport
         collect_doctor_report doctor_exit_code doctor_report_to_csv_rows
@@ -110,7 +114,8 @@ _FROZEN_SURFACE: dict[str, str] = {
         pause_torrents_by_hash plan_bulk_torrent_action
         resolve_category_availability resume_torrents_by_hash search_torrents
         select_torrents select_torrents_from_items known_categories
-        read_torrent_items read_torrent_trackers
+        read_torrent_items read_torrent_trackers read_categories
+        with_category_moves
     """,
     "qbit_core.features.tracker_status": """
         TRACKER_STATUS_CSV_FIELDNAMES TrackerSortField TrackerStatusReport

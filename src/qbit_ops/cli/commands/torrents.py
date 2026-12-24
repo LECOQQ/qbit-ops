@@ -27,6 +27,7 @@ from qbit_core.features.torrents import (
     inspect_torrent,
     list_category_usage,
     plan_bulk_torrent_action,
+    read_categories,
     resolve_category_availability,
     search_torrents,
     select_torrents,
@@ -296,12 +297,17 @@ def _run_bulk_torrent_action(
         interactive=rendering.is_interactive_terminal()
     )
     category_needs_creation = False
+    categories = None
     try:
         with error_boundary.qbit_error_boundary():
             client = error_boundary.create_qbit_client()
             if action == "category_set":
+                categories = read_categories(client)
                 category_needs_creation = resolve_category_availability(
-                    client, category or "", create=create_category
+                    client,
+                    category or "",
+                    create=create_category,
+                    existing=categories,
                 )
             with rendering.transient_progress(
                 f"Scanning torrents to {action}...", enabled=enabled
@@ -320,6 +326,7 @@ def _run_bulk_torrent_action(
                     upload_limit=upload_limit,
                     on_progress=advance,
                     delete_shared_files=delete_shared_files,
+                    categories=categories,
                 )
     except AmbiguousTorrentHashError as error:
         error_boundary.fail_ambiguous_hash(error)
@@ -372,7 +379,11 @@ def _run_bulk_torrent_action(
             if action == "delete"
             else None
         ),
-        details=_delete_details if action == "delete" else None,
+        details=(
+            _delete_details
+            if action == "delete"
+            else lambda _applied: rendering.print_category_moves(plan)
+        ),
     )
 
     if machine_readable:

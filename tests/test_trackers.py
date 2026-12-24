@@ -957,6 +957,7 @@ FIELDS_SHOWN_IN_REPR = {
         "delete_files",
         "delete_shared_files",
         "files",
+        "moves",
         "category",
         "tags",
         "category_needs_creation",

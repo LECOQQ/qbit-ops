@@ -1708,10 +1708,15 @@ class QbitOpsTuiApp(App[None]):
             # from is a failed read, not a crash of the UI thread.
             aimed: tuple[BulkTorrentActionPlan, FreshTorrentRead] | Exception
             try:
-                read = self.controller.collect_aim_read(
-                    still_wanted=lambda: not waiting.closed.is_set()
+
+                def wanted() -> bool:
+                    return not waiting.closed.is_set()
+
+                read = self.controller.collect_aim_read(still_wanted=wanted)
+                plan = self.controller.add_category_moves(
+                    build(read=read), read, still_wanted=wanted
                 )
-                aimed = (build(read=read), read)
+                aimed = (plan, read)
             except Exception as error:
                 aimed = error
             return (waiting, generation, identity, was_fresh, aimed)
