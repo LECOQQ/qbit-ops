@@ -16,12 +16,12 @@ added there cannot be silently left unclassified).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from qbit_core.features.torrents import build_torrent_filter
-from qbit_core.shared.parsers import format_exact_duration
+from qbit_core.shared.parsers import format_exact_duration, parse_percentage
 from qbit_core.shared.selection import TorrentFilter, parse_selector_ranges
 
 
@@ -126,27 +126,24 @@ class FiltersDraft:
 
     def __post_init__(self) -> None:
         # Not a dataclass field, which would make it a form control.
-        self._kept_dates: dict[str, tuple[str, datetime]] = {}
+        self._kept: dict[str, tuple[object, object]] = {}
 
-    def keep_dates(self, filters: TorrentFilter) -> None:
-        """Tie each date's current text to its bound in `filters`.
+    def keep(self, filters: TorrentFilter) -> None:
+        """Tie each field's current value to what it stands for in `filters`.
 
-        `to_filter` then returns that very bound for as long as the text
+        The text then stays as typed without counting as an edit, and
+        `to_filter` returns a date's very bound for as long as its text
         is left alone, however much time has passed.
         """
-        self._kept_dates = {
-            name: (getattr(self, name), bound)
-            for name in _DATE_BOUNDS
-            if (bound := _date_bound(filters, name)) is not None
+        self._kept = {
+            name: (getattr(self, name), anchor)
+            for name, anchor in _anchors(filters).items()
         }
 
-    def date_edited(self, name: str, applied: TorrentFilter) -> bool:
-        """Whether applying date field `name` would move `applied`'s bound."""
-        text = getattr(self, name)
-        bound = _date_bound(applied, name)
-        if bound is None:
-            return text != ""
-        return self._kept_dates.get(name) != (text, bound)
+    def is_edited(self, name: str, anchor: object) -> bool:
+        """Whether field `name` no longer stands for `anchor` (`_anchors`)."""
+        value = getattr(self, name)
+        return value != anchor and self._kept.get(name) != (value, anchor)
 
     def to_filter(self, *, now: datetime | None = None) -> TorrentFilter:
         """Parse every field and assemble one validated `TorrentFilter`.
@@ -157,9 +154,9 @@ class FiltersDraft:
         """
         moment = now or datetime.now(tz=UTC)
         kept = {
-            name: bound
-            for name, (text, bound) in self._kept_dates.items()
-            if getattr(self, name) == text
+            name: anchor
+            for name, (text, anchor) in self._kept.items()
+            if name in _DATE_BOUNDS and anchor and getattr(self, name) == text
         }
 
         def typed(name: str) -> str | None:
@@ -222,18 +219,22 @@ class FiltersDraft:
     ) -> FiltersDraft:
         """The reverse rendering, used to pre-fill an already-applied
         filter when `FiltersScreen` opens. Dates read as the time
-        elapsed since their bound, which `keep_dates` holds on to."""
-        moment = now or datetime.now(tz=UTC)
+        elapsed since their bound, which `keep` holds on to."""
+        draft = cls._render(filters, now=now or datetime.now(tz=UTC))
+        draft.keep(filters)
+        return draft
 
+    @classmethod
+    def _render(cls, filters: TorrentFilter, *, now: datetime) -> FiltersDraft:
         def ago(name: str) -> str:
             # A `*_min` field is an "at least" bound, a `*_max` a "within".
             return _format_ago(
                 _date_bound(filters, name),
-                now=moment,
+                now=now,
                 round_up=name.endswith("_min"),
             )
 
-        draft = cls(
+        return cls(
             categories=_join(filters.categories),
             categories_excluded=_join(filters.categories_excluded),
             tags_any=_join(filters.tags.any_of),
@@ -280,8 +281,15 @@ class FiltersDraft:
             seeded_for=_duration_str(filters.seeding_time.min),
             no_trackers=filters.has_trackers is False,
         )
-        draft.keep_dates(filters)
-        return draft
+
+
+def _anchors(filters: TorrentFilter) -> dict[str, object]:
+    """What each form field stands for in `filters`: a date's bound (its
+    rendering moves with the clock), any other field's rendering."""
+    anchors = asdict(FiltersDraft._render(filters, now=datetime.now(tz=UTC)))
+    for name in _DATE_BOUNDS:
+        anchors[name] = _date_bound(filters, name) or ""
+    return anchors
 
 
 def _str(value: object | None) -> str:
@@ -293,7 +301,12 @@ def _duration_str(seconds: int | None) -> str:
 
 
 def _percent_str(value: float | None) -> str:
-    return "" if value is None else f"{value * 100:g}%"
+    """`value` as a percentage, or as a fraction when the percentage would
+    not parse back to the very same bound."""
+    if value is None:
+        return ""
+    percent = f"{value * 100:.15g}%"
+    return percent if parse_percentage(percent) == value else repr(value)
 
 
 # Pane name, its border-strip abbreviation, and the `FiltersDraft`
@@ -367,20 +380,12 @@ CLI_ONLY_TORRENT_FILTER_FIELDS: tuple[str, ...] = (
 def pane_has_pending_edits(
     pane: str, draft: FiltersDraft, applied: TorrentFilter
 ) -> bool:
-    """Whether `pane`'s fields in `draft` differ from `applied`, once
-    rendered back to the same string/tri-state shape -- the `*`
-    marker. Compared as strings/ints, never by parsing `draft`: an
-    invalid draft (mid-typo) must still be able to show as pending.
-    A date is compared to the text it was kept with instead, since its
-    rendering moves with the clock (`FiltersDraft.date_edited`)."""
-    baseline = FiltersDraft.from_filter(applied)
+    """Whether a field of `pane` was edited since `applied` -- the `*`
+    marker. Never parses `draft`: an invalid one (mid-typo) must still
+    be able to show as pending."""
+    anchors = _anchors(applied)
     return any(
-        (
-            draft.date_edited(name, applied)
-            if name in _DATE_BOUNDS
-            else getattr(draft, name) != getattr(baseline, name)
-        )
-        for name in PANE_FIELDS[pane]
+        draft.is_edited(name, anchors[name]) for name in PANE_FIELDS[pane]
     )
 
 
