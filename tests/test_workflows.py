@@ -738,6 +738,8 @@ def test_the_job_holding_the_token_takes_only_a_release_and_resources(
     job = _jobs(_read("publish.yml"))["bump-tap"]
     names = re.findall(r"- name: (.+)", job)
     assert names.index(CHECK_STEP) < names.index(PR_STEP)
+    check = job.split(f"- name: {CHECK_STEP}\n", 1)[1].split("- name:", 1)[0]
+    assert not re.search(r"^\s*if:", check, re.MULTILINE)
     # Nothing but the script that judges the file puts it in the tap.
     assert not re.search(r"\b(cp|mv|install) ", job)
 
