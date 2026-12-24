@@ -7,7 +7,7 @@ cycle between the two.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -18,6 +18,8 @@ from qbit_core.qbit.fields import (
     get_field_as_int,
     get_field_as_string,
     get_field_as_tag_list,
+    get_optional_bool,
+    get_optional_field,
     get_optional_int,
 )
 
@@ -190,6 +192,22 @@ class TorrentSnapshot:
     the unknown needs a value of its own -- and a marker read as a
     number would not merely inflate an aggregate, it would *subtract*
     from one.
+
+    The fields from `content_path` on are also `None` when empty or sent
+    with an unexpected type. Markers that carry a meaning are kept:
+
+    - `queue_position`: `0` or less means outside the queue.
+    - `ratio_limit`, `*_time_limit_minutes`: the torrent's own setting,
+      `-2` for the global one, `-1` for no limit.
+    - `max_*`: the limit qBittorrent reports in force, `-1` for none.
+    - `never_seen_complete`: `True` when qBittorrent reports a date of
+      `0` or less; `seen_complete_at` is then `None`.
+
+    A swarm count of `0` does not prove an empty swarm: qBittorrent falls
+    back on the peers it knows when no tracker gave a figure.
+
+    `content_path` and `save_path` are third-party text, kept out of
+    `repr`.
     """
 
     hash: str
@@ -211,6 +229,23 @@ class TorrentSnapshot:
     added_at: datetime | None
     completed_at: datetime | None
     last_activity_at: datetime | None
+    content_path: str | None = field(default=None, repr=False)
+    save_path: str | None = field(default=None, repr=False)
+    auto_tmm: bool | None = None
+    has_metadata: bool | None = None
+    connected_seeds: int | None = None
+    connected_leechers: int | None = None
+    swarm_seeds: int | None = None
+    swarm_leechers: int | None = None
+    queue_position: int | None = None
+    seen_complete_at: datetime | None = None
+    never_seen_complete: bool | None = None
+    ratio_limit: float | None = None
+    seeding_time_limit_minutes: int | None = None
+    inactive_seeding_time_limit_minutes: int | None = None
+    max_ratio: float | None = None
+    max_seeding_time_minutes: int | None = None
+    max_inactive_seeding_time_minutes: int | None = None
 
     @property
     def is_paused(self) -> bool:
@@ -238,8 +273,46 @@ class TorrentSnapshot:
         return is_errored_state(self.state)
 
 
+def _text(torrent: Any, field_name: str) -> str | None:
+    value = get_optional_field(torrent, field_name)
+    return value if isinstance(value, str) and value else None
+
+
+def _integer(torrent: Any, field_name: str) -> int | None:
+    value = get_optional_field(torrent, field_name)
+    # `type`, not `isinstance`: a boolean is not a number here.
+    if type(value) is int and -(2**63) <= value < 2**63:
+        return value
+    return None
+
+
+def _count(torrent: Any, field_name: str) -> int | None:
+    value = _integer(torrent, field_name)
+    return None if value is None or value < 0 else value
+
+
+def _ratio(torrent: Any, field_name: str) -> float | None:
+    value: Any = get_optional_field(torrent, field_name)
+    # The bounds also refuse NaN, the infinities and oversized integers.
+    if type(value) in (int, float) and -(2**63) <= value < 2**63:
+        return float(value)
+    return None
+
+
+def _seen_complete(torrent: Any) -> tuple[datetime | None, bool | None]:
+    """`(seen_complete_at, never_seen_complete)`."""
+    seconds = _integer(torrent, "seen_complete")
+    if seconds is None:
+        return None, None
+    if seconds <= 0:
+        return None, True
+    moment = timestamp_field(torrent, "seen_complete")
+    return moment, None if moment is None else False
+
+
 def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
     state = get_field_as_string(torrent, "state")
+    seen_complete_at, never_seen_complete = _seen_complete(torrent)
     return TorrentSnapshot(
         hash=get_field_as_string(torrent, "hash"),
         name=get_field_as_string(torrent, "name"),
@@ -264,6 +337,27 @@ def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
         added_at=timestamp_field(torrent, "added_on"),
         completed_at=timestamp_field(torrent, "completion_on"),
         last_activity_at=timestamp_field(torrent, "last_activity"),
+        content_path=_text(torrent, "content_path"),
+        save_path=_text(torrent, "save_path"),
+        auto_tmm=get_optional_bool(torrent, "auto_tmm"),
+        has_metadata=get_optional_bool(torrent, "has_metadata"),
+        connected_seeds=_count(torrent, "num_seeds"),
+        connected_leechers=_count(torrent, "num_leechs"),
+        swarm_seeds=_count(torrent, "num_complete"),
+        swarm_leechers=_count(torrent, "num_incomplete"),
+        queue_position=_integer(torrent, "priority"),
+        seen_complete_at=seen_complete_at,
+        never_seen_complete=never_seen_complete,
+        ratio_limit=_ratio(torrent, "ratio_limit"),
+        seeding_time_limit_minutes=_integer(torrent, "seeding_time_limit"),
+        inactive_seeding_time_limit_minutes=_integer(
+            torrent, "inactive_seeding_time_limit"
+        ),
+        max_ratio=_ratio(torrent, "max_ratio"),
+        max_seeding_time_minutes=_integer(torrent, "max_seeding_time"),
+        max_inactive_seeding_time_minutes=_integer(
+            torrent, "max_inactive_seeding_time"
+        ),
     )
 
 

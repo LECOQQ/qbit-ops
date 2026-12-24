@@ -69,6 +69,25 @@ FIELD_PROJECTIONS: dict[str, frozenset[str]] = {
     "added_at": frozenset({MCP_FULL}),
     "completed_at": frozenset({MCP_FULL}),
     "last_activity_at": frozenset({MCP_FULL}),
+    # Read for features that decide from them, shown by no projection:
+    # the two paths are third-party text an agent must not receive.
+    "content_path": frozenset(),
+    "save_path": frozenset(),
+    "auto_tmm": frozenset(),
+    "has_metadata": frozenset(),
+    "connected_seeds": frozenset(),
+    "connected_leechers": frozenset(),
+    "swarm_seeds": frozenset(),
+    "swarm_leechers": frozenset(),
+    "queue_position": frozenset(),
+    "seen_complete_at": frozenset(),
+    "never_seen_complete": frozenset(),
+    "ratio_limit": frozenset(),
+    "seeding_time_limit_minutes": frozenset(),
+    "inactive_seeding_time_limit_minutes": frozenset(),
+    "max_ratio": frozenset(),
+    "max_seeding_time_minutes": frozenset(),
+    "max_inactive_seeding_time_minutes": frozenset(),
 }
 
 
@@ -97,6 +116,23 @@ def _sample_snapshot() -> TorrentSnapshot:
         added_at=moment,
         completed_at=moment,
         last_activity_at=moment,
+        content_path="/downloads/Sample",
+        save_path="/downloads",
+        auto_tmm=True,
+        has_metadata=True,
+        connected_seeds=1,
+        connected_leechers=1,
+        swarm_seeds=1,
+        swarm_leechers=1,
+        queue_position=1,
+        seen_complete_at=moment,
+        never_seen_complete=False,
+        ratio_limit=1.0,
+        seeding_time_limit_minutes=1,
+        inactive_seeding_time_limit_minutes=1,
+        max_ratio=1.0,
+        max_seeding_time_minutes=1,
+        max_inactive_seeding_time_minutes=1,
     )
 
 
