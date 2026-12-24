@@ -389,6 +389,16 @@ def pane_has_pending_edits(
     )
 
 
+def pending_edit_count(draft: FiltersDraft, applied: TorrentFilter) -> int:
+    """How many fields were edited since `applied`."""
+    anchors = _anchors(applied)
+    return sum(
+        draft.is_edited(name, anchors[name])
+        for names in PANE_FIELDS.values()
+        for name in names
+    )
+
+
 def pane_applied_count(pane: str, applied: TorrentFilter) -> int:
     """How many of `applied`'s criteria belong to `pane` -- the tab's
     badge count. Reads `applied` alone, never `draft`: an edit that has

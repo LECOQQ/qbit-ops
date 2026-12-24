@@ -20,6 +20,7 @@ from qbit_ops.tui.filter_form import (
     PANE_NAMES,
     pane_applied_count,
     pane_has_pending_edits,
+    pending_edit_count,
 )
 from qbit_ops.tui.formatting import shown as shown_text
 from qbit_ops.tui.modals.base import KeyHint, QbitModal
@@ -221,11 +222,7 @@ class FiltersScreen(QbitModal):
     def _render_footer(self) -> None:
         panel = self.query_one(FiltersPanel)
         draft = panel.pull_draft_from_widgets()
-        pending = sum(
-            1
-            for name in PANE_NAMES
-            if pane_has_pending_edits(name, draft, self._applied)
-        )
+        pending = pending_edit_count(draft, self._applied)
         try:
             draft.to_filter()
             error = ""
@@ -234,8 +231,9 @@ class FiltersScreen(QbitModal):
         self.query_one(".f-error", Static).update(
             f"✕ {shown_text(error)}" if error else ""
         )
+        noun = "edit" if pending == 1 else "edits"
         self.query_one(".f-pending", Static).update(
-            f"* {pending} edits not applied" if pending else ""
+            f"* {pending} {noun} not applied" if pending else ""
         )
         applied_count = sum(
             pane_applied_count(name, self._applied) for name in PANE_NAMES
