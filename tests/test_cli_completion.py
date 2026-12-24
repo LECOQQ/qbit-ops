@@ -173,7 +173,7 @@ def test_complete_choices_deduplicates_repeated_values() -> None:
         ),
         (
             "qbit-ops trackers list --sort ",
-            ["ratio", "size", "torrents", "tracker", "uploaded"],
+            ["buffer", "ratio", "size", "torrents", "tracker", "uploaded"],
         ),
     ],
 )

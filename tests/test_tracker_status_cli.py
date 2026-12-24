@@ -433,7 +433,7 @@ def _client_with_volume() -> FakeQbitClient:
     )
 
 
-def test_list_table_renders_the_five_column_default(
+def test_list_table_renders_the_six_column_default(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
     configure_qbit_backend(client=_client_with_volume())
@@ -442,13 +442,20 @@ def test_list_table_renders_the_five_column_default(
 
     assert result.exit_code == 0
     header = " ".join(result.stdout.split())
-    for column in ("Tracker", "Torrents", "Size", "Uploaded", "Ratio"):
+    for column in (
+        "Tracker",
+        "Torrents",
+        "Size",
+        "Uploaded",
+        "Buffer",
+        "Ratio",
+    ):
         assert column in header
     for column in ("Excl", "Endpoints", "Downloaded", "Seed Time"):
         assert column not in header
 
 
-def test_list_verbose_renders_the_nine_documented_columns(
+def test_list_verbose_renders_the_ten_documented_columns(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
     configure_qbit_backend(client=_client_with_volume())
@@ -465,6 +472,7 @@ def test_list_verbose_renders_the_nine_documented_columns(
         "Size",
         "Downloaded",
         "Uploaded",
+        "Buffer",
         "Ratio",
         "Seed Time",
     ):
@@ -539,6 +547,7 @@ def test_list_json_and_csv_carry_the_same_measures(
         "uploaded_bytes",
         "ratio",
         "seeding_time_seconds",
+        "buffer_bytes",
     ]
     by_identity = {t["identity"]: t for t in payload["trackers"]}
     tracker = by_identity["tracker.example"]
@@ -558,7 +567,95 @@ def test_list_json_and_csv_carry_the_same_measures(
         str(tracker["uploaded_bytes"]),
         str(tracker["aggregate_ratio"]),
         str(tracker["seeding_time_total_seconds"]),
+        str(tracker["buffer_bytes"]),
     ]
+
+
+def _client_with_buffers(unknown_total: str) -> FakeQbitClient:
+    """A tracker in credit, one in debt, and one whose second torrent
+    lacks `unknown_total`."""
+    totals: list[tuple[str, dict[str, int]]] = [
+        ("credit.example", {"uploaded": 3_000, "downloaded": 1_000}),
+        ("debt.example", {"uploaded": 0, "downloaded": 2_048}),
+        ("partial.example", {"uploaded": 9_000, "downloaded": 1}),
+        ("partial.example", {"uploaded": 5, "downloaded": 5}),
+    ]
+    del totals[-1][1][unknown_total]
+    torrents = []
+    trackers_by_hash = {}
+    for index, (host, measures) in enumerate(totals):
+        torrent_hash = f"{index:040x}"
+        torrents.append(make_torrent(hash=torrent_hash, **measures))
+        trackers_by_hash[torrent_hash] = [
+            {"url": f"https://{host}/announce", "status": 2}
+        ]
+    return FakeQbitClient(torrents=torrents, trackers_by_hash=trackers_by_hash)
+
+
+@pytest.mark.parametrize("unknown_total", ["uploaded", "downloaded"])
+def test_list_buffer_is_signed_and_unknown_when_a_total_is_missing(
+    runner: CliRunner, configure_qbit_backend, unknown_total: str
+) -> None:
+    def run(*arguments: str) -> str:
+        configure_qbit_backend(client=_client_with_buffers(unknown_total))
+        result = runner.invoke(app, ["trackers", "list", *arguments])
+        assert result.exit_code == 0
+        return result.stdout
+
+    expected = {
+        "credit.example": 2_000,
+        "debt.example": -2_048,
+        "partial.example": None,
+    }
+    payload = json.loads(run("--format", "json"))
+    assert {
+        t["identity"]: t["buffer_bytes"] for t in payload["trackers"]
+    } == expected
+
+    rows = csv.DictReader(io.StringIO(run("--format", "csv")))
+    assert {row["tracker"]: row["buffer_bytes"] for row in rows} == {
+        "credit.example": "2000",
+        "debt.example": "-2048",
+        "partial.example": "",
+    }
+
+    cells = {
+        line.split("│")[1].strip(): line.split("│")[5].strip()
+        for line in run().splitlines()
+        if ".example" in line
+    }
+    assert cells == {
+        "credit.example": rendering.format_bytes(2_000),
+        "debt.example": f"-{rendering.format_bytes(2_048)}",
+        "partial.example": rendering.UNKNOWN_METRIC_LABEL,
+    }
+
+
+@pytest.mark.parametrize(
+    ("direction", "expected"),
+    [
+        ([], ["debt.example", "credit.example", "partial.example"]),
+        (["--desc"], ["credit.example", "debt.example", "partial.example"]),
+    ],
+)
+def test_list_sort_buffer_keeps_an_unknown_one_last(
+    runner: CliRunner,
+    configure_qbit_backend,
+    direction: list[str],
+    expected: list[str],
+) -> None:
+    configure_qbit_backend(client=_client_with_buffers("downloaded"))
+
+    result = runner.invoke(
+        app, ["trackers", "list", "--sort", "buffer", *direction]
+    )
+
+    assert result.exit_code == 0
+    assert [
+        line.split("│")[1].strip()
+        for line in result.stdout.splitlines()
+        if ".example" in line
+    ] == expected
 
 
 def test_list_machine_formats_are_unaffected_by_verbose(
@@ -777,7 +874,7 @@ def test_list_sort_rejects_a_machine_format(
     assert "--format json" in result.stderr
 
 
-def test_list_sort_rejects_an_unknown_field_and_lists_the_five_valid_ones(
+def test_list_sort_rejects_an_unknown_field_and_lists_the_six_valid_ones(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
     configure_qbit_backend(client=_client_with_volume())
@@ -785,7 +882,14 @@ def test_list_sort_rejects_an_unknown_field_and_lists_the_five_valid_ones(
     result = runner.invoke(app, ["trackers", "list", "--sort", "host"])
 
     assert result.exit_code == ExitCode.ERROR
-    for field in ("tracker", "torrents", "size", "uploaded", "ratio"):
+    for field in (
+        "tracker",
+        "torrents",
+        "size",
+        "uploaded",
+        "buffer",
+        "ratio",
+    ):
         assert field in result.stderr
 
 
@@ -854,8 +958,8 @@ def test_list_accepts_every_filter_status_does() -> None:
 def test_list_adds_only_the_tracker_health_filter_and_sorting() -> None:
     """Both commands accept `--verbose`, but it means something
     different per command: `status` uses it to print each tracker's
-    representative message, `list` uses it to render all nine columns
-    instead of the five-column default. `--sort`/`--desc` are `list`'s
+    representative message, `list` uses it to render all ten columns
+    instead of the six-column default. `--sort`/`--desc` are `list`'s
     own addition too: `status` reports health, not a rendering order.
     """
     assert _trackers_command_options("list") - _trackers_command_options(

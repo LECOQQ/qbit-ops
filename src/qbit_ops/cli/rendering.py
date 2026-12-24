@@ -1695,7 +1695,16 @@ TRACKER_INVENTORY_CSV_FIELDNAMES = [
     "uploaded_bytes",
     "ratio",
     "seeding_time_seconds",
+    "buffer_bytes",
 ]
+
+
+def _format_optional_buffer(buffer_bytes: int | None) -> str:
+    """`format_bytes` with the sign, which it would otherwise clamp to 0."""
+    if buffer_bytes is None:
+        return UNKNOWN_METRIC_LABEL
+    sign = "-" if buffer_bytes < 0 else ""
+    return f"{sign}{format_bytes(abs(buffer_bytes))}"
 
 
 def _tracker_inventory_payload(report: TrackerStatusReport) -> dict[str, Any]:
@@ -1729,6 +1738,7 @@ def _tracker_inventory_payload(report: TrackerStatusReport) -> dict[str, Any]:
                 "seeding_time_total_seconds": (
                     aggregate.seeding_time_total_seconds
                 ),
+                "buffer_bytes": aggregate.buffer_bytes,
             }
             for aggregate in report.trackers
         ],
@@ -1743,7 +1753,7 @@ def render_tracker_inventory(
 ) -> None:
     """Render the `trackers list` inventory in the requested format.
 
-    Table output is fixed five/nine columns (nine with `--verbose`),
+    Table output is fixed six/ten columns (ten with `--verbose`),
     never adapting to terminal width; machine formats always carry
     every measure.
 
@@ -1778,6 +1788,11 @@ def render_tracker_inventory(
                         else str(aggregate.aggregate_ratio)
                     ),
                     str(aggregate.seeding_time_total_seconds),
+                    (
+                        ""
+                        if aggregate.buffer_bytes is None
+                        else str(aggregate.buffer_bytes)
+                    ),
                 )
                 for aggregate in report.trackers
             ],
@@ -1800,6 +1815,7 @@ def render_tracker_inventory(
                 "Size",
                 "Downloaded",
                 "Uploaded",
+                "Buffer",
                 "Ratio",
                 "Seed Time",
             ],
@@ -1812,6 +1828,7 @@ def render_tracker_inventory(
                     format_bytes(aggregate.total_size_bytes),
                     format_bytes(aggregate.downloaded_bytes),
                     format_bytes(aggregate.uploaded_bytes),
+                    _format_optional_buffer(aggregate.buffer_bytes),
                     _format_optional_ratio(aggregate.aggregate_ratio),
                     # A cumulative total nobody retypes, so it reads in
                     # conventional units rather than the filter's.
@@ -1826,13 +1843,14 @@ def render_tracker_inventory(
     else:
         print_table(
             "Trackers",
-            ["Tracker", "Torrents", "Size", "Uploaded", "Ratio"],
+            ["Tracker", "Torrents", "Size", "Uploaded", "Buffer", "Ratio"],
             [
                 [
                     aggregate.identity,
                     str(aggregate.torrent_count),
                     format_bytes(aggregate.total_size_bytes),
                     format_bytes(aggregate.uploaded_bytes),
+                    _format_optional_buffer(aggregate.buffer_bytes),
                     _format_optional_ratio(aggregate.aggregate_ratio),
                 ]
                 for aggregate in report.trackers

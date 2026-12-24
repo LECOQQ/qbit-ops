@@ -98,6 +98,9 @@ class TrackerAggregate:
     uploaded_bytes: int
     aggregate_ratio: float | None
     seeding_time_total_seconds: int
+    #: Uploaded minus downloaded, signed. `None` when one of the
+    #: identity's torrents is missing either total.
+    buffer_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -213,6 +216,11 @@ class _AggregateBuilder:
             + self.unknown
         )
         totals = aggregate_measure_totals(self.torrents)
+        # A difference over partial totals could have either sign.
+        every_total_is_known = all(
+            torrent.uploaded is not None and torrent.downloaded is not None
+            for torrent in self.torrents
+        )
 
         return TrackerAggregate(
             identity=self.identity,
@@ -231,6 +239,11 @@ class _AggregateBuilder:
             uploaded_bytes=totals.uploaded_bytes,
             aggregate_ratio=totals.aggregate_ratio,
             seeding_time_total_seconds=totals.seeding_time_total_seconds,
+            buffer_bytes=(
+                totals.uploaded_bytes - totals.downloaded_bytes
+                if every_total_is_known
+                else None
+            ),
         )
 
 
@@ -479,7 +492,7 @@ def tracker_status_report_to_csv_rows(
 
 
 class TrackerSortField(StrEnum):
-    """`trackers list --sort`'s vocabulary -- its own five columns,
+    """`trackers list --sort`'s vocabulary -- its own six columns,
     distinct from `qbit_core.shared.sorting.TorrentSortField`: a
     tracker aggregate is not a torrent, and forcing one generic field
     enum over both would be an abstraction nothing here asks for.
@@ -489,6 +502,7 @@ class TrackerSortField(StrEnum):
     TORRENTS = "torrents"
     SIZE = "size"
     UPLOADED = "uploaded"
+    BUFFER = "buffer"
     RATIO = "ratio"
 
 
@@ -497,6 +511,7 @@ _TRACKER_SORT_KEY_FUNCS: dict[str, Callable[[TrackerAggregate], Any]] = {
     "torrents": lambda a: a.torrent_count,
     "size": lambda a: a.total_size_bytes,
     "uploaded": lambda a: a.uploaded_bytes,
+    "buffer": lambda a: a.buffer_bytes,
     "ratio": lambda a: a.aggregate_ratio,
 }
 
@@ -510,11 +525,10 @@ def sort_tracker_aggregates(
 
     Deterministic tie-break: casefolded identity, via a stable sort so
     ties resolve the same way regardless of `direction` (mirrors
-    `qbit_core.shared.sorting.sort_torrent_snapshots`). `ratio` is the
-    one field that can be `None` (nothing downloaded yet, see
-    `TrackerAggregate.aggregate_ratio`) -- such an aggregate is never
-    folded into the comparison, and is grouped after every aggregate
-    with a real ratio, regardless of `direction`.
+    `qbit_core.shared.sorting.sort_torrent_snapshots`). `ratio` and
+    `buffer` can be `None`: such an aggregate is never folded into the
+    comparison, and is grouped after every aggregate with a real value,
+    regardless of `direction`.
     """
     key_func = _TRACKER_SORT_KEY_FUNCS[field.value]
     tie_broken = sorted(aggregates, key=lambda a: a.identity.casefold())
