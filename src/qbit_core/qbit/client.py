@@ -80,6 +80,20 @@ _HOST_CHECK = (
 )
 # What may come before the first `<` of a page: a byte order mark, blanks.
 _BEFORE_A_PAGE = b"\xef\xbb\xbf \t\r\n"
+# How a list of objects starts, empty or not.
+_LIST_OF_OBJECTS = re.compile(rb"(?:\xef\xbb\xbf)?\s*\[\s*[{\]]")
+_AN_OBJECT = re.compile(rb"(?:\xef\xbb\xbf)?\s*\{")
+# What every answer of a status read holds, whatever the version: the cursor
+# of a `sync/maindata` answer, and the two rates of `transfer/info`.
+_ALWAYS_SENT = {
+    "/sync/maindata": (re.compile(rb'"rid"\s*:\s*\d'),),
+    "/transfer/info": (
+        re.compile(rb'"dl_info_speed"\s*:\s*\d'),
+        re.compile(rb'"up_info_speed"\s*:\s*\d'),
+    ),
+}
+# "v5.0.0", "v5.1.0beta1" or "2.11.4".
+_A_VERSION = re.compile(rb"(?:\xef\xbb\xbf)?\s*v?\d+\.\d[\w.+-]*\s*")
 UNREADABLE_ANSWER_MESSAGE = (
     f"The answer from the address in {HOST_VARIABLE} could not be read."
 )
@@ -105,7 +119,7 @@ def create_qbit_client(
     that passes its own `requests_args={"hooks": ...}` to a request
     replaces it, by its own choice.
     """
-    hooks: list[Any] = [_refuse_downgrade_redirect]
+    hooks: list[Any] = [_refuse_downgrade_redirect, _refuse_unreadable_answer]
     requests_args: dict[str, Any] = {"hooks": {"response": hooks}}
     if request_timeout is not None:
         if request_timeout <= 0:
@@ -254,6 +268,47 @@ def _masking_hook(secret: str) -> Any:
     return hook
 
 
+def _is_a_page(content: bytes) -> bool:
+    return content.lstrip(_BEFORE_A_PAGE).startswith(b"<")
+
+
+def _refuse_unreadable_answer(response: Any, *_: Any, **__: Any) -> Any:
+    """Refuse a 200 answer that cannot be what was asked for.
+
+    The library hands any text over as a version, a page such as a proxy's
+    included, and reads any JSON value as a list or an object, an empty one
+    included: no torrents, no trackers, or a library at rest.
+    """
+    if response.status_code != 200:
+        return response
+    path = urlsplit(response.url).path
+    if path.endswith(("/app/version", "/app/webapiVersion")):
+        if not _A_VERSION.fullmatch(response.content):
+            # The library's own error for an answer it cannot read.
+            refused = qbittorrentapi.APIError(UNREADABLE_ANSWER_MESSAGE)
+            # A text in another form, or a page put in place of the answer.
+            vars(refused)["unexpected_version"] = not _is_a_page(
+                response.content
+            )
+            raise refused
+        return response
+    if path.endswith(("/torrents/info", "/torrents/trackers")):
+        readable = bool(_LIST_OF_OBJECTS.match(response.content))
+    else:
+        fields = next(
+            (sent for end, sent in _ALWAYS_SENT.items() if path.endswith(end)),
+            None,
+        )
+        readable = fields is None or bool(
+            _AN_OBJECT.match(response.content)
+            and all(field.search(response.content) for field in fields)
+        )
+    if not readable:
+        # Not JSON: the library says it could not read the answer.
+        response._content = b"<"
+    return response
+
+
 def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
     """Drop the body of a refused login, and keep the status.
 
@@ -268,9 +323,9 @@ def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
     login to another path, so every answer given during a login is looked at
     and emptied when it is an error.
     """
-    _login_watch.page = response.status_code < 300 and response.content.lstrip(
-        _BEFORE_A_PAGE
-    ).startswith(b"<")
+    _login_watch.page = response.status_code < 300 and _is_a_page(
+        response.content
+    )
     _login_watch.unauthorized = response.status_code == 401
     if response.status_code >= 400 and (
         getattr(_login_watch, "running", False)
@@ -329,7 +384,10 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
             if isinstance(error, qbittorrentapi.HTTP401Error):
                 said = f"{said} {_HOST_CHECK}"
             raise QbitAuthenticationError(said) from None
-        raise _connection_failure(error, config) from _shown_cause(error)
+        if not is_unreadable_answer(error):
+            raise _connection_failure(error, config) from _shown_cause(error)
+        # A page: refused below, as any answer that is no version.
+        version = ""
     found = _WEB_API_VERSION.fullmatch(str(version).strip())
     if found is None:
         # A proxy page, an empty answer: not qBittorrent, so not a verdict
@@ -413,7 +471,7 @@ def failure_text(error: BaseException) -> str:
     if isinstance(error, qbittorrentapi.HTTPError):
         return _answered_text(error)
     # Its text quotes the whole answer, such as a proxy's page.
-    if isinstance(error, InvalidVersion):
+    if is_unreadable_answer(error):
         return UNREADABLE_ANSWER_MESSAGE
     # The redirect guard raises a connection error with a text of its own.
     if isinstance(error, _DowngradeRedirectRefused) or not isinstance(
@@ -652,8 +710,9 @@ def classify_recoverable_qbit_failure(
     """Classify an exception as a recoverable connection/auth failure.
 
     Returns `None` when `error` is not `QbitAuthenticationError`,
-    `QbitConnectionError`, a refused request, or a bare `OSError` (which
-    covers `qbittorrentapi.APIConnectionError` and its subclasses).
+    `QbitConnectionError`, a refused request, an unreadable answer, or a
+    bare `OSError` (which covers `qbittorrentapi.APIConnectionError` and
+    its subclasses).
     Callers must let a `None` result propagate as an internal error
     rather than silently degrading it to "unavailable".
     """
@@ -669,7 +728,9 @@ def classify_recoverable_qbit_failure(
         return RecoverableFailure("authentication_failed", said)
     if isinstance(error, _InvalidAddress):
         return RecoverableFailure("configuration_invalid", failure_text(error))
-    if isinstance(error, QbitConnectionError | OSError):
+    if isinstance(error, QbitConnectionError | OSError) or (
+        is_unreadable_answer(error)
+    ):
         return RecoverableFailure(
             "qbittorrent_unavailable", failure_text(error)
         )

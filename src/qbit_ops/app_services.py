@@ -112,6 +112,21 @@ class TuiRefreshResult:
     """Which of the controller's clients read this."""
 
 
+def _read_version(client: Any, name: str) -> str | None:
+    """A version, unknown when the server writes it in another form.
+
+    A page in its place, a refusal or a lost connection raises.
+    """
+    try:
+        raw = getattr(client, name, lambda: None)()
+    except Exception as error:
+        # Set by the client on such a text alone.
+        if not getattr(error, "unexpected_version", False):
+            raise
+        return None
+    return None if raw is None else str(raw)
+
+
 def collect_tui_refresh(
     client: Any,
     *,
@@ -134,17 +149,11 @@ def collect_tui_refresh(
 
     qbittorrent_version = cache.qbittorrent_version
     if qbittorrent_version is None:
-        raw_version = getattr(client, "app_version", lambda: None)()
-        qbittorrent_version = (
-            str(raw_version) if raw_version is not None else None
-        )
+        qbittorrent_version = _read_version(client, "app_version")
 
     api_version = cache.api_version
     if api_version is None:
-        raw_api_version = getattr(client, "app_web_api_version", lambda: None)()
-        api_version = (
-            str(raw_api_version) if raw_api_version is not None else None
-        )
+        api_version = _read_version(client, "app_web_api_version")
 
     transfer_info_data = client.transfer_info()
     # Never the raw host: it may carry credentials.
