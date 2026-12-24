@@ -950,6 +950,62 @@ def test_replace_passkey_refuses_bad_keys_before_any_call(
     _assert_no_key(result)
 
 
+@pytest.mark.parametrize(
+    ("template", "typed", "expected"),
+    [
+        (False, f"{OLD_KEY}\n{NEW_KEY}\nmy_user_name\n", "two lines"),
+        (False, f"{OLD_KEY}\nmy_user_name\n{NEW_KEY}\n", "two lines"),
+        (False, f"{OLD_KEY}\n{NEW_KEY}\n\nmy_user_name", "two lines"),
+        (False, f"{OLD_KEY}\n{NEW_KEY}\n \n", "two lines"),
+        (True, f"{OLD_KEY}\n{NEW_KEY}\n", "one line"),
+        (True, f"{NEW_KEY}\nmy_user_name\n", "one line"),
+        (True, f"{NEW_KEY}\n\n{OLD_KEY}", "one line"),
+    ],
+)
+def test_replace_passkey_refuses_more_lines_than_it_reads(
+    runner: CliRunner,
+    configure_qbit_backend,
+    template: bool,
+    typed: str,
+    expected: str,
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+    arguments = ["--tracker", "https://t.example/announce/{passkey}"]
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin", "--no-dry-run"]
+        + ["--yes"]
+        + (arguments if template else []),
+        input=typed,
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert client.calls == []
+    message = " ".join(result.output.split())
+    assert expected in message
+    assert "head -n 1" in message
+    assert "my_user_name" not in result.output
+    _assert_no_key(result)
+
+
+@pytest.mark.parametrize("trailing", ["", "\n", "\r\n\r\n"])
+def test_replace_passkey_accepts_trailing_empty_lines(
+    runner: CliRunner, configure_qbit_backend, trailing: str
+) -> None:
+    client = _client_holding_the_old_key()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin"],
+        input=f"{OLD_KEY}\n{NEW_KEY}\n{trailing}",
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+
+
 def test_replace_passkey_refuses_stdin_that_is_not_text(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
