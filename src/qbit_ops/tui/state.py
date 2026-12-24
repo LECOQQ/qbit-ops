@@ -827,6 +827,17 @@ class TuiController:
         return self._max_concurrent_remote
 
     @contextmanager
+    def requests_held_back(self) -> Iterator[None]:
+        """No request of the controller is under way, nor starts, while
+        this lasts.
+
+        Worker threads only: it waits for the one under way, which the
+        client's own timeout bounds.
+        """
+        with self._remote_lock:
+            yield
+
+    @contextmanager
     def _remote_operation(
         self, still_wanted: Callable[[], bool] | None = None
     ) -> Iterator[QbitClient]:
