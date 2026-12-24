@@ -265,6 +265,120 @@ def test_a_version_of_another_form_is_refused(
     assert formula.read_text(encoding="utf-8") == FORMULA
 
 
+# --- Judging a formula rendered elsewhere ------------------------------------
+
+ADDED = (
+    '  resource "markdown-it-py" do\n'
+    '    url "https://files.pythonhosted.org/packages/m/'
+    'markdown_it_py-4.0.0.tar.gz"\n'
+    f'    sha256 "{"c" * 64}"\n'
+    "  end\n\n"
+)
+INSTALL = "  def install\n    virtualenv_install_with_resources\n  end\nend\n"
+TAP_FORMULA = FORMULA.replace("  end\nend\n", f"  end\n\n{INSTALL}")
+
+
+def _judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rendered: str
+) -> int:
+    formula = _formula_file(tmp_path, TAP_FORMULA)
+    handed = tmp_path / "rendered.rb"
+    handed.write_bytes(rendered.encode())
+    _pypi_answers(monkeypatch, _listing("sdist"))
+    argv = [str(formula), "--version", "9.9.9", "--rendered", str(handed)]
+    status = main(argv)
+    assert formula.read_text(encoding="utf-8") == TAP_FORMULA
+    return status
+
+
+def _rendered(old: str = "", new: str = "") -> str:
+    """The tap's formula moved to 9.9.9, then `old` replaced by `new`."""
+    moved, _ = bump(TAP_FORMULA, url=NEW_URL, sha256=NEW_SHA)
+    assert old in moved
+    return moved.replace(old, new, 1) if old else moved
+
+
+RICH = TAP_FORMULA[
+    TAP_FORMULA.index('  resource "rich"') : TAP_FORMULA.index(
+        '  resource "typer"'
+    )
+]
+
+
+@pytest.mark.parametrize(
+    "rendered",
+    [
+        _rendered(),
+        _rendered(RICH, RICH + ADDED),
+        _rendered("rich-15.0.0", "rich-15.1.0"),
+        _rendered(RICH, ""),
+    ],
+    ids=["unchanged", "added", "bumped", "removed"],
+)
+def test_a_formula_that_moved_its_resources_only_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rendered: str
+) -> None:
+    assert _judge(tmp_path, monkeypatch, rendered) == 0
+
+
+@pytest.mark.parametrize(
+    "rendered",
+    [
+        TAP_FORMULA,
+        _rendered("aa/bb/cc", "aa/bb/dd"),
+        _rendered(NEW_SHA, "8" * 64),
+        _rendered('  license "MIT"\n', '  license "MIT"\n  system "x"\n'),
+        _rendered(
+            "    virtualenv_install_with_resources\n",
+            '    system "x"\n    virtualenv_install_with_resources\n',
+        ),
+        _rendered("  end\n\n", '    system "x"\n  end\n\n'),
+        _rendered("files.pythonhosted.org/packages/rich", "x.invalid/rich"),
+        _rendered("rich-15.0.0.tar.gz", "rich-15.0.0.tar.gz#{`id`}"),
+        _rendered("rich-15.0.0", "typer-15.0.0"),
+        _rendered("rich-15.0.0", "rich_click-15.0.0"),
+        _rendered('"rich" do', '"ric" do'),
+        _rendered(RICH, RICH + "  end\n\n"),
+        _rendered(RICH, RICH + "  # a comment\n"),
+        _rendered(RICH, "").replace(
+            "  def install\n", f"  def install\n{RICH}"
+        ),
+        _rendered("\n  def install", "\r  def install"),
+    ],
+    ids=[
+        "not-moved",
+        "other-url",
+        "other-sha",
+        "class-body",
+        "install",
+        "inside-a-block",
+        "other-host",
+        "interpolation",
+        "other-package",
+        "longer-name",
+        "shorter-name",
+        "stray-end",
+        "stray-comment",
+        "block-moved",
+        "carriage-return",
+    ],
+)
+def test_a_formula_that_moved_anything_else_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rendered: str
+) -> None:
+    assert _judge(tmp_path, monkeypatch, rendered) == 1
+
+
+def test_a_formula_is_not_judged_without_the_release_from_pypi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    formula = _formula_file(tmp_path, TAP_FORMULA)
+    _pypi_answers(monkeypatch, _http_error(404))
+    argv = [str(formula), "--version", "9.9.9", "--rendered", str(formula)]
+
+    assert main(argv) == 75
+
+
 # --- The formula trailing PyPI -----------------------------------------------
 
 

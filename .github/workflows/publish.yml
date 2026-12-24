@@ -16,12 +16,13 @@ name: Publish to PyPI
 # a documented exception to that rule, which is why it is the trigger.
 # https://docs.github.com/en/actions/concepts/security/github_token
 #
-# Four jobs, so that the one holding the OIDC permission runs no code of
+# Five jobs, so that the one holding the OIDC permission runs no code of
 # its own: `build` resolves and builds the package with no `id-token` and
 # uploads `dist/` right away; `verify` downloads that artifact to check and
 # install it (twine and pip resolve dependencies the lock does not pin, so
 # they stay out of `build`); `publish` only downloads the artifacts and
-# hands them to the PyPI action; `bump-tap` then moves the Homebrew tap.
+# hands them to the PyPI action; `formula` then writes the Homebrew formula,
+# and `bump-tap` sends it to the tap.
 # Like the container publication, the run must start from the release tag:
 # the PEP 740 attestation the PyPI action stores names the commit of the run.
 on:
@@ -172,9 +173,6 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
 
-    outputs:
-      base: ${{ steps.tap.outputs.base }}
-
     steps:
       - name: Check out this repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -189,10 +187,6 @@ jobs:
           repository: LECOQQ/homebrew-qbit-ops
           persist-credentials: false
           path: tap
-
-      - name: Note where the tap stands
-        id: tap
-        run: echo "base=$(git -C tap rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Require the formula to already exist
         # Separated from the bump below so an unseeded tap fails in one
@@ -293,12 +287,20 @@ jobs:
       TAG: ${{ inputs.tag }}
       TAP_REPO: LECOQQ/homebrew-qbit-ops
 
+    # The one file taken from the `formula` job is judged before anything
+    # else happens to it, against this job's own checkouts.
     steps:
-      - name: Check out the tap where the formula was written
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ env.TAG }}
+          path: source
+
+      - name: Check out the tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: LECOQQ/homebrew-qbit-ops
-          ref: ${{ needs.formula.outputs.base }}
           persist-credentials: false
           path: tap
           # A bump may be rebased onto a main that moved since.
@@ -309,6 +311,12 @@ jobs:
         with:
           name: tap-formula
           path: ${{ runner.temp }}/formula
+
+      - name: Refuse a formula that changes more than the release and resources
+        run: |
+          python3 source/scripts/bump_homebrew_formula.py \
+            tap/Formula/qbit-ops.rb --version "$TAG" \
+            --rendered "$RUNNER_TEMP/formula/qbit-ops.rb"
 
       - name: Put the formula in the tap
         run: cp "$RUNNER_TEMP/formula/qbit-ops.rb" tap/Formula/qbit-ops.rb
@@ -365,7 +373,7 @@ jobs:
           }
 
           # Whether main, as just fetched, already has this release or a later
-          # one: it may have moved since the formula was written.
+          # one: it may have moved since it was checked out.
           main_has_it() {
             current="$(git show origin/main:Formula/qbit-ops.rb | formula_version)"
             if [ -z "$current" ]; then
