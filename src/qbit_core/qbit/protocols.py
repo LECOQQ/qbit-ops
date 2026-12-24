@@ -187,21 +187,22 @@ class QbitBulkTorrentMutator(
 
 @runtime_checkable
 class QbitTorrentImportMutator(Protocol):
-    """Adding `.torrent` files -- never reachable from the TUI."""
+    """Adding torrents -- never reachable from the TUI."""
 
     def torrents_add(
         self,
         *,
-        torrent_files: list[bytes],
+        urls: list[str] | None = None,
+        torrent_files: list[bytes] | None = None,
         save_path: str | None = None,
         category: str | None = None,
         tags: list[str] | None = None,
         is_stopped: bool | None = None,
         use_auto_torrent_management: bool | None = None,
     ) -> str | Mapping[str, Any]:
-        """Add the given files and return the server's own answer: a
-        text on Web API < 2.14, a mapping of counts and identifiers
-        after."""
+        """Add the given files or links and return the server's own
+        answer: a text on Web API < 2.14, a mapping of counts and
+        identifiers after."""
         ...
 
 

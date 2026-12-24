@@ -1,0 +1,169 @@
+"""Register `torrents add`."""
+
+from typing import Annotated
+
+import typer
+
+from qbit_core.features.torrent_import import (
+    AddOutcome,
+    TorrentImportError,
+    apply_torrent_add,
+    parse_add_sources,
+    plan_torrent_add,
+)
+from qbit_core.shared.execution import MutationOperation
+from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli.commands._shared import (
+    exit_if_no_targeted_matches,
+    run_mutation,
+)
+from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.rendering import OutputFormat
+from qbit_ops.cli.selector_options import DryRunOption
+from qbit_ops.cli.validation import (
+    format_metavar,
+    validate_category_name,
+    validate_format_support,
+    validate_tag_names,
+)
+from qbit_ops.cli.wording import cli_message
+
+# `add` renders the formats `import` does.
+_FORMATS_OF = "torrents_import"
+
+
+@error_boundary.catch_internal_errors
+def add_torrents(
+    sources: Annotated[
+        list[str],
+        typer.Argument(
+            metavar="SOURCE...",
+            help="Magnet links, http(s) URLs or .torrent files.",
+        ),
+    ],
+    dry_run: DryRunOption = True,
+    assume_yes: Annotated[
+        bool,
+        typer.Option("--yes", help="Skip confirmation for real execution."),
+    ] = False,
+    save_path: Annotated[
+        str | None,
+        typer.Option(
+            "--save-path",
+            help="Save path, instead of automatic torrent management.",
+        ),
+    ] = None,
+    category: Annotated[
+        str | None,
+        typer.Option("--category", help="Category of the added torrents."),
+    ] = None,
+    tags: Annotated[
+        list[str],
+        typer.Option("--tag", help="Tag to assign (repeatable)."),
+    ] = [],  # noqa: B006
+    stopped: Annotated[
+        bool,
+        typer.Option("--stopped", help="Add the torrents without starting."),
+    ] = False,
+    output_format: Annotated[
+        OutputFormat,
+        typer.Option(
+            "--format",
+            help="Output format.",
+            metavar=format_metavar(_FORMATS_OF),
+        ),
+    ] = OutputFormat.table,
+) -> None:
+    """Add magnet links, http(s) URLs or .torrent files.
+
+    qBittorrent receives links as written and fetches them itself. One bad
+    source adds nothing. A torrent it already has is not sent again; what
+    a URL holds cannot be checked beforehand.
+    """
+    validate_format_support(_FORMATS_OF, output_format)
+    if category is not None:
+        category = validate_category_name(category)
+    validated_tags = validate_tag_names(tags) if tags else ()
+    if save_path is not None and not save_path.strip():
+        error_boundary.fail("--save-path must not be blank.")
+    try:
+        checked = parse_add_sources(sources)
+    except TorrentImportError as error:
+        error_boundary.fail(cli_message(error))
+
+    enabled = rendering.progress_enabled(
+        output_format=output_format,
+        interactive=rendering.is_interactive_terminal(),
+    )
+    with error_boundary.qbit_error_boundary():
+        client = error_boundary.create_qbit_client()
+        with rendering.transient_spinner(
+            "Reading qBittorrent...", enabled=enabled
+        ):
+            plan = plan_torrent_add(
+                client, checked, category=category, save_path=save_path
+            )
+
+    outcomes: tuple[AddOutcome, ...] = ()
+
+    def _apply() -> None:
+        nonlocal outcomes
+        outcomes = apply_torrent_add(
+            client,
+            plan,
+            save_path=save_path,
+            category=category,
+            tags=validated_tags,
+            stopped=stopped,
+        )
+
+    def _incomplete() -> bool:
+        return any(o.status in ("failed", "pending") for o in outcomes)
+
+    quiet = output_format == OutputFormat.json
+    applied = run_mutation(
+        operation=MutationOperation.TORRENTS_ADD,
+        dry_run=dry_run,
+        assume_yes=assume_yes,
+        matched=len(plan.ready),
+        has_changes=bool(plan.ready),
+        apply_fn=_apply,
+        summary_rows=lambda status: rendering.torrent_add_summary_rows(
+            plan,
+            status=status,
+            category=category,
+            tags=validated_tags,
+            stopped=stopped,
+        ),
+        confirmation_message=rendering.torrent_add_confirmation_message(plan),
+        quiet=quiet,
+        details=lambda _: rendering.print_torrent_add_sources(plan, outcomes),
+        incomplete=_incomplete,
+    )
+
+    if quiet:
+        rendering.print_json_output(
+            rendering.torrent_add_to_dict(
+                plan,
+                outcomes,
+                dry_run=not applied,
+                category=category,
+                tags=validated_tags,
+                stopped=stopped,
+            )
+        )
+    else:
+        # `run_mutation` lists nothing when there is nothing to send, nor
+        # after a partial failure behind a confirmation.
+        if not plan.ready or (_incomplete() and not assume_yes):
+            rendering.print_torrent_add_sources(plan, outcomes)
+        rendering.print_torrent_add_outcome(plan, outcomes)
+
+    exit_if_no_targeted_matches(len(plan.ready))
+
+    if _incomplete():
+        raise typer.Exit(code=ExitCode.ERROR)
+
+
+def register(torrents_app: typer.Typer) -> None:
+    torrents_app.command(name="add")(add_torrents)

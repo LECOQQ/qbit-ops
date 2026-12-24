@@ -676,6 +676,27 @@ def test_a_backup_export_command_asks_each_version_once(
     ]
 
 
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_an_add_reads_three_times_and_sends_one_call_per_source(
+    configure_qbit_backend, torrents: int
+) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+    configure_qbit_backend(client=client)
+    magnets = [f"magnet:?xt=urn:btih:{digit * 40}" for digit in "de"]
+    options = ["--category", "linux", "--no-dry-run", "--yes"]
+
+    result = CliRunner().invoke(app, ["torrents", "add", *magnets, *options])
+
+    assert result.exit_code == 0
+    assert [name for name, _, _ in client.calls] == [
+        "torrents_info",
+        "torrents_categories",
+        "app_preferences",
+        "torrents_add",
+        "torrents_add",
+    ]
+
+
 def test_a_completion_probe_costs_two_calls(configure_qbit_backend) -> None:
     client = _library(torrents=60, embeds_trackers=True)
     configure_qbit_backend(

@@ -1,20 +1,22 @@
-"""Import `.torrent` files into qBittorrent via the WebUI API.
+"""Add torrents to qBittorrent: import `.torrent` sources, or add named ones.
 
-Sources: a single `.torrent` file, a directory of `.torrent` files, or a
-`.zip` archive of `.torrent` files. Never touches qBittorrent's own
-filesystem -- discovery and validation happen locally, then candidates
-are added through the client exactly like `trackers.py`'s plan/apply
-mutations. A `.zip` failing any structural safety check is rejected
-whole, never partially processed; an individual malformed `.torrent`
-inside an otherwise safe source only invalidates that one entry.
+Import reads a `.torrent` file, a directory or a `.zip` archive. A `.zip`
+failing any structural safety check is rejected whole; a malformed
+`.torrent` inside a safe source only invalidates that entry. `add` takes
+magnet links, http(s) URLs and `.torrent` files, and one bad source
+refuses them all. Links are sent as written: qbit-ops never fetches them.
 """
 
+import base64
+import ipaddress
 import re
+import stat
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from qbit_core.features.trackers import safe_server_text
 from qbit_core.qbit.client import failure_text
@@ -23,10 +25,16 @@ from qbit_core.qbit.protocols import QbitTorrentImportMutator
 from qbit_core.shared.bencode import BencodeError, decode_torrent
 
 __all__ = [
+    "AddOutcome",
+    "AddSource",
+    "TorrentAddPlan",
     "TorrentImportError",
     "TorrentImportPlan",
     "TorrentImportResult",
+    "apply_torrent_add",
     "apply_torrent_import",
+    "parse_add_sources",
+    "plan_torrent_add",
     "plan_torrent_import",
 ]
 
@@ -371,6 +379,7 @@ def apply_torrent_import(
     category: str | None = None,
     tags: Sequence[str] = (),
     paused: bool = True,
+    use_auto_torrent_management: bool | None = False,
 ) -> TorrentImportResult:
     """Add `plan.ready` via the WebUI API, chunked into grouped calls.
 
@@ -397,7 +406,7 @@ def apply_torrent_import(
                 category=category,
                 tags=list(tags) or None,
                 is_stopped=paused,
-                use_auto_torrent_management=False,
+                use_auto_torrent_management=use_auto_torrent_management,
             )
         except Exception as error:
             failed.extend(_refused(batch, _error_message(error, len(batch))))
@@ -512,3 +521,489 @@ def _read_answer(
         "which: not counted as imported"
     )
     return confirmed, [], _refused(rest, message)
+
+
+# --- torrents add --------------------------------------------------------
+
+_BTIH_HEX = re.compile(r"[0-9a-fA-F]{40}")
+_BTIH_BASE32 = re.compile(r"[A-Za-z2-7]{32}")
+# A SHA-256 multihash: code 0x12, length 0x20, then the digest.
+_BTMH = re.compile(r"1220([0-9a-fA-F]{64})")
+_PERCENT_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}")
+# A host label this long that mixes in digits reads as a key, not a name.
+_KEY_LABEL_LENGTH = 16
+_URL_SCHEMES = ("http", "https")
+
+
+@dataclass(frozen=True)
+class AddSource:
+    """One checked source of `torrents add`.
+
+    Every shown field is safe to print. `link` and `torrent` hold what is
+    sent to qBittorrent, announce URLs and passkeys included, so they stay
+    out of `repr`.
+    """
+
+    position: int
+    kind: str  # "magnet", "url" or "file"
+    name: str | None
+    host: str | None = None
+    info_hash: str | None = None
+    size: int | None = None
+    identities: frozenset[str] = frozenset()
+    link: str | None = field(default=None, repr=False)
+    torrent: TorrentImportCandidate | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class TorrentAddPlan:
+    """The side-effect-free plan of `torrents add`.
+
+    `present` holds the positions qBittorrent already has: they are never
+    sent. A URL's content is unknown until qBittorrent downloads it, so it
+    is never counted as present. `save_path` is where the torrents would
+    land, `None` when it cannot be told.
+    """
+
+    sources: tuple[AddSource, ...]
+    present: frozenset[int]
+    category_exists: bool | None
+    save_path: str | None
+    save_path_from: str
+
+    @property
+    def ready(self) -> tuple[AddSource, ...]:
+        return tuple(
+            source
+            for source in self.sources
+            if source.position not in self.present
+        )
+
+
+@dataclass(frozen=True)
+class AddOutcome:
+    """What qBittorrent answered for one source that was sent.
+
+    `status` is "added", "sent" (a URL it accepted and downloads itself),
+    "pending" or "failed".
+    """
+
+    position: int
+    status: str
+    message: str = ""
+
+
+class _BadSource(ValueError):
+    """Why one source is refused, without quoting it."""
+
+
+def _shown_name(name: str | None) -> str | None:
+    """A third-party name, or `None` when it could carry a URL or one of
+    its parameters."""
+    if not name or any(mark in name for mark in "/\\="):
+        return None
+    return None if _PERCENT_ESCAPE.search(name) else name
+
+
+def _identities(v1: str | None, v2: str | None) -> frozenset[str]:
+    """Every identifier qBittorrent may list a torrent under: v1, v2, and
+    v2 cut to the length of v1."""
+    found = {v1} if v1 else set[str]()
+    if v2:
+        found |= {v2, v2[:40]}
+    return frozenset(found)
+
+
+def _refuse_unprintable(value: str) -> None:
+    # A line break would slip a second link into the one request.
+    if any(char.isspace() or not char.isprintable() for char in value):
+        raise _BadSource(
+            "holds a space or a control character; percent-encode it"
+        )
+
+
+def _magnet_source(position: int, value: str) -> AddSource:
+    _refuse_unprintable(value)
+    scheme, mark, query = value.partition("?")
+    if scheme.lower() != "magnet:" or not mark:
+        raise _BadSource("is not a magnet link (magnet:?xt=...)")
+    v1: set[str] = set()
+    v2: set[str] = set()
+    name = None
+    for key, item in parse_qsl(query, keep_blank_values=True):
+        if key.lower() == "dn":
+            name = name or item
+            continue
+        if key.lower().partition(".")[0] != "xt":
+            continue
+        urn = unquote(item)
+        kind, digest = urn[:9].lower(), urn[9:]
+        if kind == "urn:btih:" and _BTIH_HEX.fullmatch(digest):
+            v1.add(digest.lower())
+        elif kind == "urn:btih:" and _BTIH_BASE32.fullmatch(digest):
+            v1.add(base64.b32decode(digest.upper()).hex())
+        elif kind == "urn:btmh:" and (match := _BTMH.fullmatch(digest)):
+            v2.add(match.group(1).lower())
+        elif kind in ("urn:btih:", "urn:btmh:"):
+            raise _BadSource("has a malformed info hash")
+    if not v1 and not v2:
+        raise _BadSource("has no v1 or v2 info hash (xt=urn:btih: or btmh:)")
+    if len(v1) > 1 or len(v2) > 1:
+        raise _BadSource("has two different info hashes of the same version")
+    first, second = next(iter(v1), None), next(iter(v2), None)
+    return AddSource(
+        position=position,
+        kind="magnet",
+        name=_shown_name(name),
+        info_hash=first or second,
+        identities=_identities(first, second),
+        link=value,
+    )
+
+
+def _shown_host(host: str) -> str:
+    """The host alone, a label that reads as a key masked."""
+    if ":" in host:
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            raise _BadSource("has a malformed host") from None
+        return f"[{host}]"
+    if not all(char.isalnum() or char in "._-" for char in host):
+        raise _BadSource("has a malformed host")
+    return ".".join(
+        (
+            "***"
+            if len(label) >= _KEY_LABEL_LENGTH
+            and any(char.isdigit() for char in label)
+            else label
+        )
+        for label in host.split(".")
+    )
+
+
+def _url_source(position: int, value: str) -> AddSource:
+    _refuse_unprintable(value)
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        _ = parts.port  # raises on a port that is not a number
+    except ValueError:  # its message quotes the URL
+        raise _BadSource("is not a well-formed URL") from None
+    if parts.scheme not in _URL_SCHEMES:
+        raise _BadSource("is a URL that is neither http nor https")
+    if not host:
+        raise _BadSource("is a URL without a host")
+    # An unencoded "/" in a password moves the rest of the credentials, and
+    # part of them would read as the host.
+    if "@" in parts.path + parts.query + parts.fragment:
+        raise _BadSource("has an @ after its host; write it %40")
+    return AddSource(
+        position=position,
+        kind="url",
+        name=None,
+        host=_shown_host(host),
+        link=value,
+    )
+
+
+def _content_size(info: Mapping[bytes, Any]) -> int | None:
+    """Total size of the files in `info`, or `None` if it cannot be told."""
+    sizes: list[Any] = []
+    if b"length" in info:
+        sizes.append(info[b"length"])
+    elif isinstance(files := info.get(b"files"), list):
+        for item in files:
+            if not isinstance(item, dict):
+                return None
+            attr = item.get(b"attr")
+            if isinstance(attr, bytes) and b"p" in attr:  # BEP 47 padding
+                continue
+            sizes.append(item.get(b"length"))
+    else:
+        # BEP 52 file tree: a file is the mapping held under the b"" key.
+        nodes: list[Any] = [info.get(b"file tree")]
+        while nodes:
+            node = nodes.pop()
+            if not isinstance(node, dict) or not node:
+                return None
+            for key, child in node.items():
+                if key == b"" and isinstance(child, dict):
+                    sizes.append(child.get(b"length"))
+                else:
+                    nodes.append(child)
+    if not all(isinstance(size, int) and size >= 0 for size in sizes):
+        return None
+    return sum(sizes)
+
+
+def _file_source(position: int, value: str) -> AddSource:
+    # No message here quotes `value`: a mistyped URL lands in this branch.
+    path = Path(value)
+    try:
+        status = path.stat()
+    except (OSError, ValueError):
+        raise _BadSource(
+            "is not an existing file (a URL starts with http:// or https://, "
+            "a magnet link with magnet:?)"
+        ) from None
+    if not stat.S_ISREG(status.st_mode):
+        raise _BadSource("is a directory or a special file, not a .torrent")
+    if path.suffix.lower() != ".torrent":
+        raise _BadSource("is not a .torrent file")
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(MAX_TORRENT_FILE_SIZE + 1)
+    except OSError as error:
+        raise _BadSource(f"cannot be read ({error.strerror})") from None
+    if len(data) > MAX_TORRENT_FILE_SIZE:
+        raise _BadSource("exceeds the maximum torrent size")
+    try:
+        decoded = decode_torrent(data)
+    except ValueError:  # its message quotes bytes of the file
+        raise _BadSource("is not a valid .torrent file") from None
+    info = decoded.root[b"info"]
+    v2 = decoded.info_hash_v2
+    v1 = decoded.info_hash if v2 is None or b"pieces" in info else None
+    name = _extract_display_name(decoded.root)
+    return AddSource(
+        position=position,
+        kind="file",
+        name=_shown_name(name) or _shown_name(path.name),
+        info_hash=v1 or v2,
+        size=_content_size(info),
+        identities=_identities(v1, v2),
+        torrent=TorrentImportCandidate(
+            source_name=f"argument {position}",
+            torrent_bytes=data,
+            info_hash=decoded.info_hash,
+            display_name=name,
+        ),
+    )
+
+
+def _add_source(position: int, value: str) -> AddSource:
+    # Magnet first: its unencoded trackers hold "://" too.
+    if value.lower().startswith("magnet:"):
+        return _magnet_source(position, value)
+    if "://" in value:
+        return _url_source(position, value)
+    return _file_source(position, value)
+
+
+def parse_add_sources(values: Sequence[str]) -> tuple[AddSource, ...]:
+    """Check every source of `torrents add` before any API call.
+
+    Raises `TorrentImportError` naming each bad source by its position,
+    never by its text: a bad one may still hold a passkey.
+    """
+    sources: list[AddSource] = []
+    problems: list[str] = []
+    seen: dict[str, int] = {}
+    for position, value in enumerate(values, start=1):
+        try:
+            source = _add_source(position, value)
+        except _BadSource as error:
+            problems.append(f"argument {position} {error}")
+            continue
+        keys = source.identities or frozenset({source.link or ""})
+        first = next((seen[key] for key in keys if key in seen), None)
+        if first is not None:
+            problems.append(
+                f"argument {position} is the same torrent as argument {first}"
+            )
+            continue
+        seen.update(dict.fromkeys(keys, position))
+        sources.append(source)
+    if problems:
+        raise TorrentImportError("Nothing added: " + "; ".join(problems))
+    return tuple(sources)
+
+
+def _text_of(mapping: Any, key: str) -> str | None:
+    value = mapping.get(key) if isinstance(mapping, Mapping) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _is_absolute(path: str) -> bool:
+    return PurePosixPath(path).is_absolute() or bool(
+        PureWindowsPath(path).drive
+    )
+
+
+def _resolve_save_path(
+    client: Any,
+    category: str | None,
+    categories: Mapping[str, Any],
+) -> tuple[str | None, str]:
+    """Where qBittorrent puts a torrent added without a save path, and why."""
+    preferences = client.app_preferences()
+    automatic = preferences.get("auto_tmm_enabled")
+    if not isinstance(automatic, bool):
+        return None, "unknown"
+    default = _text_of(preferences, "save_path")
+    by_category = automatic or (
+        preferences.get("use_category_paths_in_manual_mode") is True
+    )
+    if not category or not by_category:
+        return default, (
+            "automatic management" if automatic else "default folder"
+        )
+    own = _text_of(categories.get(category), "savePath")
+    if own and _is_absolute(own):
+        return own, "category"
+    # A subcategory without its own path may inherit a parent's: not told.
+    parts = category.split("/")
+    inherits = not own and any(
+        _text_of(categories.get("/".join(parts[:end])), "savePath")
+        for end in range(1, len(parts))
+    )
+    if default is None or inherits:
+        return None, "unknown"
+    separator = "\\" if PureWindowsPath(default).drive else "/"
+    return default.rstrip("/\\") + separator + (own or category), "category"
+
+
+def plan_torrent_add(
+    client: Any,
+    sources: Sequence[AddSource],
+    *,
+    category: str | None = None,
+    save_path: str | None = None,
+) -> TorrentAddPlan:
+    """Compare checked `sources` with qBittorrent and tell where they land.
+
+    No mutation. At most three reads: the torrent list, the categories when
+    one is asked, the preferences when no save path is given.
+    """
+    known: set[str] = set()
+    for torrent in client.torrents_info():
+        for name in ("hash", "infohash_v1", "infohash_v2"):
+            known.add(get_field_as_string(torrent, name).lower())
+    known.discard("")
+    categories: Mapping[str, Any] = (
+        client.torrents_categories() if category else {}
+    )
+    if save_path:
+        resolved, source_of_path = save_path, "as asked"
+    else:
+        resolved, source_of_path = _resolve_save_path(
+            client, category, categories
+        )
+    return TorrentAddPlan(
+        sources=tuple(sources),
+        present=frozenset(
+            source.position for source in sources if source.identities & known
+        ),
+        category_exists=category in categories if category else None,
+        save_path=resolved,
+        save_path_from=source_of_path,
+    )
+
+
+def _link_error(error: Exception) -> str:
+    """Why a link was not added. Never the server's own text: it can quote
+    the link."""
+    status = getattr(error, "http_status_code", None)
+    if status == 409:
+        return "not added (HTTP 409): refused, or already there"
+    if isinstance(status, int):
+        return f"refused by qBittorrent (HTTP {status})"
+    if isinstance(error, OSError):
+        return (
+            f"no answer from qBittorrent ({type(error).__name__}): "
+            "it may or may not have been added"
+        )
+    return f"not added ({type(error).__name__})"
+
+
+def _link_outcome(source: AddSource, answer: object) -> AddOutcome:
+    text = answer.strip() if isinstance(answer, str) else None
+    if text == "Ok.":
+        status = "sent" if source.kind == "url" else "added"
+        return AddOutcome(source.position, status)
+    refused = AddOutcome(source.position, "failed", "refused by qBittorrent")
+    if text == "Fails.":
+        return refused
+    if isinstance(answer, Mapping):
+        counts = tuple(
+            _count(answer, f"{key}_count")
+            for key in ("success", "pending", "failure")
+        )
+        if counts == (1, 0, 0):
+            return AddOutcome(source.position, "added")
+        if counts == (0, 1, 0):
+            # A URL is always pending: qBittorrent downloads it afterwards.
+            status = "sent" if source.kind == "url" else "pending"
+            return AddOutcome(source.position, status)
+        if counts == (0, 0, 1):
+            return refused
+    return AddOutcome(
+        source.position,
+        "failed",
+        "unreadable answer from qBittorrent: not counted as added",
+    )
+
+
+def apply_torrent_add(
+    client: QbitTorrentImportMutator,
+    plan: TorrentAddPlan,
+    *,
+    save_path: str | None = None,
+    category: str | None = None,
+    tags: Sequence[str] = (),
+    stopped: bool = False,
+) -> tuple[AddOutcome, ...]:
+    """Send `plan.ready`, one call per source so each answer has its source.
+
+    `save_path` is the one the user asked for, not `plan.save_path`: given,
+    automatic management is turned off so that it wins; absent, neither is
+    sent and qBittorrent decides.
+    """
+    automatic = False if save_path else None
+    outcomes: list[AddOutcome] = []
+    for source in plan.ready:
+        if source.torrent is not None:
+            result = apply_torrent_import(
+                client,
+                TorrentImportPlan(
+                    discovered=1,
+                    candidates=(source.torrent,),
+                    ready=(source.torrent,),
+                    existing_hashes=(),
+                    duplicate_hashes=(),
+                    invalid_entries=(),
+                ),
+                save_path=save_path,
+                category=category,
+                tags=tags,
+                paused=stopped,
+                use_auto_torrent_management=automatic,
+            )
+            if result.failed:
+                outcomes.append(
+                    AddOutcome(
+                        source.position, "failed", result.failed[0].message
+                    )
+                )
+            else:
+                status = "pending" if result.pending_hashes else "added"
+                outcomes.append(AddOutcome(source.position, status))
+            continue
+        assert source.link is not None
+        try:
+            answer = client.torrents_add(
+                urls=[source.link],
+                save_path=save_path,
+                category=category,
+                tags=list(tags) or None,
+                is_stopped=stopped,
+                use_auto_torrent_management=automatic,
+            )
+        except Exception as error:
+            outcomes.append(
+                AddOutcome(source.position, "failed", _link_error(error))
+            )
+            continue
+        outcomes.append(_link_outcome(source, answer))
+    return tuple(outcomes)
