@@ -1120,7 +1120,9 @@ qbit-ops backup restore export.json --no-dry-run --yes
   replaced atomically; an existing file or symlink at that path is
   replaced, and a failure leaves no partial file. Only the counts and
   the path go to stdout. A table cannot be written to a file, so
-  `--format table` with `--output` is refused.
+  `--format table` with `--output` is refused. A destination that is a
+  folder, or whose folder is missing or not writable, is refused before
+  any request.
 - 🖥️ `backup export --format json` still prints the full export to
   stdout; redirecting it creates the file with your default
   permissions, so prefer `--output` (on Windows, either way the file
@@ -1152,16 +1154,25 @@ qbit-ops backup diff before.json after.json
 qbit-ops backup diff before.json after.json --format json
 ```
 
-- 🎯 **It compares trackers only**: which torrents (by hash) each file
-  holds, the active trackers of each torrent present in both, and the
-  per-tracker torrent counts. A difference in category, tags or name is
-  not seen, so two exports that differ only there report `identical`.
+- 🎯 It compares which torrents (by hash) each file holds; for each
+  torrent present in both, its active trackers, category and tags (the
+  order of tags does not count); and the per-tracker torrent counts.
+  Names are not compared, nor are categories that no torrent uses.
+- ❓ A category or tags that a file does not record, as in a tracker
+  export or an older file, are **unknown** for that torrent: neither
+  identical nor changed. When nothing else differs, the report says it
+  could not compare everything, and JSON has `summary.identical: null`.
+- 🧾 JSON and JSONL carry `category_changes` (`baseline`, `target`; `""`
+  is no category) and `tag_changes` (`added`, `removed`), with their
+  counts and `category_unknown` / `tags_unknown` under `summary`.
+  `changed_torrents` still lists tracker changes only.
 - 📄 It accepts the JSON file of `backup export` or of a tracker export:
-  an object with a `torrents` list, a `tags` list of strings per torrent
-  when present, and a `tracker_usage` object when present.
-- 🚦 Exit code `0` when identical, `2` when they differ, `1` when a file is
-  missing or not a valid export. A file without read permission is also
-  refused with `2`.
-- 🔑 Tracker identities are shown as `host[:port]` in every format.
-  `--reveal-sensitive` shows the raw announce URLs instead, passkeys
-  included: keep that output like a password.
+  a UTF-8 (no BOM) object with a `torrents` list; per torrent, when
+  present, a `category` string and a `tags` list of strings; and a
+  `tracker_usage` object when present.
+- 🚦 Exit code `0` when no difference is found, `2` when the exports
+  differ, `1` when a file is missing or not a valid export. A file
+  without read permission is refused with `4`.
+- 🔑 Tracker identities are shown as `host[:port]` in every format, and
+  a URL inside a category or tag name is hidden. `--reveal-sensitive`
+  shows both raw, passkeys included: keep that output like a password.
