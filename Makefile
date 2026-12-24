@@ -23,6 +23,7 @@ COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 # Declared apart so the long list below stays untouched; every .PHONY line counts.
 .PHONY: vulns image image-scan check-versions template-update lock test-fast
 .PHONY: site site-serve
+.PHONY: test-newest-python
 .PHONY: format-check typecheck arch-check deps-outdated deps-outdated-all deps-update deps-audit image-multiarch test-docker
 .PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-translation check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-record demo-beautify demo-down demo-doctor
 
@@ -377,9 +378,37 @@ CHECK_TARGETS := sync lint format-check typecheck check-shell check-version chec
 check: $(CHECK_TARGETS) test ## qa: Run all required quality checks (full TUI suite, no Docker) -- the push/PR gate
 
 check-fast: $(CHECK_TARGETS) test-fast ## qa: Fast local checkpoint: the same gates as `check`, minus the TUI block (not a substitute for `make check`)
+	@printf 'check-fast skipped the TUI tests (make test-tui, or make check) and the Docker, network, image and install tests.\n'
 
 test-fast: ## qa: Run the hermetic tests that are neither TUI, Docker, network, image nor install
 	@$(PY) pytest $(PYTEST_PARALLEL) -m "not tui and not docker and not network and not image and not install"
+
+# The newest Python the project supports, the one the image ships and CI runs.
+# Its virtualenv sits inside `.venv/`, which Git and the scanners already leave
+# out, so the usual environment is not switched.
+PYTHON_NEWEST ?= python$(shell cat .python-version)
+NEWEST_VENV = $(CURDIR)/.venv/newest-python
+TESTS ?=
+
+test-newest-python: ## qa: Run the test files changed since origin/main on the newest supported Python (TESTS=... to choose)
+	@$(PYTHON_NEWEST) -c '' >/dev/null 2>&1 || { \
+		printf 'MISSING: $(PYTHON_NEWEST), the newest Python the project supports. Install it yourself (your package manager, or `uv python install`), or name it with PYTHON_NEWEST=/path/to/python. This target downloads no interpreter.\n' >&2; \
+		exit 1; \
+	}
+	@tests="$(TESTS)"; \
+	if [ -z "$$tests" ]; then \
+		base="$$(git merge-base origin/main HEAD)"; \
+		tests="$$({ git diff --name-only --diff-filter=d "$$base" -- 'tests/*test_*.py'; \
+			git ls-files --others --exclude-standard -- 'tests/*test_*.py'; } | sort -u)"; \
+	fi; \
+	if [ -z "$$tests" ]; then \
+		printf 'NOTHING RUN: no test file changed since origin/main. Name them: make test-newest-python TESTS="tests/test_x.py".\n'; \
+		exit 0; \
+	fi; \
+	$(PYTHON_NEWEST) -m venv "$(NEWEST_VENV)"; \
+	VIRTUAL_ENV="$(NEWEST_VENV)" poetry install --extras "tui mcp" --no-interaction; \
+	"$(NEWEST_VENV)/bin/python" -m pytest $(PYTEST_PARALLEL) \
+		-m "not docker and not network and not image and not install" $$tests
 
 test-tui: sync ## qa: Run the complete TUI suite (mutation lifecycle, concurrency, security, audit) -- never touches qBittorrent or Docker
 	@$(PY) pytest $(PYTEST_PARALLEL) tests/test_tui_app.py tests/test_tui_architecture.py tests/test_tui_bulk_mutation_audit.py tests/test_tui_cli.py tests/test_tui_dots.py tests/test_tui_gallery.py tests/test_tui_overview_model.py tests/test_tui_overview_windows.py tests/test_profile_tui_table.py tests/test_tui_security.py tests/test_tui_server_text.py tests/test_tui_setup.py tests/test_tui_state.py tests/test_tui_table_performance.py tests/test_tui_value_form.py
