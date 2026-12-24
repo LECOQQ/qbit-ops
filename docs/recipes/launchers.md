@@ -64,10 +64,13 @@ name=$2
 
 case $action in
 status) exec qbit-ops status --format bar ;;
-search) exec qbit-ops torrents search "$name" ;;
+search) exec qbit-ops torrents search -- "$name" ;;
 esac
 
 [ -n "$name" ] || { echo "Type part of a name."; exit 1; }
+# The action refuses a blank name and a list does not: let it judge first.
+judged=$(qbit-ops torrents "$action" --name-contains "$name") ||
+  { printf '%s\n' "$judged"; exit 1; }
 picked=$(qbit-ops torrents list --name-contains "$name" --format lines) || exit 1
 preview=$(printf '%s\n' "$picked" |
   qbit-ops torrents "$action" --hashes-from -) || exit 1
@@ -92,7 +95,7 @@ prints the [JSON that Alfred reads](https://www.alfredapp.com/help/workflows/inp
 
 ```sh
 PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-qbit-ops torrents search "$1" --format json |
+qbit-ops torrents search --format json -- "$1" |
   jq --arg status "$(qbit-ops status --format bar)" '{items: ([.matches[] | {
     title: .name,
     subtitle: "\(.state), \(.progress * 100 | floor)%",
@@ -133,6 +136,7 @@ $picked = qbit-ops torrents list --format lines |
     Out-GridView -Title "Torrents to $Action" -PassThru
 if (-not $picked) { return }
 $picked | qbit-ops torrents $Action --hashes-from - --verbose
+if ($LASTEXITCODE -ne 0) { return }
 if ((Read-Host "Apply? (y/N)") -eq "y") {
     $picked | qbit-ops torrents $Action --hashes-from - --no-dry-run --yes
 }
