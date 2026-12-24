@@ -78,7 +78,8 @@ qbit-ops trackers status --tracker tracker.example
 Write the port too if the announce URL has one: `tracker.example:6969`.
 
 A typo in the new key? Run the command again, with the mistyped key as the
-old one. Refused because one key holds the other? Give the
+old one: copy it from the Trackers tab of one of those torrents. Refused
+because one key holds the other? Give the
 [URL shape](#-one-url-shape-only) instead.
 
 ## 🎯 One URL shape only

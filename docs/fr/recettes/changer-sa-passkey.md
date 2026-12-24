@@ -84,7 +84,8 @@ qbit-ops trackers status --tracker tracker.example
 Écrivez aussi le port si l'URL d'annonce en a un : `tracker.example:6969`.
 
 Une faute de frappe dans la nouvelle clé ? Relancez la commande en donnant
-la clé mal tapée comme ancienne. Refusé parce qu'une clé contient l'autre ?
+la clé mal tapée comme ancienne. Vous la recopiez depuis l'onglet Trackers
+d'un de ces torrents. Refusé parce qu'une clé contient l'autre ?
 Donnez plutôt la [forme de l'URL](#-une-seule-forme-durl).
 
 ## 🎯 Une seule forme d'URL
