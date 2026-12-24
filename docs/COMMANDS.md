@@ -129,10 +129,12 @@ other.
 `qbit-ops tui` shows the same form when qbit-ops is not configured yet,
 writes through the same path, then opens on the library. `ctrl+o`
 reopens that form at any point to point the running TUI at a different
-instance, with no restart needed. `init` and the TUI form refuse a
-connection that the shell's host contradicts: when an exported `QBIT_HOST`
-names another instance than the host typed, nothing is tested or written,
-and they say to unset it.
+instance, with no restart needed. Saving replaces the whole file: a proxy,
+a `NO_PROXY` or a certificate authority written in it is removed, and the
+next login no longer uses it. Write it back, or export it in the shell.
+`init` and the TUI form refuse a connection that the shell's host
+contradicts: when an exported `QBIT_HOST` names another instance than the
+host typed, nothing is tested or written, and they say to unset it.
 
 When qBittorrent refuses the login (wrong credentials, or a banned
 address), the TUI stops logging in, names the cause in its banner and
