@@ -413,8 +413,7 @@ test-newest-python: ## qa: Run the test files changed since origin/main on the n
 		exit 0; \
 	fi; \
 	$(PYTHON_NEWEST) -m venv --clear "$(NEWEST_VENV)"; \
-	VIRTUAL_ENV="$(NEWEST_VENV)" CONDA_DEFAULT_ENV= POETRY_VIRTUALENVS_IN_PROJECT=false \
-		POETRY_VIRTUALENVS_PATH="$(NEWEST_VENV)/envs" \
+	VIRTUAL_ENV="$(NEWEST_VENV)" CONDA_DEFAULT_ENV= POETRY_VIRTUALENVS_PATH="$(NEWEST_VENV)/envs" \
 		poetry install --extras "tui mcp" --no-interaction; \
 	"$(NEWEST_VENV)/bin/python" -m pytest $(PYTEST_PARALLEL) \
 		-m "not docker and not network and not image and not install" $$tests
