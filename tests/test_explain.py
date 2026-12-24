@@ -1354,7 +1354,7 @@ _INCOMPLETE = "/downloads/incomplete"
     ids=["content_path", "download_path", "neither", "malformed"],
 )
 def test_missing_files_of_an_unfinished_torrent_name_no_final_folder(
-    paths: dict[str, object], named: str | None
+    paths: dict[str, Any], named: str | None
 ) -> None:
     finding = _finding(
         _client(
