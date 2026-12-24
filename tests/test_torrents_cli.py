@@ -710,9 +710,7 @@ def test_delete_says_which_kept_torrents_use_a_file(
         client.files_by_hash[torrent["hash"]] = names
     configure_qbit_backend(client=client)
 
-    result = runner.invoke(
-        app, [*_WITH_DATA, *verbose], env={"COLUMNS": "200"}
-    )
+    result = runner.invoke(app, [*_WITH_DATA, *verbose], env={"COLUMNS": "200"})
 
     (line,) = [
         value
