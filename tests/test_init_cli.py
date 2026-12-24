@@ -7,6 +7,8 @@ terminal or reaches a real instance.
 
 from __future__ import annotations
 
+import io
+import re
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,6 +22,7 @@ from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
 from qbit_core.errors import QbitConnectionError
 from qbit_core.features.connection_setup import ENV_FILE_MODE
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
 from qbit_ops.config import (
@@ -627,3 +630,24 @@ def test_the_repository_notice_is_printed_last_after_any_warning(
         < result.output.index("takes precedence")
         < result.output.index(REPOSITORY_URL)
     )
+
+
+def test_the_spinner_keeps_the_brackets_of_an_ipv6_host(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spinner = io.StringIO()
+    monkeypatch.setattr(
+        rendering,
+        "err_console",
+        rendering._SafeConsole(file=spinner, force_terminal=True, width=200),
+    )
+    _answer_prompts(monkeypatch, hosts=["http://[fd00::1]:8080"])
+    _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init"])
+
+    assert result.exit_code == 0, result.output
+    shown = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", spinner.getvalue())
+    assert "Testing http://[fd00::1]:8080..." in shown
