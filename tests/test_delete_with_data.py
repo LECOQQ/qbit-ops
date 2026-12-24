@@ -730,6 +730,20 @@ def test_a_crowded_folder_counts_every_kept_torrent_once() -> None:
     } == {(30, True)}
 
 
+def test_a_plan_keeping_the_data_carries_no_override() -> None:
+    client = _client([_torrent(A, "/data/film")])
+
+    plan = plan_bulk_torrent_action(
+        client,
+        "delete",
+        torrent_hash=A,
+        delete_files=False,
+        delete_shared_files=True,
+    )
+
+    assert plan.delete_shared_files is False
+
+
 def test_the_override_is_passed_to_the_read_before_deleting() -> None:
     client = _client([_torrent(A, "/data/film"), _torrent(B, "/data/film")])
     plan = _plan(client, A, override=True)
@@ -768,8 +782,10 @@ def test_a_sharer_in_a_large_and_a_small_set_counts_once() -> None:
     sharers = [f"{index:040x}" for index in range(25)]
     client = _client([_loose(A), *(_loose(value) for value in sharers)])
     client.files_by_hash.update(
-        {value: ["x/a", "y/b"] if index < 2 else ["x/a"]
-         for index, value in enumerate(sharers)}
+        {
+            value: ["x/a", "y/b"] if index < 2 else ["x/a"]
+            for index, value in enumerate(sharers)
+        }
     )
     client.files_by_hash[A] = ["x/a", "y/b"]
 
