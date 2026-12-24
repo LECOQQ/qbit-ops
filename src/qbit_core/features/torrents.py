@@ -22,7 +22,7 @@ from qbit_core.features.trackers import (
     describe_tracker_url,
     has_tracker_host,
     normalize_tracker_host,
-    sanitize_tracker_text,
+    tracker_message_sanitizer,
 )
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import (
@@ -1484,6 +1484,8 @@ def get_safe_tracker_details(trackers: Any) -> list[dict[str, Any]]:
     value.
     """
     tracker_details: list[dict[str, Any]] = []
+    trackers = list(trackers)
+    sanitize = tracker_message_sanitizer(trackers)
 
     for tracker in trackers:
         tracker_url = get_field_as_string(tracker, "url")
@@ -1494,7 +1496,7 @@ def get_safe_tracker_details(trackers: Any) -> list[dict[str, Any]]:
         raw_status = get_raw_tracker_status(tracker)
         health, enabled = classify_raw_tracker_status(raw_status)
         raw_message = get_field_as_string(tracker, "msg")
-        message = sanitize_tracker_text(raw_message) if raw_message else None
+        message = sanitize(raw_message) if raw_message else None
 
         tracker_details.append(
             {
