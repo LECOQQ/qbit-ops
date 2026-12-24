@@ -1,4 +1,4 @@
-<!-- translates: README.md dc1831408692 -->
+<!-- translates: README.md 09bf09f43363 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -130,7 +130,9 @@ l'utilisateur et le mot de passe, ou la clé d'API, avec l'hôte. La casse du no
 d'hôte, une barre finale et des identifiants dans l'adresse ne font pas une
 autre instance. Le schéma et le port, eux, comptent tels qu'ils sont écrits :
 `127.0.0.1:8080` et `http://127.0.0.1:8080` ne sont pas la même. Un
-fichier sans hôte prend celui que le shell donne.
+fichier sans hôte prend celui que le shell donne. Une ligne d'hôte vide, ou
+illisible, ne fait pas un fichier sans hôte : quand le shell en exporte un, ce
+fichier est laissé de côté.
 
 Ensuite :
 
