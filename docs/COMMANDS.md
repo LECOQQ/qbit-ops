@@ -131,6 +131,8 @@ When the saved address holds credentials, a query or a fragment, the
 form shows it without them and says in one line that part of the address
 is not kept: put it back in the address if needed. An address that cannot
 be shown leaves the host field empty, and the form asks for it again.
+When the proposed host comes from the `.env` in the current folder, the
+form says that too.
 `enter` in any field tests and saves, like the button.
 An internal error stops the TUI from refreshing: the banner says so,
 Apply and `ctrl+o` are withdrawn, and restarting is the way out.
