@@ -8,6 +8,7 @@ how it was quoted.
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from pathlib import Path
@@ -331,6 +332,53 @@ def test_a_failing_fchmod_still_fails_the_write(
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a user that file modes restrict",
+)
+@pytest.mark.parametrize("missing", ["", "sub"], ids=["beside", "parent"])
+def test_a_folder_that_cannot_be_written_to_is_named(
+    tmp_path: Path, missing: str
+) -> None:
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    target = folder / missing / ".env"
+    folder.chmod(0o500)
+
+    try:
+        with pytest.raises(PermissionError) as raised:
+            write_connection_env_file(target, _config(), force=True)
+    finally:
+        folder.chmod(0o700)
+
+    said = str(raised.value)
+    assert f"{folder} " in said and "QBIT_HOST" in said
+    assert ".qbit-ops-env-" not in said and "secret" not in said
+
+
+@pytest.mark.parametrize("code", [errno.EBUSY, errno.EXDEV])
+def test_a_file_that_cannot_be_replaced_is_said_with_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """What `rename` answers for a file mounted on its own."""
+    target = tmp_path / ".env"
+    target.write_text("QBIT_HOST=old\n", encoding="utf-8")
+
+    def refuse(source: str, destination: str) -> None:
+        raise OSError(code, os.strerror(code), source, None, destination)
+
+    monkeypatch.setattr("qbit_core.shared.private_file.os.replace", refuse)
+
+    with pytest.raises(OSError) as raised:
+        write_connection_env_file(target, _config(), force=True)
+
+    said = str(raised.value)
+    assert f"{tmp_path} " in said and "QBIT_HOST" in said
+    assert ".qbit-ops-env-" not in said
+    assert list(tmp_path.iterdir()) == [target]
+    assert target.read_text(encoding="utf-8") == "QBIT_HOST=old\n"
+
+
 def test_a_symlinked_env_file_stays_a_symlink_and_its_target_is_written(
     tmp_path: Path,
 ) -> None:
@@ -363,9 +411,11 @@ def test_a_symlink_that_loops_is_an_os_error_not_a_crash(
         loop.symlink_to(other)
         other.symlink_to(loop)
 
-    with pytest.raises(OSError, match="loop of symbolic links"):
+    with pytest.raises(OSError, match="loop of symbolic links") as raised:
         write_connection_env_file(loop, _config(), force=True)
 
+    # `init` puts the path before it: said once there.
+    assert str(loop) not in str(raised.value)
     assert loop.is_symlink()
     assert not loop.is_file()
 
