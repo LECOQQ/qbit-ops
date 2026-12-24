@@ -6,6 +6,7 @@ import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from textual.widgets import Static
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
@@ -421,6 +422,7 @@ async def test_apply_on_the_screen_clears_the_marker_of_every_field() -> None:
         system_clipboard_copy=lambda _text: True,
     )
     still_pending = []
+    rewritten = []
     async with app.run_test(size=(160, 50)) as pilot:
         screen = FiltersScreen(TorrentFilter())
         await app.push_screen(screen)
@@ -439,5 +441,38 @@ async def test_apply_on_the_screen_clears_the_marker_of_every_field() -> None:
                 pane_has_pending_edits(p, draft, applied) for p in PANE_NAMES
             ):
                 still_pending.append(name)
+            if getattr(draft, name) != typed:
+                rewritten.append(name)
 
     assert still_pending == []
+    assert rewritten == []
+
+
+async def test_the_footer_counts_edited_fields_not_sections() -> None:
+    app = QbitOpsTuiApp(
+        client_factory=FakeQbitClient,
+        host="http://localhost:8080",
+        refresh_interval=3600,
+        system_clipboard_copy=lambda _text: True,
+    )
+    async with app.run_test(size=(160, 50)) as pilot:
+        screen = FiltersScreen(TorrentFilter())
+        await app.push_screen(screen)
+        panel = screen.query_one(FiltersPanel)
+        footer = screen.query_one(".f-pending", Static)
+        for edited, expected in (
+            (("ratio_min",), "* 1 edit not applied"),
+            (("ratio_min", "ratio_max"), "* 2 edits not applied"),
+            (
+                ("ratio_min", "ratio_max", "name_contains"),
+                "* 3 edits not applied",
+            ),
+            ((), ""),
+        ):
+            panel.draft = FiltersDraft()
+            for name in edited:
+                setattr(panel.draft, name, "1")
+            panel._write_draft_to_widgets()
+            await pilot.pause()
+
+            assert str(footer.content) == expected, edited
