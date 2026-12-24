@@ -328,10 +328,60 @@ def test_qbit_ops_help_works_from_a_built_wheel(tmp_path: Path) -> None:
 # Every terminal write takes a form the guard can read; anything else is
 # refused. Text is printed literally on a Rich console (`literal(...)`),
 # and control characters are made visible on a plain line.
+#
+# The libraries that write to a terminal are closed by their imports:
+# `cli/` takes from them the names below and nothing else. A new name is
+# added here together with the guard case that reads its writes.
+
+_RICH_IMPORTS = {
+    "rich.cells": {"cell_len"},
+    "rich.console": {"Console", "Group", "RenderableType"},
+    "rich.live": {"Live"},
+    "rich.progress": {
+        "BarColumn",
+        "MofNCompleteColumn",
+        "Progress",
+        "SpinnerColumn",
+        "TextColumn",
+        "TimeElapsedColumn",
+    },
+    "rich.prompt": {"Confirm", "Prompt"},
+    "rich.segment": {"Segment"},
+    "rich.table": {"Table"},
+    "rich.text": {"Text"},
+}
+# What `cli/` reads on a library imported whole.
+_LIBRARY_ATTRIBUTES: dict[str, set[str]] = {
+    "typer": {
+        "Argument",
+        "BadParameter",
+        "Context",
+        "Exit",
+        "Option",
+        "Typer",
+        "echo",
+    },
+    "click": set(),
+}
+# Apart from the rich names above, nothing is taken by name from these
+# modules; only those of _WHOLE_IMPORTS are imported whole.
+_CLOSED_MODULES = frozenset(
+    "rich typer click sys os builtins importlib logging getpass "
+    "warnings".split()
+)
+_WHOLE_IMPORTS = frozenset({"os", "sys", "typer"})
+# Names no module of qbit-ops passes on to another.
+_LIBRARY_NAMES = frozenset().union(
+    {"rich", "typer", "click", "sys"}, *_RICH_IMPORTS.values()
+)
+# Calls that write their text to stderr as it is when the command ends.
+_ENDINGS = frozenset(
+    {"typer.BadParameter", "typer.Exit", "sys.exit", "SystemExit"}
+)
 
 _WRITER_METHODS = frozenset(
     "print echo secho ask input status log rule out print_json print_exception "
-    "write writelines add_task add_row add_column update".split()
+    "write writelines add_task add_row add_column update track".split()
 )
 _WRITER_NAMES = frozenset(
     "print input Console Table TextColumn Group Live Progress".split()
@@ -358,31 +408,37 @@ _COLUMNS = frozenset(
 _TRUSTED_NAMES = frozenset(
     {"literal", "_highlighted", "Text", "make_control_characters_visible"}
 )
-# (file, function, call): the writes no general form covers.
-_EXACT_WRITES = frozenset(
-    {
-        ("app.py", "_print_version", "typer.echo(_project_identity())"),
-        ("app.py", "main", "typer.echo(_project_identity())"),
-        (
-            "rendering.py",
-            "print_csv_rows",
-            "typer.echo(buffer.getvalue(), nl=False)",
-        ),
-        (
-            "rendering.py",
-            "print_error",
-            "err_console.print(_highlighted(Text.assemble(('✗ ERROR', "
-            "'bold red'), ' ', literal(sanitize_tracker_text(message), "
-            "keep_layout=keep_layout))))",
-        ),
-        (
-            "rendering.py",
-            "prompt_line",
-            "Prompt.ask(literal(label, 'prompt'), console=err_console, "
-            "default=default)",
-        ),
-    }
-)
+# (file, function, call): the writes no general form covers, and why.
+_EXACT_WRITES = {
+    (
+        "app.py",
+        "_print_version",
+        "typer.echo(_project_identity())",
+    ): "the name and version qbit-ops ships",
+    (
+        "app.py",
+        "main",
+        "typer.echo(_project_identity())",
+    ): "the name and version qbit-ops ships",
+    (
+        "rendering.py",
+        "print_csv_rows",
+        "typer.echo(buffer.getvalue(), nl=False)",
+    ): "CSV is machine output, its bytes are kept",
+    (
+        "rendering.py",
+        "print_error",
+        "err_console.print(_highlighted(Text.assemble(('✗ ERROR', "
+        "'bold red'), ' ', literal(sanitize_tracker_text(message), "
+        "keep_layout=keep_layout))))",
+    ): "a message qbit-ops composes keeps its own line breaks",
+    (
+        "rendering.py",
+        "prompt_line",
+        "Prompt.ask(literal(label, 'prompt'), console=err_console, "
+        "default=default)",
+    ): "Rich wraps a prompt default in a `Text`, never read as markup",
+}
 
 
 def _constant(node: ast.expr) -> bool:
@@ -502,6 +558,8 @@ def _admitted_write(call: ast.Call, safe: set[str]) -> bool:
                 and _on_console(call, "err_console")
                 and _keywords_constant(call, "console")
             )
+        # No column of an admitted `Progress` reads its description as
+        # markup, so only control characters matter here.
         case "progress.add_task":
             return (
                 len(args) == 1
@@ -544,9 +602,11 @@ def _admitted_widget(call: ast.Call, safe: set[str]) -> bool:
                 and markup_off
                 and _keywords_constant(call)
             )
+        # Without columns, Rich adds its own, which read markup.
         case "Progress":
             return (
-                all(
+                bool(args)
+                and all(
                     isinstance(item, ast.Call)
                     and ast.unparse(item.func) in _COLUMNS
                     for item in args
@@ -554,6 +614,14 @@ def _admitted_widget(call: ast.Call, safe: set[str]) -> bool:
                 and _on_console(call, "err_console")
                 and _keywords_constant(call, "console")
             )
+        # A column can print a text of its own: constants only.
+        case (
+            "SpinnerColumn"
+            | "BarColumn"
+            | "MofNCompleteColumn"
+            | "TimeElapsedColumn"
+        ):
+            return all(map(_constant, args)) and _keywords_constant(call)
         case "Live":
             return (
                 not args
@@ -645,11 +713,97 @@ def _safe_names(scope: ast.AST, parents: dict[ast.AST, ast.AST]) -> set[str]:
         safe |= found
 
 
+def _exit_code(node: ast.expr) -> bool:
+    """Whether this value is an exit code by its form, so never a text."""
+    match node:
+        case ast.Constant(value=int()) | ast.Name(id="exit_code"):
+            return True
+        case ast.Attribute(value=ast.Name(id=name)):
+            return name.endswith("ExitCode")
+        case ast.Call(func=ast.Name(id=name)):
+            return name.endswith("_exit_code")
+        case _:
+            return False
+
+
+def _admitted_ending(call: ast.Call) -> bool:
+    """An error or exit carries a code, or a text made visible."""
+    args = call.args
+    match ast.unparse(call.func):
+        case "typer.BadParameter":
+            return (
+                len(args) == 1
+                and _plain_on_terminal(args[0])
+                and _keywords_constant(call)
+            )
+        case "typer.Exit":
+            return not args and all(
+                k.arg == "code" and _exit_code(k.value) for k in call.keywords
+            )
+        case _:
+            return (
+                not call.keywords
+                and len(args) <= 1
+                and all(_exit_code(a) or _plain_on_terminal(a) for a in args)
+            )
+
+
+def _import_refused(node: ast.Import | ast.ImportFrom) -> bool:
+    """Whether an import could hand `cli/` a writer under an unknown name."""
+    match node:
+        case ast.Import(names=aliases):
+            return any(
+                alias.name.split(".")[0] in _CLOSED_MODULES
+                and (alias.asname or alias.name not in _WHOLE_IMPORTS)
+                for alias in aliases
+            )
+        case ast.ImportFrom(level=0, module=str(module), names=aliases):
+            root = module.split(".")[0]
+            if root == "rich":
+                offered = _RICH_IMPORTS.get(module, set())
+                return any(a.asname or a.name not in offered for a in aliases)
+            return root in _CLOSED_MODULES or any(
+                a.name in _LIBRARY_NAMES | _CONSOLES | {"*"}
+                or a.asname in _TRUSTED_NAMES
+                for a in aliases
+            )
+        case _:  # A relative import.
+            return True
+
+
+def _way_out_refused(node: ast.AST, parent: ast.AST | None) -> bool:
+    """A library writer, or a message that ends the command."""
+    called = isinstance(parent, ast.Call) and parent.func is node
+    match node:
+        case ast.Import() | ast.ImportFrom():
+            return _import_refused(node)
+        case ast.Name(id="exit" | "quit" | "__import__"):
+            return True
+        case ast.Attribute(
+            value=ast.Name(id="typer" | "click" as library), attr=attr
+        ) if (attr not in _LIBRARY_ATTRIBUTES[library]):
+            return True
+        # `rendering.Progress`, `error_boundary.typer`.
+        case ast.Attribute(attr=attr) if attr in _LIBRARY_NAMES:
+            return True
+        case ast.Name() | ast.Attribute() if ast.unparse(node) in _ENDINGS:
+            # Caught, raised bare or looked into, it carries no text.
+            silent = ast.ExceptHandler | ast.Tuple | ast.Raise | ast.Attribute
+            return not (called or isinstance(parent, silent))
+        # `ctx.fail("...")` and `ctx.exit("...")` write their text too.
+        case ast.Attribute(attr="fail" | "exit", value=value):
+            return ast.unparse(value) != "error_boundary"
+        case _:
+            return False
+
+
 def _reference_refused(
     node: ast.AST, parents: dict[ast.AST, ast.AST], file: str
 ) -> bool:
     """A writer reached by another route: alias, import, shadowed helper."""
     parent = parents.get(node)
+    if _way_out_refused(node, parent):
+        return True
     called = isinstance(parent, ast.Call) and parent.func is node
     attribute_of = (
         parent.attr
@@ -667,32 +821,6 @@ def _reference_refused(
             return True
         case ast.FunctionDef(name=name) if name in _TRUSTED_NAMES:
             return file != "rendering.py"
-        case ast.Import(names=aliases):
-            return any(
-                alias.name in {"logging", "getpass", "warnings"}
-                or (alias.name in _RECEIVER_ONLY and alias.asname)
-                for alias in aliases
-            )
-        case ast.ImportFrom(module=module, names=aliases):
-            if any(a.asname in _TRUSTED_NAMES for a in aliases):
-                return True
-            names = {alias.name for alias in aliases}
-            if names & _CONSOLES:
-                return True
-            return module in {
-                "typer",
-                "click",
-                "sys",
-                "os",
-                "builtins",
-                "rich",
-            } and bool(
-                names
-                & (
-                    _WRITE_ONLY_ATTRIBUTES
-                    | {"confirm", "prompt", "input", "stdout", "stderr"}
-                )
-            )
     match node:
         case ast.Name(id=name, ctx=ast.Load()) | ast.Attribute(
             attr=name, ctx=ast.Load()
@@ -713,7 +841,11 @@ def _reference_refused(
     return False
 
 
-def _refused_writes(source: str, file: str) -> list[tuple[str, str]]:
+def _refused_writes(
+    source: str,
+    file: str,
+    exact: dict[tuple[str, str, str], str] = _EXACT_WRITES,
+) -> list[tuple[str, str]]:
     """(function, code) for every terminal write the guard does not admit."""
     tree = ast.parse(source)
     parents = {
@@ -730,12 +862,21 @@ def _refused_writes(source: str, file: str) -> list[tuple[str, str]]:
             safe_by_scope[scope] = _safe_names(scope, parents)
         safe = safe_by_scope[scope]
         if _reference_refused(node, parents, file):
-            refused.append((function, ast.unparse(parents.get(node, node))))
+            # An import says enough alone; its parent can be the module.
+            shown = (
+                node
+                if isinstance(node, ast.Import | ast.ImportFrom)
+                else parents.get(node, node)
+            )
+            refused.append((function, ast.unparse(shown)))
         match node:
             case ast.Return(value=value) if (
                 function in _BUILDERS and value is not None
             ):
                 if not _literal_on_console(value, safe):
+                    refused.append((function, ast.unparse(node)))
+            case ast.Call(func=func) if ast.unparse(func) in _ENDINGS:
+                if not _admitted_ending(node):
                     refused.append((function, ast.unparse(node)))
             case ast.Call(func=func):
                 if not (
@@ -750,11 +891,14 @@ def _refused_writes(source: str, file: str) -> list[tuple[str, str]]:
                             )
                         )
                     )
-                    or (isinstance(func, ast.Name) and func.id in _WRITER_NAMES)
+                    or (
+                        isinstance(func, ast.Name)
+                        and func.id in _WRITER_NAMES | _COLUMNS
+                    )
                 ):
                     continue
                 code = ast.unparse(node)
-                if (file, function, code) in _EXACT_WRITES:
+                if (file, function, code) in exact:
                     continue
                 if not _admitted_write(node, safe):
                     refused.append((function, code))
@@ -775,21 +919,27 @@ def test_every_terminal_write_in_cli_takes_an_admitted_form() -> None:
         )
     }
 
-    assert not offenders, offenders
+    assert not offenders, (
+        "Write third-party text through `rendering.literal` or "
+        "`rendering.print_line`, ask through `rendering.confirm` or "
+        "`prompt_line`, wait through `rendering.transient_spinner`. A name "
+        "of rich or typer that `cli/` does not take yet goes in "
+        "_RICH_IMPORTS or _LIBRARY_ATTRIBUTES, with the guard case that "
+        f"reads its writes. Refused: {offenders}"
+    )
 
 
-def test_every_exact_write_still_exists() -> None:
-    found = set()
-    for path in production_python_files(CLI_DIR):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for scope in ast.walk(tree):
-            if not isinstance(scope, ast.FunctionDef):
-                continue
-            for node in ast.walk(scope):
-                if isinstance(node, ast.Call):
-                    found.add((path.name, scope.name, ast.unparse(node)))
+def test_every_exact_write_exists_and_needs_its_entry() -> None:
+    """An entry whose call is gone, or now passes by itself, is removed."""
+    refused = {
+        (path.name, function, code)
+        for path in production_python_files(CLI_DIR)
+        for function, code in _refused_writes(
+            path.read_text(encoding="utf-8"), path.name, exact={}
+        )
+    }
 
-    assert not _EXACT_WRITES - found
+    assert not set(_EXACT_WRITES) - refused
 
 
 def _in_function(body: str) -> str:
@@ -861,6 +1011,75 @@ def _in_function(body: str) -> str:
         "from html import escape as literal",
         "import logging",
         "import typer as library",
+        # A progress display whose columns read the description as markup.
+        "with Progress(console=err_console, transient=True) as progress:\n"
+        "    progress.add_task(make_control_characters_visible(value))",
+        "Progress(console=err_console)",
+        "Progress(*values, console=err_console)",
+        "Progress(TextColumn('{task.description}'), console=err_console)",
+        "Progress(SpinnerColumn(finished_text=value), console=err_console)",
+        "column = SpinnerColumn(finished_text=value)",
+        "MofNCompleteColumn(separator=value)",
+        "progress.add_task(f'{value}')",
+        "progress.update(value, description=json.dumps(value))",
+        "progress.track(values, description=value)",
+        # Writers the guard does not know by name.
+        "from rich.status import Status\n"
+        "Status(f'Testing {value}...', console=err_console)",
+        "from rich.progress import track\n"
+        "track(values, description=value, console=err_console)",
+        "typer.progressbar(values, label=value)",
+        "typer.echo_via_pager(value)",
+        "typer.launch(value)",
+        "click.progressbar(values, label=value)",
+        "click.echo_via_pager(value)",
+        "from rich.pretty import pprint",
+        "from rich import print",
+        "from rich import print as show",
+        "from rich import console",
+        "from rich.console import *",
+        "from rich.text import Text as Line",
+        "from typer import progressbar",
+        "from click import echo_via_pager",
+        "from click import *",
+        "import rich",
+        "import rich.progress",
+        "import click",
+        "import builtins",
+        "import importlib",
+        "from importlib import import_module",
+        "__import__('rich').print(value)",
+        "from . import rendering",
+        "from ..rendering import print_line",
+        "from logging import warning",
+        "from warnings import warn",
+        "from getpass import getpass",
+        # A library reached through another module of qbit-ops.
+        "from qbit_ops.cli.rendering import Progress",
+        "from qbit_ops.cli.rendering import *",
+        "from qbit_ops.cli.error_boundary import typer",
+        "rendering.Progress(console=err_console)",
+        "rendering.Table(title=value)",
+        "error_boundary.typer.progressbar(values)",
+        # Text carried by a raised error or an exit, written as it is.
+        "raise typer.BadParameter(f'Bad value {value}')",
+        "raise typer.BadParameter(value)",
+        "raise typer.BadParameter(message=value)",
+        "raise typer.BadParameter('Bad value', param_hint=value)",
+        "raise typer.Exit(f'{value}')",
+        "raise typer.Exit(code=value)",
+        "raise typer.Exit(code=f'{value}')",
+        "sys.exit(f'{value}')",
+        "sys.exit(value)",
+        "raise SystemExit(f'{value}')",
+        "raise SystemExit(value)",
+        "stop = sys.exit",
+        "stop = typer.Exit",
+        "exit(value)",
+        "quit(value)",
+        "ctx.fail(value)",
+        "ctx.exit(value)",
+        "sys.stderr.write(value)",
     ],
 )
 def test_the_write_guard_refuses(body: str) -> None:
@@ -899,6 +1118,27 @@ def test_the_write_guard_refuses(body: str) -> None:
         "Live(console=console, auto_refresh=False)",
         "rendering.print_line(value)",
         "sys.stdout.flush()",
+        "Progress(SpinnerColumn(), TextColumn('{task.description}', "
+        "markup=False), console=err_console)",
+        "import sys",
+        "import typer",
+        "from rich.progress import BarColumn, Progress",
+        "from rich.text import Text",
+        "from qbit_ops.cli import error_boundary, rendering",
+        "error_boundary.fail(value)",
+        "raise typer.BadParameter('Use --hash or --all.', param_hint='--hash')",
+        "raise typer.BadParameter(make_control_characters_visible(value))",
+        "raise typer.Exit()",
+        "raise typer.Exit(code=1)",
+        "raise typer.Exit(code=ExitCode.SUCCESS)",
+        "raise typer.Exit(code=status_exit_code(value))",
+        "raise typer.Exit(code=exit_code)",
+        "sys.exit()",
+        "sys.exit(2)",
+        "sys.exit(make_control_characters_visible(value))",
+        "raise SystemExit(ExitCode.ERROR)",
+        "try:\n    pass\nexcept typer.Exit:\n    raise",
+        "try:\n    pass\nexcept (typer.Exit, KeyboardInterrupt):\n    raise",
     ],
 )
 def test_the_write_guard_admits(body: str) -> None:

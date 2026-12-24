@@ -5,10 +5,12 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 
 import pytest
 from typer.testing import CliRunner
 
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from tests.support import FakeQbitClient, make_torrent
 
@@ -70,6 +72,23 @@ def test_an_ambiguous_short_hash_cannot_start_a_line(
     assert not any(
         line.startswith("FORGED") for line in result.stderr.splitlines()
     )
+
+
+def test_a_progress_description_keeps_brackets_and_markup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    description = "Testing http://[fd00::1]:8080 [bold]x[/bold]"
+    bar = io.StringIO()
+    monkeypatch.setattr(
+        rendering,
+        "err_console",
+        rendering._SafeConsole(file=bar, force_terminal=True, width=200),
+    )
+
+    with rendering.transient_progress(description, enabled=True) as advance:
+        advance(1, 2)
+
+    assert description in re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", bar.getvalue())
 
 
 @pytest.mark.parametrize("output_format", ["json", "jsonl", "csv"])
