@@ -1019,6 +1019,30 @@ qbit-ops torrents tag remove stale --tag-all cross-seed --no-dry-run
 - Selection follows the same `--hash`/filters/`--all` rules as every
   other bulk torrent command.
 
+### When a category change moves files
+
+A torrent in automatic management follows its category's folder, so
+`category set` and `category clear` can move its files. The preview, the
+result and the TUI preview say how many torrents move and where to. A
+torrent in manual management never moves, and a finished one already in
+the destination is not counted.
+
+- 📁 The destination is the category's own save path when it has one,
+  else its name under the default save path, or under its parent's folder
+  for `tv/hd`. With no category, it is the default save path.
+- ❔ "May move" covers what cannot be proved: an unfinished torrent (its
+  files may be in the temporary folder), a save path or a management mode
+  that is not reported, unread settings, or a destination that cannot be
+  worked out. qBittorrent 4.6 ignores a parent category's folder, so a
+  second destination is shown when the two rules differ.
+- 🔒 If qBittorrent is set to switch torrents to manual management when a
+  category changes, the files stay and the preview says so.
+- `--format json` adds `move_destinations`, `moving_hashes`, `may_move`
+  (`hash` and `reason`) and `switched_to_manual_hashes`.
+- Cost: one more read of the preferences, none when every changed torrent
+  is in manual management. The CLI reuses the categories it already reads;
+  the TUI reads them once for `category set`.
+
 ## 🚦 Bulk rate limiting
 
 `torrents throttle` sets per-torrent download and upload limits on any

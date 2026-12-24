@@ -37,6 +37,7 @@ from rich.table import Table
 from rich.text import Text
 
 from qbit_core.features.backup import BackupRestorePlan, BackupRestoreResult
+from qbit_core.features.category_moves import describe_category_moves
 from qbit_core.features.doctor import (
     CheckStatus,
     DoctorReport,
@@ -2351,7 +2352,31 @@ def bulk_torrent_result_to_dict(
         "applied": applied,
         "hashes": [change.hash for change in plan.changes],
         **_delete_files_to_dict(plan),
+        **_category_moves_to_dict(plan),
     }
+
+
+def _category_moves_to_dict(plan: BulkTorrentActionPlan) -> dict[str, Any]:
+    """The fields only a category action adds to the payload."""
+    if plan.moves is None:
+        return {}
+    return {
+        "move_destinations": list(plan.moves.destinations),
+        "moving_hashes": list(plan.moves.moving),
+        "may_move": [
+            {"hash": move.hash, "reason": str(move.reason)}
+            for move in plan.moves.may_move
+        ],
+        "switched_to_manual_hashes": list(plan.moves.switched_to_manual),
+    }
+
+
+def print_category_moves(plan: BulkTorrentActionPlan) -> None:
+    """Say which files a category action moves; nothing when it moves none."""
+    if plan.moves is None:
+        return
+    for line in describe_category_moves(plan.moves):
+        console.print(literal(line))
 
 
 def _delete_files_to_dict(plan: BulkTorrentActionPlan) -> dict[str, Any]:

@@ -217,6 +217,39 @@ def test_planning_cost_does_not_grow_with_the_library(
     assert large.torrents_info_calls == small.torrents_info_calls
 
 
+@pytest.mark.parametrize("torrents", [3, 60])
+@pytest.mark.parametrize(
+    ("action", "auto_tmm", "expected"),
+    [
+        (
+            "category_set",
+            True,
+            ["torrents_info", "app_preferences", "torrents_categories"],
+        ),
+        ("category_clear", True, ["torrents_info", "app_preferences"]),
+        ("category_set", False, ["torrents_info"]),
+        ("category_clear", False, ["torrents_info"]),
+    ],
+)
+def test_category_planning_reads_settings_once_and_only_when_managed(
+    action: TorrentBulkAction,
+    auto_tmm: bool,
+    expected: list[str],
+    torrents: int,
+) -> None:
+    overrides, _ = ACTION_FIXTURE[action]
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=f"{index:040x}", auto_tmm=auto_tmm, **overrides)
+            for index in range(torrents)
+        ]
+    )
+
+    _plan(client, action)
+
+    assert [name for name, _, _ in client.calls] == expected
+
+
 # --- Applying -------------------------------------------------------------
 
 

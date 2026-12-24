@@ -51,6 +51,7 @@ from qbit_core.features.torrents import (
     read_torrent_items,
     read_torrent_trackers,
     select_torrents_from_items,
+    with_category_moves,
 )
 from qbit_core.features.trackers import (
     sanitize_tracker_text,
@@ -1226,6 +1227,23 @@ class TuiController:
                 taken_at=datetime.now(UTC),
                 client_identity=self._client_identity,
             )
+
+    def add_category_moves(
+        self,
+        plan: BulkTorrentActionPlan,
+        read: FreshTorrentRead,
+        *,
+        still_wanted: Callable[[], bool] | None = None,
+    ) -> BulkTorrentActionPlan:
+        """`plan` with the files a category action moves. Blocking, no
+        mutation; no request for any other action.
+
+        Raises as `collect_aim_read` does.
+        """
+        if plan.action not in ("category_set", "category_clear"):
+            return plan
+        with self._remote_operation(still_wanted) as client:
+            return with_category_moves(client, plan, read.torrents)
 
     def build_bulk_plan(
         self,

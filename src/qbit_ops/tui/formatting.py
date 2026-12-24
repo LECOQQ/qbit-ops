@@ -18,6 +18,7 @@ from textual.keys import format_key
 
 from qbit_core.config import ANY_CREDENTIALS
 from qbit_core.errors import ErrorCategory
+from qbit_core.features.category_moves import describe_category_moves
 from qbit_core.features.explain import (
     Evidence,
     ExplanationFinding,
@@ -1034,6 +1035,11 @@ def _format_preview_text(
             "Apply disabled -- rebuild the preview after reconnection."
         )
     lines.append("")
+
+    if plan.moves is not None:
+        moves = [shown(line) for line in describe_category_moves(plan.moves)]
+        if moves:
+            lines.extend([*moves, ""])
 
     lines.append("[bold]Affected torrents[/bold]")
     if not plan.changes:
