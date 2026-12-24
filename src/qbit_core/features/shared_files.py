@@ -6,6 +6,7 @@ rule here leans one way: what cannot be proven unused is kept.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -31,6 +32,15 @@ MAX_FILE_LIST_READS = 50
 
 _Path = tuple[str, ...]
 
+# A backslash may be part of a Linux name: a `..` next to one leads nowhere
+# that can be relied on.
+_BACKSLASH_PARENT = re.compile(r"\\\.\.(?:[\\/]|$)|(?:^|[\\/])\.\.\\")
+
+# A listed name that leaves its folder: absolute, with a drive, or `..`.
+_ESCAPING_NAME = re.compile(
+    r"^(?:[\\/]|[A-Za-z]:)|(?:^|[\\/])\.\. *(?:[\\/]|$)"
+)
+
 
 class SharedReason(StrEnum):
     SHARED = "shared"
@@ -48,7 +58,8 @@ class TorrentRef:
 class SharedFiles:
     """One selected torrent whose files are, or may be, used outside the
     selection. `used_by` names those torrents; it is empty only when the
-    selected torrent's own path is unknown."""
+    selected torrent's own path is unknown, or when the library lists a
+    missing or repeated hash."""
 
     hash: str
     name: str
@@ -82,14 +93,17 @@ class _Entry:
 
 def _segments(path: str) -> _Path:
     """Compare paths leaning towards "same": either separator, any case,
-    any Unicode form, with or without the incomplete-file suffix."""
-    folded = unicodedata.normalize("NFC", path).replace("\\", "/").casefold()
+    any Unicode form, the trailing dots and spaces Windows ignores, its
+    long path prefix, and the incomplete-file suffix."""
+    caseless = unicodedata.normalize("NFD", path).casefold()
+    folded = unicodedata.normalize("NFC", caseless).replace("\\", "/")
+    folded = folded.removeprefix("//?/unc").removeprefix("//?/")
     parts: list[str] = []
     for part in folded.split("/"):
-        if part == "..":
+        if part.rstrip(" ") == "..":
             del parts[-1:]
-        elif part not in ("", "."):
-            parts.append(part.removesuffix(".!qb"))
+        elif name := part.rstrip(". ").removesuffix(".!qb").rstrip(". "):
+            parts.append(name)
     return tuple(parts)
 
 
@@ -105,10 +119,14 @@ def _count(item: Any, field_name: str) -> int | None:
 
 def _entry(item: Any) -> _Entry:
     torrent_hash = get_field_as_string(item, "hash")
-    state = get_field_as_string(item, "state")
+    state = _text(item, "state")
     content = _text(item, "content_path")
-    # A torrent being moved reports a path its files may have left.
-    path = None if content is None or state == "moving" else _segments(content)
+    if content is not None and _BACKSLASH_PARENT.search(content):
+        content = None
+    # A torrent being moved reports a path its files may have left, and one
+    # without a state may be.
+    unreliable = content is None or state is None or state == "moving"
+    path = None if content is None or unreliable else _segments(content)
     folders = (_text(item, "save_path"), _text(item, "download_path"))
     return _Entry(
         key=torrent_hash.lower(),
@@ -193,9 +211,22 @@ def _listed_paths(
     except Exception:  # noqa: BLE001 - an unreadable list keeps the files
         return None
     names = [_text(file, "name") for file in files]
-    if not names or None in names:
+    if not names or any(
+        name is None or _ESCAPING_NAME.search(name) for name in names
+    ):
         return None
-    return tuple(base + _segments(name) for name in names if name)
+    listed = tuple(base + _segments(name) for name in names if name)
+    # A root folder named like the download folder reads as no root folder,
+    # and its names would then be joined one folder too low.
+    if base and all(path[len(base) :][:1] == base[-1:] for path in listed):
+        return None
+    return listed
+
+
+def _indistinct(listing: Sequence[_Entry]) -> bool:
+    """Whether a missing or repeated hash leaves a torrent hidden."""
+    keys = {entry.key for entry in listing}
+    return "" in keys or len(keys) < len(listing)
 
 
 def _claims(
@@ -318,6 +349,8 @@ def estimate_freed_bytes(
     Reads the library once, then at most `MAX_FILE_LIST_READS` file lists.
     """
     entries = [_entry(item) for item in client.torrents_info()]
+    if _indistinct(entries):
+        return {entry.key: None for entry in entries}
     claims, unread = _claims(client, entries, ())
     proven, unproven = _Index(), _Index()
     pathless: set[str] = set()
@@ -359,13 +392,24 @@ def judge_delete_files(
     without a root folder that the decision depends on. A selected torrent
     absent from `library`, and every one in `already_kept`, stays listed.
     """
-    entries = {entry.key: entry for entry in map(_entry, library)}
+    listing = [_entry(item) for item in library]
+    indistinct = _indistinct(listing)
+    entries = {entry.key: entry for entry in listing}
     wanted = dict.fromkeys(value.lower() for value in selected_hashes)
     selected = [entries[key] for key in wanted if key in entries]
     outside = [entry for key, entry in entries.items() if key not in wanted]
     claims, unread = _claims(client, selected, outside)
 
-    shared = _shared_with_outside(selected, outside, claims, unread)
+    shared = (
+        {
+            entry.key: SharedFiles(
+                entry.ref.hash, entry.ref.name, SharedReason.UNPROVEN
+            )
+            for entry in selected
+        }
+        if indistinct
+        else _shared_with_outside(selected, outside, claims, unread)
+    )
     for key in wanted:
         if key not in entries:
             shared[key] = SharedFiles(key, key, SharedReason.OWN_PATH_UNKNOWN)
@@ -378,6 +422,8 @@ def judge_delete_files(
         if delete_shared_files or entry.key not in shared
     ]
     freed, minimum = _freed(deleted, claims)
+    if indistinct and deleted:
+        freed, minimum = None, False
     sizes = [entry.size for entry in selected]
     return DeleteFilesReport(
         shared=tuple(shared[key] for key in wanted if key in shared),
