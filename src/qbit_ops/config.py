@@ -276,6 +276,8 @@ class _Resolution:
     added: dict[str, str]  # what the files supply (the shell wins)
     origin: dict[str, Path]  # the file each of them comes from
     source: Path | None  # the file that supplied a connection value
+    # Whether the user file, or the named one, was there to read.
+    trusted_read: bool
     project_file: Path | None  # the `.env` of the current directory
     project_names: tuple[str, ...]  # connection names it supplied
     ignored: tuple[str, ...]  # connection names it carried, left unread
@@ -287,20 +289,34 @@ class _Resolution:
     key_note: str
 
 
-def _leaves_aside(
-    values: dict[str, str | None], unread_host_line: bool
+def _for_another_instance(
+    values: dict[str, str | None], unread_host_line: bool, host: str
 ) -> bool:
-    """Whether an exported host rules a file out. One with no `QBIT_HOST`
-    line names no instance; an empty or unread line does not show that the
-    file is for the exported one."""
-    if not unread_host_line and HOST_VARIABLE not in values:
+    """Whether a file is not one for `host`. One with no `QBIT_HOST` line
+    names no instance; an empty or unread line does not show that the file
+    is for `host`."""
+    if unread_host_line:
+        return True
+    if HOST_VARIABLE not in values:
         return False
-    host = "" if unread_host_line else values[HOST_VARIABLE] or ""
-    return shell_host_contradicts(host)
+    return _instance(values[HOST_VARIABLE] or "") != _instance(host)
+
+
+def _leaves_aside(
+    values: dict[str, str | None], unread_host_line: bool, tried: str
+) -> bool:
+    """Whether the exported host, or the one being tried, rules a file
+    out."""
+    exported = normalize_value(os.environ.get(HOST_VARIABLE, ""))
+    return any(
+        _for_another_instance(values, unread_host_line, host)
+        for host in (exported, tried)
+        if host
+    )
 
 
 @_one_pass()
-def _resolve() -> _Resolution:
+def _resolve(tried: str = "") -> _Resolution:
     """Resolve the configuration; loading, `doctor` and `init` read this.
 
     Nothing is written; the shell's value of a variable wins over a file's.
@@ -321,7 +337,8 @@ def _resolve() -> _Resolution:
     With a host exported, a file whose QBIT_HOST names another instance, is
     empty or cannot be read supplies nothing at all: its credentials,
     certificate and proxy settings may belong to another instance. A file
-    with no QBIT_HOST line names none.
+    with no QBIT_HOST line names none. `tried`, a host about to be tried,
+    rules files out in the same way.
     """
     added: dict[str, str] = {}
     origin: dict[str, Path] = {}
@@ -385,8 +402,11 @@ def _resolve() -> _Resolution:
             if off in _DOTENV_OFF
             else _read_env_file(env_file, override=False)
         )
-        take(env_file, values, True, _leaves_aside(values, unread_host_line))
+        elsewhere = _leaves_aside(values, unread_host_line, tried)
+        take(env_file, values, True, elsewhere)
+        trusted_read = _file_mode(env_file) != 0
     else:
+        trusted_read = False
         claimed = False
         user_env_file = get_user_env_file()
         shell_provides_connection = any(
@@ -399,13 +419,14 @@ def _resolve() -> _Resolution:
             if not present:
                 continue
             if env_file == user_env_file:
+                trusted_read = True
                 values, unread_host_line = _read_env_file(env_file)
-                elsewhere = _leaves_aside(values, unread_host_line)
+                elsewhere = _leaves_aside(values, unread_host_line, tried)
             else:
                 project_file = env_file
                 values, unread_host_line = _read_project_env(env_file)
                 # Before its connection names are dropped, the host with them.
-                elsewhere = _leaves_aside(values, unread_host_line)
+                elsewhere = _leaves_aside(values, unread_host_line, tried)
                 if shell_provides_connection:
                     # A line without `=` carries nothing; `QBIT_USER=` does.
                     ignored += [
@@ -424,6 +445,7 @@ def _resolve() -> _Resolution:
         added=added,
         origin=origin,
         source=next((origin[n] for n in supplied if added[n].strip()), None),
+        trusted_read=trusted_read,
         project_file=project_file,
         project_names=tuple(n for n in supplied if origin[n] == project_file),
         ignored=tuple(ignored),
@@ -542,14 +564,16 @@ def without_settings_of_another_instance(host: str) -> Iterator[None]:
 
 @contextmanager
 def settings_for_a_try(host: str) -> Iterator[None]:
-    """While `host` is tried, the settings the files give at that moment,
+    """While `host` is tried, the settings the files give it at that moment,
     `without_settings_of_another_instance`; then those of the instance in
-    use again, and the records of its load with them.
+    use again, and the records of its load with them. A file whose other
+    lines `keep_other_lines` would not keep for `host` gives none.
 
     For a caller that holds the requests of that instance back meanwhile.
     When `host` is the instance in use and the files now name another one,
-    its settings in use stay. A file that cannot be read changes nothing,
-    and a pipe, which gives its content once, is not read again.
+    or no file that could set them is there, its settings in use stay. A
+    file that cannot be read changes nothing, and a pipe, which gives its
+    content once, is not read again.
     """
     global _files_host, _ignored_from_project, _left_out, _key_note
     with _files_lock:
@@ -563,12 +587,18 @@ def settings_for_a_try(host: str) -> Iterator[None]:
                 files_name = _connection_values(resolution).get(
                     HOST_VARIABLE, ""
                 )
-                # Under an exported host, a file for another one is left out.
-                another = resolution.left_out or (
-                    _instance(files_name) != _instance(host)
+                # Under an exported host, a file for another one is left out;
+                # a folder's `.env` could set no proxy or certificate anyway.
+                another = (
+                    any(
+                        path != resolution.project_file
+                        for path, _ in resolution.left_out
+                    )
+                    or not resolution.trusted_read
+                    or _instance(files_name) != _instance(host)
                 )
                 if not (another and _instance(host) == _instance(records[0])):
-                    _load_env_files(resolution)
+                    _load_env_files(_resolve(host))
     try:
         with without_settings_of_another_instance(host):
             yield
@@ -594,13 +624,7 @@ def keep_other_lines(host: str, existing: str, connection: str) -> str:
     values = _resolved(
         ((b.key, b.value) for b in bindings if b.key is not None), True
     )
-    named = values.get(HOST_VARIABLE)
-    if HOST_VARIABLE in values and _instance(named or "") != _instance(host):
-        return connection
-    if any(
-        b.key != HOST_VARIABLE and _names_the_host(b.original.string)
-        for b in bindings
-    ):
+    if _for_another_instance(values, _has_unread_host_line(existing), host):
         return connection
     parts: list[str] = []
     pending = connection
@@ -628,12 +652,15 @@ def _read_env_file(
         text = _file_text(env_file)
     written = DotEnv(None, stream=StringIO(text), interpolate=False).parse()
     values = _resolved(written, override) if interpolate else dict(written)
-    unread_host_line = any(
+    return values, _has_unread_host_line(text)
+
+
+def _has_unread_host_line(text: str) -> bool:
+    return any(
         binding.key != HOST_VARIABLE
         and _names_the_host(binding.original.string)
         for binding in parse_stream(StringIO(text))
     )
-    return values, unread_host_line
 
 
 def _names_the_host(lines: str) -> bool:

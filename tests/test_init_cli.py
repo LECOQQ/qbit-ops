@@ -337,6 +337,80 @@ def test_the_login_after_saving_again_does_not_go_through_the_shell_proxy(
     assert (proxied, bool(reached)) == ([], True)
 
 
+def test_the_try_of_init_uses_the_settings_of_the_file_of_that_instance(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("NO_PROXY", "no_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "unset below, restored after")
+        monkeypatch.delenv(name)
+    with _listener() as (port, reached), _listener() as (proxy, proxied):
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy}")
+        host = f"http://127.0.0.1:{port}"
+        isolated_target.parent.mkdir(parents=True)
+        isolated_target.write_text(
+            f"QBIT_HOST={host}\nNO_PROXY=127.0.0.1\n", encoding="utf-8"
+        )
+        _answer_prompts(monkeypatch, hosts=[host])
+
+        result = runner.invoke(app, ["init", "--force"], input="n\n")
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert (proxied, bool(reached)) == ([], True)
+    assert os.environ.get("NO_PROXY") is None
+
+
+_ANOTHER = "http://another.example:8080"
+
+
+@pytest.mark.parametrize(
+    ("host_line", "folder_host", "through_the_proxy"),
+    [
+        pytest.param(f"QBIT_HOST={_ANOTHER}\n", "{host}", False, id="another"),
+        pytest.param("QBIT_HOST=\n", None, False, id="empty"),
+        pytest.param(f'QBIT_HOST="{_ANOTHER}\n', None, False, id="unread"),
+        pytest.param("QBIT_HOST={host}\n", None, True, id="its-own"),
+        pytest.param("", None, True, id="no-host-line"),
+        pytest.param("", _ANOTHER, True, id="no-host-line-beside-a-folder"),
+    ],
+)
+def test_the_try_of_init_takes_the_settings_the_save_would_keep(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    host_line: str,
+    folder_host: str | None,
+    through_the_proxy: bool,
+) -> None:
+    for name in ("NO_PROXY", "no_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "unset below, restored after")
+        monkeypatch.delenv(name)
+    with _listener() as (port, reached), _listener() as (proxy, proxied):
+        host = f"http://127.0.0.1:{port}"
+        isolated_target.parent.mkdir(parents=True)
+        isolated_target.write_text(
+            f"{host_line.format(host=host)}"
+            f"HTTP_PROXY=http://127.0.0.1:{proxy}\n",
+            encoding="utf-8",
+        )
+        if folder_host is not None:
+            Path(PROJECT_ENV_FILE).write_text(
+                f"QBIT_HOST={folder_host.format(host=host)}\n"
+                "QBIT_USER=someone\nQBIT_PASSWORD=UNMISTAKABLE-folder\n",
+                encoding="utf-8",
+            )
+        _answer_prompts(monkeypatch, hosts=[host])
+
+        result = runner.invoke(app, ["init", "--force"], input="n\n")
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert (bool(proxied), bool(reached)) == (
+        through_the_proxy,
+        not through_the_proxy,
+    )
+
+
 # --- a host the shell contradicts ----------------------------------------
 
 

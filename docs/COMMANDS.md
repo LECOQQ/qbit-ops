@@ -135,7 +135,9 @@ rewrites the connection lines of the file. Its other lines (a proxy, a
 the instance being saved, or none, and are removed when it names another.
 They are all removed too when the file is not UTF-8 text, or when its
 `QBIT_HOST` is empty or cannot be read. Any other line qbit-ops cannot read
-is removed on its own.
+is removed on its own. The connection test before saving follows the same
+rule: a proxy or a certificate authority of the file applies to it only when
+the save would keep that line.
 `init` and the TUI form refuse a connection that the shell's host
 contradicts: when an exported `QBIT_HOST` names another instance than the
 host typed, nothing is tested or written, and they say to unset it.
