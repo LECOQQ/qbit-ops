@@ -168,7 +168,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         MutationStatus
     """,
     "qbit_core.shared.inspection": """
-        select_and_inspect
+        Inspection select_and_inspect
     """,
     "qbit_core.shared.parsers": """
         format_byte_rate format_bytes format_exact_duration parse_duration

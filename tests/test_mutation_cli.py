@@ -246,15 +246,34 @@ def test_the_json_summary_keeps_its_keys_and_types(
     assert payload["with_data"] is False
 
 
-@pytest.mark.parametrize("command", ["pause", "resume", "start", "reannounce"])
-def test_low_risk_torrent_commands_do_not_expose_yes(
+@pytest.mark.parametrize(
+    ("command", "state"),
+    [
+        ("pause", "uploading"),
+        ("resume", "stoppedUP"),
+        ("start", "stoppedUP"),
+        ("reannounce", "uploading"),
+    ],
+)
+def test_yes_on_a_low_risk_command_never_applies_by_itself(
     runner: CliRunner,
+    configure_qbit_backend,
     command: str,
+    state: str,
 ) -> None:
-    result = runner.invoke(app, ["torrents", command, "--help"])
+    """These commands never prompt: `--yes` is there for a list read from
+    standard input, and leaves a preview a preview."""
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=TORRENT_HASH, state=state)],
+        trackers_by_hash={TORRENT_HASH: []},
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["torrents", command, "--all", "--yes"])
 
     assert result.exit_code == ExitCode.SUCCESS
-    assert "--yes" not in result.stdout
+    assert "PREVIEW" in result.stdout
+    assert f"torrents_{command}" not in [call[0] for call in client.calls]
 
 
 def test_low_risk_mutation_applies_without_confirmation_non_interactively(

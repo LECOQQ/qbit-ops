@@ -55,6 +55,7 @@ from qbit_core.shared.selection import (
 from qbit_core.shared.torrent_states import TorrentSnapshot
 
 __all__ = [
+    "Inspection",
     "select_and_inspect",
 ]
 
