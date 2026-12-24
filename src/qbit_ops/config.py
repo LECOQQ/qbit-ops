@@ -3,6 +3,7 @@
 import os
 import re
 import stat
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -90,6 +91,18 @@ _key_note_reported = False
 _from_files: dict[str, str] = {}
 # The host of the last pass, the instance those settings were read for.
 _files_host = ""
+# What `without_settings_of_another_instance` holds out of `os.environ`.
+_held_aside: set[str] = set()
+# The TUI reads and writes the records above from more than one thread.
+_files_lock = threading.RLock()
+
+
+@contextmanager
+def _one_pass() -> Iterator[None]:
+    """Keep another thread out of the records until this pass is over."""
+    with _files_lock:
+        yield
+
 
 __all__ = [
     "QbitConfig",
@@ -127,6 +140,7 @@ def describe_config_error(error: ConfigError) -> str:
     return f"Configuration error: {error}"
 
 
+@_one_pass()
 def load_qbit_config() -> QbitConfig:
     """Load qBittorrent configuration from `.env` and environment variables."""
     # One read of the files: a pipe gives its content once.
@@ -268,6 +282,7 @@ def _leaves_aside(
     return shell_host_contradicts(host)
 
 
+@_one_pass()
 def _resolve() -> _Resolution:
     """Resolve the configuration; loading, `doctor` and `init` read this.
 
@@ -412,6 +427,7 @@ def _set_by_the_shell(name: str) -> bool:
     return name in os.environ and os.environ[name] != _from_files.get(name)
 
 
+@_one_pass()
 def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     """Resolve the configuration; return the values of `PROJECT_ENV_VARIABLES`.
 
@@ -449,9 +465,11 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
         if name in PROJECT_ENV_VARIABLES:
             values[name] = value
         else:
-            os.environ[name] = value
             # What a pipe gave cannot be read again: it stays.
-            if not resolution.origin[name].is_fifo():
+            piped = resolution.origin[name].is_fifo()
+            if piped or name not in _held_aside:
+                os.environ[name] = value
+            if not piped:
                 _from_files[name] = value
     _files_host = normalize_value(values.get(HOST_VARIABLE, ""))
     return values
@@ -460,21 +478,27 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
 @contextmanager
 def without_settings_of_another_instance(host: str) -> Iterator[None]:
     """Leave aside, while `host` is tried, what a file set for another
-    instance; what the shell set stays."""
-    aside: dict[str, str] = {}
-    if _files_host and _instance(host) != _instance(_files_host):
-        aside = {
-            name: value
-            for name, value in _from_files.items()
-            if os.environ.get(name) == value
-        }
-    for name in aside:
-        os.environ.pop(name, None)
+    instance; what the shell set stays.
+
+    A load meanwhile brings none of it back, and afterwards only what a
+    file still gives comes back.
+    """
+    with _files_lock:
+        if _files_host and _instance(host) != _instance(_files_host):
+            _held_aside.update(
+                name
+                for name, value in _from_files.items()
+                if os.environ.get(name) == value
+            )
+        for name in _held_aside:
+            os.environ.pop(name, None)
     try:
         yield
     finally:
-        for name, value in aside.items():
-            os.environ.setdefault(name, value)
+        with _files_lock:
+            for name in _held_aside & _from_files.keys():
+                os.environ.setdefault(name, _from_files[name])
+            _held_aside.clear()
 
 
 def _read_env_file(
@@ -610,6 +634,7 @@ def _forget_project_env_history() -> None:
     global _files_host
     _key_note, _key_note_reported = "", False
     _from_files.clear()
+    _held_aside.clear()
     _files_host = ""
     _ignored_from_project = ()
     _ignored_reported = False

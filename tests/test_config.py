@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 from qbit_core.errors import QbitConnectionError
 from qbit_core.features.connection_setup import MaskingKind, render_env_file
 from qbit_ops import app_services
+from qbit_ops import config as config_module
 from qbit_ops.cli.app import app
 from qbit_ops.config import (
     _DOTENV_OFF,
@@ -33,6 +34,7 @@ from qbit_ops.config import (
     take_ignored_connection_variables,
     take_ignored_connection_warning,
     unused_credential_variables,
+    without_settings_of_another_instance,
 )
 
 
@@ -1909,6 +1911,62 @@ def test_a_setting_of_a_file_does_not_outlive_the_file_that_set_it(
     _write_lines(user_file, f"QBIT_HOST=http://c.invalid\n{connection}")
     load_qbit_config()
     assert name not in os.environ
+
+
+@pytest.mark.parametrize("later", [None, "third"], ids=["gone", "changed"])
+def test_a_load_during_a_try_brings_back_nothing_of_the_other_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, later: str | None
+) -> None:
+    name = "CURL_CA_BUNDLE"
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    connection = "QBIT_HOST=http://a.invalid\nQBIT_USER=u\nQBIT_PASSWORD=p\n"
+    _write_lines(user_file, f"{connection}{name}=first\n")
+    load_qbit_config()
+
+    with without_settings_of_another_instance("http://b.invalid"):
+        given = f"{name}={later}\n" if later else ""
+        _write_lines(user_file, connection + given)
+        load_qbit_config()
+        assert name not in os.environ
+
+    assert os.environ.get(name) == later
+    _write_lines(user_file, connection)
+    load_qbit_config()
+    assert name not in os.environ
+
+
+def test_one_thread_at_a_time_loads_the_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The TUI loads from its own thread and from its workers'."""
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    _write_lines(user_file, "CURL_CA_BUNDLE=file\n")
+    load_qbit_config()
+    others: list[threading.Thread] = []
+    held: list[bool] = []
+
+    class _Interrupted(dict[str, str]):
+        def items(self):
+            if not others:
+                others.append(threading.Thread(target=load_qbit_config))
+                others[0].start()
+                others[0].join(timeout=0.5)
+                held.append(others[0].is_alive())
+            return super().items()
+
+    monkeypatch.setattr(
+        config_module, "_from_files", _Interrupted(config_module._from_files)
+    )
+
+    load_qbit_config()
+    others[0].join(timeout=10)
+
+    assert held == [True]
 
 
 def test_what_the_shell_set_stays_when_the_files_change(
