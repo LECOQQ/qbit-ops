@@ -534,7 +534,7 @@ def test_creates_client_exactly_once(
     result = runner.invoke(app, ["doctor"])
 
     assert result.exit_code == DoctorExitCode.PASS
-    assert calls == [{}]
+    assert calls == [{"config": CLEAN_CONFIG}]
 
 
 def test_bounded_api_calls_via_cli(

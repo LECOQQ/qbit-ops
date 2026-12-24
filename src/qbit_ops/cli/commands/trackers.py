@@ -110,7 +110,9 @@ _UNKNOWN_TRACKER_IDENTITY = "unknown"
 _PASSKEY_ON_STDIN = "--passkey-stdin reads it"
 
 
-def _fill_completion_cache_from_report(report: TrackerStatusReport) -> None:
+def _fill_completion_cache_from_report(
+    host: str, report: TrackerStatusReport
+) -> None:
     """Feed `--tracker` completion from a report already collected.
 
     Called after a successful `trackers list`/`trackers status`, which
@@ -120,7 +122,6 @@ def _fill_completion_cache_from_report(report: TrackerStatusReport) -> None:
     succeeded at its real purpose, never a reason to fail it.
     """
     try:
-        host = error_boundary.load_qbit_config().host
         tracker_hosts = {
             aggregate.identity
             for aggregate in report.trackers
@@ -526,7 +527,8 @@ def list_trackers(
         interactive=rendering.is_interactive_terminal(),
     )
     with error_boundary.qbit_error_boundary():
-        client = error_boundary.create_qbit_client()
+        config = error_boundary.load_qbit_config()
+        client = error_boundary.create_qbit_client(config=config)
         with rendering.transient_progress(
             "Scanning torrent trackers...", enabled=enabled
         ) as advance:
@@ -534,7 +536,7 @@ def list_trackers(
                 client, filters, on_progress=advance
             )
 
-    _fill_completion_cache_from_report(report)
+    _fill_completion_cache_from_report(config.host, report)
 
     # Busiest tracker first by default -- a replacement for the
     # previous hostname-ascending order, not a new one.
@@ -666,7 +668,8 @@ def trackers_status_command(
         interactive=rendering.is_interactive_terminal(),
     )
     with error_boundary.qbit_error_boundary():
-        client = error_boundary.create_qbit_client()
+        config = error_boundary.load_qbit_config()
+        client = error_boundary.create_qbit_client(config=config)
         with rendering.transient_progress(
             "Scanning torrent trackers...", enabled=enabled
         ) as advance:
@@ -674,7 +677,7 @@ def trackers_status_command(
                 client, filters, on_progress=advance
             )
 
-    _fill_completion_cache_from_report(report)
+    _fill_completion_cache_from_report(config.host, report)
 
     rendering.render_tracker_status(report, output_format, verbose=verbose)
     raise typer.Exit(code=tracker_status_exit_code(report.overall_health))

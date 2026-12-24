@@ -30,6 +30,7 @@ import threading
 from collections.abc import Callable
 from typing import Any, Literal
 
+from qbit_core.config import QbitConfig
 from qbit_core.features.torrents import known_categories, known_tags
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.completion_cache import (
@@ -69,9 +70,10 @@ def complete_live_choices(vocabulary: Vocabulary) -> Callable[[str], list[str]]:
 
 def _values_for(vocabulary: Vocabulary) -> tuple[str, ...]:
     try:
-        host = error_boundary.load_qbit_config().host
+        config = error_boundary.load_qbit_config()
     except Exception:  # noqa: BLE001 - no usable config, nothing to complete
         return ()
+    host = config.host
 
     if cache_key(host) is None:
         # No cache key: a failed probe could not be remembered, so every
@@ -85,7 +87,7 @@ def _values_for(vocabulary: Vocabulary) -> tuple[str, ...]:
     if vocabulary not in _PROBED_VOCABULARIES or entry.cold_start_probe_failed:
         return ()
 
-    probed = _cold_start_probe()
+    probed = _cold_start_probe(config)
     if probed is None:
         mark_cold_start_probe_failed(host)
         return ()
@@ -95,7 +97,9 @@ def _values_for(vocabulary: Vocabulary) -> tuple[str, ...]:
     return printable_strings(categories if vocabulary == "categories" else tags)
 
 
-def _cold_start_probe() -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+def _cold_start_probe(
+    config: QbitConfig,
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     """Attempt once to fetch categories and tags, bounded to the budget.
 
     The attempt runs on a background daemon thread so a hung connection
@@ -110,7 +114,7 @@ def _cold_start_probe() -> tuple[tuple[str, ...], tuple[str, ...]] | None:
 
     def _attempt() -> None:
         try:
-            client = error_boundary.create_qbit_client()
+            client = error_boundary.create_qbit_client(config=config)
             categories = known_categories(client)
             tags = known_tags(client)
         except Exception as error:  # noqa: BLE001 - any failure -> probe failed
