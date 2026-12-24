@@ -81,6 +81,9 @@ _ignored_reported = False
 # last pass left aside; whether `take_ignored_connection_warning` said so.
 _left_out: tuple[tuple[Path, tuple[str, ...]], ...] = ()
 _left_out_reported = False
+# What the last pass added to `os.environ` from a file that can be read
+# again: not the shell's, unless its value changed since.
+_from_files: dict[str, str] = {}
 
 __all__ = [
     "QbitConfig",
@@ -294,7 +297,7 @@ def _resolve() -> _Resolution:
                 name
                 for name, value in values.items()
                 if (value or "").strip()
-                and name not in os.environ
+                and not _set_by_the_shell(name)
                 and name not in _FILE_CHOOSERS
             )
             if connection and any(n in CONNECTION_VARIABLES for n in names):
@@ -304,7 +307,7 @@ def _resolve() -> _Resolution:
         for name, value in values.items():
             if (
                 value is None
-                or name in os.environ
+                or _set_by_the_shell(name)
                 or name in added
                 or name in _FILE_CHOOSERS
                 or (name in CONNECTION_VARIABLES and not connection)
@@ -369,12 +372,18 @@ def _resolve() -> _Resolution:
     )
 
 
+def _set_by_the_shell(name: str) -> bool:
+    """Whether `os.environ` holds `name` other than as a file put it there."""
+    return name in os.environ and os.environ[name] != _from_files.get(name)
+
+
 def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     """Resolve the configuration; return the values of `PROJECT_ENV_VARIABLES`.
 
     Those five names are never written to `os.environ`, so for them it is
     always the shell's. The other variables of the trusted files (a proxy,
-    a certificate bundle...) are added to it unless the shell has them.
+    a certificate bundle...) are added to it unless the shell has them, and
+    leave it once no file gives them.
     A NUL byte or a name no environment takes is refused before anything is
     written.
     """
@@ -396,11 +405,18 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
         for name in PROJECT_ENV_VARIABLES
         if name in os.environ
     }
+    for name, value in _from_files.items():
+        if name not in resolution.added and os.environ.get(name) == value:
+            del os.environ[name]
+    _from_files.clear()
     for name, value in resolution.added.items():
         if name in PROJECT_ENV_VARIABLES:
             values[name] = value
         else:
-            os.environ.setdefault(name, value)
+            os.environ[name] = value
+            # What a pipe gave cannot be read again: it stays.
+            if not resolution.origin[name].is_fifo():
+                _from_files[name] = value
     return values
 
 
@@ -524,6 +540,7 @@ def _forget_project_env_history() -> None:
     """Reset what earlier passes recorded; for tests."""
     global _ignored_from_project, _ignored_reported
     global _left_out, _left_out_reported
+    _from_files.clear()
     _ignored_from_project = ()
     _ignored_reported = False
     _left_out = ()
