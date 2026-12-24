@@ -440,20 +440,33 @@ jobs:
           close_older
 
           # An older bump may have merged before it was closed. The branch is
-          # never rebased: only the very file judged above reaches the tap.
+          # never rebased here, and is armed only while it sits on main: the
+          # tap is asked to merge the very file judged above. Once armed,
+          # GitHub replays it over what main holds when the checks pass.
           git fetch origin main
+          armed="$(gh pr view "$ours" --repo "$TAP_REPO" \
+            --json autoMergeRequest --jq '.autoMergeRequest != null')"
           if ! git merge-base --is-ancestor origin/main HEAD; then
+            # An earlier run may have armed it, and the push above kept that:
+            # it would then merge over a main the judged file never saw.
+            left="left unarmed"
+            if [ "$armed" = true ]; then
+              if gh pr merge "$ours" --repo "$TAP_REPO" --disable-auto; then
+                left="its auto-merge withdrawn"
+              else
+                left="its auto-merge still on (turn it off by hand)"
+              fi
+            fi
             if main_has_it; then
               echo "main already carries $current: closing #$ours."
               gh pr close "$ours" --repo "$TAP_REPO" --delete-branch
               exit "$failed"
             fi
-            echo "::error::The tap's main moved under #$ours, left unarmed: dispatch again from the tag."
+            echo "::error::The tap's main moved under #$ours, $left: dispatch again from the tag."
             exit 1
           fi
-          armed="$(gh pr view "$ours" --repo "$TAP_REPO" \
-            --json autoMergeRequest --jq '.autoMergeRequest != null')"
           if [ "$armed" != true ]; then
-            gh pr merge "$ours" --repo "$TAP_REPO" --auto --rebase
+            gh pr merge "$ours" --repo "$TAP_REPO" --auto --rebase \
+              --match-head-commit "$(git rev-parse HEAD)"
           fi
           exit "$failed"

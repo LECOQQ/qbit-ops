@@ -562,7 +562,9 @@ dependency published less than a day ago passes once it is older: re-run
 the job the next day. If `bump-tap` refused the formula because the tap's
 `main` changed in between, or stopped because it moved while the bump was
 pushed, dispatch the workflow again from the tag instead, since a re-run
-judges the same file.
+judges the same file. Such a stop withdraws the auto-merge an earlier run
+had set on the bump; if its error says that it is still on, turn it off in
+the pull request first.
 
 A step that is itself wrong is only fixed by the next tag: bump the tap by
 hand, in this order, with `python3` 3.11 or later, then open a pull request

@@ -254,6 +254,8 @@ case "$1 $2" in
     exit "${FAKE_LIST:-0}" ;;
   "pr create") echo "https://github.invalid/tap/pull/50" ;;
   "pr view") echo "${FAKE_ARMED:-false}" ;;
+  "pr merge")
+    case " $* " in *" --disable-auto "*) exit "${FAKE_DISARM:-0}" ;; esac ;;
   "pr close")
     [ ! -x "$FOLDER/on-close" ] || "$FOLDER/on-close"
     exit "${FAKE_CLOSE:-0}" ;;
@@ -380,13 +382,19 @@ class _Tap:
         ]
 
     def acted(self) -> list[str]:
-        """Every `gh` call that changes something, as "verb target"."""
+        """Every `gh` call that changes something, as "verb target".
+
+        Withdrawing an arming is "disarm", apart from the merge that sets it.
+        """
         lines = (self.folder / "calls").read_text().splitlines()
         words = [line.split() for line in lines if line.startswith("pr ")]
+        for word in words:
+            if "--disable-auto" in word:
+                word[1] = "disarm"
         return [
             word[1] if word[1] == "create" else f"{word[1]} {word[2]}"
             for word in words
-            if word[1] in ("create", "close", "merge")
+            if word[1] in ("create", "close", "merge", "disarm")
         ]
 
 
@@ -401,6 +409,9 @@ def test_the_tap_bump_opens_one_pull_request_and_arms_it(
     assert tap.acted() == ["create", "merge 50"]
     assert "--auto --rebase" in tap.calls("merge")[0]
     assert tap.on_remote("bump/qbit-ops-0.9.0") == _formula("0.9.0", "9")
+    # Armed for the commit pushed here, and no other head of the branch.
+    pushed = tap.git(tap.remote, "rev-parse", "bump/qbit-ops-0.9.0").strip()
+    assert tap.calls("merge")[0].endswith(f"--match-head-commit {pushed}")
 
 
 @pytest.mark.parametrize(
@@ -575,6 +586,86 @@ def test_a_tap_bump_under_which_main_moved_is_neither_rebased_nor_armed(
     # Still on the `main` that was judged: nothing was merged into the file.
     before = tap.git(tap.remote, "rev-parse", "main~1")
     assert tap.git(tap.remote, "rev-parse", f"{branch}~1") == before
+
+
+def _stopped_on_a_moved_main(
+    folder: Path, armed: str, disarm_status: str = "0"
+) -> tuple[_Tap, subprocess.CompletedProcess[str]]:
+    """A bump whose own request #41 is open while `main` moves under it."""
+    folder.mkdir(exist_ok=True)
+    tap = _Tap(folder)
+    tap.merges_on_close("0.8.5")
+    result = tap.bump(
+        "0.9.0",
+        (38, "bump/qbit-ops-0.8.5"),
+        (41, "bump/qbit-ops-0.9.0"),
+        FAKE_ARMED=armed,
+        FAKE_DISARM=disarm_status,
+    )
+    return tap, result
+
+
+@pytest.mark.parametrize(
+    ("armed", "acted"),
+    [("false", ["close 38"]), ("true", ["close 38", "disarm 41"])],
+)
+def test_a_tap_bump_that_stops_on_a_moved_main_leaves_nothing_armed(
+    tmp_path: Path, armed: str, acted: list[str]
+) -> None:
+    """An arming from an earlier run would merge over the moved `main`."""
+    tap, result = _stopped_on_a_moved_main(tmp_path, armed)
+
+    assert result.returncode == 1, result.stderr
+    assert tap.acted() == acted
+
+
+def test_a_tap_bump_that_stops_tells_what_became_of_its_arming(
+    tmp_path: Path,
+) -> None:
+    said = []
+    for name, armed, disarm_status in (
+        ("never", "false", "0"),
+        ("withdrawn", "true", "0"),
+        ("stuck", "true", "1"),
+    ):
+        _, result = _stopped_on_a_moved_main(
+            tmp_path / name, armed, disarm_status
+        )
+        assert result.returncode == 1, result.stderr
+        said += [
+            line
+            for line in result.stdout.splitlines()
+            if line.startswith("::error::")
+        ]
+
+    # One error each, and no two states read the same.
+    assert len(said) == len(set(said)) == 3, said
+
+
+def test_an_armed_tap_bump_is_disarmed_when_main_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+    # `main` moves to a formula naming no release while #38 is being closed.
+    other = tmp_path / "other"
+    tap.git(tmp_path, "clone", str(tap.remote), str(other))
+    (other / "Formula" / "qbit-ops.rb").write_text("class QbitOps\nend\n")
+    tap.git(other, "commit", "-am", "broken")
+    _fake(
+        tmp_path,
+        "on-close",
+        f'git -C "{other}" push -q origin HEAD:main 2>/dev/null || true',
+    )
+
+    result = tap.bump(
+        "0.9.0",
+        (38, "bump/qbit-ops-0.8.5"),
+        (41, "bump/qbit-ops-0.9.0"),
+        FAKE_ARMED="true",
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert tap.acted() == ["close 38", "disarm 41"]
 
 
 def test_a_formula_on_main_that_names_no_release_stops_the_bump(
