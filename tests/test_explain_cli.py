@@ -241,7 +241,7 @@ def test_explain_torrent_table_does_not_repeat_the_summary(
 
     assert result.exit_code == ExplainExitCode.INFO
     # The sentence still reaches the reader -- once, in the finding.
-    assert "actively seeding" in result.stdout
+    assert result.stdout.count("is seeding") == 1
     assert "Summary" not in result.stdout
 
 

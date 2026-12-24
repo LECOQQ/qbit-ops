@@ -246,6 +246,7 @@ class TorrentSnapshot:
     max_ratio: float | None = None
     max_seeding_time_minutes: int | None = None
     max_inactive_seeding_time_minutes: int | None = None
+    availability: float | None = None
 
     @property
     def is_paused(self) -> bool:
@@ -297,6 +298,13 @@ def _ratio(torrent: Any, field_name: str) -> float | None:
     if type(value) in (int, float) and -(2**63) <= value < 2**63:
         return float(value)
     return None
+
+
+def _availability(torrent: Any) -> float | None:
+    """Copies of the file among the connected peers, this client included;
+    qBittorrent sends a negative value when it does not track them."""
+    value = _ratio(torrent, "availability")
+    return None if value is None or value < 0 else value
 
 
 def _seen_complete(torrent: Any) -> tuple[datetime | None, bool | None]:
@@ -358,6 +366,7 @@ def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
         max_inactive_seeding_time_minutes=_integer(
             torrent, "max_inactive_seeding_time"
         ),
+        availability=_availability(torrent),
     )
 
 

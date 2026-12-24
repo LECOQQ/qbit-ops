@@ -88,6 +88,7 @@ FIELD_PROJECTIONS: dict[str, frozenset[str]] = {
     "max_ratio": frozenset(),
     "max_seeding_time_minutes": frozenset(),
     "max_inactive_seeding_time_minutes": frozenset(),
+    "availability": frozenset(),
 }
 
 
@@ -133,6 +134,7 @@ def _sample_snapshot() -> TorrentSnapshot:
         max_ratio=1.0,
         max_seeding_time_minutes=1,
         max_inactive_seeding_time_minutes=1,
+        availability=1.0,
     )
 
 

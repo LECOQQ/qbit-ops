@@ -71,6 +71,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         build_torrent_explanation explain_torrent explain_tracker
         explanation_exit_code explanation_report_to_dict
         format_evidence_value NextAction NextStep explain_torrent_by_hash
+        read_queue_preferences
     """,
     "qbit_core.features.stats": """
         LibraryStats TorrentStatsReport collect_torrent_stats
