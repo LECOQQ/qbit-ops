@@ -91,8 +91,7 @@ every push and pull request -- run it before you push.
 CI also has a Windows job, on the oldest supported Python: the gates of
 `make check-fast` except ShellCheck and the agent checks, with the types of
 `tests/` left to Linux, then a written list of tests and `qbit-ops --help`.
-Much of the rest of the suite assumes POSIX file modes, links or shell
-scripts. The list is in `ci.yml`: a new test file runs on Windows only once
+The rest of the suite has not been tried on Windows yet. The list is in `ci.yml`: a new test file runs on Windows only once
 it is added there.
 
 The hermetic suites run in parallel (`pytest -n auto`). The Docker
@@ -327,7 +326,8 @@ the SARIF goes to code scanning. Renovate also raises vulnerability
 alerts from the same database.
 
 A full scan that fails, after a push or on the schedule, blocks nothing:
-the `notify` job sends a plain-text `POST` with the link to the run to the
+the `notify` job sends the link to the run by `POST`, under `curl`'s default
+content type, to the
 `https://` address held in the repository's `OSV_ALERT_URL` Actions
 secret. Without the secret it says so in its log and sends nothing. A pull
 request never sends anything.

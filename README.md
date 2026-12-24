@@ -123,7 +123,9 @@ exports a `QBIT_HOST` for another instance, neither the user file nor
 key, with the host. Case of the host name, a trailing slash and credentials
 in the address do not make another instance. The scheme and the port do, as
 written: `127.0.0.1:8080` and `http://127.0.0.1:8080` are not the same
-one. A file without a host takes whatever host the shell gives.
+one. A file without a host takes whatever host the shell gives. An empty host
+line, or one that cannot be read, is not a file without a host: when the
+shell exports one, that file is left aside.
 
 Then:
 
