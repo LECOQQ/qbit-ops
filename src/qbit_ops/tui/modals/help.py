@@ -1,4 +1,4 @@
-"""`HelpScreen` -- the dedicated `?` help modal."""
+"""`HelpScreen` -- the dedicated help modal (`?` or `F1`)."""
 
 from __future__ import annotations
 
@@ -19,13 +19,13 @@ _HELP_TEMPLATE = """[bold]Global[/bold]
 1, g       Overview
 2, t       Torrents
 ←/→        Previous / next page
-?          Help
+? or F1    Help
 esc        Close modal / clear selection / back
 q          Quit
 
 [bold]Torrents workspace[/bold]
 j/k, ↑/↓   Navigate (moves focus)
-/          Search (name or hash)
+/ or ,     Search (name or hash)
 f          Filters
 s          Sort
 ⏎          Details (focused torrent)

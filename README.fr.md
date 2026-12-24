@@ -1,4 +1,4 @@
-<!-- translates: README.md 087d1fcc1f0d -->
+<!-- translates: README.md 1f7223df0f5b -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -211,7 +211,7 @@ invalide et ce qui a vraiment été appliqué.
 |---|---|
 | ![Vue d'ensemble](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/overview.webp) | ![Tableau des torrents](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/torrents.webp) |
 
-`?` dans la TUI affiche les raccourcis disponibles.
+`?` ou `F1` dans la TUI affiche les raccourcis disponibles ; `/` ou `,` ouvre la recherche.
 
 ## 📚 Documentation (en anglais)
 

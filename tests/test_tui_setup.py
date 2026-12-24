@@ -37,6 +37,7 @@ from qbit_core.errors import (
 from qbit_core.features.connection_setup import (
     DEFAULT_HOST,
     ENV_FILE_MODE,
+    ConnectionAttempt,
     render_env_file,
 )
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
@@ -48,6 +49,7 @@ from qbit_ops.tui.app import (
     _FOLDER_HOST_NOTE,
     QbitOpsTuiApp,
 )
+from qbit_ops.tui.modals.help import HelpScreen
 from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
@@ -2098,3 +2100,34 @@ async def test_the_crash_trace_of_a_failed_write_shows_no_secret(
     assert marker not in trace, [
         line for line in trace.splitlines() if marker in line
     ]
+
+
+async def test_a_connection_saved_under_the_help_closes_the_form(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = threading.Event()
+    release = threading.Event()
+
+    def _held_attempt(_config: QbitConfig) -> ConnectionAttempt:
+        held.set()
+        release.wait(timeout=60)
+        return ConnectionAttempt(ok=True)
+
+    monkeypatch.setattr(tui_app, "try_connection", _held_attempt)
+    app = _app(needs_setup=True)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        _form(app).query_one("#setup-save", Button).press()
+        await pilot.pause()
+        assert held.wait(timeout=60)
+        await pilot.press("f1")
+        await pilot.pause()
+        assert isinstance(app.screen, HelpScreen)
+
+        release.set()
+        await _settle(app, pilot)
+
+        assert app._setup_screen() is None
+        assert len(app.screen_stack) == 1
