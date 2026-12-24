@@ -215,6 +215,51 @@ def test_the_checks_do_not_read_the_newest_python_environment(
     assert check_doc_links(tmp_path) == []
 
 
+def test_a_template_update_looks_for_no_conflict_in_it(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    env = _isolated_env(tmp_path)
+    _write(project / ".gitignore", f"{NEWEST}/\n")
+    author = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for arguments in (
+        ["init", "--quiet"],
+        ["add", "."],
+        [*author, "commit", "--quiet", "--message", "base"],
+    ):
+        subprocess.run(["git", *arguments], cwd=project, env=env, check=True)
+    # Assembled, as in the Makefile, so that this file never matches.
+    _write(project / NEWEST / "lib" / "a.txt", "<" * 7 + " before updating\n")
+
+    done = subprocess.run(
+        ["make", "--no-print-directory", "template-update", "COPIER=true"],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_clean_removes_it_and_keeps_the_usual_one(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    (project / "demo").mkdir()
+    (project / "scripts").mkdir()
+    _write(project / NEWEST / "pyvenv.cfg", "")
+    usual = _write(project / ".venv" / "pyvenv.cfg", "")
+
+    subprocess.run(
+        ["make", "--no-print-directory", "clean"],
+        cwd=project,
+        env=_isolated_env(tmp_path),
+        capture_output=True,
+        check=True,
+    )
+
+    assert not (project / NEWEST).exists()
+    assert usual.exists()
+
+
 def test_git_ignores_the_newest_python_environment() -> None:
     done = subprocess.run(
         ["git", "check-ignore", "--quiet", f"{NEWEST}/pyvenv.cfg"],

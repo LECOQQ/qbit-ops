@@ -113,7 +113,7 @@ template-update: ## dev: Apply a newer version of the project template (VCS_REF=
 	@$(COPIER) update --defaults $(if $(VCS_REF),--vcs-ref $(VCS_REF))
 	@marker='<<<<<<<'; \
 	unmerged="$$(git diff --name-only --diff-filter=U)"; \
-	marked="$$(grep -rIl --exclude-dir=.git --exclude-dir=.venv --exclude-dir=node_modules -e "$$marker before updating" . || true)"; \
+	marked="$$(grep -rIl --exclude-dir=.git --exclude-dir=.venv --exclude-dir=.venv-newest --exclude-dir=node_modules -e "$$marker before updating" . || true)"; \
 	if [ -n "$$unmerged$$marked" ]; then \
 		printf 'ERROR: the update left conflicts; resolve them, then commit:\n%s\n%s\n' "$$unmerged" "$$marked" >&2; \
 		exit 1; \
@@ -386,10 +386,10 @@ test-fast: ## qa: Run the hermetic tests that are neither TUI, Docker, network, 
 	@$(PY) pytest $(PYTEST_PARALLEL) -m "not tui and not docker and not network and not image and not install" $(FAST_REPORT)
 
 # The newest Python the project supports, the one the image ships and CI runs.
-# It gets a virtualenv of its own, rebuilt on each run so that the interpreter
-# is the one asked for. Poetry can ignore VIRTUAL_ENV (`env use`, a conda base,
-# a `.venv/` that appears): the settings on its line make it write there, and
-# the usual environment is left alone.
+# It gets a virtualenv of its own, outside `.venv/` (a `.venv/` that appears
+# becomes the usual one), rebuilt on each run so that the interpreter is the one
+# asked for. Poetry can ignore VIRTUAL_ENV (`env use`, a conda base): the
+# settings on its line make it write there, and the usual one is left alone.
 PYTHON_NEWEST ?= python$(shell cat .python-version)
 NEWEST_VENV = $(CURDIR)/.venv-newest
 TESTS ?=
@@ -446,7 +446,7 @@ clean: ## dev: Remove locally generated, reproducible artifacts (safe, idempoten
 	@rm -f .coverage.*
 	@rm -rf htmlcov
 	@rm -rf build dist
-	@rm -rf site .cache
+	@rm -rf site .cache .venv-newest
 	@find . -maxdepth 2 -type d -name "*.egg-info" \
 		-not -path "./.venv/*" -not -path "./venv/*" -exec rm -rf {} +
 	@printf 'Cleaned local caches and build artifacts.\n'
