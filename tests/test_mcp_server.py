@@ -373,6 +373,48 @@ def test_a_filter_the_tool_does_not_take_is_refused_not_ignored(
 
 
 @pytest.mark.parametrize(
+    ("name", "arguments", "takes"),
+    [
+        ("library_summary", {"category": "nope"}, "takes no argument"),
+        ("library_summary", {"category": None}, "takes no argument"),
+        ("inspect_torrent", {"category": "nope"}, "only takes torrent_hash"),
+        ("explain_torrent", {_SECRET: 1}, "only takes torrent_hash"),
+    ],
+)
+def test_no_tool_ignores_an_argument_it_does_not_take(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    arguments: dict[str, object],
+    takes: str,
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent(hash="a" * 40)])
+    _serve(monkeypatch, client)
+    if name != "library_summary":
+        arguments = {"torrent_hash": "a" * 40, **arguments}
+
+    is_error, text, content = _ask(name, arguments)
+
+    assert is_error
+    assert content is None
+    assert takes in text
+    assert _SECRET not in text
+    assert server._cached_client is None, "refused before any login"
+
+
+def test_every_registered_tool_refuses_an_unknown_argument(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch, FakeQbitClient())
+
+    async def names() -> list[str]:
+        return [tool.name for tool in await server.server.list_tools()]
+
+    for name in asyncio.run(names()):
+        is_error, text, _ = _ask(name, {"zzz_unknown": 1})
+        assert is_error and "never ignored" in text, name
+
+
+@pytest.mark.parametrize(
     ("name", "body"),
     [("inspect_torrent", "inspect_torrent"), ("explain_torrent", "explain")],
 )
