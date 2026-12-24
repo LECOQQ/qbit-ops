@@ -157,6 +157,7 @@ def test_complete_choices_deduplicates_repeated_values() -> None:
                 "added_on",
                 "category",
                 "down",
+                "freed",
                 "name",
                 "progress",
                 "ratio",
