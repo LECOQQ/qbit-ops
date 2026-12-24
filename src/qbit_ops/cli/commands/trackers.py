@@ -22,8 +22,11 @@ from qbit_core.features.trackers import (
     apply_tracker_passkey_replacement,
     apply_tracker_removal,
     apply_tracker_replacement,
+    check_passkey_pair,
+    check_passkey_template,
     export_tracker_state,
     inspect_tracker,
+    plan_passkey_rotation,
     plan_tracker_addition,
     plan_tracker_passkey_replacement,
     plan_tracker_removal,
@@ -41,7 +44,7 @@ from qbit_ops.cli.commands._shared import (
 )
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_cache import merge_instance_vocabulary
-from qbit_ops.cli.exit_codes import TrackerStatusExitCode
+from qbit_ops.cli.exit_codes import ExitCode, TrackerStatusExitCode
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import (
     REPORT_TRACKER_FILTER_HELP,
@@ -988,28 +991,96 @@ def replace(
     exit_if_no_targeted_matches(plan.matched_source)
 
 
-@trackers_app.command(name="replace-passkey")
+def _read_passkey_line() -> str | None:
+    """Read one line of stdin without its line break; `None` at its end."""
+    try:
+        line = sys.stdin.readline()
+    except UnicodeDecodeError:
+        error_boundary.fail(
+            "The passkey read from stdin is not text.",
+            ErrorCategory.INVALID_INPUT,
+        )
+    if line == "":
+        return None
+    return line.removesuffix("\n").removesuffix("\r")
+
+
+def _read_passkey_pair(*, passkey_stdin: bool) -> tuple[str, str]:
+    """Read the old passkey then the new one, piped or typed hidden."""
+    if not passkey_stdin:
+        old_passkey = rendering.prompt_secret("Old passkey")
+        new_passkey = rendering.prompt_secret("New passkey")
+    else:
+        old_line = _read_passkey_line()
+        new_line = _read_passkey_line()
+        if old_line is None or new_line is None:
+            error_boundary.fail(
+                "Without --tracker, --passkey-stdin reads two lines: the "
+                "old passkey, then the new one.",
+                ErrorCategory.INVALID_INPUT,
+            )
+        old_passkey, new_passkey = old_line, new_line
+
+    try:
+        check_passkey_pair(old_passkey, new_passkey)
+    except InvalidInputError as error:
+        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
+    return old_passkey, new_passkey
+
+
+def _read_new_passkey(*, passkey_stdin: bool) -> str:
+    """Read the one passkey a `--tracker` template needs."""
+    if passkey_stdin:
+        new_passkey = _read_passkey_line() or ""
+    else:
+        new_passkey = rendering.prompt_secret("New passkey")
+
+    try:
+        new_passkey = require_non_blank(
+            new_passkey, field_name="the new passkey"
+        )
+    except InvalidInputError as error:
+        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
+    # Any of these would cut the URL the key is written into.
+    if not new_passkey.isprintable() or set(new_passkey) & set(" /?#&"):
+        error_boundary.fail(
+            "The new passkey must not hold a blank, a control character or "
+            "a URL separator.",
+            ErrorCategory.INVALID_INPUT,
+        )
+    return new_passkey
+
+
+# Extra arguments are collected rather than refused by the parser, whose
+# error would quote them: one of them may well be a passkey.
+@trackers_app.command(
+    name="replace-passkey", context_settings={"allow_extra_args": True}
+)
 @error_boundary.catch_internal_errors
 def replace_tracker_passkey_command(
+    context: typer.Context,
     tracker: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--tracker",
-            help="Tracker URL template with a literal '{passkey}' "
-            "placeholder marking the passkey position, either as a "
-            "query parameter value (e.g. '?passkey={passkey}') or as "
-            "a full path segment (e.g. '/announce/{passkey}').",
+            help="Change one URL shape only: a tracker URL template with a "
+            "literal '{passkey}' placeholder marking the passkey position, "
+            "either as a query parameter value (e.g. "
+            "'?passkey={passkey}') or as a full path segment (e.g. "
+            "'/announce/{passkey}'). Without it, the old passkey is found "
+            "wherever it sits.",
         ),
-    ],
+    ] = None,
     passkey_stdin: Annotated[
         bool,
         typer.Option(
             "--passkey-stdin",
-            help="Read the new passkey from stdin (one line), like "
-            "'docker login --password-stdin'. Without it, the passkey "
-            "is asked for interactively with the input hidden. "
-            "Combined with --no-dry-run, requires --yes: the "
-            "confirmation prompt cannot also read stdin.",
+            help="Read from stdin, like 'docker login --password-stdin': "
+            "two lines, the old passkey then the new one; with --tracker, "
+            "one line, the new one. Without it, the passkeys are asked for "
+            "interactively with the input hidden. Combined with "
+            "--no-dry-run, requires --yes: the confirmation prompt cannot "
+            "also read stdin.",
         ),
     ] = False,
     dry_run: Annotated[
@@ -1068,41 +1139,54 @@ def replace_tracker_passkey_command(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
 ) -> None:
-    """Replace a tracker's passkey on every torrent using that tracker.
+    """Replace a tracker's passkey wherever it sits in the tracker URLs.
 
-    The new passkey never appears on the command line: it is piped via
-    `--passkey-stdin` or typed at a hidden prompt.
+    The old passkey is replaced where it stands alone between separators of
+    a URL; the rest of the URL is left as it is. With `--tracker`, only the
+    URLs of that template change, whatever key they hold. No passkey ever
+    goes on the command line: it is piped via `--passkey-stdin` or typed at
+    a hidden prompt.
     """
-    try:
-        tracker = require_non_blank(tracker, field_name="--tracker")
-    except InvalidInputError as error:
-        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
+    if context.args:
+        error_boundary.fail(
+            "This command takes no argument: a passkey is never read from "
+            "the command line. Use --passkey-stdin or the hidden prompts.",
+            ErrorCategory.INVALID_INPUT,
+            exit_code=ExitCode.INVALID_USAGE,
+        )
+    if tracker is not None:
+        try:
+            tracker = require_non_blank(tracker, field_name="--tracker")
+            check_passkey_template(tracker)
+        except InvalidInputError as error:
+            error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
 
     if passkey_stdin:
         if not assume_yes and not dry_run:
             # The confirmation prompt reads from the same stdin the
-            # passkey already consumed -- refuse before either read.
+            # passkeys already consumed -- refuse before any read.
             error_boundary.fail(
                 "--passkey-stdin with --no-dry-run also needs --yes: "
                 "the confirmation prompt cannot read stdin a second time.",
                 ErrorCategory.INVALID_INPUT,
             )
-        new_passkey = sys.stdin.readline()
-    elif not rendering.is_interactive_terminal():
+    elif not (
+        rendering.is_interactive_terminal() and rendering.input_is_a_terminal()
+    ):
         error_boundary.fail(
-            "No terminal to prompt for the new passkey. Pipe it instead "
+            "No terminal to prompt for the passkeys. Pipe them instead "
             "with --passkey-stdin.",
             ErrorCategory.INVALID_INPUT,
         )
-    else:
-        new_passkey = rendering.prompt_secret("New passkey")
 
-    try:
-        new_passkey = require_non_blank(
-            new_passkey, field_name="the new passkey"
+    old_passkey = ""
+    if tracker is None:
+        old_passkey, new_passkey = _read_passkey_pair(
+            passkey_stdin=passkey_stdin
         )
-    except InvalidInputError as error:
-        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
+    else:
+        new_passkey = _read_new_passkey(passkey_stdin=passkey_stdin)
+
     try:
         filters = build_filter_from_options(
             category=category,
@@ -1156,11 +1240,18 @@ def replace_tracker_passkey_command(
                 SelectionRequest(filters=filters),
                 on_progress=advance,
             )
-            plan = plan_tracker_passkey_replacement(
-                inspection,
-                tracker_template=tracker,
-                new_passkey=new_passkey,
-            )
+            if tracker is None:
+                plan = plan_passkey_rotation(
+                    inspection, old_passkey, new_passkey
+                )
+            else:
+                plan = plan_tracker_passkey_replacement(
+                    inspection,
+                    tracker_template=tracker,
+                    new_passkey=new_passkey,
+                )
+
+    rendering.print_passkey_forms(plan)
 
     def _apply() -> None:
         try:
