@@ -1167,20 +1167,37 @@ def test_an_unreadable_connection_status_leaves_the_explanation() -> None:
     assert "connection_status" not in _values(_finding(client))
 
 
-@pytest.mark.parametrize(
-    "endpoints",
-    [
-        [_failing("Unregistered torrent")],
-        [
-            _failing("Unregistered torrent"),
-            {"url": "https://off.example/announce", "status": 0},
-        ],
-    ],
-    ids=["one", "one_and_a_disabled_one"],
+_DISABLED = {"url": "https://off.example/announce", "status": 0}
+_BESIDE_A_FAILING_ONE = pytest.mark.parametrize(
+    "others", [[], [_DISABLED]], ids=["one", "one_and_a_disabled_one"]
 )
+
+
+@_BESIDE_A_FAILING_ONE
 def test_every_tracker_failing_beats_completed_from_disk(
-    endpoints: list[dict[str, object]],
+    others: list[dict[str, object]],
 ) -> None:
+    endpoints = [_failing("Connection timed out"), *others]
+
+    finding = _finding(
+        _client(endpoints, state="stalledUP", progress=1.0, downloaded=0)
+    )
+
+    assert finding.code == "TORRENT_STALLED_UP"
+    assert finding.severity is ExplanationSeverity.WARNING
+    assert "Connection timed out" in finding.explanation
+    assert "needs no peer" not in finding.explanation
+    assert _commands(finding) == (
+        "qbit-ops trackers status --tracker tracker.example",
+    )
+
+
+@_BESIDE_A_FAILING_ONE
+def test_every_tracker_refusing_beats_completed_from_disk(
+    others: list[dict[str, object]],
+) -> None:
+    endpoints = [_failing("Unregistered torrent"), *others]
+
     finding = _finding(
         _client(endpoints, state="stalledUP", progress=1.0, downloaded=0)
     )
