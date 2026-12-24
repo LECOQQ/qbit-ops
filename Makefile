@@ -212,7 +212,7 @@ deps-update: ## dev: Update within the declared ranges, then run every check
 # versions of poetry.lock, with osv-scanner.
 deps-audit: vulns ## qa: Audit the dependencies for known vulnerabilities (needs the network)
 
-check-version: ## qa: Verify pyproject.toml and the Release Please manifest agree
+check-version: ## qa: Verify pyproject.toml, the Release Please manifest and server.json agree
 	@python3 scripts/check_version_sync.py
 
 check-versions: ## qa: Verify that Dockerfiles, workflows and manifests follow the version pins
