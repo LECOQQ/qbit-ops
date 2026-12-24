@@ -99,7 +99,10 @@ def read_pypi(endpoint: str) -> dict[str, Any]:
             payload = json.load(response)
     except urllib.error.HTTPError as error:
         if error.code == 404:
-            raise NotListedYet(f"PyPI does not list {endpoint}") from error
+            raise NotListedYet(
+                f"PyPI does not list {endpoint}. Publish the release before "
+                "bumping the tap: the hash does not exist until then."
+            ) from error
         raise BumpError(f"PyPI returned {error.code} for {endpoint}") from error
     except (OSError, http.client.HTTPException) as error:
         raise BumpError(f"Could not reach PyPI: {error}") from error
@@ -115,14 +118,33 @@ def resolve_sdist(package: str, version: str) -> tuple[str, str]:
 
     Reads PyPI rather than recomputing locally: the URL path is derived
     from a digest PyPI itself assigns, so it cannot be constructed from
-    the file. Wheels are ignored -- Homebrew builds from source.
+    the file. Wheels are ignored -- Homebrew builds from source. Both
+    values are written into Ruby, so each must have the exact form PyPI
+    gives it, and a yanked sdist is refused.
     """
     payload = read_pypi(PYPI_JSON.format(package=package, version=version))
+    name = f"{package.replace('-', '_')}-{version}.tar.gz"
 
     try:
         for entry in payload.get("urls", []):
-            if entry.get("packagetype") == "sdist":
-                return entry["url"], entry["digests"]["sha256"]
+            if entry.get("packagetype") != "sdist":
+                continue
+            if entry.get("yanked"):
+                raise BumpError(
+                    f"{package} {version} was yanked from PyPI: the formula "
+                    "does not move to it."
+                )
+            url, sha256 = entry["url"], entry["digests"]["sha256"]
+            if not re.fullmatch(FILES_URL + re.escape(name), url):
+                raise BumpError(
+                    f"PyPI gives {url!r} for the sdist of {package} "
+                    f"{version}, not {name} on its file host."
+                )
+            if not re.fullmatch(SHA256, sha256):
+                raise BumpError(
+                    f"PyPI gives {sha256!r} as the SHA-256 of {name}."
+                )
+            return url, sha256
     except (AttributeError, KeyError, TypeError) as error:
         raise BumpError(
             f"PyPI's listing of {package} {version} has an unexpected shape."

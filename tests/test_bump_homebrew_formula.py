@@ -208,6 +208,53 @@ def test_every_other_failure_exits_1_and_writes_nothing(
     assert formula.read_text(encoding="utf-8") == FORMULA
 
 
+def _sdist_entry(**changed: object) -> bytes:
+    entry = {
+        "packagetype": "sdist",
+        "url": NEW_URL,
+        "digests": {"sha256": NEW_SHA},
+        "yanked": False,
+    }
+    return json.dumps({"urls": [entry | changed]}).encode()
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"url": NEW_URL.replace("files.pythonhosted.org", "files.invalid")},
+        {"url": NEW_URL.replace("https:", "http:")},
+        {"url": NEW_URL.replace("9.9.9.tar.gz", "9.9.8.tar.gz")},
+        {"url": NEW_URL.replace("qbit_ops-", "other-")},
+        {"url": NEW_URL.replace("/cc/", '/cc#{system "x"}/')},
+        {"url": NEW_URL + '"'},
+        {"url": None},
+        {"digests": {"sha256": "9" * 63}},
+        {"digests": {"sha256": "g" * 64}},
+        {"digests": {"sha256": NEW_SHA + "\n"}},
+        {"yanked": True},
+    ],
+)
+def test_an_sdist_pypi_did_not_give_as_expected_exits_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: dict[str, object]
+) -> None:
+    formula = _formula_file(tmp_path)
+    _pypi_answers(monkeypatch, _sdist_entry(**changed))
+
+    assert main([str(formula), "--version", "9.9.9"]) == 1
+    assert formula.read_text(encoding="utf-8") == FORMULA
+
+
+def test_a_release_pypi_does_not_list_says_what_to_do(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _pypi_answers(monkeypatch, _http_error(404))
+
+    assert main([str(_formula_file(tmp_path)), "--version", "9.9.9"]) == 75
+    assert "Publish the release before bumping" in capsys.readouterr().err
+
+
 def test_a_formula_of_another_shape_exits_1_not_75(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
