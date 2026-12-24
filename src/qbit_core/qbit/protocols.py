@@ -160,7 +160,10 @@ class QbitTorrentMutator(Protocol):
 
 @runtime_checkable
 class QbitTorrentContentReader(Protocol):
-    """One torrent's file list, a per-torrent read."""
+    """What judging the files of a delete reads: the library listing and
+    one torrent's file list, a per-torrent read."""
+
+    def torrents_info(self) -> Iterable[Any]: ...
 
     def torrents_files(self, torrent_hash: str) -> Iterable[Any]: ...
 
@@ -185,7 +188,6 @@ class QbitDestructiveMutator(Protocol):
 class QbitBulkTorrentMutator(
     QbitTorrentMutator,
     QbitDestructiveMutator,
-    QbitTorrentReader,
     QbitTorrentContentReader,
     Protocol,
 ):
@@ -233,10 +235,12 @@ class QbitTrackerMutator(Protocol):
 
 
 @runtime_checkable
-# The composed Protocols declare disjoint methods.
+# The composed Protocols declare disjoint methods, but for `torrents_info`,
+# declared twice with one signature.
 # nosemgrep: baseclass-attribute-override
 class QbitClient(
     QbitTorrentReader,
+    QbitTorrentContentReader,
     QbitTransferReader,
     QbitTransferSettingsReader,
     QbitTransferSettingsMutator,
