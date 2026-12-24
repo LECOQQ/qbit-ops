@@ -426,6 +426,7 @@ def test_a_failed_first_call_is_a_plain_failure(
         apply_bulk_torrent_action(client, _plan(client, *selected))
 
     assert not isinstance(raised.value, PartialDeleteError)
+    assert "not confirmed" in str(raised.value)
 
 
 def test_without_data_no_file_is_judged() -> None:
@@ -548,29 +549,235 @@ def test_a_root_folder_named_like_the_download_folder_keeps_the_files(
     assert _removed(client) == {A: False}
 
 
+_LEAVING_NAMES = [
+    pytest.param("../tv/e.mkv", "/tv/e.mkv", id="parent"),
+    pytest.param("x/../../tv/e.mkv", "/tv/e.mkv", id="parent-inside"),
+    pytest.param("..\\tv\\e.mkv", "/tv/e.mkv", id="backslash-parent"),
+    pytest.param("/tv/e.mkv", "/tv/e.mkv", id="absolute"),
+    pytest.param("\\tv\\e.mkv", "/tv/e.mkv", id="backslash-absolute"),
+    pytest.param("C:\\tv\\e.mkv", "C:/tv/e.mkv", id="drive"),
+]
+
+
+@pytest.mark.parametrize(("name", "target"), _LEAVING_NAMES)
 @pytest.mark.parametrize(
-    "name",
+    ("side", "neighbour"),
     [
-        pytest.param("../tv/e.mkv", id="parent"),
-        pytest.param("x/../../tv/e.mkv", id="parent-inside"),
-        pytest.param("..\\tv\\e.mkv", id="backslash-parent"),
-        pytest.param("/tv/e.mkv", id="absolute"),
-        pytest.param("\\tv\\e.mkv", id="backslash-absolute"),
-        pytest.param("C:\\tv\\e.mkv", id="drive"),
+        ("selected", "selected"),
+        ("selected", "outside"),
+        ("outside", "selected"),
     ],
 )
-@pytest.mark.parametrize("side", ["selected", "outside"])
 def test_a_listed_name_leaving_its_folder_keeps_the_files(
-    side: str, name: str
+    side: str, neighbour: str, name: str, target: str
 ) -> None:
+    """The neighbour in the folder is why the list is read at all: an
+    outside torrent's list is read only for a selected one."""
     loose = _loose(A if side == "selected" else B)
-    other = _torrent(B if side == "selected" else A, "/data/film")
-    client = _client([loose, other])
+    at_target = _torrent(B if side == "selected" else A, target)
+    client = _client([loose, at_target, _torrent(C, "/data/film")])
     client.files_by_hash[loose["hash"]] = ["a", name]
+    chosen = (A, C) if neighbour == "selected" else (A,)
+
+    apply_bulk_torrent_action(client, _plan(client, *chosen))
+
+    assert _removed(client)[A] is False
+
+
+def test_a_drive_less_name_leads_to_the_drive_of_its_folder() -> None:
+    client = _client(
+        [
+            _torrent(A, r"D:\tv\e.mkv"),
+            _loose(B, r"D:\data"),
+            _torrent(C, r"D:\data\film"),
+        ]
+    )
+    client.files_by_hash[B] = [r"\tv\e.mkv"]
+
+    apply_bulk_torrent_action(client, _plan(client, A, C))
+
+    assert _removed(client)[A] is False
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        pytest.param(["../tv/e.mkv"], id="alone"),
+        pytest.param(["", "../tv/e.mkv"], id="after-a-nameless-file"),
+    ],
+)
+@pytest.mark.parametrize("override", [False, True])
+def test_a_selected_list_leaving_its_folder_is_unproven_without_a_sharer(
+    listing: list[str], override: bool
+) -> None:
+    client = _client([_loose(A), _torrent(C, "/data/film")])
+    client.files_by_hash[A] = listing
+
+    report = _plan(client, A, C, override=override).files
+
+    assert report is not None
+    kept = {entry.hash: entry for entry in report.shared}
+    if override:
+        assert list(kept) == [A]
+    assert kept[A].reason is SharedReason.UNPROVEN
+    assert kept[A].used_by == ()
+
+
+def test_a_leaving_list_keeps_the_files_without_a_neighbour_in_the_folder() -> (
+    None
+):
+    """The list is read because the folder sits inside another download
+    folder, whose torrent lists nothing near it."""
+    client = _client([_loose(A, "/data/sub"), _loose(B)])
+    client.files_by_hash.update({A: ["a", "../e.mkv"], B: ["other"]})
 
     apply_bulk_torrent_action(client, _plan(client, A))
 
     assert _removed(client) == {A: False}
+
+
+@pytest.mark.parametrize(("name", "target"), _LEAVING_NAMES)
+def test_a_listed_name_leaving_its_folder_is_never_estimated(
+    name: str, target: str
+) -> None:
+    client = _client([_loose(A), _torrent(C, "/data/film")])
+    client.files_by_hash[A] = ["a", name]
+
+    estimate = shared_files.estimate_freed_bytes(client)
+
+    assert estimate.freed[A] is None
+    assert estimate.unknown_because[A] == "file_list"
+
+
+D, E = "d" * 40, "e" * 40
+
+
+def _judge(client: FakeQbitClient, *selected: str) -> shared_files.SharedFiles:
+    """What `selected`, judged in that order, says about torrent C."""
+    report = shared_files.judge_delete_files(
+        client, client.torrents_info(), selected
+    )
+    (kept,) = [entry for entry in report.shared if entry.hash == C]
+    return kept
+
+
+@pytest.mark.parametrize("order", [(A, C, D), (D, C, A)])
+def test_every_kept_torrent_using_a_file_is_counted(
+    order: tuple[str, ...],
+) -> None:
+    client = _client([_loose(value) for value in (A, B, C, D, E)])
+    client.files_by_hash.update(
+        {A: ["1", "2"], C: ["2"], D: ["4", "2"], B: ["1"], E: ["4"]}
+    )
+
+    kept = _judge(client, *order)
+
+    assert kept.reason is SharedReason.SHARED
+    assert [ref.hash for ref in kept.used_by] == [A, D]
+    assert kept.used_by_unnamed == 0
+
+
+@pytest.mark.parametrize("order", [(A, C, D), (D, C, A)])
+def test_the_reason_of_a_spread_keep_does_not_depend_on_the_order(
+    order: tuple[str, ...],
+) -> None:
+    client = _client(
+        [
+            _torrent(D, "/data/e2", state="moving"),
+            _loose(A),
+            _torrent(C, "/data/e2"),
+            _loose(B),
+        ]
+    )
+    client.files_by_hash.update({A: ["e1", "e2"], B: ["e1"]})
+
+    kept = _judge(client, *order)
+
+    assert kept.reason is SharedReason.SHARED
+    assert [ref.hash for ref in kept.used_by] == [A]
+
+
+def test_a_keep_spread_from_a_torrent_without_a_path_is_unproven() -> None:
+    torrents = [
+        _torrent(A, "/data/R", state="moving"),
+        _torrent(C, "/data/R/e2"),
+        _torrent(B, "/data/other"),
+    ]
+
+    report = _plan(_client(torrents), A, C).files
+
+    assert report is not None
+    (kept,) = [entry for entry in report.shared if entry.hash == C]
+    assert kept.reason is SharedReason.UNPROVEN
+    assert [ref.hash for ref in kept.used_by] == [A]
+
+
+def test_a_crowded_folder_counts_every_kept_torrent_once() -> None:
+    crowd = [f"{index:040x}" for index in range(30)]
+    client = _client(
+        [_torrent(torrent_hash, "/data/film") for torrent_hash in crowd]
+        + [_loose(A), _loose(B)]
+    )
+    client.files_by_hash.update({A: ["film/e1", "k"], B: ["k"]})
+
+    report = _plan(client, A, *crowd).files
+
+    assert report is not None
+    assert {
+        (len(entry.used_by) + entry.used_by_unnamed, len(entry.used_by) <= 20)
+        for entry in report.shared
+        if entry.hash != A
+    } == {(30, True)}
+
+
+def test_the_override_is_passed_to_the_read_before_deleting() -> None:
+    client = _client([_torrent(A, "/data/film"), _torrent(B, "/data/film")])
+    plan = _plan(client, A, override=True)
+
+    applied = apply_bulk_torrent_action(client, plan)
+
+    assert applied.files is not None
+    assert applied.files.freed_bytes == 1000
+
+
+@pytest.mark.parametrize("side", [A, B])
+def test_an_empty_list_of_a_torrent_saved_at_the_root_keeps_the_files(
+    side: str,
+) -> None:
+    other = B if side == A else A
+    client = _client([_loose(side, "/"), _torrent(other, "/film")])
+
+    apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: False}
+
+
+def test_an_indistinct_listing_does_not_blame_the_read_limit() -> None:
+    hashes = [f"{index:040x}" for index in range(60)]
+    client = _client([_loose(torrent_hash) for torrent_hash in hashes])
+    client.torrents.append(_loose(hashes[-1]))
+
+    report = _plan(client, hashes[0]).files
+
+    assert report is not None
+    assert report.shared != ()
+    assert report.read_limit_reached is False
+
+
+def test_a_sharer_in_a_large_and_a_small_set_counts_once() -> None:
+    sharers = [f"{index:040x}" for index in range(25)]
+    client = _client([_loose(A), *(_loose(value) for value in sharers)])
+    client.files_by_hash.update(
+        {value: ["x/a", "y/b"] if index < 2 else ["x/a"]
+         for index, value in enumerate(sharers)}
+    )
+    client.files_by_hash[A] = ["x/a", "y/b"]
+
+    report = _plan(client, A).files
+
+    assert report is not None
+    (kept,) = report.shared
+    assert len(kept.used_by) + kept.used_by_unnamed == 25
 
 
 def test_a_loose_torrent_downloading_elsewhere_is_read_too() -> None:

@@ -606,19 +606,121 @@ def test_delete_names_a_kept_selected_torrent_as_such(
 
 
 @pytest.mark.parametrize("override", [[], ["--delete-shared-files"]])
-def test_delete_says_which_torrent_has_no_path_yet(
+@pytest.mark.parametrize(
+    "extra",
+    [
+        pytest.param({"content_path": ""}, id="no-metadata"),
+        pytest.param({"state": "moving"}, id="moving"),
+    ],
+)
+def test_delete_says_which_torrent_has_no_reliable_path(
     runner: CliRunner,
     configure_qbit_backend,
+    extra: dict[str, str],
     override: list[str],
 ) -> None:
-    configure_qbit_backend(
-        client=_library(("Mine", "go", "/data/film"), ("Pending", "", ""))
-    )
+    client = _library(("Mine", "go", "/data/film"), ("Other", "", "/data/x"))
+    client.torrents[1].update(extra)
+    configure_qbit_backend(client=client)
 
     result = runner.invoke(app, [*_WITH_DATA, *override])
 
     said = _one_line(result.stdout)
-    assert ("no path yet for 1 torrent(s): Pending" in said) is (not override)
+    assert (
+        "no reliable path for 1 torrent(s): Other. One being moved" in said
+    ) is (not override)
+
+
+@pytest.mark.parametrize("override", [[], ["--delete-shared-files"]])
+def test_delete_says_a_file_list_leaves_its_folder(
+    runner: CliRunner,
+    configure_qbit_backend,
+    override: list[str],
+) -> None:
+    client = _library(("Loose", "go", "/data"), ("Film", "go", "/data/film"))
+    client.files_by_hash[client.torrents[0]["hash"]] = ["a", "../tv/e.mkv"]
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, [*_WITH_DATA, *override])
+
+    said = _one_line(result.stdout)
+    assert "file list names a path that may leave its folder" in said
+    assert "missing or repeated hash" not in said
+
+
+@pytest.mark.parametrize(
+    ("torrents", "listing", "line"),
+    [
+        pytest.param(
+            (("Moving", "", "/data/film"),),
+            None,
+            "a torrent has no reliable path (being moved, or without a path "
+            "or a state)",
+            id="path",
+        ),
+        pytest.param(
+            (("Loose", "", "/data"), ("Film", "", "/data/film")),
+            ["../tv/e.mkv"],
+            "a file list could not be read or relied on (at most 50 are read)",
+            id="file-list",
+        ),
+    ],
+)
+def test_list_says_what_leaves_a_freed_space_unknown(
+    runner: CliRunner,
+    configure_qbit_backend,
+    torrents: tuple[tuple[str, str, str], ...],
+    listing: list[str] | None,
+    line: str,
+) -> None:
+    client = _library(*torrents)
+    if listing is None:
+        client.torrents[0]["state"] = "moving"
+    else:
+        client.files_by_hash[client.torrents[0]["hash"]] = listing
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["torrents", "list", "--sort", "freed"], env={"COLUMNS": "200"}
+    )
+
+    (said,) = [
+        value
+        for value in result.stdout.splitlines()
+        if value.startswith("Frees unknown:")
+    ]
+    assert line in said
+
+
+@pytest.mark.parametrize("verbose", [[], ["--verbose"]])
+def test_delete_says_which_kept_torrents_use_a_file(
+    runner: CliRunner,
+    configure_qbit_backend,
+    verbose: list[str],
+) -> None:
+    client = _library(
+        ("First", "go", "/data"),
+        ("Second", "go", "/data"),
+        ("Episode", "go", "/data/e1"),
+        ("Seeder", "", "/data/k"),
+    )
+    for torrent, names in zip(
+        client.torrents[:2], (["e1", "k"], ["e1", "k"]), strict=True
+    ):
+        client.files_by_hash[torrent["hash"]] = names
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, [*_WITH_DATA, *verbose], env={"COLUMNS": "200"}
+    )
+
+    (line,) = [
+        value
+        for value in result.stdout.splitlines()
+        if value.startswith("  Episode:")
+    ]
+    assert "First, Second" in line
+    assert "which keep their files" in line
 
 
 @pytest.mark.parametrize(("verbose", "hidden"), [([], 27), (["--verbose"], 10)])

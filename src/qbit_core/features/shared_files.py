@@ -67,14 +67,16 @@ class SharedFiles:
     that stays: outside the selection, or selected and keeping its files.
     `used_by` names up to `MAX_USED_BY` of those torrents and
     `used_by_unnamed` counts the rest; both are empty only when the
-    selected torrent's own path is unknown, or when the library lists a
-    missing or repeated hash."""
+    selected torrent's own path is unknown, when the library lists a
+    missing or repeated hash, or when `leaves_folder`: its file list
+    names a path that may leave its folder and nobody is known to use it."""
 
     hash: str
     name: str
     reason: SharedReason
     used_by: tuple[TorrentRef, ...] = ()
     used_by_unnamed: int = 0
+    leaves_folder: bool = False
 
 
 @dataclass(frozen=True)
@@ -256,24 +258,41 @@ def _needing_file_list(
     return needed
 
 
+def _target(base: _Path, name: str) -> _Path:
+    """Where a listed name that leaves its folder points."""
+    if not name.startswith(("/", "\\")) and name[1:2] != ":":
+        return _segments("/".join((*base, name)))
+    target = _segments(name)
+    # A rooted name without a drive stays on the drive of its folder.
+    rooted = name[:1] in ("/", "\\") and name[1:2] not in ("/", "\\")
+    if rooted and base and base[0].endswith(":"):
+        return base[:1] + target
+    return target
+
+
 def _listed_paths(
     client: QbitTorrentContentReader, entry: _Entry, base: _Path
-) -> tuple[_Path, ...] | None:
+) -> tuple[tuple[_Path, ...] | None, tuple[_Path, ...]]:
+    """The paths `entry` lists, `None` when its list cannot be relied on,
+    and where the names that leave its folder point."""
     try:
         files = list(client.torrents_files(torrent_hash=entry.ref.hash))
     except Exception:  # noqa: BLE001 - an unreadable list keeps the files
-        return None
+        return None, ()
     names = [_text(file, "name") for file in files]
-    if not names or any(
-        name is None or _ESCAPING_NAME.search(name) for name in names
-    ):
-        return None
+    leaving = tuple(
+        _target(base, name)
+        for name in names
+        if name and _ESCAPING_NAME.search(name)
+    )
+    if leaving or not names or None in names:
+        return None, leaving
     listed = tuple(base + _segments(name) for name in names if name)
     # A root folder named like the download folder reads as no root folder,
     # and its names would then be joined one folder too low.
     if base and all(path[len(base) :][:1] == base[-1:] for path in listed):
-        return None
-    return listed
+        return None, ()
+    return listed, ()
 
 
 def _indistinct(listing: Sequence[_Entry]) -> bool:
@@ -286,29 +305,34 @@ def _claims(
     client: QbitTorrentContentReader,
     selected: Sequence[_Entry],
     outside: Sequence[_Entry],
-) -> tuple[dict[str, tuple[_Path, ...]], set[str], bool]:
+) -> tuple[dict[str, tuple[_Path, ...]], set[str], set[str], bool]:
     """The paths each torrent claims, those claiming a whole folder because
-    their file list could not be read, and whether the read limit left
-    some unread."""
+    their file list could not be relied on, those among them whose list
+    leaves that folder, and whether the read limit left some unread."""
     claims: dict[str, tuple[_Path, ...]] = {
         entry.key: (entry.path,)
         for entry in (*selected, *outside)
         if entry.path is not None
     }
     unread: set[str] = set()
+    leaving_folder: set[str] = set()
     needed = _needing_file_list(selected, outside)
     for reads, entry in enumerate(needed):
         assert entry.path is not None
-        listed = (
+        listed, leaving = (
             _listed_paths(client, entry, entry.path)
             if reads < MAX_FILE_LIST_READS
-            else None
+            else (None, ())
         )
         if listed is None:
             unread.add(entry.key)
         else:
             claims[entry.key] = listed
-    return claims, unread, len(needed) > MAX_FILE_LIST_READS
+        if leaving:
+            leaving_folder.add(entry.key)
+            claims[entry.key] += leaving
+    over_limit = len(needed) > MAX_FILE_LIST_READS
+    return claims, unread, leaving_folder, over_limit
 
 
 class _Sharers:
@@ -392,37 +416,47 @@ def _spread_kept(
     unread: set[str],
 ) -> None:
     """A torrent that keeps its files protects them from the rest of the
-    selection too. Each selected torrent leaves the index once."""
+    selection too. Each selected torrent leaves the waiting index once, and
+    is described once every keeper is known."""
     by_key = {entry.key: entry for entry in selected}
     waiting = _Index()
     for entry in selected:
         if entry.key not in shared:
             waiting.add(entry.key, claims.get(entry.key, ()))
 
+    proven, unproven = _Index(), _Index()
+    reached: dict[str, _Entry] = {}
     keepers = [entry for entry in selected if entry.key in shared]
     while keepers:
         keeper = keepers.pop()
         reported = () if keeper.reported is None else (keeper.reported,)
-        for found in waiting.overlapping(claims.get(keeper.key, reported)):
+        paths = claims.get(keeper.key, reported)
+        sound = keeper.path is not None and keeper.key not in unread
+        (proven if sound else unproven).add(keeper.key, paths)
+        for found in waiting.overlapping(paths):
             while found:
                 key = found.pop()
-                if key in shared:
-                    continue
-                entry = by_key[key]
-                unproven = keeper.path is None or bool(
-                    unread & {keeper.key, key}
-                )
-                shared[key] = SharedFiles(
-                    hash=entry.ref.hash,
-                    name=entry.ref.name,
-                    reason=(
-                        SharedReason.UNPROVEN
-                        if unproven
-                        else SharedReason.SHARED
-                    ),
-                    used_by=(keeper.ref,),
-                )
-                keepers.append(entry)
+                if key not in reached:
+                    reached[key] = by_key[key]
+                    keepers.append(by_key[key])
+
+    sharers = _Sharers()
+    for key, entry in reached.items():
+        found = [keys for keys in proven.overlapping(claims[key]) if keys]
+        reason = SharedReason.SHARED
+        if key in unread or not _others(found, key):
+            found += (k for k in unproven.overlapping(claims[key]) if k)
+            reason = SharedReason.UNPROVEN
+        named, count = sharers(found)
+        used_by = tuple(by_key[other].ref for other in named if other != key)
+        others = count - any(key in keys for keys in found)
+        shared[key] = SharedFiles(
+            hash=entry.ref.hash,
+            name=entry.ref.name,
+            reason=reason,
+            used_by=used_by,
+            used_by_unnamed=others - len(used_by),
+        )
 
 
 def _freed(
@@ -488,7 +522,7 @@ def estimate_freed_bytes(
                 entry.key: UnknownFreed.LISTING for entry in entries
             },
         )
-    claims, unread, _ = _claims(client, entries, ())
+    claims, unread, leaving_folder, _ = _claims(client, entries, ())
     proven, unproven = _Index(), _Index()
     pathless: set[str] = set()
     for entry in entries:
@@ -512,6 +546,7 @@ def estimate_freed_bytes(
                 continue
         if (
             entry.path is None
+            or entry.key in leaving_folder
             or _others((pathless, *proven.overlapping(paths)), entry.key)
             or _others(unproven.overlapping(paths), entry.key)
         ):
@@ -546,7 +581,9 @@ def judge_delete_files(
     wanted = dict.fromkeys(value.lower() for value in selected_hashes)
     selected = [entries[key] for key in wanted if key in entries]
     outside = [entry for key, entry in entries.items() if key not in wanted]
-    claims, unread, over_limit = _claims(client, selected, outside)
+    claims, unread, leaving_folder, over_limit = _claims(
+        client, selected, outside
+    )
 
     blocked = False
     if indistinct:
@@ -560,6 +597,14 @@ def judge_delete_files(
         shared, blocked = _shared_with_outside(
             selected, outside, claims, unread
         )
+        for entry in selected:
+            if entry.key in leaving_folder and entry.key not in shared:
+                shared[entry.key] = SharedFiles(
+                    entry.ref.hash,
+                    entry.ref.name,
+                    SharedReason.UNPROVEN,
+                    leaves_folder=True,
+                )
     for key in wanted:
         if key not in entries:
             shared[key] = SharedFiles(key, key, SharedReason.OWN_PATH_UNKNOWN)

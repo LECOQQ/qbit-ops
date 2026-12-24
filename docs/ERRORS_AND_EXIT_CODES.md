@@ -36,6 +36,8 @@ On a fatal error:
 - ⛔ stderr contains a concise, redacted message;
 - ⛔ the process exits non-zero.
 
+One partial failure does write stdout: when `torrents delete --with-data --format json` fails after some torrents are removed, stdout holds the result with `status` `incomplete` (see [COMMANDS.md](COMMANDS.md)).
+
 `doctor` is intentionally different: configuration and connection failures are part of its diagnostic report, so they are returned as structured checks on stdout.
 
 `version` follows the same derogation: an unreachable instance is expected there, so the remote versions are reported as `unavailable`/`null` on stdout, stderr stays empty, and the command still exits `0`.
