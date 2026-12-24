@@ -7,7 +7,7 @@
 {% if french %}
   {% set promise = "🧯 Une petite CLI et une TUI pour qBittorrent, pour ne jamais atomiser sa seedbox par accident." %}
   {% set columns = [
-    ["Projet", [["Code source", repo], ["Versions", repo ~ "/releases"], ["Feuille de route", repo ~ "/blob/main/ROADMAP.md"], ["PyPI", "https://pypi.org/project/qbit-ops/"]]],
+    ["Projet", [["Code source", repo], ["Versions", repo ~ "/releases"], ["Issues", repo ~ "/issues"], ["PyPI", "https://pypi.org/project/qbit-ops/"]]],
     ["Aide", [["Poser une question", repo ~ "/discussions/categories/q-a"], ["Signaler un bug", repo ~ "/issues/new?template=bug.yml"], ["Signaler une faille", repo ~ "/security/policy"]]],
     ["Contribuer", [["Guide du contributeur", repo ~ "/blob/main/CONTRIBUTING.md"], ["Premières issues", repo ~ "/contribute"], ["Proposer une idée", repo ~ "/issues/new?template=idea.yml"]]],
   ] %}
@@ -16,7 +16,7 @@
 {% else %}
   {% set promise = "🧯 A tiny qBittorrent CLI and TUI for people who don't want to nuke their seedbox by accident." %}
   {% set columns = [
-    ["Project", [["Source code", repo], ["Releases", repo ~ "/releases"], ["Roadmap", repo ~ "/blob/main/ROADMAP.md"], ["PyPI", "https://pypi.org/project/qbit-ops/"]]],
+    ["Project", [["Source code", repo], ["Releases", repo ~ "/releases"], ["Issues", repo ~ "/issues"], ["PyPI", "https://pypi.org/project/qbit-ops/"]]],
     ["Help", [["Ask a question", repo ~ "/discussions/categories/q-a"], ["Report a bug", repo ~ "/issues/new?template=bug.yml"], ["Report a vulnerability", repo ~ "/security/policy"]]],
     ["Contribute", [["Contributor guide", repo ~ "/blob/main/CONTRIBUTING.md"], ["First issues", repo ~ "/contribute"], ["Suggest an idea", repo ~ "/issues/new?template=idea.yml"]]],
   ] %}

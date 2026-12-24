@@ -442,10 +442,6 @@ A compact command overview is available in [Commands](https://lecoqq.github.io/q
 | [docs/ISSUES.md](https://github.com/LECOQQ/qbit-ops/blob/main/docs/ISSUES.md) | How issues are written and labeled. |
 | [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Setup, rules, agent pull requests and contribution licensing. |
 
-## 🗺️ Roadmap
-
-See [ROADMAP.md](https://github.com/LECOQQ/qbit-ops/blob/main/ROADMAP.md) for where the project is heading.
-
 ## 🧑‍💻 Development
 
 ```bash
