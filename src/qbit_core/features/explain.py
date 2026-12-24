@@ -426,8 +426,8 @@ def _build_torrent_finding(
 
     In order: files missing; any other error; data being checked or moved;
     waiting in the queue; no metadata yet; stopped (share limit reached,
-    else no cause claimed); stalled (complete from local data, every
-    tracker failing, no reachable peer with the whole file, firewalled
+    else no cause claimed); stalled (every tracker failing, complete from
+    local data, no reachable peer with the whole file, firewalled
     connection, else unknown); active; unrecognized state.
 
     A missing value proves nothing: the rule that needs it does not fire.
