@@ -708,7 +708,18 @@ async def test_the_form_tries_an_instance_without_what_a_file_set_for_another(
     monkeypatch.setattr(
         "qbit_core.features.connection_setup.create_qbit_client", _factory
     )
-    app, _ = _running_app([FakeQbitClient()])
+
+    def _in_use() -> FakeQbitClient:
+        # As the real factory does: a login is what applies the settings.
+        load_qbit_config()
+        return FakeQbitClient()
+
+    app = QbitOpsTuiApp(
+        client_factory=_in_use,
+        host=OLD_HOST,
+        refresh_interval=LARGE_INTERVAL,
+        needs_setup=False,
+    )
 
     async with app.run_test() as pilot:
         await _settle(app, pilot)
@@ -847,6 +858,72 @@ async def test_the_try_starts_once_the_request_under_way_is_over(
         await _settle(app, pilot)
 
         assert len(attempts) == (0 if left else 1)
+
+
+@pytest.mark.parametrize("through", ["save", "reopen"])
+async def test_the_form_changes_no_setting_under_a_request_in_flight(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch, through: str
+) -> None:
+    name = "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE"
+    monkeypatch.setenv(name, "")
+    monkeypatch.delenv(name)
+    _forget_project_env_history()
+    without_setting = render_env_file(QbitConfig(OLD_HOST, "o", "p"))
+    isolated_target.parent.mkdir(parents=True, exist_ok=True)
+    isolated_target.write_text(f"{without_setting}{name}=1\n", "utf-8")
+    _connection(monkeypatch)
+    split = threading.Event()
+    asked = threading.Event()
+    answer = _held_event()
+    seen: list[str | None] = []
+
+    class _TwoSteps(FakeQbitClient):
+        def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+            if split.is_set() and not asked.is_set():
+                seen.append(os.environ.get(name))
+                asked.set()
+                assert answer.wait(timeout=WAIT_TIMEOUT), "test deadlocked"
+                seen.append(os.environ.get(name))
+            return super().sync_maindata(rid)
+
+    def _in_use() -> FakeQbitClient:
+        # As the real factory does, which reads the files at each login.
+        load_qbit_config()
+        return _TwoSteps()
+
+    app = QbitOpsTuiApp(
+        client_factory=_in_use,
+        host=OLD_HOST,
+        refresh_interval=0.02,
+        needs_setup=False,
+    )
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: os.environ.get(name) == "1")
+        if through == "save":
+            await pilot.press("ctrl+o")
+            await _wait_for(pilot, lambda: _form_ready(app))
+            _type_new_instance(app)
+            await pilot.pause()
+            _form(app).query_one("#setup-save", Button).press()
+            await _wait_for(pilot, lambda: _form(app).confirming)
+        split.set()
+        await _wait_for(pilot, asked.is_set)
+
+        if through == "save":
+            _form(app).query_one("#setup-save", Button).press()
+            await _wait_for(pilot, lambda: app._setup_screen() is None)
+        else:
+            isolated_target.write_text(without_setting, "utf-8")
+            await pilot.press("ctrl+o")
+            await _wait_for(pilot, lambda: _form_ready(app))
+        answer.set()
+        await _wait_for(pilot, lambda: len(seen) == 2)
+
+        assert seen == ["1", "1"]
+        if through == "save":
+            # The next login is the one that reads the new file.
+            await _wait_for(pilot, lambda: name not in os.environ)
 
 
 async def test_the_banner_says_what_the_command_line_says_of_a_broken_file(
