@@ -427,6 +427,17 @@ jobs:
               -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
               push --force origin "$branch"
           }
+          # The auto-merge is set for the commit a run pushes: one left by an
+          # earlier run is withdrawn before the push, and set again below.
+          if [ -n "$ours" ]; then
+            armed="$(gh pr view "$ours" --repo "$TAP_REPO" \
+              --json autoMergeRequest --jq '.autoMergeRequest != null')"
+            if [ "$armed" = true ] &&
+              ! gh pr merge "$ours" --repo "$TAP_REPO" --disable-auto; then
+              echo "::error::The auto-merge of #$ours could not be withdrawn: nothing was pushed."
+              exit 1
+            fi
+          fi
           # A re-run rebuilds the branch over whatever an earlier one left.
           push_branch
           if [ -z "$ours" ]; then
@@ -440,7 +451,9 @@ jobs:
           close_older
 
           # An older bump may have merged before it was closed. The branch is
-          # never rebased: only the very file judged above reaches the tap.
+          # never rebased here, and is armed only while it sits on main: the
+          # tap is asked to merge the very file judged above. Once armed,
+          # GitHub replays it over what main holds when the checks pass.
           git fetch origin main
           if ! git merge-base --is-ancestor origin/main HEAD; then
             if main_has_it; then
@@ -451,9 +464,6 @@ jobs:
             echo "::error::The tap's main moved under #$ours, left unarmed: dispatch again from the tag."
             exit 1
           fi
-          armed="$(gh pr view "$ours" --repo "$TAP_REPO" \
-            --json autoMergeRequest --jq '.autoMergeRequest != null')"
-          if [ "$armed" != true ]; then
-            gh pr merge "$ours" --repo "$TAP_REPO" --auto --rebase
-          fi
+          gh pr merge "$ours" --repo "$TAP_REPO" --auto --rebase \
+            --match-head-commit "$(git rev-parse HEAD)"
           exit "$failed"
