@@ -313,7 +313,10 @@ def _send_alert(
         tmp_path,
         "curl",
         'printf "%s\\n" "$@" > "$FOLDER/argv"\ncat > "$FOLDER/stdin"\n'
-        'printf "%s" "$FAKE_STATUS"\nexit "$FAKE_EXIT"',
+        'printf "%s" "$FAKE_STATUS"\n'
+        # What curl says of a failure names the host.
+        '[ "$FAKE_EXIT" = 0 ] || echo "no host UNMISTAKABLE.invalid" >&2\n'
+        'exit "$FAKE_EXIT"',
     )
     return _run(
         _run_script(job, "Send the alert"),
