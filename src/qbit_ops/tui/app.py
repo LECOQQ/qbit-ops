@@ -22,9 +22,11 @@ UI thread.
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Callable, Sequence
 from functools import partial
+from pathlib import Path
 from typing import Any, cast
 
 import rich
@@ -75,9 +77,11 @@ from qbit_ops.app_services import (
     create_qbit_client,
 )
 from qbit_ops.config import (
+    PROJECT_ENV_FILE,
     ConfigError,
     WithheldCredentialsError,
     collect_masking_sources,
+    describe_connection_config_source,
     get_user_env_file,
     load_qbit_config,
     shell_host_contradicts,
@@ -187,6 +191,17 @@ _ADDRESS_PART_DROPPED_NOTE = (
     "Put it back in the address if you need it."
 )
 _ADDRESS_NOT_SHOWN_NOTE = "The address cannot be shown: type it again."
+_FOLDER_HOST_NOTE = "This host comes from the .env in the current folder."
+
+
+def _host_is_from_folder() -> bool:
+    """Whether the configured host was read in the current folder's `.env`."""
+    # An exported host wins over the file that supplied the other values.
+    if HOST_VARIABLE in os.environ:
+        return False
+    source = describe_connection_config_source()
+    folder = Path.cwd()
+    return source is not None and folder / source == folder / PROJECT_ENV_FILE
 
 
 class QbitOpsTuiApp(App[None]):
@@ -2225,8 +2240,11 @@ class QbitOpsTuiApp(App[None]):
             host, username = address or "", config.username
             if address is None:
                 note = _ADDRESS_NOT_SHOWN_NOTE
-            elif address != config.host:
-                note = _ADDRESS_PART_DROPPED_NOTE
+            else:
+                notes = [_FOLDER_HOST_NOTE] if _host_is_from_folder() else []
+                if address != config.host:
+                    notes.append(_ADDRESS_PART_DROPPED_NOTE)
+                note = " ".join(notes)
         self.push_screen(SetupScreen(host=host, username=username, note=note))
         self.refresh_bindings()
 
