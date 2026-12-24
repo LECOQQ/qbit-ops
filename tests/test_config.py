@@ -2107,24 +2107,44 @@ def test_a_try_of_a_file_edited_for_another_instance(
 
 
 @pytest.mark.parametrize(
-    ("instance", "seen"),
-    [("a", "new"), ("b", "old")],
-    ids=["the-file-still-names-it", "the-file-names-another"],
+    ("instance", "project_env", "seen"),
+    [
+        ("a", None, "new"),
+        ("b", None, "old"),
+        ("a", _B, "new"),
+        ("a", "QBIT_HOST=\n", "new"),
+        (None, None, "old"),
+        (None, _B, "old"),
+    ],
+    ids=[
+        "the-file-still-names-it",
+        "the-file-names-another",
+        "a-folder-env-for-another",
+        "a-folder-env-with-an-empty-host",
+        "the-file-is-gone",
+        "the-file-is-gone-beside-a-folder-env",
+    ],
 )
 def test_a_try_under_an_exported_host_takes_the_file_of_that_host(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    instance: str,
+    instance: str | None,
+    project_env: str | None,
     seen: str,
 ) -> None:
     _start_from_unset(monkeypatch, "NO_PROXY")
     user_file = _user_file_alone(tmp_path, monkeypatch)
     monkeypatch.setenv("QBIT_HOST", "http://a.invalid")
     _write_lines(user_file, f"{_A}NO_PROXY=old\n")
+    if project_env is not None:
+        _write_lines(Path.cwd() / ".env", project_env)
     load_qbit_config()
     in_use = _settings_state()
-    edited = _A if instance == "a" else _B
-    _write_lines(user_file, f"{edited}NO_PROXY=new\n")
+    if instance is None:
+        user_file.unlink()
+    else:
+        edited = _A if instance == "a" else _B
+        _write_lines(user_file, f"{edited}NO_PROXY=new\n")
 
     with settings_for_a_try("http://a.invalid"):
         assert os.environ.get("NO_PROXY") == seen
