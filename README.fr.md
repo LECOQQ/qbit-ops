@@ -1,4 +1,4 @@
-<!-- translates: README.md 1f7223df0f5b -->
+<!-- translates: README.md dc1831408692 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -156,6 +156,17 @@ status    PREVIEW (dry-run)
 
 Rien n'est supprimé : relisez la sélection, ajoutez `--no-dry-run`, et
 c'est *exactement cette sélection* qui sera traitée.
+
+**Choisissez des torrents dans une liste, ici avec `fzf`.**
+
+```bash
+qbit-ops torrents list --format lines | fzf --multi > choix.txt
+qbit-ops torrents pause --hashes-from choix.txt                 # aperçu
+qbit-ops torrents pause --hashes-from choix.txt --no-dry-run    # application
+```
+
+Pour les torrents qu'aucun tracker n'enregistre plus,
+`qbit-ops torrents delete --unregistered` montre l'aperçu de leur suppression.
 
 ## ➕ Ajouter la suite
 
