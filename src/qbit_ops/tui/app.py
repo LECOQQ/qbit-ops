@@ -83,6 +83,7 @@ from qbit_ops.config import (
     collect_masking_sources,
     describe_connection_config_source,
     get_user_env_file,
+    keep_other_lines,
     load_qbit_config,
     settings_for_a_try,
     shell_host_contradicts,
@@ -2203,7 +2204,12 @@ class QbitOpsTuiApp(App[None]):
             return
         target = get_user_env_file()
         try:
-            written = write_connection_env_file(target, config, force=force)
+            written = write_connection_env_file(
+                target,
+                config,
+                force=force,
+                merge=partial(keep_other_lines, config.host),
+            )
         except (EnvFileExistsError, OSError) as error:
             screen.show_message(str(error))
             return
