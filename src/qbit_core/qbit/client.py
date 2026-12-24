@@ -70,8 +70,14 @@ _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
 _LOGIN_PATH = "/auth/login"
-# Whether the login of the current thread was answered by a page.
+# What answered the login of the current thread: whether one is running,
+# whether the last answer is a page, whether it is a 401.
 _login_watch = threading.local()
+# qBittorrent answers 401 to a `Host` header it refuses, as to a credential.
+_HOST_CHECK = (
+    "qBittorrent also answers 401 when its Host header validation does not "
+    f"accept the address in {HOST_VARIABLE}."
+)
 # What may come before the first `<` of a page: a byte order mark, blanks.
 _BEFORE_A_PAGE = b"\xef\xbb\xbf \t\r\n"
 UNREADABLE_ANSWER_MESSAGE = (
@@ -178,6 +184,9 @@ def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
                 # up on the stored object.
                 raise refusal.with_traceback(None)
             _login_watch.page = False
+            _login_watch.unauthorized = False
+            nested = getattr(_login_watch, "running", False)
+            _login_watch.running = True
             try:
                 log_in(*args, **kwargs)
             except qbittorrentapi.HTTP403Error:
@@ -195,12 +204,17 @@ def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
                     raise QbitConnectionError(
                         UNREADABLE_ANSWER_MESSAGE
                     ) from None
-                refusal = QbitAuthenticationError(
+                said = (
                     "Authentication to qBittorrent failed. Check "
                     f"{credential_names(config)}."
                 )
+                if _login_watch.unauthorized:
+                    said = f"{said} {_HOST_CHECK}"
+                refusal = QbitAuthenticationError(said)
             else:
                 return
+            finally:
+                _login_watch.running = nested
             # A mark, not a subclass: callers match the two classes exactly.
             vars(refusal)["refused_login"] = True
             raise refusal from None
@@ -222,6 +236,7 @@ def _masking_hook(secret: str) -> Any:
     needle = secret.encode("latin-1")  # a valid key is Latin-1
 
     def hook(response: Any, *_: Any, **__: Any) -> Any:
+        vars(response)["credential_names"] = API_KEY_VARIABLE
         if response.reason:
             response.reason = response.reason.replace(secret, "***")
         for name, value in list(response.headers.items()):
@@ -249,18 +264,25 @@ def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
     below 400 is left alone: `Ok.` and `Fails.` are read as they are.
 
     Also notes whether the last answer is a page, such as a proxy's, which
-    qBittorrent never writes to a login. A redirect may lead the login to
-    another path, so every answer is looked at.
+    qBittorrent never writes to a login, or a 401. A redirect may lead the
+    login to another path, so every answer given during a login is looked at
+    and emptied when it is an error.
     """
     _login_watch.page = response.status_code < 300 and response.content.lstrip(
         _BEFORE_A_PAGE
     ).startswith(b"<")
-    if response.status_code >= 400 and urlsplit(response.url).path.endswith(
-        _LOGIN_PATH
+    _login_watch.unauthorized = response.status_code == 401
+    if response.status_code >= 400 and (
+        getattr(_login_watch, "running", False)
+        or urlsplit(response.url).path.endswith(_LOGIN_PATH)
     ):
         response.content  # noqa: B018 -- read, so the connection is freed
         response._content = b""
         response.reason = responses.get(response.status_code, "")
+    # A later refusal of this answer names the credential in use alone.
+    vars(response)["credential_names"] = (
+        f"{USER_VARIABLE} and {PASSWORD_VARIABLE}"
+    )
     return response
 
 
@@ -300,10 +322,13 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
         if isinstance(
             error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
         ):
-            raise QbitAuthenticationError(
+            said = (
                 "qBittorrent refused the API key. Check "
                 f"{API_KEY_VARIABLE}; a key needs qBittorrent 5.2 or newer."
-            ) from None
+            )
+            if isinstance(error, qbittorrentapi.HTTP401Error):
+                said = f"{said} {_HOST_CHECK}"
+            raise QbitAuthenticationError(said) from None
         raise _connection_failure(error, config) from _shown_cause(error)
     found = _WEB_API_VERSION.fullmatch(str(version).strip())
     if found is None:
@@ -454,7 +479,8 @@ def _certificate_refused(error: BaseException) -> bool:
 
 
 class _DowngradeRedirectRefused(qbittorrentapi.APIConnectionError):
-    """An `https://` answer redirected the request to plain `http://`.
+    """A redirect qbit-ops does not take for an answer: from `https://` to
+    plain `http://`, or with no address.
 
     An `APIError`, so the library raises it at once instead of retrying.
     """
@@ -476,8 +502,17 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
     login, any later request and every step of a redirect chain are
     covered. Left alone, `requests` repeats a 307 or 308 POST over
     HTTP with its body: the login's username and password.
+
+    A redirect with no address is refused over either scheme: `requests`
+    hands it back as it is, and the library reads it as an answer.
     """
-    if not response.is_redirect or not response.headers.get("Location"):
+    status = response.status_code
+    if 300 <= status < 400 and not response.headers.get("Location"):
+        raise _DowngradeRedirectRefused(
+            f"qBittorrent answered with HTTP {status} and no address to "
+            f"follow. Check {HOST_VARIABLE}."
+        )
+    if not response.is_redirect:
         return response
     if not _is_https(response.url):
         return response
@@ -634,9 +669,11 @@ def classify_recoverable_qbit_failure(
         return RecoverableFailure("authentication_failed", failure_text(error))
     if is_request_refused(error):
         # The library's text is the server's to word; ours names the variables.
+        answer = getattr(error, "response", None)
+        names = getattr(answer, "credential_names", ANY_CREDENTIALS)
         return RecoverableFailure(
             "authentication_failed",
-            f"qBittorrent refused the request. Check {ANY_CREDENTIALS}.",
+            f"qBittorrent refused the request. Check {names}.",
         )
     if isinstance(error, _InvalidAddress):
         return RecoverableFailure("configuration_invalid", failure_text(error))
