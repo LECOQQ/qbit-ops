@@ -1356,5 +1356,6 @@ qbit-ops backup diff before.json after.json --format json
   differ, `1` when a file is missing or not a valid export. A file
   without read permission is refused with `4`.
 - 🔑 Tracker identities are shown as `host[:port]` in every format, and
-  a URL inside a category or tag name is hidden. `--reveal-sensitive`
-  shows both raw, passkeys included: keep that output like a password.
+  an address or a named key (`passkey:…`) inside a torrent, category or
+  tag name is hidden. `--reveal-sensitive` shows all of them raw, passkeys
+  included: keep that output like a password.
