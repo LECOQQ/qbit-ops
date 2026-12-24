@@ -101,6 +101,8 @@ each file with the shell only, not two files with each other.
   same instance, write the host the same way in the two places. If a file is
   left aside over an empty or unreadable `QBIT_HOST` line, fix or remove that
   line.
+- 🔁 Migration: a configuration error now exits `4` on every command
+  (`doctor` keeps `2`), where some exited `1`.
 
 - 🔎 **The test informs, it does not forbid.** A failed connection is
   reported and the write is offered anyway: an instance that is not
