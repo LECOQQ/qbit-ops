@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from dotenv import load_dotenv
+from dotenv.main import DotEnv
 from typer.testing import CliRunner
 
 from qbit_core.errors import QbitConnectionError
@@ -1911,6 +1912,72 @@ def test_a_setting_of_a_file_does_not_outlive_the_file_that_set_it(
     _write_lines(user_file, f"QBIT_HOST=http://c.invalid\n{connection}")
     load_qbit_config()
     assert name not in os.environ
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["user", "explicit"])
+def test_a_reference_is_never_resolved_from_an_earlier_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    for name in ("QBIT_HOST", "QBIT_PASSWORD"):
+        monkeypatch.delenv(name)
+    if named:
+        user_file = tmp_path / "named.env"
+        monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(user_file))
+    monkeypatch.setenv("SITE_WORD", "")
+    monkeypatch.delenv("SITE_WORD")
+
+    def _load(host: str, given: str) -> str:
+        _write_lines(
+            user_file,
+            f"{given}QBIT_HOST=http://{host}.invalid\n"
+            "QBIT_USER=u\nQBIT_PASSWORD=${SITE_WORD}\n",
+        )
+        return load_qbit_config().password
+
+    assert _load("a", "SITE_WORD=first\n") == "first"
+    assert _load("b", "SITE_WORD=second\n") == "second"
+    assert _load("b", "SITE_WORD=second\n") == "second"
+    with pytest.raises(ConfigError, match="QBIT_PASSWORD"):
+        _load("c", "")
+
+
+def test_a_value_that_quotes_itself_does_not_grow_at_each_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.delenv("NO_PROXY")
+    _write_lines(user_file, "NO_PROXY=localhost,${NO_PROXY}\n")
+
+    for _ in range(4):
+        load_qbit_config()
+
+    assert os.environ["NO_PROXY"] == "localhost,"
+
+
+@pytest.mark.parametrize("override", [True, False])
+def test_a_first_read_resolves_references_as_dotenv_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: bool
+) -> None:
+    monkeypatch.setenv("FROM_SHELL", "shell")
+    monkeypatch.setenv("BOTH", "shell")
+    monkeypatch.delenv("UNSET_NAME", raising=False)
+    env_file = tmp_path / "file.env"
+    _write_lines(
+        env_file,
+        "BOTH=file\nX=1\nX=${X},2\nBARE\n"
+        "Y=${BOTH}:${FROM_SHELL}:${X}\n"
+        "Z=${BARE:-d}${UNSET_NAME:-d}${UNSET_NAME}\n",
+    )
+
+    values, _ = config_module._read_env_file(env_file, override=override)
+
+    assert values == DotEnv(env_file, override=override).dict()
 
 
 @pytest.mark.parametrize("later", [None, "third"], ids=["gone", "changed"])
