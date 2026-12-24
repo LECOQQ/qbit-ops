@@ -88,7 +88,7 @@ finds the torrents by the shape of the URL, not by the key.
 Pipe the key in, from a password manager for example:
 
 ```bash
-pass show tracker/passkey | qbit-ops trackers replace-passkey \
+pass show tracker/passkey | head -n 1 | qbit-ops trackers replace-passkey \
   --tracker "https://tracker.example/announce/{passkey}" \
   --passkey-stdin --no-dry-run --yes
 ```

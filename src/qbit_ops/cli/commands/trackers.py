@@ -1005,6 +1005,22 @@ def _read_passkey_line() -> str | None:
     return line.removesuffix("\n").removesuffix("\r")
 
 
+def _refuse_more_passkey_lines(expected: str) -> None:
+    """Refuse a stdin holding more than the lines it was read for.
+
+    A secret manager entry may carry a user name under the key: read by
+    position, another line would be taken for a passkey.
+    """
+    while (line := _read_passkey_line()) is not None:
+        if line:
+            error_boundary.fail(
+                f"--passkey-stdin reads {expected} here, and more was sent. "
+                "To send only the first line of an entry, pipe it through "
+                "'head -n 1'.",
+                ErrorCategory.INVALID_INPUT,
+            )
+
+
 def _read_passkey_pair(*, passkey_stdin: bool) -> tuple[str, str]:
     """Read the old passkey then the new one, piped or typed hidden."""
     if not passkey_stdin:
@@ -1019,6 +1035,7 @@ def _read_passkey_pair(*, passkey_stdin: bool) -> tuple[str, str]:
                 "old passkey, then the new one.",
                 ErrorCategory.INVALID_INPUT,
             )
+        _refuse_more_passkey_lines("two lines")
         old_passkey, new_passkey = old_line, new_line
 
     try:
@@ -1032,6 +1049,7 @@ def _read_new_passkey(*, passkey_stdin: bool) -> str:
     """Read the one passkey a `--tracker` template needs."""
     if passkey_stdin:
         new_passkey = _read_passkey_line() or ""
+        _refuse_more_passkey_lines("one line")
     else:
         new_passkey = rendering.prompt_secret("New passkey")
 
