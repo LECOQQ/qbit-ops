@@ -37,8 +37,15 @@ FIXTURE_LINES = (
 
 
 def _skip_without_gitleaks() -> None:
-    if shutil.which("gitleaks") is None:
+    # Imported here: a line added above the fixture would move it off the
+    # line number `.gitleaksignore` names.
+    from tests.scanner_versions import version_gap
+
+    binary = shutil.which("gitleaks")
+    if binary is None:
         pytest.skip("gitleaks CLI not on PATH")
+    if gap := version_gap("gitleaks", binary):
+        pytest.skip(gap)
 
 
 def _run_gitleaks(source: Path, report: Path) -> list[dict]:

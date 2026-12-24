@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.scanner_versions import version_gap
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "sast.sh"
 FIXTURE = ROOT / "tests" / "fixtures" / "sast"
@@ -20,6 +22,15 @@ pytestmark = pytest.mark.skipif(
     not (OPENGREP and SEMGREP),
     reason="needs opengrep and semgrep (OPENGREP_BIN / SEMGREP_BIN or PATH)",
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _pinned_engines() -> None:
+    # `sast.sh` refuses another semgrep, and another engine may find
+    # something else: neither says anything about this repository.
+    for tool, binary in (("opengrep", OPENGREP), ("semgrep", SEMGREP)):
+        if gap := version_gap(tool, str(binary)):
+            pytest.skip(gap)
 
 
 def _findings(
