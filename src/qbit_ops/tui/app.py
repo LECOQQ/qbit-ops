@@ -2210,9 +2210,10 @@ class QbitOpsTuiApp(App[None]):
 
         reconfiguring = not self.needs_setup
         # What the next refresh reaches: the shell or `QBIT_OPS_ENV_FILE`
-        # may outrank the file just written.
+        # may outrank the file just written. Read only, here and in the
+        # form: a request may be under way, and the next login applies it.
         try:
-            host = load_qbit_config().host
+            host = load_qbit_config(apply_settings=False).host
         except (ConfigError, OSError):
             host = config.host
         self.controller.reset_connection(host)
@@ -2276,7 +2277,7 @@ class QbitOpsTuiApp(App[None]):
         host = username = None
         note = ""
         try:
-            config = load_qbit_config()
+            config = load_qbit_config(apply_settings=False)
         except WithheldCredentialsError as error:
             note = shown(error)
         except (ConfigError, OSError):

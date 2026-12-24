@@ -149,11 +149,19 @@ def describe_config_error(error: ConfigError) -> str:
 
 
 @_one_pass()
-def load_qbit_config() -> QbitConfig:
-    """Load qBittorrent configuration from `.env` and environment variables."""
+def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
+    """Load qBittorrent configuration from `.env` and environment variables.
+
+    `apply_settings=False` reads it and writes nothing to `os.environ`, for
+    a caller that runs while a request may be under way.
+    """
     # One read of the files: a pipe gives its content once.
     resolution = _resolve()
-    values = _load_env_files(resolution)
+    values = (
+        _load_env_files(resolution)
+        if apply_settings
+        else _connection_values(resolution)
+    )
 
     missing_variables: list[str] = []
     host = _read_required_env(values, HOST_VARIABLE, missing_variables)
@@ -435,6 +443,30 @@ def _set_by_the_shell(name: str) -> bool:
     return name in os.environ and os.environ[name] != _from_files.get(name)
 
 
+def _connection_values(resolution: _Resolution) -> dict[str, str]:
+    """The values of `PROJECT_ENV_VARIABLES`, once every name and value a
+    file gives has been found to be one an environment takes."""
+    for name, value in resolution.added.items():
+        origin = resolution.origin[name]
+        if "=" in name or "\0" in name:
+            raise ConfigError(f"A variable name in {origin} cannot be set.")
+        if "\0" in value:
+            # An unknown name may be part of a secret split over two lines.
+            shown = name if name in _SHOWN_NAMES else "A variable"
+            raise ConfigError(f"{shown} in {origin} holds a NUL byte.")
+    values = {
+        name: os.environ[name]
+        for name in PROJECT_ENV_VARIABLES
+        if name in os.environ
+    }
+    values.update(
+        (name, value)
+        for name, value in resolution.added.items()
+        if name in PROJECT_ENV_VARIABLES
+    )
+    return values
+
+
 @_one_pass()
 def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     """Resolve the configuration; return the values of `PROJECT_ENV_VARIABLES`.
@@ -452,27 +484,13 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     # A later read of a pipe is empty: keep what may still be to say.
     _left_out = resolution.left_out or _left_out
     _key_note = resolution.key_note or _key_note
-    for name, value in resolution.added.items():
-        origin = resolution.origin[name]
-        if "=" in name or "\0" in name:
-            raise ConfigError(f"A variable name in {origin} cannot be set.")
-        if "\0" in value:
-            # An unknown name may be part of a secret split over two lines.
-            shown = name if name in _SHOWN_NAMES else "A variable"
-            raise ConfigError(f"{shown} in {origin} holds a NUL byte.")
-    values = {
-        name: os.environ[name]
-        for name in PROJECT_ENV_VARIABLES
-        if name in os.environ
-    }
+    values = _connection_values(resolution)
     for name, value in _from_files.items():
         if name not in resolution.added and os.environ.get(name) == value:
             del os.environ[name]
     _from_files.clear()
     for name, value in resolution.added.items():
-        if name in PROJECT_ENV_VARIABLES:
-            values[name] = value
-        else:
+        if name not in PROJECT_ENV_VARIABLES:
             # What a pipe gave cannot be read again: it stays.
             piped = resolution.origin[name].is_fifo()
             if piped or name not in _held_aside:
