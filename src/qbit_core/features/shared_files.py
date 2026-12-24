@@ -6,6 +6,7 @@ rule here leans one way: what cannot be proven unused is kept.
 
 from __future__ import annotations
 
+import heapq
 import re
 import unicodedata
 from collections import Counter
@@ -19,6 +20,7 @@ from qbit_core.qbit.protocols import QbitTorrentContentReader
 
 __all__ = [
     "MAX_FILE_LIST_READS",
+    "MAX_USED_BY",
     "DeleteFilesReport",
     "SharedFiles",
     "SharedReason",
@@ -29,6 +31,8 @@ __all__ = [
 
 # File lists one judgement may read; past it, the files are kept.
 MAX_FILE_LIST_READS = 50
+# Sharers named per torrent; the others are only counted.
+MAX_USED_BY = 20
 
 _Path = tuple[str, ...]
 
@@ -58,14 +62,16 @@ class TorrentRef:
 class SharedFiles:
     """One selected torrent whose files are, or may be, used by a torrent
     that stays: outside the selection, or selected and keeping its files.
-    `used_by` names those torrents; it is empty only when the selected
-    torrent's own path is unknown, or when the library lists a missing or
-    repeated hash."""
+    `used_by` names up to `MAX_USED_BY` of those torrents and
+    `used_by_unnamed` counts the rest; both are empty only when the
+    selected torrent's own path is unknown, or when the library lists a
+    missing or repeated hash."""
 
     hash: str
     name: str
     reason: SharedReason
     used_by: tuple[TorrentRef, ...] = ()
+    used_by_unnamed: int = 0
 
 
 @dataclass(frozen=True)
@@ -74,12 +80,17 @@ class DeleteFilesReport:
 
     The byte counts are `None` when unknown, never `0`. `freed_bytes`
     ignores hardlinks; `freed_is_minimum` says it may be higher.
+    `pathless` lists the outside torrents without a path when they are
+    why files are kept; `read_limit_reached` says files are kept while
+    more than `MAX_FILE_LIST_READS` lists were needed.
     """
 
     shared: tuple[SharedFiles, ...] = ()
     selected_bytes: int | None = 0
     freed_bytes: int | None = 0
     freed_is_minimum: bool = False
+    pathless: tuple[TorrentRef, ...] = ()
+    read_limit_reached: bool = False
 
 
 @dataclass(frozen=True)
@@ -237,16 +248,18 @@ def _claims(
     client: QbitTorrentContentReader,
     selected: Sequence[_Entry],
     outside: Sequence[_Entry],
-) -> tuple[dict[str, tuple[_Path, ...]], set[str]]:
-    """The paths each torrent claims, and those claiming a whole folder
-    because their file list could not be read."""
+) -> tuple[dict[str, tuple[_Path, ...]], set[str], bool]:
+    """The paths each torrent claims, those claiming a whole folder because
+    their file list could not be read, and whether the read limit left
+    some unread."""
     claims: dict[str, tuple[_Path, ...]] = {
         entry.key: (entry.path,)
         for entry in (*selected, *outside)
         if entry.path is not None
     }
     unread: set[str] = set()
-    for reads, entry in enumerate(_needing_file_list(selected, outside)):
+    needed = _needing_file_list(selected, outside)
+    for reads, entry in enumerate(needed):
         assert entry.path is not None
         listed = (
             _listed_paths(client, entry, entry.path)
@@ -257,7 +270,31 @@ def _claims(
             unread.add(entry.key)
         else:
             claims[entry.key] = listed
-    return claims, unread
+    return claims, unread, len(needed) > MAX_FILE_LIST_READS
+
+
+class _Sharers:
+    """Name and count the union of index sets. The large sets are merged
+    once per combination, so a crowded folder is not walked again for each
+    torrent reaching it."""
+
+    def __init__(self) -> None:
+        self._merged: dict[frozenset[int], tuple[set[str], list[str]]] = {}
+
+    def __call__(self, found: Sequence[set[str]]) -> tuple[list[str], int]:
+        sets = {id(keys): keys for keys in found}
+        large = frozenset(
+            key for key, keys in sets.items() if len(keys) > MAX_USED_BY
+        )
+        if large not in self._merged:
+            merged = set[str]().union(*(sets[key] for key in large))
+            first = heapq.nsmallest(MAX_USED_BY, merged)
+            self._merged[large] = merged, first
+        merged, first = self._merged[large]
+        small = (keys for key, keys in sets.items() if key not in large)
+        others = set[str]().union(*small) - merged
+        named = heapq.nsmallest(MAX_USED_BY, (*first, *others))
+        return named, len(merged) + len(others)
 
 
 def _shared_with_outside(
@@ -265,36 +302,49 @@ def _shared_with_outside(
     outside: Sequence[_Entry],
     claims: Mapping[str, tuple[_Path, ...]],
     unread: set[str],
-) -> dict[str, SharedFiles]:
+) -> tuple[dict[str, SharedFiles], bool]:
+    """The selected torrents to keep, and whether a torrent without a path
+    is one of the reasons."""
     if not outside:
-        return {}
+        return {}, False
     proven, unproven = _Index(), _Index()
     for entry in outside:
         index = unproven if entry.key in unread else proven
         index.add(entry.key, claims.get(entry.key, ()))
     refs = {entry.key: entry.ref for entry in outside}
-    pathless = [entry.key for entry in outside if entry.path is None]
+    pathless = {entry.key for entry in outside if entry.path is None}
 
+    sharers = _Sharers()
+    blocked = False
     shared: dict[str, SharedFiles] = {}
     for entry in selected:
         if entry.path is None:
-            reason, keys = SharedReason.OWN_PATH_UNKNOWN, set[str]()
-        else:
-            paths = claims[entry.key]
-            keys = set[str]().union(*proven.overlapping(paths))
-            reason = SharedReason.SHARED
-            if not keys or entry.key in unread:
-                keys = keys.union(*unproven.overlapping(paths), pathless)
-                if not keys:
-                    continue
-                reason = SharedReason.UNPROVEN
+            shared[entry.key] = SharedFiles(
+                entry.ref.hash,
+                entry.ref.name,
+                SharedReason.OWN_PATH_UNKNOWN,
+            )
+            continue
+        paths = claims[entry.key]
+        found = [keys for keys in proven.overlapping(paths) if keys]
+        reason = SharedReason.SHARED
+        if not found or entry.key in unread:
+            found += [keys for keys in unproven.overlapping(paths) if keys]
+            if pathless:
+                found.append(pathless)
+                blocked = True
+            if not found:
+                continue
+            reason = SharedReason.UNPROVEN
+        named, count = sharers(found)
         shared[entry.key] = SharedFiles(
             hash=entry.ref.hash,
             name=entry.ref.name,
             reason=reason,
-            used_by=tuple(refs[key] for key in sorted(keys)),
+            used_by=tuple(refs[key] for key in named),
+            used_by_unnamed=count - len(named),
         )
-    return shared
+    return shared, blocked
 
 
 def _spread_kept(
@@ -395,7 +445,7 @@ def estimate_freed_bytes(
     entries = [_entry(item) for item in client.torrents_info()]
     if _indistinct(entries):
         return {entry.key: None for entry in entries}
-    claims, unread = _claims(client, entries, ())
+    claims, unread, _ = _claims(client, entries, ())
     proven, unproven = _Index(), _Index()
     pathless: set[str] = set()
     for entry in entries:
@@ -442,18 +492,20 @@ def judge_delete_files(
     wanted = dict.fromkeys(value.lower() for value in selected_hashes)
     selected = [entries[key] for key in wanted if key in entries]
     outside = [entry for key, entry in entries.items() if key not in wanted]
-    claims, unread = _claims(client, selected, outside)
+    claims, unread, over_limit = _claims(client, selected, outside)
 
-    shared = (
-        {
+    blocked = False
+    if indistinct:
+        shared = {
             entry.key: SharedFiles(
                 entry.ref.hash, entry.ref.name, SharedReason.UNPROVEN
             )
             for entry in selected
         }
-        if indistinct
-        else _shared_with_outside(selected, outside, claims, unread)
-    )
+    else:
+        shared, blocked = _shared_with_outside(
+            selected, outside, claims, unread
+        )
     for key in wanted:
         if key not in entries:
             shared[key] = SharedFiles(key, key, SharedReason.OWN_PATH_UNKNOWN)
@@ -480,4 +532,17 @@ def judge_delete_files(
         ),
         freed_bytes=freed,
         freed_is_minimum=minimum,
+        pathless=(
+            tuple(entry.ref for entry in outside if entry.path is None)
+            if blocked
+            else ()
+        ),
+        read_limit_reached=(
+            over_limit
+            and not indistinct
+            and any(
+                entry.reason is SharedReason.UNPROVEN
+                for entry in shared.values()
+            )
+        ),
     )

@@ -49,7 +49,12 @@ from qbit_core.features.explain import (
     explanation_report_to_dict,
     format_evidence_value,
 )
-from qbit_core.features.shared_files import SharedFiles, SharedReason
+from qbit_core.features.shared_files import (
+    MAX_FILE_LIST_READS,
+    SharedFiles,
+    SharedReason,
+    TorrentRef,
+)
 from qbit_core.features.stats import (
     LibraryStats,
     TorrentStatsReport,
@@ -2141,6 +2146,7 @@ def _delete_files_to_dict(plan: BulkTorrentActionPlan) -> dict[str, Any]:
                     {"hash": ref.hash, "name": ref.name}
                     for ref in entry.used_by
                 ],
+                "used_by_count": len(entry.used_by) + entry.used_by_unnamed,
             }
             for entry in plan.files.shared
         ],
@@ -2244,23 +2250,41 @@ def _print_delete_names(plan: BulkTorrentActionPlan, *, applied: bool) -> None:
 MAX_DISPLAYED_SHARERS = 3
 
 
-def _shared_files_line(entry: SharedFiles, *, verbose: bool) -> str:
+def _first_names(refs: Sequence[TorrentRef], count: int, limit: int) -> str:
+    """Up to `limit` names of `refs`, then how many of `count` are left."""
+    named = refs[:limit]
+    names = ", ".join(ref.name for ref in named)
+    hidden = count - len(named)
+    return f"{names} and {hidden} more" if hidden > 0 else names
+
+
+def _shared_files_line(
+    entry: SharedFiles, *, verbose: bool, listed: set[str]
+) -> str:
+    """`listed` holds the hashes of the selected torrents reported as
+    shared: one of them named as a sharer keeps its files."""
     if entry.reason is SharedReason.OWN_PATH_UNKNOWN:
         return (
             f"  {entry.name}: qBittorrent gives no reliable path for "
             "these files"
         )
-    limit = None if verbose else MAX_DISPLAYED_SHARERS
-    names = ", ".join(ref.name for ref in entry.used_by[:limit])
-    hidden = 0 if limit is None else len(entry.used_by) - limit
-    more = f" and {hidden} more" if hidden > 0 else ""
-    others = f"{len(entry.used_by)} torrent(s) outside the selection"
+    if not entry.used_by:
+        return (
+            f"  {entry.name}: qBittorrent lists a missing or repeated hash, "
+            "so these files cannot be told apart"
+        )
     used = (
-        f"these files are also used by {others}"
+        "these files are also used by"
         if entry.reason is SharedReason.SHARED
-        else f"cannot tell these files apart from those of {others}"
+        else "cannot tell these files apart from those of"
     )
-    return f"  {entry.name}: {used}: {names}{more}"
+    count = len(entry.used_by) + entry.used_by_unnamed
+    limit = len(entry.used_by) if verbose else MAX_DISPLAYED_SHARERS
+    names = _first_names(entry.used_by, count, limit)
+    if entry.used_by[0].hash in listed:
+        return f"  {entry.name}: {used} {names}, which keeps its files"
+    others = f"{count} torrent(s) outside the selection"
+    return f"  {entry.name}: {used} {others}: {names}"
 
 
 def _print_shared_files(
@@ -2281,8 +2305,10 @@ def _print_shared_files(
     console.print(_highlighted(literal(heading)))
 
     limit = None if verbose else MAX_DISPLAYED_DELETE_NAMES
+    listed = {entry.hash for entry in shared}
     for entry in shared[:limit]:
-        console.print(literal(_shared_files_line(entry, verbose=verbose)))
+        line = _shared_files_line(entry, verbose=verbose, listed=listed)
+        console.print(literal(line))
     hidden = 0 if limit is None else count - limit
     if hidden > 0:
         console.print(
@@ -2290,10 +2316,33 @@ def _print_shared_files(
                 literal(f"  ... and {hidden} more (--verbose lists all).")
             )
         )
-    if not applied and not plan.delete_shared_files:
+    if plan.delete_shared_files:
+        return
+    pathless = plan.files.pathless
+    if pathless:
+        names = _first_names(
+            pathless,
+            len(pathless),
+            len(pathless) if verbose else MAX_DISPLAYED_SHARERS,
+        )
         console.print(
-            "Only those torrents are removed. Use --delete-shared-files "
-            "to delete their files anyway."
+            literal(
+                f"qBittorrent gives no path yet for {len(pathless)} "
+                f"torrent(s): {names}. Wait until it does, or remove them "
+                "first if they have no files yet."
+            )
+        )
+    if plan.files.read_limit_reached:
+        console.print(
+            literal(
+                f"Only {MAX_FILE_LIST_READS} file lists are read: torrents "
+                "past that count as using their whole folder."
+            )
+        )
+    if not applied:
+        console.print(
+            "Those torrents are still removed; only their files stay. Use "
+            "--delete-shared-files to delete their files anyway."
         )
 
 
