@@ -814,7 +814,8 @@ torrents using it.
 
 - The old key is replaced only where it stands alone between separators of
   the URL, with its exact case. Every other character of the URL stays as
-  it was.
+  it was. Letters, digits, `_` and `~` belong to a word: a key glued to one
+  of them is left as it is, while `-` separates (`u-<key>`).
 - A passkey is one word of letters, digits, `-`, `_` or `~`, at least 10
   characters long. The new one must differ from the old one and must not
   hold it as a part, so that running the command again changes nothing.

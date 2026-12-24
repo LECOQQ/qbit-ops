@@ -1356,6 +1356,10 @@ def test_passkey_rotation_replaces_the_key_and_no_other_byte(
         f"https://t.example/announce/{OLD_KEY}%41",
         f"https://t.example/announce/%{OLD_KEY}",
         "https://other.example/announce/UNMISTAKABLE-OTHER-PASSKEY",
+        f"https://t.example/announce/{OLD_KEY}_x",
+        f"https://t.example/announce/x_{OLD_KEY}",
+        f"https://t.example/announce/{OLD_KEY}~x",
+        f"https://t.example/announce/{OLD_KEY}%5Fx",
     ],
     ids=[
         "no-key",
@@ -1366,6 +1370,10 @@ def test_passkey_rotation_replaces_the_key_and_no_other_byte(
         "before-an-encoded-letter",
         "inside-an-escape",
         "another-tracker",
+        "before-an-underscore",
+        "after-an-underscore",
+        "before-a-tilde",
+        "before-an-encoded-underscore",
     ],
 )
 def test_passkey_rotation_leaves_a_url_that_does_not_hold_the_key(
@@ -1645,6 +1653,89 @@ def test_passkey_change_stopped_between_edit_and_removal_finishes_again() -> (
     assert _urls(client) == {
         "hash-a": [f"https://t.example/announce/{NEW_KEY}"]
     }
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://{key}.t.example/announce",
+        "https://t.example/{key}/announce",
+    ],
+    ids=["host", "path"],
+)
+def test_passkey_form_hides_an_old_key_holding_the_new_one(url: str) -> None:
+    old_key = "UNMISTAKABLE-INNERPASSKEY-REMAINDER"
+    client = FakeQbitClient(
+        trackers_by_hash={"hash-a": [{"url": url.format(key=old_key)}]}
+    )
+
+    plan = plan_passkey_rotation(_inspection(client), old_key, "INNERPASSKEY")
+
+    (form,) = plan.forms
+    assert "REMAINDER" not in form.form.upper()
+
+
+@pytest.mark.parametrize(
+    ("template", "url"),
+    [
+        (None, "https://t.example/announce/{key}"),
+        (_PATH_TEMPLATE, "https://t.example/announce/{key}"),
+        (
+            "https://t.example/announce?passkey={passkey}",
+            "https://t.example/announce?passkey={key}",
+        ),
+    ],
+    ids=["rotation", "path-template", "query-template"],
+)
+def test_passkey_apply_failure_keeps_no_trace_of_the_library_error(
+    template: str | None, url: str
+) -> None:
+    class _QuotesTheOldKey(FakeQbitClient):
+        def torrents_edit_tracker(
+            self, torrent_hash: str, original_url: str, new_url: str
+        ) -> None:
+            if torrent_hash == "hash-b":
+                raise RuntimeError(f"rejected {OLD_KEY}")
+            super().torrents_edit_tracker(torrent_hash, original_url, new_url)
+
+    client = _QuotesTheOldKey(
+        trackers_by_hash={
+            name: [{"url": url.format(key=OLD_KEY)}]
+            for name in ("hash-a", "hash-b")
+        }
+    )
+    plan = _passkey_plan(client, template)
+    # A torrent name that quotes the old key must not show it either.
+    plan = dataclasses.replace(
+        plan,
+        changes=tuple(
+            dataclasses.replace(change, name=f"{change.name} {OLD_KEY}")
+            for change in plan.changes
+        ),
+    )
+
+    with pytest.raises(RuntimeError) as failed:
+        apply_tracker_passkey_replacement(client, plan)
+
+    assert failed.value.__context__ is None
+    assert failed.value.__cause__ is None
+    assert "1 of 2" in str(failed.value)
+    assert OLD_KEY not in "".join(traceback.format_exception(failed.value))
+
+
+@pytest.mark.parametrize(
+    "new_key", ["a_b_c_d_e_f", f"{OLD_KEY}_v2", f"v2~{OLD_KEY}"]
+)
+def test_passkey_rotation_twice_changes_nothing(new_key: str) -> None:
+    client = _AppliesChanges(trackers_by_hash={"hash-a": _announce(OLD_KEY)})
+
+    apply_tracker_passkey_replacement(
+        client, plan_passkey_rotation(_inspection(client), OLD_KEY, new_key)
+    )
+
+    again = plan_passkey_rotation(_inspection(client), OLD_KEY, new_key)
+    assert again.changes == ()
+    assert again.already_up_to_date == 1
 
 
 def test_passkey_change_refused_with_409_says_what_to_do() -> None:
