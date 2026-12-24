@@ -117,13 +117,17 @@ def judge_category_moves(
     if category and categories is None:
         categories = _read(client.torrents_categories)
     switches = (preferences or {}).get("torrent_changed_tmm_enabled")
-    destinations = _destinations(category, categories, preferences)
+    found = _destinations(category, categories, preferences)
+    destinations = tuple(path for path in found if path is not None)
+    unproven = len(destinations) < len(found)
 
     moving: list[str] = []
     may_move: list[UncertainMove] = []
     switched: list[str] = []
     for torrent in managed:
-        verdict = _verdict(torrent, destinations, isinstance(switches, bool))
+        verdict = _verdict(
+            torrent, destinations, isinstance(switches, bool), unproven
+        )
         if switches is False and torrent.auto_tmm:
             switched.append(torrent.hash)
             if verdict is not None:
@@ -144,6 +148,7 @@ def _verdict(
     torrent: TorrentSnapshot,
     destinations: tuple[str, ...],
     settings_known: bool,
+    unproven: bool,
 ) -> MoveDoubt | Literal[True] | None:
     """`True` when the files move, `None` when nothing does."""
     if torrent.has_metadata is False or torrent.state in _NO_FILES_STATES:
@@ -154,7 +159,7 @@ def _verdict(
         current = _comparable(torrent.save_path)
         there = {_comparable(path) == current for path in destinations}
     elsewhere = _elsewhere(torrent)
-    if finished and there == {True} and not elsewhere:
+    if finished and there == {True} and not elsewhere and not unproven:
         return None
     if not settings_known:
         return MoveDoubt.SETTINGS_UNREAD
@@ -168,7 +173,7 @@ def _verdict(
         return MoveDoubt.UNKNOWN_DESTINATION
     if torrent.save_path is None:
         return MoveDoubt.UNKNOWN_SAVE_PATH
-    return MoveDoubt.VERSION if True in there else True
+    return MoveDoubt.VERSION if unproven or True in there else True
 
 
 def _elsewhere(torrent: TorrentSnapshot) -> bool:
@@ -185,10 +190,11 @@ def _destinations(
     category: str,
     categories: Mapping[str, Any] | None,
     preferences: Mapping[str, Any] | None,
-) -> tuple[str, ...]:
+) -> tuple[str | None, ...]:
     """The folder of `category`, then the one of qBittorrent 4.6 when it
-    differs and the server may be that old. With unread preferences, only a
-    folder no setting decides."""
+    differs and the server may be that old, `None` for the one of the two
+    that cannot be worked out. With unread preferences, only a folder no
+    setting decides."""
     value = None if preferences is None else preferences.get("save_path")
     default = value if isinstance(value, str) and value else None
     if not category:
@@ -208,7 +214,7 @@ def _destinations(
     elif subcategories == "always":
         found = (nested,)
     elif subcategories is True and nested != flat:
-        found = (nested, flat)
+        return (nested, flat)
     else:
         found = (nested,) if nested == flat else ()
     return tuple(path for path in found if path is not None)
