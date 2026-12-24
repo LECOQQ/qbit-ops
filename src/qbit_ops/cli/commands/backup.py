@@ -1,5 +1,7 @@
 """Register the `backup` command group (`export`, `diff`, `restore`)."""
 
+import os
+import stat
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -41,6 +43,27 @@ backup_app = typer.Typer(
 def _exit_if_backup_diff(report: dict[str, Any]) -> None:
     if has_backup_diff(report):
         raise typer.Exit(code=ExitCode.NO_MATCH)
+
+
+def _check_export_destination(path: Path) -> None:
+    """Refuse a destination that cannot be written, creating nothing."""
+    problem = ""
+    try:
+        # `lstat`, not `is_dir`: a symlink there is replaced, and from
+        # Python 3.14 `is_dir` answers False instead of raising.
+        if stat.S_ISDIR(path.lstat().st_mode):
+            problem = "it is a folder"
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError:
+        problem = "the path cannot be accessed"
+    if not problem:
+        if not path.parent.is_dir():
+            problem = "its folder does not exist"
+        elif not os.access(path.parent, os.W_OK | os.X_OK):
+            problem = "its folder is not writable"
+    if problem:
+        error_boundary.fail(f"Unable to write export file {path}: {problem}")
 
 
 @backup_app.command(name="export")
@@ -93,6 +116,8 @@ def export_backup(
     validate_format_support(
         "backup_export", output_format or OutputFormat.table
     )
+    if output is not None:
+        _check_export_destination(output)
     enabled = rendering.progress_enabled(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
@@ -192,6 +217,9 @@ def diff_backup(
     ] = False,
 ) -> None:
     """Compare two backup or tracker export JSON files.
+
+    Compares trackers, category and tags. A category or tags that an
+    export does not record are reported as unknown, not as a difference.
 
     Redacts tracker identities to `host[:port]` by default, in every
     `--format` -- a backup export legitimately contains raw announce

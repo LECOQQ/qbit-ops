@@ -14,6 +14,7 @@ from qbit_core.features.backup import (
     has_backup_diff,
     load_export_file,
     plan_backup_restore,
+    redact_backup_diff,
     write_export_file,
 )
 from qbit_ops.config import QbitConfig
@@ -144,11 +145,177 @@ def _sample_export(
                 "hash": torrent_hash,
                 "name": name,
                 "normalized_trackers": trackers,
+                "category": "",
+                "tags": [],
             }
         ],
         "tracker_usage": tracker_usage
         or {"https://tracker.example/announce": 1},
     }
+
+
+def _entry(**fields: Any) -> dict[str, Any]:
+    return {
+        "torrents": [
+            {
+                "hash": "hash-a",
+                "name": "Torrent A",
+                "normalized_trackers": [],
+                **fields,
+            }
+        ]
+    }
+
+
+def test_diff_reports_a_category_change() -> None:
+    report = diff_backup_exports(
+        _entry(category="", tags=[]), _entry(category="films", tags=[])
+    )
+
+    assert report["summary"]["identical"] is False
+    assert report["summary"]["category_changes"] == 1
+    assert report["summary"]["category_unknown"] == 0
+    assert report["category_changes"] == [
+        {
+            "hash": "hash-a",
+            "name": "Torrent A",
+            "baseline": "",
+            "target": "films",
+        }
+    ]
+    assert report["changed_torrents"] == []
+    assert has_backup_diff(report) is True
+
+
+def test_diff_reports_tag_changes_whatever_the_order() -> None:
+    same = diff_backup_exports(
+        _entry(category="", tags=["a", "b"]),
+        _entry(category="", tags=["b", "a", "a"]),
+    )
+    changed = diff_backup_exports(
+        _entry(category="", tags=["a", "b"]),
+        _entry(category="", tags=["c", "b"]),
+    )
+
+    assert same["summary"]["identical"] is True
+    assert same["tag_changes"] == []
+    assert changed["tag_changes"] == [
+        {
+            "hash": "hash-a",
+            "name": "Torrent A",
+            "added": ["c"],
+            "removed": ["a"],
+        }
+    ]
+    assert has_backup_diff(changed) is True
+
+
+@pytest.mark.parametrize(
+    ("baseline", "target", "unknown"),
+    [
+        ({}, {}, (1, 1)),
+        ({}, {"category": "films", "tags": ["a"]}, (1, 1)),
+        ({"category": "films", "tags": ["a"]}, {}, (1, 1)),
+        (
+            {"category": None, "tags": None},
+            {"category": "films", "tags": ["a"]},
+            (1, 1),
+        ),
+        ({"category": ""}, {"category": ""}, (0, 1)),
+        ({"tags": []}, {"tags": []}, (1, 0)),
+    ],
+)
+def test_diff_calls_unrecorded_fields_unknown(
+    baseline: dict[str, Any],
+    target: dict[str, Any],
+    unknown: tuple[int, int],
+) -> None:
+    report = diff_backup_exports(_entry(**baseline), _entry(**target))
+
+    summary = report["summary"]
+    assert summary["identical"] is None
+    assert (summary["category_unknown"], summary["tags_unknown"]) == unknown
+    assert report["category_changes"] == []
+    assert report["tag_changes"] == []
+    assert has_backup_diff(report) is False
+
+
+def test_diff_with_a_known_difference_and_an_unknown_field_differs() -> None:
+    report = diff_backup_exports(
+        _entry(category="films"), _entry(category="series")
+    )
+
+    assert report["summary"]["identical"] is False
+    assert report["summary"]["tags_unknown"] == 1
+    assert has_backup_diff(report) is True
+
+
+def test_redacted_diff_removes_urls_from_category_and_tag_names() -> None:
+    url = "https://tracker.example/UNMISTAKABLE-PASSKEY/announce"
+    report = diff_backup_exports(
+        _entry(category=url, tags=[url]),
+        _entry(category="films", tags=["a"]),
+    )
+
+    redacted = redact_backup_diff(report)
+
+    assert "UNMISTAKABLE" not in json.dumps(redacted)
+    assert redacted["category_changes"][0]["target"] == "films"
+    assert redacted["tag_changes"][0]["added"] == ["a"]
+    assert report["category_changes"][0]["baseline"] == url
+
+
+def test_diff_skips_a_usage_count_too_large_to_be_a_number() -> None:
+    payload = {"torrents": [], "tracker_usage": {"t": float("inf")}}
+
+    report = diff_backup_exports(payload, payload)
+
+    assert report["summary"]["identical"] is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("{é".encode("latin-1"), id="latin-1"),
+        pytest.param("{}".encode("utf-16"), id="utf-16"),
+        pytest.param(b'\xef\xbb\xbf{"torrents": []}', id="bom"),
+        pytest.param(b'{"torrents": [', id="truncated"),
+        pytest.param(b"[" * 200_000, id="nested"),
+        pytest.param(
+            b'{"torrents": [], "x": ' + b"9" * 5000 + b"}", id="huge-number"
+        ),
+        pytest.param(
+            b'{"torrents": [{"hash": "a", "category": "\\ud800"}]}',
+            id="lone-surrogate",
+        ),
+        pytest.param(
+            b'{"torrents": [{"hash": "a", "category": 5}]}',
+            id="category-not-text",
+        ),
+    ],
+)
+def test_load_export_file_refuses_what_it_cannot_read(
+    tmp_path: Path, content: bytes
+) -> None:
+    export_file = tmp_path / "export.json"
+    export_file.write_bytes(content)
+
+    with pytest.raises(BackupExportError):
+        load_export_file(export_file)
+
+
+def test_restore_plan_reads_a_null_category_as_not_recorded() -> None:
+    client = FakeQbitClient(
+        torrents=[
+            {"hash": "hash-a", "name": "Torrent A", "category": "", "tags": ""}
+        ],
+        trackers_by_hash={},
+    )
+
+    plan = plan_backup_restore(client, _entry(category=None, tags=None))
+
+    assert plan.category_changes == ()
+    assert plan.categories_to_create == ()
 
 
 def test_diff_backup_exports_reports_identical_payloads() -> None:

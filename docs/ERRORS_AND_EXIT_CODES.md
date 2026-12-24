@@ -44,6 +44,8 @@ Without `--watch`, `status` writes an unreachable instance or an invalid configu
 
 `status --format bar`, `waybar` and `xbar` differ: an unreachable instance, a refused login, an unreadable answer or a missing configuration print a fixed `offline` line on stdout, nothing on stderr, and exit `0`, as every health does with these formats. A bar hides or flags the output of a failing command. A rejected option combination and an internal error keep their codes.
 
+`backup diff` exits `0` when it finds no difference and `2` when the two exports differ, category and tags included. A category or tags that an export does not record are not a difference: the report calls them unknown. `backup diff` and `backup restore` exit `1` on a file that is not a valid export, for example not UTF-8, truncated or nested too deeply. `backup export --output` exits `1` without any request when the destination is a folder, or its folder is missing or not writable.
+
 Tracker credentials and announce URLs are redacted from ordinary errors and reports.
 
 ## 🔐 A refused login
