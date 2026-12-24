@@ -43,7 +43,7 @@ def _collect_doctor_report() -> DoctorReport:
 
     if config is not None:
         try:
-            client = error_boundary.create_qbit_client()
+            client = error_boundary.create_qbit_client(config=config)
             connection_outcome = ConnectionOutcome.OK
         except QbitBannedError as error:
             connection_outcome = ConnectionOutcome.IP_BANNED

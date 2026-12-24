@@ -124,7 +124,7 @@ def export_backup(
     )
     with error_boundary.qbit_error_boundary():
         config = error_boundary.load_qbit_config()
-        client = error_boundary.create_qbit_client()
+        client = error_boundary.create_qbit_client(config=config)
         with rendering.transient_spinner(
             "Collecting backup data...", enabled=enabled
         ):
