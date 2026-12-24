@@ -857,6 +857,9 @@ torrents using it.
 - A passkey is one word of letters, digits, `-`, `_` or `~`, at least 10
   characters long. The new one must differ from the old one and must not
   hold it as a part, so that running the command again changes nothing.
+- A torrent cannot hold the same URL twice: where the new URL is already
+  there, or two old URLs lead to it, the old URL is removed instead of
+  edited, and counted as `removed URLs`.
 - A failure part way says how many torrents were updated. Run the same
   command again with the same keys to finish.
 

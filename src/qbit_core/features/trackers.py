@@ -27,7 +27,11 @@ from qbit_core.qbit.fields import (
     is_pseudo_tracker_marker,
     pseudo_tracker_label,
 )
-from qbit_core.shared.inspection import Inspection, select_and_inspect
+from qbit_core.shared.inspection import (
+    InspectedTorrent,
+    Inspection,
+    select_and_inspect,
+)
 from qbit_core.shared.selection import SelectionRequest
 
 __all__ = [
@@ -485,15 +489,19 @@ class TrackerReplacementPlan:
 class PasskeyReplacementChange:
     """One torrent's passkey update.
 
-    `stale_urls` embeds the new passkey and must never be rendered:
-    `repr=False` keeps it out of default dataclass repr/logging.
-    Callers must use `stale_url_count` for any user-facing preview.
+    `stale_urls` holds the URLs to edit, `remove_urls` the old URLs to
+    remove because the torrent cannot hold their new URL twice;
+    `stale_url_count` counts both. Both embed a passkey and must never be
+    rendered: `repr=False` keeps them out of default dataclass
+    repr/logging. Callers must use `stale_url_count` for any user-facing
+    preview.
     """
 
     hash: str
     name: str
     stale_url_count: int
     stale_urls: tuple[tuple[str, str], ...] = field(repr=False)
+    remove_urls: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -528,7 +536,12 @@ class PasskeyReplacementPlan:
     @property
     def replaced_url_count(self) -> int:
         """Total tracker URLs whose passkey would be/was updated."""
-        return sum(change.stale_url_count for change in self.changes)
+        return sum(len(change.stale_urls) for change in self.changes)
+
+    @property
+    def removed_url_count(self) -> int:
+        """Total old URLs removed because their new URL is already there."""
+        return sum(len(change.remove_urls) for change in self.changes)
 
 
 def redact_tracker_identity(url: str) -> str:
@@ -1404,6 +1417,33 @@ def _masked_url_form(url: str, passkeys: tuple[str, ...]) -> str:
     return _hide_passkeys(form, passkeys)
 
 
+def _passkey_change(
+    inspected: InspectedTorrent, stale_urls: dict[str, str]
+) -> PasskeyReplacementChange:
+    """Split a torrent's old URLs into those to edit and those to remove.
+
+    qBittorrent refuses a URL the torrent already has: an old URL whose new
+    one is there, or is written by an earlier edit, is removed instead.
+    """
+    present = set(inspected.active_tracker_urls) - stale_urls.keys()
+    edits: list[tuple[str, str]] = []
+    removals: list[str] = []
+    for source, target in stale_urls.items():
+        if target in present:
+            removals.append(source)
+        else:
+            edits.append((source, target))
+            present.add(target)
+
+    return PasskeyReplacementChange(
+        hash=inspected.snapshot.hash,
+        name=inspected.snapshot.name,
+        stale_url_count=len(stale_urls),
+        stale_urls=tuple(edits),
+        remove_urls=tuple(removals),
+    )
+
+
 def plan_passkey_rotation(
     inspection: Inspection,
     old_passkey: str,
@@ -1443,14 +1483,7 @@ def plan_passkey_rotation(
         matched_source += 1
         for form in {_masked_url_form(url, passkeys) for url in stale_urls}:
             torrents_by_form[form] = torrents_by_form.get(form, 0) + 1
-        changes.append(
-            PasskeyReplacementChange(
-                hash=inspected.snapshot.hash,
-                name=inspected.snapshot.name,
-                stale_url_count=len(stale_urls),
-                stale_urls=tuple(stale_urls.items()),
-            )
-        )
+        changes.append(_passkey_change(inspected, stale_urls))
 
     return PasskeyReplacementPlan(
         tracker_template="",
@@ -1524,8 +1557,6 @@ def plan_tracker_passkey_replacement(
     old_passkeys: set[str] = set()
 
     for inspected in inspection.torrents:
-        torrent_hash = inspected.snapshot.hash
-        torrent_name = inspected.snapshot.name
         trackers = list(inspected.active_tracker_urls)
 
         if mode == "query":
@@ -1590,14 +1621,7 @@ def plan_tracker_passkey_replacement(
             already_up_to_date += 1
             continue
 
-        changes.append(
-            PasskeyReplacementChange(
-                hash=torrent_hash,
-                name=torrent_name,
-                stale_url_count=len(stale_urls),
-                stale_urls=tuple(stale_urls.items()),
-            )
-        )
+        changes.append(_passkey_change(inspected, stale_urls))
 
     return PasskeyReplacementPlan(
         tracker_template=tracker_template,
@@ -1632,14 +1656,29 @@ def apply_tracker_passkey_replacement(
                     original_url=source_url,
                     new_url=target_url,
                 )
+            if change.remove_urls:
+                client.torrents_remove_trackers(
+                    torrent_hash=change.hash, urls=list(change.remove_urls)
+                )
         except Exception as error:
+            advice = (
+                "Once the cause is fixed, run the same command again with the "
+                "same keys to finish."
+            )
+            if getattr(error, "http_status_code", None) == 409:
+                advice = (
+                    "The torrent may already hold the new URL, written "
+                    "another way, or its trackers changed since the preview: "
+                    "check them in qBittorrent, remove the old URL if the new "
+                    "one is there, then run the same command again with the "
+                    "same keys."
+                )
             message = (
                 "Failed to update tracker passkey on torrent "
                 f"'{make_control_characters_visible(change.name)}' "
                 f"({change.hash}): "
                 f"{_failure_text(error)} -- {updated} of {len(plan.changes)} "
-                "torrent(s) were updated before it. Once the cause is fixed, "
-                "run the same command again with the same keys to finish."
+                f"torrent(s) were updated before it. {advice}"
             )
             # The library's own error can quote the URL, keys included: it
             # must not follow into a traceback.
