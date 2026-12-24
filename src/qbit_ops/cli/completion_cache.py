@@ -188,17 +188,15 @@ def _merged(
 
 def _sound_entry(value: dict[str, Any]) -> dict[str, Any]:
     """The fields of `InstanceVocabulary` that `value` holds well typed."""
-    entry: dict[str, Any] = {
+    return {
         name: _string_tuple(value[name])
         for name in _LIST_FIELDS
         if name in value
-    }
-    entry.update(
-        (name, value[name])
+    } | {
+        name: value[name]
         for name in _FLAG_FIELDS
         if isinstance(value.get(name), bool)
-    )
-    return entry
+    }
 
 
 def printable_strings(values: Iterable[Any]) -> tuple[str, ...]:
