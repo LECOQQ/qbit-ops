@@ -200,7 +200,10 @@ def _host_is_from_folder() -> bool:
     if HOST_VARIABLE in os.environ:
         return False
     source = describe_connection_config_source()
-    folder = Path.cwd()
+    try:
+        folder = Path.cwd()
+    except OSError:  # deleted under the running app
+        return False
     return source is not None and folder / source == folder / PROJECT_ENV_FILE
 
 
