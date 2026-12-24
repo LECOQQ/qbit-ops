@@ -67,7 +67,7 @@ def _outcome(test_file: str, folder: Path, ci: str | None) -> str:
         (
             "test_sast_engines.py",
             ["opengrep", "semgrep"],
-            "4 skipped",
+            "1 passed, 3 skipped",
             "3 failed, 1 passed",
         ),
     ],
