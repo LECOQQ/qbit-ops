@@ -486,6 +486,175 @@ def test_delete_with_data_flag_deletes_files(
     assert client.deleted_hashes == [([TORRENT_A_HASH], True)]
 
 
+def _cross_seed(*others: str) -> FakeQbitClient:
+    """One torrent in category `go`, and others seeding the same file."""
+    torrents = [
+        make_torrent(
+            hash=TORRENT_A_HASH,
+            name="A",
+            category="go",
+            content_path="/data/film.mkv",
+            completed=1024,
+        )
+    ]
+    torrents.extend(
+        make_torrent(
+            hash=f"{index:040x}",
+            name=name,
+            content_path="/data/film.mkv",
+            completed=1024,
+        )
+        for index, name in enumerate(others, start=1)
+    )
+    return FakeQbitClient(torrents=torrents)
+
+
+_WITH_DATA = ["torrents", "delete", "--category", "go", "--with-data"]
+
+
+def _one_line(text: str) -> str:
+    """Undo the console's line wrapping."""
+    return " ".join(text.split())
+
+
+@pytest.mark.parametrize("verbose", [[], ["--verbose"]])
+def test_delete_preview_names_who_else_uses_the_files(
+    runner: CliRunner,
+    configure_qbit_backend,
+    verbose: list[str],
+) -> None:
+    configure_qbit_backend(client=_cross_seed("B", "C"))
+
+    result = runner.invoke(app, [*_WITH_DATA, *verbose])
+
+    said = _one_line(result.stdout)
+    assert "Files kept on disk for 1 torrent(s):" in said
+    assert "also used by 2 torrent(s) outside the selection: B, C" in said
+    assert "--delete-shared-files" in said
+
+
+def test_delete_yes_never_deletes_shared_files(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    client = _cross_seed("B")
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, [*_WITH_DATA, "--no-dry-run", "--yes"])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert client.deleted_hashes == [([TORRENT_A_HASH], False)]
+    assert "Files kept on disk" in result.stdout
+
+
+def test_delete_shared_files_is_an_explicit_override(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    client = _cross_seed("B")
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [*_WITH_DATA, "--delete-shared-files", "--no-dry-run", "--yes"],
+    )
+
+    assert client.deleted_hashes == [([TORRENT_A_HASH], True)]
+    said = _one_line(result.stdout)
+    assert "Shared or unproven files deleted for 1 torrent(s):" in said
+
+
+def test_delete_shared_files_without_with_data_is_refused(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    client = _cross_seed("B")
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        ["torrents", "delete", "--all", "--delete-shared-files"],
+    )
+
+    assert result.exit_code != ExitCode.SUCCESS
+    assert "--with-data" in result.stderr
+    assert client.calls == []
+
+
+def test_delete_confirmation_says_which_data_is_kept(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    make_interactive(monkeypatch)
+    configure_qbit_backend(client=_cross_seed("B"))
+
+    result = runner.invoke(app, [*_WITH_DATA, "--no-dry-run"], input="n\n")
+
+    assert "keeping the data of 1" in _one_line(result.stderr)
+
+
+def test_delete_json_says_what_was_kept(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client=_cross_seed("B"))
+
+    result = runner.invoke(
+        app, [*_WITH_DATA, "--format", "json", "--no-dry-run", "--yes"]
+    )
+
+    payload = json.loads(result.stdout)
+    assert payload["with_data"] is True
+    assert payload["delete_shared_files"] is False
+    (entry,) = payload["shared_files"]
+    assert entry["hash"] == TORRENT_A_HASH
+    assert entry["reason"] == "shared"
+    assert entry["kept"] is True
+    assert [other["name"] for other in entry["used_by"]] == ["B"]
+
+
+def test_delete_reports_what_the_apply_step_kept(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    """A cross-seed added after the preview shows in the final output."""
+
+    class LateCrossSeed(FakeQbitClient):
+        def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+            if self.torrents_info_calls == 1:
+                self.torrents.append(
+                    make_torrent(
+                        hash="f" * 40,
+                        name="Late",
+                        content_path="/data/film.mkv",
+                    )
+                )
+            return super().torrents_info(*args, **kwargs)
+
+    client = LateCrossSeed(torrents=_cross_seed().torrents)
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, [*_WITH_DATA, "--no-dry-run", "--yes"])
+
+    assert client.deleted_hashes == [([TORRENT_A_HASH], False)]
+    assert "Late" in result.stdout
+
+
+def test_delete_sharer_names_cannot_start_a_line(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client=_cross_seed("b\x1b[31m\nDeleted 99"))
+
+    result = runner.invoke(app, _WITH_DATA)
+
+    assert "\x1b" not in result.stdout
+    assert not any(
+        line.startswith("Deleted 99") for line in result.stdout.splitlines()
+    )
+
+
 def test_delete_interactive_confirmation_can_be_declined(
     runner: CliRunner,
     configure_qbit_backend,

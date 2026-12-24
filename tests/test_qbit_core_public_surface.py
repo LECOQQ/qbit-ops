@@ -73,6 +73,10 @@ _FROZEN_SURFACE: dict[str, str] = {
         format_evidence_value NextAction NextStep explain_torrent_by_hash
         read_queue_preferences
     """,
+    "qbit_core.features.shared_files": """
+        DeleteFilesReport MAX_FILE_LIST_READS SharedFiles SharedReason
+        TorrentRef judge_delete_files
+    """,
     "qbit_core.features.stats": """
         LibraryStats TorrentStatsReport collect_torrent_stats
         stats_report_to_csv_rows stats_report_to_dict validate_stats_request
@@ -150,7 +154,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.qbit.protocols": """
         QbitClient QbitTransferReader QbitTransferSettingsMutator
-        QbitTransferSettingsReader
+        QbitTransferSettingsReader QbitTorrentContentReader
     """,
     "qbit_core.shared.execution": """
         ExecutionDecision ExecutionPolicy MUTATION_RISK MutationOperation
