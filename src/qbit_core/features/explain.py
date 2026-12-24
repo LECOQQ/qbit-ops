@@ -538,6 +538,27 @@ def _several(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
+def _expected_location(
+    snapshot: TorrentSnapshot,
+) -> tuple[str, str, str, str] | None:
+    """`(code, label, preposition, path)` of where the files were expected.
+
+    `save_path` is the final folder, where an unfinished torrent may never
+    have written anything.
+    """
+    if snapshot.progress >= 1:
+        candidates = [("save_path", "Folder", "in", snapshot.save_path)]
+    else:
+        candidates = [
+            ("content_path", "Path", "at", snapshot.content_path),
+            ("download_path", "Folder", "in", snapshot.download_path),
+        ]
+    for code, label, preposition, path in candidates:
+        if path:
+            return code, label, preposition, path
+    return None
+
+
 def _errored_finding(
     snapshot: TorrentSnapshot,
     name: str,
@@ -548,14 +569,15 @@ def _errored_finding(
 ) -> ExplanationFinding:
     evidence = common
     if snapshot.state == "missingFiles":
-        folder = snapshot.save_path if with_paths else None
-        if folder:
-            evidence += (
-                Evidence("save_path", "Folder", folder, "torrents_info"),
-            )
+        where = "where it expects them"
+        location = _expected_location(snapshot) if with_paths else None
+        if location:
+            code, label, preposition, path = location
+            evidence += (Evidence(code, label, path, "torrents_info"),)
+            where = f"{preposition} {path}"
         explanation = (
-            f"{name} has lost its files: qBittorrent does not find them in "
-            f"{folder or 'its save folder'}. Put them back, then start it."
+            f"{name} has lost its files: qBittorrent does not find them "
+            f"{where}. Put them back, then start it."
         )
         next_step = _about(NextAction.START_TORRENT, snapshot)
     else:
@@ -655,17 +677,24 @@ def _failing_identity(endpoint: dict[str, Any]) -> bool:
     )
 
 
-def _tracker_answer(
+def _quoted_endpoint(
     endpoints: list[dict[str, Any]],
-) -> tuple[tuple[Evidence, ...], str]:
-    """One tracker and what it answered, as evidence and as words.
+) -> dict[str, Any] | None:
+    """The tracker an explanation quotes, and points its command at.
 
     A failing tracker comes first, even when it sent no message.
     """
     failing = list(filter(_failing_identity, endpoints))
-    endpoint = _pick_representative_endpoint(failing or endpoints) or next(
+    return _pick_representative_endpoint(failing or endpoints) or next(
         iter(failing), None
     )
+
+
+def _tracker_answer(
+    endpoints: list[dict[str, Any]],
+) -> tuple[tuple[Evidence, ...], str]:
+    """The quoted tracker and what it answered, as evidence and as words."""
+    endpoint = _quoted_endpoint(endpoints)
     if endpoint is None:
         return (), ""
     identity = _bounded(endpoint["tracker"])
@@ -708,11 +737,13 @@ def _metadata_finding(
 ) -> ExplanationFinding:
     evidence, _ = _tracker_answer(endpoints)
     health = compute_torrent_tracker_health(endpoints) if endpoints else None
-    identities = sorted(
-        endpoint["tracker"] for endpoint in filter(_failing_identity, endpoints)
-    )
-    if health is TrackerHealth.CRITICAL and identities:
-        next_step = NextStep(NextAction.TRACKER_STATUS, identities[0])
+    quoted = _quoted_endpoint(endpoints)
+    if (
+        health is TrackerHealth.CRITICAL
+        and quoted is not None
+        and _failing_identity(quoted)
+    ):
+        next_step = NextStep(NextAction.TRACKER_STATUS, quoted["tracker"])
     elif any(endpoint["scheme"] is not None for endpoint in endpoints):
         next_step = _about(NextAction.REANNOUNCE_TORRENT, snapshot)
     else:
@@ -838,6 +869,29 @@ def _last_seen_complete(
     ), words
 
 
+def _sees_no_seed(
+    snapshot: TorrentSnapshot,
+    endpoints: list[dict[str, Any]],
+    connection_status: str | None,
+) -> bool:
+    """Whether a low availability says something about the swarm.
+
+    An absent figure proves nothing: both seed counts must be reported as
+    zero, by a client that is not cut off and that has heard a tracker or a
+    peer.
+    """
+    heard = bool(snapshot.connected_leechers) or any(
+        endpoint["health"] == TrackerHealth.HEALTHY.value
+        for endpoint in endpoints
+    )
+    return (
+        heard
+        and snapshot.connected_seeds == 0
+        and snapshot.swarm_seeds == 0
+        and (connection_status or "").lower() != "disconnected"
+    )
+
+
 def _stalled_finding(
     snapshot: TorrentSnapshot,
     name: str,
@@ -861,8 +915,12 @@ def _stalled_finding(
             ),
         )
 
-    if is_stalled_up_without_network_load(
-        snapshot.state, snapshot.downloaded, snapshot.progress
+    # A tracker answer such as "unregistered torrent" matters even to a
+    # torrent that never needed a peer to complete.
+    if health is not TrackerHealth.CRITICAL and (
+        is_stalled_up_without_network_load(
+            snapshot.state, snapshot.downloaded, snapshot.progress
+        )
     ):
         return ExplanationFinding(
             code=code,
@@ -910,21 +968,18 @@ def _stalled_finding(
         )
     limitations = (tracker_limitation,) if tracker_limitation else ()
     next_step = _about(NextAction.REANNOUNCE_TORRENT, snapshot)
-    identities = sorted(
-        endpoint["tracker"] for endpoint in filter(_failing_identity, endpoints)
-    )
+    quoted = _quoted_endpoint(endpoints)
     availability = snapshot.availability
 
     if health is TrackerHealth.CRITICAL:
         explanation = f"{lead}: {_all_trackers_failing(endpoints)}."
-        if identities:
-            next_step = NextStep(NextAction.TRACKER_STATUS, identities[0])
+        if quoted is not None and _failing_identity(quoted):
+            next_step = NextStep(NextAction.TRACKER_STATUS, quoted["tracker"])
     elif (
         not uploading
         and availability is not None
         and availability < 1
-        and not snapshot.connected_seeds
-        and not snapshot.swarm_seeds
+        and _sees_no_seed(snapshot, endpoints, connection_status)
     ):
         # Rounded down: 0.9996 must not read as one whole copy.
         shown = math.floor(availability * 1000) / 1000

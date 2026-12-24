@@ -70,9 +70,10 @@ FIELD_PROJECTIONS: dict[str, frozenset[str]] = {
     "completed_at": frozenset({MCP_FULL}),
     "last_activity_at": frozenset({MCP_FULL}),
     # Read for features that decide from them, shown by no projection:
-    # the two paths are third-party text an agent must not receive.
+    # the three paths are third-party text an agent must not receive.
     "content_path": frozenset(),
     "save_path": frozenset(),
+    "download_path": frozenset(),
     "auto_tmm": frozenset(),
     "has_metadata": frozenset(),
     "connected_seeds": frozenset(),
@@ -119,6 +120,7 @@ def _sample_snapshot() -> TorrentSnapshot:
         last_activity_at=moment,
         content_path="/downloads/Sample",
         save_path="/downloads",
+        download_path="/downloads/incomplete",
         auto_tmm=True,
         has_metadata=True,
         connected_seeds=1,
