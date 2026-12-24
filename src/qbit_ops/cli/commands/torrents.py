@@ -20,6 +20,7 @@ from qbit_core.features.torrent_import import (
 )
 from qbit_core.features.torrents import (
     CategoryNotFoundError,
+    PartialDeleteError,
     TorrentBulkAction,
     apply_bulk_torrent_action,
     inspect_filtered_torrents,
@@ -327,14 +328,19 @@ def _run_bulk_torrent_action(
     except ValueError as error:
         error_boundary.fail(cli_message(error))
 
+    machine_readable = output_format == OutputFormat.json
+
     def _apply() -> None:
         nonlocal plan
         try:
             plan = apply_bulk_torrent_action(client, plan)
+        except PartialDeleteError as error:
+            if machine_readable:
+                _print_partial_delete(error)
+            error_boundary.fail(cli_message(error))
         except RuntimeError as error:
             error_boundary.fail(cli_message(error))
 
-    machine_readable = output_format == OutputFormat.json
     # `run_mutation` owns the status: it is the only thing that knows
     # whether a plan previewed, applied, or matched nothing. Capturing it
     # as it renders keeps one source of truth rather than re-deriving the
@@ -381,6 +387,20 @@ def _run_bulk_torrent_action(
     elif verbose and not listed:
         rendering.print_bulk_torrent_details(plan, applied=applied)
     exit_if_no_targeted_matches(plan.matched)
+
+
+def _print_partial_delete(error: PartialDeleteError) -> None:
+    payload = rendering.bulk_torrent_result_to_dict(
+        error.plan,
+        status=MutationStatus.INCOMPLETE,
+        dry_run=False,
+        applied=True,
+    )
+    payload["removed_hashes"] = [change.hash for change in error.removed]
+    payload["unconfirmed_hashes"] = [
+        change.hash for change in error.unconfirmed
+    ]
+    rendering.print_json_output(payload)
 
 
 @torrents_app.command(name="list")
