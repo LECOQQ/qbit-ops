@@ -1,7 +1,10 @@
 """`torrents list --format lines` and `--hashes-from` at the CLI."""
 
+from pathlib import Path
+from typing import Any
+
 import pytest
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from qbit_ops.cli.app import app
 from tests.support import FakeQbitClient
@@ -10,7 +13,71 @@ runner = CliRunner()
 
 FIRST = "a" * 40
 SECOND = "b" * 40
+THIRD = "c" * 40
 HOSTILE_NAME = "Alpha\n" + FIRST + "\x1b]0;title\x07\u2028end\u2029tail\u202e"
+
+MUTATORS = {
+    "torrents_pause",
+    "torrents_resume",
+    "torrents_start",
+    "torrents_reannounce",
+    "torrents_delete",
+    "torrents_set_category",
+    "torrents_create_category",
+    "torrents_add_tags",
+    "torrents_remove_tags",
+    "torrents_set_download_limit",
+    "torrents_set_upload_limit",
+}
+
+# Command, the state its torrents start in, and the options it needs.
+TORRENT_MUTATIONS = [
+    pytest.param(["pause"], "uploading", [], id="pause"),
+    pytest.param(["resume"], "stoppedUP", [], id="resume"),
+    pytest.param(["start"], "stoppedUP", [], id="start"),
+    pytest.param(["reannounce"], "uploading", [], id="reannounce"),
+    pytest.param(["delete"], "uploading", ["--yes"], id="delete"),
+    pytest.param(["category", "set", "new"], "uploading", [], id="set"),
+    pytest.param(["category", "clear"], "uploading", [], id="clear"),
+    pytest.param(["tag", "add", "fresh"], "uploading", [], id="tag-add"),
+    pytest.param(["tag", "remove", "gone"], "uploading", [], id="tag-remove"),
+    pytest.param(["throttle", "--down", "1MiB"], "uploading", [], id="limit"),
+]
+
+
+def _client(state: str = "uploading") -> FakeQbitClient:
+    return FakeQbitClient(
+        torrents=[
+            {
+                "hash": torrent_hash,
+                "name": name,
+                "state": state,
+                "category": "old",
+                "tags": "gone",
+            }
+            for torrent_hash, name in (
+                (FIRST, "Alpha"),
+                (SECOND, "Beta"),
+                (THIRD, "Gamma"),
+            )
+        ],
+        trackers_by_hash={},
+        categories={"old": {}, "new": {}},
+    )
+
+
+def _mutations(client: FakeQbitClient) -> str:
+    return repr([call for call in client.calls if call[0] in MUTATORS])
+
+
+def _list_file(tmp_path: Path, text: str) -> str:
+    path = tmp_path / "hashes.txt"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def _run(command: list[str], *options: str, text: str | None = None) -> Result:
+    return runner.invoke(app, ["torrents", *command, *options], input=text)
 
 
 def _use_client(monkeypatch: pytest.MonkeyPatch, client: object) -> None:
@@ -61,3 +128,299 @@ def test_lines_limit_and_sort(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [line.split()[0] for line in limited.stdout.splitlines()] == [SECOND]
     assert sorted_lines.exit_code == 1
     assert "--sort is not supported with --format lines" in sorted_lines.output
+
+
+@pytest.mark.parametrize(("command", "state", "needed"), TORRENT_MUTATIONS)
+def test_a_list_changes_exactly_the_listed_torrents(
+    command: list[str],
+    state: str,
+    needed: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(state)
+    _use_client(monkeypatch, client)
+    source = _list_file(tmp_path, f"aaaa some text\n\n{SECOND}\naaaa\n")
+
+    result = _run(command, "--hashes-from", source, "--no-dry-run", *needed)
+
+    assert result.exit_code == 0, result.output
+    changed = _mutations(client)
+    assert FIRST in changed and SECOND in changed
+    assert THIRD not in changed
+
+
+@pytest.mark.parametrize(("command", "state", "needed"), TORRENT_MUTATIONS)
+@pytest.mark.parametrize(
+    "others",
+    [[], ["--all"], ["--hash", "cccc"], ["--category", "old"]],
+    ids=["alone", "all", "hash", "filter"],
+)
+def test_an_empty_list_changes_nothing(
+    command: list[str],
+    state: str,
+    needed: list[str],
+    others: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(state)
+    _use_client(monkeypatch, client)
+    source = _list_file(tmp_path, "\n  \n")
+
+    result = _run(
+        command, "--hashes-from", source, *others, "--no-dry-run", *needed
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "The list holds no torrent hash." in result.stderr
+    assert client.calls == []
+
+
+@pytest.mark.parametrize(("command", "state", "needed"), TORRENT_MUTATIONS)
+@pytest.mark.parametrize(
+    "others",
+    [["--all"], ["--hash", "cccc"], ["--category", "old"]],
+    ids=["all", "hash", "filter"],
+)
+def test_a_list_is_refused_beside_another_selector(
+    command: list[str],
+    state: str,
+    needed: list[str],
+    others: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(state)
+    _use_client(monkeypatch, client)
+    source = _list_file(tmp_path, "aaaa\n")
+
+    result = _run(
+        command, "--hashes-from", source, *others, "--no-dry-run", *needed
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "Use --hashes-from alone" in result.stderr
+    assert client.calls == []
+
+
+@pytest.mark.parametrize(("command", "state", "needed"), TORRENT_MUTATIONS)
+@pytest.mark.parametrize(
+    ("line", "exit_code", "message"),
+    [
+        ("dddd", 2, "Line 2 of the list matches no torrent."),
+        (
+            "UNMISTAKABLE-NOT-A-HASH",
+            1,
+            "Line 2 of the list does not start with a torrent hash.",
+        ),
+    ],
+    ids=["unknown", "malformed"],
+)
+def test_one_bad_line_stops_the_whole_run(
+    command: list[str],
+    state: str,
+    needed: list[str],
+    line: str,
+    exit_code: int,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(state)
+    _use_client(monkeypatch, client)
+    source = _list_file(tmp_path, f"aaaa\n{line}\n")
+
+    result = _run(command, "--hashes-from", source, "--no-dry-run", *needed)
+
+    assert result.exit_code == exit_code, result.output
+    assert message in result.stderr
+    assert "UNMISTAKABLE" not in result.output
+    assert _mutations(client) == "[]"
+
+
+def test_an_ambiguous_line_stops_the_whole_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            {"hash": "ab" + "0" * 38, "name": "Alpha", "state": "uploading"},
+            {"hash": "ab" + "1" * 38, "name": "Beta", "state": "uploading"},
+        ],
+        trackers_by_hash={},
+    )
+    _use_client(monkeypatch, client)
+    source = _list_file(tmp_path, "ab\n")
+
+    result = _run(["pause"], "--hashes-from", source, "--no-dry-run")
+
+    assert result.exit_code == 1
+    assert "Line 1 of the list matches 2 torrents." in result.stderr
+    assert _mutations(client) == "[]"
+
+
+@pytest.mark.parametrize(("command", "state", "needed"), TORRENT_MUTATIONS)
+@pytest.mark.parametrize("source", ["-", "/dev/stdin"])
+def test_applying_a_list_from_standard_input_needs_yes(
+    command: list[str],
+    state: str,
+    needed: list[str],
+    source: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(state)
+    _use_client(monkeypatch, client)
+
+    refused = _run(
+        command, "--hashes-from", source, "--no-dry-run", text="aaaa\n"
+    )
+
+    assert refused.exit_code == 1, refused.output
+    assert "needs --yes" in refused.stderr
+    assert client.calls == []
+
+
+@pytest.mark.parametrize(("command", "state", "needed"), TORRENT_MUTATIONS)
+def test_standard_input_previews_and_then_applies(
+    command: list[str],
+    state: str,
+    needed: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(state)
+    _use_client(monkeypatch, client)
+
+    preview = _run(command, "--hashes-from", "-", text="bbbb\n")
+    assert preview.exit_code == 0, preview.output
+    assert _mutations(client) == "[]"
+
+    applied = _run(
+        command,
+        "--hashes-from",
+        "-",
+        "--no-dry-run",
+        "--yes",
+        text="bbbb\n",
+    )
+    assert applied.exit_code == 0, applied.output
+    changed = _mutations(client)
+    assert SECOND in changed
+    assert FIRST not in changed and THIRD not in changed
+
+
+def test_a_terminal_on_standard_input_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client()
+    _use_client(monkeypatch, client)
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.input_is_a_terminal", lambda: True
+    )
+
+    result = _run(["pause"], "--hashes-from", "-", text="aaaa\n")
+
+    assert result.exit_code == 4, result.output
+    assert "terminal" in result.stderr
+    assert client.calls == []
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "Cannot read the list of hashes"),
+        (b"aaaa \xff\n", "not UTF-8"),
+        (b"aaaa\n" * 3, "larger than"),
+    ],
+    ids=["missing", "not-utf8", "oversized"],
+)
+def test_an_unreadable_list_is_a_usage_error(
+    content: bytes | None,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client()
+    _use_client(monkeypatch, client)
+    monkeypatch.setattr("qbit_ops.cli.validation.MAX_HASH_LIST_BYTES", 12)
+    path = tmp_path / "hashes.txt"
+    if content is not None:
+        path.write_bytes(content)
+
+    result = _run(["pause"], "--hashes-from", str(path))
+
+    assert result.exit_code == 4, result.output
+    assert message in result.stderr
+    assert client.calls == []
+
+
+def test_a_list_saved_with_a_byte_order_mark_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client()
+    _use_client(monkeypatch, client)
+    path = tmp_path / "hashes.txt"
+    path.write_bytes(b"\xef\xbb\xbfaaaa\r\n")
+
+    result = _run(["pause"], "--hashes-from", str(path), "--no-dry-run")
+
+    assert result.exit_code == 0, result.output
+    assert FIRST in _mutations(client)
+
+
+def test_the_pipe_from_list_to_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            {"hash": FIRST, "name": "Alpha", "state": "uploading"},
+            {"hash": SECOND, "name": HOSTILE_NAME, "state": "uploading"},
+            {"hash": THIRD, "name": "Gamma", "state": "uploading"},
+        ],
+        trackers_by_hash={},
+    )
+    _use_client(monkeypatch, client)
+    listed = _run(["list", "--format", "lines"])
+    picked = "".join(
+        line
+        for line in listed.stdout.splitlines(keepends=True)
+        if "tail" in line or "Gamma" in line
+    )
+
+    result = _run(
+        ["pause"], "--hashes-from", "-", "--no-dry-run", "--yes", text=picked
+    )
+
+    assert result.exit_code == 0, result.output
+    changed = _mutations(client)
+    assert SECOND in changed and THIRD in changed
+    assert FIRST not in changed
+
+
+@pytest.mark.parametrize("options", [[], ["--no-dry-run", "--yes"]])
+def test_the_calls_do_not_grow_with_the_list(
+    options: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hashes = [f"{number:040x}" for number in range(300)]
+    names: list[list[str]] = []
+    for length in (2, 200):
+        client = FakeQbitClient(
+            torrents=[
+                {"hash": one, "name": one, "state": "uploading"}
+                for one in hashes
+            ],
+            trackers_by_hash={},
+        )
+        _use_client(monkeypatch, client)
+        result = _run(
+            ["delete"],
+            "--with-data",
+            "--hashes-from",
+            "-",
+            *options,
+            text="\n".join(hashes[:length]),
+        )
+        assert result.exit_code == 0, result.output
+        calls: list[Any] = client.calls
+        names.append([call[0] for call in calls if call[0] != "torrents_files"])
+
+    assert names[0] == names[1]

@@ -2,7 +2,7 @@
 
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NoReturn
 
 import typer
 
@@ -18,6 +18,7 @@ from qbit_core.shared.execution import (
     MutationOperation,
     MutationStatus,
 )
+from qbit_core.shared.selection import UnknownListedHashError
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.wording import CONFIRM_REMEDY, cli_message
@@ -154,6 +155,15 @@ def run_mutation(
 def exit_if_no_targeted_matches(match_count: int) -> None:
     if match_count == 0:
         raise typer.Exit(code=ExitCode.NO_MATCH)
+
+
+def fail_selection(error: ValueError) -> NoReturn:
+    """Refuse a selection, exiting like an unknown `--hash` for a listed one."""
+    if isinstance(error, UnknownListedHashError):
+        error_boundary.fail(
+            str(error), ErrorCategory.NOT_FOUND, exit_code=ExitCode.NO_MATCH
+        )
+    error_boundary.fail(cli_message(error))
 
 
 def resolve_tracker_target(

@@ -36,6 +36,7 @@ from qbit_core.shared.execution import MutationOperation, MutationStatus
 from qbit_core.shared.search import SearchMode
 from qbit_core.shared.selection import (
     AmbiguousTorrentHashError,
+    ListedHash,
     SelectionRequest,
     describe_torrent_filter,
     validate_selection_request,
@@ -49,6 +50,7 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.commands._shared import (
     exit_if_no_targeted_matches,
+    fail_selection,
     run_mutation,
 )
 from qbit_ops.cli.completion import complete_choices
@@ -77,9 +79,11 @@ from qbit_ops.cli.selector_options import (
     ExcludeStateOption,
     ExcludeTagOption,
     ExcludeTrackerOption,
+    HashesFromOption,
     InactiveForOption,
     InactiveOption,
     IncompleteOption,
+    ListConfirmOption,
     NameContainsOption,
     NameRegexOption,
     NewerThanOption,
@@ -125,6 +129,7 @@ from qbit_ops.cli.selector_options import (
 )
 from qbit_ops.cli.validation import (
     format_metavar,
+    read_hash_list,
     validate_category_name,
     validate_format_support,
     validate_hash_option,
@@ -188,6 +193,7 @@ def _build_selection_request(
     inactive_for: str | None,
     active_within: str | None,
     select_all: bool = False,
+    listed: tuple[ListedHash, ...] | None = None,
 ) -> SelectionRequest:
     """Fold raw CLI selector inputs into one validated `SelectionRequest`.
 
@@ -241,7 +247,10 @@ def _build_selection_request(
         error_boundary.fail(cli_message(error))
 
     return SelectionRequest(
-        torrent_hash=validated_hash, select_all=select_all, filters=filters
+        torrent_hash=validated_hash,
+        select_all=select_all,
+        filters=filters,
+        listed=listed,
     )
 
 
@@ -327,13 +336,14 @@ def _run_bulk_torrent_action(
                     on_progress=advance,
                     delete_shared_files=delete_shared_files,
                     categories=categories,
+                    listed=request.listed,
                 )
     except AmbiguousTorrentHashError as error:
         error_boundary.fail_ambiguous_hash(error)
     except CategoryNotFoundError as error:
         error_boundary.fail(f"{error} Use --create to create it.")
     except ValueError as error:
-        error_boundary.fail(cli_message(error))
+        fail_selection(error)
 
     machine_readable = output_format == OutputFormat.json
 
@@ -1200,7 +1210,9 @@ def pause(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: PauseAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -1252,8 +1264,12 @@ def pause(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
     )
@@ -1302,7 +1318,9 @@ def resume(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: ResumeAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -1354,8 +1372,12 @@ def resume(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
     )
@@ -1404,7 +1426,9 @@ def start(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: StartAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -1456,8 +1480,12 @@ def start(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
     )
@@ -1506,7 +1534,9 @@ def reannounce(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: ReannounceAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -1558,8 +1588,12 @@ def reannounce(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
     )
@@ -1608,6 +1642,7 @@ def delete(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: DeleteAllOption = False,
+    hashes_from: HashesFromOption = None,
     with_data: Annotated[
         bool,
         typer.Option(
@@ -1693,11 +1728,14 @@ def delete(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
-        assume_yes=assume_yes,
         delete_files=with_data,
         delete_shared_files=delete_shared_files,
     )
@@ -1757,7 +1795,9 @@ def category_set(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: CategorySetAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -1815,8 +1855,12 @@ def category_set(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
         category=validated_category,
@@ -1867,7 +1911,9 @@ def category_clear(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: CategoryClearAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -1920,8 +1966,12 @@ def category_clear(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
     )
@@ -1974,7 +2024,9 @@ def tag_add(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: TagAddAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -2033,8 +2085,12 @@ def tag_add(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
         tags=validated_tags,
@@ -2088,7 +2144,9 @@ def tag_remove(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: TagRemoveAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -2148,8 +2206,12 @@ def tag_remove(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
         tags=validated_tags,
@@ -2201,7 +2263,9 @@ def throttle(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     select_all: ThrottleAllOption = False,
+    hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
+    assume_yes: ListConfirmOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
@@ -2265,8 +2329,12 @@ def throttle(
             inactive_for=inactive_for,
             active_within=active_within,
             select_all=select_all,
+            listed=read_hash_list(
+                hashes_from, dry_run=dry_run, assume_yes=assume_yes
+            ),
         ),
         dry_run=dry_run,
+        assume_yes=assume_yes,
         verbose=verbose,
         output_format=output_format,
         download_limit=download_limit,

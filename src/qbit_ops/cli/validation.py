@@ -8,7 +8,10 @@ mutation planning) stay in their own modules (`qbit_core.features.torrents`,
 `qbit_core.features.trackers`, ...).
 """
 
+import os
+import sys
 from collections.abc import Callable
+from typing import NoReturn
 
 import typer
 
@@ -25,8 +28,14 @@ from qbit_core.features.trackers import (
     normalize_tracker_host,
 )
 from qbit_core.shared.parsers import parse_rate
-from qbit_core.shared.selection import normalize_tokens
+from qbit_core.shared.selection import (
+    HashListError,
+    ListedHash,
+    normalize_tokens,
+    parse_hash_list,
+)
 from qbit_core.shared.sorting import SortDirection
+from qbit_ops.cli import rendering
 from qbit_ops.cli.error_boundary import fail
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.rendering import ListFormat, OutputFormat, StatusFormat
@@ -135,6 +144,82 @@ def validate_hash_option(
         return require_non_blank(value, field_name=option_name)
     except InvalidInputError as error:
         fail(str(error), ErrorCategory.INVALID_INPUT)
+
+
+MAX_HASH_LIST_BYTES = 16 * 1024 * 1024
+
+
+def read_hash_list(
+    source: str | None,
+    *,
+    dry_run: bool,
+    assume_yes: bool,
+    passkey_stdin: bool = False,
+) -> tuple[ListedHash, ...] | None:
+    """Read the `--hashes-from` list, or `None` when the option is absent.
+
+    Every refusal comes before any API call. Standard input that carries
+    the list can neither confirm nor carry a passkey.
+    """
+    if source is None:
+        return None
+    from_stdin = _is_standard_input(source)
+    if from_stdin:
+        if passkey_stdin:
+            fail(
+                "--passkey-stdin cannot be used when --hashes-from reads "
+                "standard input: both would read it.",
+                ErrorCategory.INVALID_INPUT,
+            )
+        if not dry_run and not assume_yes:
+            fail(
+                "--hashes-from on standard input with --no-dry-run also "
+                "needs --yes: standard input cannot confirm too.",
+                ErrorCategory.INVALID_INPUT,
+            )
+        if sys.stdin is None or rendering.input_is_a_terminal():
+            _fail_unreadable_list(
+                "Standard input is a terminal or closed: pipe the list into "
+                "it, or give --hashes-from a file."
+            )
+    try:
+        if from_stdin:
+            data = sys.stdin.buffer.read(MAX_HASH_LIST_BYTES + 1)
+        else:
+            with open(source, "rb") as stream:
+                data = stream.read(MAX_HASH_LIST_BYTES + 1)
+    except OSError as error:
+        _fail_unreadable_list(
+            f"Cannot read the list of hashes: {error.strerror}."
+        )
+    if len(data) > MAX_HASH_LIST_BYTES:
+        _fail_unreadable_list("The list of hashes is larger than 16 MiB.")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        _fail_unreadable_list("The list of hashes is not UTF-8 text.")
+    try:
+        return parse_hash_list(text)
+    except HashListError as error:
+        fail(str(error), ErrorCategory.INVALID_INPUT)
+
+
+def _is_standard_input(source: str) -> bool:
+    """Report whether `source` is standard input, however it is spelled."""
+    if source == "-":
+        return True
+    try:
+        return os.path.samestat(os.stat(source), os.fstat(0))
+    except OSError:
+        return False
+
+
+def _fail_unreadable_list(message: str) -> NoReturn:
+    fail(
+        message,
+        ErrorCategory.INVALID_INPUT,
+        exit_code=ExitCode.INVALID_USAGE,
+    )
 
 
 def _checked_tracker_value(value: str, *, may_be_template: bool) -> str:

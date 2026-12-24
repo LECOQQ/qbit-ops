@@ -118,6 +118,9 @@ _REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
     RefusalCode.HASH_NOT_ALONE: lambda _: (
         "Use --hash alone, without --all or any other filter."
     ),
+    RefusalCode.HASH_LIST_NOT_ALONE: lambda _: (
+        "Use --hashes-from alone, without --hash, --all or any filter."
+    ),
     RefusalCode.ALL_NOT_ALONE: lambda _: (
         "Use --all alone, without any other filter."
     ),

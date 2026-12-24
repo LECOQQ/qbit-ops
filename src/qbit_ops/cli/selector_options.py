@@ -175,6 +175,26 @@ DryRunOption = Annotated[
 VerboseOption = Annotated[
     bool, typer.Option("--verbose", help="Print impacted torrent details.")
 ]
+HashesFromOption = Annotated[
+    str | None,
+    typer.Option(
+        "--hashes-from",
+        metavar="FILE",
+        help=(
+            "Act on the torrents listed in FILE, or on standard input with "
+            "-. One hash or unique prefix per line, first word only, 16 MiB "
+            "at most. Used without any other selector."
+        ),
+    ),
+]
+# For the commands that otherwise never ask for confirmation.
+ListConfirmOption = Annotated[
+    bool,
+    typer.Option(
+        "--yes",
+        help="Required to apply when --hashes-from reads standard input.",
+    ),
+]
 
 # --- per-action options -----------------------------------------------------
 
