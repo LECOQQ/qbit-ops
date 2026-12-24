@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from qbit_core.config import HOST_VARIABLE
+from qbit_core.errors import QbitCoreError
 from qbit_core.qbit.address import AT_SIGN, split_host
 from qbit_core.qbit.fields import (
     get_field,
@@ -46,6 +47,7 @@ __all__ = [
     "StatusGlance",
     "StatusSnapshot",
     "TransferRates",
+    "UnreadableStatusError",
     "build_status_snapshot_from_data",
     "build_unavailable_snapshot",
     "collect_instance_stats",
@@ -460,27 +462,41 @@ class StatusGlance:
     errored: int
 
 
+class UnreadableStatusError(QbitCoreError):
+    """An answer `read_status_glance` cannot read a status from."""
+
+
 def read_status_glance(client: Any) -> StatusGlance:
     """One `sync_maindata()` call: global rates and torrents together.
 
-    Raises `TypeError` for an answer without rates or with torrents of the
-    wrong shape, so that nothing unread shows as zero.
+    Raises `UnreadableStatusError` for an answer without two readable global
+    rates or with torrents of the wrong shape, so that neither an unread rate
+    nor an unread library shows as zero.
     """
     maindata = client.sync_maindata()
     server_state = get_field(maindata, "server_state", None)
+    download = get_optional_int(server_state, "dl_info_speed")
+    upload = get_optional_int(server_state, "up_info_speed")
     library = _apply_torrent_delta({}, maindata)
-    if library is None or not (
-        isinstance(server_state, Mapping)
-        and {"dl_info_speed", "up_info_speed"} <= server_state.keys()
+    if (
+        library is None
+        or download is None
+        or upload is None
+        or min(download, upload) < 0
     ):
-        raise TypeError("sync_maindata() answered without a status.")
+        raise UnreadableStatusError(
+            "sync_maindata() answered without a status."
+        )
 
     torrents = list(library.values())
     snapshots = [build_torrent_snapshot(torrent) for torrent in torrents]
     counts, _, unexplained_stalled = _count_torrents(torrents, snapshots)
     return StatusGlance(
         health=_compute_health(counts, unexplained_stalled),
-        rates=_transfer_rates_from_data(server_state),
+        rates=TransferRates(
+            download_bytes_per_second=download,
+            upload_bytes_per_second=upload,
+        ),
         active=sum(
             snapshot.download_rate > 0 or snapshot.upload_rate > 0
             for snapshot in snapshots
