@@ -1879,6 +1879,109 @@ def test_a_setting_read_from_a_pipe_stands_after_the_pipe_is_drained(
     assert os.environ["HTTPS_PROXY"] == "from-the-pipe"
 
 
+_ENTRIES_THAT_CONNECT = [
+    ["status"],
+    ["status", "--format", "json"],
+    ["status", "--watch"],
+    ["connection", "check"],
+    ["torrents", "list"],
+    ["torrents", "add", "magnet:?xt=urn:btih:" + "a" * 40],
+    ["trackers", "status"],
+    ["explain", "tracker", "--tracker", "t.invalid"],
+    ["backup", "export"],
+    ["tui"],
+]
+
+
+def _break_env_file(path: Path, broken: str) -> None:
+    if broken == "loop":
+        path.unlink()
+        path.symlink_to(path.name)
+        return
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root reads every file")
+    (path.parent if broken == "closed-folder" else path).chmod(0o000)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX modes")
+@pytest.mark.parametrize("broken", ["unreadable", "loop", "closed-folder"])
+@pytest.mark.parametrize("arguments", _ENTRIES_THAT_CONNECT, ids=" ".join)
+def test_every_entry_reports_a_file_it_cannot_read_the_same_way(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+    broken: str,
+) -> None:
+    from qbit_ops.tui import app as tui_app
+
+    # A form that opens over a broken file would hang the test.
+    monkeypatch.setattr(tui_app, "run_tui", lambda **_: None)
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    _write_env_file(user_file)
+    _break_env_file(user_file, broken)
+
+    try:
+        result = CliRunner().invoke(app, arguments)
+    finally:
+        user_file.parent.chmod(0o700)
+
+    assert result.exit_code == 4, result.output
+    assert "Configuration error" in result.stderr
+    assert result.stderr.count(str(user_file)) == 1
+    # The file is what is wrong, not a variable nobody set.
+    assert "QBIT_PASSWORD" not in result.stderr
+
+
+def test_a_configuration_that_breaks_during_a_watch_exits_as_at_its_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from qbit_ops.cli import error_boundary
+
+    loads = iter([QbitConfig("http://127.0.0.1:1", "u", "p")])
+
+    def load() -> QbitConfig:
+        for config in loads:
+            return config
+        raise ConfigError("the file is gone")
+
+    monkeypatch.setattr(error_boundary, "load_qbit_config", load)
+
+    result = CliRunner().invoke(app, ["status", "--watch"])
+
+    assert result.exit_code == 4, result.output
+    assert "Configuration error: the file is gone" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("body", "named"),
+    [(b"\xff", True), (b"QBIT_HOST=http://a.invalid\nQBIT_USER=u\n", False)],
+    ids=["not-text", "incomplete"],
+)
+def test_doctor_remediates_a_broken_file_with_what_is_wrong_in_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: bytes, named: bool
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    user_file.parent.mkdir(parents=True)
+    user_file.write_bytes(body)
+
+    result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+    report = json.loads(result.stdout)
+    remediation = next(
+        check["remediation"]
+        for check in report["checks"]
+        if check["code"] == "CFG001"
+    )
+
+    assert (str(user_file) in remediation) is named
+    assert ("qbit-ops init" in remediation) is not named
+
+
 def _write_env_file(path: Path) -> None:
     """Write a complete qbit-ops env file."""
     path.parent.mkdir(parents=True, exist_ok=True)
