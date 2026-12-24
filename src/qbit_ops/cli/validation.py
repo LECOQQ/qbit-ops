@@ -11,7 +11,7 @@ mutation planning) stay in their own modules (`qbit_core.features.torrents`,
 import os
 import sys
 from collections.abc import Callable
-from typing import NoReturn
+from typing import BinaryIO, NoReturn
 
 import typer
 
@@ -184,7 +184,7 @@ def read_hash_list(
             )
     try:
         if from_stdin:
-            data = sys.stdin.buffer.read(MAX_HASH_LIST_BYTES + 1)
+            data = _read_to_the_end(sys.stdin.buffer)
         else:
             with open(source, "rb") as stream:
                 data = stream.read(MAX_HASH_LIST_BYTES + 1)
@@ -202,6 +202,26 @@ def read_hash_list(
         return parse_hash_list(text)
     except HashListError as error:
         fail(str(error), ErrorCategory.INVALID_INPUT)
+
+
+def _read_to_the_end(stream: BinaryIO) -> bytes:
+    """Read until the end of input, or one byte past the size limit.
+
+    A non-blocking pipe hands out what it has, then `None`: applying that
+    part would pass a cut list off as the whole one.
+    """
+    data = bytearray()
+    while len(data) <= MAX_HASH_LIST_BYTES:
+        chunk = stream.read(MAX_HASH_LIST_BYTES + 1 - len(data))
+        if chunk is None:
+            _fail_unreadable_list(
+                "Cannot read the list of hashes: standard input is "
+                "non-blocking and had nothing ready."
+            )
+        if not chunk:
+            break
+        data += chunk
+    return bytes(data)
 
 
 def _is_standard_input(source: str) -> bool:
