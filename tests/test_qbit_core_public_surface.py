@@ -84,6 +84,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         snapshot_to_json_dict status_exit_code watch_status
         LIBRARY_REREAD_SECONDS LibraryCache collect_library_delta
         collect_watched_status read_server_versions read_transfer_rates
+        StatusGlance read_status_glance
     """,
     "qbit_core.features.torrent_import": """
         TorrentImportError TorrentImportPlan TorrentImportResult
