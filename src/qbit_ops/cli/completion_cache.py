@@ -44,6 +44,7 @@ __all__ = [
     "merge_instance_vocabulary",
     "mark_cold_start_probe_failed",
     "record_cold_start_probe",
+    "printable_strings",
 ]
 
 CACHE_DIRECTORY = "qbit-ops"
@@ -200,16 +201,19 @@ def _sound_entry(value: dict[str, Any]) -> dict[str, Any]:
     return entry
 
 
-def _string_tuple(value: Any) -> tuple[str, ...]:
-    if not isinstance(value, list):
-        return ()
+def printable_strings(values: Iterable[Any]) -> tuple[str, ...]:
+    """The strings of `values` that can be printed, in their order."""
     # A lone surrogate is a `str` that raises once it is printed.
     return tuple(
         item
-        for item in value
+        for item in values
         if isinstance(item, str)
         and item.encode("utf-8", "replace").decode("utf-8") == item
     )
+
+
+def _string_tuple(value: Any) -> tuple[str, ...]:
+    return printable_strings(value) if isinstance(value, list) else ()
 
 
 def _read_instances() -> dict[str, dict[str, Any]]:
