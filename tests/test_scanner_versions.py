@@ -7,6 +7,7 @@ the version question: a test that was not skipped therefore fails.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -60,32 +61,37 @@ def _outcome(test_file: str, folder: Path, ci: str | None) -> str:
     return done.stdout
 
 
+def _tally(output: str) -> dict[str, int]:
+    """The counts on pytest's last line, by outcome."""
+    last = output.strip().splitlines()[-1]
+    found = re.findall(r"(\d+) (passed|failed|skipped|error)", last)
+    return {outcome: int(count) for count, outcome in found}
+
+
+# `without_scanner` counts the tests that ask for none: they pass either way.
+# All the others, however many, skip locally and fail in CI.
 @pytest.mark.parametrize(
-    ("test_file", "tools", "skipped", "run"),
+    ("test_file", "tools", "without_scanner"),
     [
-        ("test_gitleaks_config.py", ["gitleaks"], "4 skipped", "4 failed"),
-        (
-            "test_sast_engines.py",
-            ["opengrep", "semgrep"],
-            "1 passed, 3 skipped",
-            "3 failed, 1 passed",
-        ),
+        ("test_gitleaks_config.py", ["gitleaks"], 0),
+        ("test_sast_engines.py", ["opengrep", "semgrep"], 1),
     ],
 )
 def test_another_scanner_version_skips_locally_and_never_in_ci(
     tmp_path: Path,
     test_file: str,
     tools: list[str],
-    skipped: str,
-    run: str,
+    without_scanner: int,
 ) -> None:
     for tool in tools:
         _stand_in(tmp_path, tool, "0.0.1")
+    passing = {"passed": without_scanner} if without_scanner else {}
 
     local = _outcome(test_file, tmp_path, ci=None)
-    assert skipped in local, local
+    asking = _tally(local).get("skipped", 0)
+    assert asking, local
+    assert _tally(local) == {"skipped": asking, **passing}, local
     assert f"{tools[0]} 0.0.1" in local
 
     in_ci = _outcome(test_file, tmp_path, ci="true")
-    assert run in in_ci, in_ci
-    assert "skipped" not in in_ci
+    assert _tally(in_ci) == {"failed": asking, **passing}, in_ci
