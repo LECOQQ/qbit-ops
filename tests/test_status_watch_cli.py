@@ -21,6 +21,7 @@ import qbit_ops.cli.commands.status as status_module
 import qbit_ops.cli.error_boundary as error_boundary
 import qbit_ops.cli.rendering as rendering
 from qbit_core.errors import QbitAuthenticationError
+from qbit_core.features.status import LIBRARY_REREAD_SECONDS
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
@@ -369,6 +370,43 @@ def test_watch_follows_changes_without_reading_the_library_again(
         (1, 1),
     ]
     assert client.torrents_info_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("interval", "read"),
+    [
+        (LIBRARY_REREAD_SECONDS - 0.1, "sync_maindata"),
+        (LIBRARY_REREAD_SECONDS, "torrents_info"),
+    ],
+)
+def test_watch_reads_the_list_alone_from_the_reread_interval(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    interval: float,
+    read: str,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, state="downloading")]
+    )
+    _install_backend(monkeypatch, client)
+    _stop_after_n_sleeps(monkeypatch, 2)
+
+    result = runner.invoke(
+        app,
+        ["status", "--watch", "--format", "jsonl", "--interval", f"{interval}"],
+    )
+
+    reads = [
+        name
+        for name, _, _ in client.calls
+        if name in ("sync_maindata", "torrents_info")
+    ]
+    assert reads == [read, read]
+    assert [
+        json.loads(line)["transfers"]["total"]
+        for line in result.stdout.splitlines()
+    ] == [1, 1]
+    assert result.exit_code == ExitCode.SUCCESS
 
 
 @pytest.mark.parametrize("malform_full", [False, True])

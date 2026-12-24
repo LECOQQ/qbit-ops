@@ -9,6 +9,7 @@ import typer
 
 from qbit_core.errors import QbitAuthenticationError
 from qbit_core.features.status import (
+    LIBRARY_REREAD_SECONDS,
     LibraryCache,
     StatusGlance,
     StatusSnapshot,
@@ -117,8 +118,11 @@ class _WatchClient:
 
 def _collect_status_snapshot_for_watch(
     cache: _WatchClient,
+    *,
+    list_alone: bool = False,
 ) -> StatusSnapshot:
-    """Collect one snapshot for `status --watch`.
+    """Collect one snapshot for `status --watch`, from the torrent list
+    when `list_alone`, else from the synced library.
 
     Unlike `_collect_status_snapshot_safely`, never prints to stderr:
     the unavailable snapshot's own health/alert already carries the
@@ -128,6 +132,8 @@ def _collect_status_snapshot_for_watch(
     """
     try:
         client = cache.get()
+        if list_alone:
+            return collect_status_snapshot(client, host=cache.host)
         snapshot, cache.library = collect_watched_status(
             client, host=cache.host, cache=cache.library
         )
@@ -202,9 +208,12 @@ def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
 
     iteration = 0
     cache = _WatchClient(config.host)
+    # From this interval on, every cycle would ask for the whole sync data
+    # again: the torrent list is lighter and shows the same.
+    list_alone = interval >= LIBRARY_REREAD_SECONDS
 
     def _collect() -> StatusSnapshot:
-        return _collect_status_snapshot_for_watch(cache)
+        return _collect_status_snapshot_for_watch(cache, list_alone=list_alone)
 
     try:
         if output_format is OutputFormat.table:
