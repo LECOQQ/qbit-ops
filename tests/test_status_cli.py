@@ -4,13 +4,23 @@ import csv
 import io
 import json
 import re
+import threading
+from pathlib import Path
+from typing import Any
 
 import pytest
+import qbittorrentapi
 from typer.testing import CliRunner
 
-from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
+from qbit_core.errors import (
+    QbitAuthenticationError,
+    QbitBannedError,
+    QbitConnectionError,
+)
 from qbit_ops.cli.app import app
-from qbit_ops.cli.exit_codes import StatusExitCode
+from qbit_ops.cli.commands import status as status_command
+from qbit_ops.cli.commands.status import BAR_REQUEST_TIMEOUT_SECONDS
+from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.config import ConfigError
 from tests.support import FakeQbitClient, make_config, make_torrent
 
@@ -392,3 +402,220 @@ def test_status_never_leaks_configured_credentials(
         result = runner.invoke(app, ["status", "--format", output_format])
         assert "secret-password" not in result.stdout
         assert "secret-password" not in result.stderr
+
+
+# Text a bar could read as its own syntax: none of it may reach the output.
+_HOSTILE_NAME = "a | shell=evil\n---\n<b>&</b>"
+_BAR_FORMATS = ("bar", "waybar", "xbar")
+_XBAR_OPEN = "Open qbit-ops | shell=qbit-ops param1=tui terminal=true\n"
+_OFFLINE = {
+    "bar": "offline\n",
+    "waybar": '{"text": "offline", "tooltip": "offline", "class": "offline"}\n',
+    "xbar": f"offline | color=red\n---\n{_XBAR_OPEN}",
+}
+
+
+def _busy_client(*, errored: bool = False, **kwargs: Any) -> FakeQbitClient:
+    torrents = [
+        make_torrent(hash="a", name=_HOSTILE_NAME, state="downloading"),
+        make_torrent(hash="b", state="uploading", upspeed=10),
+        make_torrent(hash="c", state="uploading"),
+    ]
+    torrents[0]["dlspeed"] = 20
+    if errored:
+        torrents.append(make_torrent(hash="d", state="error"))
+    return FakeQbitClient(
+        torrents=torrents,
+        download_speed=2048,
+        upload_speed=4096,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    ("errored", "health"), [(False, "healthy"), (True, "critical")]
+)
+def test_status_bar_formats_show_rates_and_counts_from_one_read(
+    runner: CliRunner,
+    configure_qbit_backend,
+    errored: bool,
+    health: str,
+) -> None:
+    client = _busy_client(errored=errored)
+    calls = configure_qbit_backend(client=client)
+
+    results = {
+        output_format: runner.invoke(app, ["status", "--format", output_format])
+        for output_format in _BAR_FORMATS
+    }
+
+    line = f"↓ 2.0 KiB/s ↑ 4.0 KiB/s, active 2, errors {int(errored)}"
+    details = (
+        f"Download: 2.0 KiB/s\nUpload: 4.0 KiB/s\nActive: 2\n"
+        f"Errors: {int(errored)}"
+    )
+    alert = " | color=red" if errored else ""
+    assert [r.exit_code for r in results.values()] == [0, 0, 0]
+    assert [r.stderr for r in results.values()] == ["", "", ""]
+    assert results["bar"].stdout == f"{line}\n"
+    assert json.loads(results["waybar"].stdout) == {
+        "text": line,
+        "tooltip": details,
+        "class": health,
+    }
+    assert results["waybar"].stdout.count("\n") == 1
+    assert results["xbar"].stdout == (
+        f"{line}{alert}\n---\n{details}\n{_XBAR_OPEN}"
+    )
+    assert client.calls == [("sync_maindata", (), {"rid": 0})] * 3
+    assert {call["request_timeout"] for call in calls} == {
+        BAR_REQUEST_TIMEOUT_SECONDS
+    }
+
+
+class _FailingReadClient:
+    def __init__(self, answer: object) -> None:
+        self._answer = answer
+
+    def sync_maindata(self, rid: int = 0) -> object:
+        if isinstance(self._answer, Exception):
+            raise self._answer
+        return self._answer
+
+
+_RATES = {"dl_info_speed": 1, "up_info_speed": 1}
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        {"config_error": ConfigError("no QBIT_HOST")},
+        {"client_error": QbitAuthenticationError("Login refused.")},
+        {"client_error": QbitBannedError("Banned.")},
+        {"client_error": QbitConnectionError("No answer from host:8080.")},
+        {"client": _FailingReadClient(OSError("timed out"))},
+        {"client": _FailingReadClient(qbittorrentapi.APIError("proxy page"))},
+        {"client": _FailingReadClient(qbittorrentapi.Forbidden403Error())},
+        {"client": _FailingReadClient({})},
+        {"client": _FailingReadClient({"server_state": None})},
+        {"client": _FailingReadClient({"server_state": {"dl_info_speed": 1}})},
+        {
+            "client": _FailingReadClient(
+                {"server_state": _RATES, "torrents": [1]}
+            )
+        },
+        {"client": _FailingReadClient("<html></html>")},
+    ],
+)
+@pytest.mark.parametrize("output_format", _BAR_FORMATS)
+def test_status_bar_formats_print_one_fixed_offline_line(
+    runner: CliRunner,
+    configure_qbit_backend,
+    backend: dict[str, Any],
+    output_format: str,
+) -> None:
+    configure_qbit_backend(**backend)
+
+    result = runner.invoke(app, ["status", "--format", output_format])
+
+    assert result.exit_code == 0
+    assert result.stdout == _OFFLINE[output_format]
+    assert result.stderr == ""
+
+
+def test_status_bar_does_not_call_a_defect_offline(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(client=_FailingReadClient(KeyError("defect")))
+
+    result = runner.invoke(app, ["status", "--format", "bar"])
+
+    assert result.exit_code == ExitCode.INTERNAL
+    assert result.stdout == ""
+
+
+def test_status_bar_gives_up_on_a_read_past_its_deadline(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    released = threading.Event()
+    client = _busy_client()
+    answer = client.sync_maindata
+
+    def _slow(rid: int = 0) -> dict[str, Any]:
+        released.wait(5)
+        return answer(rid)
+
+    monkeypatch.setattr(client, "sync_maindata", _slow)
+    monkeypatch.setattr(status_command, "BAR_DEADLINE_SECONDS", 0.05)
+    configure_qbit_backend(client=client)
+
+    try:
+        result = runner.invoke(app, ["status", "--format", "bar"])
+    finally:
+        released.set()
+
+    assert result.exit_code == 0
+    assert result.stdout == _OFFLINE["bar"]
+
+
+def test_status_bar_bounds_every_request_of_the_real_client(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[float | None] = []
+
+    def _factory(
+        config: object, *, request_timeout: float | None = None
+    ) -> FakeQbitClient:
+        seen.append(request_timeout)
+        return _busy_client()
+
+    monkeypatch.setattr(
+        "qbit_ops.cli.error_boundary.load_qbit_config", make_config
+    )
+    monkeypatch.setattr("qbit_ops.app_services._create_qbit_client", _factory)
+
+    result = runner.invoke(app, ["status", "--format", "bar"])
+
+    assert result.exit_code == 0
+    assert seen == [BAR_REQUEST_TIMEOUT_SECONDS]
+
+
+def test_status_bar_writes_no_file(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    for variable in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(variable, str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    configure_qbit_backend(client=_busy_client())
+
+    runner.invoke(app, ["status", "--format", "bar"])
+
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("output_format", _BAR_FORMATS)
+@pytest.mark.parametrize(
+    "options",
+    [["--watch"], ["--quiet"], ["--interval", "5"]],
+)
+def test_status_bar_formats_reject_options_without_a_meaning(
+    runner: CliRunner,
+    configure_qbit_backend,
+    output_format: str,
+    options: list[str],
+) -> None:
+    client = _busy_client()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["status", "--format", output_format, *options])
+
+    assert result.exit_code == StatusExitCode.INVALID_USAGE
+    assert result.stdout == ""
+    assert client.calls == []

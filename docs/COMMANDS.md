@@ -162,6 +162,31 @@ qbit-ops tui --small-caps-titles
   covers the three Unicode blocks they use (`doctor` reports whether
   yours does), and can also be set with `QBIT_OPS_SMALL_CAPS_TITLES`.
 
+### Status line for bars and prompts
+
+```bash
+qbit-ops status --format bar      # tmux, polybar, sketchybar
+qbit-ops status --format waybar   # JSON for a waybar custom module
+qbit-ops status --format xbar     # xbar and SwiftBar plugin
+```
+
+- 📏 One line: download rate, upload rate, active torrents (those moving
+  data now) and errored torrents, as in
+  `↓ 2.0 MiB/s ↑ 340.0 KiB/s, active 3, errors 0`.
+- 🟰 `waybar` prints one JSON object with `text`, `tooltip` and `class`:
+  `healthy`, `warning`, `critical` or `offline`.
+- 🍎 `xbar` adds a menu under `---`, turns the line red on errored
+  torrents or offline, and offers to open the TUI. That entry needs
+  `qbit-ops` on the `PATH` the menu bar application sees.
+- 🔌 A silent server, a refused login or a missing configuration prints a
+  fixed `offline` line, with no address and no cause; run `qbit-ops
+  status` to read why.
+- ⏱️ One read after the login, 2 seconds per request and 4 seconds in
+  all, no question asked and no cache or configuration file written.
+- 🚦 These formats exit `0` whatever the health, since a bar hides or
+  flags the output of a failing command. `--watch`, `--quiet` and
+  `--interval` are refused with them.
+
 ## 📜 Common recipes
 
 ```bash
@@ -228,6 +253,9 @@ Machine-readable output contains only serialized data on stdout and no ANSI deco
 | `backup restore` | ✅ | ✅ | -- | -- |
 | `explain torrent` | ✅ | ✅ | ✅ | -- |
 | `explain tracker` | ✅ | ✅ | ✅ | -- |
+
+`status` alone also takes `bar`, `waybar` and `xbar` (see
+[Status line for bars and prompts](#status-line-for-bars-and-prompts)).
 
 ## 🏷️ Versions
 

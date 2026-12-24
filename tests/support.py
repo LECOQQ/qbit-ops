@@ -261,6 +261,8 @@ class FakeQbitClient:
             "free_space_on_disk": self.free_space,
             "queueing": self.queueing,
             "connection_status": self.connection_status,
+            "dl_info_speed": self.download_speed,
+            "up_info_speed": self.upload_speed,
         }
         self._maindata_rid += 1
         torrents = {
