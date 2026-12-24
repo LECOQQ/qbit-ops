@@ -196,8 +196,11 @@ def _search_call_names(func: ast.FunctionDef) -> list[str]:
 
 
 def test_mutating_torrents_commands_never_call_a_search_function() -> None:
-    tree = ast.parse(TORRENTS_COMMANDS_FILE.read_text(encoding="utf-8"))
-    functions = _function_defs_by_name(tree)
+    # Every `torrents*.py`: a command may have a module of its own.
+    functions: dict[str, ast.FunctionDef] = {}
+    for path in TORRENTS_COMMANDS_FILE.parent.glob("torrents*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        functions |= _function_defs_by_name(tree)
 
     offenders: dict[str, list[str]] = {}
     for name in _mutating_torrents_command_function_names():
@@ -225,6 +228,7 @@ def test_mutating_torrents_command_discovery_is_non_vacuous() -> None:
         "reannounce",
         "delete",
         "import_torrents",
+        "add_torrents",
         "category_set",
         "category_clear",
         "tag_add",
