@@ -517,9 +517,8 @@ class PasskeyReplacementPlan:
     """Plan for `plan_tracker_passkey_replacement` or `plan_passkey_rotation`.
 
     Never carries a raw passkey or new URL outside of `passkeys` and each
-    change's `stale_urls`, both kept out of `repr`. A template plan has no
-    `forms`; a rotation has no `tracker_template`, and its `not_covered`
-    is `None`.
+    change's URLs, all kept out of `repr`. A template plan has no `forms`;
+    a rotation has no `tracker_template`, and its `not_covered` is `None`.
     """
 
     tracker_template: str = field(repr=False)
@@ -532,6 +531,9 @@ class PasskeyReplacementPlan:
     # Torrents with a URL on the template's host that the template misses.
     not_covered: int | None = None
     passkeys: tuple[str, ...] = field(default=(), repr=False)
+    # Torrents where a rotation leaves the old key in another case, glued
+    # to other text or percent-encoded.
+    written_otherwise: int = 0
 
     @property
     def replaced_url_count(self) -> int:
@@ -1477,18 +1479,26 @@ def plan_passkey_rotation(
 
     matched_source = 0
     already_up_to_date = 0
+    written_otherwise = 0
     changes: list[PasskeyReplacementChange] = []
     torrents_by_form: dict[str, int] = {}
 
     for inspected in inspection.torrents:
         stale_urls: dict[str, str] = {}
         holds_new_passkey = False
+        leaves_old_passkey = False
         for url in inspected.active_tracker_urls:
             spans = _passkey_spans(url, old_passkey)
+            new_spans = _passkey_spans(url, new_passkey)
             if spans:
                 stale_urls[url] = _replace_spans(url, spans, new_passkey)
-            elif _passkey_spans(url, new_passkey):
+            elif new_spans:
                 holds_new_passkey = True
+            # What neither key accounts for, read without case or escapes.
+            rest = _replace_spans(url, sorted(spans + new_spans), " ")
+            if old_passkey.casefold() in unquote(rest).casefold():
+                leaves_old_passkey = True
+        written_otherwise += leaves_old_passkey
 
         if not stale_urls:
             if holds_new_passkey:
@@ -1515,6 +1525,7 @@ def plan_passkey_rotation(
             )
         ),
         passkeys=passkeys,
+        written_otherwise=written_otherwise,
     )
 
 
