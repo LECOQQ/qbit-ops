@@ -42,7 +42,11 @@ from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, get_user_env_file
 from qbit_ops.tui import app as tui_app
-from qbit_ops.tui.app import _ADDRESS_PART_DROPPED_NOTE, QbitOpsTuiApp
+from qbit_ops.tui.app import (
+    _ADDRESS_PART_DROPPED_NOTE,
+    _FOLDER_HOST_NOTE,
+    QbitOpsTuiApp,
+)
 from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
@@ -1338,6 +1342,66 @@ async def test_the_form_says_when_the_address_lost_its_credentials(
         status = str(_form(app).query_one("#setup-status", Static).content)
         assert status == (_ADDRESS_PART_DROPPED_NOTE if noted else "")
         assert "pw0rd" not in status
+
+
+_LOGIN_LINES = 'QBIT_USER="alice"\nQBIT_PASSWORD="UNMISTAKABLE-pw"\n'
+_FILE_LINES = f'QBIT_HOST="{HOST}"\n{_LOGIN_LINES}'
+
+
+@pytest.mark.parametrize(
+    ("files", "exported", "noted"),
+    [
+        ({"folder": _FILE_LINES}, {}, True),
+        ({"user": _FILE_LINES}, {}, False),
+        (
+            {},
+            {"QBIT_HOST": HOST, "QBIT_USER": "a", "QBIT_PASSWORD": "b"},
+            False,
+        ),
+        ({"other": _FILE_LINES}, {APP_ENV_FILE_VARIABLE: "other"}, False),
+        ({"folder": _FILE_LINES}, {APP_ENV_FILE_VARIABLE: ".env"}, True),
+        (
+            {"folder": _LOGIN_LINES},
+            {APP_ENV_FILE_VARIABLE: ".env", "QBIT_HOST": HOST},
+            False,
+        ),
+    ],
+    ids=[
+        "folder-file",
+        "user-file",
+        "shell",
+        "chosen-file",
+        "chosen-folder-file",
+        "shell-host-with-folder-login",
+    ],
+)
+async def test_the_form_says_when_the_host_comes_from_the_folder_env_file(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str],
+    exported: dict[str, str],
+    noted: bool,
+) -> None:
+    paths = {
+        "folder": Path(".env"),
+        "user": isolated_target,
+        "other": Path("other"),
+    }
+    for name, content in files.items():
+        paths[name].parent.mkdir(parents=True, exist_ok=True)
+        paths[name].write_text(content, encoding="utf-8")
+    for variable, value in exported.items():
+        monkeypatch.setenv(variable, value)
+    app, _ = _running_app([FakeQbitClient()])
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+
+        form = _form(app)
+        assert form.query_one("#setup-host", Input).value == HOST
+        status = str(form.query_one("#setup-status", Static).content)
+        assert status == (_FOLDER_HOST_NOTE if noted else "")
 
 
 @pytest.mark.parametrize(
