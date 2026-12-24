@@ -99,7 +99,7 @@ def create_qbit_client(
 
     `request_timeout` (seconds, applied to every request including the
     login) keeps a frozen qBittorrent from blocking a long-running
-    consumer; `None` keeps the library default (no timeout).
+    consumer; `None` keeps the library default (15.1 s per read).
 
     The https-to-http redirect guard is a response hook set here; a caller
     that passes its own `requests_args={"hooks": ...}` to a request
