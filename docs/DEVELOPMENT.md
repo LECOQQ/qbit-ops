@@ -47,7 +47,23 @@ The same gates as `make check` -- Ruff, `black --check` (`make
 format-check`), Pyright (`make typecheck`), ShellCheck, version-sync,
 tool-version pins, documentation-link consistency, AI-hygiene rules --
 then every hermetic non-Docker, non-TUI test. No network access. Use
-while iterating -- **not a substitute for `make check`** before a push.
+while iterating -- **not a substitute for `make check`** before a push. It
+ends by naming what it did not run.
+
+`check-fast` uses one Python. The image and CI also run the newest one,
+named in `.python-version`, and the standard library differs between the
+two:
+
+```bash
+make test-newest-python                            # test files changed since origin/main
+make test-newest-python TESTS="tests/test_x.py"    # or the ones you name
+```
+
+The target picks changed test files, not the tests of the code you changed:
+with no test file touched it runs nothing and says so. It keeps its own
+virtualenv in `.venv/newest-python` and installs the locked dependencies
+there, which needs the network the first time. It downloads no interpreter:
+install that Python yourself, or point `PYTHON_NEWEST` at one.
 
 ### 3. `make test-tui` -- complete TUI suite
 
@@ -323,6 +339,9 @@ house rule in `.sast/rules/` covers what they miss.
 `SAST_ENGINE=opengrep` runs the pinned Opengrep instead, after
 verifying its cosign signature (so `cosign` must be on `PATH`);
 `tests/test_sast_engines.py` checks that both report the same findings.
+Locally, the tests of a scanner (these, and the gitleaks ones) are skipped,
+with the version found, when it is not the pinned one. With `CI` set, none
+is skipped for its version.
 
 CI runs the same script (`.github/workflows/security.yml`) on pull requests,
 on `main` and weekly, and uploads the SARIF report to code scanning. The
