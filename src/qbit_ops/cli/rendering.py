@@ -51,9 +51,11 @@ from qbit_core.features.explain import (
 )
 from qbit_core.features.shared_files import (
     MAX_FILE_LIST_READS,
+    FreedEstimate,
     SharedFiles,
     SharedReason,
     TorrentRef,
+    UnknownFreed,
 )
 from qbit_core.features.stats import (
     LibraryStats,
@@ -544,13 +546,18 @@ def _give_way(
 
 
 def _keep_hashes_whole(
-    table: Table, columns: list[str], rows: Sequence[Sequence[Text]]
+    table: Table,
+    columns: list[str],
+    rows: Sequence[Sequence[Text]],
+    *,
+    readable_name: bool,
 ) -> None:
     """Size a table with a "Hash" column so that only its texts give way.
 
     The name narrows first, then the borders go, then the other texts
     narrow. When the short columns alone leave no room, nothing is sized:
     the hash folds with the texts, and no short value is cut.
+    `readable_name` folds the hash before the name gets unreadable.
     """
     natural = [cell_len(column) for column in columns]
     longest_word = [0] * len(columns)
@@ -586,12 +593,15 @@ def _keep_hashes_whole(
     floors = list(natural)
     for index in texts:
         floors[index] = max(longest_word[index], 1)
+    floors[name] = name_floor if readable_name else floors[name]
 
     excess = sum(natural) + len(columns) - 1 - console.width
     if excess > sum(natural[index] - floors[index] for index in texts):
         for index, column in enumerate(columns):
             if index not in texts and column != "Hash":
                 table.columns[index].no_wrap = True
+        # A width of None leaves Rich to size the name.
+        table.columns[name].width = name_floor if readable_name else None
         return
 
     widths = list(natural)
@@ -623,12 +633,14 @@ def print_table(
     rows: Sequence[Sequence[str | list[str]]],
     *,
     fold_columns: set[str] | None = None,
+    readable_name: bool = False,
 ) -> None:
     """Print a simple Rich table.
 
     A "Hash" column is never cut: from 80 columns it stays on one line,
-    whole and copyable, unless the short columns leave no room for it;
-    then, as below 80, it folds. `fold_columns` names other columns that
+    whole and copyable, unless the short columns leave no room for it
+    (or, with `readable_name`, for a readable name); then, as below 80,
+    it folds. `fold_columns` names other columns that
     wrap instead of being cut with an ellipsis.
     Cell values and the title are literal text: a torrent name is
     third-party text and must not be interpreted as markup. A cell given
@@ -656,7 +668,7 @@ def print_table(
         table.add_row(*row_cells)
 
     if "Hash" in columns and console.width >= _WHOLE_HASH_MIN_WIDTH:
-        _keep_hashes_whole(table, columns, cells)
+        _keep_hashes_whole(table, columns, cells, readable_name=readable_name)
 
     console.print(table)
 
@@ -1286,7 +1298,7 @@ def print_torrent_selection(
     *,
     tracker_counts: Mapping[str, int] | None = None,
     limit: int = 0,
-    freed: Mapping[str, int | None] | None = None,
+    freed: FreedEstimate | None = None,
 ) -> None:
     """Print a torrent selection, one shared shape for every filter.
 
@@ -1301,7 +1313,8 @@ def print_torrent_selection(
     counting every match, so the answer to "how many are there" never
     depends on how many were printed.
 
-    `freed`, bytes per lowercase hash, adds the table column `Frees`.
+    `freed` adds the table column `Frees`, and under the table why a shown
+    value is unknown.
     """
     inspected = tracker_counts is not None
     matched = selection.matched
@@ -1359,11 +1372,14 @@ def print_torrent_selection(
         ]
         if freed is not None:
             columns.append("Frees")
-            for row, torrent in zip(rows, torrents, strict=True):
-                size = freed.get(torrent["hash"].lower())
-                row.append(_format_optional_bytes(size))
+            keys = [torrent["hash"].lower() for torrent in torrents]
+            for row, key in zip(rows, keys, strict=True):
+                size = _format_optional_bytes(freed.freed.get(key))
+                row.append(f"≥ {size}" if key in freed.at_least else size)
 
-        print_table("Torrents", columns, rows)
+        print_table("Torrents", columns, rows, readable_name=freed is not None)
+        if freed is not None:
+            _print_unknown_freed(freed, keys)
 
     summary = {"scanned": selection.scanned, "matched": len(matched)}
     if len(torrents) < len(matched):
@@ -1371,6 +1387,31 @@ def print_torrent_selection(
         # output would read the rows and never learn what he did not see.
         summary["returned"] = len(torrents)
     print_summary(summary)
+
+
+_UNKNOWN_FREED_LABELS = {
+    UnknownFreed.NO_PATH: (
+        "a torrent has no reliable path (no metadata yet, or being moved)"
+    ),
+    UnknownFreed.FILE_LIST: (
+        f"a file list was not read (at most {MAX_FILE_LIST_READS} are)"
+    ),
+    UnknownFreed.SIZE_ON_DISK: (
+        "no reliable size on disk (files missing, or a check running)"
+    ),
+    UnknownFreed.LISTING: "qBittorrent lists a missing or repeated hash",
+}
+
+
+def _print_unknown_freed(freed: FreedEstimate, shown: Sequence[str]) -> None:
+    found = {freed.unknown_because.get(key) for key in shown}
+    causes = [
+        label
+        for cause, label in _UNKNOWN_FREED_LABELS.items()
+        if cause in found
+    ]
+    if causes:
+        print_line(f"Frees unknown: {'; '.join(causes)}.")
 
 
 UNKNOWN_METRIC_LABEL = "unknown"

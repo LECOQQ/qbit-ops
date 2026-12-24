@@ -426,9 +426,14 @@ Eleven fields: `name`, `state`, `progress`, `down`, `up`, `ratio`,
 
 `freed` is the space `torrents delete --with-data` would free for each
 torrent alone, shown in a `Frees` column: `0 B` when another torrent uses
-its files, `unknown` when that cannot be told, sorted at the end. It reads
-the library once more, plus at most 50 file lists (see "Shared files are
-kept" below). Hardlinks are not detected.
+its files, `≥` before a value that may be higher (files deselected in the
+torrent), `unknown` when that cannot be told, sorted at the end. A line
+under the table says why a value is unknown: a torrent without a reliable
+path, a file list not read, no reliable size on disk (files missing, or a
+check running), or a missing or repeated hash. It reads the library once
+more, plus at most 50 file lists (see "Shared files are kept" below).
+Hardlinks are not detected. In a narrow terminal the hash folds before the
+name gets unreadable.
 
 ```bash
 qbit-ops torrents list --sort freed --desc --limit 20
@@ -860,10 +865,12 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
 - 📏 **The preview ends with the space freed**, next to the size selected:
   "Frees 412.0 GiB of 1.1 TiB selected.". Files kept on disk free
   nothing, files several selected torrents share count once, and an
-  unfinished torrent frees only what is on disk. "at least" or "an unknown
-  amount" say what qBittorrent does not report. Hardlinks are not
-  detected, and qBittorrent set to move deleted files to the trash frees
-  nothing until it is emptied. `--format json` adds `selected_bytes`,
+  unfinished torrent frees only what is on disk. "at least" says more may
+  be freed (files deselected in a torrent, files partly shared between
+  selected torrents, a size not reported), and "an unknown amount" that
+  nothing can be counted, as for a torrent whose files are missing or
+  still being checked. Hardlinks are not detected, and qBittorrent set to
+  move deleted files to the trash frees nothing until it is emptied. `--format json` adds `selected_bytes`,
   `freed_bytes` (`null` when unknown) and `freed_bytes_is_minimum`.
 - ❓ Interactive confirmation states plainly whether data will be kept
   or deleted, so the two outcomes are never confused at the prompt.

@@ -73,8 +73,9 @@ _FROZEN_SURFACE: dict[str, str] = {
         format_evidence_value NextAction NextStep explain_torrent_by_hash
     """,
     "qbit_core.features.shared_files": """
-        DeleteFilesReport MAX_FILE_LIST_READS MAX_USED_BY SharedFiles
-        SharedReason TorrentRef estimate_freed_bytes judge_delete_files
+        DeleteFilesReport FreedEstimate MAX_FILE_LIST_READS MAX_USED_BY
+        SharedFiles SharedReason TorrentRef UnknownFreed estimate_freed_bytes
+        judge_delete_files
     """,
     "qbit_core.features.stats": """
         LibraryStats TorrentStatsReport collect_torrent_stats
