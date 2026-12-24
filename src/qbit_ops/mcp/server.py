@@ -36,10 +36,6 @@ from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_ops.mcp import tools
 
-# The SDK drops an argument a tool does not declare: on these, a filter
-# dropped that way answers for the whole library.
-_SELECTING_TOOLS = frozenset({"find_torrents", "aggregate_stats"})
-
 
 class _Server(MCPServer):
     async def call_tool(
@@ -48,14 +44,22 @@ class _Server(MCPServer):
         arguments: dict[str, Any],
         context: Context[Any, Any] | None = None,
     ) -> CallToolResult | InputRequiredResult:
-        if name in _SELECTING_TOOLS:
-            tool = next(t for t in await self.list_tools() if t.name == name)
-            accepted = tool.input_schema["properties"]
+        # The SDK drops an argument a tool does not declare: a filter
+        # dropped that way answers for the whole library.
+        for tool in await self.list_tools():
+            if tool.name != name:
+                continue
+            accepted = tool.input_schema.get("properties", {})
             if arguments.keys() - accepted.keys():
                 # Names the caller sent are its data: none is repeated.
+                takes = (
+                    f"only takes {', '.join(accepted)}"
+                    if accepted
+                    else "takes no argument"
+                )
                 raise ToolError(
-                    f"{name} only takes {', '.join(accepted)}. Another "
-                    "argument is refused, never ignored."
+                    f"{name} {takes}. Another argument is refused, never "
+                    "ignored."
                 )
         return await super().call_tool(name, arguments, context)
 
