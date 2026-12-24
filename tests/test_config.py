@@ -22,6 +22,7 @@ from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     ConfigError,
     QbitConfig,
+    WithheldCredentialsError,
     _forget_project_env_history,
     collect_masking_sources,
     describe_connection_config_source,
@@ -1516,6 +1517,26 @@ _HOSTLESS_LINES = {
     "open-closed-below": 'QBIT_HOST="open\nLAST="closing',
     "byte-order-mark": '\ufeffQBIT_HOST="http://file.invalid:1',
     "crlf": "QBIT_HOST=\r",
+    "mark-mid-file": "NOTE=1\n\ufeffQBIT_HOST=http://file.invalid:1",
+    "doubled-mark": "\ufeff\ufeffQBIT_HOST=http://file.invalid:1",
+    "zero-width-space": "\u200bQBIT_HOST=http://file.invalid:1",
+    "left-to-right-mark": "\u200eQBIT_HOST=http://file.invalid:1",
+    "lower-case": "qbit_host=http://file.invalid:1",
+    "mixed-case": "Qbit_Host=http://file.invalid:1",
+    "upper-export": "EXPORT QBIT_HOST=http://file.invalid:1",
+    "set": "set QBIT_HOST=http://file.invalid:1",
+    "fish": "set -gx QBIT_HOST http://file.invalid:1",
+    "csh": "setenv QBIT_HOST http://file.invalid:1",
+    "declare": "declare -x QBIT_HOST=http://file.invalid:1",
+    "powershell": '$env:QBIT_HOST = "http://file.invalid:1"',
+    "yaml": "- QBIT_HOST=http://file.invalid:1",
+    "json": '{"QBIT_HOST": "http://file.invalid:1"}',
+    "backticks": "`QBIT_HOST`=http://file.invalid:1",
+    "space-in-quotes": "' QBIT_HOST'=http://file.invalid:1",
+    "line-separator": "NOTE\u2028QBIT_HOST=http://file.invalid:1",
+    "next-line": "NOTE\x85QBIT_HOST=http://file.invalid:1",
+    "form-feed": "NOTE\x0cQBIT_HOST=http://file.invalid:1",
+    "vertical-tab": "NOTE\x0bQBIT_HOST=http://file.invalid:1",
 }
 
 
@@ -1629,8 +1650,12 @@ def test_a_pipe_named_as_env_file_is_judged_from_its_one_read(
     try:
         with pytest.raises(ConfigError):
             load_qbit_config()
+        warning = take_ignored_connection_warning()
     finally:
         os.close(reader)
+
+    assert warning is not None
+    assert "QBIT_PASSWORD" in warning
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a symbolic link")
@@ -1718,6 +1743,69 @@ def test_the_mcp_server_shows_a_directory_name_without_obeying_it(
     assert "\x1b" not in said and "\x07" not in said
     assert said.count("\n") == 1
     assert "\\x1b" in said and "\\x0a" in said
+
+
+@pytest.mark.parametrize("name", ["UNMISTAKABLE-half", "QBIT_PASSWORD"])
+def test_a_nul_byte_error_quotes_only_a_name_qbit_ops_knows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    _write_lines(
+        user_file,
+        f"QBIT_HOST={_SHELL_HOST}\nQBIT_USER=u\n{name}=re\0st\n",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        load_qbit_config()
+
+    assert ("QBIT_PASSWORD" in str(error.value)) is (name == "QBIT_PASSWORD")
+    assert "UNMISTAKABLE" not in str(error.value)
+    assert str(user_file) in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "line", ["'UNMISTAKABLE=name'=1", "'UNMISTAKABLE\0name'=1"]
+)
+def test_a_variable_name_no_environment_takes_is_a_configuration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    _write_lines(user_file, f"QBIT_HOST={_SHELL_HOST}\n{line}\n")
+
+    with pytest.raises(ConfigError) as error:
+        load_qbit_config()
+
+    assert str(user_file) in str(error.value)
+    assert "UNMISTAKABLE" not in str(error.value)
+
+
+@pytest.mark.skipif(not Path("/dev/fd").is_dir(), reason="needs /dev/fd")
+def test_a_pipe_keeps_its_first_judgement_over_later_loads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _shell_names_an_instance(tmp_path, monkeypatch, credentials=False)
+    reader, writer = os.pipe()
+    os.write(
+        writer,
+        b"QBIT_HOST=http://file.invalid:1\nQBIT_USER=u\nQBIT_PASSWORD=p\n",
+    )
+    os.close(writer)
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, f"/dev/fd/{reader}")
+
+    try:
+        with pytest.raises(WithheldCredentialsError):
+            load_qbit_config()
+        load_small_caps_titles_preference()
+        warning = take_ignored_connection_warning()
+    finally:
+        os.close(reader)
+
+    assert warning is not None
+    assert "QBIT_PASSWORD" in warning
 
 
 def _write_env_file(path: Path) -> None:
