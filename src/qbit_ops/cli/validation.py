@@ -20,6 +20,7 @@ from qbit_core.features.torrents import (
 from qbit_core.features.trackers import (
     PASSKEY_PLACEHOLDER,
     check_passkey_template,
+    describe_tracker_url,
     make_control_characters_visible,
     normalize_tracker_host,
 )
@@ -160,6 +161,20 @@ def check_tracker_host(value: str | None) -> str | None:
     if value is None:
         return None
     return _checked_tracker_value(value, may_be_template=False)
+
+
+def check_inspected_tracker(value: str | None) -> str | None:
+    """Option callback for `trackers inspect`, which also takes the marker
+    of a peer discovery mechanism (`** [DHT] **`).
+    """
+    # A host reads in lowercase: these three identities are markers only.
+    if value is not None and describe_tracker_url(value).identity in (
+        "DHT",
+        "PeX",
+        "LSD",
+    ):
+        return value.strip()
+    return check_tracker_host(value)
 
 
 def check_tracker_hosts(values: list[str]) -> list[str]:

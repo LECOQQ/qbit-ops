@@ -27,7 +27,39 @@ MALFORMED_VALUES = [
     f"{SECRET}@",
     f"http://{SECRET}@host:abc/announce",
     f"http://{SECRET}.host:99999/announce",
+    f"::1?passkey={SECRET}",
+    "::1:99999",
+    "2001:db8::5:999999",
+    # Not how a port is written: accepted, it would name no torrent.
+    "2001:db8::5:08080",
+    "::ffff:192.0.2.1:0080",
+    f"http://::1/announce/{SECRET}",
+    "[::1]:",
 ]
+#: What an operator may type, and the identity it names.
+ACCEPTED_VALUES = {
+    "tracker.example": "tracker.example",
+    "Tracker.Example:443": "tracker.example:443",
+    f"https://tracker.example/announce?passkey={SECRET}": "tracker.example",
+    "label": "label",
+    "bücher.example": "bücher.example",
+    "192.0.2.1:80": "192.0.2.1:80",
+    "::1": "::1",
+    "[::1]": "::1",
+    "::1:8080": "::1:8080",
+    "[::1]:8080": "::1:8080",
+    "http://[::1]:8080/announce": "::1:8080",
+    "::1/announce": "::1",
+    "2001:db8::5": "2001:db8::5",
+    "[2001:db8::5]": "2001:db8::5",
+    "2001:DB8::5:8080": "2001:db8::5:8080",
+    "[2001:db8::5]:8080": "2001:db8::5:8080",
+    "2001:db8::5:65535": "2001:db8::5:65535",
+    "::ffff:192.0.2.1": "::ffff:192.0.2.1",
+    "::ffff:192.0.2.1:80": "::ffff:192.0.2.1:80",
+    "[::ffff:192.0.2.1]:80": "::ffff:192.0.2.1:80",
+    "fe80::1%25eth0": "fe80::1%25eth0",
+}
 UNUSABLE_TEMPLATES = [
     "https://host:abc/{passkey}",
     "http://[::1/{passkey}",
@@ -95,6 +127,18 @@ def test_a_malformed_tracker_value_is_a_usage_error(
     _assert_refused(runner, configure_qbit_backend, argv, value)
 
 
+@pytest.mark.parametrize("value", ACCEPTED_VALUES)
+def test_an_accepted_tracker_value_names_its_identity(
+    runner: CliRunner, configure_qbit_backend, value: str
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient())
+
+    result = runner.invoke(app, ["torrents", "list", "--tracker", value])
+
+    assert result.exit_code == ExitCode.NO_MATCH, result.output
+    assert normalize_tracker_host(value) == ACCEPTED_VALUES[value]
+
+
 @pytest.mark.parametrize("value", UNUSABLE_TEMPLATES)
 @pytest.mark.parametrize(
     "argv",
@@ -125,6 +169,11 @@ def test_the_core_refusal_never_quotes_the_value(value: str) -> None:
     assert refusal.value.__suppress_context__ or (
         refusal.value.__context__ is None
     )
+
+
+def test_a_port_too_long_to_convert_is_refused() -> None:
+    with pytest.raises(InvalidInputError):
+        normalize_tracker_host("::ffff:192.0.2.1:" + "9" * 5000)
 
 
 @pytest.mark.parametrize(
