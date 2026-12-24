@@ -897,6 +897,23 @@ def test_no_publication_goes_on_past_a_failed_check() -> None:
         assert "continue-on-error" not in _read(name), name
 
 
+def test_the_formula_is_handed_over_once_refreshed() -> None:
+    job = _jobs(_read("publish.yml"))["formula"]
+    order = [
+        POINT_STEP,
+        "Tell whether the formula moved",
+        "Set up Homebrew",
+        "Refresh the formula resources",
+        "Hand the formula over",
+    ]
+
+    names = re.findall(r"- name: (.+)", job)
+    assert [name for name in names if name in order] == order
+    assert f"- name: {order[1]}\n        id: moved\n" in job
+    handed = job.split(f"- name: {order[-1]}\n", 1)[1]
+    assert "\n          overwrite: true\n" in handed
+
+
 def test_the_tap_bump_stays_behind_the_publication() -> None:
     publish = _jobs(_read("publish.yml"))
 
