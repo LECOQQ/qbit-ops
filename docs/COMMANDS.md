@@ -847,9 +847,15 @@ second. Any further line that is not empty is refused before anything is
 read from qBittorrent: send only the first line of a secret manager entry
 with `head -n 1`.
 
-The preview lists each URL form found, the key shown as `<key>`, a number
-as `<n>` and any other unrecognised word as `<secret>`, with the number of
-torrents using it.
+The preview lists each URL form found, with the number of torrents using
+it. In a form, the old and new keys are shown as `<key>`, a number as `<n>`
+and any other word of the path, the query or the fragment as `<secret>`,
+except `announce`, `announce.php`, `tracker` and a piece of up to three
+characters next to a key. A parameter name is shown when it is made of up
+to 16 lowercase letters or `_`. User information is never shown. A scheme,
+a host and a port are shown when they are well formed, so the host is
+always visible: a second secret held in a subdomain appears in the preview,
+only your two keys being hidden there.
 
 - The old key is replaced only where it stands alone between separators of
   the URL, with its exact case. Every other character of the URL stays as
