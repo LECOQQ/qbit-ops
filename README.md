@@ -1,3 +1,4 @@
+<!-- mcp-name: io.github.LECOQQ/qbit-ops -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="qbit-ops logo" width="200">
 </p>
