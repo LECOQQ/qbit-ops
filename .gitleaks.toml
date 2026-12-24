@@ -139,6 +139,7 @@ regexes = ['''UNMISTAKABLE-[A-Z0-9-]+''']
 paths = [
     '''(^|/)\.agents/telemetry/''',
     '''(^|/)\.venv/''',
+    '''(^|/)\.venv-newest/''',
     '''(^|/)dist/''',
     '''(^|/)htmlcov/''',
     '''(^|/)__pycache__/''',

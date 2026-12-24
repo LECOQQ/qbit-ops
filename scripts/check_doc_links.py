@@ -39,6 +39,7 @@ SKIPPED_DIRS = frozenset(
     {
         ".git",
         ".venv",
+        ".venv-newest",
         ".worktrees",
         "__pycache__",
         "node_modules",

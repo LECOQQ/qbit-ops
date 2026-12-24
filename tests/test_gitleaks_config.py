@@ -77,7 +77,10 @@ def _run_gitleaks(source: Path, report: Path) -> list[dict]:
     return json.loads(report.read_text(encoding="utf-8"))
 
 
-def test_a_nested_worktree_venv_is_allowlisted(tmp_path: Path) -> None:
+@pytest.mark.parametrize("venv", [".venv", ".venv-newest"])
+def test_a_nested_worktree_venv_is_allowlisted(
+    tmp_path: Path, venv: str
+) -> None:
     """The false-positive shape `worktree_new.py` actually produces."""
     _skip_without_gitleaks()
 
@@ -85,7 +88,7 @@ def test_a_nested_worktree_venv_is_allowlisted(tmp_path: Path) -> None:
         tmp_path
         / ".worktrees"
         / "some-feature"
-        / ".venv"
+        / venv
         / "lib"
         / "python3.12"
         / "site-packages"

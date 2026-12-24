@@ -21,6 +21,7 @@ tmp/
 
 # Python environments and caches
 .venv/
+.venv-newest/
 __pycache__/
 *.py[cod]
 .pytest_cache/

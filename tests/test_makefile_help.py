@@ -190,8 +190,9 @@ def project(tmp_path: Path) -> Path:
     _script(
         tmp_path / "bin" / "python3.99",
         'if [ "$2" = venv ]; then\n'
-        '  mkdir -p "$3/bin"\n'
-        f'  cp {tmp_path / "venv-python"} "$3/bin/python"\n'
+        "  for folder; do :; done\n"
+        '  mkdir -p "$folder/bin"\n'
+        f'  cp {tmp_path / "venv-python"} "$folder/bin/python"\n'
         "fi",
     )
     _script(
@@ -221,7 +222,7 @@ def test_newest_python_runs_the_test_files_that_changed(
 
     _, asked = _newest(project)
 
-    venv = project / ".venv" / "newest-python"
+    venv = project / ".venv-newest"
     install, run = asked
     assert install.startswith(f"poetry {venv} install ")
     assert [word for word in run.split() if word.endswith(".py")] == [
@@ -236,6 +237,36 @@ def test_newest_python_runs_the_tests_it_is_given(project: Path) -> None:
     assert asked[-1].endswith(" tests/test_same.py")
 
 
+def test_newest_python_says_why_it_cannot_tell_what_changed(
+    project: Path,
+) -> None:
+    def git(*arguments: str) -> str:
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=project,
+            env=_outside_env(),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    # `origin/main` moves to a commit that shares no history with HEAD.
+    tree = git("rev-parse", "HEAD^{tree}")
+    author = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    other = git(*author, "commit-tree", tree, "-m", "other")
+    git("update-ref", "refs/remotes/origin/main", other)
+
+    done = _make(
+        project,
+        "test-newest-python",
+        "PYTHON_NEWEST=python3",
+    )
+
+    assert done.returncode != 0
+    assert "no common commit" in done.stderr
+    assert "TESTS=" in done.stderr
+
+
 def test_newest_python_runs_nothing_when_no_test_changed(
     project: Path,
 ) -> None:
@@ -244,3 +275,4 @@ def test_newest_python_runs_nothing_when_no_test_changed(
     assert "TESTS=" in printed
     assert asked == []
     assert not (project / ".venv").exists()
+    assert not (project / ".venv-newest").exists()

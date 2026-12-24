@@ -60,10 +60,12 @@ make test-newest-python TESTS="tests/test_x.py"    # or the ones you name
 ```
 
 The target picks changed test files, not the tests of the code you changed:
-with no test file touched it runs nothing and says so. It keeps its own
-virtualenv in `.venv/newest-python` and installs the locked dependencies
-there, which needs the network the first time. It downloads no interpreter:
-install that Python yourself, or point `PYTHON_NEWEST` at one.
+with no test file touched it runs nothing and says so. Each run rebuilds its
+own virtualenv in `.venv-newest/` with the interpreter asked for and installs
+the locked dependencies there, from the Poetry cache when it holds them and
+from the network otherwise. Your usual environment is left alone. The target
+downloads no interpreter: install that Python yourself, or point
+`PYTHON_NEWEST` at one.
 
 ### 3. `make test-tui` -- complete TUI suite
 
