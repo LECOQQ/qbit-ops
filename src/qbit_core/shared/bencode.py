@@ -58,23 +58,29 @@ def _decode_int(data: bytes, offset: int) -> tuple[int, int]:
     end = data.find(b"e", offset)
     if end == -1:
         raise BencodeError("unterminated integer")
+    malformed = f"malformed integer literal at offset {offset}"
     raw = data[offset + 1 : end]
     if _INTEGER_LITERAL.fullmatch(raw) is None:
-        raise BencodeError(f"malformed integer literal: {raw!r}")
+        raise BencodeError(malformed)
     try:
         return int(raw), end + 1
     except ValueError as error:  # more digits than the interpreter converts
-        raise BencodeError(f"malformed integer literal: {raw!r}") from error
+        raise BencodeError(malformed) from error
 
 
 def _decode_bytes(data: bytes, offset: int) -> tuple[bytes, int]:
     colon = data.find(b":", offset)
     if colon == -1:
         raise BencodeError("unterminated byte-string length")
+    # No byte read is quoted: a file may carry a credential anywhere.
+    malformed = f"malformed byte-string length at offset {offset}"
     length_raw = data[offset:colon]
     if not length_raw.isdigit():
-        raise BencodeError(f"malformed byte-string length: {length_raw!r}")
-    length = int(length_raw)
+        raise BencodeError(malformed)
+    try:
+        length = int(length_raw)
+    except ValueError as error:  # more digits than the interpreter converts
+        raise BencodeError(malformed) from error
     start = colon + 1
     end = start + length
     if end > len(data):
