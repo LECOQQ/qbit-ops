@@ -378,16 +378,20 @@ CHECK_TARGETS := sync lint format-check typecheck check-shell check-version chec
 check: $(CHECK_TARGETS) test ## qa: Run all required quality checks (full TUI suite, no Docker) -- the push/PR gate
 
 check-fast: $(CHECK_TARGETS) test-fast ## qa: Fast local checkpoint: the same gates as `check`, minus the TUI block (not a substitute for `make check`)
-	@printf 'check-fast skipped the TUI tests (make test-tui, or make check) and the Docker, network, image and install tests.\n'
+# Said on the pytest line of `test-fast`: only after a green run, and the two
+# gates stay line for line the same outside pytest.
+check-fast: FAST_REPORT = && printf 'check-fast skipped the TUI tests (make test-tui, or make check) and the Docker, network, image and install tests.\n'
 
 test-fast: ## qa: Run the hermetic tests that are neither TUI, Docker, network, image nor install
-	@$(PY) pytest $(PYTEST_PARALLEL) -m "not tui and not docker and not network and not image and not install"
+	@$(PY) pytest $(PYTEST_PARALLEL) -m "not tui and not docker and not network and not image and not install" $(FAST_REPORT)
 
 # The newest Python the project supports, the one the image ships and CI runs.
-# Its virtualenv sits inside `.venv/`, which Git and the scanners already leave
-# out, so the usual environment is not switched.
+# It gets a virtualenv of its own, rebuilt on each run so that the interpreter
+# is the one asked for. Poetry can ignore VIRTUAL_ENV (`env use`, a conda base,
+# a `.venv/` that appears): the settings on its line make it write there, and
+# the usual environment is left alone.
 PYTHON_NEWEST ?= python$(shell cat .python-version)
-NEWEST_VENV = $(CURDIR)/.venv/newest-python
+NEWEST_VENV = $(CURDIR)/.venv-newest
 TESTS ?=
 
 test-newest-python: ## qa: Run the test files changed since origin/main on the newest supported Python (TESTS=... to choose)

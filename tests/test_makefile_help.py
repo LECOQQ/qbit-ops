@@ -131,6 +131,13 @@ def test_check_fast_says_which_tests_it_skipped() -> None:
     assert "make test-tui" in done.stdout
 
 
+def test_check_fast_reports_no_skipped_test_after_a_failed_run() -> None:
+    done = _make(ROOT, "check-fast", "CHECK_TARGETS=", "PY=false")
+
+    assert done.returncode != 0
+    assert "make test-tui" not in done.stdout
+
+
 def test_a_missing_newest_python_is_named_with_the_way_out() -> None:
     done = _make(
         ROOT, "test-newest-python", "PYTHON_NEWEST=qbit-ops-no-such-python"
