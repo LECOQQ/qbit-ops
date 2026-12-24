@@ -195,4 +195,5 @@ def test_format_completes_via_typer_s_native_enum_support() -> None:
         "json",
         "jsonl",
         "csv",
+        "lines",
     ]

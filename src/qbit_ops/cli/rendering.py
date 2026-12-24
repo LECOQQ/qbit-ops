@@ -212,6 +212,16 @@ class OutputFormat(StrEnum):
     csv = "csv"
 
 
+class ListFormat(StrEnum):
+    """`torrents list` formats: the shared ones, plus `lines` for pickers."""
+
+    table = "table"
+    json = "json"
+    jsonl = "jsonl"
+    csv = "csv"
+    lines = "lines"
+
+
 class StatusFormat(StrEnum):
     """`status` formats: the shared ones, plus one-line outputs for bars."""
 
@@ -241,7 +251,7 @@ _CHECK_STATUS_STYLES: dict[CheckStatus, str] = {
 
 def progress_enabled(
     *,
-    output_format: OutputFormat | None = None,
+    output_format: OutputFormat | ListFormat | None = None,
     quiet: bool = False,
     interactive: bool | None = None,
 ) -> bool:
@@ -256,7 +266,7 @@ def progress_enabled(
     if quiet:
         return False
 
-    if output_format is not None and output_format is not OutputFormat.table:
+    if output_format is not None and output_format != OutputFormat.table:
         return False
 
     if interactive is None:
@@ -1418,6 +1428,27 @@ def torrent_snapshot_to_dict(
     }
 
 
+def print_torrent_lines(selection: Selection, *, limit: int = 0) -> None:
+    """Print one line per torrent for a picker: its hash first, its name last.
+
+    `print_line` keeps a name from breaking its line or driving the
+    terminal; the two Unicode line separators are not control characters,
+    so they are removed here.
+    """
+    matched = selection.matched
+    for snapshot in matched[:limit] if limit > 0 else matched:
+        line = "  ".join(
+            (
+                snapshot.hash,
+                snapshot.state,
+                _format_percentage(snapshot.progress),
+                _format_optional_bytes(snapshot.size),
+                snapshot.name,
+            )
+        )
+        print_line(line.replace("\u2028", " ").replace("\u2029", " "))
+
+
 def print_torrent_selection(
     selection: Selection,
     output_format: OutputFormat,
@@ -2306,7 +2337,8 @@ def bulk_torrent_summary_rows(
     """Build `print_summary` rows for a bulk torrent action plan.
 
     `selector`/`value` describe whichever selector was actually used
-    (`--hash`, `--all`, or one or more combined filters, rendered by
+    (`--hash`, `--hashes-from` as the count it resolved to, `--all`, or
+    one or more combined filters, rendered by
     `describe_torrent_filter` -- never a raw tracker URL, so a passkey
     can never reach this summary).
     """

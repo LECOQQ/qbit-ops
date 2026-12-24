@@ -29,7 +29,7 @@ from qbit_core.shared.selection import normalize_tokens
 from qbit_core.shared.sorting import SortDirection
 from qbit_ops.cli.error_boundary import fail
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.rendering import OutputFormat, StatusFormat
+from qbit_ops.cli.rendering import ListFormat, OutputFormat, StatusFormat
 from qbit_ops.cli.wording import cli_message
 
 # Every read-only command uses the same `qbit_ops.cli.rendering.OutputFormat`
@@ -39,14 +39,16 @@ from qbit_ops.cli.wording import cli_message
 # `validate_format_support` and the CLI test suite read it, so the
 # implementation, its validation, and its tests cannot
 # drift apart.
-FORMAT_SUPPORT: dict[str, frozenset[OutputFormat | StatusFormat]] = {
+FORMAT_SUPPORT: dict[
+    str, frozenset[OutputFormat | ListFormat | StatusFormat]
+] = {
     "status": frozenset(StatusFormat),
     "connection_check": frozenset(OutputFormat),
     "doctor": frozenset(OutputFormat),
     "version": frozenset(
         {OutputFormat.table, OutputFormat.json, OutputFormat.jsonl}
     ),
-    "torrents_list": frozenset(OutputFormat),
+    "torrents_list": frozenset(ListFormat),
     "torrents_stats": frozenset(OutputFormat),
     "torrents_categories": frozenset(OutputFormat),
     "torrents_inspect": frozenset(
@@ -98,7 +100,7 @@ def format_metavar(command: str) -> str:
 
 def validate_format_support(
     command_id: str,
-    output_format: OutputFormat,
+    output_format: OutputFormat | ListFormat,
 ) -> None:
     """Reject a format a command cannot meaningfully render.
 
@@ -253,7 +255,7 @@ def validate_rate_limits(
 def validate_sort_option[SortFieldT](
     sort: str | None,
     desc: bool,
-    output_format: OutputFormat,
+    output_format: OutputFormat | ListFormat,
     *,
     parse_field: Callable[[str], SortFieldT],
 ) -> tuple[SortFieldT, SortDirection] | None:

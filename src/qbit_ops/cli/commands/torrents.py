@@ -54,7 +54,7 @@ from qbit_ops.cli.commands._shared import (
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_cache import merge_instance_vocabulary
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.rendering import OutputFormat
+from qbit_ops.cli.rendering import ListFormat, OutputFormat
 from qbit_ops.cli.selector_options import (
     ActiveOption,
     ActiveWithinOption,
@@ -481,12 +481,15 @@ def list_qbit_torrents(
         typer.Option("--desc", help="Reverse --sort's direction."),
     ] = False,
     output_format: Annotated[
-        OutputFormat,
+        ListFormat,
         typer.Option(
             "--format",
-            help="Output format.",
+            help=(
+                "Output format. `lines` prints one torrent per line, hash "
+                "first, for a picker to pipe into --hashes-from."
+            ),
         ),
-    ] = OutputFormat.table,
+    ] = ListFormat.table,
 ) -> None:
     """List torrents, optionally restricted by one or more filters.
 
@@ -591,13 +594,16 @@ def list_qbit_torrents(
             ),
         )
 
-    rendering.print_torrent_selection(
-        selection,
-        output_format,
-        tracker_counts=tracker_counts,
-        limit=limit,
-        freed=freed,
-    )
+    if output_format is ListFormat.lines:
+        rendering.print_torrent_lines(selection, limit=limit)
+    else:
+        rendering.print_torrent_selection(
+            selection,
+            OutputFormat(output_format.value),
+            tracker_counts=tracker_counts,
+            limit=limit,
+            freed=freed,
+        )
     if not filters.is_empty:
         exit_if_no_targeted_matches(len(selection.matched))
 
