@@ -649,6 +649,32 @@ def test_a_listed_name_leaving_its_folder_is_never_estimated(
     assert estimate.unknown_because[A] == "file_list"
 
 
+def test_a_leaving_list_is_never_estimated_without_a_neighbour_below_it() -> (
+    None
+):
+    client = _client([_loose(A, "/data/sub"), _loose(B)])
+    client.files_by_hash.update({A: ["a", "../e.mkv"], B: ["other"]})
+
+    estimate = shared_files.estimate_freed_bytes(client)
+
+    assert estimate.freed[A] is None
+
+
+def test_a_leaving_name_is_joined_to_every_level_of_its_folder() -> None:
+    client = _client(
+        [
+            _torrent(A, "/media/tv/e.mkv"),
+            _loose(B, "/media/dl"),
+            _torrent(C, "/media/dl/film"),
+        ]
+    )
+    client.files_by_hash[B] = ["a", "../tv/e.mkv"]
+
+    apply_bulk_torrent_action(client, _plan(client, A, C))
+
+    assert _removed(client)[A] is False
+
+
 D, E = "d" * 40, "e" * 40
 
 
