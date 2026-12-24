@@ -237,7 +237,7 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
 
 ## 📤 Output
 
-Read commands support `table`, `json`, `jsonl`, and sometimes `csv`. Unsupported formats fail before contacting qBittorrent. In `csv`, a cell that starts like a spreadsheet formula (`=`, `+`, `-`, `@`, tab, carriage return) and is not a plain number is prefixed with `'`, so a hostile torrent name is shown as text. When stdout is a terminal, the control characters of a `csv` cell are written as `\xNN` or `\uNNNN`; a pipe or a file receives them unchanged. A lone surrogate, which no output can encode, is always written as `\uNNNN`.
+Read commands support `table`, `json`, `jsonl`, and sometimes `csv`. Unsupported formats fail before contacting qBittorrent. In `csv`, a cell that starts like a spreadsheet formula (`=`, `+`, `-`, `@`, tab, carriage return) and is not a plain number is prefixed with `'`, so a hostile torrent name is shown as text. When stdout is a terminal, the control characters of a `csv` cell are written as `\xNN` or `\uNNNN`; a pipe or a file receives them unchanged. A pager or `head` then shows them raw. A lone surrogate, which no output can encode, is always written as `\uNNNN`.
 
 `init` and `tui` are absent from the matrix below: neither takes a `--format`, because neither produces a report to serialize.
 
@@ -1362,7 +1362,9 @@ qbit-ops backup diff before.json after.json --format json
 - 🚦 Exit code `0` when no difference is found, `2` when the exports
   differ, `1` when a file is missing or not a valid export. A file
   without read permission is refused with `4`.
-- 🔑 Tracker identities are shown as `host[:port]` in every format, and
-  an address or a named key (`passkey:…`) inside a torrent, category or
-  tag name is hidden. `--reveal-sensitive` shows all of them raw, passkeys
-  included: keep that output like a password.
+- 🔑 Tracker identities are shown as `host[:port]` in every format.
+  Inside a torrent, category or tag name, an address with a scheme
+  (`https://`, `udp://`) or a key written as `passkey:…` is hidden; an
+  address without a scheme is hidden only when it carries a key. A key on
+  its own is not recognized. `--reveal-sensitive` shows everything raw,
+  passkeys included: keep that output like a password.

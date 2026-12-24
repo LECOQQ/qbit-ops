@@ -176,12 +176,85 @@ def test_a_tracker_message_keeps_the_words_of_an_ordinary_address(
         "the passkey is wrong",
         "passkey: none",
         "passkey: required",
+        "Show 1.5/announce",
+        "Ubuntu 24.04/announce",
+        "archive.org/details?id=abc",
+        "host.local:8080/api?x=1",
+        "The.Office.US/What?=Why",
+        "Ratio.Master.v1.2/Setup?.exe=1",
+        "Album 24:96@web",
+        "movies/incoming/announce",
+        f"info hash {HEX_KEY} is unknown",
+        f"magnet:?xt=urn:btih:{HEX_KEY}",
+        "the passkey is 30 days old",
     ],
 )
 def test_sanitize_leaves_what_only_looks_like_a_key_or_an_address(
     text: str,
 ) -> None:
     assert sanitize_tracker_text(text) == text
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        f"t.example/{HEX_KEY}",
+        f"t.example:2710/{HEX_KEY}",
+        f"t.example/a/{HEX_KEY}",
+        f"t.example/{HEX_KEY}/scrape",
+        f"t.example./{HEX_KEY}/ANNOUNCE",
+        f"tracker/{HEX_KEY}/announce",
+        f"[::1]/{HEX_KEY}/announce",
+        f"[2001:db8::5]:80/{HEX_KEY}/announce",
+        f"{HEX_KEY}.t.example/announce",
+        f"t.example/dl?k={HEX_KEY}",
+        "t.example/announce?passkey=UNMISTAKABLE",
+        "t.example/UNMISTAKABLE-7/announce",
+    ],
+    ids=[
+        "segment",
+        "port",
+        "later segment",
+        "scrape",
+        "trailing dot",
+        "bare host",
+        "ipv6",
+        "ipv6 port",
+        "subdomain",
+        "parameter value",
+        "parameter name",
+        "short segment before announce",
+    ],
+)
+def test_sanitize_hides_an_address_that_carries_a_key(address: str) -> None:
+    result = sanitize_tracker_text(f"seen {address} today")
+
+    assert result.startswith("seen ")
+    assert result.endswith("<redacted-url> today")
+    assert HEX_KEY not in result
+    assert "UNMISTAKABLE" not in result
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "passkey ",
+        "passkey : ",
+        "passkey = ",
+        "passkey: '",
+        'passkey="',
+        "passkey is ",
+        '"passkey": "',
+        "torrent_passkey=",
+        "pass_key=",
+        "your_passkey=",
+    ],
+)
+def test_sanitize_hides_a_key_after_its_name(label: str) -> None:
+    result = sanitize_tracker_text(f"seen {label}{HEX_KEY} today")
+
+    assert HEX_KEY not in result
+    assert result.startswith(f"seen {label}<secret>")
 
 
 def test_describe_tracker_url_default_port_preserved() -> None:

@@ -301,6 +301,24 @@ def test_redacted_diff_removes_addresses_from_every_torrent_name() -> None:
     assert report["added_torrents"][0]["name"] == name
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Ubuntu 24.04/announce",
+        "archive.org/details?id=abc",
+        "Album 24:96@web",
+    ],
+)
+def test_redacted_diff_keeps_a_name_that_holds_no_key(name: str) -> None:
+    report = diff_backup_exports(
+        {"torrents": []}, {"torrents": [{"hash": "hash-a", "name": name}]}
+    )
+
+    redacted = redact_backup_diff(report)
+
+    assert redacted["added_torrents"] == [{"hash": "hash-a", "name": name}]
+
+
 def test_diff_skips_a_usage_count_too_large_to_be_a_number() -> None:
     payload = {"torrents": [], "tracker_usage": {"t": float("inf")}}
 
