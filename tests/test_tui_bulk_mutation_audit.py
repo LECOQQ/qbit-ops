@@ -49,10 +49,13 @@ from tests.support import (
 )
 from tests.test_tui_app import (
     LARGE_INTERVAL,
+    WAIT_TIMEOUT,
     WIDE_SIZE,
     _app,
     _FakeCompletedWorker,
     _goto_torrents,
+    _held_event,
+    _release_held_calls,  # noqa: F401  (autouse: releases every held call)
     _settle,
     asyncio_wait_for_event,
 )
@@ -92,7 +95,7 @@ def _result_text(app: Any) -> str:
 
 
 async def _await_flag(
-    flag: threading.Event, what: str, timeout: float = 5.0
+    flag: threading.Event, what: str, timeout: float = WAIT_TIMEOUT
 ) -> None:
     """Wait for a *positive* fact, with a deadline that can fail.
 
@@ -248,7 +251,7 @@ async def _click_pause_with_the_read_held(
     the returned gate opens: held before qBittorrent is asked, or after it
     answered with `read_first`. The list grows by one per read asked for."""
     reading = threading.Event()
-    release = threading.Event()
+    release = _held_event()
     reads: list[None] = []
     original = app.controller.collect_aim_read
 
@@ -256,7 +259,7 @@ async def _click_pause_with_the_read_held(
         reads.append(None)
         read = original(**kwargs) if read_first else None
         reading.set()
-        assert release.wait(5)
+        assert release.wait(WAIT_TIMEOUT)
         return read if read_first else original(**kwargs)
 
     app.controller.collect_aim_read = held
@@ -400,12 +403,12 @@ class _HeldCycleClient(FakeQbitClient):
         super().__init__(**kwargs)
         self.holding = holding
         self.held = threading.Event()
-        self.release = threading.Event()
+        self.release = _held_event()
 
     def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
         if self.holding:
             self.held.set()
-            assert self.release.wait(30)
+            assert self.release.wait(WAIT_TIMEOUT)
         return super().sync_maindata(rid)
 
 
@@ -964,10 +967,10 @@ class _CallLogClient(FakeQbitClient):
         self._lock = threading.Lock()
         self.block_reads = False
         self.read_entered = threading.Event()
-        self.read_release = threading.Event()
+        self.read_release = _held_event()
         self.block_trackers = False
         self.tracker_entered = threading.Event()
-        self.tracker_release = threading.Event()
+        self.tracker_release = _held_event()
         self.pause_calls = 0
 
     def _enter(self, name: str) -> None:
@@ -983,7 +986,7 @@ class _CallLogClient(FakeQbitClient):
 
     def _wait(self, entered: threading.Event, release: threading.Event) -> None:
         entered.set()
-        if not release.wait(timeout=5.0):
+        if not release.wait(timeout=WAIT_TIMEOUT):
             raise TimeoutError("test forgot to release a blocked call")
 
     def _read(self, call: Callable[[], Any]) -> Any:
@@ -1535,11 +1538,11 @@ class _BlockingPauseClient(FakeQbitClient):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.entered = threading.Event()
-        self.release = threading.Event()
+        self.release = _held_event()
 
     def torrents_pause(self, torrent_hashes: Any) -> None:
         self.entered.set()
-        if not self.release.wait(timeout=5.0):
+        if not self.release.wait(timeout=WAIT_TIMEOUT):
             raise TimeoutError("test forgot to release the pause")
         super().torrents_pause(torrent_hashes)
 

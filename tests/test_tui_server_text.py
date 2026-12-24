@@ -28,6 +28,11 @@ from qbit_core.features.trackers import (
 from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.modals.help import HelpScreen
 from tests.support import FakeQbitClient, make_torrent
+from tests.test_tui_app import (
+    WAIT_TIMEOUT,
+    _held_event,
+    _release_held_calls,  # noqa: F401  (autouse: releases every held call)
+)
 from tests.test_tui_setup import (
     _app as _setup_app,
 )
@@ -314,17 +319,17 @@ class _HeldClient(FakeQbitClient):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.entered = threading.Event()
-        self.release = threading.Event()
+        self.release = _held_event()
 
     def torrents_add_tags(self, *args: Any, **kwargs: Any) -> None:
         self.entered.set()
-        assert self.release.wait(timeout=5.0)
+        assert self.release.wait(timeout=WAIT_TIMEOUT)
         super().torrents_add_tags(*args, **kwargs)
 
 
 @pytest.mark.parametrize("kind", sorted(VALUES))
 async def test_the_notification_of_an_action_is_painted_as_written(
-    kind: str,
+    kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The result goes to a notification when its preview is no longer
     the screen on top."""
@@ -338,6 +343,9 @@ async def test_the_notification_of_an_action_is_painted_as_written(
         host="http://localhost:8080",
         refresh_interval=999.0,
     )
+    # The toast is read after it is raised: it must not expire on a busy
+    # machine.
+    monkeypatch.setattr(app, "NOTIFICATION_TIMEOUT", WAIT_TIMEOUT)
 
     async with app.run_test(size=(140, 40)) as pilot:
         await _settle(app, pilot)
