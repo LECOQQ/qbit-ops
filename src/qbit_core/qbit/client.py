@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import qbittorrentapi
+from packaging.version import InvalidVersion
 from requests import RequestException, Session
 from requests.auth import AuthBase
 from requests.exceptions import (
@@ -251,10 +252,9 @@ def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
     qBittorrent never writes to a login. A redirect may lead the login to
     another path, so every answer is looked at.
     """
-    _login_watch.page = (
-        response.status_code < 300
-        and response.content.lstrip(_BEFORE_A_PAGE).startswith(b"<")
-    )
+    _login_watch.page = response.status_code < 300 and response.content.lstrip(
+        _BEFORE_A_PAGE
+    ).startswith(b"<")
     if response.status_code >= 400 and urlsplit(response.url).path.endswith(
         _LOGIN_PATH
     ):
@@ -387,6 +387,9 @@ def failure_text(error: BaseException) -> str:
     """
     if isinstance(error, qbittorrentapi.HTTPError):
         return _answered_text(error)
+    # Its text quotes the whole answer, such as a proxy's page.
+    if isinstance(error, InvalidVersion):
+        return UNREADABLE_ANSWER_MESSAGE
     # The redirect guard raises a connection error with a text of its own.
     if isinstance(error, _DowngradeRedirectRefused) or not isinstance(
         error, qbittorrentapi.APIConnectionError
@@ -595,10 +598,12 @@ def is_refused_login(error: Exception) -> bool:
 def is_unreadable_answer(error: BaseException) -> bool:
     """Return whether an answer arrived that the library could not read.
 
-    It raises a bare `APIError` then, whose text quotes the answer: never
-    show it.
+    It raises a bare `APIError` then, or `InvalidVersion` for a version,
+    whose text quotes the answer: never show it.
     """
-    return type(error) is qbittorrentapi.APIError
+    return type(error) is qbittorrentapi.APIError or isinstance(
+        error, InvalidVersion
+    )
 
 
 @dataclass(frozen=True)

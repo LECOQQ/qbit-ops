@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import qbittorrentapi
+from packaging.version import InvalidVersion
 from typer.testing import CliRunner
 
 from qbit_ops.cli.app import app
@@ -55,6 +56,12 @@ def _stopped_answering() -> Exception:
         "MaxRetryError(\"HTTPConnectionPool(host='127.0.0.1', port=1): Max "
         'retries exceeded with url: /PATHMARK/api/v2/torrents/pause"))'
     )
+
+
+def _unreadable_version() -> Exception:
+    # The library reads the Web API version to pick a path, and quotes
+    # what it cannot parse.
+    return InvalidVersion(f"Invalid version: {BODY!r}")
 
 
 class _FailingClient(FakeQbitClient):
@@ -154,8 +161,8 @@ COMMANDS: dict[str, Callable[[Path], list[str]]] = {
 
 @pytest.mark.parametrize(
     "failure",
-    [_answered_an_error, _stopped_answering],
-    ids=["an-error-answer", "no-answer"],
+    [_answered_an_error, _stopped_answering, _unreadable_version],
+    ids=["an-error-answer", "no-answer", "a-page-for-a-version"],
 )
 @pytest.mark.parametrize("command", COMMANDS, ids=list(COMMANDS))
 def test_a_failed_mutation_never_says_the_library_text(
