@@ -494,7 +494,13 @@ class QbitOpsTuiApp(App[None]):
         self._sample_tick = tick
         generation = self.controller.connection_generation
         self._sample_worker = self.run_worker(
-            lambda: (generation, self.controller.collect_transfer_rates()),
+            # A sample opens no session: logging in is the refresh's.
+            lambda: (
+                generation,
+                self.controller.collect_transfer_rates(
+                    self.controller.has_client
+                ),
+            ),
             group=SAMPLE_WORKER_GROUP,
             thread=True,
             exit_on_error=False,
@@ -516,8 +522,8 @@ class QbitOpsTuiApp(App[None]):
             return
         assert event.worker.result is not None
         generation, rates = event.worker.result
-        if generation != self.controller.connection_generation:
-            # Asked of the configuration just left.
+        if rates is None or generation != self.controller.connection_generation:
+            # Nothing was asked, or asked of the configuration just left.
             return
         self.controller.settle_rate_sample(self._sample_tick, rates)
         self._sample_tick = None
