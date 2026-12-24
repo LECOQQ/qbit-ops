@@ -158,6 +158,15 @@ async def _fill_form(
 async def _press_save(app: QbitOpsTuiApp, pilot: Pilot) -> None:
     _form(app).query_one("#setup-save", Button).press()
     await _settle(app, pilot)
+    if app._setup_screen() is None:
+        # The refresh a saved form starts may not be among the workers
+        # `_settle` waited for.
+        await _wait_for(
+            pilot,
+            lambda: app.controller.state.connection
+            is not ConnectionState.CONNECTING,
+        )
+        await _settle(app, pilot)
 
 
 # --- when the form appears -----------------------------------------------
