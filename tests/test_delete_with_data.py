@@ -91,6 +91,14 @@ def _run(torrents: list[dict], *selected: str) -> dict[str, bool]:
         pytest.param("/data/f.mkv.!qB", "/data/f.mkv", id="incomplete"),
         pytest.param("/data/show", "/data/show/e1.mkv", id="other-inside"),
         pytest.param("/data/show/e1.mkv", "/data/show", id="selected-inside"),
+        pytest.param("/data/\u0390", "/data/\u03aa\u0301", id="case-and-form"),
+        pytest.param(r"\\?\C:\d\f", r"C:\d\f", id="long-path-prefix"),
+        pytest.param(r"\\?\UNC\srv\x\f", r"\\srv\x\f", id="long-path-share"),
+        pytest.param(r"C:\d\f.", r"C:\d\f", id="trailing-dot"),
+        pytest.param(r"C:\d \f", r"C:\d\f", id="trailing-space"),
+        pytest.param("/data/R", r"/data/R/..\..\z", id="backslash-parent"),
+        pytest.param("/data/R", r"/data/q/x\..", id="backslash-parent-end"),
+        pytest.param(r"/data/q/..\x", "/data/R", id="backslash-parent-own"),
     ],
 )
 def test_files_an_outside_torrent_may_use_are_kept(
@@ -129,6 +137,9 @@ def test_files_go_when_every_torrent_sharing_them_is_selected() -> None:
         pytest.param({"content_path": ""}, id="empty"),
         pytest.param({"content_path": 7}, id="not-text"),
         pytest.param({"state": "moving"}, id="moving"),
+        pytest.param({"state": None}, id="no-state"),
+        pytest.param({"state": ""}, id="empty-state"),
+        pytest.param({"state": 7}, id="state-not-text"),
     ],
 )
 @pytest.mark.parametrize("side", ["selected", "outside"])
@@ -151,6 +162,46 @@ def test_an_unknown_path_on_either_side_keeps_the_files(
     else:
         assert kept.reason is SharedReason.UNPROVEN
         assert [ref.hash for ref in kept.used_by] == [B]
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        pytest.param(
+            [("", "/data/film"), ("", "/data/zzz")], id="two-without-hash"
+        ),
+        pytest.param([("", "/data/zzz")], id="one-without-hash"),
+        pytest.param(
+            [(B, "/data/film"), (B, "/data/zzz")], id="listed-twice"
+        ),
+        pytest.param([(A, "/data/zzz")], id="selected-hash-twice"),
+    ],
+)
+def test_a_listing_without_distinct_hashes_keeps_the_files(
+    others: list[tuple[str, str]],
+) -> None:
+    client = _client(
+        [_torrent(A, "/data/film")]
+        + [
+            _torrent(torrent_hash or C, path, hash=torrent_hash)
+            for torrent_hash, path in others
+        ]
+    )
+
+    plan = apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: False}
+    assert plan.files is not None
+    assert [kept.reason for kept in plan.files.shared] == [
+        SharedReason.UNPROVEN
+    ]
+    assert shared_files.estimate_freed_bytes(client)[A] is None
+
+
+def test_the_override_cannot_count_a_listing_without_distinct_hashes() -> None:
+    torrents = [_torrent(A, "/data/film"), _torrent(C, "/data/b", hash="")]
+
+    assert _freed(torrents, A, override=True)[1] is None
 
 
 def test_the_override_deletes_the_shared_files_and_still_names_them() -> None:
@@ -315,6 +366,69 @@ def test_an_unreadable_file_list_keeps_the_files(
             _loose(B) if side == B else _torrent(B, "/data/other"),
         ]
     )
+
+    apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: False}
+
+
+@pytest.mark.parametrize(
+    ("folder", "content", "listing"),
+    [
+        pytest.param(
+            {"download_path": "/data/incomplete"},
+            "/data/incomplete",
+            ["incomplete/x/a.mkv", "incomplete/readme"],
+            id="download-folder",
+        ),
+        pytest.param(
+            {"save_path": "/data/Film"},
+            "/data/Film",
+            ["Film/a.mkv", "film/b"],
+            id="save-folder",
+        ),
+        pytest.param(
+            {"download_path": "/data/incomplete"},
+            "/data/incomplete",
+            ["incomplete\\x\\a.mkv"],
+            id="backslashes",
+        ),
+    ],
+)
+@pytest.mark.parametrize("side", ["selected", "outside"])
+def test_a_root_folder_named_like_the_download_folder_keeps_the_files(
+    side: str, folder: dict, content: str, listing: list[str]
+) -> None:
+    inside = f"{content}/{listing[0].replace(chr(92), '/').split('/')[1]}"
+    named = _torrent(A if side == "selected" else B, content, **folder)
+    other = _torrent(B if side == "selected" else A, inside)
+    client = _client([named, other])
+    client.files_by_hash[named["hash"]] = listing
+
+    apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: False}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("../tv/e.mkv", id="parent"),
+        pytest.param("x/../../tv/e.mkv", id="parent-inside"),
+        pytest.param("..\\tv\\e.mkv", id="backslash-parent"),
+        pytest.param("/tv/e.mkv", id="absolute"),
+        pytest.param("\\tv\\e.mkv", id="backslash-absolute"),
+        pytest.param("C:\\tv\\e.mkv", id="drive"),
+    ],
+)
+@pytest.mark.parametrize("side", ["selected", "outside"])
+def test_a_listed_name_leaving_its_folder_keeps_the_files(
+    side: str, name: str
+) -> None:
+    loose = _loose(A if side == "selected" else B)
+    other = _torrent(B if side == "selected" else A, "/data/film")
+    client = _client([loose, other])
+    client.files_by_hash[loose["hash"]] = ["a", name]
 
     apply_bulk_torrent_action(client, _plan(client, A))
 
