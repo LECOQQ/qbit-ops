@@ -433,7 +433,7 @@ merge and read the `main` run.
 Before merging a deliberate release PR:
 
 ```bash
-make check-version                              # pyproject.toml <-> manifest agreement
+make check-version                              # pyproject.toml, manifest and server.json agreement
 make check-dist                                  # build, validate and smoke the artifacts
 make check-image check-install-script            # the image and the installer
 make test-docker                                 # confirm all matrix entries pass
