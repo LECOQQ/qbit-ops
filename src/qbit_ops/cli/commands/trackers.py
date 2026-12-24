@@ -60,6 +60,7 @@ from qbit_ops.cli.selector_options import (
     ExcludeSavePathOption,
     ExcludeStateOption,
     ExcludeTagOption,
+    HashesFileOption,
     HashesFromOption,
     InactiveForOption,
     InactiveOption,
@@ -1188,7 +1189,7 @@ def replace_tracker_passkey_command(
     completed_within: CompletedWithinOption = None,
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
-    hashes_from: HashesFromOption = None,
+    hashes_from: HashesFileOption = None,
 ) -> None:
     """Replace a tracker's passkey wherever it sits in the tracker URLs.
 

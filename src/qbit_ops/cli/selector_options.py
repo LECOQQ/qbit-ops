@@ -187,6 +187,19 @@ HashesFromOption = Annotated[
         ),
     ),
 ]
+# For `replace-passkey`, whose passkeys use standard input.
+HashesFileOption = Annotated[
+    str | None,
+    typer.Option(
+        "--hashes-from",
+        metavar="FILE",
+        help=(
+            "Act on the torrents listed in FILE, not standard input. One "
+            "hash or unique prefix per line, first word only, 16 MiB at "
+            "most. Used without any other selector."
+        ),
+    ),
+]
 # For the commands that otherwise never ask for confirmation.
 ListConfirmOption = Annotated[
     bool,
