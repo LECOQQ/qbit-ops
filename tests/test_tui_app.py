@@ -3801,6 +3801,62 @@ async def test_e_performs_zero_api_calls_when_details_already_loaded() -> None:
         assert _calls_besides_the_sampler(client) == calls_before
 
 
+def _explain_content(app: QbitOpsTuiApp) -> str:
+    return str(app.screen.query_one("#explain-content", Static).content)
+
+
+@pytest.mark.parametrize("details_loaded", [False, True])
+async def test_e_names_the_limits_a_queued_torrent_waits_behind(
+    details_loaded: bool,
+) -> None:
+    torrent_hash = "a" * 40
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=torrent_hash, state="queuedDL")],
+        trackers_by_hash={torrent_hash: []},
+    )
+    client.preferences = {
+        "queueing_enabled": True,
+        "max_active_downloads": 3,
+        "max_active_torrents": 5,
+    }
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        if details_loaded:
+            await _open_details(app, pilot)
+            await pilot.press("escape")
+            await pilot.pause()
+
+        await pilot.press("e")
+        await _settle(app, pilot)
+
+        content = _explain_content(app)
+        assert "at most 3 downloads and 5 torrents" in content
+
+
+async def test_e_blames_the_closed_port_the_overview_reports() -> None:
+    torrent_hash = "a" * 40
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=torrent_hash, state="stalledDL", progress=0.4)
+        ],
+        trackers_by_hash={torrent_hash: []},
+        connection_status="firewalled",
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+
+        await pilot.press("e")
+        await _settle(app, pilot)
+
+        assert "possible cause" in _explain_content(app)
+
+
 async def test_e_never_calls_torrents_info() -> None:
     torrent_hash = "a" * 40
     client = FakeQbitClient(
@@ -9185,12 +9241,15 @@ def _evidence_texts(report: ExplanationReport) -> tuple[list[str], list[str]]:
         found: list[str] = []
         for finding in report.findings:
             for item in finding.evidence:
+                # The CLI leaves out what its sentence already says.
+                if item.code in rendering._CONTEXT_EVIDENCE:
+                    continue
                 start = prefix.format(item.label, f"{item.label}:")
                 line = next(line for line in lines if line.startswith(start))
                 found.append(line[len(start) :].rstrip())
         return found
 
-    return values(cli_lines, "    {0:<20} "), values(tui_lines, "  {1:<15} ")
+    return values(cli_lines, "  {0:<20} "), values(tui_lines, "  {1:<15} ")
 
 
 def test_cli_and_tui_show_the_same_evidence_for_every_torrent_finding() -> None:
@@ -9226,7 +9285,10 @@ def test_cli_and_tui_show_the_same_evidence_for_every_torrent_finding() -> None:
         cli_values, tui_values = _evidence_texts(report)
 
         assert cli_values == tui_values, state
-        if state in ("error", "stalledUP", "stalledDL"):
+        # A torrent completed from disk needs no tracker to be explained.
+        if state in ("error", "stalledDL") or (
+            state == "stalledUP" and downloaded
+        ):
             assert {"Critical", "down"} & set(cli_values), state
 
     assert codes == {
@@ -9276,9 +9338,19 @@ def test_cli_and_tui_format_every_evidence_value_type_alike() -> None:
 
     cli_values, tui_values = _evidence_texts(report)
 
-    expected = [text for _, _, text in samples]
-    assert cli_values == expected
-    assert tui_values == expected
+    from qbit_core.features.explain import format_evidence_value
+    from qbit_ops.cli import rendering
+
+    assert [format_evidence_value(item) for item in finding.evidence] == [
+        text for _, _, text in samples
+    ]
+    shown = [
+        text
+        for code, _, text in samples
+        if code not in rendering._CONTEXT_EVIDENCE
+    ]
+    assert cli_values == shown
+    assert tui_values == shown
 
 
 async def test_help_screen_names_the_repository_at_the_bottom() -> None:

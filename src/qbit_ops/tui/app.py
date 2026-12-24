@@ -155,6 +155,7 @@ SETUP_WORKER_GROUP = "qbit-setup"
 SAMPLE_WORKER_GROUP = "qbit-sample"
 INSTANCE_LISTS_WORKER_GROUP = "qbit-instance-lists"
 AIM_WORKER_GROUP = "qbit-aim"
+PREFERENCES_WORKER_GROUP = "qbit-preferences"
 
 # Trailing debounce for search-as-you-type: `set_search` costs ~120 ms
 # at 5,000 torrents on the UI thread (see `scripts/profile_tui_table.py`),
@@ -554,6 +555,8 @@ class QbitOpsTuiApp(App[None]):
             self._on_instance_lists_worker_state_changed(event)
         elif event.worker.group == AIM_WORKER_GROUP:
             self._on_aim_worker_state_changed(event)
+        elif event.worker.group == PREFERENCES_WORKER_GROUP:
+            self._on_preferences_worker_state_changed(event)
 
     def _on_refresh_worker_state_changed(
         self, event: Worker.StateChanged
@@ -1142,6 +1145,44 @@ class QbitOpsTuiApp(App[None]):
         self._last_detail_worker = worker
         return worker
 
+    def _start_preferences_fetch(self, torrent_hash: str) -> None:
+        """Read the queue limits once, to explain a queued torrent."""
+        raw_torrent = self.controller.raw_torrent_by_hash(torrent_hash)
+        self.run_worker(
+            lambda: (
+                torrent_hash,
+                self.controller.collect_queue_preferences(raw_torrent),
+            ),
+            group=PREFERENCES_WORKER_GROUP,
+            thread=True,
+            exit_on_error=False,
+        )
+
+    def _on_preferences_worker_state_changed(
+        self, event: Worker.StateChanged
+    ) -> None:
+        if event.state is not WorkerState.SUCCESS or not self.is_running:
+            return
+
+        assert event.worker.result is not None
+        torrent_hash, preferences = event.worker.result
+        self.controller.state.queue_preferences = preferences
+
+        # A report not built yet will read them when its details arrive.
+        screen = self._explain_screen
+        if screen is None or screen not in self.screen_stack:
+            return
+        if screen.report is None:
+            return
+        if self.controller.state.focused_hash != torrent_hash:
+            return
+        report = self.controller.build_explanation()
+        if report is None:
+            return
+        screen.report = report
+        if screen.is_mounted:
+            screen.refresh_content()
+
     def _detail_worker_body(
         self, torrent_hash: str, request_id: int
     ) -> tuple[int, str, Any, Exception | None]:
@@ -1458,6 +1499,10 @@ class QbitOpsTuiApp(App[None]):
 
         torrent = state.focused_torrent()
         name = torrent.name if torrent is not None else torrent_hash
+
+        state.queue_preferences = None
+        if torrent is not None and torrent.state.startswith("queued"):
+            self._start_preferences_fetch(torrent_hash)
 
         if state.focused_tracker_details is not None:
             report = self.controller.build_explanation()

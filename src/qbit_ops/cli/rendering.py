@@ -1056,12 +1056,57 @@ _EXPLANATION_SEVERITY_STYLES: dict[ExplanationSeverity, str] = {
 }
 
 
+_CONTEXT_EVIDENCE = frozenset(
+    {"name", "state", "progress", "download_rate", "upload_rate", "category"}
+)
+
+
+def _render_torrent_explanation(report: ExplanationReport) -> None:
+    """Print the sentence first, its proof, then the one command to try."""
+    for finding in report.findings:
+        console.print(_highlighted(literal(finding.explanation)))
+
+        proof = [
+            item
+            for item in finding.evidence
+            if item.code not in _CONTEXT_EVIDENCE
+        ]
+        if proof:
+            console.print()
+            for item in proof:
+                console.print(
+                    _highlighted(
+                        Text.assemble(
+                            "  ",
+                            literal(item.label.ljust(20)),
+                            " ",
+                            literal(format_evidence_value(item)),
+                        )
+                    )
+                )
+
+        for limitation in finding.limitations:
+            console.print(
+                _highlighted(Text.assemble("  ", literal(limitation)))
+            )
+
+        for command in finding.next_commands:
+            console.print()
+            console.print(
+                _highlighted(Text.assemble("  Next  ", literal(command)))
+            )
+
+
 def render_explanation(report: ExplanationReport) -> None:
     """Render an explanation report as a concise, terminal-friendly narrative.
 
     Deliberately not a table: a narrative report has no stable tabular
     shape, so this builds its own structured text layout instead.
     """
+    if report.target_type == "torrent":
+        _render_torrent_explanation(report)
+        return
+
     style = _EXPLANATION_SEVERITY_STYLES[report.overall_severity]
     console.print(
         _highlighted(

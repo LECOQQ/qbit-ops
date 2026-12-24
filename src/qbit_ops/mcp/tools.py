@@ -232,7 +232,7 @@ def inspect_torrent(client: Any, torrent_hash: str) -> dict[str, Any] | None:
 
 def explain(client: Any, torrent_hash: str) -> dict[str, Any] | None:
     """Why one torrent is in its current state."""
-    report = explain_torrent_by_hash(client, torrent_hash)
+    report = explain_torrent_by_hash(client, torrent_hash, with_paths=False)
     if report is None:
         return None
     return {

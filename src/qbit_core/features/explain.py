@@ -658,9 +658,13 @@ def _failing_identity(endpoint: dict[str, Any]) -> bool:
 def _tracker_answer(
     endpoints: list[dict[str, Any]],
 ) -> tuple[tuple[Evidence, ...], str]:
-    """One tracker and what it answered, as evidence and as words."""
-    endpoint = _pick_representative_endpoint(endpoints) or next(
-        filter(_failing_identity, endpoints), None
+    """One tracker and what it answered, as evidence and as words.
+
+    A failing tracker comes first, even when it sent no message.
+    """
+    failing = list(filter(_failing_identity, endpoints))
+    endpoint = _pick_representative_endpoint(failing or endpoints) or next(
+        iter(failing), None
     )
     if endpoint is None:
         return (), ""
