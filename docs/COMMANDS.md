@@ -385,9 +385,11 @@ API call: a torrent with no tracker has no tracker health.
 `--unregistered` is the tracker's own verdict, narrower than a tracker
 that fails. The messages are a closed list, each as public tracker
 software writes it (`qbit_core.features.unregistered`), compared whole,
-case and spacing aside. A refused passkey, a tracker that is down, a
-torrent awaiting approval or a wording qbit-ops does not know stays a
-failure. One tracker that works, or has not been contacted yet, keeps the
+case, spacing and a closing period aside. Two of them also accept a detail
+after them: `Unregistered torrent: ...` and
+`Torrent not registered, info_hash = ...`. A refused passkey, a tracker
+that is down, a torrent awaiting approval or a wording qbit-ops does not
+know stays a failure. One tracker that works, or has not been contacted yet, keeps the
 torrent out; disabled trackers and DHT/PeX/LSD count for nothing.
 
 With `--tracker`, only the named tracker is judged: the torrent may still
@@ -400,10 +402,12 @@ qbit-ops torrents delete --unregistered --dry-run
 ```
 
 `explain torrent` reports such a torrent as unregistered, whether it is
-seeding, downloading, stalled or fetching metadata, and `explain tracker`
-counts the torrents it no longer registers. Both quote the message and
-suggest a previewed `torrents delete`. `--no-tracker` and
-`--unregistered` together are refused.
+seeding, downloading, stalled or fetching metadata, and suggests a
+previewed `torrents delete`. `explain tracker` counts the torrents it no
+longer registers, next to its health finding, and suggests
+`torrents list --tracker HOST --unregistered`: a removal there could take
+a torrent that still works on another tracker. Both quote the message.
+`--no-tracker` and `--unregistered` together are refused.
 
 **Exclusions** -- every family has one: `--exclude-category`,
 `--exclude-tag`, `--exclude-state`, `--exclude-save-path`,

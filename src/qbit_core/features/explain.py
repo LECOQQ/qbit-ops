@@ -131,7 +131,7 @@ class NextAction(StrEnum):
     START_TORRENT = "start_torrent"
     LIST_ACTIVE = "list_active"
     PREVIEW_REMOVAL = "preview_removal"
-    PREVIEW_UNREGISTERED_REMOVAL = "preview_unregistered_removal"
+    LIST_UNREGISTERED = "list_unregistered"
 
 
 @dataclass(frozen=True)
@@ -1119,14 +1119,12 @@ def explain_tracker(
     aggregate = report.trackers[0]
     findings = [_build_tracker_finding(aggregate)]
     if aggregate.unregistered_count:
+        # The health finding stays: a tracker that refuses everything may
+        # be the one at fault, and its reads are how to tell.
         unregistered = _build_unregistered_tracker_finding(
             aggregate, findings[0].severity
         )
-        # When every torrent is refused, the health finding says no more.
-        if aggregate.unregistered_count == aggregate.torrent_count:
-            findings = [unregistered]
-        else:
-            findings.insert(0, unregistered)
+        findings.insert(0, unregistered)
 
     if report.collection_errors > 0:
         findings.append(_build_partial_collection_finding(report, aggregate))
@@ -1274,10 +1272,10 @@ def _build_unregistered_tracker_finding(
         limitations=(
             "A torrent counted here may still work on another tracker.",
         ),
+        # A read, not a removal: a torrent counted here may still work on
+        # another tracker, and a removal preview would not show it.
         next_steps=(
-            NextStep(
-                NextAction.PREVIEW_UNREGISTERED_REMOVAL, aggregate.identity
-            ),
+            NextStep(NextAction.LIST_UNREGISTERED, aggregate.identity),
         ),
     )
 

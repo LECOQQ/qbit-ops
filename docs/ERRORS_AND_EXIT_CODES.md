@@ -24,7 +24,7 @@ A value that the command checks itself exits `1`: for example `--state zzz`, `--
 
 `--hashes-from` stops before any change. It exits `4` when the list cannot be read (missing or unreadable file, over 16 MiB, not UTF-8, a terminal on standard input), `2` when a line matches no torrent, and `1` when the list holds no hash, a line is not a hash or matches several torrents, another selector comes with it, or standard input is asked to also carry a passkey or to apply without `--yes`.
 
-`explain torrent` exits `1` when every enabled tracker of the torrent answers that it is not registered, also for a torrent that is seeding or downloading. `--no-tracker` with `--unregistered` exits `1` before any request.
+`explain torrent` exits `1` when every enabled tracker of the torrent answers that it is not registered and the torrent is seeding (`uploading`, `forcedUP`), downloading (`downloading`, `forcedDL`), stalled (`stalledUP`, `stalledDL`) or fetching its metadata (`metaDL`, `forcedMetaDL`). A torrent that is stopped, queued, being checked or moved, or in error keeps the exit code of that state. `--no-tracker` with `--unregistered` exits `1` before any request.
 
 ## 📤 Structured output
 

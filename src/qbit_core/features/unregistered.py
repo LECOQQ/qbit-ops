@@ -1,9 +1,10 @@
 """Recognize the tracker answers that mean "this torrent is not registered".
 
 A closed list of failure reasons, each as public tracker software writes
-it. A message is compared whole, so a neighbouring answer (a refused
-passkey, a torrent awaiting approval, a tracker that is down) never
-matches, and an unknown wording stays an ordinary failure.
+it. A message is compared whole, or up to the detail its software appends,
+so a neighbouring answer (a refused passkey, a torrent awaiting approval,
+a tracker that is down) never matches, and an unknown wording stays an
+ordinary failure.
 """
 
 from __future__ import annotations
