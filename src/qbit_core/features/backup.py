@@ -328,7 +328,7 @@ def has_backup_diff(report: dict[str, Any]) -> bool:
 def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
     """Reduce a diff report's tracker fields to safe `host[:port]` identities.
 
-    URLs inside category and tag names are removed too.
+    Addresses inside torrent, category and tag names are removed too.
 
     `backup diff`'s default rendering: `report` (from
     `diff_backup_exports`) is computed against raw, exact tracker URLs
@@ -341,7 +341,7 @@ def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
     redacted_changed_torrents = [
         {
             "hash": torrent["hash"],
-            "name": torrent["name"],
+            "name": _redact_name(torrent["name"]),
             "normalized_trackers": {
                 "added": _redact_identity_list(
                     torrent["normalized_trackers"]["added"]
@@ -357,6 +357,7 @@ def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
     redacted_category_changes = [
         {
             **change,
+            "name": _redact_name(change["name"]),
             "baseline": sanitize_tracker_text(change["baseline"]),
             "target": sanitize_tracker_text(change["target"]),
         }
@@ -365,6 +366,7 @@ def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
     redacted_tag_changes = [
         {
             **change,
+            "name": _redact_name(change["name"]),
             "added": [sanitize_tracker_text(tag) for tag in change["added"]],
             "removed": [
                 sanitize_tracker_text(tag) for tag in change["removed"]
@@ -382,13 +384,24 @@ def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "summary": report["summary"],
-        "added_torrents": report["added_torrents"],
-        "removed_torrents": report["removed_torrents"],
+        "added_torrents": [
+            {**ref, "name": _redact_name(ref["name"])}
+            for ref in report["added_torrents"]
+        ],
+        "removed_torrents": [
+            {**ref, "name": _redact_name(ref["name"])}
+            for ref in report["removed_torrents"]
+        ],
         "changed_torrents": redacted_changed_torrents,
         "category_changes": redacted_category_changes,
         "tag_changes": redacted_tag_changes,
         "tracker_usage": redacted_usage,
     }
+
+
+def _redact_name(name: Any) -> Any:
+    # A hand-written export may hold something else than a string here.
+    return sanitize_tracker_text(name) if isinstance(name, str) else name
 
 
 def _redact_identity_list(urls: list[str]) -> list[str]:

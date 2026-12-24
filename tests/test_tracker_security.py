@@ -26,6 +26,7 @@ from qbit_core.features.trackers import (
     describe_tracker_url,
     redact_tracker_identity,
     sanitize_tracker_text,
+    tracker_message_sanitizer,
 )
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
@@ -95,6 +96,92 @@ def test_sanitize_leaves_plain_text_untouched() -> None:
     assert sanitize_tracker_text("Connection timed out after 30s") == (
         "Connection timed out after 30s"
     )
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        f"t.example/announce?passkey={SECRET_PASSKEY}",
+        f"t.example/{SECRET_PASSKEY}/announce",
+        f"t.example:6969/announce.php?torrent_pass={SECRET_PASSKEY}",
+        f"192.0.2.5:8080/{SECRET_PASSKEY}/announce",
+        f"url:t.example/dl?x=1&authkey={SECRET_PASSKEY},",
+        f"a.b/,t.example/{SECRET_PASSKEY}/announce",
+        f"passkey:{SECRET_PASSKEY}",
+        f"passkey={SECRET_PASSKEY}",
+        f"Movie authkey: {SECRET_PASSKEY}",
+        f"torrent_pass:{SECRET_PASSKEY}",
+    ],
+)
+def test_sanitize_strips_a_key_written_without_a_scheme(address: str) -> None:
+    result = sanitize_tracker_text(f"seen {address} today")
+
+    assert SECRET_PASSKEY not in result
+    assert result.startswith("seen ")
+    assert result.endswith(" today")
+
+
+HEX_KEY = "0123abcd" * 4
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://{HEX_KEY}.tracker.example/announce",
+        f"https://u-{HEX_KEY}.tracker.example:443/announce",
+        f"https://tracker.example/dl-{HEX_KEY}/announce",
+        f"https://tracker.example/announce?key=v2.{HEX_KEY}",
+    ],
+    ids=["host label", "host word", "path word", "query word"],
+)
+def test_a_tracker_message_hides_a_key_that_is_part_of_a_word(
+    url: str,
+) -> None:
+    sanitize = tracker_message_sanitizer([{"url": url}])
+
+    result = sanitize(f"unknown key {HEX_KEY.upper()} here")
+
+    assert result == "unknown key <secret> here"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "tracker-2024 is down",
+        "announce.my-private-tracker-name.example timed out",
+        "release1 is not registered",
+    ],
+)
+def test_a_tracker_message_keeps_the_words_of_an_ordinary_address(
+    message: str,
+) -> None:
+    sanitize = tracker_message_sanitizer(
+        [
+            {"url": "https://announce.my-private-tracker-name.example/a"},
+            {"url": "https://tracker-2024.example/release1-x/announce"},
+        ]
+    )
+
+    assert sanitize(message) == message
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "qBittorrent 5.0.1 / web API 2.11",
+        "localhost:8080 refused the connection",
+        "/home/someone/.config/qbit-ops/.env cannot be read",
+        "Some.Movie.2024/Extras and Show.S01?",
+        "tracker.example/forum is down",
+        "the passkey is wrong",
+        "passkey: none",
+        "passkey: required",
+    ],
+)
+def test_sanitize_leaves_what_only_looks_like_a_key_or_an_address(
+    text: str,
+) -> None:
+    assert sanitize_tracker_text(text) == text
 
 
 def test_describe_tracker_url_default_port_preserved() -> None:
@@ -797,7 +884,9 @@ def test_trackers_export_has_no_sensitive_opt_in_flag(
     assert "--reveal-sensitive" not in result.output
 
 
-@pytest.mark.parametrize("letters", ["a", "a1", "%3a"])
+@pytest.mark.parametrize(
+    "letters", ["a", "a1", "%3a", "a.", "a.b/", "a.b/,", "a.b/?", "passkey "]
+)
 def test_sanitize_tracker_text_takes_linear_time_on_a_long_run_of_letters(
     letters: str,
 ) -> None:
