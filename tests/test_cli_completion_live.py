@@ -332,6 +332,60 @@ def test_a_corrupted_cache_file_completes_as_if_empty(
     assert len(calls) == 1  # treated as empty, so the cold-start path ran
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"instances": []}',
+        "[" * 100_000 + "]" * 100_000,
+    ],
+    ids=["instances-list", "too-deeply-nested"],
+)
+def test_a_damaged_cache_is_probed_once_then_read_again(
+    content: str, configure_qbit_backend
+) -> None:
+    cache_file_path().parent.mkdir(parents=True)
+    cache_file_path().write_text(content)
+    calls = configure_qbit_backend(
+        config=make_config(host=HOST),
+        client=FakeQbitClient(categories={"Movies": {}}),
+    )
+
+    assert _complete("qbit-ops torrents list --category ", 4) == ["Movies"]
+    assert _complete("qbit-ops torrents list --category ", 4) == ["Movies"]
+    assert len(calls) == 1
+
+
+def test_a_command_rewrites_a_cache_too_deep_to_write_back(
+    runner, configure_qbit_backend
+) -> None:
+    cache_file_path().parent.mkdir(parents=True)
+    nested = "[" * 1200 + "]" * 1200
+    cache_file_path().write_text(
+        f'{{"instances": {{"{HOST}": {{"unknown": {nested}}}}}}}'
+    )
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=TORRENT_A, category="Movies")]
+    )
+    configure_qbit_backend(config=make_config(host=HOST), client=client)
+
+    result = runner.invoke(app, ["torrents", "list"])
+
+    assert result.exit_code == 0
+    assert read_instance_vocabulary(HOST).categories == ("Movies",)
+
+
+def test_completion_offers_no_value_that_cannot_be_printed(
+    configure_qbit_backend,
+) -> None:
+    cache_file_path().parent.mkdir(parents=True)
+    cache_file_path().write_text(
+        f'{{"instances": {{"{HOST}": ' '{"categories": ["\\ud800", "Movies"]}}}'
+    )
+    configure_qbit_backend(config=make_config(host=HOST))
+
+    assert _complete("qbit-ops torrents list --category ", 4) == ["Movies"]
+
+
 # --- acceptance criterion 8: no passkey ever reaches the cache file ----------
 
 

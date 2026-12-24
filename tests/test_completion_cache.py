@@ -10,6 +10,7 @@ touches the network) is `tests/test_cli_completion_live.py`.
 import json
 import os
 import stat
+import threading
 from pathlib import Path
 
 import pytest
@@ -131,6 +132,144 @@ def test_read_tolerates_a_non_list_categories_field() -> None:
     _plant(json.dumps(document))
 
     assert read_instance_vocabulary(HOST).categories == ()
+
+
+def _deeply_nested(depth: int) -> str:
+    return "[" * depth + "]" * depth
+
+
+DAMAGED_DOCUMENTS = {
+    "empty": "",
+    "truncated": '{"instances": {"localhost:80',
+    "not-utf-8": b"\xff\xfe\x00\x01",
+    "byte-order-mark": "\ufeff{}",
+    "too-deeply-nested": _deeply_nested(100_000),
+    "number-too-long": "1" * 5000,
+    "list": "[]",
+    "null": "null",
+    "number": "3",
+    "string": '"x"',
+    "boolean": "true",
+    "instances-list": '{"instances": []}',
+    "instances-null": '{"instances": null}',
+    "instances-number": '{"instances": 3}',
+    "instances-string": '{"instances": "x"}',
+    "instances-boolean": '{"instances": true}',
+    "entry-list": json.dumps({"instances": {HOST: []}}),
+    "entry-null": json.dumps({"instances": {HOST: None}}),
+    "entry-number": json.dumps({"instances": {HOST: 3}}),
+    "entry-string": json.dumps({"instances": {HOST: "x"}}),
+}
+
+
+@pytest.mark.parametrize(
+    "content", DAMAGED_DOCUMENTS.values(), ids=DAMAGED_DOCUMENTS
+)
+def test_a_damaged_cache_reads_as_empty(content: str | bytes) -> None:
+    _plant(content)
+
+    assert read_instance_vocabulary(HOST) == InstanceVocabulary()
+
+
+@pytest.mark.parametrize(
+    "content", DAMAGED_DOCUMENTS.values(), ids=DAMAGED_DOCUMENTS
+)
+def test_a_write_over_a_damaged_cache_leaves_a_sound_one(
+    content: str | bytes,
+) -> None:
+    _plant(content)
+
+    merge_instance_vocabulary(HOST, tags=["a"])
+
+    assert json.loads(cache_file_path().read_bytes()) == {
+        "schema_version": 1,
+        "instances": {HOST: {"tags": ["a"], "cold_start_probe_failed": False}},
+    }
+
+
+@pytest.mark.parametrize("field", ["categories", "tags", "tracker_hosts"])
+@pytest.mark.parametrize("value", [None, 3, "Movies", True, {"Movies": 1}])
+def test_a_list_field_of_another_type_reads_as_empty(
+    field: str, value: object
+) -> None:
+    _plant(json.dumps({"instances": {HOST: {field: value}}}))
+
+    assert read_instance_vocabulary(HOST) == InstanceVocabulary()
+
+
+@pytest.mark.parametrize(
+    "flag", ["cold_start_probe_failed", "cold_start_probe_succeeded"]
+)
+@pytest.mark.parametrize("value", [None, 1, "no", [0], {"a": 1}])
+def test_a_flag_of_another_type_reads_as_unset(
+    flag: str, value: object
+) -> None:
+    _plant(json.dumps({"instances": {HOST: {flag: value}}}))
+
+    assert read_instance_vocabulary(HOST) == InstanceVocabulary()
+
+
+def test_a_value_that_no_terminal_can_print_is_not_read() -> None:
+    """A lone surrogate is valid JSON, and raises once it is printed."""
+    entry = {"categories": ["\ud800", "Movies", 3, None, []]}
+    _plant(json.dumps({"instances": {HOST: entry}}))
+
+    assert read_instance_vocabulary(HOST).categories == ("Movies",)
+
+
+def test_a_write_keeps_only_well_formed_fields() -> None:
+    other = "http://seedbox.example:8080"
+    damaged = json.dumps(
+        {
+            "categories": 3,
+            "tags": ["kept", 3, "\ud800"],
+            "cold_start_probe_succeeded": "yes",
+        }
+    )
+    # Deep enough to be read, too deep to be written back.
+    _plant(
+        f'{{"instances": {{"{HOST}": {damaged}, "{other}": '
+        f'{{"unknown": {_deeply_nested(1200)}, "tags": ["b"]}}}}}}'
+    )
+
+    mark_cold_start_probe_failed(HOST)
+
+    assert json.loads(cache_file_path().read_bytes())["instances"] == {
+        HOST: {
+            "categories": [],
+            "tags": ["kept"],
+            "cold_start_probe_failed": True,
+        },
+        other: {"tags": ["b"]},
+    }
+
+
+def test_a_directory_where_the_file_should_be_is_left_alone() -> None:
+    cache_file_path().mkdir(parents=True)
+
+    merge_instance_vocabulary(HOST, categories=["Movies"])
+
+    assert read_instance_vocabulary(HOST) == InstanceVocabulary()
+    assert list(cache_file_path().parent.iterdir()) == [cache_file_path()]
+    assert cache_file_path().is_dir()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes")
+def test_a_named_pipe_where_the_file_should_be_is_not_read() -> None:
+    cache_file_path().parent.mkdir(parents=True)
+    os.mkfifo(cache_file_path())
+    read: list[InstanceVocabulary] = []
+    reader = threading.Thread(
+        target=lambda: read.append(read_instance_vocabulary(HOST)),
+        daemon=True,
+    )
+
+    reader.start()
+    reader.join(timeout=5)
+
+    assert read == [InstanceVocabulary()]
+    merge_instance_vocabulary(HOST, categories=["Movies"])
+    assert read_instance_vocabulary(HOST).categories == ("Movies",)
 
 
 # --- writing merges rather than replaces --------------------------------------
@@ -334,3 +473,77 @@ def test_write_survives_a_file_where_the_directory_should_be(
 
     assert read_instance_vocabulary(HOST) == InstanceVocabulary()
     assert (tmp_path / "qbit-ops").read_text() == "not a directory"
+
+
+def test_a_file_where_the_directory_should_be_keeps_its_mode(
+    tmp_path: Path,
+) -> None:
+    misplaced = tmp_path / "qbit-ops"
+    misplaced.write_text("not a directory")
+    misplaced.chmod(0o644)
+
+    merge_instance_vocabulary(HOST, categories=["Movies"])
+
+    assert stat.S_IMODE(misplaced.stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (0o755, 0o700),
+        (0o777, 0o700),
+        (0o750, 0o700),
+        (0o701, 0o700),
+        # Nothing is added for the owner.
+        (0o555, 0o500),
+    ],
+)
+def test_a_write_closes_an_existing_directory_to_others(
+    before: int, after: int
+) -> None:
+    directory = cache_file_path().parent
+    directory.mkdir()
+    directory.chmod(before)
+
+    merge_instance_vocabulary(HOST, categories=["Movies"])
+
+    assert stat.S_IMODE(directory.stat().st_mode) == after
+
+
+def test_a_directory_whose_mode_cannot_change_is_still_written_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory = cache_file_path().parent
+    directory.mkdir()
+    directory.chmod(0o755)
+
+    def _refused(self: Path, mode: int, **kwargs: object) -> None:
+        raise PermissionError(self)
+
+    monkeypatch.setattr(Path, "chmod", _refused)
+
+    merge_instance_vocabulary(HOST, categories=["Movies"])
+
+    assert read_instance_vocabulary(HOST).categories == ("Movies",)
+
+
+def test_two_writes_at_once_leave_a_whole_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second write lands while the first has not replaced the file."""
+    real_replace = os.replace
+    interleaved: list[bool] = []
+
+    def _second_write_first(source: str, target: str) -> None:
+        monkeypatch.setattr(os, "replace", real_replace)
+        merge_instance_vocabulary(HOST, categories=["Second" * 100])
+        interleaved.append(True)
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", _second_write_first)
+
+    merge_instance_vocabulary(HOST, categories=["First"])
+
+    assert interleaved == [True]
+    assert read_instance_vocabulary(HOST).categories == ("First",)
+    assert list(cache_file_path().parent.iterdir()) == [cache_file_path()]
