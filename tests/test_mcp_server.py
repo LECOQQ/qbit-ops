@@ -30,6 +30,7 @@ from qbit_core.errors import (
 )
 from qbit_core.qbit.client import create_qbit_client
 from qbit_core.shared.selection import STATE_FILTER_VALUES
+from qbit_ops import __version__
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     CONNECTION_VARIABLES,
@@ -264,6 +265,14 @@ def test_call_does_not_retry_a_non_recoverable_error(
         len(created) == 1
     ), "a non-recoverable error must not trigger a relogin"
     assert server._cached_client is created[0], "the cache must survive"
+
+
+def test_the_server_introduces_itself_with_the_installed_version() -> None:
+    async def greeting() -> str | None:
+        async with Client(server.server) as client:
+            return client.server_info and client.server_info.version
+
+    assert asyncio.run(greeting()) == __version__
 
 
 def test_the_server_keeps_the_http_library_from_logging_requests(
