@@ -57,6 +57,10 @@ jobs:
         # Before any project code: the attestation stored with the upload names
         # the commit of this run, which must be the tagged one.
         run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The tag input must be a release tag (vX.Y.Z)."
+            exit 1
+          fi
           if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
             echo "::error::Dispatch this workflow from the tag (--ref $TAG), not from $GITHUB_REF."
             exit 1
@@ -150,6 +154,10 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          # A dispatch by hand finishes a release that is already on PyPI:
+          # the files listed there are left as they are, the missing ones sent.
+          skip-existing: true
 
   bump-tap:
     name: Bump the Homebrew tap
@@ -195,21 +203,26 @@ jobs:
 
       - name: Point the formula at the published sdist
         # Retried, not raced: PyPI serves the upload before its JSON API
-        # lists it, and a first-attempt 404 here would mean "not
-        # published" -- which is exactly the message the script gives
-        # for a genuinely missing release.
+        # lists it. Only that outcome (75) is retried; any other failure
+        # stops at once with its own message.
         run: |
           version="$TAG"
           for _ in 1 2 3 4 5 6; do
-            if python3 source/scripts/bump_homebrew_formula.py \
-                 tap/Formula/qbit-ops.rb --version "$version"; then
-              exit 0
-            fi
-            echo "PyPI has not listed $version yet; retrying in 15s."
-            sleep 15
+            status=0
+            python3 source/scripts/bump_homebrew_formula.py \
+              tap/Formula/qbit-ops.rb --version "$version" || status=$?
+            case "$status" in
+              0) exit 0 ;;
+              75)
+                echo "PyPI has not listed $version yet; retrying in 15s."
+                sleep 15 ;;
+              *)
+                echo "::error::The formula bump failed with status $status."
+                exit "$status" ;;
+            esac
           done
           echo "::error::PyPI never listed $version after 6 attempts."
-          exit 1
+          exit 75
 
       - name: Open the bump as a pull request, merged once the tap's checks pass
         # Never pushed to the tap's main: its checks (syntax, style, install and

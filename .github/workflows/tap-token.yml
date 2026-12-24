@@ -2,10 +2,11 @@ name: Tap token
 
 # The release job bumps the Homebrew tap through a pull request opened with
 # HOMEBREW_TAP_TOKEN. A token that lost that right, or expired, would only
-# show at the next release: this probe asks the tap for a pull request it
-# must refuse for its missing head (422), which only a token allowed to open
-# pull requests reaches; 401 or 403 means the right is gone. Nothing is
-# created on the tap.
+# show at the next release: this probe asks the tap for two things it must
+# refuse as invalid (422) -- a branch on a commit that does not exist, then a
+# pull request with no head -- which only a token allowed to push and to open
+# pull requests reaches; 401 or 403 means a right is gone. Nothing is created
+# on the tap.
 
 on:
   pull_request:
@@ -21,11 +22,12 @@ permissions: {}
 
 jobs:
   probe:
-    name: The tap token can open pull requests
+    name: The tap token can push and open pull requests
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
-      - name: Ask the tap for a pull request with no head
+      - name: Ask the tap for a branch and a pull request it must refuse
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
@@ -33,15 +35,23 @@ jobs:
             echo "::error::HOMEBREW_TAP_TOKEN is not set for this run."
             exit 1
           fi
-          out=$(gh api --include -X POST repos/LECOQQ/homebrew-qbit-ops/pulls \
-            -f title=probe -f base=main -f head=probe/no-such-branch 2>&1 || true)
-          code=$(printf '%s\n' "$out" | awk '/^HTTP\//{print $2; exit}')
-          case "$code" in
-            422) echo "The token may open pull requests on the tap." ;;
-            201)
-              echo "::error::A pull request was created, which the probe never wants."
-              exit 1 ;;
-            *)
-              echo "::error::The tap answered $code: the token may not open pull requests there."
-              exit 1 ;;
-          esac
+          ask() {
+            right="$1"
+            shift
+            out=$(gh api --include -X POST "$@" 2>&1 || true)
+            code=$(printf '%s\n' "$out" | awk '/^HTTP\//{print $2; exit}')
+            case "$code" in
+              422) echo "The token may $right on the tap." ;;
+              201)
+                echo "::error::Something was created, which the probe never wants."
+                exit 1 ;;
+              *)
+                echo "::error::The tap answered $code: the token may not $right there."
+                exit 1 ;;
+            esac
+          }
+          ask push repos/LECOQQ/homebrew-qbit-ops/git/refs \
+            -f ref=refs/heads/probe/no-such-commit \
+            -f sha=0000000000000000000000000000000000000000
+          ask "open pull requests" repos/LECOQQ/homebrew-qbit-ops/pulls \
+            -f title=probe -f base=main -f head=probe/no-such-branch

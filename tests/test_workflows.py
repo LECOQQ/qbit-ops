@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 GUARD_STEP = "Require the run to start from the release tag"
 PUBLICATIONS = ("publish.yml", "publish-container.yml")
+POINT_STEP = "Point the formula at the published sdist"
 
 
 # A `run:` key opens a step either as its own line or right after the `- `
@@ -43,6 +44,17 @@ def _run_script(job: str, step_name: str) -> str:
     lines = step.split("        run: |\n", 1)[1].splitlines()
     body = [line[10:] for line in lines if line.startswith(" " * 10)]
     return "\n".join(body)
+
+
+def _step_script(workflow: str, step_name: str) -> str:
+    """Return the script of the named step, whichever job holds it."""
+    holders = [
+        job
+        for job in _jobs(_read(workflow)).values()
+        if f"- name: {step_name}\n" in job
+    ]
+    assert len(holders) == 1, step_name
+    return _run_script(holders[0], step_name)
 
 
 def _run(script: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -70,6 +82,112 @@ def test_a_publication_refuses_a_run_that_does_not_start_from_the_tag(
     assert from_main.returncode == 1, from_main.stdout
     assert from_other_tag.returncode == 1
     assert from_tag.returncode == 0, from_tag.stdout
+
+
+@pytest.mark.parametrize(
+    ("tag", "ref"),
+    [
+        ("", "refs/heads/main"),
+        ("", "refs/tags/"),
+        ("main", "refs/tags/main"),
+        ("v1.2", "refs/tags/v1.2"),
+        ("v1.2.3-rc1", "refs/tags/v1.2.3-rc1"),
+        ("v1.2.3\nmain", "refs/tags/v1.2.3\nmain"),
+    ],
+)
+def test_the_pypi_publication_refuses_a_run_without_a_release_tag(
+    tag: str, ref: str
+) -> None:
+    job = _jobs(_read("publish.yml"))["build"]
+    script = _run_script(job, GUARD_STEP)
+
+    assert _run(script, TAG=tag, GITHUB_REF=ref).returncode == 1
+
+
+def test_a_publication_by_hand_skips_the_files_already_on_pypi() -> None:
+    job = _jobs(_read("publish.yml"))["publish"]
+
+    assert "\n          skip-existing: true\n" in job
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected", "attempts"),
+    [
+        (["0"], 0, 1),
+        (["75", "75", "0"], 0, 3),
+        (["75"] * 6, 75, 6),
+        (["1"], 1, 1),
+        (["2"], 2, 1),
+        (["75", "1"], 1, 2),
+    ],
+)
+def test_the_tap_bump_retries_only_a_release_pypi_does_not_list_yet(
+    tmp_path: Path, statuses: list[str], expected: int, attempts: int
+) -> None:
+    script = _step_script("publish.yml", POINT_STEP)
+    (tmp_path / "statuses").write_text("\n".join(statuses) + "\n")
+    _fake(
+        tmp_path,
+        "python3",
+        'echo x >> "$FOLDER/calls"\n'
+        'exit "$(sed -n "$(wc -l < "$FOLDER/calls")p" "$FOLDER/statuses")"',
+    )
+    _fake(tmp_path, "sleep", "exit 0")
+
+    # The runner's default shell: `bash -eo pipefail`.
+    result = _run(
+        f"cd '{tmp_path}'\nset -eo pipefail\n{script}",
+        PATH=f"{tmp_path}:/usr/bin:/bin",
+        FOLDER=str(tmp_path),
+        TAG="v1.2.3",
+        GITHUB_OUTPUT=str(tmp_path / "output"),
+    )
+
+    assert result.returncode == expected, result.stdout
+    assert len((tmp_path / "calls").read_text().split()) == attempts
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected", "asked"),
+    [
+        (["422", "422"], 0, 2),
+        (["403", "422"], 1, 1),
+        (["401", "422"], 1, 1),
+        (["422", "403"], 1, 2),
+        (["201", "422"], 1, 1),
+        (["", "422"], 1, 1),
+    ],
+)
+def test_the_token_probe_needs_both_the_push_and_the_pull_request_right(
+    tmp_path: Path, answers: list[str], expected: int, asked: int
+) -> None:
+    script = _step_script(
+        "tap-token.yml",
+        "Ask the tap for a branch and a pull request it must refuse",
+    )
+    (tmp_path / "answers").write_text("\n".join(answers) + "\n")
+    _fake(
+        tmp_path,
+        "gh",
+        'echo "$*" >> "$FOLDER/calls"\n'
+        'code="$(sed -n "$(wc -l < "$FOLDER/calls")p" "$FOLDER/answers")"\n'
+        '[ -z "$code" ] || printf "HTTP/2.0 %s x\\r\\n" "$code"\n'
+        "exit 1",
+    )
+
+    result = _run(
+        f"set -eo pipefail\n{script}",
+        PATH=f"{tmp_path}:/usr/bin:/bin",
+        FOLDER=str(tmp_path),
+        GH_TOKEN="UNMISTAKABLE-token",
+    )
+
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert result.returncode == expected, result.stdout
+    assert len(calls) == asked
+    assert "git/refs" in calls[0]
+    assert f"sha={'0' * 40}" in calls[0]
+    assert "UNMISTAKABLE" not in "".join(calls) + result.stdout
 
 
 @pytest.mark.parametrize("name", PUBLICATIONS)
