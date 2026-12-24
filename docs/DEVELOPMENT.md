@@ -88,6 +88,13 @@ The same gates as `make check-fast`, then every hermetic test and the
 complete TUI suite. Never touches Docker. This is exactly what CI (`make ci`) runs on
 every push and pull request -- run it before you push.
 
+CI also has a Windows job, on the oldest supported Python: the gates of
+`make check-fast` except ShellCheck and the agent checks, with the types of
+`tests/` left to Linux, then a written list of tests and `qbit-ops --help`.
+Much of the rest of the suite assumes POSIX file modes, links or shell
+scripts. The list is in `ci.yml`: a new test file runs on Windows only once
+it is added there.
+
 The hermetic suites run in parallel (`pytest -n auto`). The Docker
 targets below deliberately do not: they drive one shared disposable
 container, so concurrent workers would collide on its ports and

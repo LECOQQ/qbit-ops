@@ -42,8 +42,10 @@ pipx install "qbit-ops[mcp]"
 
 ## 🪟 On Windows
 
-Windows is supported with Python 3.12 or newer. CI runs on Linux only:
-nothing in this section has been verified on a real Windows machine.
+Windows is supported with Python 3.12 or newer. CI runs on Windows with
+Python 3.12: lint and type checks, part of the test suite, writing the
+connection file included, and `qbit-ops --help`. The steps below have not
+been tried by hand on a real Windows machine.
 
 Install [from PyPI](#-from-pypi), with `uv` or `pipx`, then in
 PowerShell:
