@@ -137,6 +137,65 @@ def test_the_installer_check_runs_wherever_the_image_check_runs() -> None:
     assert "run: make check-install-script" in jobs["installer"]
 
 
+# The gates of `make check-fast` the Windows job does not run as written:
+# `sync` is its install step, the other two run on Linux only.
+NOT_ON_WINDOWS = {"sync", "check-shell", "check-agents"}
+WINDOWS_GATES = {
+    "lint": "poetry run ruff check demo scripts src tests",
+    "format-check": "poetry run black --check demo scripts src tests",
+    "typecheck": "poetry run pyright src scripts demo",
+    "check-version": "python scripts/check_version_sync.py",
+    "check-versions": "python scripts/check_tool_versions.py",
+    "check-docs": "python scripts/check_doc_links.py",
+    "check-translation": "python scripts/check_readme_translation.py",
+    "check-ai": "python scripts/check_ai_hygiene.py",
+}
+
+
+def test_a_gate_added_to_make_reaches_the_windows_job() -> None:
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    targets = re.search(r"^CHECK_TARGETS := (.+)$", makefile, re.M)
+    job = _jobs(_read("ci.yml"))["windows"]
+
+    assert targets
+    assert set(targets.group(1).split()) - NOT_ON_WINDOWS == set(WINDOWS_GATES)
+    lines = {line.strip() for line in job.splitlines()}
+    assert set(WINDOWS_GATES.values()) <= lines
+
+
+def test_every_test_listed_for_windows_exists() -> None:
+    """A renamed test would only fail on the Windows runner otherwise."""
+    job = _jobs(_read("ci.yml"))["windows"]
+    listed = re.findall(r"^ +\"?(tests/[^\"\n]+)\"?$", job, re.M)
+
+    assert listed
+    assert len(listed) == len(set(listed))
+    for entry in listed:
+        name, _, node = entry.partition("::")
+        source = (REPO_ROOT / name).read_text(encoding="utf-8")
+        if node:
+            name = node.partition("[")[0]
+            assert re.search(rf"^(async )?def {name}\(", source, re.M), entry
+
+
+def test_the_windows_job_runs_the_oldest_supported_python(
+    tmp_path: Path,
+) -> None:
+    job = _jobs(_read("ci.yml"))["windows"]
+    step = job.split("- name: Read the oldest supported Python", 1)[1]
+    script = re.search(r"^        run: (.+)$", step, re.M)
+    assert script
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    oldest = re.search(r'^python = "\^([\d.]+)"$', pyproject, re.M)
+    assert oldest
+
+    output = tmp_path / "output"
+    _run(f"cd '{REPO_ROOT}'\n{script.group(1)}", GITHUB_OUTPUT=str(output))
+
+    assert output.read_text() == f"version={oldest.group(1)}\n"
+    assert "python-version: ${{ steps.python.outputs.version }}" in job
+
+
 def test_the_published_image_is_tried_before_the_login_and_the_push() -> None:
     job = _jobs(_read("publish-container.yml"))["publish-container"]
     trial = job.index("- name: Try the image before pushing it")
@@ -340,7 +399,7 @@ def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:
     aggregate = _jobs(_read("ci.yml"))["check-required"]
 
     assert "name: Check\n" in aggregate
-    assert "needs: [check, workflows, secrets, site]" in aggregate
+    assert "needs: [check, windows, workflows, secrets, site]" in aggregate
 
 
 def test_the_aggregate_check_fails_unless_every_job_succeeded() -> None:
