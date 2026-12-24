@@ -93,6 +93,9 @@ def _client() -> Any:
         if _refused_login is not None:
             raise _refused_login.with_traceback(None)
         if _cached_client is None:
+            from qbit_core.features.trackers import (
+                make_control_characters_visible,
+            )
             from qbit_ops.app_services import create_qbit_client
             from qbit_ops.config import take_ignored_connection_warning
 
@@ -105,7 +108,9 @@ def _client() -> Any:
                 # stdout carries the protocol: a warning goes to stderr.
                 warning = take_ignored_connection_warning()
                 if warning:
-                    print(f"qbit-ops: {warning}", file=sys.stderr)
+                    # A directory name can carry control characters.
+                    shown = make_control_characters_visible(warning)
+                    print(f"qbit-ops: {shown}", file=sys.stderr)
         return _cached_client
 
 

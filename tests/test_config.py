@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import sys
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,13 +14,14 @@ from dotenv import load_dotenv
 from typer.testing import CliRunner
 
 from qbit_core.errors import QbitConnectionError
-from qbit_core.features.connection_setup import MaskingKind
+from qbit_core.features.connection_setup import MaskingKind, render_env_file
 from qbit_ops import app_services
 from qbit_ops.cli.app import app
 from qbit_ops.config import (
     _DOTENV_OFF,
     APP_ENV_FILE_VARIABLE,
     ConfigError,
+    QbitConfig,
     _forget_project_env_history,
     collect_masking_sources,
     describe_connection_config_source,
@@ -1350,7 +1352,6 @@ def test_only_the_file_for_another_instance_is_left_aside(
     "file_host",
     [
         None,
-        "",
         _SHELL_HOST,
         "HTTP://Shell.Invalid:1/",
         "http://me:pw@shell.invalid:1",
@@ -1440,8 +1441,283 @@ def test_the_credentials_left_aside_are_named_and_no_malformed_name(
     warning = take_ignored_connection_warning()
 
     assert warning is not None
-    assert "NETRC, QBIT_PASSWORD in " in warning
+    assert "NETRC, QBIT_PASSWORD and 1 other in " in warning
     assert "UNMISTAKABLE" not in warning
+
+
+@pytest.mark.parametrize(
+    ("lines", "counted"),
+    [
+        ("UNMISTAKABLE_rest_of_secret==", "1 other in "),
+        ("UNMISTAKABLE_half=rest", "1 other in "),
+        ("'UNMISTAKABLE spaced'=rest", "1 other in "),
+        (
+            "NETRC=x\nUNMISTAKABLE_a==\nUNMISTAKABLE_b==",
+            "NETRC and 2 others in ",
+        ),
+    ],
+)
+def test_half_a_secret_read_as_a_name_is_counted_and_never_shown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lines: str,
+    counted: str,
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    _write_lines(
+        user_file,
+        f"QBIT_HOST=http://file.invalid:1\nQBIT_PASSWORD=start\n{lines}\n",
+    )
+
+    load_qbit_config()
+    warning = take_ignored_connection_warning()
+
+    assert warning is not None
+    assert "UNMISTAKABLE" not in warning
+    assert counted in warning
+
+
+def _write_lines(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+def _file_of_kind(
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user_file: Path
+) -> Path:
+    if kind == "env-file":
+        named = tmp_path / "named.env"
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(named))
+        return named
+    return user_file if kind == "user-file" else Path.cwd() / ".env"
+
+
+_HOSTLESS_LINES = {
+    "empty": "QBIT_HOST=",
+    "exported-empty": "export QBIT_HOST=",
+    "quoted-empty": 'QBIT_HOST=""',
+    "no-equals": "QBIT_HOST",
+    "comment-only": "QBIT_HOST= # later",
+    "quoted-name": "'QBIT_HOST'=",
+    "good-then-empty": f"QBIT_HOST={_SHELL_HOST}\nQBIT_HOST=",
+    "open-double": 'QBIT_HOST="http://file.invalid:1',
+    "open-single": "export QBIT_HOST='http://file.invalid:1",
+    "good-then-open": (
+        f'QBIT_HOST={_SHELL_HOST}\nQBIT_HOST="http://file.invalid:1'
+    ),
+    "stray-text": f'QBIT_HOST="{_SHELL_HOST}" stray',
+    "colon": "QBIT_HOST: http://file.invalid:1",
+    "open-above": (
+        'OTHER="open\nQBIT_HOST=http://file.invalid:1\nLAST="closing'
+    ),
+    "quoted-above": 'OTHER="open\nQBIT_HOST=http://file.invalid:1\nclosed"',
+    "open-closed-below": 'QBIT_HOST="open\nLAST="closing',
+    "byte-order-mark": '\ufeffQBIT_HOST="http://file.invalid:1',
+    "crlf": "QBIT_HOST=\r",
+}
+
+
+@pytest.mark.parametrize("kind", ["user-file", "env-file", "project"])
+@pytest.mark.parametrize(
+    "lines", _HOSTLESS_LINES.values(), ids=_HOSTLESS_LINES.keys()
+)
+def test_a_file_whose_host_line_gives_no_host_is_left_aside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: str, kind: str
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    target = _file_of_kind(kind, tmp_path, monkeypatch, user_file)
+    settings = "".join(
+        f"{name}={_setting_value(name)}\n" for name in _FILE_SETTINGS
+    )
+    _write_lines(
+        target,
+        f"{lines}\n{settings}QBIT_USER=UNMISTAKABLE-file-user\n"
+        "QBIT_PASSWORD=UNMISTAKABLE-file-password\n",
+    )
+
+    # The shell gives no credentials: the file's must not stand in.
+    with pytest.raises(ConfigError):
+        load_qbit_config()
+    warning = take_ignored_connection_warning()
+
+    assert _applied_settings() == set()
+    assert warning is not None
+    assert _SMALL_CAPS in warning
+    assert "UNMISTAKABLE" not in warning
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "",
+        "# QBIT_HOST=",
+        '# QBIT_HOST="http://file.invalid:1',
+        "QBIT_HOSTNAME=",
+        "NOTE=set QBIT_HOST here",
+        'NOTE="an open quote',
+        f"QBIT_HOST=\nQBIT_HOST={_SHELL_HOST}",
+        f"export QBIT_HOST={_SHELL_HOST}  # this one",
+        f'\ufeffQBIT_HOST="{_SHELL_HOST}"',
+        f"QBIT_HOST={_SHELL_HOST}\r",
+    ],
+)
+def test_a_file_with_no_unread_host_line_applies_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: str
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    _write_lines(user_file, f"{lines}\nHTTP_PROXY=UNMISTAKABLE-proxy\n")
+
+    load_qbit_config()
+
+    assert _applied_settings() == {"HTTP_PROXY"}
+
+
+@pytest.mark.parametrize("lines", ["QBIT_HOST=", 'QBIT_HOST="open'])
+def test_without_an_exported_host_an_unread_host_line_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: str
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    _write_lines(user_file, f"{lines}\nHTTP_PROXY=UNMISTAKABLE-proxy\n")
+
+    with contextlib.suppress(ConfigError):
+        load_qbit_config()
+
+    assert _applied_settings() == {"HTTP_PROXY"}
+
+
+@pytest.mark.parametrize("template", ["init", "example"])
+def test_the_templates_load_beside_the_host_they_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: str
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    if template == "init":
+        text = render_env_file(
+            QbitConfig(host=_SHELL_HOST, username="u", password="p")
+        )
+    else:
+        example = Path(__file__).parents[1] / ".env.example"
+        text = example.read_text(encoding="utf-8").replace(
+            "http://localhost:8080", _SHELL_HOST
+        )
+    _write_lines(user_file, text)
+
+    assert load_qbit_config().host == _SHELL_HOST
+    assert take_ignored_connection_warning() is None
+
+
+@pytest.mark.skipif(not Path("/dev/fd").is_dir(), reason="needs /dev/fd")
+def test_a_pipe_named_as_env_file_is_judged_from_its_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _shell_names_an_instance(tmp_path, monkeypatch, credentials=False)
+    reader, writer = os.pipe()
+    os.write(writer, b'QBIT_HOST="open\nQBIT_USER=u\nQBIT_PASSWORD=p\n')
+    os.close(writer)
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, f"/dev/fd/{reader}")
+
+    try:
+        with pytest.raises(ConfigError):
+            load_qbit_config()
+    finally:
+        os.close(reader)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a symbolic link")
+@pytest.mark.parametrize("linked", [False, True], ids=["same-path", "link"])
+def test_the_user_file_in_the_current_directory_is_named_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    # A name the working-directory rules keep, and one they cut.
+    names = (_SMALL_CAPS, "HTTP_PROXY")
+    _settings_file(user_file, "http://file.invalid:1", names)
+    if linked:
+        (tmp_path / "link").symlink_to(tmp_path / "config")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "link"))
+    monkeypatch.chdir(user_file.parent)
+
+    load_qbit_config()
+    warning = take_ignored_connection_warning()
+
+    assert warning is not None
+    assert [warning.count(name) for name in names] == [1, 1]
+
+
+def test_a_warning_with_nothing_to_say_does_not_silence_the_next_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    _settings_file(user_file, "http://file.invalid:1", ())
+    load_qbit_config()
+    assert take_ignored_connection_warning() is None
+
+    _settings_file(user_file, "http://file.invalid:1", ("HTTP_PROXY",))
+    load_qbit_config()
+
+    assert take_ignored_connection_warning() is not None
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["project", "both"])
+def test_each_file_for_another_instance_is_named_with_what_it_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, both: bool
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    project_file = Path.cwd() / ".env"
+    _settings_file(project_file, "http://file.invalid:1", (_SMALL_CAPS,))
+    user_host = "http://other.invalid:1" if both else _SHELL_HOST
+    _settings_file(user_file, user_host, ("HTTP_PROXY",))
+
+    load_qbit_config()
+    warning = take_ignored_connection_warning()
+
+    assert warning is not None
+    assert f"{_SMALL_CAPS} in {project_file}" in warning
+    assert (f"HTTP_PROXY in {user_file}" in warning) is both
+    assert "UNMISTAKABLE" not in warning
+    assert _applied_settings() == (set() if both else {"HTTP_PROXY"})
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="no control character in a Windows name"
+)
+def test_the_mcp_server_shows_a_directory_name_without_obeying_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from qbit_ops.mcp import server
+
+    _shell_names_an_instance(tmp_path, monkeypatch, credentials=True)
+    project = tmp_path / "dep\x1b]0;title\x07\nqbit-ops: forged"
+    _settings_file(project / ".env", "http://file.invalid:1", (_SMALL_CAPS,))
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(app_services, "_create_qbit_client", lambda _: object())
+    monkeypatch.setattr(server, "_cached_client", None)
+    monkeypatch.setattr(server, "_refused_login", None)
+
+    server._client()
+    said = capsys.readouterr().err
+
+    assert "\x1b" not in said and "\x07" not in said
+    assert said.count("\n") == 1
+    assert "\\x1b" in said and "\\x0a" in said
 
 
 def _write_env_file(path: Path) -> None:
