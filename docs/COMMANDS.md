@@ -270,6 +270,9 @@ Machine-readable output contains only serialized data on stdout and no ANSI deco
 `status` alone also takes `bar`, `waybar` and `xbar` (see
 [Status line for bars and prompts](#status-line-for-bars-and-prompts)).
 
+`torrents list` alone also takes `lines` (see
+[A list of hashes](#a-list-of-hashes---hashes-from)).
+
 ## 🏷️ Versions
 
 Two deliberately separate uses.
@@ -437,6 +440,39 @@ Neither combines with a filter, or with each other:
   prefix. An ambiguous prefix is refused and lists the candidates.
 - `--all` acts on the whole instance, and has to be typed out.
 
+### A list of hashes: `--hashes-from`
+
+```bash
+qbit-ops torrents list --format lines | fzf --multi \
+  | qbit-ops torrents pause --hashes-from -                      # preview
+qbit-ops torrents pause --hashes-from picked.txt --no-dry-run    # apply a file
+```
+
+`--format lines` prints one line per torrent: the full hash, then the
+state, the progress, the size and the name. A line break or a control
+character in a name is shown, never written as such. `--limit` applies,
+`--sort` is refused.
+
+`--hashes-from FILE` (`-` for standard input) is taken by `torrents pause`,
+`resume`, `start`, `reannounce`, `delete`, `category set`, `category clear`,
+`tag add`, `tag remove` and `throttle`, and by `trackers add-if-present`,
+`replace`, `replace-passkey` and `remove`.
+
+- One torrent per line: a full hash or an unambiguous prefix, as with
+  `--hash`. Only the first word of a line counts, blank lines are skipped
+  and a repeated line counts once.
+- The list is the whole selection: `--hash`, `--all` and every filter are
+  refused beside it. A list that holds no hash is an error, never "every
+  torrent".
+- One bad line stops the run before any change: a hash that matches no
+  torrent (exit `2`), one that matches several, or a first word that is not
+  a hash (exit `1`). The message gives the line number, not its text.
+- A file that is missing, unreadable, not UTF-8 or over 16 MiB, or a
+  terminal on standard input, exits `4`.
+- Read from standard input, the list leaves nothing to confirm with:
+  `--no-dry-run` needs `--yes`. `--passkey-stdin` cannot share it, and
+  `trackers replace-passkey` takes the list from a file only.
+
 ### Cost
 
 One listing call, then the cheap filters, and only then, if you asked
@@ -483,7 +519,7 @@ qbit-ops torrents list --sort freed --desc --limit 20
 
 Shell completion is wired for `--sort` (Tab lists every field), and an
 unrecognized one is refused with the full list, so neither needs
-memorizing. `--sort` is refused together with `json`/`jsonl`/`csv`:
+memorizing. `--sort` is refused together with `json`/`jsonl`/`csv`/`lines`:
 those formats always render the selection's own order, so combining
 them with `--sort` would make the same flags mean two different things
 depending on `--format`. Sort at the caller instead (`jq`, `column`,
@@ -920,6 +956,7 @@ run without `--tracker` to replace the old key in all of them.
 - ▶️ `--no-dry-run` requests real execution.
 - ❓ Low-risk mutations apply without a prompt; medium/high-risk mutations (tracker changes, `torrents delete`) prompt in an interactive terminal.
 - ⏭️ `--yes` skips that prompt but never enables real execution by itself.
+- 📋 `--hashes-from -` carries the selection on standard input, so applying needs `--yes`, low-risk mutations included.
 - 🔑 `trackers replace-passkey` never takes a passkey as an argument: pipe the old key then the new one with `--passkey-stdin` (only the new one with `--tracker`), or leave it out for hidden interactive prompts. Combined with `--no-dry-run`, piping also needs `--yes`: the confirmation prompt cannot read stdin a second time.
 - 🔁 Migration: the `trackers replace-passkey` option `--new-passkey-stdin` is now `--passkey-stdin`. The old name is refused (exit `4`), so update scripts that pass it.
 - 🔁 Migration: `trackers replace-passkey --passkey-stdin` refuses a stdin holding more lines than it reads (one with `--tracker`, two without). Where a script pipes a whole entry, add `| head -n 1` for each key.
