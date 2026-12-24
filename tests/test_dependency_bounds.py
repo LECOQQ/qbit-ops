@@ -41,6 +41,8 @@ def _holds_floor(spec: SpecifierSet, floor: str) -> bool:
         ("qbittorrent-api", "2026.5.3"),
         # `PYTHON_DOTENV_DISABLED`, read by `qbit_ops.config`.
         ("python-dotenv", "1.2.0"),
+        # `MCPServer`, and an unexpected failure answered without its text.
+        ("mcp", "2.1.0"),
     ],
 )
 def test_runtime_dependency_floor(package: str, floor: str) -> None:
