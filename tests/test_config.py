@@ -23,6 +23,7 @@ from qbit_ops.config import (
     _DOTENV_OFF,
     APP_ENV_FILE_VARIABLE,
     ConfigError,
+    MissingVariablesError,
     QbitConfig,
     WithheldCredentialsError,
     _forget_project_env_history,
@@ -2200,6 +2201,131 @@ def test_a_try_keeps_the_settings_when_the_named_file_cannot_be_reached(
         folder.chmod(0o700)
 
     assert _settings_state() == in_use
+
+
+@pytest.mark.usefixtures("windows_environment")
+def test_a_try_gives_back_a_setting_of_any_spelling_under_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY", "HTTPS_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}no_proxy=old\nHttps_Proxy=proxy\n")
+    load_qbit_config()
+    in_use = _settings_state()
+
+    with settings_for_a_try("http://a.invalid"):
+        assert os.environ.get("NO_PROXY") == "old"
+    assert _settings_state() == in_use
+
+    with settings_for_a_try("http://b.invalid"):
+        assert os.environ.get("NO_PROXY") is None
+    assert _settings_state() == in_use
+
+
+@pytest.mark.usefixtures("windows_environment")
+def test_a_reference_reads_no_file_setting_of_before_under_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}no_proxy=old\n")
+    load_qbit_config()
+    _write_lines(
+        user_file,
+        "QBIT_HOST=http://a.invalid\nQBIT_USER=u\n"
+        "QBIT_PASSWORD=p-${NO_PROXY}\n",
+    )
+
+    assert load_qbit_config().password == "p-"
+
+
+@pytest.mark.usefixtures("windows_environment")
+def test_a_name_spelled_anew_takes_its_new_value_under_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}no_proxy=old\n")
+    load_qbit_config()
+    _write_lines(user_file, f"{_A}No_Proxy=new\n")
+    load_qbit_config()
+
+    assert os.environ.get("NO_PROXY") == "new"
+
+
+@pytest.mark.usefixtures("windows_environment")
+def test_the_first_spelling_of_a_name_wins_under_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}no_proxy=first\nNO_PROXY=second\n")
+
+    for _ in range(2):
+        load_qbit_config()
+        assert os.environ.get("NO_PROXY") == "first"
+
+
+@pytest.mark.usefixtures("windows_environment")
+def test_a_load_during_a_try_brings_back_no_spelling_under_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "NO_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}no_proxy=old\n")
+    load_qbit_config()
+
+    with without_settings_of_another_instance("http://b.invalid"):
+        _write_lines(user_file, f"{_A}NO_PROXY=new\n")
+        load_qbit_config()
+        assert os.environ.get("NO_PROXY") is None
+
+    assert os.environ.get("NO_PROXY") == "new"
+
+
+@pytest.mark.usefixtures("windows_environment")
+def test_no_file_chooses_the_file_in_lower_case_under_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, APP_ENV_FILE_VARIABLE)
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    other = tmp_path / "other.env"
+    _write_lines(other, _B)
+    _write_lines(user_file, f"{_A}qbit_ops_env_file={other}\n")
+
+    hosts = [load_qbit_config().host for _ in range(3)]
+
+    assert hosts == ["http://a.invalid"] * 3
+
+
+@pytest.mark.usefixtures("windows_environment")
+def test_a_connection_name_in_lower_case_is_never_written_under_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(
+        user_file,
+        "qbit_host=http://a.invalid\nQBIT_USER=u\nQBIT_PASSWORD=p\n",
+    )
+
+    for _ in range(2):
+        with pytest.raises(MissingVariablesError):
+            load_qbit_config()
+        assert "QBIT_HOST" not in os.environ
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="one name there")
+def test_two_spellings_stay_two_variables_where_names_have_a_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_from_unset(monkeypatch, "no_proxy", "NO_PROXY")
+    user_file = _user_file_alone(tmp_path, monkeypatch)
+    _write_lines(user_file, f"{_A}no_proxy=first\nNO_PROXY=second\n")
+
+    for _ in range(2):
+        load_qbit_config()
+        assert os.environ.get("no_proxy") == "first"
+        assert os.environ.get("NO_PROXY") == "second"
 
 
 def test_one_thread_at_a_time_loads_the_files(
