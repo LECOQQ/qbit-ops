@@ -63,6 +63,8 @@ from qbit_core.features.status import (
     snapshot_to_json_dict,
 )
 from qbit_core.features.torrent_import import (
+    AddOutcome,
+    TorrentAddPlan,
     TorrentImportPlan,
     TorrentImportResult,
 )
@@ -2560,6 +2562,141 @@ def import_result_to_dict(
         "duplicates": len(plan.duplicate_hashes),
         "invalid": len(plan.invalid_entries),
         "results": results,
+    }
+
+
+def torrent_add_summary_rows(
+    plan: TorrentAddPlan,
+    *,
+    status: MutationStatus,
+    category: str | None,
+    tags: Sequence[str],
+    stopped: bool,
+) -> dict[str, Any]:
+    """Build `print_summary` rows for a `torrents add` plan."""
+    shown_category = "(none)"
+    if category is not None:
+        shown_category = (
+            category
+            if plan.category_exists
+            else f"{category} (does not exist yet)"
+        )
+    save_path = "unknown"
+    if plan.save_path is not None:
+        save_path = f"{plan.save_path} ({plan.save_path_from})"
+    return {
+        "sources": len(plan.sources),
+        "to add": len(plan.ready),
+        "already present": len(plan.present),
+        "state": "stopped" if stopped else "started",
+        "save_path": save_path,
+        "category": shown_category,
+        "tags": ", ".join(tags) if tags else "(none)",
+        "status": status,
+    }
+
+
+def torrent_add_confirmation_message(plan: TorrentAddPlan) -> str:
+    return f"Add {len(plan.ready)} torrent(s)?"
+
+
+def _torrent_add_statuses(
+    plan: TorrentAddPlan, outcomes: Sequence[AddOutcome]
+) -> dict[int, str]:
+    return {
+        **dict.fromkeys((s.position for s in plan.sources), "to add"),
+        **dict.fromkeys(plan.present, "already present"),
+        **{o.position: o.status for o in outcomes},
+    }
+
+
+def print_torrent_add_sources(
+    plan: TorrentAddPlan, outcomes: Sequence[AddOutcome]
+) -> None:
+    """List each source by name or host, never by its link."""
+    statuses = _torrent_add_statuses(plan, outcomes)
+    print_table(
+        "Sources",
+        ["#", "Type", "Name or host", "Hash", "Size", "Status"],
+        [
+            [
+                str(source.position),
+                source.kind,
+                source.name or source.host or "(name not shown)",
+                source.info_hash or UNKNOWN_METRIC_LABEL,
+                _format_optional_bytes(source.size),
+                statuses[source.position],
+            ]
+            for source in plan.sources
+        ],
+        fold_columns={"Name or host"},
+    )
+
+
+def print_torrent_add_outcome(
+    plan: TorrentAddPlan, outcomes: Sequence[AddOutcome]
+) -> None:
+    """Say what was not confirmed, and what a URL still has to deliver."""
+    for outcome in outcomes:
+        if outcome.status == "failed":
+            err_console.print(
+                literal(
+                    f"argument {outcome.position}: {outcome.message}",
+                    "bold red",
+                )
+            )
+        elif outcome.status == "pending":
+            err_console.print(
+                literal(
+                    f"argument {outcome.position}: accepted, not added yet "
+                    "by qBittorrent.",
+                    "yellow",
+                )
+            )
+    if any(outcome.status == "sent" for outcome in outcomes):
+        err_console.print(
+            "qBittorrent downloads a URL itself: check `torrents list` to "
+            "see it arrive."
+        )
+
+
+def torrent_add_to_dict(
+    plan: TorrentAddPlan,
+    outcomes: Sequence[AddOutcome],
+    *,
+    dry_run: bool,
+    category: str | None,
+    tags: Sequence[str],
+    stopped: bool,
+) -> dict[str, Any]:
+    """Build the `torrents add --format json` payload, without any link."""
+    statuses = _torrent_add_statuses(plan, outcomes)
+    messages = {o.position: o.message for o in outcomes if o.message}
+    sources: list[dict[str, Any]] = []
+    for source in plan.sources:
+        entry: dict[str, Any] = {
+            "position": source.position,
+            "type": source.kind,
+            "name": source.name,
+            "host": source.host,
+            "hash": source.info_hash,
+            "size": source.size,
+            "status": statuses[source.position].replace(" ", "_"),
+        }
+        if source.position in messages:
+            entry["message"] = messages[source.position]
+        sources.append(entry)
+    return {
+        "dry_run": dry_run,
+        "category": category,
+        "category_exists": plan.category_exists,
+        "save_path": plan.save_path,
+        "save_path_from": plan.save_path_from,
+        "tags": list(tags),
+        "stopped": stopped,
+        "to_add": len(plan.ready),
+        "already_present": len(plan.present),
+        "sources": sources,
     }
 
 

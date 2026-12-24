@@ -87,8 +87,10 @@ _FROZEN_SURFACE: dict[str, str] = {
         StatusGlance UnreadableStatusError read_status_glance
     """,
     "qbit_core.features.torrent_import": """
-        TorrentImportError TorrentImportPlan TorrentImportResult
-        apply_torrent_import plan_torrent_import
+        AddOutcome AddSource TorrentAddPlan TorrentImportError
+        TorrentImportPlan TorrentImportResult apply_torrent_add
+        apply_torrent_import parse_add_sources plan_torrent_add
+        plan_torrent_import
     """,
     "qbit_core.features.torrents": """
         BulkHashActionResult BulkTorrentActionPlan CategoryNotFoundError

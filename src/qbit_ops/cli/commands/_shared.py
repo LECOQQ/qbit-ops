@@ -35,6 +35,7 @@ CLI_COMMAND_PATH: dict[MutationOperation, str] = {
     MutationOperation.TORRENTS_REANNOUNCE: "torrents reannounce",
     MutationOperation.TORRENTS_DELETE: "torrents delete",
     MutationOperation.TORRENTS_IMPORT: "torrents import",
+    MutationOperation.TORRENTS_ADD: "torrents add",
     MutationOperation.TORRENTS_CATEGORY_SET: "torrents category set",
     MutationOperation.TORRENTS_CATEGORY_CLEAR: "torrents category clear",
     MutationOperation.TORRENTS_TAG_ADD: "torrents tag add",

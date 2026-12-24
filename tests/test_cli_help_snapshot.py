@@ -89,6 +89,7 @@ GROUP_SUBCOMMAND_NAMES = {
         "delete",
         "throttle",
         "import",
+        "add",
         "category",
         "tag",
     },
@@ -141,6 +142,15 @@ REPRESENTATIVE_COMMAND_OPTIONS: dict[str, set[str]] = {
         "--skip-existing",
         "--format",
     },
+    "torrents add": {
+        "--dry-run",
+        "--yes",
+        "--save-path",
+        "--category",
+        "--tag",
+        "--stopped",
+        "--format",
+    },
     "trackers add-if-present": {"--source", "--target", "--dry-run"},
     "trackers list": {
         "--format",
@@ -173,9 +183,9 @@ def _assert_clean_help(result) -> None:
     assert "Usage:" in result.output
 
 
-def test_exit_code_table_covers_exactly_thirty_five_commands() -> None:
+def test_exit_code_table_covers_exactly_thirty_six_commands() -> None:
     """Lock the current command-tree size so a silent drop is visible."""
-    assert len(EXIT_CODE_TABLE) == 35
+    assert len(EXIT_CODE_TABLE) == 36
 
 
 def test_docs_command_tree_lists_every_registered_command() -> None:

@@ -40,6 +40,7 @@ qbit-ops
 │   ├── delete
 │   ├── throttle
 │   ├── import
+│   ├── add
 │   ├── category
 │   │   ├── set
 │   │   └── clear
@@ -243,6 +244,7 @@ Machine-readable output contains only serialized data on stdout and no ANSI deco
 | `torrents inspect` | ✅ | ✅ | ✅ | -- |
 | `torrents search` | ✅ | ✅ | ✅ | ✅ |
 | `torrents import` | ✅ | ✅ | -- | -- |
+| `torrents add` | ✅ | ✅ | -- | -- |
 | `torrents pause` | ✅ | ✅ | -- | -- |
 | `torrents resume` | ✅ | ✅ | -- | -- |
 | `torrents start` | ✅ | ✅ | -- | -- |
@@ -1004,6 +1006,44 @@ qbit-ops torrents import archive.zip --no-dry-run --yes   # actually import
   qBittorrent refuses or leaves pending any torrent of the import, or
   any invalid file was found -- even in dry-run, so a broken input is
   visible before `--yes` is ever used.
+
+## ➕ Adding magnets, URLs and files
+
+`torrents add SOURCE...` takes magnet links, `http` or `https` URLs and
+`.torrent` files, in any mix. A magnet link or a URL is handed to
+qBittorrent as given: qbit-ops never downloads it. A file is added as
+`torrents import` adds it.
+
+```bash
+qbit-ops torrents add 'magnet:?xt=urn:btih:...'                  # preview
+qbit-ops torrents add ubuntu.torrent --no-dry-run --yes
+qbit-ops torrents add https://example.com/a.torrent --category linux --stopped
+```
+
+- 🧪 Dry-run by default. A real add needs `--no-dry-run` and, outside a
+  terminal, `--yes`. Torrents are added **started**; `--stopped` adds them
+  stopped.
+- 🛑 Every source is checked before anything is sent: a magnet without a
+  valid infohash, another URL scheme, a missing, oversized or invalid
+  file, or a source given twice stops the whole command and nothing is
+  added.
+- 🔎 The preview shows each source, its size (`unknown` for a magnet or a
+  URL), whether it is already there, and where the data will go: the
+  explicit `--save-path`, the folder of the category, or qBittorrent's
+  default folder. `--save-path` turns automatic torrent management off for
+  these torrents, so the path given is the one used.
+- 🔁 A torrent already in qBittorrent is reported and not sent again. A
+  URL cannot be compared before qBittorrent has downloaded it.
+- 🔑 A magnet link is shown by its name and hash, a URL by its host only:
+  no tracker address, passkey or query string is printed, in any format.
+  The arguments you type stay in your shell history.
+- 📨 Each source gets its own add call. `added` means qBittorrent accepted
+  it, `sent` that a URL was handed over and not yet downloaded (check
+  `torrents list`), `pending` that it is held, `failed` that it was
+  refused, with the HTTP status or error type and never the text of the
+  answer.
+- Exit code is `1` if a source is invalid, a call fails or a torrent is
+  refused or left pending, and `2` if every source is already there.
 
 ## 📦 Restoring from a `backup export`
 

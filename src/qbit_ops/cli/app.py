@@ -14,6 +14,7 @@ from qbit_ops.cli.commands.connection import connection_app
 from qbit_ops.cli.commands.explain import explain_app
 from qbit_ops.cli.commands.status import register as register_status
 from qbit_ops.cli.commands.torrents import torrents_app
+from qbit_ops.cli.commands.torrents_add import register as register_add
 from qbit_ops.cli.commands.trackers import trackers_app
 from qbit_ops.cli.exit_codes import ExitCode
 
@@ -27,6 +28,7 @@ cast(Any, typer.BadParameter.__bases__[0]).exit_code = ExitCode.INVALID_USAGE
 app = typer.Typer(add_completion=True, help="Administer qBittorrent.")
 app.add_typer(connection_app, name="connection")
 app.add_typer(backup_app, name="backup")
+register_add(torrents_app)
 app.add_typer(torrents_app, name="torrents")
 app.add_typer(trackers_app, name="trackers")
 app.add_typer(explain_app, name="explain")

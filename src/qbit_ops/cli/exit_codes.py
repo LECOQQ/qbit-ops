@@ -103,6 +103,7 @@ EXIT_CODE_TABLE: dict[str, type[IntEnum]] = {
     "torrents reannounce": ExitCode,
     "torrents delete": ExitCode,
     "torrents import": ExitCode,
+    "torrents add": ExitCode,
     "torrents category set": ExitCode,
     "torrents category clear": ExitCode,
     "torrents tag add": ExitCode,

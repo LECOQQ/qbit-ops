@@ -48,6 +48,7 @@ class MutationOperation(StrEnum):
     TORRENTS_REANNOUNCE = "torrents_reannounce"
     TORRENTS_DELETE = "torrents_delete"
     TORRENTS_IMPORT = "torrents_import"
+    TORRENTS_ADD = "torrents_add"
     TORRENTS_CATEGORY_SET = "torrents_category_set"
     TORRENTS_CATEGORY_CLEAR = "torrents_category_clear"
     TORRENTS_TAG_ADD = "torrents_tag_add"
@@ -70,6 +71,7 @@ MUTATION_RISK: dict[MutationOperation, MutationRisk] = {
     MutationOperation.TORRENTS_REANNOUNCE: MutationRisk.LOW,
     MutationOperation.TORRENTS_DELETE: MutationRisk.HIGH,
     MutationOperation.TORRENTS_IMPORT: MutationRisk.MEDIUM,
+    MutationOperation.TORRENTS_ADD: MutationRisk.MEDIUM,
     MutationOperation.TORRENTS_CATEGORY_SET: MutationRisk.LOW,
     MutationOperation.TORRENTS_CATEGORY_CLEAR: MutationRisk.LOW,
     MutationOperation.TORRENTS_TAG_ADD: MutationRisk.LOW,

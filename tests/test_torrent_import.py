@@ -14,6 +14,7 @@ from qbit_core.features.torrent_import import (
     MAX_ZIP_PATH_DEPTH,
     TorrentImportError,
     apply_torrent_import,
+    parse_add_sources,
     plan_torrent_import,
 )
 from qbit_core.shared.bencode import BencodeError, decode, decode_torrent
@@ -911,3 +912,74 @@ def test_apply_import_reports_a_timeout_by_its_type_only(
 
 def test_import_batch_size_is_a_module_constant() -> None:
     assert IMPORT_BATCH_SIZE > 0
+
+
+# --- sources of `torrents add` -------------------------------------------
+
+
+def test_every_bad_source_is_named_by_its_position() -> None:
+    with pytest.raises(TorrentImportError) as caught:
+        parse_add_sources(["magnet:?dn=x", "ftp://h.example/a", "/nowhere"])
+
+    said = str(caught.value)
+    assert all(f"argument {position}" in said for position in (1, 2, 3))
+
+
+@pytest.mark.parametrize(
+    ("info", "size"),
+    [
+        ({"length": 7}, 7),
+        (
+            {
+                "files": [
+                    {"length": 3},
+                    {"length": 4},
+                    {"length": 9, "attr": "p"},
+                ]
+            },
+            7,
+        ),
+        ({"file tree": {"d": {"a": {"": {"length": 3}}}, "b": {"": {}}}}, None),
+        (
+            {
+                "file tree": {
+                    "d": {"a": {"": {"length": 3}}},
+                    "b": {"": {"length": 4}},
+                }
+            },
+            7,
+        ),
+        ({"files": "none"}, None),
+        ({"length": -1}, None),
+    ],
+    ids=["single", "padding", "length missing", "v2 tree", "no files", "bad"],
+)
+def test_the_size_of_a_file_source_is_read_or_left_unknown(
+    tmp_path: Path, info: dict[str, Any], size: int | None
+) -> None:
+    path = tmp_path / "a.torrent"
+    path.write_bytes(bencode({"info": {"name": "a", **info}}))
+
+    (source,) = parse_add_sources([str(path)])
+
+    assert source.size == size
+
+
+def test_a_source_does_not_print_its_link_or_its_content(
+    tmp_path: Path,
+) -> None:
+    secret = "UNMISTAKABLE-PASSKEY-0123456789"
+    path = tmp_path / "a.torrent"
+    path.write_bytes(
+        _build_torrent("a", announce=f"https://t.example/{secret}")
+    )
+
+    sources = parse_add_sources(
+        [
+            f"magnet:?xt=urn:btih:{'aa' * 20}&tr={secret}",
+            f"https://dl.example/{secret}",
+            str(path),
+        ]
+    )
+
+    assert "UNMISTAKABLE" not in repr(sources)

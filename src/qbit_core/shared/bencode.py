@@ -115,6 +115,7 @@ class DecodedTorrent:
 
     root: dict[bytes, Any]
     info_hash: str
+    info_hash_v2: str | None = None
 
 
 def decode_torrent(data: bytes) -> DecodedTorrent:
@@ -153,4 +154,12 @@ def decode_torrent(data: bytes) -> DecodedTorrent:
     # The BitTorrent v1 info-hash is SHA-1 by protocol, not a security choice.
     # nosemgrep: insecure-hash-algorithm-sha1
     info_hash = hashlib.sha1(data[info_span[0] : info_span[1]]).hexdigest()
-    return DecodedTorrent(root=result, info_hash=info_hash)
+    # BEP 52: a v2 or hybrid torrent is also known by the SHA-256.
+    info_hash_v2 = None
+    if info.get(b"meta version") == 2:
+        info_hash_v2 = hashlib.sha256(
+            data[info_span[0] : info_span[1]]
+        ).hexdigest()
+    return DecodedTorrent(
+        root=result, info_hash=info_hash, info_hash_v2=info_hash_v2
+    )
