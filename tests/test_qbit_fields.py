@@ -353,6 +353,25 @@ def test_optional_helpers_report_an_unparsable_value_as_unknown() -> None:
     assert get_optional_float(item, "ratio") is None
 
 
+@pytest.mark.parametrize(
+    ("value", "optional", "coerced"),
+    [
+        (2**63 - 1, 2**63 - 1, 2**63 - 1),
+        (-(2**63), -(2**63), -(2**63)),
+        (2**63, None, 0),
+        (-(2**63) - 1, None, 0),
+        (str(10**400), None, 0),
+        (float("inf"), None, 0),
+    ],
+)
+def test_integer_helpers_stop_at_signed_64_bits(
+    value: object, optional: int | None, coerced: int
+) -> None:
+    """A wider number would later be formatted or divided as a float."""
+    assert get_optional_int({"size": value}, "size") == optional
+    assert get_field_as_int({"size": value}, "size") == coerced
+
+
 def test_optional_numeric_helpers_reject_booleans() -> None:
     """`bool` is an `int` subclass, so `int(True)` is `1`. A boolean in a
     numeric field is a malformed payload; unknown beats a wrong `1`."""
