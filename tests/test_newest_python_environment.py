@@ -135,6 +135,7 @@ def _files(folder: Path) -> dict[str, int]:
         # After `env use`, or under conda's base, Poetry ignores VIRTUAL_ENV.
         pytest.param("false", True, False, id="false-env-use"),
         pytest.param("false", False, True, id="false-conda-base"),
+        pytest.param("true", False, True, id="true-conda-base"),
     ],
 )
 def test_the_usual_environment_is_left_as_it_was(

@@ -77,24 +77,21 @@ def _run_gitleaks(source: Path, report: Path) -> list[dict]:
     return json.loads(report.read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("venv", [".venv", ".venv-newest"])
+@pytest.mark.parametrize(
+    "inside",
+    [
+        ".venv/lib/python3.12/site-packages/cryptography/hpke.pyi",
+        # Outside `site-packages`, which gitleaks' own defaults leave out.
+        ".venv-newest/share/hpke.pyi",
+    ],
+)
 def test_a_nested_worktree_venv_is_allowlisted(
-    tmp_path: Path, venv: str
+    tmp_path: Path, inside: str
 ) -> None:
     """The false-positive shape `worktree_new.py` actually produces."""
     _skip_without_gitleaks()
 
-    stub = (
-        tmp_path
-        / ".worktrees"
-        / "some-feature"
-        / venv
-        / "lib"
-        / "python3.12"
-        / "site-packages"
-        / "cryptography"
-        / "hpke.pyi"
-    )
+    stub = tmp_path / ".worktrees" / "some-feature" / inside
     stub.parent.mkdir(parents=True)
     stub.write_text(FIXTURE_LINES, encoding="utf-8")
 
