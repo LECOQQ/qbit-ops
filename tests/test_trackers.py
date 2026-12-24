@@ -971,6 +971,7 @@ FIELDS_SHOWN_IN_REPR = {
         "changes",
         "forms",
         "not_covered",
+        "written_otherwise",
     },
     "TorrentImportCandidate": {"source_name", "info_hash", "display_name"},
     "TorrentImportPlan": {

@@ -2338,6 +2338,17 @@ def passkey_summary_rows(
         rows["removed_urls"] = plan.removed_url_count
     if plan.not_covered is not None:
         rows["not_covered"] = plan.not_covered
+    if plan.written_otherwise:
+        rows["old_key_written_otherwise"] = plan.written_otherwise
+    elif (
+        not plan.tracker_template
+        and not plan.changes
+        and plan.already_up_to_date
+    ):
+        rows["old_key"] = (
+            f"in no URL, the new one in {plan.already_up_to_date} "
+            "torrent(s): already replaced, or the two keys swapped"
+        )
     rows["status"] = status
     return rows
 
