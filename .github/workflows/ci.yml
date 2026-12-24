@@ -150,6 +150,13 @@ jobs:
         run: |
           set -euo pipefail
           tests=(
+            tests/compatibility/test_application_payloads.py
+            tests/compatibility/test_captured_container_payloads.py
+            tests/compatibility/test_fixture_provenance.py
+            tests/compatibility/test_payload_security.py
+            tests/compatibility/test_torrent_payloads.py
+            tests/compatibility/test_tracker_payloads.py
+            tests/compatibility/test_transfer_payloads.py
             tests/test_api_call_budget.py
             tests/test_app_services.py
             tests/test_cli_completion.py
@@ -165,6 +172,7 @@ jobs:
             tests/test_failure_text.py
             tests/test_hash_column_cli.py
             tests/test_instances.py
+            tests/test_main.py
             tests/test_mcp_server.py
             tests/test_mcp_tools.py
             tests/test_mutation_cli.py
@@ -205,6 +213,9 @@ jobs:
             tests/test_tracker_status.py
             tests/test_tracker_status_cli.py
             tests/test_trackers.py
+            tests/test_tui_filter_form.py
+            tests/test_tui_state.py
+            tests/test_tui_tab_bar.py
             tests/test_usage_exit_codes_cli.py
             tests/test_version_cli.py
             # Writing the connection file; the neighbours of these tests
