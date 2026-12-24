@@ -962,6 +962,13 @@ FIELDS_SHOWN_IN_REPR = {
         "already_up_to_date",
         "changes",
     },
+    "TorrentAddPlan": {
+        "sources",
+        "present",
+        "category_exists",
+        "save_path",
+        "save_path_from",
+    },
     "TorrentImportCandidate": {"source_name", "info_hash", "display_name"},
     "TorrentImportPlan": {
         "discovered",
