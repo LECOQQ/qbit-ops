@@ -12,7 +12,7 @@ readme = "README.md"
 homepage = "https://lecoqq.github.io/qbit-ops/"
 repository = "https://github.com/LECOQQ/qbit-ops"
 documentation = "https://lecoqq.github.io/qbit-ops/COMMANDS/"
-keywords = ["qbittorrent", "torrent", "cli", "tui", "homelab", "seedbox"]
+keywords = ["qbittorrent", "torrent", "cli", "tui", "terminal", "homelab", "self-hosted", "seedbox", "tracker", "passkey", "private-tracker", "mcp"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
