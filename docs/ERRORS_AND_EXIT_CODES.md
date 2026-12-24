@@ -46,7 +46,7 @@ A command that fails part-way can still write its result to stdout in `--format 
 
 `version` follows the same derogation: an unreachable instance is expected there, so the remote versions are reported as `unavailable`/`null` on stdout, stderr stays empty, and the command still exits `0`.
 
-A configuration error exits `4` on every command and reads `Configuration error: …`, naming the file when one is at fault: a variable that is not set, a file that is not UTF-8 text or cannot be read (a loop of symbolic links and a folder that cannot be searched included), a value or a name that cannot be used. `status --watch` exits the same way when the configuration breaks while it runs. The TUI shows the same message under its "Configuration invalid" heading, and the MCP server answers with the same opening but without the local paths.
+A configuration error exits `4` and reads `Configuration error: …` on every command but `doctor`, `version` and the bar formats of `status` (below), naming the file when one is at fault: a variable that is not set, a file that is not UTF-8 text or cannot be read (a loop of symbolic links and a folder that cannot be searched included), a value or a name that cannot be used. `status --watch` exits the same way when the configuration breaks while it runs. `tui` does not start on such a fault, except that it opens its connection form when variables are missing or the credentials of a file are left out. A fault found while the TUI runs shows the same message in its banner, and the MCP server answers with the same opening but without the local paths.
 
 - 🔁 Migration: a script that expected `1` from a command other than `status` on a configuration error now receives `4`.
 

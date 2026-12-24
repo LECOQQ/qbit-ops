@@ -13,7 +13,8 @@ from qbit_core.errors import ErrorCategory
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
 from qbit_ops.config import (
-    ConfigError,
+    MissingVariablesError,
+    WithheldCredentialsError,
     load_small_caps_titles_preference,
 )
 
@@ -99,10 +100,11 @@ def register(app: typer.Typer) -> None:
         needs_setup = False
         try:
             host = error_boundary.load_qbit_config().host
-        except ConfigError:
+        except (MissingVariablesError, WithheldCredentialsError):
             # Absent *or* incomplete: the same form answers both, and
             # `qbit-ops tui` must never send someone to another command
-            # to get started.
+            # to get started. Any other configuration fault is reported
+            # as every command reports it.
             needs_setup = True
 
         run_tui(
