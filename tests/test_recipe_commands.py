@@ -38,7 +38,8 @@ def _commands(page: Path) -> list[list[str]]:
     )
     # A script names its action in a variable, and closes a command with shell
     # syntax that is not part of it.
-    scripts = re.sub(r'"?\$[Aa]ction\b"?', "pause", _blocks(text, "sh|powershell"))
+    scripts = _blocks(text, "sh|powershell")
+    scripts = re.sub(r'"?\$[Aa]ction\b"?', "pause", scripts)
     calls += re.findall(
         r"(?:^|[ |(])qbit-ops ([a-z][^|;)\n]*)", scripts, re.MULTILINE
     )
