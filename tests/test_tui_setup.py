@@ -47,6 +47,11 @@ from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
 from tests.support import FakeQbitClient, make_torrent, use_windows_os
+from tests.test_tui_app import (
+    WAIT_TIMEOUT,
+    _held_event,
+    _release_held_calls,  # noqa: F401  (autouse: releases every held call)
+)
 
 pytestmark = pytest.mark.tui
 
@@ -55,7 +60,6 @@ HOST = "http://qbit.example:8080"
 USER = "operator"
 PASSWORD = "s3cr3t"
 EXPECTED = QbitConfig(host=HOST, username=USER, password=PASSWORD)
-WAIT_TIMEOUT = 5.0  # seconds a test will wait on a real threading.Event
 
 
 @pytest.fixture
@@ -672,7 +676,7 @@ async def test_escaping_a_reconfigure_drops_a_stale_test_result(
     until escape has definitely already been pressed.
     """
     _write_existing_env_file(isolated_target)
-    release = threading.Event()
+    release = _held_event()
     attempts: list[QbitConfig] = []
 
     def _blocking_factory(config: QbitConfig) -> Any:
@@ -910,7 +914,7 @@ async def test_an_open_modal_is_not_replaced_by_the_form(
     isolated_target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     factory = _Logins(QbitAuthenticationError(REFUSED))
-    factory.gate = threading.Event()
+    factory.gate = _held_event()
     app, ticks = _timed_app(monkeypatch, factory)
 
     async with app.run_test() as pilot:
@@ -1141,7 +1145,7 @@ class _Slow(FakeQbitClient):
         super().__init__(download_speed=5, upload_speed=5)
         self.hold = False
         self.entered = threading.Event()
-        self.release = threading.Event()
+        self.release = _held_event()
 
     def transfer_info(self) -> Any:
         if self.hold:

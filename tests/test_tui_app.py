@@ -2757,8 +2757,8 @@ async def test_clearing_focus_ignores_pending_detail_result() -> None:
 
 async def test_manual_refresh_wins_over_an_earlier_slower_request() -> None:
     torrent_hash = "a" * 40
-    slow_release = threading.Event()
-    fast_release = threading.Event()
+    slow_release = _held_event()
+    fast_release = _held_event()
     client = OrderedTrackerClient(
         torrents=[make_torrent(hash=torrent_hash, name="Alpha")],
         responses=[
