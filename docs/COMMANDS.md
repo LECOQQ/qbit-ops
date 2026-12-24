@@ -966,7 +966,9 @@ port. It asks for both keys at hidden prompts, or reads them from stdin
 with `--passkey-stdin`: the old one on the first line, the new one on the
 second. Any further line that is not empty is refused before anything is
 read from qBittorrent: send only the first line of a secret manager entry
-with `head -n 1`.
+with `head -n 1`. Typed on a terminal, `--passkey-stdin` waits for the end
+of the input (Ctrl-D). A new key that holds a blank, a control character,
+`%`, `/`, `?`, `#` or `&`, or that is `.` or `..`, is refused.
 
 The preview lists each URL form found, with the number of torrents using
 it. In a form, the old and new keys are shown as `<key>`, a number as `<n>`
@@ -1044,13 +1046,14 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
   and the preview and the question say so. When every torrent sharing them
   is selected, the files go.
   - A selected torrent that keeps its files protects them from the rest of
-    the selection too.
+    the selection too, except from a selected torrent being moved, without a
+    state or without a path.
   - Paths are compared as qBittorrent reports them, ignoring case,
     separator, Unicode form and the trailing dots and spaces Windows
     ignores; one path inside another counts.
   - What cannot be told is kept: a torrent being moved or without a state,
-    a path not reported, a file list that is unreadable or cannot be
-    relied on (an absolute name or a `..` in it, among others), or a
+    a path not reported, a file list that was read and is unreadable or
+    cannot be relied on (an absolute name or a `..` in it, among others), or a
     listing with a missing or repeated hash. One torrent outside the
     selection with no reliable path keeps every selected torrent's files,
     and the preview names it: wait until qBittorrent gives a reliable one,
@@ -1147,7 +1150,7 @@ the destination is not counted.
   folder.
 - 🔒 If qBittorrent is set to switch torrents to manual management when a
   category changes, the preview says they switch. From qBittorrent 5.1 their
-  files stay. Older versions move them before switching, so those not
+  files stay. Older versions move them as they switch, so those not
   already in the destination are also listed as "may move".
 - `--format json` adds `move_destinations`, `moving_hashes`, `may_move`
   (`hash` and `reason`) and `switched_to_manual_hashes`.
