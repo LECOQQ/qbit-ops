@@ -194,7 +194,7 @@ class CategorySetScreen(ValueActionScreen):
 
     def verdict_text(self) -> str:
         name = self.query_one("#v-category", Input).value.strip()
-        if not name:
+        if not name or self.query_one("#v-create", Checkbox).value:
             return ""
         if name in self._known:
             return ""
