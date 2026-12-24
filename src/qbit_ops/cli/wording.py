@@ -170,7 +170,9 @@ def with_cli_commands(report: ExplanationReport) -> ExplanationReport:
         findings=tuple(
             replace(
                 finding,
-                next_commands=tuple(map(cli_command, finding.next_steps)),
+                next_commands=tuple(
+                    filter(None, map(cli_command, finding.next_steps))
+                ),
             )
             for finding in report.findings
         ),

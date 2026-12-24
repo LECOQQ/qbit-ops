@@ -5,6 +5,7 @@ server and the TUI each put their own vocabulary on it.
 """
 
 import json
+import shlex
 from collections.abc import Callable
 from typing import Any
 
@@ -13,7 +14,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from typer.testing import CliRunner
 
 from qbit_core.errors import InvalidInputError, RefusalCode
-from qbit_core.features.explain import NextAction, NextStep
+from qbit_core.features.explain import (
+    ExplanationFinding,
+    ExplanationSeverity,
+    NextAction,
+    NextStep,
+)
 from qbit_core.features.torrents import build_torrent_filter, search_torrents
 from qbit_core.features.tracker_status import (
     collect_tracker_status,
@@ -36,6 +42,7 @@ from qbit_core.shared.selection import (
 from qbit_core.shared.sorting import parse_torrent_sort_field
 from qbit_ops.cli import wording
 from qbit_ops.cli.app import app
+from qbit_ops.command_lines import cli_command
 from qbit_ops.mcp import server, tools
 from qbit_ops.tui import formatting
 from tests.support import FakeQbitClient, make_torrent
@@ -350,17 +357,120 @@ def test_mcp_names_its_own_parameter() -> None:
     )
 
 
-def test_mcp_suggests_only_tools_its_client_has() -> None:
+@pytest.mark.parametrize(
+    ("state", "suggested"),
+    [
+        # A stalled upload suggests a reannounce, which MCP does not offer.
+        ("stalledUP", []),
+        ("uploading", [f'inspect_torrent(torrent_hash="{HASH}")']),
+    ],
+)
+def test_mcp_suggests_only_tools_its_client_has(
+    state: str, suggested: list[str]
+) -> None:
     client = FakeQbitClient(
-        torrents=[make_torrent(hash=HASH, name="A", state="uploading")]
+        torrents=[make_torrent(hash=HASH, name="A", state=state)]
     )
 
     answer = tools.explain(client, HASH)
 
     assert answer is not None
-    assert answer["findings"][0]["next_commands"] == [
-        f'inspect_torrent(torrent_hash="{HASH}")'
-    ]
+    assert answer["findings"][0]["next_commands"] == suggested
+
+
+_NOT_HOSTS = [
+    "$(id)",
+    "`id`",
+    "a;b",
+    "a b",
+    "a|b",
+    "a&b",
+    "a'b",
+    'a"b',
+    "a\nb",
+    "tracker.example\n",
+    "-x",
+    "tracker.example:port",
+    "",
+    None,
+]
+
+
+@pytest.mark.parametrize("host", _NOT_HOSTS, ids=repr)
+@pytest.mark.parametrize(
+    "action", [NextAction.TRACKER_STATUS, NextAction.INSPECT_TRACKER]
+)
+def test_a_tracker_command_is_not_proposed_for_what_is_no_host(
+    action: NextAction, host: str | None
+) -> None:
+    assert cli_command(NextStep(action, host)) is None
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "tracker.example",
+        "tracker.example:443",
+        "my_tracker.example",
+        "192.0.2.1:6969",
+        "2001:db8::1:6969",
+        "trackér.example",
+    ],
+)
+def test_a_tracker_command_names_its_host(host: str) -> None:
+    command = cli_command(NextStep(NextAction.TRACKER_STATUS, host))
+
+    assert command is not None
+    assert shlex.split(command)[-2:] == ["--tracker", host]
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        NextAction.INSPECT_TORRENT,
+        NextAction.REANNOUNCE_TORRENT,
+        NextAction.START_TORRENT,
+    ],
+)
+def test_a_suggested_command_keeps_its_argument_one_word(
+    action: NextAction,
+) -> None:
+    command = cli_command(NextStep(action, "$(id); x"))
+
+    assert command is not None
+    assert "$(id); x" in shlex.split(command)
+
+
+def test_a_tracker_that_names_no_host_leaves_no_command(
+    configure_qbit_backend: Callable[..., None],
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent(hash=HASH, name="A", state="stalledDL")],
+            trackers_by_hash={
+                HASH: [{"url": "https://$(id)/announce", "status": 4}]
+            },
+        )
+    )
+
+    result = CliRunner().invoke(
+        app, ["explain", "torrent", "--hash", HASH, "--format", "json"]
+    )
+
+    assert json.loads(result.output)["findings"][0]["next_commands"] == []
+
+
+def test_the_tui_considers_nothing_without_a_command() -> None:
+    finding = ExplanationFinding(
+        code="TORRENT_STALLED_DOWN",
+        severity=ExplanationSeverity.WARNING,
+        title="Download stalled",
+        explanation="A is stalled.",
+        evidence=(),
+        next_steps=(NextStep(NextAction.TRACKER_STATUS, "$(id)"),),
+    )
+
+    assert "Consider" not in formatting._format_finding(finding)
 
 
 def test_the_tui_names_a_key_where_one_does_the_step() -> None:
@@ -371,4 +481,5 @@ def test_the_tui_names_a_key_where_one_does_the_step() -> None:
 
     with_a_key = {NextAction.INSPECT_TORRENT, NextAction.REANNOUNCE_TORRENT}
     for action, line in lines.items():
+        assert line is not None
         assert ("$ qbit-ops" in line) is (action not in with_a_key)
