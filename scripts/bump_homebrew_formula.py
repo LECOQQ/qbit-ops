@@ -16,10 +16,14 @@ needing Homebrew itself.
 
 Idempotent: a formula already pointing at the requested artifact is left
 untouched and reported as such, so a re-run cannot produce an empty
-commit.
+commit. A formula already past the requested release is left alone too:
+re-running an old release never takes the tap back.
 
-Exit status: 0 done, 1 refused, 2 bad arguments, 75 PyPI does not list
-the release yet -- the only outcome worth retrying.
+With `--max-lag-hours`, writes nothing and fails when a release newer than
+the formula has been on PyPI for longer than that.
+
+Exit status: 0 done, 1 refused, 2 bad arguments, 3 the formula is behind,
+75 PyPI does not list the release yet -- the only outcome worth retrying.
 """
 
 from __future__ import annotations
@@ -31,12 +35,17 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 PYPI_JSON = "https://pypi.org/pypi/{package}/{version}/json"
+PYPI_PROJECT_JSON = "https://pypi.org/pypi/{package}/json"
+# Releases only: a pre-release or a post-release never reaches the tap.
+RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 EXIT_REFUSED = 1
+EXIT_BEHIND = 3
 EXIT_NOT_LISTED = 75  # EX_TEMPFAIL
 
 # The formula's own url/sha are the ones before the first `resource`
@@ -110,6 +119,77 @@ def _split_head(text: str) -> tuple[str, str]:
     return text[: match.start()], text[match.start() :]
 
 
+def _release(version: str) -> tuple[int, ...]:
+    """A release number, comparable. Refuses any other form."""
+    if not RELEASE.fullmatch(version):
+        raise BumpError(f"{version!r} is not a release number (X.Y.Z).")
+    return tuple(int(part) for part in version.split("."))
+
+
+def formula_version(text: str, package: str) -> str:
+    """The release the formula's own `url` points at."""
+    head, _ = _split_head(text)
+    url = URL_LINE.search(head)
+    archive = rf"/{re.escape(package.replace('-', '_'))}-([0-9.]+)\.tar\.gz$"
+    found = re.search(archive, url["value"]) if url else None
+    if found is None:
+        raise BumpError(
+            "The formula's `url` names no release of the package. The "
+            "formula's shape changed -- update this script."
+        )
+    return found[1]
+
+
+def overdue_release(
+    releases: dict[str, Any],
+    current: str,
+    *,
+    now: datetime,
+    max_lag: timedelta,
+) -> str | None:
+    """The oldest release past `current` whose sdist is older than `max_lag`."""
+    reached = _release(current)
+    overdue: list[tuple[tuple[int, ...], str]] = []
+    try:
+        for version, files in releases.items():
+            if not RELEASE.fullmatch(version) or _release(version) <= reached:
+                continue
+            if any(
+                entry["packagetype"] == "sdist"
+                and not entry["yanked"]
+                and now - datetime.fromisoformat(entry["upload_time_iso_8601"])
+                > max_lag
+                for entry in files
+            ):
+                overdue.append((_release(version), version))
+    except (KeyError, TypeError, ValueError) as error:
+        raise BumpError(
+            "PyPI's list of releases has an unexpected shape."
+        ) from error
+    return min(overdue)[1] if overdue else None
+
+
+def check_lag(formula: Path, package: str, hours: int) -> int:
+    """Report whether the formula trails PyPI by more than `hours`."""
+    current = formula_version(formula.read_text(encoding="utf-8"), package)
+    payload = read_pypi(PYPI_PROJECT_JSON.format(package=package))
+    releases = payload.get("releases")
+    if not isinstance(releases, dict):
+        raise BumpError("PyPI's answer carries no list of releases.")
+    late = overdue_release(
+        releases, current, now=datetime.now(UTC), max_lag=timedelta(hours=hours)
+    )
+    if late is None:
+        print(f"The formula ({current}) is not behind PyPI by {hours} hours.")
+        return 0
+    print(
+        f"ERROR: the formula is at {current}, and {package} {late} has been "
+        f"on PyPI for more than {hours} hours.",
+        file=sys.stderr,
+    )
+    return EXIT_BEHIND
+
+
 def bump(text: str, *, url: str, sha256: str) -> tuple[str, bool]:
     """Rewrite the formula head. Returns the text and whether it changed."""
     head, tail = _split_head(text)
@@ -138,7 +218,13 @@ def bump(text: str, *, url: str, sha256: str) -> tuple[str, bool]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("formula", type=Path, help="path to the .rb formula")
-    parser.add_argument("--version", required=True, help="release version")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--version", help="release version")
+    action.add_argument(
+        "--max-lag-hours",
+        type=int,
+        help="fail when a newer release has been on PyPI for longer",
+    )
     parser.add_argument("--package", default="qbit-ops")
     parser.add_argument("--url", help="skip the PyPI lookup (testing)")
     parser.add_argument("--sha256", help="skip the PyPI lookup (testing)")
@@ -149,18 +235,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    version = args.version.removeprefix("v")
-
     if bool(args.url) != bool(args.sha256):
         parser.error("--url and --sha256 go together, or neither.")
 
     try:
+        if args.max_lag_hours is not None:
+            return check_lag(args.formula, args.package, args.max_lag_hours)
+
+        version = args.version.removeprefix("v")
+        original = args.formula.read_text(encoding="utf-8")
+        current = formula_version(original, args.package)
+        if _release(current) > _release(version):
+            print(
+                f"The formula is already at {current}, newer than {version}; "
+                "nothing to write."
+            )
+            return 0
+
         if args.url:
             url, sha256 = args.url, args.sha256
         else:
             url, sha256 = resolve_sdist(args.package, version)
 
-        original = args.formula.read_text(encoding="utf-8")
         updated, changed = bump(original, url=url, sha256=sha256)
     except NotListedYet as error:
         print(f"ERROR: {error}", file=sys.stderr)

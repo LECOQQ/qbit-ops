@@ -537,6 +537,20 @@ workflow file cannot be fixed by dispatching a corrected one from
 `main`, nor by a re-run. It takes a fix on `main` and a new release,
 hence a new tag.
 
+### Homebrew tap
+
+Once PyPI has the release, the `bump-tap` job of `publish.yml` opens a
+pull request on `LECOQQ/homebrew-qbit-ops`, which merges once the tap's
+checks pass. One bump stays open at a time: the branch of the same
+release is rebuilt, the older ones are closed, and a bump older than the
+formula or than an open one does nothing. Branches of forks are ignored.
+
+`tap-token.yml` runs two checks: once a month that the tap token can
+still write (nothing is created), and once a day that the formula is not
+behind PyPI by more than 24 hours. The daily check holds no token; a
+failure means the bump of a release did not land, so look at its
+`bump-tap` job and at the pull request on the tap.
+
 ## Guidelines
 
 - Keep `--dry-run` as the default for any new modifying command.

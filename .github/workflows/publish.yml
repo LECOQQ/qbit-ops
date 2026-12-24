@@ -170,8 +170,14 @@ jobs:
     # repository the workflow runs in.
     permissions: {}
 
+    concurrency:
+      # One bump of the tap at a time, and a running one is never cut.
+      group: homebrew-tap
+      cancel-in-progress: false
+
     env:
       TAG: ${{ inputs.tag }}
+      TAP_REPO: LECOQQ/homebrew-qbit-ops
 
     steps:
       - name: Check out this repository
@@ -188,6 +194,8 @@ jobs:
           repository: LECOQQ/homebrew-qbit-ops
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: tap
+          # A bump may be rebased onto a main that moved during the job.
+          fetch-depth: 0
 
       - name: Require the formula to already exist
         # Separated from the bump below so an unseeded tap fails in one
@@ -233,12 +241,53 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          if git diff --quiet; then
-            echo "Formula already current; nothing to open."
-            exit 0
-          fi
+          set -euo pipefail
           version="${TAG#v}"
           branch="bump/qbit-ops-${version}"
+          formula_version() {
+            sed -n 's/^  url ".*\/qbit_ops-\([0-9.]*\)\.tar\.gz"$/\1/p'
+          }
+          newer() {
+            [ "$1" != "$2" ] &&
+              [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+          }
+
+          # The open bumps of the tap itself, as "<number> <version>": a fork
+          # may give its branch any name, so it never counts.
+          open="$(gh pr list --repo "$TAP_REPO" --base main --state open \
+            --limit 200 --json number,headRefName,isCrossRepository |
+            jq -r '.[]
+              | select(.isCrossRepository == false)
+              | select(.headRefName
+                  | test("^bump/qbit-ops-[0-9]+\\.[0-9]+\\.[0-9]+$"))
+              | "\(.number) \(.headRefName | ltrimstr("bump/qbit-ops-"))"')"
+          ours=""
+          older=()
+          while read -r number other; do
+            [ -n "$number" ] || continue
+            if [ "$other" = "$version" ]; then
+              ours="$number"
+            elif newer "$other" "$version"; then
+              echo "The bump to $other is open (#$number): $version is superseded."
+              exit 0
+            else
+              older+=("$number")
+            fi
+          done <<<"$open"
+
+          failed=0
+          close_older() {
+            for number in "${older[@]}"; do
+              gh pr close "$number" --repo "$TAP_REPO" --delete-branch \
+                --comment "Superseded by the bump to $version." || failed=1
+            done
+          }
+
+          if git diff --quiet; then
+            echo "Formula already current; nothing to open."
+            close_older
+            exit "$failed"
+          fi
           git config user.name "github-actions[bot]"
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
@@ -248,8 +297,38 @@ jobs:
           # the tap keeps the subject Homebrew readers expect inside a
           # subject line this project's own tooling can parse.
           git commit -m "build: qbit-ops ${version}"
-          git push origin "$branch"
-          gh pr create --repo LECOQQ/homebrew-qbit-ops --base main \
-            --head "$branch" --title "build: qbit-ops ${version}" \
-            --body "The formula follows release ${version}, published on PyPI. It merges by itself once the tap's checks pass."
-          gh pr merge --repo LECOQQ/homebrew-qbit-ops "$branch" --auto --rebase
+          # A re-run rebuilds the branch over whatever an earlier one left.
+          git push --force origin "$branch"
+          if [ -z "$ours" ]; then
+            url="$(gh pr create --repo "$TAP_REPO" --base main \
+              --head "$branch" --title "build: qbit-ops ${version}" \
+              --body "The formula follows release ${version}, published on PyPI. It merges by itself once the tap's checks pass.")"
+            ours="${url##*/}"
+          fi
+          # Only once this bump exists, so that a failure above leaves the
+          # older one in place.
+          close_older
+
+          # An older bump may have merged before it was closed: put this one
+          # back on top of main, its own lines winning.
+          git fetch origin main
+          if ! git merge-base --is-ancestor origin/main HEAD; then
+            current="$(git show origin/main:Formula/qbit-ops.rb | formula_version)"
+            if [ -z "$current" ]; then
+              echo "::error::The formula on main names no release."
+              exit 1
+            fi
+            if ! newer "$version" "$current"; then
+              echo "main already carries $current: closing #$ours."
+              gh pr close "$ours" --repo "$TAP_REPO" --delete-branch
+              exit "$failed"
+            fi
+            git rebase -X theirs origin/main
+            git push --force origin "$branch"
+          fi
+          armed="$(gh pr view "$ours" --repo "$TAP_REPO" \
+            --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [ "$armed" != true ]; then
+            gh pr merge "$ours" --repo "$TAP_REPO" --auto --rebase
+          fi
+          exit "$failed"
