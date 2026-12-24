@@ -7,6 +7,7 @@ own tarball would produce a formula that still installs -- with a
 dependency replaced by the wrong archive.
 """
 
+import hashlib
 import http.client
 import io
 import json
@@ -262,6 +263,84 @@ def test_a_version_of_another_form_is_refused(
     _pypi_answers(monkeypatch, _listing("sdist"))
 
     assert main([str(formula), "--version", version]) == 1
+    assert formula.read_text(encoding="utf-8") == FORMULA
+
+
+# --- PyPI serving what was built ---------------------------------------------
+
+SDIST = "qbit_ops-9.9.9.tar.gz"
+WHEEL = "qbit_ops-9.9.9-py3-none-any.whl"
+
+
+def _dist_listing(**files: str) -> bytes:
+    """PyPI's listing of 9.9.9, each file holding the given content."""
+    entries = [
+        {
+            "filename": name,
+            "packagetype": "sdist" if name == SDIST else "bdist_wheel",
+            "url": NEW_URL,
+            "digests": {"sha256": hashlib.sha256(content.encode()).hexdigest()},
+        }
+        for name, content in files.items()
+    ]
+    return json.dumps({"urls": entries}).encode()
+
+
+def _built(tmp_path: Path, **files: str) -> Path:
+    folder = tmp_path / "dist"
+    folder.mkdir()
+    for name, content in files.items():
+        (folder / name).write_text(content)
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("listed", "status", "said"),
+    [
+        ({SDIST: "s", WHEEL: "w"}, 0, ""),
+        ({SDIST: "s", WHEEL: "other"}, 1, f"{WHEEL} on PyPI is not"),
+        ({SDIST: "s"}, 1, f"{WHEEL} is built but not on PyPI"),
+        (
+            {SDIST: "s", WHEEL: "w", "extra.whl": "e"},
+            1,
+            "extra.whl is on PyPI but not built",
+        ),
+    ],
+)
+def test_a_bump_needs_pypi_to_serve_exactly_the_files_built(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    listed: dict[str, str],
+    status: int,
+    said: str,
+) -> None:
+    formula = _formula_file(tmp_path)
+    built = _built(tmp_path, **{SDIST: "s", WHEEL: "w"})
+    _pypi_answers(monkeypatch, _dist_listing(**listed))
+    argv = [str(formula), "--version", "9.9.9", "--dist", str(built)]
+
+    assert main(argv) == status
+    assert said in capsys.readouterr().err
+    assert (formula.read_text(encoding="utf-8") == FORMULA) is (status == 1)
+
+
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    [(_http_error(404), 75), (b'{"urls": [{}]}', 1), (b'{"urls": null}', 1)],
+)
+def test_files_pypi_cannot_show_are_not_taken_as_equal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: object,
+    status: int,
+) -> None:
+    formula = _formula_file(tmp_path)
+    _pypi_answers(monkeypatch, answer)
+    built = _built(tmp_path, **{SDIST: "s"})
+    argv = [str(formula), "--version", "9.9.9", "--dist", str(built)]
+
+    assert main(argv) == status
     assert formula.read_text(encoding="utf-8") == FORMULA
 
 
