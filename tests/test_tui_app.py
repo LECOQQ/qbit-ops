@@ -3535,7 +3535,7 @@ async def test_the_footer_count_describes_the_list_not_the_draft() -> None:
 
         await pilot.press("enter")
         await pilot.pause()
-        assert str(count.content) == "1 filters applied · showing 1 of 2"
+        assert str(count.content) == "1 filter applied · showing 1 of 2"
 
         await pilot.press("escape")
         await pilot.pause()

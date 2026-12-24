@@ -245,8 +245,9 @@ class FiltersScreen(QbitModal):
         # The list's own state, never the form's: this line never
         # reflects an un-applied draft, only what Apply last committed
         # (criterion 8).
+        noun = "filter" if applied_count == 1 else "filters"
         self.query_one(".f-count", Static).update(
-            f"{applied_count} filters applied · showing {shown} of {total}"
+            f"{applied_count} {noun} applied · showing {shown} of {total}"
         )
 
     # -- commit points ---------------------------------------------------
