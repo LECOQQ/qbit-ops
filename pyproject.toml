@@ -104,7 +104,7 @@ venv = ".venv"
 [tool.pytest.ini_options]
 pythonpath = [".", "src", "scripts"]
 testpaths = ["tests"]
-addopts = "-q --maxfail=1 --disable-warnings --strict-markers"
+addopts = "-q --disable-warnings --strict-markers"
 asyncio_mode = "auto"
 markers = [
     "tui: Textual TUI tests (the slowest block; excluded by `make check-fast`, run by `make test-tui` and `make check`).",
