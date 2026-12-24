@@ -950,8 +950,8 @@ def _stalled_finding(
             ),
         )
 
-    # A tracker answer such as "unregistered torrent" matters even to a
-    # torrent that never needed a peer to complete.
+    # A tracker failure matters even to a torrent that never needed a
+    # peer to complete.
     if health is not TrackerHealth.CRITICAL and (
         is_stalled_up_without_network_load(
             snapshot.state, snapshot.downloaded, snapshot.progress
