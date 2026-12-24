@@ -464,6 +464,138 @@ def test_nothing_is_pushed_when_the_open_bumps_cannot_be_read(
     assert tap.branches() == {"main"}
 
 
+def test_the_tap_token_reaches_git_through_its_environment_only(
+    tmp_path: Path,
+) -> None:
+    tap = _Tap(tmp_path)
+    _fake(
+        tmp_path,
+        "git",
+        'echo "$*" >> "$FOLDER/git-argv"\n'
+        "# On a push, ask what credentials these very options give.\n"
+        'case " $* " in *" push "*)\n'
+        "  printf 'protocol=https\\nhost=github.com\\n\\n' |\n"
+        '    /usr/bin/git "$1" "$2" "$3" "$4" credential fill '
+        '> "$FOLDER/credential" ;;\n'
+        "esac\n"
+        'exec /usr/bin/git "$@"',
+    )
+
+    result = tap.bump("0.9.0", GIT_TERMINAL_PROMPT="0")
+
+    assert result.returncode == 0, result.stderr
+    credential = (tmp_path / "credential").read_text().splitlines()
+    assert "username=x-access-token" in credential
+    assert "password=UNMISTAKABLE-token" in credential
+    seen = (tmp_path / "git-argv").read_text() + (
+        tmp_path / "calls"
+    ).read_text()
+    assert "UNMISTAKABLE" not in seen + result.stdout + result.stderr
+    assert "UNMISTAKABLE" not in (tap.clone / ".git" / "config").read_text()
+
+
+def test_the_tap_token_is_given_to_the_step_that_writes_and_no_other() -> None:
+    text = (WORKFLOWS / "publish.yml").read_text(encoding="utf-8")
+    jobs = _jobs(_read("publish.yml"))
+    pr_step = jobs["bump-tap"].split(f"- name: {PR_STEP}", 1)[1]
+
+    assert text.count("secrets.") == 1
+    assert "GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}" in pr_step
+    assert "zizmor: ignore" not in text
+    for name in ("formula", "bump-tap"):
+        checkouts = jobs[name].count("actions/checkout@")
+        assert checkouts == jobs[name].count("persist-credentials: false")
+
+
+def test_the_formula_is_written_apart_from_the_token() -> None:
+    jobs = _jobs(_read("publish.yml"))
+    moved = "if: steps.moved.outputs.changed == 'true'\n"
+
+    assert jobs["formula"].count(moved) == 2
+    for step in ("upload-artifact@", "download-artifact@"):
+        job = jobs["formula" if step.startswith("up") else "bump-tap"]
+        handed = job.split(step, 1)[1].split("      - name:", 1)[0]
+        assert "name: tap-formula\n" in handed, step
+    assert "ref: ${{ needs.formula.outputs.base }}" in jobs["bump-tap"]
+
+
+@pytest.mark.parametrize(
+    ("edit", "changed"), [("", "false"), ("# moved\n", "true")]
+)
+def test_the_resources_are_refreshed_only_for_a_formula_that_moved(
+    tmp_path: Path, edit: str, changed: str
+) -> None:
+    tap = _Tap(tmp_path)
+    formula = tap.clone / "Formula" / "qbit-ops.rb"
+    formula.write_text(formula.read_text() + edit)
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            _step_script("publish.yml", "Tell whether the formula moved"),
+        ],
+        cwd=tmp_path,
+        env={**tap.env, "GITHUB_OUTPUT": str(tmp_path / "output")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "output").read_text() == f"changed={changed}\n"
+
+
+TUI_EXTRA = '  pypi_packages package_name: "qbit-ops[tui]"\n'
+TEXTUAL = '  resource "textual" do\n'
+
+
+@pytest.mark.parametrize(
+    ("refreshed", "brew_status", "passes"),
+    [
+        (TUI_EXTRA + TEXTUAL, "0", True),
+        (TUI_EXTRA, "0", False),
+        (TEXTUAL, "0", False),
+        (TUI_EXTRA.replace("[tui]", "") + TEXTUAL, "0", False),
+        (TUI_EXTRA + TEXTUAL, "1", False),
+    ],
+)
+def test_the_refreshed_formula_keeps_the_tui_extra_or_stops_the_bump(
+    tmp_path: Path, refreshed: str, brew_status: str, passes: bool
+) -> None:
+    formula = tmp_path / "tap" / "Formula" / "qbit-ops.rb"
+    formula.parent.mkdir(parents=True)
+    formula.write_text("class QbitOps < Formula\n")
+    (tmp_path / "refreshed").write_text(refreshed)
+    _fake(
+        tmp_path,
+        "brew",
+        'echo "$*" >> "$FOLDER/calls"\n'
+        'case "$1" in\n'
+        '  --repository) echo "$FOLDER/prefix" ;;\n'
+        "  update-python-resources)\n"
+        '    cp "$FOLDER/refreshed" "$FOLDER/tap/Formula/qbit-ops.rb"\n'
+        '    exit "$FAKE_BREW" ;;\n'
+        "esac",
+    )
+
+    result = _run(
+        f"cd '{tmp_path}'\n"
+        + _step_script("publish.yml", "Refresh the formula resources"),
+        PATH=f"{tmp_path}:/usr/bin:/bin",
+        FOLDER=str(tmp_path),
+        GITHUB_WORKSPACE=str(tmp_path),
+        FAKE_BREW=brew_status,
+    )
+
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+    update = (tmp_path / "calls").read_text().splitlines()[-1]
+    assert "--ignore-main-package-cooldown" in update
+    assert update.endswith(" lecoqq/qbit-ops/qbit-ops")
+    link = tmp_path / "prefix" / "Library" / "Taps" / "lecoqq"
+    assert (link / "homebrew-qbit-ops").resolve() == tmp_path / "tap"
+
+
 def test_two_tap_bumps_never_run_at_once() -> None:
     job = _jobs(_read("publish.yml"))["bump-tap"]
 
@@ -526,7 +658,9 @@ def test_the_release_job_dispatches_both_publications_from_the_tag() -> None:
 def test_the_tap_bump_stays_behind_the_publication() -> None:
     publish = _jobs(_read("publish.yml"))
 
-    assert "needs: publish" in publish["bump-tap"]
+    assert "needs: publish\n" in publish["formula"]
+    assert "needs: formula\n" in publish["bump-tap"]
+    assert "permissions: {}" in publish["formula"]
     assert "permissions: {}" in publish["bump-tap"]
 
 
