@@ -47,6 +47,10 @@ jobs:
     env:
       TAG: ${{ inputs.tag }}
 
+    # Every later job fetches this upload by its id, never by its name.
+    outputs:
+      dist: ${{ steps.dist.outputs.artifact-id }}
+
     steps:
       - name: Checkout the release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -92,6 +96,7 @@ jobs:
         run: poetry build
 
       - name: Keep the built artifacts for the next jobs
+        id: dist
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist
@@ -111,7 +116,7 @@ jobs:
       - name: Fetch the built artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: dist
+          artifact-ids: ${{ needs.build.outputs.dist }}
           path: dist/
 
       - name: Validate the built artifacts
@@ -150,7 +155,7 @@ jobs:
       - name: Fetch the verified artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: dist
+          artifact-ids: ${{ needs.build.outputs.dist }}
           path: dist/
 
       - name: Publish to PyPI
@@ -162,7 +167,7 @@ jobs:
 
   formula:
     name: Write the Homebrew formula
-    needs: publish
+    needs: [build, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -191,7 +196,7 @@ jobs:
       - name: Fetch the built artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: dist
+          artifact-ids: ${{ needs.build.outputs.dist }}
           path: dist/
 
       - name: Require the formula to already exist
