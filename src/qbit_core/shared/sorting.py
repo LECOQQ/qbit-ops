@@ -8,19 +8,19 @@ grouping and tie-break logic rather than risking two silently
 diverging definitions of "sort by state".
 
 `SortField` (the seven columns the TUI's local sort exposes) and
-`TorrentSortField` (all ten `torrents list --sort` accepts) are kept
-as two distinct enums rather than one grown to ten members: the TUI's
+`TorrentSortField` (all eleven `torrents list --sort` accepts) are kept
+as two distinct enums rather than one grown to eleven members: the TUI's
 sort-picker modal renders one button pair per `SortField` member, and
 `tests/test_tui_app.py::test_sort_screen_exposes_every_declared_sort_option`
 asserts that correspondence -- widening the enum would silently create
-three field values with no picker entry. Both enums share the same
+four field values with no picker entry. Both enums share the same
 string values for their seven common fields, and `_SORT_KEY_FUNCS` is
 keyed by that plain string, so one table of key functions serves both.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -62,8 +62,8 @@ class SortField(StrEnum):
 class TorrentSortField(StrEnum):
     """`torrents list --sort`'s full vocabulary.
 
-    The same seven values as `SortField`, plus three the TUI's table
-    never shows: `size`, `added_on`, `seeding_time`.
+    The same seven values as `SortField`, plus four the TUI's table
+    never shows: `size`, `added_on`, `seeding_time`, `freed`.
     """
 
     NAME = "name"
@@ -76,6 +76,7 @@ class TorrentSortField(StrEnum):
     SIZE = "size"
     ADDED_ON = "added_on"
     SEEDING_TIME = "seeding_time"
+    FREED = "freed"
 
 
 @dataclass(frozen=True)
@@ -105,10 +106,18 @@ _SORT_KEY_FUNCS: dict[str, Callable[[TorrentSnapshot], Any]] = {
 }
 
 
+def _freed_key(
+    freed: Mapping[str, int | None],
+) -> Callable[[TorrentSnapshot], Any]:
+    return lambda torrent: freed.get(torrent.hash.lower())
+
+
 def sort_torrent_snapshots(
     matched: Sequence[TorrentSnapshot],
     field: SortField | TorrentSortField,
     direction: SortDirection,
+    *,
+    freed: Mapping[str, int | None] | None = None,
 ) -> tuple[TorrentSnapshot, ...]:
     """Sort `matched` by `field`/`direction`, purely in-memory -- zero
     API calls.
@@ -120,6 +129,9 @@ def sort_torrent_snapshots(
     equal-primary-key groups in tie-break order no matter which
     direction the primary key itself is sorted in.
 
+    `freed` gives the bytes per lowercase hash that `"freed"` sorts by,
+    since a snapshot does not carry them.
+
     A torrent whose primary value is `None` (an `added_on`/
     `seeding_time` qBittorrent never reported) is never folded into the
     comparison -- `None` is not a low or a high value, it is an
@@ -127,7 +139,11 @@ def sort_torrent_snapshots(
     torrent with a real value, regardless of `direction`: a fixed,
     predictable spot rather than one that flips with the sort order.
     """
-    key_func = _SORT_KEY_FUNCS[field.value]
+    key_func = (
+        _freed_key(freed or {})
+        if field.value == TorrentSortField.FREED.value
+        else _SORT_KEY_FUNCS[field.value]
+    )
     tie_broken = sorted(matched, key=lambda t: (t.name.casefold(), t.hash))
     present = [t for t in tie_broken if key_func(t) is not None]
     missing = [t for t in tie_broken if key_func(t) is None]

@@ -49,13 +49,13 @@ from qbit_core.features.explain import (
     explanation_report_to_dict,
     format_evidence_value,
 )
+from qbit_core.features.shared_files import SharedFiles, SharedReason
 from qbit_core.features.stats import (
     LibraryStats,
     TorrentStatsReport,
     stats_report_to_csv_rows,
     stats_report_to_dict,
 )
-from qbit_core.features.shared_files import SharedFiles, SharedReason
 from qbit_core.features.status import (
     Health,
     StatusGlance,
@@ -1405,6 +1405,7 @@ def print_torrent_selection(
     *,
     tracker_counts: Mapping[str, int] | None = None,
     limit: int = 0,
+    freed: Mapping[str, int | None] | None = None,
 ) -> None:
     """Print a torrent selection, one shared shape for every filter.
 
@@ -1418,6 +1419,8 @@ def print_torrent_selection(
     same vocabulary `torrents search` uses. `summary.matched` keeps
     counting every match, so the answer to "how many are there" never
     depends on how many were printed.
+
+    `freed`, bytes per lowercase hash, adds the table column `Frees`.
     """
     inspected = tracker_counts is not None
     matched = selection.matched
@@ -1469,15 +1472,17 @@ def print_torrent_selection(
         columns = ["Name", "Hash", "Category", "State", "Progress", "Ratio"]
         if inspected:
             columns.append("Trackers")
+        rows = [
+            _torrent_audit_row(torrent, include_tracker_count=inspected)
+            for torrent in torrents
+        ]
+        if freed is not None:
+            columns.append("Frees")
+            for row, torrent in zip(rows, torrents, strict=True):
+                size = freed.get(torrent["hash"].lower())
+                row.append(_format_optional_bytes(size))
 
-        print_table(
-            "Torrents",
-            columns,
-            [
-                _torrent_audit_row(torrent, include_tracker_count=inspected)
-                for torrent in torrents
-            ],
-        )
+        print_table("Torrents", columns, rows)
 
     summary = {"scanned": selection.scanned, "matched": len(matched)}
     if len(torrents) < len(matched):
@@ -2306,6 +2311,9 @@ def _delete_files_to_dict(plan: BulkTorrentActionPlan) -> dict[str, Any]:
     if plan.files is None:
         return {}
     return {
+        "selected_bytes": plan.files.selected_bytes,
+        "freed_bytes": plan.files.freed_bytes,
+        "freed_bytes_is_minimum": plan.files.freed_is_minimum,
         "delete_shared_files": plan.delete_shared_files,
         "shared_files": [
             {
@@ -2364,11 +2372,31 @@ def print_bulk_delete_listing(
     else:
         _print_delete_names(plan, applied=applied)
     _print_shared_files(plan, applied=applied, verbose=verbose)
+    _print_freed_space(plan)
 
 
-def _print_delete_names(
-    plan: BulkTorrentActionPlan, *, applied: bool
-) -> None:
+def _print_freed_space(plan: BulkTorrentActionPlan) -> None:
+    """End a delete with data on the space it frees, next to the size
+    selected. An unknown figure says so; it is never shown as 0."""
+    files = plan.files
+    if files is None or not plan.changes:
+        return
+    if files.freed_bytes is None:
+        freed = "an unknown amount"
+    else:
+        freed = format_bytes(files.freed_bytes)
+        if files.freed_is_minimum:
+            freed = f"at least {freed}"
+    selected = _format_optional_bytes(files.selected_bytes)
+    console.print(
+        _highlighted(literal(f"Frees {freed} of {selected} selected."))
+    )
+    console.print(
+        "Hardlinks are not detected: a file linked elsewhere frees no space."
+    )
+
+
+def _print_delete_names(plan: BulkTorrentActionPlan, *, applied: bool) -> None:
     if not plan.changes:
         return
 

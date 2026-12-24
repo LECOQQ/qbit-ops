@@ -213,6 +213,28 @@ def test_missing_seeding_time_sorts_last_both_directions() -> None:
         assert [t.hash for t in result] == [known.hash, unknown.hash]
 
 
+@pytest.mark.parametrize("direction", list(SortDirection))
+def test_unknown_freed_space_sorts_last_and_never_as_zero(
+    direction: SortDirection,
+) -> None:
+    nothing = _snap(hash="a" * 40, name="C")
+    some = _snap(hash="b" * 40, name="B")
+    unknown = _snap(hash="c" * 40, name="A")
+    absent = _snap(hash="d" * 40, name="D")
+
+    result = sort_torrent_snapshots(
+        (absent, unknown, some, nothing),
+        TorrentSortField.FREED,
+        direction,
+        freed={nothing.hash: 0, some.hash: 10, unknown.hash: None},
+    )
+
+    known = [nothing, some]
+    if direction is SortDirection.DESCENDING:
+        known.reverse()
+    assert list(result) == [*known, unknown, absent]
+
+
 # --- `--sort` field validation -------------------------------------------
 
 
@@ -221,7 +243,9 @@ def test_parse_torrent_sort_field_accepts_every_declared_value() -> None:
         assert parse_torrent_sort_field(field.value) is field
 
 
-def test_parse_torrent_sort_field_rejects_unknown_and_lists_all_ten() -> None:
+def test_parse_torrent_sort_field_rejects_unknown_and_lists_every_field() -> (
+    None
+):
     with pytest.raises(ValueError) as excinfo:
         parse_torrent_sort_field("taille")
 
