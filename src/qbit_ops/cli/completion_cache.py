@@ -16,15 +16,18 @@ it. Nothing is written next to a `.env`.
 
 Every read is exception-safe by construction: a missing, truncated or
 otherwise unreadable file reads back exactly like an empty cache, never
-raising. A shell-completion callback that raises breaks the user's
-shell, not just the command -- see the module docstring of
-`completion_live.py`.
+raising, and so does any part of it that is not of the shape written
+here. A write starts from what reads back. A shell-completion callback
+that raises breaks the user's shell, not just the command -- see the
+module docstring of `completion_live.py`.
 """
 
 from __future__ import annotations
 
 import json
+import stat
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,6 +49,8 @@ __all__ = [
 CACHE_DIRECTORY = "qbit-ops"
 CACHE_FILENAME = "completion.json"
 SCHEMA_VERSION = 1
+_LIST_FIELDS = ("categories", "tags", "tracker_hosts")
+_FLAG_FIELDS = ("cold_start_probe_failed", "cold_start_probe_succeeded")
 
 
 @dataclass(frozen=True)
@@ -86,22 +91,7 @@ def read_instance_vocabulary(host: str) -> InstanceVocabulary:
     key = cache_key(host)
     if key is None:
         return InstanceVocabulary()
-    data = _read_cache_document()
-    entry = data.get("instances", {}).get(key)
-    if not isinstance(entry, dict):
-        return InstanceVocabulary()
-
-    return InstanceVocabulary(
-        categories=_string_tuple(entry.get("categories")),
-        tags=_string_tuple(entry.get("tags")),
-        tracker_hosts=_string_tuple(entry.get("tracker_hosts")),
-        cold_start_probe_failed=bool(
-            entry.get("cold_start_probe_failed", False)
-        ),
-        cold_start_probe_succeeded=(
-            entry.get("cold_start_probe_succeeded") is True
-        ),
-    )
+    return InstanceVocabulary(**_read_instances().get(key, {}))
 
 
 def merge_instance_vocabulary(
@@ -163,64 +153,96 @@ def _update_entry(
     key = cache_key(host)
     if key is None:
         return
-    data = _read_cache_document()
-    instances = data.get("instances")
-    if not isinstance(instances, dict):
-        instances = {}
     # A key that is not its own shown form may hold what is never shown.
     instances = {
         name: value
-        for name, value in instances.items()
+        for name, value in _read_instances().items()
         if cache_key(name) == name
     }
-    existing = instances.get(key)
-    entry: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+    entry = instances.setdefault(key, {})
 
     if categories is not None:
-        entry["categories"] = _merged(entry.get("categories"), categories)
+        entry["categories"] = _merged(entry.get("categories", ()), categories)
     if tags is not None:
-        entry["tags"] = _merged(entry.get("tags"), tags)
+        entry["tags"] = _merged(entry.get("tags", ()), tags)
     if tracker_hosts is not None:
         entry["tracker_hosts"] = _merged(
-            entry.get("tracker_hosts"), tracker_hosts
+            entry.get("tracker_hosts", ()), tracker_hosts
         )
     if cold_start_probe_failed is not None:
         entry["cold_start_probe_failed"] = cold_start_probe_failed
     if cold_start_probe_succeeded is not None:
         entry["cold_start_probe_succeeded"] = cold_start_probe_succeeded
 
-    instances[key] = entry
     _write_cache_document(
         {"schema_version": SCHEMA_VERSION, "instances": instances}
     )
 
 
-def _merged(existing: Any, new_values: Iterable[str]) -> list[str]:
-    return sorted(
-        set(_string_tuple(existing)) | {value for value in new_values}
+def _merged(
+    existing: Iterable[str], new_values: Iterable[str]
+) -> tuple[str, ...]:
+    return tuple(sorted(set(existing) | set(new_values)))
+
+
+def _sound_entry(value: dict[str, Any]) -> dict[str, Any]:
+    """The fields of `InstanceVocabulary` that `value` holds well typed."""
+    entry: dict[str, Any] = {
+        name: _string_tuple(value[name])
+        for name in _LIST_FIELDS
+        if name in value
+    }
+    entry.update(
+        (name, value[name])
+        for name in _FLAG_FIELDS
+        if isinstance(value.get(name), bool)
     )
+    return entry
 
 
 def _string_tuple(value: Any) -> tuple[str, ...]:
     if not isinstance(value, list):
         return ()
-    return tuple(item for item in value if isinstance(item, str))
+    # A lone surrogate is a `str` that raises once it is printed.
+    return tuple(
+        item
+        for item in value
+        if isinstance(item, str)
+        and item.encode("utf-8", "replace").decode("utf-8") == item
+    )
 
 
-def _read_cache_document() -> dict[str, Any]:
+def _read_instances() -> dict[str, dict[str, Any]]:
+    """Every cached entry, holding only what `_sound_entry` keeps.
+
+    Never raises: anything else reads as absent.
+    """
     try:
-        raw = cache_file_path().read_text(encoding="utf-8")
-        document = json.loads(raw)
-    except (OSError, ValueError, UnicodeDecodeError):
+        path = cache_file_path()
+        # Reading a named pipe would block.
+        if not path.is_file():
+            return {}
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
         return {}
-    return document if isinstance(document, dict) else {}
+    if not isinstance(document, dict):
+        return {}
+    instances = document.get("instances")
+    if not isinstance(instances, dict):
+        return {}
+    return {
+        name: _sound_entry(value)
+        for name, value in instances.items()
+        if isinstance(value, dict)
+    }
 
 
 def _write_cache_document(document: dict[str, Any]) -> None:
     """Write `document` to the cache file, tolerating a write failure.
 
     The file is written by `write_private_text` (`0600`, atomic); the
-    directory is created `0700` when it is missing.
+    directory is created `0700` when it is missing, and an existing one
+    loses its group and other permissions.
     Writing the cache is a side effect of a command that already
     succeeded at its real purpose, so any I/O failure here (a full
     disk, a read-only directory, a file where the directory should be)
@@ -231,7 +253,7 @@ def _write_cache_document(document: dict[str, Any]) -> None:
         try:
             path.parent.mkdir(parents=True, mode=0o700)
         except FileExistsError:
-            pass
+            _close_to_others(path.parent)
         else:
             path.parent.chmod(0o700)
         write_private_text(
@@ -241,3 +263,14 @@ def _write_cache_document(document: dict[str, Any]) -> None:
         )
     except OSError:
         return
+
+
+def _close_to_others(directory: Path) -> None:
+    """Take group and other permissions off `directory`, if it is one.
+
+    Owner permissions are never added: a read-only directory stays so.
+    """
+    with suppress(OSError):
+        mode = directory.stat().st_mode
+        if stat.S_ISDIR(mode) and mode & 0o077:
+            directory.chmod(stat.S_IMODE(mode) & ~0o077)
