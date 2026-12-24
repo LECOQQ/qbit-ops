@@ -43,7 +43,7 @@ def check(
     }
 
     if output_format == OutputFormat.table:
-        typer.echo(report["message"])
+        rendering.print_line(report["message"])
     elif output_format == OutputFormat.json:
         rendering.print_json_output(report)
     elif output_format == OutputFormat.jsonl:

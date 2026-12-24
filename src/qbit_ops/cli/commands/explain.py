@@ -83,7 +83,9 @@ def explain_torrent_command(
                 {"explanation": None, "hash": torrent_hash}
             )
         else:
-            typer.echo(f"No torrent found for hash prefix: {torrent_hash}")
+            rendering.print_line(
+                f"No torrent found for hash prefix: {torrent_hash}"
+            )
         raise typer.Exit(code=ExplainExitCode.TARGET_UNAVAILABLE)
 
     rendering.render_explanation_report(
@@ -145,7 +147,9 @@ def explain_tracker_command(
                 {"explanation": None, "tracker": normalized}
             )
         else:
-            typer.echo(f"No observations found for tracker: {normalized}")
+            rendering.print_line(
+                f"No observations found for tracker: {normalized}"
+            )
         raise typer.Exit(code=ExplainExitCode.TARGET_UNAVAILABLE)
 
     rendering.render_explanation_report(
