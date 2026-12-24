@@ -82,6 +82,7 @@ def _run_gitleaks(source: Path, report: Path) -> list[dict]:
     [
         ".venv/lib/python3.12/site-packages/cryptography/hpke.pyi",
         # Outside `site-packages`, which gitleaks' own defaults leave out.
+        ".venv/share/hpke.pyi",
         ".venv-newest/share/hpke.pyi",
     ],
 )
