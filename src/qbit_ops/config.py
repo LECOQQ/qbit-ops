@@ -276,6 +276,8 @@ class _Resolution:
     added: dict[str, str]  # what the files supply (the shell wins)
     origin: dict[str, Path]  # the file each of them comes from
     source: Path | None  # the file that supplied a connection value
+    # Whether the user file, or the named one, was there to read.
+    trusted_read: bool
     project_file: Path | None  # the `.env` of the current directory
     project_names: tuple[str, ...]  # connection names it supplied
     ignored: tuple[str, ...]  # connection names it carried, left unread
@@ -386,7 +388,9 @@ def _resolve() -> _Resolution:
             else _read_env_file(env_file, override=False)
         )
         take(env_file, values, True, _leaves_aside(values, unread_host_line))
+        trusted_read = _file_mode(env_file) != 0
     else:
+        trusted_read = False
         claimed = False
         user_env_file = get_user_env_file()
         shell_provides_connection = any(
@@ -399,6 +403,7 @@ def _resolve() -> _Resolution:
             if not present:
                 continue
             if env_file == user_env_file:
+                trusted_read = True
                 values, unread_host_line = _read_env_file(env_file)
                 elsewhere = _leaves_aside(values, unread_host_line)
             else:
@@ -424,6 +429,7 @@ def _resolve() -> _Resolution:
         added=added,
         origin=origin,
         source=next((origin[n] for n in supplied if added[n].strip()), None),
+        trusted_read=trusted_read,
         project_file=project_file,
         project_names=tuple(n for n in supplied if origin[n] == project_file),
         ignored=tuple(ignored),
@@ -548,8 +554,9 @@ def settings_for_a_try(host: str) -> Iterator[None]:
 
     For a caller that holds the requests of that instance back meanwhile.
     When `host` is the instance in use and the files now name another one,
-    its settings in use stay. A file that cannot be read changes nothing,
-    and a pipe, which gives its content once, is not read again.
+    or no file that could set them is there, its settings in use stay. A
+    file that cannot be read changes nothing, and a pipe, which gives its
+    content once, is not read again.
     """
     global _files_host, _ignored_from_project, _left_out, _key_note
     with _files_lock:
@@ -563,9 +570,15 @@ def settings_for_a_try(host: str) -> Iterator[None]:
                 files_name = _connection_values(resolution).get(
                     HOST_VARIABLE, ""
                 )
-                # Under an exported host, a file for another one is left out.
-                another = resolution.left_out or (
-                    _instance(files_name) != _instance(host)
+                # Under an exported host, a file for another one is left out;
+                # a folder's `.env` could set no proxy or certificate anyway.
+                another = (
+                    any(
+                        path != resolution.project_file
+                        for path, _ in resolution.left_out
+                    )
+                    or not resolution.trusted_read
+                    or _instance(files_name) != _instance(host)
                 )
                 if not (another and _instance(host) == _instance(records[0])):
                     _load_env_files(resolution)
