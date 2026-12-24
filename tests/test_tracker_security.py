@@ -835,6 +835,44 @@ def _client_holding_the_old_key(
     )
 
 
+@pytest.mark.parametrize(
+    ("options", "replaced", "removed"),
+    [
+        ([], "would replace URLs", "would remove URLs"),
+        (["--no-dry-run", "--yes"], "replaced URLs", "removed URLs"),
+    ],
+    ids=["preview", "applied"],
+)
+def test_replace_passkey_shows_the_old_urls_it_removes(
+    runner: CliRunner,
+    configure_qbit_backend,
+    options: list[str],
+    replaced: str,
+    removed: str,
+) -> None:
+    client = _client_holding_the_old_key()
+    client.trackers_by_hash[TORRENT_A].append(
+        {"url": f"https://t.example/announce/{NEW_KEY}", "status": 2}
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin", *options],
+        input=f"{OLD_KEY}\n{NEW_KEY}\n",
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    shown = " ".join(result.output.split())
+    assert re.search(rf"{replaced}\W+1\b", shown), shown
+    assert re.search(rf"{removed}\W+1\b", shown), shown
+    _assert_no_key(result)
+    if options:
+        assert client.removed_trackers == [
+            (TORRENT_A, [f"https://t.example/announce/{OLD_KEY}"])
+        ]
+
+
 def _assert_no_key(result: object) -> None:
     text = f"{result.output} {result.exception!r}".lower()  # type: ignore[attr-defined]
     for key in (OLD_KEY, NEW_KEY):

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import qbittorrentapi
 
 from qbit_core.qbit import protocols
 from qbit_ops.cli.wording import cli_message
@@ -429,6 +430,10 @@ class FakeQbitClient:
         original_url: str,
         new_url: str,
     ) -> None:
+        # Like qBittorrent, refuses a new URL the torrent already has.
+        entries = self.trackers_by_hash.get(torrent_hash, [])
+        if any(entry.get("url") == new_url for entry in entries):
+            raise qbittorrentapi.Conflict409Error()
         self.edited_trackers.append((torrent_hash, original_url, new_url))
         self._record(
             "torrents_edit_tracker", torrent_hash, original_url, new_url
