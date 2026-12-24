@@ -16,7 +16,6 @@ exclude_docs = """
 /DEVELOPMENT.md
 /ISSUES.md
 /LIBRARY.md
-/ROADMAP_ARCHIVE.md
 """
 
 nav = [
