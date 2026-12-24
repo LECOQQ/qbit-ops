@@ -87,8 +87,8 @@ from qbit_ops.cli.selector_options import (
     build_filter_from_options,
 )
 from qbit_ops.cli.validation import (
+    check_inspected_tracker,
     check_passkey_tracker,
-    check_tracker_host,
     check_tracker_source,
     format_metavar,
     validate_format_support,
@@ -669,7 +669,7 @@ def inspect_tracker_usage(
         typer.Option(
             "--tracker",
             help=REPORT_TRACKER_FILTER_HELP,
-            callback=check_tracker_host,
+            callback=check_inspected_tracker,
         ),
     ],
     output_format: Annotated[

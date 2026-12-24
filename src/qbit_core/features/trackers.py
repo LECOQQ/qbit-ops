@@ -11,6 +11,7 @@ message goes through `tracker_message_sanitizer`, which also masks the
 values its torrent's own tracker URLs carry.
 """
 
+import ipaddress
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -256,11 +257,11 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
 
     parseable = stripped if "://" in stripped else f"//{stripped}"
     try:
-        identity = normalize_tracker_host(stripped)
+        identity = _announced_tracker_host(stripped)
         parsed = urlsplit(parseable)
-        # Read here: an address with no host still raises on its port,
-        # and the error quotes it.
-        port = parsed.port
+        # Not read without a host: an unbracketed IPv6 address has no
+        # port the parser can give.
+        port = parsed.port if parsed.hostname else None
     except ValueError:
         return SafeTrackerIdentity(
             identity="unknown",
@@ -563,6 +564,9 @@ def redact_tracker_identity(url: str) -> str:
     `normalize_tracker_host` already does.
     """
     stripped = url.strip()
+    written = stripped.split("/", 1)[0].lower()
+    if _is_unbracketed_ipv6(written):
+        return written
     parseable = stripped if "://" in stripped else f"//{stripped}"
     parsed = urlsplit(parseable)
     host = (parsed.hostname or "").lower()
@@ -584,28 +588,106 @@ def normalize_tracker_host(value: str) -> str:
     `host`). Does not accept qBittorrent's DHT/PeX/LSD pseudo-tracker
     markers (e.g. `"** [DHT] **"`) -- callers must filter those out first.
 
+    This reads what an operator typed, more strictly than an announced
+    address (`_announced_tracker_host`). An IPv6 address may be written
+    without brackets, as identities are displayed.
+
     Returns `""` for a blank value. Any other value that names no host, or
-    whose host or port cannot be read, raises `InvalidInputError`, which
-    never quotes it: a passkey may sit anywhere in it.
+    whose host or port cannot be read, `host:` included, raises
+    `InvalidInputError`, which never quotes it: a passkey may sit anywhere
+    in it.
     """
     stripped = value.strip()
     if stripped == "":
         return ""
-    parseable = stripped if "://" in stripped else f"//{stripped}"
+    written = stripped.split("/", 1)[0].lower()
+    if _is_unbracketed_ipv6(written):
+        return written
     try:
-        parsed = urlsplit(parseable)
-        port = parsed.port
+        parsed = urlsplit(stripped if "://" in stripped else f"//{stripped}")
     except ValueError:
         # `from None`: the parser's own message quotes the value.
         raise InvalidInputError(_UNREADABLE_TRACKER_MESSAGE) from None
-    host = (parsed.hostname or "").lower()
-    if host == "" or parsed.netloc.endswith(":"):
+    if not parsed.hostname or parsed.netloc.endswith(":"):
         raise InvalidInputError(_UNREADABLE_TRACKER_MESSAGE)
+    return _announced_tracker_host(stripped)
 
-    if port is not None:
-        return f"{host}:{port}"
 
-    return host
+def _announced_tracker_host(url: str) -> str:
+    """Reduce an address a server announced to `host[:port]`.
+
+    Deliberately lenient: a selection that writes or deletes compares these
+    identities, so an address that names a host keeps one, `host:`
+    included. Returns `""` for a blank address and raises
+    `InvalidInputError` for one with no readable host or port.
+    """
+    stripped = url.strip()
+    if stripped == "":
+        return ""
+    try:
+        parsed = urlsplit(stripped if "://" in stripped else f"//{stripped}")
+        host = (parsed.hostname or "").lower()
+        if host:
+            port = parsed.port
+            return host if port is None else f"{host}:{port}"
+    except ValueError:
+        raise InvalidInputError(_UNREADABLE_TRACKER_MESSAGE) from None
+    # The parser found no host: an IPv6 address written without brackets,
+    # or a `://` further on in the address, still leaves one up front.
+    written = stripped.split("/", 1)[0].lower()
+    if not _names_a_host(written, stripped):
+        raise InvalidInputError(_UNREADABLE_TRACKER_MESSAGE)
+    return written
+
+
+def _names_a_host(written: str, stripped: str) -> bool:
+    """Tell whether the start of an address the parser missed is a host."""
+    if stripped.lower().startswith(f"{written}//"):
+        # A scheme, with nothing readable after it.
+        return False
+    if _is_unbracketed_ipv6(written) or _is_unbracketed_ipv6(
+        written.removesuffix(":")
+    ):
+        return True
+    try:
+        parsed = urlsplit(f"//{written}")
+        _ = parsed.port  # raises on an unreadable port
+    except ValueError:
+        return False
+    return (
+        bool(parsed.hostname)
+        and parsed.netloc == written
+        and "@" not in written
+    )
+
+
+def _is_unbracketed_ipv6(written: str) -> bool:
+    """Tell whether a lowercase value is an IPv6 address without brackets,
+    with or without a trailing `:port`. It is compared as written.
+    """
+    if _is_ipv6(written):
+        return True
+    address, _, port = written.rpartition(":")
+    return (
+        _is_ipv6(address)
+        # The length first: `int` refuses a very long run of digits.
+        and len(port) <= 5
+        and port.isascii()
+        and port.isdigit()
+        and str(int(port)) == port
+        and int(port) <= 65535
+    )
+
+
+def _is_ipv6(written: str) -> bool:
+    # The zone is restricted too: `ipaddress` takes any text after `%`.
+    if _IPV6_CHARACTERS.fullmatch(written) is None:
+        return False
+    try:
+        ipaddress.IPv6Address(written)
+    except ValueError:
+        return False
+    return True
 
 
 def normalize_tracker_url(
@@ -686,7 +768,7 @@ def tracker_host_or_none(url: str) -> str | None:
     if is_pseudo_tracker_marker(url):
         return None
     try:
-        normalized = normalize_tracker_host(url)
+        normalized = _announced_tracker_host(url)
     except ValueError:
         return None
     return normalized or None
@@ -742,7 +824,9 @@ def inspect_tracker(
     never reaches the returned data. Considers every tracker entry,
     including disabled ones.
     """
-    normalized_identity = describe_tracker_url(tracker).identity
+    normalized_identity = pseudo_tracker_label(
+        tracker
+    ) or normalize_tracker_host(tracker)
     inspection = select_and_inspect(
         client, SelectionRequest(), on_progress=on_progress
     )
@@ -1083,6 +1167,9 @@ _UNREADABLE_TRACKER_MESSAGE = (
     "A tracker must be a host, a host:port or a URL that names a host. "
     "The value is not repeated: it may hold a passkey."
 )
+
+# What a lowercase IPv6 address and its zone are written with.
+_IPV6_CHARACTERS = re.compile(r"[0-9a-f:.]+(%[0-9a-z._-]+)?")
 
 
 def _parse_passkey_template(
