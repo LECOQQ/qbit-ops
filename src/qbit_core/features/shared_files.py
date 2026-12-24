@@ -1,0 +1,350 @@
+"""Which files a delete with data may remove, and what that leaves in place.
+
+qBittorrent deletes the files a torrent lists, whoever else seeds them. The
+rule here leans one way: what cannot be proven unused is kept.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from qbit_core.qbit.fields import get_field_as_string, get_optional_field
+from qbit_core.qbit.protocols import QbitTorrentContentReader
+
+__all__ = [
+    "MAX_FILE_LIST_READS",
+    "DeleteFilesReport",
+    "SharedFiles",
+    "SharedReason",
+    "TorrentRef",
+    "judge_delete_files",
+]
+
+# File lists one judgement may read; past it, the files are kept.
+MAX_FILE_LIST_READS = 50
+
+_Path = tuple[str, ...]
+
+
+class SharedReason(StrEnum):
+    SHARED = "shared"
+    UNPROVEN = "unproven"
+    OWN_PATH_UNKNOWN = "own_path_unknown"
+
+
+@dataclass(frozen=True)
+class TorrentRef:
+    hash: str
+    name: str
+
+
+@dataclass(frozen=True)
+class SharedFiles:
+    """One selected torrent whose files are, or may be, used outside the
+    selection. `used_by` names those torrents; it is empty only when the
+    selected torrent's own path is unknown."""
+
+    hash: str
+    name: str
+    reason: SharedReason
+    used_by: tuple[TorrentRef, ...] = ()
+
+
+@dataclass(frozen=True)
+class DeleteFilesReport:
+    """`shared` lists the selected torrents whose files others use or may.
+
+    The byte counts are `None` when unknown, never `0`. `freed_bytes`
+    ignores hardlinks; `freed_is_minimum` says it may be higher.
+    """
+
+    shared: tuple[SharedFiles, ...] = ()
+    selected_bytes: int | None = 0
+    freed_bytes: int | None = 0
+    freed_is_minimum: bool = False
+
+
+@dataclass(frozen=True)
+class _Entry:
+    key: str
+    ref: TorrentRef
+    path: _Path | None
+    rootless: bool
+    size: int | None
+    on_disk: int | None
+
+
+def _segments(path: str) -> _Path:
+    """Compare paths leaning towards "same": either separator, any case,
+    any Unicode form, with or without the incomplete-file suffix."""
+    folded = unicodedata.normalize("NFC", path).replace("\\", "/").casefold()
+    parts: list[str] = []
+    for part in folded.split("/"):
+        if part == "..":
+            del parts[-1:]
+        elif part not in ("", "."):
+            parts.append(part.removesuffix(".!qb"))
+    return tuple(parts)
+
+
+def _text(item: Any, field_name: str) -> str | None:
+    value = get_optional_field(item, field_name)
+    return value if isinstance(value, str) and value else None
+
+
+def _count(item: Any, field_name: str) -> int | None:
+    value = get_optional_field(item, field_name)
+    return value if type(value) is int and value >= 0 else None
+
+
+def _entry(item: Any) -> _Entry:
+    torrent_hash = get_field_as_string(item, "hash")
+    state = get_field_as_string(item, "state")
+    content = _text(item, "content_path")
+    # A torrent being moved reports a path its files may have left.
+    path = None if content is None or state == "moving" else _segments(content)
+    folders = (_text(item, "save_path"), _text(item, "download_path"))
+    return _Entry(
+        key=torrent_hash.lower(),
+        ref=TorrentRef(torrent_hash, get_field_as_string(item, "name")),
+        path=path,
+        # No root folder: the content path is the whole download folder.
+        rootless=path in {_segments(folder) for folder in folders if folder},
+        size=_count(item, "size"),
+        on_disk=None if state == "missingFiles" else _count(item, "completed"),
+    )
+
+
+class _Index:
+    """Claimed paths, answering which torrents hold, or sit under, one."""
+
+    def __init__(self) -> None:
+        self.exact: dict[_Path, set[str]] = {}
+        self.below: dict[_Path, set[str]] = {}
+
+    def add(self, key: str, paths: Iterable[_Path]) -> None:
+        for path in paths:
+            self.exact.setdefault(path, set()).add(key)
+            for end in range(len(path)):
+                self.below.setdefault(path[:end], set()).add(key)
+
+    def overlapping(self, paths: Iterable[_Path]) -> Iterator[set[str]]:
+        for path in paths:
+            yield self.below.get(path, set())
+            for end in range(len(path) + 1):
+                yield self.exact.get(path[:end], set())
+
+
+def _ancestors(path: _Path) -> Iterator[_Path]:
+    return (path[:end] for end in range(len(path)))
+
+
+def _needing_file_list(
+    selected: Sequence[_Entry], outside: Sequence[_Entry]
+) -> list[_Entry]:
+    """The torrents whose content path is too wide to decide on: a
+    download folder with another torrent's files somewhere in it."""
+    reached: Counter[_Path] = Counter()
+    by_selection: set[_Path] = set()
+    for entry in (*selected, *outside):
+        if entry.path is not None:
+            reached.update((*_ancestors(entry.path), entry.path))
+    for entry in selected:
+        if entry.path is not None:
+            by_selection.update((*_ancestors(entry.path), entry.path))
+
+    folders = {e.path for e in (*selected, *outside) if e.rootless}
+    selected_folders = {e.path for e in selected if e.rootless}
+
+    needed = [
+        entry
+        for entry in outside
+        if entry.rootless
+        and entry.path is not None
+        and (
+            entry.path in by_selection
+            or any(p in selected_folders for p in _ancestors(entry.path))
+        )
+    ]
+    needed.extend(
+        entry
+        for entry in selected
+        if entry.rootless
+        and entry.path is not None
+        and (
+            reached[entry.path] > 1
+            or any(p in folders for p in _ancestors(entry.path))
+        )
+    )
+    return needed
+
+
+def _listed_paths(
+    client: QbitTorrentContentReader, entry: _Entry, base: _Path
+) -> tuple[_Path, ...] | None:
+    try:
+        files = list(client.torrents_files(torrent_hash=entry.ref.hash))
+    except Exception:  # noqa: BLE001 - an unreadable list keeps the files
+        return None
+    names = [_text(file, "name") for file in files]
+    if not names or None in names:
+        return None
+    return tuple(base + _segments(name) for name in names if name)
+
+
+def _claims(
+    client: QbitTorrentContentReader,
+    selected: Sequence[_Entry],
+    outside: Sequence[_Entry],
+) -> tuple[dict[str, tuple[_Path, ...]], set[str]]:
+    """The paths each torrent claims, and those claiming a whole folder
+    because their file list could not be read."""
+    claims = {
+        entry.key: (entry.path,)
+        for entry in (*selected, *outside)
+        if entry.path is not None
+    }
+    unread: set[str] = set()
+    for reads, entry in enumerate(_needing_file_list(selected, outside)):
+        assert entry.path is not None
+        listed = (
+            _listed_paths(client, entry, entry.path)
+            if reads < MAX_FILE_LIST_READS
+            else None
+        )
+        if listed is None:
+            unread.add(entry.key)
+        else:
+            claims[entry.key] = listed
+    return claims, unread
+
+
+def _shared_with_outside(
+    selected: Sequence[_Entry],
+    outside: Sequence[_Entry],
+    claims: Mapping[str, tuple[_Path, ...]],
+    unread: set[str],
+) -> dict[str, SharedFiles]:
+    if not outside:
+        return {}
+    proven, unproven = _Index(), _Index()
+    for entry in outside:
+        index = unproven if entry.key in unread else proven
+        index.add(entry.key, claims.get(entry.key, ()))
+    refs = {entry.key: entry.ref for entry in outside}
+    pathless = [entry.key for entry in outside if entry.path is None]
+
+    shared: dict[str, SharedFiles] = {}
+    for entry in selected:
+        if entry.path is None:
+            reason, keys = SharedReason.OWN_PATH_UNKNOWN, set[str]()
+        else:
+            paths = claims[entry.key]
+            keys = set[str]().union(*proven.overlapping(paths))
+            reason = SharedReason.SHARED
+            if not keys or entry.key in unread:
+                keys = keys.union(*unproven.overlapping(paths), pathless)
+                if not keys:
+                    continue
+                reason = SharedReason.UNPROVEN
+        shared[entry.key] = SharedFiles(
+            hash=entry.ref.hash,
+            name=entry.ref.name,
+            reason=reason,
+            used_by=tuple(refs[key] for key in sorted(keys)),
+        )
+    return shared
+
+
+def _freed(
+    deleted: Sequence[_Entry], claims: Mapping[str, tuple[_Path, ...]]
+) -> tuple[int | None, bool]:
+    """`(bytes, is_minimum)`: torrents whose files overlap count once,
+    for the largest of them."""
+    parent = {entry.key: entry.key for entry in deleted}
+
+    def root(key: str) -> str:
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    owner: dict[_Path, str] = {}
+    for entry in deleted:
+        for path in claims.get(entry.key, ()):
+            owner.setdefault(path, entry.key)
+    for entry in deleted:
+        for path in claims.get(entry.key, ()):
+            for end in range(len(path) + 1):
+                if (other := owner.get(path[:end])) is not None:
+                    parent[root(entry.key)] = root(other)
+
+    groups: dict[str, list[_Entry]] = {}
+    for entry in deleted:
+        groups.setdefault(root(entry.key), []).append(entry)
+
+    total: int | None = 0 if not deleted else None
+    minimum = False
+    for members in groups.values():
+        # Without a path, two torrents might be the same files twice.
+        sizes = [e.on_disk for e in members if e.path is not None]
+        known = [size for size in sizes if size is not None]
+        if known:
+            total = (total or 0) + max(known)
+        if (
+            len(known) < len(members)
+            or len({(claims[e.key], e.on_disk) for e in members}) > 1
+        ):
+            minimum = True
+    return total, minimum and total is not None
+
+
+def judge_delete_files(
+    client: QbitTorrentContentReader,
+    library: Iterable[Any],
+    selected_hashes: Iterable[str],
+    *,
+    delete_shared_files: bool = False,
+    already_kept: Sequence[SharedFiles] = (),
+) -> DeleteFilesReport:
+    """Judge a delete with data against the whole `library` listing.
+
+    Reads at most `MAX_FILE_LIST_READS` file lists, only for torrents
+    without a root folder that the decision depends on. A selected torrent
+    absent from `library`, and every one in `already_kept`, stays listed.
+    """
+    entries = {entry.key: entry for entry in map(_entry, library)}
+    wanted = dict.fromkeys(value.lower() for value in selected_hashes)
+    selected = [entries[key] for key in wanted if key in entries]
+    outside = [entry for key, entry in entries.items() if key not in wanted]
+    claims, unread = _claims(client, selected, outside)
+
+    shared = _shared_with_outside(selected, outside, claims, unread)
+    for key in wanted:
+        if key not in entries:
+            shared[key] = SharedFiles(key, key, SharedReason.OWN_PATH_UNKNOWN)
+    for previous in already_kept:
+        shared.setdefault(previous.hash.lower(), previous)
+
+    deleted = [
+        entry
+        for entry in selected
+        if delete_shared_files or entry.key not in shared
+    ]
+    freed, minimum = _freed(deleted, claims)
+    sizes = [entry.size for entry in selected]
+    return DeleteFilesReport(
+        shared=tuple(shared[key] for key in wanted if key in shared),
+        selected_bytes=(
+            None
+            if None in sizes or len(selected) < len(wanted)
+            else sum(size for size in sizes if size is not None)
+        ),
+        freed_bytes=freed,
+        freed_is_minimum=minimum,
+    )

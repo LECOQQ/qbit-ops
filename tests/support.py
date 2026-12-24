@@ -150,6 +150,8 @@ class FakeQbitClient:
         self.started_hashes: list[str | list[str]] = []
         self.reannounced_hashes: list[str | list[str]] = []
         self.deleted_hashes: list[tuple[str | list[str], bool]] = []
+        # File names per hash; a hash absent here lists no file.
+        self.files_by_hash: dict[str, list[str]] = {}
         self.added_trackers: list[tuple[str, str | list[str]]] = []
         self.removed_trackers: list[tuple[str, list[str]]] = []
         self.edited_trackers: list[tuple[str, str, str]] = []
@@ -376,6 +378,12 @@ class FakeQbitClient:
         if torrent_hash in self.tracker_error_hashes:
             raise RuntimeError(f"tracker lookup failed for {torrent_hash}")
         return self.trackers_by_hash.get(torrent_hash, [])
+
+    def torrents_files(self, torrent_hash: str) -> list[dict[str, Any]]:
+        self._record("torrents_files", torrent_hash)
+        return [
+            {"name": name} for name in self.files_by_hash.get(torrent_hash, [])
+        ]
 
     def torrents_pause(self, torrent_hashes: str | list[str]) -> None:
         self.paused_hashes.append(torrent_hashes)

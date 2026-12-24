@@ -11,6 +11,7 @@ from typing import Any, Protocol, runtime_checkable
 
 __all__ = [
     "QbitClient",
+    "QbitTorrentContentReader",
     "QbitTransferReader",
     "QbitTransferSettingsMutator",
     "QbitTransferSettingsReader",
@@ -158,6 +159,13 @@ class QbitTorrentMutator(Protocol):
 
 
 @runtime_checkable
+class QbitTorrentContentReader(Protocol):
+    """One torrent's file list, a per-torrent read."""
+
+    def torrents_files(self, torrent_hash: str) -> Iterable[Any]: ...
+
+
+@runtime_checkable
 class QbitDestructiveMutator(Protocol):
     """Irreversible torrent removal -- deliberately its own protocol.
 
@@ -175,10 +183,14 @@ class QbitDestructiveMutator(Protocol):
 
 @runtime_checkable
 class QbitBulkTorrentMutator(
-    QbitTorrentMutator, QbitDestructiveMutator, Protocol
+    QbitTorrentMutator,
+    QbitDestructiveMutator,
+    QbitTorrentReader,
+    QbitTorrentContentReader,
+    Protocol,
 ):
-    """Every action `apply_bulk_torrent_action` can reach; not itself a
-    TUI-safety boundary (see
+    """Every action `apply_bulk_torrent_action` can reach, and the reads a
+    delete with data judges first; not itself a TUI-safety boundary (see
     `qbit_ops.tui.state.TuiController.build_bulk_plan`). Use
     `QbitTorrentMutator` instead wherever a caller itself must stay
     provably restricted to LOW-risk mutations.

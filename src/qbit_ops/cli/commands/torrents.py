@@ -274,6 +274,7 @@ def _run_bulk_torrent_action(
     verbose: bool,
     assume_yes: bool = False,
     delete_files: bool = False,
+    delete_shared_files: bool = False,
     category: str | None = None,
     tags: Sequence[str] = (),
     create_category: bool = False,
@@ -282,6 +283,8 @@ def _run_bulk_torrent_action(
     output_format: OutputFormat = OutputFormat.table,
 ) -> None:
     validate_format_support(f"torrents_{action}", output_format)
+    if delete_shared_files and not delete_files:
+        error_boundary.fail("--delete-shared-files needs --with-data.")
     try:
         validate_selection_request(request)
     except ValueError as error:
@@ -314,6 +317,7 @@ def _run_bulk_torrent_action(
                     download_limit=download_limit,
                     upload_limit=upload_limit,
                     on_progress=advance,
+                    delete_shared_files=delete_shared_files,
                 )
     except AmbiguousTorrentHashError as error:
         error_boundary.fail_ambiguous_hash(error)
@@ -323,8 +327,9 @@ def _run_bulk_torrent_action(
         error_boundary.fail(cli_message(error))
 
     def _apply() -> None:
+        nonlocal plan
         try:
-            apply_bulk_torrent_action(client, plan)
+            plan = apply_bulk_torrent_action(client, plan)
         except RuntimeError as error:
             error_boundary.fail(cli_message(error))
 
@@ -1558,7 +1563,18 @@ def delete(
             help=(
                 "Also delete the torrent's downloaded files. Without "
                 "this, only the torrent is removed from qBittorrent; "
-                "its data stays on disk."
+                "its data stays on disk. Files a torrent outside the "
+                "selection uses, or may use, are kept."
+            ),
+        ),
+    ] = False,
+    delete_shared_files: Annotated[
+        bool,
+        typer.Option(
+            "--delete-shared-files",
+            help=(
+                "With --with-data, also delete the files that torrents "
+                "outside the selection use or may use. They lose them."
             ),
         ),
     ] = False,
@@ -1578,7 +1594,8 @@ def delete(
     Irreversible. Never skipped as a no-op: every matched torrent is
     always a change, unlike pause/resume/start. `--with-data` also
     deletes the downloaded files -- omitted, the torrent is only
-    removed from qBittorrent and its data stays on disk.
+    removed from qBittorrent and its data stays on disk. Files another
+    torrent uses, or may use, are kept unless `--delete-shared-files`.
     """
     _run_bulk_torrent_action(
         operation=MutationOperation.TORRENTS_DELETE,
@@ -1630,6 +1647,7 @@ def delete(
         output_format=output_format,
         assume_yes=assume_yes,
         delete_files=with_data,
+        delete_shared_files=delete_shared_files,
     )
 
 

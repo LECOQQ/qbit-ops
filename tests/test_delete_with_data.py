@@ -1,0 +1,381 @@
+"""A delete with data keeps the files that may be used outside the selection."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from qbit_core.features import shared_files
+from qbit_core.features.shared_files import SharedReason
+from qbit_core.features.torrents import (
+    BulkTorrentActionPlan,
+    apply_bulk_torrent_action,
+    plan_bulk_torrent_action,
+)
+from qbit_core.shared.selection import TorrentFilter
+from tests.support import (
+    FakeQbitClient,
+    make_torrent,
+    production_python_files,
+)
+
+SRC = Path(__file__).resolve().parent.parent / "src"
+A, B, C = "a" * 40, "b" * 40, "c" * 40
+
+
+def _client(torrents: list[dict]) -> FakeQbitClient:
+    return FakeQbitClient(torrents=torrents)
+
+
+def _torrent(torrent_hash: str, path: str | None, **extra: Any) -> dict:
+    values: dict[str, Any] = {
+        "hash": torrent_hash,
+        "name": f"torrent-{torrent_hash[0]}",
+        "save_path": "/data",
+        "content_path": path,
+        "completed": 1000,
+        "category": "",
+    }
+    values.update(extra)
+    return make_torrent(**values)
+
+
+def _plan(
+    client: FakeQbitClient, *hashes: str, override: bool = False
+) -> BulkTorrentActionPlan:
+    """Plan a delete with data of `hashes`, selected by category."""
+    for torrent in client.torrents:
+        if torrent["hash"] in hashes:
+            torrent["category"] = "go"
+    return plan_bulk_torrent_action(
+        client,
+        "delete",
+        filters=_category("go"),
+        delete_files=True,
+        delete_shared_files=override,
+    )
+
+
+def _category(name: str) -> TorrentFilter:
+    return TorrentFilter(categories=(name,))
+
+
+def _removed(client: FakeQbitClient) -> dict[str, bool]:
+    """Hash -> whether its data was deleted."""
+    return {
+        torrent_hash: delete_files
+        for hashes, delete_files in client.deleted_hashes
+        for torrent_hash in hashes
+    }
+
+
+def _run(torrents: list[dict], *selected: str) -> dict[str, bool]:
+    client = _client(torrents)
+    apply_bulk_torrent_action(client, _plan(client, *selected))
+    return _removed(client)
+
+
+@pytest.mark.parametrize(
+    ("selected_path", "other_path"),
+    [
+        pytest.param("/data/film", "/data/film", id="same"),
+        pytest.param("/data/film", "/data/film/", id="trailing-slash"),
+        pytest.param("/data//film", "/data/./film", id="redundant-parts"),
+        pytest.param("/data/x/../film", "/data/film", id="dot-dot"),
+        pytest.param(r"D:\Data\Film", "d:/data/film", id="windows"),
+        pytest.param("/data/Film", "/data/film", id="case"),
+        pytest.param("/data/caf\u00e9", "/data/cafe\u0301", id="unicode-form"),
+        pytest.param("/data/f.mkv.!qB", "/data/f.mkv", id="incomplete"),
+        pytest.param("/data/show", "/data/show/e1.mkv", id="other-inside"),
+        pytest.param("/data/show/e1.mkv", "/data/show", id="selected-inside"),
+    ],
+)
+def test_files_an_outside_torrent_may_use_are_kept(
+    selected_path: str, other_path: str
+) -> None:
+    removed = _run([_torrent(A, selected_path), _torrent(B, other_path)], A)
+
+    assert removed == {A: False}
+
+
+@pytest.mark.parametrize(
+    ("selected_path", "other_path"),
+    [
+        pytest.param("/data/film", "/data/film2", id="name-prefix"),
+        pytest.param("/data/a/film", "/data/b/film", id="other-folder"),
+    ],
+)
+def test_unrelated_files_are_deleted(
+    selected_path: str, other_path: str
+) -> None:
+    removed = _run([_torrent(A, selected_path), _torrent(B, other_path)], A)
+
+    assert removed == {A: True}
+
+
+def test_files_go_when_every_torrent_sharing_them_is_selected() -> None:
+    removed = _run([_torrent(A, "/data/film"), _torrent(B, "/data/film")], A, B)
+
+    assert removed == {A: True, B: True}
+
+
+@pytest.mark.parametrize(
+    "unknown",
+    [
+        pytest.param({"content_path": None}, id="null"),
+        pytest.param({"content_path": ""}, id="empty"),
+        pytest.param({"content_path": 7}, id="not-text"),
+        pytest.param({"state": "moving"}, id="moving"),
+    ],
+)
+@pytest.mark.parametrize("side", ["selected", "outside"])
+def test_an_unknown_path_on_either_side_keeps_the_files(
+    side: str, unknown: dict
+) -> None:
+    client = _client([_torrent(A, "/data/film"), _torrent(B, "/data/other")])
+    client.torrents[0 if side == "selected" else 1].update(unknown)
+
+    plan = apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: False}
+    assert plan.files is not None
+    (kept,) = plan.files.shared
+    if side == "selected":
+        assert (kept.reason, kept.used_by) == (
+            SharedReason.OWN_PATH_UNKNOWN,
+            (),
+        )
+    else:
+        assert kept.reason is SharedReason.UNPROVEN
+        assert [ref.hash for ref in kept.used_by] == [B]
+
+
+def test_the_override_deletes_the_shared_files_and_still_names_them() -> None:
+    client = _client([_torrent(A, "/data/film"), _torrent(B, "/data/film")])
+
+    plan = _plan(client, A, override=True)
+    applied = apply_bulk_torrent_action(client, plan)
+
+    assert _removed(client) == {A: True}
+    assert applied.files is not None
+    assert [ref.hash for ref in applied.files.shared[0].used_by] == [B]
+
+
+def test_a_torrent_added_after_the_preview_keeps_the_files() -> None:
+    client = _client([_torrent(A, "/data/film")])
+    plan = _plan(client, A)
+    assert plan.files is not None and plan.files.shared == ()
+
+    client.torrents.append(_torrent(B, "/data/film"))
+    applied = apply_bulk_torrent_action(client, plan)
+
+    assert _removed(client) == {A: False}
+    assert applied.files is not None
+    assert [ref.hash for ref in applied.files.shared[0].used_by] == [B]
+    assert applied.files.freed_bytes == 0
+
+
+def test_what_the_preview_kept_stays_kept() -> None:
+    client = _client([_torrent(A, "/data/film"), _torrent(B, "/data/film")])
+    plan = _plan(client, A)
+
+    del client.torrents[1]
+    apply_bulk_torrent_action(client, plan)
+
+    assert _removed(client) == {A: False}
+
+
+def test_a_plan_built_by_hand_is_judged_too() -> None:
+    client = _client([_torrent(A, "/data/film"), _torrent(B, "/data/film")])
+    plan = BulkTorrentActionPlan(
+        action="delete",
+        torrent_hash=A,
+        select_all=False,
+        filters=_category(""),
+        scanned=2,
+        matched=1,
+        changes=plan_bulk_torrent_action(
+            client, "delete", torrent_hash=A
+        ).changes,
+        skipped=(),
+        delete_files=True,
+    )
+
+    apply_bulk_torrent_action(client, plan)
+
+    assert _removed(client) == {A: False}
+
+
+def test_a_library_that_cannot_be_read_again_deletes_nothing() -> None:
+    class Unreadable(FakeQbitClient):
+        def torrents_info(self, *args: Any, **kwargs: Any) -> Any:
+            if self.torrents_info_calls:
+                raise ConnectionError("gone")
+            return super().torrents_info(*args, **kwargs)
+
+    client = Unreadable(torrents=[_torrent(A, "/data/film")])
+    plan = _plan(client, A)
+
+    with pytest.raises(RuntimeError):
+        apply_bulk_torrent_action(client, plan)
+
+    assert client.deleted_hashes == []
+
+
+def test_entries_that_keep_their_files_are_removed_first() -> None:
+    client = _client(
+        [
+            _torrent(A, "/data/film"),
+            _torrent(B, "/data/film"),
+            _torrent(C, "/data/other"),
+        ]
+    )
+
+    apply_bulk_torrent_action(client, _plan(client, A, C))
+
+    assert client.deleted_hashes == [([A], False), ([C], True)]
+
+
+def test_without_data_no_file_is_judged() -> None:
+    client = _client([_torrent(A, "/data/film"), _torrent(B, "/data/film")])
+
+    plan = plan_bulk_torrent_action(client, "delete", torrent_hash=A)
+    apply_bulk_torrent_action(client, plan)
+
+    assert plan.files is None
+    assert client.torrents_info_calls == 1
+    assert client.deleted_hashes == [([A], False)]
+
+
+# A torrent with no root folder reports its download folder as its content
+# path, so only its file list says which files are its own.
+
+
+def _loose(torrent_hash: str, folder: str = "/data") -> dict:
+    return _torrent(torrent_hash, folder, save_path=folder)
+
+
+def test_a_loose_torrent_does_not_claim_the_whole_folder() -> None:
+    client = _client([_torrent(A, "/data/film"), _loose(B)])
+    client.files_by_hash[B] = ["one.nfo", "two.nfo"]
+
+    apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: True}
+    assert [c for c in client.calls if c[0] == "torrents_files"] != []
+
+
+@pytest.mark.parametrize("selected", ["loose", "folder"])
+def test_a_loose_torrent_sharing_a_file_keeps_it(selected: str) -> None:
+    client = _client([_loose(B), _torrent(A, "/data/film.mkv")])
+    client.files_by_hash[B] = ["film.mkv"]
+    chosen = B if selected == "loose" else A
+
+    apply_bulk_torrent_action(client, _plan(client, chosen))
+
+    assert _removed(client) == {chosen: False}
+
+
+def test_two_loose_torrents_in_one_folder_are_told_apart() -> None:
+    client = _client([_loose(A), _loose(B)])
+    client.files_by_hash.update({A: ["a.mkv"], B: ["b.mkv"]})
+
+    apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: True}
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        pytest.param([], id="empty"),
+        pytest.param([{"name": None}], id="nameless"),
+        pytest.param(ConnectionError("gone"), id="error"),
+        pytest.param(None, id="not-a-list"),
+    ],
+)
+@pytest.mark.parametrize("side", [A, B])
+def test_an_unreadable_file_list_keeps_the_files(
+    side: str, listing: Any
+) -> None:
+    class Unreadable(FakeQbitClient):
+        def torrents_files(self, torrent_hash: str) -> Any:
+            if torrent_hash != side:
+                return [{"name": "film.mkv"}]
+            if isinstance(listing, Exception):
+                raise listing
+            return listing
+
+    client = Unreadable(
+        torrents=[
+            _loose(A) if side == A else _torrent(A, "/data/film"),
+            _loose(B) if side == B else _torrent(B, "/data/other"),
+        ]
+    )
+
+    apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: False}
+
+
+def test_a_loose_torrent_downloading_elsewhere_is_read_too() -> None:
+    """While incomplete its files sit under `download_path`."""
+    loose = _torrent(B, "/temp", download_path="/temp")
+    client = _client([_torrent(A, "/temp/film"), loose])
+    client.files_by_hash[B] = ["one.nfo"]
+
+    apply_bulk_torrent_action(client, _plan(client, A))
+
+    assert _removed(client) == {A: True}
+
+
+def test_file_list_reads_are_bounded_and_the_rest_keeps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(shared_files, "MAX_FILE_LIST_READS", 1)
+    client = _client([_loose(B), _loose(C), _torrent(A, "/data/x")])
+    client.files_by_hash.update({B: ["b"], C: ["c"]})
+
+    plan = _plan(client, A)
+
+    assert [c[0] for c in client.calls].count("torrents_files") == 1
+    assert plan.files is not None
+    (kept,) = plan.files.shared
+    assert [ref.hash for ref in kept.used_by] == [C]
+
+
+def test_no_file_list_is_read_when_no_folder_holds_anything_else() -> None:
+    client = _client([_torrent(A, "/data/film"), _loose(B, "/elsewhere")])
+
+    _plan(client, A)
+
+    assert "torrents_files" not in [c[0] for c in client.calls]
+
+
+def test_only_the_guarded_function_can_delete_data() -> None:
+    """One function calls `torrents_delete`, and only `_delete_with_data`
+    hands it a `delete_files` value."""
+    callers: dict[str, set[str]] = {}
+    with_files: set[str] = set()
+    for path in production_python_files(SRC):
+        for function in ast.walk(ast.parse(path.read_text("utf-8"))):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            for node in ast.walk(function):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = getattr(node.func, "attr", None) or getattr(
+                    node.func, "id", ""
+                )
+                if name in ("torrents_delete", "_call_bulk_torrent_action"):
+                    callers.setdefault(name, set()).add(function.name)
+                    if name == "_call_bulk_torrent_action" and any(
+                        k.arg == "delete_files" for k in node.keywords
+                    ):
+                        with_files.add(function.name)
+
+    assert callers["torrents_delete"] == {"_call_bulk_torrent_action"}
+    assert with_files == {"_delete_with_data"}

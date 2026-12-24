@@ -828,6 +828,25 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
 - 💾 **Downloaded data is kept by default.** `--with-data` also deletes
   the files from disk -- without it, only the torrent entry is removed
   from qBittorrent.
+- 🔗 **Shared files are kept.** With `--with-data`, a selected torrent
+  whose files a torrent outside the selection uses (a cross-seed) is
+  removed and its files stay; the preview names the others.
+  `--delete-shared-files` deletes them anyway, never implied by `--yes`.
+  When every torrent sharing them is selected, the files go.
+  - Paths are compared as qBittorrent reports them, ignoring case,
+    separator and Unicode form; one path inside another counts.
+  - What cannot be told is kept: a torrent being moved, a path not
+    reported, or an unreadable file list. One torrent outside the
+    selection with no reliable path keeps every selected torrent's files,
+    and the preview names it.
+  - A torrent without a root folder reports its whole download folder:
+    its file list is read, at most 50 lists per preview or apply.
+  - The library is read again before deleting, and can only keep more.
+  - Hardlinks, symlinks and two mount points of one folder are not
+    detected. Once the torrent is removed, qbit-ops cannot delete the
+    files it kept.
+  - `--format json` adds `delete_shared_files` and `shared_files`
+    (`hash`, `name`, `reason`, `kept`, `used_by`).
 - ❓ Interactive confirmation states plainly whether data will be kept
   or deleted, so the two outcomes are never confused at the prompt.
 - 📋 The torrents are named before the question and again once they

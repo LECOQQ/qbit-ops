@@ -55,6 +55,7 @@ from qbit_core.features.stats import (
     stats_report_to_csv_rows,
     stats_report_to_dict,
 )
+from qbit_core.features.shared_files import SharedFiles, SharedReason
 from qbit_core.features.status import (
     Health,
     StatusSnapshot,
@@ -2112,15 +2113,48 @@ def bulk_torrent_result_to_dict(
         "dry_run": dry_run,
         "applied": applied,
         "hashes": [change.hash for change in plan.changes],
+        **_delete_files_to_dict(plan),
+    }
+
+
+def _delete_files_to_dict(plan: BulkTorrentActionPlan) -> dict[str, Any]:
+    """The fields only a delete with data adds to the payload."""
+    if plan.files is None:
+        return {}
+    return {
+        "delete_shared_files": plan.delete_shared_files,
+        "shared_files": [
+            {
+                "hash": entry.hash,
+                "name": entry.name,
+                "reason": str(entry.reason),
+                "kept": not plan.delete_shared_files,
+                "used_by": [
+                    {"hash": ref.hash, "name": ref.name}
+                    for ref in entry.used_by
+                ],
+            }
+            for entry in plan.files.shared
+        ],
     }
 
 
 def bulk_delete_confirmation_message(plan: BulkTorrentActionPlan) -> str:
-    scope = (
-        "and their downloaded data"
-        if plan.delete_files
-        else "(downloaded data is kept on disk)"
-    )
+    shared = len(plan.files.shared) if plan.files else 0
+    if not plan.delete_files:
+        scope = "(downloaded data is kept on disk)"
+    elif not shared:
+        scope = "and their downloaded data"
+    elif plan.delete_shared_files:
+        scope = (
+            f"and their downloaded data, including the data of {shared} "
+            "that is or may be used outside the selection"
+        )
+    else:
+        scope = (
+            f"and their downloaded data, keeping the data of {shared} "
+            "that is or may be used outside the selection"
+        )
     return (
         f"Permanently delete {len(plan.changes)} torrent(s) {scope}? "
         "This cannot be undone."
@@ -2143,7 +2177,14 @@ def print_bulk_delete_listing(
     """
     if verbose:
         print_bulk_torrent_details(plan, applied=applied)
-        return
+    else:
+        _print_delete_names(plan, applied=applied)
+    _print_shared_files(plan, applied=applied, verbose=verbose)
+
+
+def _print_delete_names(
+    plan: BulkTorrentActionPlan, *, applied: bool
+) -> None:
     if not plan.changes:
         return
 
@@ -2162,6 +2203,62 @@ def print_bulk_delete_listing(
             _highlighted(
                 literal(f"  ... and {hidden} more (--verbose lists all).")
             )
+        )
+
+
+MAX_DISPLAYED_SHARERS = 3
+
+
+def _shared_files_line(entry: SharedFiles, *, verbose: bool) -> str:
+    if entry.reason is SharedReason.OWN_PATH_UNKNOWN:
+        return (
+            f"  {entry.name}: qBittorrent gives no reliable path for "
+            "these files"
+        )
+    limit = None if verbose else MAX_DISPLAYED_SHARERS
+    names = ", ".join(ref.name for ref in entry.used_by[:limit])
+    hidden = 0 if limit is None else len(entry.used_by) - limit
+    more = f" and {hidden} more" if hidden > 0 else ""
+    others = f"{len(entry.used_by)} torrent(s) outside the selection"
+    used = (
+        f"these files are also used by {others}"
+        if entry.reason is SharedReason.SHARED
+        else f"cannot tell these files apart from those of {others}"
+    )
+    return f"  {entry.name}: {used}: {names}{more}"
+
+
+def _print_shared_files(
+    plan: BulkTorrentActionPlan, *, applied: bool, verbose: bool
+) -> None:
+    """Name the selected torrents whose files others use, or may."""
+    if plan.files is None or not plan.files.shared:
+        return
+
+    shared = plan.files.shared
+    count = len(shared)
+    if not plan.delete_shared_files:
+        heading = f"Files kept on disk for {count} torrent(s):"
+    elif applied:
+        heading = f"Shared or unproven files deleted for {count} torrent(s):"
+    else:
+        heading = f"Shared or unproven files to delete for {count} torrent(s):"
+    console.print(_highlighted(literal(heading)))
+
+    limit = None if verbose else MAX_DISPLAYED_DELETE_NAMES
+    for entry in shared[:limit]:
+        console.print(literal(_shared_files_line(entry, verbose=verbose)))
+    hidden = 0 if limit is None else count - limit
+    if hidden > 0:
+        console.print(
+            _highlighted(
+                literal(f"  ... and {hidden} more (--verbose lists all).")
+            )
+        )
+    if not applied and not plan.delete_shared_files:
+        console.print(
+            "Only those torrents are removed. Use --delete-shared-files "
+            "to delete their files anyway."
         )
 
 

@@ -34,6 +34,7 @@ from qbit_core.features.backup import (
     export_instance_state,
     plan_backup_restore,
 )
+from qbit_core.features.shared_files import MAX_FILE_LIST_READS
 from qbit_core.features.stats import collect_torrent_stats
 from qbit_core.features.torrents import (
     TorrentBulkAction,
@@ -254,6 +255,59 @@ def test_applying_batches_rather_than_calling_once_per_torrent(
     ]
 
     assert len(mutations) == APPLY_CALL_BUDGET[action], mutations
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_a_delete_with_data_reads_the_library_once_per_step(
+    torrents: int,
+) -> None:
+    """Judging shared files costs no listing at preview and one at apply,
+    with no file list when every torrent has a root folder."""
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=f"{index:040x}",
+                save_path="/data",
+                content_path=f"/data/{index}",
+            )
+            for index in range(torrents)
+        ]
+    )
+
+    plan = plan_bulk_torrent_action(
+        client, "delete", torrent_hash=f"{0:040x}", delete_files=True
+    )
+    assert [name for name, _, _ in client.calls] == ["torrents_info"]
+
+    client.calls.clear()
+    apply_bulk_torrent_action(client, plan)
+    assert [name for name, _, _ in client.calls] == [
+        "torrents_info",
+        "torrents_delete",
+    ]
+
+
+@pytest.mark.parametrize("torrents", [3, 120])
+def test_a_delete_with_data_bounds_its_file_list_reads(torrents: int) -> None:
+    """Torrents without a root folder are read one by one, up to
+    `MAX_FILE_LIST_READS`."""
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=f"{index:040x}",
+                save_path="/data",
+                content_path="/data",
+            )
+            for index in range(torrents)
+        ]
+    )
+
+    plan_bulk_torrent_action(
+        client, "delete", torrent_hash=f"{0:040x}", delete_files=True
+    )
+
+    reads = [name for name, _, _ in client.calls].count("torrents_files")
+    assert reads == min(torrents, MAX_FILE_LIST_READS)
 
 
 # --- Tracker reads --------------------------------------------------------

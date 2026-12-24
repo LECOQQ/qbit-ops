@@ -8,13 +8,17 @@ such as the `(uncategorized)` label belong to the rendering layers.
 """
 
 from collections.abc import Callable, Collection, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from difflib import get_close_matches
 from enum import StrEnum
 from typing import Any, Literal
 
 from qbit_core.errors import InvalidInputError, RefusalCode
+from qbit_core.features.shared_files import (
+    DeleteFilesReport,
+    judge_delete_files,
+)
 from qbit_core.features.trackers import (
     TrackerHealth,
     classify_raw_tracker_status,
@@ -676,6 +680,9 @@ class BulkTorrentActionPlan:
     encoding) and `None` means the caller did not ask to touch that
     direction. `None` is never "unlimited": conflating the two would
     turn a one-sided throttle into a two-sided one.
+
+    `files` is set only for a delete with data: whose files are used
+    outside the selection, and so kept unless `delete_shared_files`.
     """
 
     action: TorrentBulkAction
@@ -692,6 +699,24 @@ class BulkTorrentActionPlan:
     category_needs_creation: bool = False
     download_limit: int | None = None
     upload_limit: int | None = None
+    delete_shared_files: bool = False
+    files: DeleteFilesReport | None = None
+
+
+class _ListingRecorder:
+    """Keeps the library listing the selection reads, so that judging the
+    files of a delete costs no second one."""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+        self.listing: list[Any] = []
+
+    def torrents_info(self, **kwargs: Any) -> list[Any]:
+        self.listing = list(self._client.torrents_info(**kwargs))
+        return self.listing
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
 
 
 def validate_torrent_selector(
@@ -763,6 +788,7 @@ def plan_bulk_torrent_action(
     download_limit: int | None = None,
     upload_limit: int | None = None,
     on_progress: Callable[[int, int], None] | None = None,
+    delete_shared_files: bool = False,
 ) -> BulkTorrentActionPlan:
     """Plan a bulk torrent action against a filtered torrent selection.
 
@@ -788,9 +814,16 @@ def plan_bulk_torrent_action(
     `download_limit`/`upload_limit` are only meaningful for
     `"throttle"`, in bytes per second, `0` being unlimited and `None`
     "leave this direction alone".
+
+    A delete with data also judges which files are used outside the
+    selection, from the listing SELECT read plus the file lists
+    `judge_delete_files` bounds. `delete_shared_files` overrides the
+    keeping; it must be asked for by name.
     """
+    with_data = action == "delete" and delete_files
+    recorder = _ListingRecorder(client) if with_data else None
     selection = select_torrents_for_mutation(
-        client,
+        recorder or client,
         torrent_hash=torrent_hash,
         select_all=select_all,
         filters=filters,
@@ -823,6 +856,15 @@ def plan_bulk_torrent_action(
 
         changes.append(BulkTorrentChange(hash=torrent.hash, name=torrent.name))
 
+    files = None
+    if recorder is not None:
+        files = judge_delete_files(
+            client,
+            recorder.listing,
+            [change.hash for change in changes],
+            delete_shared_files=delete_shared_files,
+        )
+
     return BulkTorrentActionPlan(
         action=action,
         torrent_hash=selection.resolved_hash,
@@ -838,6 +880,8 @@ def plan_bulk_torrent_action(
         category_needs_creation=category_needs_creation and bool(changes),
         download_limit=download_limit,
         upload_limit=upload_limit,
+        delete_shared_files=with_data and delete_shared_files,
+        files=files,
     )
 
 
@@ -981,17 +1025,19 @@ def build_bulk_action_plan_from_snapshot(
 
 def apply_bulk_torrent_action(
     client: QbitBulkTorrentMutator, plan: BulkTorrentActionPlan
-) -> None:
-    """Apply a previously built plan. Mutates exactly `plan.changes`.
+) -> BulkTorrentActionPlan:
+    """Apply a previously built plan. Mutates exactly `plan.changes`, and
+    returns the plan as applied.
 
-    Never rescans torrents: the plan is the sole source of truth for what
-    gets mutated, so preview and execution can never diverge. For
-    `"category_set"`, creates the category first when
-    `plan.category_needs_creation` is set -- always paired with
-    assigning it, per the plan's own non-empty `changes`.
+    The plan alone says what gets mutated, so preview and execution never
+    diverge. A delete with data reads the library again, only to keep
+    more files; the returned `files` says which. For `"category_set"`,
+    creates the category first when `plan.category_needs_creation` is set
+    -- always paired with assigning it, per the plan's own non-empty
+    `changes`.
     """
     if not plan.changes:
-        return
+        return plan
 
     hashes = [change.hash for change in plan.changes]
     try:
@@ -1028,14 +1074,46 @@ def apply_bulk_torrent_action(
                 client.torrents_set_upload_limit(
                     torrent_hashes=hashes, limit=plan.upload_limit
                 )
+        elif plan.action == "delete" and plan.delete_files:
+            plan = _delete_with_data(client, plan, hashes)
         else:
-            _call_bulk_torrent_action(
-                client, plan.action, hashes, delete_files=plan.delete_files
-            )
+            _call_bulk_torrent_action(client, plan.action, hashes)
     except Exception as error:
         raise RuntimeError(
             f"Failed to {plan.action} selected torrents: {failure_text(error)}"
         ) from error
+    return plan
+
+
+def _delete_with_data(
+    client: QbitBulkTorrentMutator,
+    plan: BulkTorrentActionPlan,
+    hashes: list[str],
+) -> BulkTorrentActionPlan:
+    """The only path that removes data. Without the override the library
+    is read and judged again, on top of what the plan already kept."""
+    kept: set[str] = set()
+    if not plan.delete_shared_files:
+        report = judge_delete_files(
+            client,
+            client.torrents_info(),
+            hashes,
+            already_kept=plan.files.shared if plan.files else (),
+        )
+        plan = replace(plan, files=report)
+        kept = {entry.hash.lower() for entry in report.shared}
+
+    # Entries that keep their files go first: if the second call fails,
+    # no file has been removed yet.
+    for delete_files, group in (
+        (False, [value for value in hashes if value.lower() in kept]),
+        (True, [value for value in hashes if value.lower() not in kept]),
+    ):
+        if group:
+            _call_bulk_torrent_action(
+                client, "delete", group, delete_files=delete_files
+            )
+    return plan
 
 
 class HashActionStatus(StrEnum):
