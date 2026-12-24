@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 _POETRY = tomllib.loads(
     (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(
@@ -18,22 +19,41 @@ def _spec(declared: str | dict[str, str]) -> SpecifierSet:
     return SpecifierSet("" if version == "*" else version)
 
 
+def _holds_floor(spec: SpecifierSet, floor: str) -> bool:
+    """Whether `spec` refuses everything below `floor`; it may ask for more."""
+    return any(
+        bound.operator == ">=" and Version(bound.version) >= Version(floor)
+        for bound in spec
+    )
+
+
 @pytest.mark.parametrize(
-    ("package", "oldest_wanted", "newest_refused"),
+    ("package", "floor"),
     [
         # API key authentication; `FORCE_SCHEME_FROM_HOST` is from 2021.5.21.
-        ("qbittorrent-api", "2026.5.3", "2026.5.2"),
+        ("qbittorrent-api", "2026.5.3"),
         # `PYTHON_DOTENV_DISABLED`, read by `qbit_ops.config`.
-        ("python-dotenv", "1.2.0", "1.1.1"),
+        ("python-dotenv", "1.2.0"),
     ],
 )
-def test_runtime_dependency_floor(
-    package: str, oldest_wanted: str, newest_refused: str
-) -> None:
-    spec = _spec(_POETRY["dependencies"][package])
+def test_runtime_dependency_floor(package: str, floor: str) -> None:
+    assert _holds_floor(_spec(_POETRY["dependencies"][package]), floor)
 
-    assert spec.contains(oldest_wanted)
-    assert not spec.contains(newest_refused)
+
+@pytest.mark.parametrize(
+    ("declared", "holds"),
+    [
+        (">=1.2.0", True),
+        (">=1.3,<2", True),
+        (">=1.1.1", False),
+        ("<2", False),
+        ("*", False),
+    ],
+)
+def test_a_floor_may_be_raised_and_never_lowered(
+    declared: str, holds: bool
+) -> None:
+    assert _holds_floor(_spec(declared), "1.2.0") is holds
 
 
 def test_pyyaml_is_a_development_dependency() -> None:
