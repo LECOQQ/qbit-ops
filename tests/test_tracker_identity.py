@@ -65,6 +65,17 @@ WRITTEN_HOSTS = {
     "host.example/announce?to=http://other.example": "host.example",
     "host.example:80/announce?to=http://other.example": "host.example:80",
     "host.example:/announce?to=http://other.example": "host.example:",
+    # A double slash after the host is a path, not a scheme.
+    "::1//announce": "::1",
+    "::1//a?to=http://other.example": "::1",
+    "::1:8080//announce": "::1:8080",
+    "::ffff:192.0.2.1//announce": "::ffff:192.0.2.1",
+    "fe80:://announce": "fe80::",
+    "host.example//announce?to=http://other.example": "host.example",
+    "HOST.Example:2710//announce#http://other.example": "host.example:2710",
+    "192.0.2.1///announce/http://other.example": "192.0.2.1",
+    "tracker//a?to=http://other.example": "tracker",
+    "[::1]//announce?to=http://other.example": "[::1]",
 }
 
 #: No host to name: the text before the first `/` is not one.
@@ -121,6 +132,11 @@ ROUND_TRIPS = [
     "::1:8080",
     "::ffff:192.0.2.1",
     "host.example/announce?to=http://other.example",
+    "::1//announce",
+    "::ffff:192.0.2.1//announce",
+    "fe80:://announce",
+    "host.example//announce?to=http://other.example",
+    "host.example:2710//announce?to=http://other.example",
 ]
 
 ANNOUNCING = "a" * 40
@@ -219,6 +235,37 @@ def test_a_printed_identity_typed_back_aims_at_its_torrent(
         )
         assert removed.exit_code == ExitCode.SUCCESS, removed.output
         assert client.removed_trackers == [(ANNOUNCING, [url])], typed
+
+
+@pytest.mark.parametrize(
+    ("url", "typed"),
+    [
+        ("::1//announce", "::1"),
+        ("host.example//announce?to=http://other.example", "host.example"),
+    ],
+)
+def test_a_double_slash_after_the_host_still_spares_its_torrent(
+    runner: CliRunner, configure_qbit_backend, url: str, typed: str
+) -> None:
+    client = _library(url)
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [
+            "torrents",
+            "delete",
+            "--category",
+            "c",
+            "--exclude-tracker",
+            typed,
+            "--no-dry-run",
+            "--yes",
+        ],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert client.deleted_hashes == [([BYSTANDER], False)]
 
 
 @pytest.mark.parametrize("source", ["2001:db8::5", "::1:8080", "[::1]:8080"])

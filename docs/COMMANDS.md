@@ -556,6 +556,10 @@ the rarer case of one host serving more than one announce path
 still never consults the actual value there. `--match` governs neither
 form -- see below.
 
+An IPv6 address, here and in `--tracker` or `--exclude-tracker`, is
+compared as the announced address writes it (`2001:db8:0::5` does not
+match `2001:db8::5`): copy it from `trackers list`.
+
 When a host or template match sweeps more than one distinct tracker URL
 into the same selection -- a stale passkey left beside the current one
 is the usual cause -- `add-if-present` and `replace` refuse rather than

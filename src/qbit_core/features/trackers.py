@@ -642,7 +642,13 @@ def _announced_tracker_host(url: str) -> str:
 
 def _names_a_host(written: str, stripped: str) -> bool:
     """Tell whether the start of an address the parser missed is a host."""
-    if stripped.lower().startswith(f"{written}//"):
+    # A scheme is written `name:`, and an IPv6 address may end in `::`;
+    # after anything else, `//` is only a path.
+    if (
+        written.endswith(":")
+        and not _is_ipv6(written)
+        and stripped.lower().startswith(f"{written}//")
+    ):
         # A scheme, with nothing readable after it.
         return False
     if _is_unbracketed_ipv6(written) or _is_unbracketed_ipv6(
