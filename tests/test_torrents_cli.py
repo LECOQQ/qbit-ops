@@ -614,6 +614,71 @@ def test_delete_json_says_what_was_kept(
     assert [other["name"] for other in entry["used_by"]] == ["B"]
 
 
+@pytest.mark.parametrize(
+    ("completed", "others", "said"),
+    [
+        pytest.param(1024, (), "Frees 1.0 KiB of 976.6 KiB", id="alone"),
+        pytest.param(1024, ("B",), "Frees 0 B of 976.6 KiB", id="kept"),
+        pytest.param(None, (), "Frees an unknown amount of", id="unknown"),
+    ],
+)
+def test_delete_preview_ends_with_the_space_freed(
+    runner: CliRunner,
+    configure_qbit_backend,
+    completed: int | None,
+    others: tuple[str, ...],
+    said: str,
+) -> None:
+    client = _cross_seed(*others)
+    client.torrents[0]["completed"] = completed
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, _WITH_DATA)
+
+    preview = _one_line(result.stdout)
+    assert said in preview
+    assert preview.endswith(
+        "selected. Hardlinks are not detected: a file linked elsewhere "
+        "frees no space."
+    )
+
+
+def test_delete_without_data_says_nothing_of_space(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_cross_seed())
+
+    result = runner.invoke(app, ["torrents", "delete", "--category", "go"])
+
+    assert "Frees" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("completed", "freed", "minimum"),
+    [
+        pytest.param(1024, 1024, False, id="known"),
+        pytest.param(None, None, False, id="unknown"),
+    ],
+)
+def test_delete_json_gives_the_space_freed(
+    runner: CliRunner,
+    configure_qbit_backend,
+    completed: int | None,
+    freed: int | None,
+    minimum: bool,
+) -> None:
+    client = _cross_seed()
+    client.torrents[0]["completed"] = completed
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, [*_WITH_DATA, "--format", "json"])
+
+    payload = json.loads(result.stdout)
+    assert payload["selected_bytes"] == 1_000_000
+    assert payload["freed_bytes"] == freed
+    assert payload["freed_bytes_is_minimum"] is minimum
+
+
 def test_delete_reports_what_the_apply_step_kept(
     runner: CliRunner,
     configure_qbit_backend,
@@ -1138,7 +1203,7 @@ def test_list_sort_rejects_a_machine_format(
     assert "--format json" in result.stderr
 
 
-def test_list_sort_rejects_an_unknown_field_and_lists_the_ten_valid_ones(
+def test_list_sort_rejects_an_unknown_field_and_lists_the_valid_ones(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
     configure_qbit_backend(
@@ -1159,8 +1224,67 @@ def test_list_sort_rejects_an_unknown_field_and_lists_the_ten_valid_ones(
         "size",
         "added_on",
         "seeding_time",
+        "freed",
     ):
         assert field in result.stderr
+
+
+def _by_freed_space() -> FakeQbitClient:
+    """Name order is the reverse of the freed-space order."""
+    return FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=hash_value,
+                name=name,
+                content_path=f"/data/{path}",
+                completed=completed,
+            )
+            for hash_value, name, path, completed in (
+                (TORRENT_A_HASH, "A-shared", "one", 4096),
+                (TORRENT_B_HASH, "B-shared", "one", 4096),
+                (UNIQUE_HASH, "C-small", "two", 1024),
+                ("e" * 40, "D-unknown", "three", None),
+                ("f" * 40, "E-large", "four", 2048),
+            )
+        ]
+    )
+
+
+def test_list_sorts_by_the_space_a_delete_would_free(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_by_freed_space())
+
+    result = runner.invoke(
+        app,
+        ["torrents", "list", "--sort", "freed", "--desc"],
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS
+    names = ("E-large", "C-small", "A-shared", "B-shared", "D-unknown")
+    rows = [
+        next(line for line in result.stdout.splitlines() if name in line)
+        for name in names
+    ]
+    assert sorted(rows, key=result.stdout.index) == rows
+    for row, freed in zip(
+        rows, ("2.0 KiB", "1.0 KiB", "0 B", "0 B", "unknown"), strict=True
+    ):
+        assert freed in row
+    assert "Frees" in result.stdout
+
+
+def test_list_reads_and_shows_freed_space_only_when_sorting_by_it(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    client = _by_freed_space()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["torrents", "list", "--sort", "name"])
+
+    assert client.torrents_info_calls == 1
+    assert "Frees" not in result.stdout
 
 
 def test_list_desc_without_sort_is_rejected(

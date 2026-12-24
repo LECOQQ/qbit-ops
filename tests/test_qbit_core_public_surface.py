@@ -74,7 +74,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.features.shared_files": """
         DeleteFilesReport MAX_FILE_LIST_READS SharedFiles SharedReason
-        TorrentRef judge_delete_files
+        TorrentRef estimate_freed_bytes judge_delete_files
     """,
     "qbit_core.features.stats": """
         LibraryStats TorrentStatsReport collect_torrent_stats

@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 import typer
 
+from qbit_core.features.shared_files import estimate_freed_bytes
 from qbit_core.features.stats import (
     collect_torrent_stats,
     validate_stats_request,
@@ -469,6 +470,9 @@ def list_qbit_torrents(
     so `--sort size --desc --limit 20` renders the twenty largest
     matches, not twenty arbitrary ones truncated afterwards. Without
     `--sort`, rows are ordered by name.
+
+    `--sort freed` orders by the space a delete with data of each torrent
+    alone would free, and adds that column. Hardlinks are not detected.
     """
     validate_format_support("torrents_list", output_format)
     resolved_sort = validate_sort_option(
@@ -531,12 +535,15 @@ def list_qbit_torrents(
             "Loading torrents...", enabled=enabled
         )
 
+    freed = None
     with error_boundary.qbit_error_boundary():
         client = error_boundary.create_qbit_client()
         with progress_cm as advance:
             selection, tracker_counts = select_torrents(
                 client, filters, on_progress=advance
             )
+            if resolved_sort and resolved_sort[0] is TorrentSortField.FREED:
+                freed = estimate_freed_bytes(client)
 
     _fill_completion_cache_from_torrents(selection.matched)
 
@@ -545,12 +552,16 @@ def list_qbit_torrents(
         selection = replace(
             selection,
             matched=sort_torrent_snapshots(
-                selection.matched, sort_field, sort_direction
+                selection.matched, sort_field, sort_direction, freed=freed
             ),
         )
 
     rendering.print_torrent_selection(
-        selection, output_format, tracker_counts=tracker_counts, limit=limit
+        selection,
+        output_format,
+        tracker_counts=tracker_counts,
+        limit=limit,
+        freed=freed,
     )
     if not filters.is_empty:
         exit_if_no_targeted_matches(len(selection.matched))

@@ -421,8 +421,18 @@ rows truncated first and reordered after. It never changes what is
 selected: `summary.matched` still counts every match. `--desc` reverses
 the direction and requires `--sort`.
 
-Ten fields: `name`, `state`, `progress`, `down`, `up`, `ratio`,
-`category`, `size`, `added_on`, `seeding_time`.
+Eleven fields: `name`, `state`, `progress`, `down`, `up`, `ratio`,
+`category`, `size`, `added_on`, `seeding_time`, `freed`.
+
+`freed` is the space `torrents delete --with-data` would free for each
+torrent alone, shown in a `Frees` column: `0 B` when another torrent uses
+its files, `unknown` when that cannot be told, sorted at the end. It reads
+the library once more, plus at most 50 file lists (see "Shared files are
+kept" below). Hardlinks are not detected.
+
+```bash
+qbit-ops torrents list --sort freed --desc --limit 20
+```
 
 Shell completion is wired for `--sort` (Tab lists every field), and an
 unrecognized one is refused with the full list, so neither needs
@@ -847,6 +857,14 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
     files it kept.
   - `--format json` adds `delete_shared_files` and `shared_files`
     (`hash`, `name`, `reason`, `kept`, `used_by`).
+- 📏 **The preview ends with the space freed**, next to the size selected:
+  "Frees 412.0 GiB of 1.1 TiB selected.". Files kept on disk free
+  nothing, files several selected torrents share count once, and an
+  unfinished torrent frees only what is on disk. "at least" or "an unknown
+  amount" say what qBittorrent does not report. Hardlinks are not
+  detected, and qBittorrent set to move deleted files to the trash frees
+  nothing until it is emptied. `--format json` adds `selected_bytes`,
+  `freed_bytes` (`null` when unknown) and `freed_bytes_is_minimum`.
 - ❓ Interactive confirmation states plainly whether data will be kept
   or deleted, so the two outcomes are never confused at the prompt.
 - 📋 The torrents are named before the question and again once they

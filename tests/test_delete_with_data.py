@@ -355,6 +355,122 @@ def test_no_file_list_is_read_when_no_folder_holds_anything_else() -> None:
     assert "torrents_files" not in [c[0] for c in client.calls]
 
 
+# The space freed: what is on disk of the files deleted, counted once.
+
+
+def _freed(
+    torrents: list[dict], *selected: str, override: bool = False
+) -> tuple[int | None, int | None, bool]:
+    """`(selected, freed, is_minimum)` of a preview."""
+    report = _plan(_client(torrents), *selected, override=override).files
+    assert report is not None
+    return (
+        report.selected_bytes,
+        report.freed_bytes,
+        report.freed_is_minimum,
+    )
+
+
+def test_kept_files_free_nothing() -> None:
+    torrents = [
+        _torrent(A, "/data/film", size=5000),
+        _torrent(B, "/data/film", size=5000),
+        _torrent(C, "/data/other", size=3000),
+    ]
+
+    assert _freed(torrents, A, C) == (8000, 1000, False)
+
+
+def test_files_shared_by_selected_torrents_count_once() -> None:
+    torrents = [
+        _torrent(A, "/data/film", size=5000),
+        _torrent(B, "/data/film", size=5000),
+    ]
+
+    assert _freed(torrents, A, B) == (10000, 1000, False)
+
+
+def test_partly_overlapping_torrents_free_at_least_the_largest() -> None:
+    torrents = [
+        _torrent(A, "/data/show", completed=3000),
+        _torrent(B, "/data/show/e1.mkv", completed=1000),
+    ]
+
+    assert _freed(torrents, A, B)[1:] == (3000, True)
+
+
+@pytest.mark.parametrize(
+    "unknown",
+    [
+        pytest.param({"completed": None}, id="absent"),
+        pytest.param({"completed": -1}, id="negative"),
+        pytest.param({"completed": "1000"}, id="not-a-number"),
+        pytest.param({"state": "missingFiles"}, id="missing-files"),
+    ],
+)
+def test_an_unknown_size_on_disk_is_never_zero(unknown: dict) -> None:
+    alone = _torrent(A, "/data/film", **unknown)
+    other = _torrent(B, "/data/other")
+
+    assert _freed([alone, other], A)[1:] == (None, False)
+    assert _freed([alone, other], A, B)[1:] == (1000, True)
+
+
+def test_a_deleted_torrent_without_a_path_is_left_out_of_the_total() -> None:
+    torrents = [_torrent(A, None), _torrent(B, "/data/other")]
+
+    assert _freed(torrents, A, override=True)[1] is None
+    assert _freed(torrents, A, B, override=True)[1:] == (1000, True)
+
+
+def test_an_unknown_selected_size_is_not_added_up() -> None:
+    torrents = [_torrent(A, "/data/a", size=None), _torrent(B, "/data/b")]
+
+    assert _freed(torrents, A, B)[0] is None
+
+
+def test_each_torrent_alone_frees_its_files_or_nothing() -> None:
+    client = _client(
+        [
+            _torrent(A, "/data/film"),
+            _torrent(B, "/data/film"),
+            _torrent(C, "/data/other", completed=250),
+        ]
+    )
+
+    assert shared_files.estimate_freed_bytes(client) == {A: 0, B: 0, C: 250}
+
+
+def test_one_torrent_without_a_path_leaves_the_others_unknown() -> None:
+    client = _client([_torrent(A, "/data/film"), _torrent(B, None)])
+
+    assert shared_files.estimate_freed_bytes(client) == {A: None, B: None}
+
+
+def test_a_lone_torrent_in_its_folder_needs_no_file_list() -> None:
+    client = _client([_loose(A)])
+
+    assert shared_files.estimate_freed_bytes(client) == {A: 1000}
+    assert "torrents_files" not in [c[0] for c in client.calls]
+
+
+@pytest.mark.parametrize(
+    ("listing", "expected"),
+    [
+        pytest.param(["own.nfo"], {A: 1000, B: 1000}, id="own-file"),
+        pytest.param(["film"], {A: 0, B: 0}, id="same-file"),
+        pytest.param([], {A: None, B: None}, id="unreadable"),
+    ],
+)
+def test_a_loose_torrent_is_estimated_from_its_file_list(
+    listing: list[str], expected: dict
+) -> None:
+    client = _client([_torrent(A, "/data/film"), _loose(B)])
+    client.files_by_hash[B] = listing
+
+    assert shared_files.estimate_freed_bytes(client) == expected
+
+
 def test_only_the_guarded_function_can_delete_data() -> None:
     """One function calls `torrents_delete`, and only `_delete_with_data`
     hands it a `delete_files` value."""
