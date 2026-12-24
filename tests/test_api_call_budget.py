@@ -501,6 +501,20 @@ def test_status_watch_stays_within_its_refresh_budget(
         assert _calls_of(client, cycle) == WATCH_CYCLE
 
 
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_a_long_interval_watch_reads_the_list_alone(
+    torrents: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+    watched = _watched(monkeypatch, client)
+
+    def cycle() -> None:
+        _collect_status_snapshot_for_watch(watched, list_alone=True)
+
+    for _ in range(3):
+        assert _calls_of(client, cycle) == WATCH_SHARED_CYCLE
+
+
 class _Clock:
     now = 0.0
 

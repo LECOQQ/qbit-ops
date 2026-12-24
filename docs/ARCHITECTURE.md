@@ -206,7 +206,8 @@ new login after a 403 or a transient 5xx). Every answer may then be a full
 one, heavier than `torrents_info()` since it also lists trackers, categories
 and tags, so the cycles until the next of those requests read
 `torrents_info()` alone. A delta of the wrong shape is replaced by that read
-too.
+too. With an interval of 60 seconds or more, every cycle would ask for a full
+answer: the watch then reads `torrents_info()` alone, as `status` does.
 
 ### 🧪 Compatibility evidence
 

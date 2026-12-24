@@ -156,7 +156,9 @@ qbit-ops tui --small-caps-titles
   nothing was measured, so none of them reads `0`.
 - ⏱️ `--interval SECONDS` sets the refresh period of `status --watch`
   and of the TUI (default `5`). It must be a finite, positive number;
-  `status --interval` without `--watch` is refused.
+  `status --interval` without `--watch` is refused. From `60` seconds,
+  `status --watch` reads the torrent list alone, which is lighter and
+  shows the same.
 - 🔠 `tui --small-caps-titles` draws window titles in Unicode small
   capitals instead of letter-spaced capitals. It needs a font that
   covers the three Unicode blocks they use (`doctor` reports whether
