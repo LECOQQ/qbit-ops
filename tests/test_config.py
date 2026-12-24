@@ -28,6 +28,7 @@ from qbit_ops.config import (
     load_small_caps_titles_preference,
     shell_host_contradicts,
     take_ignored_connection_variables,
+    take_ignored_connection_warning,
     unused_credential_variables,
 )
 
@@ -1244,6 +1245,203 @@ def test_the_mcp_server_builds_no_client_from_another_instances_file(
         server._call(lambda client: "unreached")
 
     assert built == []
+
+
+# What a file may set besides the connection, that the client, `requests`
+# or the TUI reads.
+_FILE_SETTINGS = (
+    "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+    "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "NETRC",
+    "QBIT_OPS_SMALL_CAPS_TITLES",
+)
+_SHELL_HOST = "http://shell.invalid:1"
+_SMALL_CAPS = "QBIT_OPS_SMALL_CAPS_TITLES"
+
+
+def _setting_value(name: str) -> str:
+    return "1" if name == _SMALL_CAPS else f"UNMISTAKABLE-value-of-{name}"
+
+
+def _settings_file(
+    path: Path, host: str | None, names: tuple[str, ...] = _FILE_SETTINGS
+) -> None:
+    lines = [] if host is None else [f"QBIT_HOST={host}"]
+    lines += [f"{name}={_setting_value(name)}" for name in names]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _applied_settings() -> set[str]:
+    """The names of `_FILE_SETTINGS` a load put to use."""
+    applied = {name for name in _FILE_SETTINGS if name in os.environ}
+    if load_small_caps_titles_preference():
+        applied.add(_SMALL_CAPS)
+    return applied
+
+
+def _shell_names_an_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, credentials: bool
+) -> Path:
+    """Export a host, with or without credentials, run from a project
+    directory; return the user file's path."""
+    _start_from_unset(monkeypatch, *_FILE_SETTINGS)
+    monkeypatch.setenv("QBIT_HOST", _SHELL_HOST)
+    if credentials:
+        monkeypatch.setenv("QBIT_USER", "shell-user")
+        monkeypatch.setenv("QBIT_PASSWORD", "shell-password")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    (tmp_path / "project").mkdir()
+    monkeypatch.chdir(tmp_path / "project")
+    return tmp_path / "config" / "qbit-ops" / ".env"
+
+
+@pytest.mark.parametrize("credentials", [True, False], ids=["full", "host"])
+@pytest.mark.parametrize("named", [False, True], ids=["user-file", "env-file"])
+def test_a_file_for_another_instance_applies_none_of_its_settings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    named: bool,
+    credentials: bool,
+) -> None:
+    target = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=credentials
+    )
+    if named:
+        target = tmp_path / "named.env"
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(target))
+    _settings_file(target, "http://file.invalid:1")
+
+    with contextlib.suppress(ConfigError):
+        load_qbit_config()
+
+    assert _applied_settings() == set()
+
+
+@pytest.mark.parametrize("contradicted", ["project", "user"])
+def test_only_the_file_for_another_instance_is_left_aside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contradicted: str
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    hosts = {"project": _SHELL_HOST, "user": _SHELL_HOST}
+    hosts[contradicted] = "http://file.invalid:1"
+    _settings_file(Path.cwd() / ".env", hosts["project"], (_SMALL_CAPS,))
+    _settings_file(user_file, hosts["user"], ("HTTP_PROXY",))
+
+    load_qbit_config()
+
+    kept = _SMALL_CAPS if contradicted == "user" else "HTTP_PROXY"
+    assert _applied_settings() == {kept}
+
+
+@pytest.mark.parametrize(
+    "file_host",
+    [
+        None,
+        "",
+        _SHELL_HOST,
+        "HTTP://Shell.Invalid:1/",
+        "http://me:pw@shell.invalid:1",
+        "${QBIT_HOST}",
+    ],
+)
+def test_a_file_that_names_no_other_instance_applies_its_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_host: str | None
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    _settings_file(user_file, file_host)
+
+    load_qbit_config()
+
+    assert _applied_settings() == set(_FILE_SETTINGS)
+
+
+def test_the_proxy_of_another_instances_file_receives_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real client: the login for the exported host must not go through
+    the proxy written for the instance of the file."""
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    _start_from_unset(monkeypatch, "QBITTORRENTAPI_API_KEY")
+    monkeypatch.setenv("QBIT_HOST", "http://shell.invalid:8080")
+    with _recording_listener() as (port, seen):
+        user_file.parent.mkdir(parents=True)
+        user_file.write_text(
+            "QBIT_HOST=http://file.invalid:8080\n"
+            f"HTTP_PROXY=http://127.0.0.1:{port}\n",
+            encoding="utf-8",
+        )
+
+        _login()
+
+    assert seen == []
+
+
+def test_what_is_left_aside_is_named_once_without_any_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    _start_from_unset(monkeypatch, "QBITTORRENTAPI_API_KEY")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with _recording_listener() as (port, _seen):
+        monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{port}")
+        monkeypatch.setenv("QBIT_USER", "shell-user")
+        monkeypatch.setenv("QBIT_PASSWORD", "shell-password")
+        _settings_file(
+            user_file, "http://file.invalid:1", ("REQUESTS_CA_BUNDLE", "NETRC")
+        )
+        with user_file.open("a", encoding="utf-8") as handle:
+            handle.write("QBIT_PASSWORD=UNMISTAKABLE-file-password\n")
+
+        result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+
+    json.loads(result.stdout)
+    for name in ("REQUESTS_CA_BUNDLE", "NETRC"):
+        assert result.stderr.count(name) == 1
+    # The shell's own value is the one in use: nothing of it is left aside.
+    assert "QBIT_PASSWORD" not in result.stderr
+    assert "UNMISTAKABLE" not in result.output
+    assert take_ignored_connection_warning() is None
+
+
+def test_the_credentials_left_aside_are_named_and_no_malformed_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A badly quoted value can be read as a name."""
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    _settings_file(user_file, "http://file.invalid:1", ("NETRC",))
+    with user_file.open("a", encoding="utf-8") as handle:
+        handle.write("QBIT_PASSWORD=UNMISTAKABLE-file-password\n")
+        handle.write("UNMISTAKABLE-half/of+a=value\n")
+
+    with pytest.raises(ConfigError):
+        load_qbit_config()
+    warning = take_ignored_connection_warning()
+
+    assert warning is not None
+    assert "NETRC, QBIT_PASSWORD in " in warning
+    assert "UNMISTAKABLE" not in warning
 
 
 def _write_env_file(path: Path) -> None:
