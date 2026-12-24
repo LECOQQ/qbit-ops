@@ -5292,9 +5292,7 @@ async def test_category_verdict_is_silent_while_creation_is_checked() -> None:
                 assert str(verdict.content) == expected, toggle
 
 
-async def test_category_suggestion_survives_keys_typed_ahead_of_enter() -> (
-    None
-):
+async def test_category_suggestion_survives_keys_typed_ahead_of_enter() -> None:
     client = FakeQbitClient(
         torrents=[make_torrent(hash="a" * 40, name="Alpha")],
         categories={"cross-seed": {"name": "cross-seed"}},
@@ -5319,6 +5317,27 @@ async def test_category_suggestion_survives_keys_typed_ahead_of_enter() -> (
             await pilot.press("ctrl+n")
             await pilot.pause()
             assert str(verdict.content)[: len(expected) or None] == expected
+
+
+async def test_a_second_enter_typed_ahead_leaves_one_preview() -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha")],
+        categories={"cross-seed": {"name": "cross-seed"}},
+    )
+    app = _app(client)
+    async with app.run_test(size=NARROW_SIZE) as pilot:
+        await _open_category_set(app, pilot)
+
+        for key in [*"cross-seed", "enter", "enter"]:
+            character = key if len(key) == 1 else None
+            app.post_message(events.Key(key, character))
+        await pilot.pause()
+        await _settle(app, pilot)
+
+        assert isinstance(app.screen, PreviewScreen)
+        assert not any(
+            isinstance(screen, CategorySetScreen) for screen in app.screen_stack
+        )
 
 
 async def test_category_set_verdict_neutralizes_a_hostile_category() -> None:
@@ -9951,9 +9970,7 @@ def _web_app(web: _FakeWebApi) -> QbitOpsTuiApp:
 
 
 def _screen_text(app: QbitOpsTuiApp) -> str:
-    return " ".join(
-        str(widget.render()) for widget in app.screen.query(Static)
-    )
+    return " ".join(str(widget.render()) for widget in app.screen.query(Static))
 
 
 async def test_a_page_in_place_of_the_listing_keeps_the_screen_and_recovers(

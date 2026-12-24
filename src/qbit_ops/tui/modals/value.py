@@ -98,8 +98,7 @@ class ValueActionScreen(QbitModal):
 
     def _typed(self) -> tuple[object, ...]:
         return tuple(
-            field.value
-            for field in (*self.query(Input), *self.query(Checkbox))
+            field.value for field in (*self.query(Input), *self.query(Checkbox))
         )
 
     def _render_verdict(self) -> None:
@@ -142,18 +141,6 @@ class ValueActionScreen(QbitModal):
         self.dismiss()
         app.push_screen(ActionsScreen(hashes, names))
         app.refresh_bindings()
-
-    def preview_after_typed_keys(self) -> None:
-        """`action_preview`, queued behind the keys typed before `enter`:
-        the app handles that priority binding before the field has them."""
-        (self.app.focused or self).call_later(
-            self.app.call_later, self._preview_if_on_top
-        )
-
-    def _preview_if_on_top(self) -> None:
-        # A second `enter`, or `escape`, may have left this form meanwhile.
-        if self.app.screen is self:
-            self.action_preview()
 
     def action_preview(self) -> None:
         """`⏎`: collect the argument and open `PreviewScreen` -- never

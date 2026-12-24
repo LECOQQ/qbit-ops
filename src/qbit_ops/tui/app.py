@@ -1416,6 +1416,18 @@ class QbitOpsTuiApp(App[None]):
             return
         self.query_one("#torrents", DataTable).action_cursor_up()
 
+    def _after_typed_keys(self, action: Callable[[], object]) -> None:
+        """Run a form's `enter` once the focused field has the keys typed
+        before it: the app handles that priority binding first."""
+        screen = self.screen
+
+        def run() -> None:
+            # A second `enter`, or `escape`, may have left this form meanwhile.
+            if self.screen is screen:
+                action()
+
+        (self.focused or screen).call_later(self.call_later, run)
+
     def action_activate(self) -> None:
         """Bound to `enter` with `priority=True`, so this always fires
         before a focused widget's own `enter` binding -- including
@@ -1431,16 +1443,16 @@ class QbitOpsTuiApp(App[None]):
         """
         if len(self.screen_stack) > 1:
             if isinstance(self.screen, FiltersScreen):
-                self.screen.apply_draft()
+                self._after_typed_keys(self.screen.apply_draft)
                 return
             if isinstance(self.screen, ValueActionScreen):
-                self.screen.preview_after_typed_keys()
+                self._after_typed_keys(self.screen.action_preview)
                 return
             focused = self.focused
             if isinstance(self.screen, SetupScreen) and isinstance(
                 focused, Input
             ):
-                self.screen.submit()
+                self._after_typed_keys(self.screen.submit)
                 return
             if isinstance(focused, Button):
                 focused.press()
