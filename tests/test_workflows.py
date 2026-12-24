@@ -678,13 +678,19 @@ urllib.request.urlopen = lambda *a, **k: io.BytesIO(
 
 
 @pytest.mark.parametrize(
-    ("extra", "passes"),
-    [("", True), ('  system "true"\n', False)],
+    ("main", "extra", "passes", "taken"),
+    [
+        ("0.8.0", "", True, True),
+        ("0.8.0", '  system "true"\n', False, False),
+        # A tap past the release takes nothing, whatever the file holds.
+        ("0.10.0", '  system "true"\n', True, False),
+    ],
+    ids=["moved", "refused", "tap-newer"],
 )
 def test_the_job_holding_the_token_takes_only_a_release_and_resources(
-    tmp_path: Path, extra: str, passes: bool
+    tmp_path: Path, main: str, extra: str, passes: bool, taken: bool
 ) -> None:
-    """The real check and copy steps, on a formula handed over."""
+    """The real step, on a formula handed over."""
     url = "https://files.pythonhosted.org/packages/aa/qbit_ops-0.9.0.tar.gz"
     (tmp_path / "listing").write_text(
         json.dumps(
@@ -703,7 +709,7 @@ def test_the_job_holding_the_token_takes_only_a_release_and_resources(
     (tmp_path / "source").symlink_to(REPO_ROOT)
     formula = tmp_path / "tap" / "Formula" / "qbit-ops.rb"
     formula.parent.mkdir(parents=True)
-    base = _formula("0.8.0")
+    base = _formula(main)
     formula.write_text(base)
     rendered = tmp_path / "runner" / "formula" / "qbit-ops.rb"
     rendered.parent.mkdir(parents=True)
@@ -714,15 +720,12 @@ def test_the_job_holding_the_token_takes_only_a_release_and_resources(
     rendered.write_text(bumped)
     job = _jobs(_read("publish.yml"))["bump-tap"]
     names = re.findall(r"- name: (.+)", job)
-    steps = (CHECK_STEP, "Put the formula in the tap")
-    assert names.index(steps[0]) < names.index(steps[1])
-    assert names.index(steps[1]) < names.index(PR_STEP)
+    assert names.index(CHECK_STEP) < names.index(PR_STEP)
+    # Nothing but the script that judges the file puts it in the tap.
+    assert not re.search(r"\b(cp|mv|install) ", job)
 
-    put = re.search(rf"- name: {steps[1]}\n        run: (.+)", job)
-    assert put
     result = _run(
-        f"set -e\ncd '{tmp_path}'\n"
-        f"{_run_script(job, CHECK_STEP)}\n{put.group(1)}",
+        f"set -e\ncd '{tmp_path}'\n{_run_script(job, CHECK_STEP)}",
         TAG="v0.9.0",
         RUNNER_TEMP=str(tmp_path / "runner"),
         PYTHONPATH=str(tmp_path),
@@ -730,7 +733,7 @@ def test_the_job_holding_the_token_takes_only_a_release_and_resources(
     )
 
     assert (result.returncode == 0) is passes, result.stderr
-    assert formula.read_text() == (bumped if passes else base)
+    assert formula.read_text() == (bumped if taken else base)
 
 
 @pytest.mark.parametrize(
