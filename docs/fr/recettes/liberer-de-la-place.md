@@ -31,7 +31,18 @@ qbit-ops torrents delete --tracker tracker.example \
 ```
 
 `--with-data` supprime aussi les fichiers. Sans lui, les torrents quittent
-qBittorrent, les fichiers restent, et aucune place n'est libérée.
+qBittorrent, les fichiers restent, et aucune place n'est libérée. Avec lui,
+l'aperçu finit par ce que vous récupérez, ici avec un torrent en cross-seed :
+
+```text
+Files kept on disk for 1 torrent(s):
+  ubuntu-24.04.3-desktop-amd64.iso: these files are also used by 1 torrent(s) outside the selection:
+ubuntu-24.04.3-desktop-amd64.iso
+Those torrents are still removed; only their files stay. Use --delete-shared-files to delete their
+files anyway.
+Frees 4.0 GiB of 8.0 GiB selected.
+Hardlinks are not detected: a file linked elsewhere frees no space.
+```
 
 Épargnez-en avec un tag :
 
@@ -44,10 +55,11 @@ quitté la liste.
 
 ## 🛑 Vérifier deux choses d'abord
 
-- **Le cross-seed.** Quand deux torrents partagent les mêmes fichiers,
-  supprimer l'un avec ses données casse l'autre. qbit-ops ne prévient pas
-  encore : épargnez ces torrents avec `--exclude-tag` ou
-  `--exclude-category`.
+- **Le cross-seed.** Les fichiers qu'un torrent conservé utilise aussi
+  restent sur le disque, et l'aperçu le nomme. Le torrent sélectionné est
+  quand même retiré : pour continuer à le partager aussi, épargnez-le avec
+  `--exclude-tag`. `--delete-shared-files` supprime les fichiers malgré tout,
+  et casse l'autre torrent.
 - **Les liens durs.** Si Sonarr ou Radarr a lié les fichiers dans votre
   médiathèque, la place ne revient qu'une fois la copie de la médiathèque
   supprimée elle aussi.

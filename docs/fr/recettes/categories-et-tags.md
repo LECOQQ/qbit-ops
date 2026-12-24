@@ -14,8 +14,9 @@ relancez-la avec `--no-dry-run`.
 
 - **Les fichiers peuvent bouger.** Un torrent en *gestion automatique* suit
   sa catégorie : qBittorrent déplace ses fichiers dans le dossier de la
-  nouvelle. L'aperçu ne le dit pas. Ce mode est éteint, sauf si vous l'avez
-  activé dans les options ou sur le torrent lui-même.
+  nouvelle. L'aperçu dit combien de torrents bougent, et vers où. Ce mode
+  est éteint, sauf si vous l'avez activé dans les options ou sur le torrent
+  lui-même.
 - **Sonarr et Radarr** retrouvent leurs téléchargements par la catégorie.
   Changez-la aussi dans leurs réglages de client, sinon ils les perdent.
 

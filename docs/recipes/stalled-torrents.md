@@ -42,7 +42,25 @@ its wording, but it comes down to this:
 |---|---|
 | `Host not found`, a timeout | the tracker is down, or it moved: [follow it](tracker-moved.md) |
 | a passkey or an account refused | [change your passkey](change-passkey.md) |
-| an unregistered torrent | the tracker removed it: get the current release, then [delete this one](free-space.md) |
+| an unregistered torrent | [the tracker removed it](#-torrents-the-tracker-removed) |
+
+## 🗑️ Torrents the tracker removed
+
+A tracker that removed a release answers that it is not registered. List
+those torrents across the whole library, then preview their removal:
+
+```bash
+qbit-ops torrents list --unregistered
+qbit-ops torrents delete --unregistered --dry-run
+```
+
+A torrent is in only when every one of its trackers says so. Apply with
+`--no-dry-run` instead of `--dry-run`; the files stay, unless you add
+[`--with-data`](free-space.md). Get the current release first if you want it.
+
+With `--tracker tracker.example`, only that tracker is judged: a torrent may
+still work on another one, and `delete` removes it all the same. Leave
+`--tracker` out to remove only what no tracker registers.
 
 ## 📣 Ask again
 

@@ -43,7 +43,27 @@ Chacun a sa formule, mais cela revient à ceci :
 |---|---|
 | `Host not found`, un délai dépassé | le tracker est en panne, ou il a déménagé : [suivez-le](tracker-demenage.md) |
 | une passkey ou un compte refusé | [changez votre passkey](changer-sa-passkey.md) |
-| un torrent non enregistré (`unregistered`) | le tracker l'a retiré : prenez la version actuelle, puis [supprimez celui-ci](liberer-de-la-place.md) |
+| un torrent non enregistré (`unregistered`) | [le tracker l'a retiré](#-les-torrents-retirés-par-le-tracker) |
+
+## 🗑️ Les torrents retirés par le tracker
+
+Un tracker qui a retiré un contenu répond qu'il n'est pas enregistré. Listez
+ces torrents dans toute la bibliothèque, puis prévisualisez leur
+suppression :
+
+```bash
+qbit-ops torrents list --unregistered
+qbit-ops torrents delete --unregistered --dry-run
+```
+
+Un torrent n'y entre que si tous ses trackers le disent. Appliquez avec
+`--no-dry-run` à la place de `--dry-run` ; les fichiers restent, sauf si vous
+ajoutez [`--with-data`](liberer-de-la-place.md). Prenez d'abord la version
+actuelle si vous la voulez.
+
+Avec `--tracker tracker.example`, seul ce tracker est jugé : un torrent peut
+encore fonctionner sur un autre, et `delete` le retire quand même. Sans
+`--tracker`, seuls partent les torrents qu'aucun tracker n'enregistre.
 
 ## 📣 Redemander
 
