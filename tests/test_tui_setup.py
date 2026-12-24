@@ -935,6 +935,59 @@ async def test_the_form_changes_no_setting_under_a_request_in_flight(
             await _wait_for(pilot, lambda: name not in os.environ)
 
 
+@pytest.mark.usefixtures("windows_environment")
+async def test_a_try_gives_back_a_lower_case_setting_under_windows(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = "NO_PROXY"
+    monkeypatch.setenv(name, "")
+    monkeypatch.delenv(name)
+    _forget_project_env_history()
+    connection = render_env_file(QbitConfig(OLD_HOST, "o", "p"))
+    isolated_target.parent.mkdir(parents=True, exist_ok=True)
+    isolated_target.write_text(f"{connection}no_proxy=old\n", "utf-8")
+    tried: list[str | None] = []
+
+    def _try(config: QbitConfig) -> Any:
+        tried.append(os.environ.get(name))
+        raise QbitConnectionError(UNREACHABLE)
+
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", _try
+    )
+    asked: list[str | None] = []
+
+    class _Recording(FakeQbitClient):
+        def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
+            asked.append(os.environ.get(name))
+            return super().sync_maindata(rid)
+
+    def _in_use() -> FakeQbitClient:
+        load_qbit_config()
+        return _Recording()
+
+    app = QbitOpsTuiApp(
+        client_factory=_in_use,
+        host=OLD_HOST,
+        refresh_interval=0.02,
+        needs_setup=False,
+    )
+
+    async with app.run_test() as pilot:
+        await _wait_for(pilot, lambda: bool(asked))
+        await pilot.press("ctrl+o")
+        await _wait_for(pilot, lambda: _form_ready(app))
+        _form(app).query_one("#setup-password", Input).value = NEW_PASSWORD
+        await pilot.pause()
+        _form(app).query_one("#setup-save", Button).press()
+        await _wait_for(pilot, lambda: bool(tried))
+        before = len(asked)
+        await _wait_for(pilot, lambda: len(asked) > before)
+
+        assert tried == ["old"]
+        assert set(asked) == {"old"}
+
+
 @pytest.mark.parametrize("ending", ["answered", "left"])
 async def test_a_try_uses_what_the_file_gives_at_that_moment(
     isolated_target: Path, monkeypatch: pytest.MonkeyPatch, ending: str
@@ -1007,8 +1060,7 @@ async def test_the_banner_says_what_the_command_line_says_of_a_broken_file(
 ) -> None:
     env_file = tmp_path / "broken\x1b.env"
     env_file.write_text(
-        f"QBIT_HOST={OLD_HOST}\nQBIT_USER={USER}\n"
-        f"QBIT_PASSWORD={PASSWORD}\n",
+        f"QBIT_HOST={OLD_HOST}\nQBIT_USER={USER}\nQBIT_PASSWORD={PASSWORD}\n",
         encoding="utf-8",
     )
     monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(env_file))

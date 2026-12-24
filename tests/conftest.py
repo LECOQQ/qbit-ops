@@ -95,6 +95,18 @@ def runner() -> CliRunner:
 
 
 @pytest.fixture
+def windows_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`os.environ` as CPython builds it under Windows: one variable for
+    every spelling of a name, listed in upper case. The environment of the
+    process is left alone."""
+    data = {name.upper(): value for name, value in os.environ.items()}
+    monkeypatch.setattr(os, "putenv", lambda *_: None)
+    monkeypatch.setattr(os, "unsetenv", lambda *_: None)
+    windows = os._Environ(data, str.upper, str, str, str)
+    monkeypatch.setattr(os, "environ", windows)
+
+
+@pytest.fixture
 def configure_qbit_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> ConfigureQbitBackend:

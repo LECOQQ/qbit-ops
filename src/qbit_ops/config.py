@@ -352,7 +352,7 @@ def _resolve() -> _Resolution:
                 for name, value in values.items()
                 if (value or "").strip()
                 and not _set_by_the_shell(name)
-                and name not in _FILE_CHOOSERS
+                and _environment_name(name) not in _FILE_CHOOSERS
             )
             if connection and any(n in CONNECTION_VARIABLES for n in names):
                 withheld = env_file
@@ -363,7 +363,7 @@ def _resolve() -> _Resolution:
                 value is None
                 or _set_by_the_shell(name)
                 or name in added
-                or name in _FILE_CHOOSERS
+                or _environment_name(name) in _FILE_CHOOSERS
                 or (name in CONNECTION_VARIABLES and not connection)
             ):
                 continue
@@ -439,9 +439,16 @@ def _resolve() -> _Resolution:
     )
 
 
+def _environment_name(name: str) -> str:
+    """`name` as `os.environ` holds it: in upper case under Windows, where
+    the spellings of one name are one variable."""
+    return os.environ.decodekey(os.environ.encodekey(name))
+
+
 def _set_by_the_shell(name: str) -> bool:
     """Whether `os.environ` holds `name` other than as a file put it there."""
-    return name in os.environ and os.environ[name] != _from_files.get(name)
+    given = _from_files.get(_environment_name(name))
+    return name in os.environ and os.environ[name] != given
 
 
 def _connection_values(resolution: _Resolution) -> dict[str, str]:
@@ -486,18 +493,23 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     _left_out = resolution.left_out or _left_out
     _key_note = resolution.key_note or _key_note
     values = _connection_values(resolution)
+    # By the name the environment gives each; the first spelling of one wins.
+    given: dict[str, tuple[str, str]] = {}
+    for name, value in resolution.added.items():
+        key = _environment_name(name)
+        if key not in PROJECT_ENV_VARIABLES:
+            given.setdefault(key, (name, value))
     for name, value in _from_files.items():
-        if name not in resolution.added and os.environ.get(name) == value:
+        if name not in given and os.environ.get(name) == value:
             del os.environ[name]
     _from_files.clear()
-    for name, value in resolution.added.items():
-        if name not in PROJECT_ENV_VARIABLES:
-            # What a pipe gave cannot be read again: it stays.
-            piped = resolution.origin[name].is_fifo()
-            if piped or name not in _held_aside:
-                os.environ[name] = value
-            if not piped:
-                _from_files[name] = value
+    for key, (name, value) in given.items():
+        # What a pipe gave cannot be read again: it stays.
+        piped = resolution.origin[name].is_fifo()
+        if piped or key not in _held_aside:
+            os.environ[key] = value
+        if not piped:
+            _from_files[key] = value
     _files_host = normalize_value(values.get(HOST_VARIABLE, ""))
     return values
 
