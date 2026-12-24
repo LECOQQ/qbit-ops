@@ -106,7 +106,14 @@ def _decode_dict(
             return result, offset + 1
         key, offset = _decode_bytes(data, offset)
         value, offset = _decode(data, offset, depth + 1)
-        result[key] = value
+        _set_once(result, key, value)
+
+
+def _set_once(result: dict[bytes, Any], key: bytes, value: Any) -> None:
+    # Two values under one key: another reader could keep the other one.
+    if key in result:
+        raise BencodeError("repeated dictionary key")
+    result[key] = value
 
 
 @dataclass(frozen=True)
@@ -140,7 +147,7 @@ def decode_torrent(data: bytes) -> DecodedTorrent:
         key, offset = _decode_bytes(data, offset)
         value_start = offset
         value, offset = _decode(data, offset, 1)
-        result[key] = value
+        _set_once(result, key, value)
         if key == b"info":
             info_span = (value_start, offset)
 

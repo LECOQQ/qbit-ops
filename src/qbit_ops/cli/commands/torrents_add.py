@@ -8,6 +8,7 @@ from qbit_core.features.torrent_import import (
     AddOutcome,
     TorrentImportError,
     apply_torrent_add,
+    is_absolute_path,
     parse_add_sources,
     plan_torrent_add,
 )
@@ -32,6 +33,25 @@ from qbit_ops.cli.wording import cli_message
 _FORMATS_OF = "torrents_import"
 
 
+def _refuse_links(
+    save_path: str | None, category: str | None, tags: list[str]
+) -> None:
+    """Refuse a link given to an option, unquoted: these values are printed
+    back, and a link can hold a passkey."""
+    values = {
+        "--save-path": [save_path or ""],
+        "--category": [category or ""],
+        # A comma separates tags for qBittorrent.
+        "--tag": [part for tag in tags for part in tag.split(",")],
+    }
+    for option, given in values.items():
+        for value in given:
+            if "://" in value or value.strip().lower().startswith("magnet:"):
+                error_boundary.fail(
+                    f"{option} must not be a link; give a link as a source."
+                )
+
+
 @error_boundary.catch_internal_errors
 def add_torrents(
     sources: Annotated[
@@ -50,7 +70,7 @@ def add_torrents(
         str | None,
         typer.Option(
             "--save-path",
-            help="Save path, instead of automatic torrent management.",
+            help="Absolute save path, instead of automatic management.",
         ),
     ] = None,
     category: Annotated[
@@ -81,11 +101,21 @@ def add_torrents(
     a URL holds cannot be checked beforehand.
     """
     validate_format_support(_FORMATS_OF, output_format)
+    _refuse_links(save_path, category, tags)
     if category is not None:
         category = validate_category_name(category)
+        # qBittorrent would drop such a name and add without a category.
+        if "\\" in category or not all(category.split("/")):
+            error_boundary.fail(
+                "--category must not hold a backslash, start or end with a "
+                "slash, or hold two slashes in a row."
+            )
     validated_tags = validate_tag_names(tags) if tags else ()
-    if save_path is not None and not save_path.strip():
-        error_boundary.fail("--save-path must not be blank.")
+    # qBittorrent would put a relative path under its default folder.
+    if save_path is not None and not is_absolute_path(save_path):
+        error_boundary.fail(
+            "--save-path must be an absolute path on the qBittorrent server."
+        )
     try:
         checked = parse_add_sources(sources)
     except TorrentImportError as error:

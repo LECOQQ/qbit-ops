@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.features.torrent_import import MAX_TORRENT_FILE_SIZE
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from tests.integration._bencode import bencode
 from tests.support import FakeQbitClient, make_torrent
@@ -123,19 +124,170 @@ BAD_SOURCES = {
     "mistyped URL": f"https:/dl.example/a.torrent?passkey={PASSKEY}",
     "missing file": f"/nowhere/{PASSKEY}.torrent",
     "too long a name": "a" * 5000,
+    "upper case magnet": f"MAGNET:?xt=urn:btih:{HASH}&tr={PASSKEY}",
+    "upper case urn": f"magnet:?xt=URN:BTIH:{HASH}&tr={PASSKEY}",
+    "upper case btmh": f"magnet:?xt=urn:BTMH:1220{HASH_V2}",
+    "urn encoded twice": f"magnet:?xt=urn%253Abtih%253A{HASH}&tr={PASSKEY}",
+    "IPv6 zone": f"https://[fe80::1%25{PASSKEY}]/a.torrent",
 }
 
 
 @pytest.mark.parametrize("bad", BAD_SOURCES.values(), ids=BAD_SOURCES)
 def test_one_bad_source_stops_everything_before_any_call(
-    runner: CliRunner, client: FakeQbitClient, bad: str
+    runner: CliRunner,
+    client: FakeQbitClient,
+    configure_qbit_backend,
+    bad: str,
 ) -> None:
+    logins = configure_qbit_backend(client=client)
+
     result = _run(runner, MAGNET.replace(HASH, "dd" * 20), bad, *APPLY)
 
     assert result.exit_code == 1
+    assert logins == []
     assert client.calls == []
     assert "argument 2" in result.stderr
     assert "UNMISTAKABLE" not in result.output + result.stderr
+    # A message the redaction rewrote would no longer say what to type.
+    assert "redacted" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        f"MAGNET:?xt=urn:btih:{HASH}",
+        f"magnet:?xt=URN:BTIH:{HASH}",
+    ],
+    ids=["scheme", "urn"],
+)
+def test_an_upper_case_magnet_is_told_to_use_lower_case(
+    runner: CliRunner, client: FakeQbitClient, bad: str
+) -> None:
+    result = _run(runner, bad)
+
+    assert result.exit_code == 1
+    assert "lower case" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        ("--save-path", f"https://tracker.example/{PASSKEY}/announce"),
+        ("--save-path", f"MAGNET:?xt=urn:btih:{HASH}&tr={PASSKEY}"),
+        ("--category", URL),
+        ("--category", f" magnet:?tr={PASSKEY}"),
+        ("--tag", URL),
+        ("--tag", f"iso, Magnet:?tr={PASSKEY}"),
+    ],
+    ids=[
+        "save path URL",
+        "save path magnet",
+        "category URL",
+        "category magnet",
+        "tag URL",
+        "second tag of a list",
+    ],
+)
+@pytest.mark.parametrize(
+    "shape",
+    [(), APPLY, ("--format", "json")],
+    ids=["preview", "apply", "json"],
+)
+def test_a_link_given_to_an_option_is_refused_unquoted(
+    runner: CliRunner,
+    client: FakeQbitClient,
+    configure_qbit_backend,
+    option: tuple[str, str],
+    shape: tuple[str, ...],
+) -> None:
+    logins = configure_qbit_backend(client=client)
+
+    result = _run(runner, MAGNET, *option, *shape)
+
+    assert result.exit_code == 1
+    assert logins == []
+    assert "UNMISTAKABLE" not in result.output + result.stderr
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["", "  ", "iso", "data/iso", "./iso", "~/iso", "C:iso", "\\iso"],
+)
+def test_a_relative_save_path_is_refused(
+    runner: CliRunner,
+    client: FakeQbitClient,
+    configure_qbit_backend,
+    path: str,
+) -> None:
+    logins = configure_qbit_backend(client=client)
+
+    result = _run(runner, MAGNET, "--save-path", path, *APPLY)
+
+    assert result.exit_code == 1
+    assert logins == []
+    assert "absolute" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "path", ["/data/iso", "C:\\data", "C:/data", "\\\\server\\share\\iso"]
+)
+def test_an_absolute_save_path_of_either_system_is_taken(
+    runner: CliRunner, client: FakeQbitClient, path: str
+) -> None:
+    result, payload = _run_json(runner, MAGNET, "--save-path", path)
+
+    assert result.exit_code == 0
+    assert payload["save_path"] == path
+
+
+@pytest.mark.parametrize("category", ["a//b", "a\\b", "/a", "a/", "a/b/", "/"])
+def test_a_category_name_qbittorrent_refuses_is_refused(
+    runner: CliRunner,
+    client: FakeQbitClient,
+    configure_qbit_backend,
+    category: str,
+) -> None:
+    logins = configure_qbit_backend(client=client)
+
+    result = _run(runner, MAGNET, "--category", category, *APPLY)
+
+    assert result.exit_code == 1
+    assert logins == []
+
+
+def test_a_subcategory_name_is_taken(
+    runner: CliRunner, client: FakeQbitClient
+) -> None:
+    result = _run(runner, MAGNET, "--category", "a/b/c", *APPLY)
+
+    assert result.exit_code == 0
+    assert [call["category"] for call in _adds(client)] == ["a/b/c"]
+
+
+@pytest.mark.parametrize("width", [80, 100, 160])
+@pytest.mark.parametrize("options", [(), APPLY], ids=["preview", "apply"])
+def test_the_table_fits_a_terminal(
+    runner: CliRunner,
+    client: FakeQbitClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    width: int,
+    options: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(rendering.console, "width", width)
+    name = "n" * 200
+    data = _torrent(name)
+    info = data[data.index(b"4:info") + 6 : -1]
+    magnet = f"magnet:?xt=urn:btih:{HASH}&dn={name}"
+    path = _file(tmp_path, "a.torrent", data)
+
+    result = _run(runner, magnet, path, *options)
+
+    assert result.exit_code == 0, result.output
+    assert HASH in result.output
+    assert hashlib.sha1(info, usedforsecurity=False).hexdigest() in (
+        result.output
+    )
 
 
 @pytest.mark.parametrize(
@@ -146,19 +298,31 @@ def test_one_bad_source_stops_everything_before_any_call(
         ("no-info.torrent", b"de"),
         ("integer.torrent", b"d4:infoi" + PASSKEY.encode() + b"ee"),
         ("big.torrent", b"0" * (MAX_TORRENT_FILE_SIZE + 1)),
+        ("twice.torrent", b"d4:infod6:lengthi1e6:lengthi2eee"),
     ],
-    ids=["suffix", "truncated", "no info", "bad integer", "too big"],
+    ids=[
+        "suffix",
+        "truncated",
+        "no info",
+        "bad integer",
+        "too big",
+        "repeated key",
+    ],
 )
 def test_a_bad_file_stops_everything_before_any_call(
     runner: CliRunner,
     client: FakeQbitClient,
+    configure_qbit_backend,
     tmp_path: Path,
     name: str,
     data: bytes,
 ) -> None:
+    logins = configure_qbit_backend(client=client)
+
     result = _run(runner, MAGNET, _file(tmp_path, name, data), *APPLY)
 
     assert result.exit_code == 1
+    assert logins == []
     assert client.calls == []
     assert "UNMISTAKABLE" not in result.output + result.stderr
 
@@ -219,6 +383,49 @@ def test_a_torrent_already_there_is_not_sent_again(
     assert result.exit_code == 2
     assert _adds(client) == []
     assert payload["sources"][0]["status"] == "already_present"
+
+
+@pytest.mark.parametrize("listed_under", ["hash", "infohash_v1"])
+def test_a_v1_file_already_there_is_not_sent_again(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    listed_under: str,
+) -> None:
+    data = _torrent("a")
+    info = data[data.index(b"4:info") + 6 : -1]
+    digest = hashlib.sha1(info, usedforsecurity=False).hexdigest()
+    listed = {"hash": "ee" * 20} | {listed_under: digest}
+    client = FakeQbitClient(torrents=[make_torrent(**listed)])
+    configure_qbit_backend(client=client)
+
+    result = _run(runner, _file(tmp_path, "a.torrent", data), *APPLY)
+
+    assert result.exit_code == 2
+    assert _adds(client) == []
+
+
+def test_a_file_and_a_magnet_of_the_same_torrent_are_refused(
+    runner: CliRunner, client: FakeQbitClient, tmp_path: Path
+) -> None:
+    data = _torrent("a")
+    info = data[data.index(b"4:info") + 6 : -1]
+    digest = hashlib.sha1(info, usedforsecurity=False).hexdigest()
+    path = _file(tmp_path, "a.torrent", data)
+
+    result = _run(runner, path, f"magnet:?xt=urn:btih:{digest}", *APPLY)
+
+    assert result.exit_code == 1
+    assert client.calls == []
+
+
+def test_the_same_url_twice_in_a_command_is_refused(
+    runner: CliRunner, client: FakeQbitClient
+) -> None:
+    result = _run(runner, URL, URL, *APPLY)
+
+    assert result.exit_code == 1
+    assert client.calls == []
 
 
 @pytest.mark.parametrize("version", ["v2", "hybrid"])
@@ -446,6 +653,51 @@ def test_a_refused_file_never_shows_its_announce_address(
     assert result.exit_code == 1
     assert payload["sources"][0]["status"] == "failed"
     assert "UNMISTAKABLE" not in result.output + result.stderr
+
+
+def _server_refusal() -> Exception:
+    error = RuntimeError(f"invalid key {PASSKEY} in this batch")
+    error.http_status_code = 400  # type: ignore[attr-defined]
+    return error
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        (f"Rejected key {PASSKEY}", None),
+        ("Fails.", None),
+        ({}, None),
+        ("Ok.", _refusal(409)),
+        ("Ok.", _server_refusal()),
+    ],
+    ids=["free text", "fails", "unreadable", "conflict", "bad request"],
+)
+@pytest.mark.parametrize("kind", ["file", "magnet"])
+def test_a_failed_add_speaks_for_itself(
+    runner: CliRunner,
+    client: FakeQbitClient,
+    tmp_path: Path,
+    answer: Any,
+    error: Exception | None,
+    kind: str,
+) -> None:
+    client.torrents_add_answer = answer
+    client.torrents_add_error = error
+    source = (
+        _file(tmp_path, "a.torrent", _torrent("a"))
+        if kind == "file"
+        else MAGNET
+    )
+
+    result, payload = _run_json(runner, source, *APPLY)
+
+    assert result.exit_code == 1
+    message = payload["sources"][0]["message"]
+    shown = result.output + result.stderr
+    assert "UNMISTAKABLE" not in shown
+    # The wording of an import: one source is added, not a batch imported.
+    assert "batch" not in message
+    assert "imported" not in message
 
 
 @pytest.mark.parametrize(

@@ -2617,7 +2617,7 @@ def print_torrent_add_sources(
     statuses = _torrent_add_statuses(plan, outcomes)
     print_table(
         "Sources",
-        ["#", "Type", "Name or host", "Hash", "Size", "Status"],
+        ["#", "Type", "Name", "Hash", "Size", "Status"],
         [
             [
                 str(source.position),
@@ -2629,7 +2629,7 @@ def print_torrent_add_sources(
             ]
             for source in plan.sources
         ],
-        fold_columns={"Name or host"},
+        fold_columns={"Name"},
     )
 
 

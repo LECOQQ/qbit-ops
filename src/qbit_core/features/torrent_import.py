@@ -16,9 +16,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
-from qbit_core.features.trackers import safe_server_text
+from qbit_core.features.trackers import (
+    safe_server_text,
+    sanitize_tracker_text,
+)
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitTorrentImportMutator
@@ -33,6 +36,7 @@ __all__ = [
     "TorrentImportResult",
     "apply_torrent_add",
     "apply_torrent_import",
+    "is_absolute_path",
     "parse_add_sources",
     "plan_torrent_add",
     "plan_torrent_import",
@@ -379,7 +383,6 @@ def apply_torrent_import(
     category: str | None = None,
     tags: Sequence[str] = (),
     paused: bool = True,
-    use_auto_torrent_management: bool | None = False,
 ) -> TorrentImportResult:
     """Add `plan.ready` via the WebUI API, chunked into grouped calls.
 
@@ -406,7 +409,7 @@ def apply_torrent_import(
                 category=category,
                 tags=list(tags) or None,
                 is_stopped=paused,
-                use_auto_torrent_management=use_auto_torrent_management,
+                use_auto_torrent_management=False,
             )
         except Exception as error:
             failed.extend(_refused(batch, _error_message(error, len(batch))))
@@ -539,9 +542,9 @@ _URL_SCHEMES = ("http", "https")
 class AddSource:
     """One checked source of `torrents add`.
 
-    Every shown field is safe to print. `link` and `torrent` hold what is
-    sent to qBittorrent, announce URLs and passkeys included, so they stay
-    out of `repr`.
+    Every shown field is safe to print. `link` and `torrent_bytes` hold what
+    is sent to qBittorrent, announce URLs and passkeys included, so they
+    stay out of `repr`.
     """
 
     position: int
@@ -552,7 +555,7 @@ class AddSource:
     size: int | None = None
     identities: frozenset[str] = frozenset()
     link: str | None = field(default=None, repr=False)
-    torrent: TorrentImportCandidate | None = field(default=None, repr=False)
+    torrent_bytes: bytes | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -598,11 +601,13 @@ class _BadSource(ValueError):
 
 
 def _shown_name(name: str | None) -> str | None:
-    """A third-party name, or `None` when it could carry a URL or one of
-    its parameters."""
-    if not name or any(mark in name for mark in "/\\="):
+    """A third-party name, or `None` when it could carry a URL, one of its
+    parameters or credentials."""
+    if not name or any(mark in name for mark in "/\\=?@"):
         return None
-    return None if _PERCENT_ESCAPE.search(name) else name
+    if _PERCENT_ESCAPE.search(name):
+        return None
+    return name if sanitize_tracker_text(name) == name.strip() else None
 
 
 def _identities(v1: str | None, v2: str | None) -> frozenset[str]:
@@ -624,20 +629,23 @@ def _refuse_unprintable(value: str) -> None:
 
 def _magnet_source(position: int, value: str) -> AddSource:
     _refuse_unprintable(value)
-    scheme, mark, query = value.partition("?")
-    if scheme.lower() != "magnet:" or not mark:
+    # qBittorrent reads the prefixes in lower case only.
+    if not value.startswith("magnet:?"):
+        if value.lower().startswith("magnet:?"):
+            raise _BadSource("must start with magnet:? in lower case")
         raise _BadSource("is not a magnet link (magnet:?xt=...)")
     v1: set[str] = set()
     v2: set[str] = set()
     name = None
-    for key, item in parse_qsl(query, keep_blank_values=True):
+    for key, urn in parse_qsl(value.partition("?")[2], keep_blank_values=True):
         if key.lower() == "dn":
-            name = name or item
+            name = name or urn
             continue
         if key.lower().partition(".")[0] != "xt":
             continue
-        urn = unquote(item)
         kind, digest = urn[:9].lower(), urn[9:]
+        if kind in ("urn:btih:", "urn:btmh:") and not urn.startswith(kind):
+            raise _BadSource("must write urn:btih: or urn:btmh: in lower case")
         if kind == "urn:btih:" and _BTIH_HEX.fullmatch(digest):
             v1.add(digest.lower())
         elif kind == "urn:btih:" and _BTIH_BASE32.fullmatch(digest):
@@ -663,6 +671,8 @@ def _magnet_source(position: int, value: str) -> AddSource:
 
 def _shown_host(host: str) -> str:
     """The host alone, a label that reads as a key masked."""
+    if "%" in host:  # an IPv6 zone is free text, so it can hold anything
+        raise _BadSource("has a malformed host")
     if ":" in host:
         try:
             ipaddress.IPv6Address(host)
@@ -734,7 +744,10 @@ def _content_size(info: Mapping[bytes, Any]) -> int | None:
                     nodes.append(child)
     if not all(isinstance(size, int) and size >= 0 for size in sizes):
         return None
-    return sum(sizes)
+    total = sum(sizes)
+    # Past a signed 64-bit size the value means nothing, and a long enough
+    # one cannot be printed.
+    return total if total < 2**63 else None
 
 
 def _file_source(position: int, value: str) -> AddSource:
@@ -744,7 +757,7 @@ def _file_source(position: int, value: str) -> AddSource:
         status = path.stat()
     except (OSError, ValueError):
         raise _BadSource(
-            "is not an existing file (a URL starts with http:// or https://, "
+            "is not an existing file (a URL starts with http or https, "
             "a magnet link with magnet:?)"
         ) from None
     if not stat.S_ISREG(status.st_mode):
@@ -773,12 +786,7 @@ def _file_source(position: int, value: str) -> AddSource:
         info_hash=v1 or v2,
         size=_content_size(info),
         identities=_identities(v1, v2),
-        torrent=TorrentImportCandidate(
-            source_name=f"argument {position}",
-            torrent_bytes=data,
-            info_hash=decoded.info_hash,
-            display_name=name,
-        ),
+        torrent_bytes=data,
     )
 
 
@@ -825,9 +833,10 @@ def _text_of(mapping: Any, key: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _is_absolute(path: str) -> bool:
-    return PurePosixPath(path).is_absolute() or bool(
-        PureWindowsPath(path).drive
+def is_absolute_path(path: str) -> bool:
+    """Whether `path` is absolute for a qBittorrent on Unix or on Windows."""
+    return (
+        PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute()
     )
 
 
@@ -850,7 +859,7 @@ def _resolve_save_path(
             "automatic management" if automatic else "default folder"
         )
     own = _text_of(categories.get(category), "savePath")
-    if own and _is_absolute(own):
+    if own and is_absolute_path(own):
         return own, "category"
     # A subcategory without its own path may inherit a parent's: not told.
     parts = category.split("/")
@@ -901,9 +910,9 @@ def plan_torrent_add(
     )
 
 
-def _link_error(error: Exception) -> str:
-    """Why a link was not added. Never the server's own text: it can quote
-    the link."""
+def _add_error(error: Exception) -> str:
+    """Why a source was not added. Never the server's own text: it can quote
+    what was sent."""
     status = getattr(error, "http_status_code", None)
     if status == 409:
         return "not added (HTTP 409): refused, or already there"
@@ -917,7 +926,7 @@ def _link_error(error: Exception) -> str:
     return f"not added ({type(error).__name__})"
 
 
-def _link_outcome(source: AddSource, answer: object) -> AddOutcome:
+def _add_outcome(source: AddSource, answer: object) -> AddOutcome:
     text = answer.strip() if isinstance(answer, str) else None
     if text == "Ok.":
         status = "sent" if source.kind == "url" else "added"
@@ -963,37 +972,14 @@ def apply_torrent_add(
     automatic = False if save_path else None
     outcomes: list[AddOutcome] = []
     for source in plan.ready:
-        if source.torrent is not None:
-            result = apply_torrent_import(
-                client,
-                TorrentImportPlan(
-                    discovered=1,
-                    candidates=(source.torrent,),
-                    ready=(source.torrent,),
-                    existing_hashes=(),
-                    duplicate_hashes=(),
-                    invalid_entries=(),
-                ),
-                save_path=save_path,
-                category=category,
-                tags=tags,
-                paused=stopped,
-                use_auto_torrent_management=automatic,
-            )
-            if result.failed:
-                outcomes.append(
-                    AddOutcome(
-                        source.position, "failed", result.failed[0].message
-                    )
-                )
-            else:
-                status = "pending" if result.pending_hashes else "added"
-                outcomes.append(AddOutcome(source.position, status))
-            continue
-        assert source.link is not None
+        content: dict[str, Any] = (
+            {"urls": [source.link]}
+            if source.torrent_bytes is None
+            else {"torrent_files": [source.torrent_bytes]}
+        )
         try:
             answer = client.torrents_add(
-                urls=[source.link],
+                **content,
                 save_path=save_path,
                 category=category,
                 tags=list(tags) or None,
@@ -1002,8 +988,8 @@ def apply_torrent_add(
             )
         except Exception as error:
             outcomes.append(
-                AddOutcome(source.position, "failed", _link_error(error))
+                AddOutcome(source.position, "failed", _add_error(error))
             )
             continue
-        outcomes.append(_link_outcome(source, answer))
+        outcomes.append(_add_outcome(source, answer))
     return tuple(outcomes)

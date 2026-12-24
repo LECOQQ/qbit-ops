@@ -132,6 +132,43 @@ def test_decode_accepts_spec_integers(data: bytes, expected: int) -> None:
     assert decode(data) == expected
 
 
+@pytest.mark.parametrize(
+    "data",
+    [b"d1:ai1e1:ai2ee", b"ld1:ai1e1:ai2eee", b"d1:ad1:bi1e1:bi2eee"],
+    ids=["top level", "inside a list", "inside a dict"],
+)
+def test_decode_rejects_a_repeated_key(data: bytes) -> None:
+    with pytest.raises(BencodeError):
+        decode(data)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"d4:infod1:ai1ee4:infod1:ai2eee",
+        b"d4:infod6:lengthi1e6:lengthi2eee",
+    ],
+    ids=["two info dicts", "key repeated in info"],
+)
+def test_decode_torrent_rejects_a_repeated_key(data: bytes) -> None:
+    with pytest.raises(BencodeError):
+        decode_torrent(data)
+
+
+def test_plan_import_refuses_a_torrent_with_a_repeated_key(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "twice.torrent"
+    path.write_bytes(b"d4:infod4:name1:a4:name1:bee")
+
+    plan = plan_torrent_import(_FakeImportClient(), path)
+
+    assert not plan.ready
+    assert [issue.source_name for issue in plan.invalid_entries] == [
+        "twice.torrent"
+    ]
+
+
 def test_decode_torrent_computes_infohash_from_raw_info_span() -> None:
     torrent_bytes = _build_torrent("sample")
     decoded = decode_torrent(torrent_bytes)
@@ -951,8 +988,19 @@ def test_every_bad_source_is_named_by_its_position() -> None:
         ),
         ({"files": "none"}, None),
         ({"length": -1}, None),
+        ({"length": 2**63 - 1}, 2**63 - 1),
+        ({"files": [{"length": 2**62}, {"length": 2**62}]}, None),
     ],
-    ids=["single", "padding", "length missing", "v2 tree", "no files", "bad"],
+    ids=[
+        "single",
+        "padding",
+        "length missing",
+        "v2 tree",
+        "no files",
+        "bad",
+        "largest",
+        "too large",
+    ],
 )
 def test_the_size_of_a_file_source_is_read_or_left_unknown(
     tmp_path: Path, info: dict[str, Any], size: int | None
@@ -963,6 +1011,28 @@ def test_the_size_of_a_file_source_is_read_or_left_unknown(
     (source,) = parse_add_sources([str(path)])
 
     assert source.size == size
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "announce?UNMISTAKABLE",
+        "user:UNMISTAKABLE@tracker.example",
+    ],
+    ids=["query", "credentials"],
+)
+def test_a_name_that_could_carry_a_link_is_not_shown(
+    tmp_path: Path, name: str
+) -> None:
+    path = tmp_path / "a?b.torrent"
+    path.write_bytes(bencode({"info": {"name": name, "length": 1}}))
+
+    magnet, file = parse_add_sources(
+        [f"magnet:?xt=urn:btih:{'aa' * 20}&dn={name}", str(path)]
+    )
+
+    assert magnet.name is None
+    assert file.name is None
 
 
 def test_a_source_does_not_print_its_link_or_its_content(
