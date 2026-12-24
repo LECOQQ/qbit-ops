@@ -95,7 +95,7 @@ _BRAND_COMPACT_MIN_WIDTH = _COMPACT_LOGO_WIDTH + 1  # 46
 
 # Kept only for the variant that has no wordmark to identify the app
 # with. Beside a drawn wordmark the tagline restated what the picture
-# already said, and the hint restated `[?→Help]` in the command bar --
+# already said, and the hint restated `[?|F1→Help]` in the command bar --
 # together they cost the masthead three of its ten lines, on the page
 # whose measured problem was emptiness.
 _TAGLINE_COMPACT = "Safe qBittorrent operations"

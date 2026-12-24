@@ -82,7 +82,7 @@ class CommandBar(Static):
     bar can never drift from real key availability, refreshing on
     `Screen.bindings_updated_signal` exactly like `Footer`.
 
-    A live search replaces the `[/→Search]` token with a pipe-delimited
+    A live search replaces the `[/|,→Search]` token with a pipe-delimited
     `|search: xxx|` one. `CommandBar` itself is a `Static` and never
     receives a keystroke -- the real sink is the separately mounted
     `#search-input`. "Active" is real focus on that `Input`,
