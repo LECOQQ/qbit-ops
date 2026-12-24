@@ -93,7 +93,7 @@ Envoyez la clé par un tube, depuis un gestionnaire de mots de passe par
 exemple :
 
 ```bash
-pass show tracker/passkey | qbit-ops trackers replace-passkey \
+pass show tracker/passkey | head -n 1 | qbit-ops trackers replace-passkey \
   --tracker "https://tracker.example/announce/{passkey}" \
   --passkey-stdin --no-dry-run --yes
 ```
