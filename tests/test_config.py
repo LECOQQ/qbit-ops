@@ -1667,6 +1667,8 @@ def test_a_file_whose_host_line_gives_no_host_is_left_aside(
         '# QBIT_HOST="http://file.invalid:1',
         "QBIT_HOSTNAME=",
         "NOTE=set QBIT_HOST here",
+        "NOTE=${QBIT_HOST:-http://file.invalid:1}",
+        'NOTE="first\n${QBIT_HOST:-http://file.invalid:1}\nlast"',
         'NOTE="an open quote',
         "A=1  # QBIT_HOST=http://file.invalid:1",
         "A=1 MY_QBIT_HOST=http://file.invalid:1",
