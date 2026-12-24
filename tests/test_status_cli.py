@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import logging
 import re
 import threading
 from pathlib import Path
@@ -21,7 +22,11 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import status as status_command
 from qbit_ops.cli.commands.status import BAR_REQUEST_TIMEOUT_SECONDS
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
-from qbit_ops.config import ConfigError
+from qbit_ops.config import (
+    APP_ENV_FILE_VARIABLE,
+    ConfigError,
+    _forget_project_env_history,
+)
 from tests.support import FakeQbitClient, make_config, make_torrent
 
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
@@ -505,6 +510,17 @@ _RATES = {"dl_info_speed": 1, "up_info_speed": 1}
             )
         },
         {"client": _FailingReadClient("<html></html>")},
+        # A rate that cannot be read is not a rate of zero.
+        *(
+            {"client": _FailingReadClient({"server_state": _RATES | rate})}
+            for rate in (
+                {"dl_info_speed": None},
+                {"dl_info_speed": "x"},
+                {"dl_info_speed": -1},
+                {"up_info_speed": None},
+                {"up_info_speed": []},
+            )
+        ),
     ],
 )
 @pytest.mark.parametrize("output_format", _BAR_FORMATS)
@@ -523,16 +539,153 @@ def test_status_bar_formats_print_one_fixed_offline_line(
     assert result.stderr == ""
 
 
+class _ReadNeedsAnArgumentClient:
+    def sync_maindata(self, rid: int) -> object:
+        return {}
+
+
+@pytest.mark.parametrize(
+    ("backend", "defect"),
+    [
+        ({"client": _FailingReadClient(KeyError("x"))}, "KeyError"),
+        ({"client": _FailingReadClient(TypeError("x"))}, "TypeError"),
+        ({"client_error": TypeError("x")}, "TypeError"),
+        ({"client": _ReadNeedsAnArgumentClient()}, "TypeError"),
+    ],
+)
+@pytest.mark.parametrize("output_format", _BAR_FORMATS)
 def test_status_bar_does_not_call_a_defect_offline(
     runner: CliRunner,
     configure_qbit_backend,
+    backend: dict[str, Any],
+    defect: str,
+    output_format: str,
 ) -> None:
-    configure_qbit_backend(client=_FailingReadClient(KeyError("defect")))
+    configure_qbit_backend(**backend)
+
+    result = runner.invoke(app, ["status", "--format", output_format])
+
+    assert result.exit_code == ExitCode.INTERNAL
+    assert result.stdout == ""
+    assert defect in result.stderr
+
+
+def test_status_bar_does_not_call_a_defect_of_its_own_offline(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _defect(*_: object) -> None:
+        raise TypeError("x")
+
+    monkeypatch.setattr("qbit_core.features.status._compute_health", _defect)
+    configure_qbit_backend(client=_busy_client())
 
     result = runner.invoke(app, ["status", "--format", "bar"])
 
     assert result.exit_code == ExitCode.INTERNAL
     assert result.stdout == ""
+
+
+_HERE = "QBIT_HOST={host}\nQBIT_USER=user\nQBIT_PASSWORD=password\n"
+_ELSEWHERE = _HERE.format(host="http://other.invalid:1")
+# What the shell exports, the user's file and the one of the working
+# directory, then whether the instance is still read.
+_UNUSED_CONFIGURATION = {
+    "project file left unread": (_HERE, None, _ELSEWHERE, True),
+    "file of another instance": ("QBIT_HOST={host}\n", _ELSEWHERE, None, False),
+    "unreadable line, user file": (_HERE, 'QBIT_USER="open\n', None, True),
+    "unreadable line, project file": (_HERE, None, "not a line\n", True),
+}
+_SHELL_HOST = "http://qbit-ops-real-loading.invalid:1"
+
+
+@pytest.fixture
+def load_real_configuration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Any:
+    """The real loading of the configuration, from temporary files."""
+    for name in ("QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD", "QBIT_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv(APP_ENV_FILE_VARIABLE, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    user_file = tmp_path / "config" / "qbit-ops" / ".env"
+    user_file.parent.mkdir(parents=True)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(
+        "qbit_ops.app_services._create_qbit_client",
+        lambda config, **_: _busy_client(),
+    )
+
+    def _load(case: str) -> bool:
+        shell, user_text, project_text, read = _UNUSED_CONFIGURATION[case]
+        for line in shell.format(host=_SHELL_HOST).splitlines():
+            monkeypatch.setenv(*line.split("=", 1))
+        if user_text is not None:
+            user_file.write_text(user_text)
+        if project_text is not None:
+            (project / ".env").write_text(project_text)
+        return read
+
+    _forget_project_env_history()
+    yield _load
+    _forget_project_env_history()
+
+
+@pytest.mark.parametrize("case", _UNUSED_CONFIGURATION)
+@pytest.mark.parametrize("output_format", _BAR_FORMATS)
+def test_status_bar_formats_write_nothing_on_stderr(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    load_real_configuration,
+    case: str,
+    output_format: str,
+) -> None:
+    read = load_real_configuration(case)
+
+    with monkeypatch.context() as patch:
+        # Without the handlers of pytest, a library's warning goes to
+        # stderr, as it does for a user.
+        patch.setattr(logging.getLogger(), "handlers", [])
+        result = runner.invoke(app, ["status", "--format", output_format])
+
+    assert result.exit_code == 0
+    assert result.stderr == ""
+    assert (result.stdout != _OFFLINE[output_format]) is read
+
+
+@pytest.mark.parametrize("output_format", ["table", "json", "jsonl", "csv"])
+def test_status_other_formats_still_warn_about_unused_configuration(
+    runner: CliRunner,
+    load_real_configuration,
+    output_format: str,
+) -> None:
+    load_real_configuration("project file left unread")
+
+    result = runner.invoke(app, ["status", "--format", output_format])
+
+    assert "QBIT_HOST" in result.stderr
+
+
+def test_status_bar_reports_a_client_factory_it_cannot_call(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    load_real_configuration,
+) -> None:
+    load_real_configuration("project file left unread")
+    monkeypatch.setattr(
+        "qbit_ops.app_services._create_qbit_client",
+        lambda config: _busy_client(),
+    )
+
+    result = runner.invoke(app, ["status", "--format", "bar"])
+
+    assert result.exit_code == ExitCode.INTERNAL
+    assert "TypeError" in result.stderr
+    assert "QBIT_HOST" not in result.stderr
 
 
 def test_status_bar_gives_up_on_a_read_past_its_deadline(

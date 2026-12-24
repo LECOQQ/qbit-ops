@@ -1,5 +1,7 @@
 """Register the root-level `status` command."""
 
+import contextlib
+import io
 import math
 import threading
 import time
@@ -13,6 +15,7 @@ from qbit_core.features.status import (
     LibraryCache,
     StatusGlance,
     StatusSnapshot,
+    UnreadableStatusError,
     build_unavailable_snapshot,
     collect_status_snapshot,
     collect_watched_status,
@@ -24,7 +27,7 @@ from qbit_core.qbit.client import failure_text, is_qbit_error
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.rendering import OutputFormat, StatusFormat
-from qbit_ops.config import ConfigError
+from qbit_ops.config import ConfigError, take_ignored_connection_warning
 
 DEFAULT_STATUS_WATCH_INTERVAL_SECONDS = 5.0
 # A bar runs this every few seconds and must not pile up.
@@ -159,14 +162,13 @@ def _read_status_glance_or_none() -> StatusGlance | None:
             config=config, request_timeout=BAR_REQUEST_TIMEOUT_SECONDS
         )
         return read_status_glance(client)
-    except ConfigError:
+    except (ConfigError, UnreadableStatusError):
         return None
     except Exception as error:
-        # `TypeError`: an answer that is not a status. A library error:
-        # one it could not read, such as a proxy page.
+        # A library error: an answer it could not read, such as a proxy
+        # page. Anything else is a defect, a `TypeError` included.
         if not (
-            isinstance(error, TypeError)
-            or is_qbit_error(error)
+            is_qbit_error(error)
             or _classify_recoverable_qbit_failure(error) is not None
         ):
             raise
@@ -333,11 +335,17 @@ def register(app: typer.Typer) -> None:
             )
 
         if output_format in _BAR_FORMATS:
+            # A bar's stderr stays empty: what the libraries log while the
+            # status is read is dropped, and so is the warning about
+            # configuration left unused. A defect is still raised.
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    glance = _read_status_glance_in_time()
+            finally:
+                take_ignored_connection_warning()
             # Exit 0 whatever the health: a bar hides or flags the output
             # of a command that fails.
-            rendering.print_status_line(
-                _read_status_glance_in_time(), output_format
-            )
+            rendering.print_status_line(glance, output_format)
             return
 
         structured_format = OutputFormat(output_format)
