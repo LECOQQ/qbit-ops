@@ -42,7 +42,11 @@ A command that fails part-way can still write its result to stdout in `--format 
 
 `version` follows the same derogation: an unreachable instance is expected there, so the remote versions are reported as `unavailable`/`null` on stdout, stderr stays empty, and the command still exits `0`.
 
-Without `--watch`, `status` writes an unreachable instance or an invalid configuration to stderr. It exits `3` for the first and `4` for the second, as `status --watch` does for a missing configuration. Its table does not repeat the message; JSON, JSONL and CSV also carry it as an alert of the report.
+A configuration error exits `4` on every command and reads `Configuration error: …`, naming the file when one is at fault: a variable that is not set, a file that is not UTF-8 text or cannot be read (a loop of symbolic links and a folder that cannot be searched included), a value or a name that cannot be used. `status --watch` exits the same way when the configuration breaks while it runs. The TUI shows the same message under its "Configuration invalid" heading, and the MCP server answers with the same opening but without the local paths.
+
+- 🔁 Migration: a script that expected `1` from a command other than `status` on a configuration error now receives `4`.
+
+Without `--watch`, `status` writes an unreachable instance or an invalid configuration to stderr. It exits `3` for the first and `4` for the second. Its table does not repeat the message; JSON, JSONL and CSV also carry it as an alert of the report.
 
 `status --format bar`, `waybar` and `xbar` differ: an unreachable instance, a refused login, an unreadable answer or a missing configuration print a fixed `offline` line on stdout, nothing on stderr, and exit `0`, as every health does with these formats. A bar hides or flags the output of a failing command. A rejected option combination and an internal error keep their codes.
 

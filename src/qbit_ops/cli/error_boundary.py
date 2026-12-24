@@ -32,6 +32,7 @@ from qbit_ops.cli.rendering import (
 from qbit_ops.cli.wording import cli_message
 from qbit_ops.config import (
     ConfigError,
+    describe_config_error,
     load_qbit_config,
     take_ignored_connection_warning,
 )
@@ -42,6 +43,7 @@ __all__ = [
     "catch_internal_errors",
     "qbit_error_boundary",
     "fail",
+    "fail_configuration",
     "fail_status_usage",
     "fail_ambiguous_hash",
     "record_app_error",
@@ -74,6 +76,9 @@ def catch_internal_errors(
             raise
         except KeyboardInterrupt:
             raise
+        except ConfigError as error:
+            # From a command that reads the files outside the boundary.
+            fail_configuration(error)
         except EOFError as error:
             record_app_error(
                 AppError(
@@ -164,6 +169,15 @@ def fail(
     raise typer.Exit(code=exit_code)
 
 
+def fail_configuration(error: ConfigError) -> NoReturn:
+    """Report a configuration error: one text and one code, whoever asks."""
+    fail(
+        describe_config_error(error),
+        ErrorCategory.CONFIGURATION,
+        exit_code=ExitCode.INVALID_USAGE,
+    )
+
+
 def fail_status_usage(
     message: str,
     category: ErrorCategory = ErrorCategory.INVALID_INPUT,
@@ -217,7 +231,7 @@ def qbit_error_boundary() -> Iterator[None]:
     except typer.Exit:
         raise
     except ConfigError as error:
-        fail(f"Configuration error: {error}", ErrorCategory.CONFIGURATION)
+        fail_configuration(error)
     except QbitAuthenticationError as error:
         fail(str(error), ErrorCategory.AUTHENTICATION)
     except QbitConnectionError as error:

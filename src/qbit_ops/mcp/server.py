@@ -195,17 +195,19 @@ def _answer(tool: Callable[..., Any], **kwargs: Any) -> Any:
     programming error stays internal.
     """
     from qbit_ops.app_services import classify_recoverable_qbit_failure
-    from qbit_ops.config import ConfigError
+    from qbit_ops.config import ConfigError, describe_config_error
 
     try:
         return _call(tool, **kwargs)
     except ConfigError:
         # The text of the error holds local paths, which stay on the machine.
-        reason = (
-            "The qbit-ops configuration is missing or cannot be used. It "
-            f"takes {HOST_VARIABLE} and {ANY_CREDENTIALS}. On the machine "
-            "that runs this server, 'qbit-ops doctor' says what is wrong and "
-            "'qbit-ops init' writes the configuration."
+        reason = describe_config_error(
+            ConfigError(
+                "the qbit-ops configuration is missing or cannot be used. It "
+                f"takes {HOST_VARIABLE} and {ANY_CREDENTIALS}. On the machine "
+                "that runs this server, 'qbit-ops doctor' says what is wrong "
+                "and 'qbit-ops init' writes the configuration."
+            )
         )
     except Exception as error:
         failure = classify_recoverable_qbit_failure(error)
