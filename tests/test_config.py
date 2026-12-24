@@ -1808,6 +1808,77 @@ def test_a_pipe_keeps_its_first_judgement_over_later_loads(
     assert "QBIT_PASSWORD" in warning
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE", "HTTPS_PROXY"],
+)
+def test_a_setting_of_a_file_does_not_outlive_the_file_that_set_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    connection = "QBIT_USER=u\nQBIT_PASSWORD=p\n"
+    _write_lines(
+        user_file, f"QBIT_HOST=http://a.invalid\n{connection}{name}=first\n"
+    )
+    load_qbit_config()
+    assert os.environ[name] == "first"
+
+    _write_lines(
+        user_file, f"QBIT_HOST=http://b.invalid\n{connection}{name}=second\n"
+    )
+    load_qbit_config()
+    assert os.environ[name] == "second"
+
+    _write_lines(user_file, f"QBIT_HOST=http://c.invalid\n{connection}")
+    load_qbit_config()
+    assert name not in os.environ
+
+
+def test_what_the_shell_set_stays_when_the_files_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    monkeypatch.setenv("HTTPS_PROXY", "from-the-shell")
+    connection = "QBIT_HOST=http://a.invalid\nQBIT_USER=u\nQBIT_PASSWORD=p\n"
+    _write_lines(
+        user_file, f"{connection}HTTPS_PROXY=file\nCURL_CA_BUNDLE=file\n"
+    )
+    load_qbit_config()
+    # Set again by hand after the load: it is the shell's from then on.
+    monkeypatch.setenv("CURL_CA_BUNDLE", "from-the-shell")
+
+    _write_lines(user_file, connection)
+    load_qbit_config()
+
+    assert os.environ["HTTPS_PROXY"] == "from-the-shell"
+    assert os.environ["CURL_CA_BUNDLE"] == "from-the-shell"
+
+
+@pytest.mark.skipif(not Path("/dev/fd").is_dir(), reason="needs /dev/fd")
+def test_a_setting_read_from_a_pipe_stands_after_the_pipe_is_drained(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _shell_names_an_instance(tmp_path, monkeypatch, credentials=True)
+    reader, writer = os.pipe()
+    os.write(writer, b"HTTPS_PROXY=from-the-pipe\n")
+    os.close(writer)
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, f"/dev/fd/{reader}")
+
+    try:
+        load_qbit_config()
+        load_qbit_config()
+    finally:
+        os.close(reader)
+
+    assert os.environ["HTTPS_PROXY"] == "from-the-pipe"
+
+
 def _write_env_file(path: Path) -> None:
     """Write a complete qbit-ops env file."""
     path.parent.mkdir(parents=True, exist_ok=True)
