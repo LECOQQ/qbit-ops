@@ -1140,9 +1140,7 @@ MAX_NAMED_IN_FAILURE = 10
 
 
 def _named(changes: Sequence[BulkTorrentChange]) -> str:
-    names = ", ".join(
-        change.name for change in changes[:MAX_NAMED_IN_FAILURE]
-    )
+    names = ", ".join(change.name for change in changes[:MAX_NAMED_IN_FAILURE])
     hidden = len(changes) - MAX_NAMED_IN_FAILURE
     return f"{names} and {hidden} more" if hidden > 0 else names
 

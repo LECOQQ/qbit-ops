@@ -565,6 +565,115 @@ def test_delete_shared_files_is_an_explicit_override(
     assert "Shared or unproven files deleted for 1 torrent(s):" in said
 
 
+def _library(*torrents: tuple[str, str, str]) -> FakeQbitClient:
+    """`(name, category, content_path)` torrents saved under `/data`."""
+    return FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=f"{index:040x}",
+                name=name,
+                category=category,
+                save_path="/data",
+                content_path=path,
+                completed=1024,
+            )
+            for index, (name, category, path) in enumerate(torrents, start=1)
+        ]
+    )
+
+
+def test_delete_names_a_kept_selected_torrent_as_such(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    configure_qbit_backend(
+        client=_library(
+            ("Season", "go", "/data/R"),
+            ("Episode", "go", "/data/R/e2"),
+            ("Seeder", "", "/data/R/e1"),
+        )
+    )
+
+    result = runner.invoke(app, _WITH_DATA, env={"COLUMNS": "200"})
+
+    (line,) = [
+        line
+        for line in result.stdout.splitlines()
+        if line.startswith("  Episode:")
+    ]
+    assert "Season" in line
+    assert "outside the selection" not in line
+
+
+@pytest.mark.parametrize("override", [[], ["--delete-shared-files"]])
+def test_delete_says_which_torrent_has_no_path_yet(
+    runner: CliRunner,
+    configure_qbit_backend,
+    override: list[str],
+) -> None:
+    configure_qbit_backend(
+        client=_library(("Mine", "go", "/data/film"), ("Pending", "", ""))
+    )
+
+    result = runner.invoke(app, [*_WITH_DATA, *override])
+
+    said = _one_line(result.stdout)
+    assert ("no path yet for 1 torrent(s): Pending" in said) is (not override)
+
+
+@pytest.mark.parametrize(("verbose", "hidden"), [([], 27), (["--verbose"], 10)])
+def test_delete_counts_the_sharers_it_does_not_name(
+    runner: CliRunner,
+    configure_qbit_backend,
+    verbose: list[str],
+    hidden: int,
+) -> None:
+    configure_qbit_backend(client=_cross_seed(*(f"S{n}" for n in range(30))))
+
+    text = runner.invoke(app, [*_WITH_DATA, *verbose])
+    machine = runner.invoke(app, [*_WITH_DATA, "--format", "json"])
+
+    said = _one_line(text.stdout)
+    assert "30 torrent(s) outside the selection" in said
+    assert f"and {hidden} more" in said
+    (entry,) = json.loads(machine.stdout)["shared_files"]
+    assert entry["used_by_count"] == 30
+    assert len(entry["used_by"]) == 20
+
+
+def test_delete_says_when_the_file_list_limit_applies(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    client = _library(
+        *(
+            (f"T{index}", "go" if index == 0 else "", "/data")
+            for index in range(60)
+        )
+    )
+    client.files_by_hash.update(
+        {torrent["hash"]: [torrent["name"]] for torrent in client.torrents}
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, _WITH_DATA)
+
+    assert "Only 50 file lists are read" in _one_line(result.stdout)
+
+
+def test_delete_explains_a_listing_without_distinct_hashes(
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    client = _cross_seed("B")
+    client.torrents[1]["hash"] = ""
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, _WITH_DATA)
+
+    assert "missing or repeated hash" in _one_line(result.stdout)
+
+
 @pytest.mark.parametrize("verbose", [[], ["--verbose"]])
 def test_delete_reports_a_name_that_cannot_be_encoded(
     runner: CliRunner,
