@@ -815,6 +815,8 @@ class BackupRestoreResult:
     trackers_restored: int
     failures: tuple[BackupRestoreFailure, ...]
     rules_restored: int = 0
+    # Added by someone else since the preview, as recorded.
+    rules_unchanged: tuple[str, ...] = ()
 
 
 def _read_live_rules(client: Any) -> dict[str, dict[str, Any]]:
@@ -864,6 +866,30 @@ def _real_tracker_urls_live(trackers: Any) -> set[str]:
     return urls
 
 
+def _sort_rules(
+    recorded: Mapping[str, Mapping[str, Any]],
+    live: Mapping[str, Mapping[str, Any]],
+) -> tuple[list[BackupRestoreRuleChange], list[str], list[str]]:
+    """Return the rules to add, then the names already there and the names
+    taken by another rule."""
+    changes: list[BackupRestoreRuleChange] = []
+    identical: list[str] = []
+    differing: list[str] = []
+    # qBittorrent may drop the spaces around a name as it writes it: a name
+    # that differs only by them is taken.
+    taken = {name.strip() for name in live}
+    for name, definition in sorted(recorded.items()):
+        if name in live:
+            differs = _differing_rule_fields(definition, live[name])
+            (differing if differs else identical).append(name)
+        elif name.strip() in taken:
+            differing.append(name)
+        else:
+            taken.add(name.strip())
+            changes.append(BackupRestoreRuleChange(name, definition))
+    return changes, identical, differing
+
+
 def plan_backup_restore(
     client: Any, export: dict[str, Any]
 ) -> BackupRestorePlan:
@@ -886,16 +912,9 @@ def plan_backup_restore(
         rules_status = "compared"
     elif "rss_rules" in export:
         rules_status = "unknown"
-    rule_changes: list[BackupRestoreRuleChange] = []
-    identical_rules: list[str] = []
-    differing_rules: list[str] = []
-    for name, definition in sorted((recorded_rules or {}).items()):
-        if name not in live_rules:
-            rule_changes.append(BackupRestoreRuleChange(name, definition))
-        elif _differing_rule_fields(definition, live_rules[name]):
-            differing_rules.append(name)
-        else:
-            identical_rules.append(name)
+    rule_changes, identical_rules, differing_rules = _sort_rules(
+        recorded_rules or {}, live_rules
+    )
 
     wants_trackers = any(
         _real_tracker_urls_from_export(entry.get("trackers"))
@@ -1064,7 +1083,9 @@ def apply_backup_restore(
             )
 
     # Last: an enabled rule may start downloading into the categories.
-    rules_restored = _add_rules(client, plan.rule_changes, failures)
+    rules_restored, rules_unchanged = _add_rules(
+        client, plan.rule_changes, failures
+    )
 
     return BackupRestoreResult(
         categories_created=tuple(categories_created),
@@ -1073,6 +1094,7 @@ def apply_backup_restore(
         trackers_restored=trackers_restored,
         failures=tuple(failures),
         rules_restored=rules_restored,
+        rules_unchanged=rules_unchanged,
     )
 
 
@@ -1080,10 +1102,11 @@ def _add_rules(
     client: Any,
     changes: tuple[BackupRestoreRuleChange, ...],
     failures: list[BackupRestoreFailure],
-) -> int:
-    """Add each rule whose name is still free, returning how many were."""
+) -> tuple[int, tuple[str, ...]]:
+    """Add each rule whose name is still free. Return how many were, and
+    the names found there as recorded."""
     if not changes:
-        return 0
+        return 0, ()
 
     def _failed(change: BackupRestoreRuleChange, message: str) -> None:
         failures.append(
@@ -1099,13 +1122,18 @@ def _add_rules(
     # Read again: `rss/setRule` replaces a rule of the same name, and one
     # may have been added since the preview.
     try:
-        live_rules = _read_live_rules(client)
+        live_rules = _as_rules(client.rss_rules())
+        unread = _NOT_RULES
     except Exception as error:
+        live_rules, unread = None, failure_text(error)
+    if live_rules is None:
         for change in changes:
-            _failed(change, f"Not written: {failure_text(error)}")
-        return 0
+            _failed(change, f"Not written: {unread}")
+        return 0, ()
 
+    taken = {name.strip() for name in live_rules}
     restored = 0
+    unchanged: list[str] = []
     for change in changes:
         live_rule = live_rules.get(change.name)
         if live_rule is not None:
@@ -1113,13 +1141,21 @@ def _add_rules(
                 _failed(
                     change, "Added since the preview: it was not overwritten."
                 )
-            continue
-        try:
-            client.rss_set_rule(
-                rule_name=change.name, rule_def=dict(change.definition)
+            else:
+                unchanged.append(change.name)
+        elif change.name.strip() in taken:
+            _failed(
+                change,
+                "Not written: a name that differs only by spaces was added "
+                "since the preview.",
             )
-            restored += 1
-        except Exception as error:
-            _failed(change, failure_text(error))
+        else:
+            try:
+                client.rss_set_rule(
+                    rule_name=change.name, rule_def=dict(change.definition)
+                )
+                restored += 1
+            except Exception as error:
+                _failed(change, failure_text(error))
 
-    return restored
+    return restored, tuple(unchanged)

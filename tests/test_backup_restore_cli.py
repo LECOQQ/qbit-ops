@@ -1389,6 +1389,103 @@ def test_apply_does_not_overwrite_a_rule_added_after_the_preview() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("live", "recorded", "writes"),
+    [
+        (["mine"], ["mine ", " mine", "mine\t"], 0),
+        (["mine "], ["mine"], 0),
+        ([], ["new", "new ", " new"], 1),
+        (["mine"], ["Mine"], 1),
+    ],
+    ids=["file-spaced", "live-spaced", "twice-in-file", "other-case"],
+)
+def test_a_name_that_differs_only_by_spaces_around_it_is_taken(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    live: list[str],
+    recorded: list[str],
+    writes: int,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[], rss_rules={name: _rule() for name in live}
+    )
+    configure_qbit_backend(client=client)
+    export_file = _write_rules_export(
+        tmp_path / "export.json", {name: _rule() for name in recorded}
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            *["backup", "restore", str(export_file), "--no-dry-run", "--yes"],
+            *["--format", "json"],
+        ],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert len(_rule_writes(client)) == writes
+    left = json.loads(result.stdout)["rss_rules"]["differing"]
+    assert len(left) == len(recorded) - writes
+
+
+def test_apply_takes_a_spaced_name_added_after_the_preview_as_taken() -> None:
+    client = FakeQbitClient(torrents=[])
+    plan = plan_backup_restore(
+        client, {"torrents": [], "rss_rules": {"new": _rule()}}
+    )
+    client.rules = {"new ": _rule()}
+
+    result = apply_backup_restore(client, plan)
+
+    assert _rule_writes(client) == []
+    assert [failure.name for failure in result.failures] == ["new"]
+
+
+def test_a_rule_found_identical_at_apply_time_is_not_counted_as_added(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    client = FakeQbitClient(torrents=[])
+    configure_qbit_backend(client=client)
+    make_interactive(monkeypatch)
+    export_file = _write_rules_export(
+        tmp_path / "export.json", {"early": _rule(), "new": _rule()}
+    )
+    summaries: list[dict[str, Any]] = []
+    tables: list[list[list[str]]] = []
+
+    def _answer_yes_after_another_session_added_one(_: str) -> bool:
+        client.rules["early"] = _rule()
+        return True
+
+    monkeypatch.setattr(
+        rendering, "confirm", _answer_yes_after_another_session_added_one
+    )
+    monkeypatch.setattr(
+        rendering, "print_summary", lambda rows: summaries.append(rows)
+    )
+    monkeypatch.setattr(
+        rendering,
+        "print_table",
+        lambda title, columns, rows: tables.append(rows),
+    )
+
+    result = runner.invoke(
+        app,
+        ["backup", "restore", str(export_file), "--no-dry-run", "--verbose"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert _rule_writes(client) == ["new"]
+    assert summaries[-1]["rss_rules_to_add"] == 1
+    assert summaries[-1]["rss_rules_unchanged"] == 1
+    actions = {row[2]: row[0] for row in tables[-1]}
+    assert actions == {"early": "unchanged", "new": "restored"}
+
+
 def test_apply_writes_no_rule_it_cannot_check_first() -> None:
     client = FakeQbitClient(torrents=[])
     plan = plan_backup_restore(

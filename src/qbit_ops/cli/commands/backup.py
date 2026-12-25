@@ -345,7 +345,7 @@ def restore_backup(
         has_changes=plan.has_changes,
         apply_fn=_apply,
         summary_rows=lambda status: rendering.backup_restore_summary_rows(
-            plan, status=status
+            plan, status=status, result=result
         ),
         confirmation_message=rendering.backup_restore_confirmation_message(
             plan
