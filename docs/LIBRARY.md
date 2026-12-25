@@ -24,6 +24,8 @@ underscore name, is internal.
 | `qbit_core.features.transfer` | read and change global speed limits and the alternative mode |
 | `qbit_core.features.torrents` | select (`build_torrent_filter`, `select_torrents`), search (`search_torrents`), inspect (`inspect_torrent`, `inspect_filtered_torrents`), plan and apply bulk actions (`plan_bulk_torrent_action`, `apply_bulk_torrent_action`), pause and resume by hash, read the declared categories and tags, the listing as answered and one torrent's trackers (`known_categories`, `known_tags`, `read_torrent_items`, `read_torrent_trackers`) |
 | `qbit_core.features.trackers` | inspect and export tracker usage (`inspect_tracker`, `export_tracker_state`), plan and apply tracker changes (`plan_tracker_*`, `apply_tracker_*`), redact announce URLs |
+| `qbit_core.features.status` | read a snapshot of the instance (`collect_status_snapshot`), watch it (`watch_status`), render it (`snapshot_to_json_dict`, `snapshot_to_csv_rows`) |
+| `qbit_core.features.explain` | explain the state of a torrent or a tracker (`explain_torrent_by_hash`, `explain_torrent`, `explain_tracker`) as findings with their evidence and `next_steps` |
 | `qbit_core.qbit.protocols` | the narrow client protocols the functions above are typed against |
 
 `tests/test_qbit_core_public_surface.py` fails when a consumer imports a
