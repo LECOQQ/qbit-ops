@@ -2080,7 +2080,7 @@ def _distinct_source_identities(
 
 
 def _redact_source_candidate(url: str) -> str:
-    """Render one ambiguous source candidate without its path or query.
+    """Render one ambiguous candidate: scheme, host and masked path, no query.
 
     Reuses `describe_tracker_url`'s structural redaction rather than a
     bespoke renderer: in host mode there is no way to know which
