@@ -1,4 +1,4 @@
-"""`SetupScreen` -- the first-run connection form.
+"""`SetupScreen` -- the connection form, on first run and on `ctrl+o`.
 
 Collects and renders only. Validating, testing and writing all happen
 through `qbit_core.features.connection_setup`, the same path
@@ -29,10 +29,10 @@ _CONFIRM_LABEL = "Save anyway"
 
 
 class SetupScreen(QbitModal):
-    """Ask for the three connection settings, once, before anything else.
+    """Ask for the host, then a user and password or an API key.
 
-    Deliberately has no escape binding: the dashboard behind it has
-    nothing to show without configuration, so leaving is an explicit
+    Deliberately has no escape binding of its own: on first run the
+    dashboard behind it has nothing to show, so leaving is an explicit
     Quit rather than a dismissal that lands nowhere.
     """
 

@@ -97,9 +97,9 @@ def find_torrents(
 
     Deliberately not every filter `torrents list` offers: each extra
     parameter is permanent context cost for a tool that may never be
-    called. `category` earns its place because it is the one axis the
-    operator defines himself -- it is what separates a release from a
-    cross-seed link to that same release, which no other field shows.
+    called. `category` earns its place because the operator defines it
+    -- it is what separates a release from a cross-seed link to that
+    same release.
 
     `matched` counts before truncation, so the agent can tell a slice
     from a whole answer -- the same contract `torrents search` has.

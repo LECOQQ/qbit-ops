@@ -304,13 +304,12 @@ QbitModal {
     /* Sized to its own content, not to a shared full-screen height --
        centred vertically (`QbitModal { align: center middle; }`)
        rather than pinned to one shared origin. A dialog taller than
-       the cap below still scrolls; it just no longer *starts* at
-       full height regardless of how little it has to show. */
+       the cap below scrolls. */
     height: auto;
     max-height: 90%;
-    /* The exact counterpart of `max-height`, and it was missing: the
-       three width words below are absolute columns, so `-large`'s 100
-       ran its right border off a 96-column terminal. */
+    /* The exact counterpart of `max-height`: the width words below are
+       absolute columns, so without it `-large`'s 100 would run its
+       right border off a 96-column terminal. */
     max-width: 100%;
     /* Two columns of sol on either side, even flush against
        `max-width: 100%` -- the reason lives here, not in a percentage
@@ -375,9 +374,9 @@ QbitModal {
 /* A `Checkbox` is its own widget, not one option among several -- its
    `border-left: heavy $primary` below already marks focus, the same
    signal every focused `Input` in a dialog carries. Painting the label
-   itself on top of that, background and all, was measured too strong
-   (human feedback: "casse les yeux") for a widget that only ever has
-   one focus state to announce. This cancels Textual's own default
+   itself on top of that, background and all, is too strong for a
+   widget that only ever has one focus state to announce. This
+   cancels Textual's own default
    `:focus > .toggle--label` fill (`$block-cursor-background`, which
    resolves to this same brand orange via `primary.hex` -- see
    `design.py`'s derivation -- so leaving no rule here at all would not
@@ -396,12 +395,7 @@ QbitModal {
    has green/red semantics, only the brand accent. `background:
    transparent`, not the default `$panel` (this theme's dark, distinctly
    blue-tinted grey -- see `theme.py`'s `_PANEL`, `#242f38`): left alone
-   it read as a blue patch behind every option, on or off, and --
-   before `QbitRadioButton` dropped `BUTTON_LEFT`/`BUTTON_RIGHT` -- also
-   coloured the `▐`/`▌` side glyphs themselves, since Textual derives
-   their colour from this same background
-   (`textual/widgets/_toggle_button.py`'s `_button` property). Human
-   feedback: "je vois du bleu, je n'en veux pas". */
+   it reads as a blue patch behind every option, on or off. */
 .qbit-dialog RadioSet > RadioButton > .toggle--button {
     color: $text-muted;
     background: transparent;
@@ -414,8 +408,7 @@ QbitModal {
    `background: transparent`, not the default `$panel`: `QbitCheckbox`
    drops `BUTTON_LEFT`/`BUTTON_RIGHT` (see `widgets/checkbox.py`), so a
    `$panel` fill here would paint an isolated patch behind the one
-   remaining glyph instead of blending into the row -- the job the two
-   blank side glyphs did for free before. */
+   remaining glyph instead of blending into the row. */
 .qbit-dialog Checkbox > .toggle--button {
     color: $text-muted;
     background: transparent;

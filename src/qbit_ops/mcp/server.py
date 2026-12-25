@@ -111,10 +111,9 @@ def _client() -> Any:
 
     Logging in is qBittorrent's most expensive call -- it derives the
     configured password with PBKDF2 on every attempt (measured: ~74ms
-    median, versus ~2-11ms to reuse an existing session). Building a
-    fresh client per tool call re-paid that cost on every one of them;
-    a four-tool drill-down spent 90% of its time re-authenticating the
-    same session. Imported lazily so the module can be loaded -- and
+    median, versus ~2-11ms to reuse an existing session), so a fresh
+    client per tool call would pay that cost on every one of them.
+    Imported lazily so the module can be loaded -- and
     its tools listed -- without credentials present. Goes through
     `app_services`, not `qbit_ops.cli`: the CLI is a surface like this
     one, not a layer beneath it, and `tests/test_cli_architecture.py`

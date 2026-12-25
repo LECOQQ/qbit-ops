@@ -1,14 +1,11 @@
 """Textual application for `qbit-ops tui` (LOW-risk bulk actions only).
 
-Security boundary -- only imports the two LOW-risk, frozen-plan
-functions (`apply_bulk_torrent_action`, `build_bulk_action_plan_from_
-snapshot`) -- never a rescanning or deletion function, or
-`qbit_ops.cli`. `tui-filters` widened the *actions* those two
-functions build/apply plans for from Pause/Resume/Reannounce to every
-`TuiBulkAction` (`category_set`/`category_clear`/`tag_add`/
-`tag_remove`/`throttle` too, all still `MutationRisk.LOW`) -- the
-import boundary itself did not move, and is still exactly these two
-names. Enforced by
+Security boundary -- of the functions that plan or apply a torrent
+mutation, the TUI imports only the two frozen-plan ones
+(`apply_bulk_torrent_action`, `build_bulk_action_plan_from_
+snapshot`), never a rescanning or deletion function, and never
+`qbit_ops.cli`. It passes them a `TuiBulkAction` only, all
+`MutationRisk.LOW`. Enforced by
 `tests/test_tui_security.py`, which only ever sees imports: `"delete"`
 is a value, not a name, so `qbit_ops.tui.state.TuiController
 .build_bulk_plan` is the one that actually keeps it unreachable, typed
@@ -350,10 +347,10 @@ class QbitOpsTuiApp(App[None]):
         self._sample_worker: Worker[Any] | None = None
         self._sample_tick: int | None = None
         self._instance_lists_requested = False
-        """One-shot latch: `collect_instance_lists` runs once, right
-        after the first successful refresh, and again only after a
-        mutation that can widen it (see `_on_mutation_worker_state_
-        changed`) -- never on the periodic refresh timer."""
+        """One-shot latch: `collect_instance_lists` runs once per
+        connection, right after its first successful refresh, and again
+        after a mutation that can widen it (see `_on_mutation_worker_
+        state_changed`) -- never on the periodic refresh timer."""
         self._login_form_offered = False
         """One-shot latch: the connection form opens by itself once per
         refusal, never again until a refresh succeeds -- after that the
@@ -430,9 +427,8 @@ class QbitOpsTuiApp(App[None]):
         each call would register one more, permanently doubling (then
         tripling, ...) the refresh cadence. Only an immediate tick is
         forced, against whatever instance `TuiController.reset_
-        connection` just pointed at; `_start_sampling` needs no
-        equivalent re-entry guard of its own, since it never stops once
-        started.
+        connection` just pointed at; the sampler needs none, its own
+        next tick being at most a second away.
         """
         if self._refreshing_started:
             self._start_periodic_refresh()
@@ -467,7 +463,7 @@ class QbitOpsTuiApp(App[None]):
 
         Coalesces rather than queues, exactly like the periodic refresh:
         an instance slower than a second must not accumulate a backlog
-        of workers. Now that this timer never stops, it can still be
+        of workers. This timer never stops, so it can still be
         due the moment the app starts shutting down -- `is_running`
         guards it exactly like `_on_refresh_worker_state_changed` guards
         a late result, so this tick never touches a widget that may

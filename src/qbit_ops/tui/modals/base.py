@@ -184,7 +184,7 @@ class QbitModal(ModalScreen[None]):
         at this screen -- so it never lists `escape` on a modal that
         does not declare it, even though the App's `priority=True`
         binding reaches it and closes it. Reading that source alone
-        silently dropped the way out of three modals.
+        would silently drop the way out of those modals.
         """
         active = self.active_bindings.get(key)
         if active is not None:

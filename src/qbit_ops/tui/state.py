@@ -373,7 +373,7 @@ class RateHistory:
     `None` means *not measured*, which is never the same claim as a
     measured zero. Two things produce it -- the first minute after
     launch, and a second whose reading never came back. The sampler
-    itself now runs for the life of the session regardless of which
+    itself runs for the life of the session regardless of which
     page is on screen, so changing page adds no third source.
 
     **A slot belongs to the second that asked for it, not to the second
@@ -975,7 +975,7 @@ class TuiController:
         """Read the instance-wide category and tag sets. Worker threads
         only, two calls (`torrents_categories()`, `torrents_tags()`).
 
-        Called once at startup and once more after a mutation that can
+        Called once per connection and again after a mutation that can
         widen either set (`category_set` with creation, `tag_add`) --
         never on a timer.
         """
@@ -1004,7 +1004,7 @@ class TuiController:
         """One `transfer_info()` call, and nothing else. Worker threads only.
 
         The graph's own second-by-second sample. Deliberately *not* the
-        five-call refresh: a torrent list per second to move a trace
+        periodic refresh: a library read per second to move a trace
         would be an absurd price, and the two numbers this needs are the
         cheapest call qBittorrent offers. `None` when `still_wanted` says
         no: nothing was asked, which is not a failed read.
