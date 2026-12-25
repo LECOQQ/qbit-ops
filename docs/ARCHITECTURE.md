@@ -197,8 +197,8 @@ A `full_update` is not a substitute for that read: on an existing session
 qBittorrent answers it from its own snapshot, with the same gaps.
 
 `status --watch` keeps a list of the same kind on its own client but shows
-counts, states and speeds only, so that snapshot is enough: it takes a
-`full_update` as the library. Every 60 seconds it asks for a full answer
+counts, states, speeds and the session's wasted total only, so that snapshot
+is enough: it takes a `full_update` as the library. Every 60 seconds it asks for a full answer
 (`rid=0`), because a removal can be lost on a shared session. A full answer
 it did not ask for means the server no longer holds this client's cursor,
 because another client uses the session or because the session is new (a
@@ -207,7 +207,9 @@ one, heavier than `torrents_info()` since it also lists trackers, categories
 and tags, so the cycles until the next of those requests read
 `torrents_info()` alone. A delta of the wrong shape is replaced by that read
 too. With an interval of 60 seconds or more, every cycle would ask for a full
-answer: the watch then reads `torrents_info()` alone, as `status` does.
+answer: the watch then reads `torrents_info()` alone, and the wasted total,
+which only `sync/maindata` serves, is unavailable there. A one-shot `status`
+takes that one full answer to have it.
 
 ### 🧪 Compatibility evidence
 
