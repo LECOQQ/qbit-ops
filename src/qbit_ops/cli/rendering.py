@@ -2347,8 +2347,7 @@ def bulk_torrent_summary_rows(
     `selector`/`value` describe whichever selector was actually used
     (`--hash`, `--hashes-from` as the count it resolved to, `--all`, or
     one or more combined filters, rendered by
-    `describe_torrent_filter` -- never a raw tracker URL, so a passkey
-    can never reach this summary).
+    `describe_torrent_filter` -- never a raw tracker URL).
     """
     if plan.torrent_hash is not None:
         selector_kind, selector_value = "hash", plan.torrent_hash

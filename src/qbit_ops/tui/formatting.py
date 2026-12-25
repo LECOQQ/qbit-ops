@@ -719,7 +719,7 @@ def _format_details_tracker_line(endpoint: dict[str, Any]) -> str:
     identity and health kept close together -- an optional sanitized
     message follows on its own indented line, only if useful.
 
-    Never a raw URL, path, query value, userinfo, or passkey.
+    Never a raw URL, path, query value or userinfo.
     `DISABLED` mechanisms (DHT/PeX/LSD) render muted, not as an error.
     `identity` is host-derived but still server text (it keeps whatever
     characters the host holds) and `message` is the tracker's own

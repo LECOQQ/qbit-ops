@@ -891,9 +891,10 @@ def inspect_qbit_torrent(
 
     Exactly one selector: `--hash` for one torrent, or any combination
     of filters for every matching torrent. Filtered mode reports the
-    same secret-free per-torrent detail as `--hash`. To *find* a torrent
-    by name first, use `torrents search` -- read-only and ranked, but a
-    cul-de-sac: it never doubles as a selector here or anywhere else.
+    same per-torrent detail as `--hash`: never a full announce URL; the
+    tracker host is shown as is. To *find* a torrent by name first, use
+    `torrents search` -- read-only and ranked, but a cul-de-sac: it
+    never doubles as a selector here or anywhere else.
     """
     validate_format_support("torrents_inspect", output_format)
     torrent_hash = validate_hash_option(torrent_hash)

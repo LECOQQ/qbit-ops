@@ -116,7 +116,7 @@ Two properties this ordering buys:
 
 Plans and their change types stay typed per operation. Only SELECT and
 INSPECT are shared -- a generic change type would defeat the
-per-operation redaction rules that keep tracker passkeys out of any
+per-operation redaction rules that keep full announce URLs out of any
 preview, log, or summary.
 
 Around this, `shared/execution.py` decides whether a plan previews,
