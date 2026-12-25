@@ -848,6 +848,7 @@ def build_status_renderable(
     rate_rows = {
         "Download": format_byte_rate(snapshot.rates.download_bytes_per_second),
         "Upload": format_byte_rate(snapshot.rates.upload_bytes_per_second),
+        "Wasted this session": _format_wasted(snapshot.total_wasted_session),
     }
     if not snapshot.connected:
         # Nothing was read: the zeros of the model are not measures.
@@ -1668,6 +1669,14 @@ def _format_seeding_time(library: LibraryStats) -> str:
     return f"total {total_label} · median {median_label}"
 
 
+def _format_wasted_total(library: LibraryStats) -> str:
+    """Say a total missing some values is only a lower bound."""
+    total = _format_wasted(library.wasted_bytes)
+    if library.wasted_bytes is None or not library.wasted_unknown_torrents:
+        return total
+    return f"≥ {total} ({library.wasted_unknown_torrents} without a value)"
+
+
 def build_torrent_stats_renderable(
     report: TorrentStatsReport,
 ) -> RenderableType:
@@ -1697,6 +1706,7 @@ def build_torrent_stats_renderable(
             {
                 "Downloaded": format_bytes(library.downloaded_bytes),
                 "Uploaded": format_bytes(library.uploaded_bytes),
+                "Wasted": _format_wasted_total(library),
                 "Selection ratio": _format_optional_ratio(
                     library.aggregate_ratio
                 ),

@@ -139,8 +139,8 @@ class InstanceStats:
     connection_status: str | None = None
 
 
-# What `build_instance_stats_from_server_state` reads: the only keys a kept
-# `server_state` holds, whatever else a server sends.
+# The only keys a kept `server_state` holds, whatever else a server sends:
+# the instance stats' and the status's session figure.
 _SERVER_STATE_KEYS = (
     "alltime_dl",
     "alltime_ul",
@@ -152,6 +152,7 @@ _SERVER_STATE_KEYS = (
     "global_ratio",
     "queueing",
     "total_peer_connections",
+    "total_wasted_session",
     "up_info_data",
     "up_rate_limit",
     "use_alt_speed_limits",
@@ -422,6 +423,8 @@ class StatusSnapshot:
     counts: TransferCounts
     rates: TransferRates
     alerts: tuple[StatusAlert, ...]
+    # Only the synced library's `server_state` carries it.
+    total_wasted_session: int | None = None
 
 
 def collect_status_snapshot(
@@ -536,6 +539,11 @@ def collect_watched_status(
         torrents=list(library.torrents.values()),
         host=host,
     )
+    wasted = get_optional_int(
+        library.server.server_state, "total_wasted_session"
+    )
+    if wasted is not None and wasted >= 0:
+        snapshot = replace(snapshot, total_wasted_session=wasted)
     return snapshot, library
 
 
@@ -675,6 +683,7 @@ def snapshot_to_json_dict(snapshot: StatusSnapshot) -> dict[str, Any]:
         },
         "transfers": _measured_values(snapshot, snapshot.counts),
         "rates": _measured_values(snapshot, snapshot.rates),
+        "session": {"total_wasted_session": snapshot.total_wasted_session},
         "alerts": [
             {
                 "code": alert.code,
@@ -709,6 +718,15 @@ def snapshot_to_csv_rows(
     ):
         for name, value in _measured_values(snapshot, values).items():
             rows.append((section, name, "" if value is None else str(value)))
+
+    wasted = snapshot.total_wasted_session
+    rows.append(
+        (
+            "session",
+            "total_wasted_session",
+            "" if wasted is None else str(wasted),
+        )
+    )
 
     for alert in snapshot.alerts:
         rows.append(("alerts", alert.code, alert.message))

@@ -58,6 +58,7 @@ def test_status_json_has_the_documented_top_level_schema(
         "connection",
         "transfers",
         "rates",
+        "session",
         "alerts",
     }
     assert payload["health"] == "healthy"

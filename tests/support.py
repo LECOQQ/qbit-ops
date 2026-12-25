@@ -42,6 +42,7 @@ class FakeQbitClient:
         connected_peers: int = 0,
         session_downloaded: int = 0,
         session_uploaded: int = 0,
+        session_wasted: int = 0,
         dht_nodes: int = 0,
         download_rate_limit: int = 0,
         upload_rate_limit: int = 0,
@@ -102,6 +103,7 @@ class FakeQbitClient:
         self.connected_peers = connected_peers
         self.session_downloaded = session_downloaded
         self.session_uploaded = session_uploaded
+        self.session_wasted = session_wasted
         self.dht_nodes = dht_nodes
         self.download_rate_limit = download_rate_limit
         self.upload_rate_limit = upload_rate_limit
@@ -263,6 +265,7 @@ class FakeQbitClient:
             "total_peer_connections": self.connected_peers,
             "dl_info_data": self.session_downloaded,
             "up_info_data": self.session_uploaded,
+            "total_wasted_session": self.session_wasted,
             "dht_nodes": self.dht_nodes,
             "dl_rate_limit": self.download_rate_limit,
             "up_rate_limit": self.upload_rate_limit,
