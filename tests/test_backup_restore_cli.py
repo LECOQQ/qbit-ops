@@ -947,6 +947,34 @@ def test_restore_shows_a_character_no_output_can_encode(
     assert client.created_categories == [_UNPRINTABLE]
 
 
+@pytest.mark.parametrize("verbose", [[], ["--verbose"]], ids=["plain", "v"])
+def test_restore_table_lists_failed_actions_and_never_calls_them_restored(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    verbose: list[str],
+) -> None:
+    monkeypatch.setenv("COLUMNS", "200")
+    export_file = _write_export(tmp_path, [_export_torrent()])
+    client = FakeQbitClient(
+        torrents=[{"hash": TORRENT_HASH, "name": "Torrent A", "category": ""}],
+        set_category_error=RuntimeError("boom"),
+    )
+    configure_qbit_backend(client=client)
+    argv = ["backup", "restore", str(export_file), "--no-dry-run", "--yes"]
+
+    result = runner.invoke(app, [*argv, *verbose])
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "set_category" in result.stderr
+    assert "boom" in result.stderr
+    assert "APPLIED" not in result.output
+    rows = [line for line in result.stdout.splitlines() if "movies" in line]
+    assert len(rows) == len(verbose)
+    assert not any("restored" in line for line in rows)
+
+
 @pytest.mark.parametrize("command", ["diff", "restore"])
 def test_a_file_that_is_not_utf8_exits_one(
     runner: CliRunner, tmp_path: Path, command: str
