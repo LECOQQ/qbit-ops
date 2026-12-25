@@ -62,8 +62,9 @@ tracker gives, keeping `{passkey}` where the key goes. When the current
 addresses have no single shape, the passkey command asks for the old and
 the new key instead.
 
-The tool has no input for a passkey: it takes bare hosts, refuses anything
-else without repeating it, and puts no announce address in its answer.
+The tool has no input for a passkey: it takes bare hosts in ASCII (the
+`xn--` form of an internationalized name), refuses anything else without
+repeating it, and puts no announce address in its answer.
 Never paste a passkey or an announce address in the conversation: the agent
 does not need it.
 
@@ -132,31 +133,37 @@ the server.
 what asks, and it could answer on its own.
 
 1. `preview_action` takes an `action` and the filters of `find_torrents`,
-   at least one: there is no "all". Nothing changes. It counts and names
-   some of the torrents concerned, and gives a `plan_id`.
+   at least one. Nothing changes. It counts and names some of the torrents
+   concerned, and gives a `plan_id`.
 2. `apply_action` takes that `plan_id` alone. The server asks you to
-   confirm, with the action, the number of torrents and some of their
-   names. Only a yes applies it, to the torrents of the preview.
+   confirm, starting with the action and its share of the library
+   (`pause 3 of 4 torrents?`, which shows a filter that keeps everything),
+   then the filters and some names. Only a yes applies it, to the torrents
+   of the preview.
 
 | `action` | Also takes |
 |---|---|
 | `pause`, `start`, `reannounce` | nothing |
-| `tag_add`, `tag_remove` | `tags`, up to ten |
+| `tag_add`, `tag_remove` | `tags`, up to ten, each one the question can show as written |
 | `throttle` | `download_limit`, `upload_limit` or both (`"500KB"`, `"unlimited"`) |
 
 Nothing else is offered: no delete, no tracker, category or location
 change, no instance setting.
 
-A plan is used once, whatever you answer, and waits ten minutes in the
-server process. Only the last few are kept.
+A plan is used once, whatever you answer, waits ten minutes in the server
+process, and applies only to the qBittorrent address it was made on. Only
+the last few are kept.
 
 A client that cannot ask gets `not_applied` and the equivalent `qbit-ops`
 command. That command previews, `--no-dry-run` applies it, and it selects
-the torrents again.
+the torrents again. No command is written for a value that shells read
+differently.
 
 After your yes, the answer says `sent`, which means qBittorrent took the
 request and does not confirm the change, or `unknown`, when the request
-failed after it may have been sent. A change is never sent twice.
+failed after it may have been sent: nothing is sent again after that. Only
+a request refused for an expired session, which did nothing, is sent once
+more after logging in.
 
 ## 🚀 Install and run
 
