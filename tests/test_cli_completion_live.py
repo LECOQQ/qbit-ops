@@ -18,14 +18,16 @@ below.
 """
 
 import re
+import threading
 import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from qbit_core.errors import QbitConnectionError
-from qbit_ops.cli import error_boundary
+from qbit_ops.cli import completion_live, error_boundary
 from qbit_ops.cli.app import app
 from qbit_ops.cli.completion_cache import (
     cache_file_path,
@@ -202,20 +204,41 @@ def test_cold_start_remembers_empty_vocabularies(
     assert len(calls) == 1
 
 
+@pytest.fixture
+def probe_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[float | None, bool]]:
+    """Each wait on the cold-start probe: its bound, and whether the probe
+    was still running when it ended. No clock, so load changes nothing."""
+    waits: list[tuple[float | None, bool]] = []
+
+    class _Watched(threading.Thread):
+        def join(self, timeout: float | None = None) -> None:
+            super().join(timeout)
+            waits.append((timeout, self.is_alive()))
+
+    monkeypatch.setattr(
+        completion_live, "threading", SimpleNamespace(Thread=_Watched)
+    )
+    return waits
+
+
 def test_cold_start_on_an_unreachable_instance_returns_promptly(
+    monkeypatch: pytest.MonkeyPatch,
     configure_qbit_backend,
+    probe_waits: list[tuple[float | None, bool]],
 ) -> None:
+    # So far above an answered failure that only the answer can end the wait.
+    monkeypatch.setattr(completion_live, "COLD_START_PROBE_BUDGET_SECONDS", 60)
     calls = configure_qbit_backend(
         config=make_config(host=HOST),
         client_error=QbitConnectionError("unreachable"),
     )
 
-    started = time.perf_counter()
     result = _complete("qbit-ops torrents list --category ", 4)
-    elapsed = time.perf_counter() - started
 
     assert result == []
-    assert elapsed < 0.5
+    assert probe_waits == [(60, False)]
     assert len(calls) == 1
 
 
@@ -257,24 +280,34 @@ def test_repeated_completion_probes_at_most_once(
 
 
 def test_cold_start_abandons_a_hung_connection_within_the_budget(
-    monkeypatch: pytest.MonkeyPatch, configure_qbit_backend
+    monkeypatch: pytest.MonkeyPatch,
+    configure_qbit_backend,
+    probe_waits: list[tuple[float | None, bool]],
 ) -> None:
     """The budget is enforced even when the instance never answers at
     all -- not merely when it answers with an error quickly."""
     configure_qbit_backend(config=make_config(host=HOST))
 
+    release = threading.Event()
+    answered = threading.Event()
+
     def _hang(**kwargs: object) -> None:
-        time.sleep(2.0)
+        release.wait(timeout=60)
+        answered.set()
         raise QbitConnectionError("never got here")
 
     monkeypatch.setattr(error_boundary, "create_qbit_client", _hang)
 
-    started = time.perf_counter()
-    result = _complete("qbit-ops torrents list --category ", 4)
-    elapsed = time.perf_counter() - started
+    try:
+        result = _complete("qbit-ops torrents list --category ", 4)
 
-    assert result == []
-    assert elapsed < 0.5
+        assert result == []
+        assert not answered.is_set()
+    finally:
+        release.set()
+    budget = completion_live.COLD_START_PROBE_BUDGET_SECONDS
+    assert budget < 0.5
+    assert probe_waits == [(budget, True)]
 
 
 # --- acceptance criterion 4: the witness disappears on success ---------------
