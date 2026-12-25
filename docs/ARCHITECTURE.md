@@ -146,8 +146,9 @@ client can raise.
 started with `--allow-changes`; the other tools change nothing. The preview
 keeps the frozen plan in the server process and `apply_action` takes its
 identifier alone: the plan leaves at its first use, the user is asked
-through MCP elicitation, and the change is sent once, without the client
-library's retry (`send_once`).
+through MCP elicitation, and nothing is sent again after an unknown
+outcome: `send_once` turns off the client library's retry, but still lets
+it renew a refused session.
 
 ### 🎨 TUI style system
 
