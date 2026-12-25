@@ -28,7 +28,7 @@ qbit-ops torrents list --tracker old.example
 
 ## 🔁 Remplacer l'ancienne adresse
 
-<video controls muted playsinline preload="metadata" width="1100" height="700" style="max-width:100%;height:auto" poster="../../../assets/cli-tracker.png" aria-label="Enregistrement d'un terminal : l'aperçu d'une adresse de tracker remplacée sur 3 torrents, puis la même commande appliquée et confirmée.">
+<video controls muted playsinline preload="metadata" width="1080" height="1140" style="max-width:100%;height:auto" poster="../../../assets/cli-tracker.png" aria-label="Enregistrement d'un terminal : l'aperçu d'une adresse de tracker remplacée sur 3 torrents, puis la même commande appliquée et confirmée.">
   <source src="../../assets/cli-tracker.mp4" type="video/mp4">
   <a href="../../assets/cli-tracker.mp4">Enregistrement : une adresse de tracker remplacée sur 3 torrents, en aperçu puis appliquée.</a>
 </video>
