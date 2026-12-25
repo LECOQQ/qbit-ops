@@ -843,14 +843,21 @@ def test_doctor_names_the_command_that_failed(tmp_path, command, connections):
 
 
 @pytest.mark.parametrize(
-    ("named", "answered", "kept"),
-    [(True, HOST, True), (True, OTHER_HOST, False), (False, HOST, False)],
-    ids=["same", "other", "unnamed"],
+    ("named", "commanded", "answered", "kept"),
+    [
+        (True, True, HOST, True),
+        (True, True, OTHER_HOST, False),
+        (False, True, HOST, False),
+        (False, False, HOST, False),
+    ],
+    ids=["same", "other", "unnamed", "no-command"],
 )
 def test_init_writes_the_typed_password_and_runs_nothing(
-    tmp_path, command, monkeypatch, named, answered, kept
+    tmp_path, command, monkeypatch, named, commanded, answered, kept
 ):
     lines = _login(QBIT_PASSWORD_COMMAND=command.line())
+    if not commanded:
+        del lines["QBIT_PASSWORD_COMMAND"]
     if not named:
         del lines["QBIT_HOST"]
     user_file = _user_file(tmp_path, **lines)
@@ -879,7 +886,8 @@ def test_init_writes_the_typed_password_and_runs_nothing(
     assert ("QBIT_PASSWORD_COMMAND" in written) is kept
     said = " ".join((result.stdout + result.stderr).split())
     assert ("wins over the password saved in this file" in said) is kept
-    assert (config.COMMAND_REMOVED_WARNING in said) is (not named)
+    removed = commanded and not named
+    assert (config.COMMAND_REMOVED_WARNING in said) is removed
 
 
 @pytest.mark.tui
