@@ -269,6 +269,8 @@ class QbitClient(
     QbitDestructiveMutator,
     QbitTorrentImportMutator,
     QbitTrackerMutator,
+    QbitRssRuleReader,
+    QbitRssRuleMutator,
     Protocol,
 ):
     """The full structural surface qbit-ops calls across all commands."""

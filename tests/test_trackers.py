@@ -942,7 +942,12 @@ FIELDS_SHOWN_IN_REPR = {
         "category_changes",
         "tag_changes",
         "tracker_changes",
+        "rules_status",
+        "rule_changes",
+        "identical_rules",
+        "differing_rules",
     },
+    "BackupRestoreRuleChange": {"name"},
     "BackupRestoreTagChange": {"hash", "name", "added_tags"},
     "BackupRestoreTrackerChange": {"hash", "name"},
     "BulkTorrentActionPlan": {

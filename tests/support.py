@@ -63,7 +63,7 @@ class FakeQbitClient:
         global_limits: tuple[int, int] = (0, 0),
         alt_limits: tuple[int, int] = (10240, 10240),
         transfer_settings_error: Exception | None = None,
-        rss_rules: dict[str, dict[str, Any]] | None = None,
+        rss_rules: dict[str, Any] | None = None,
         rss_rules_error: Exception | None = None,
         set_rule_error: Exception | None = None,
     ) -> None:
@@ -464,13 +464,16 @@ class FakeQbitClient:
         self._record("torrents_tags")
         return sorted(self.tags)
 
-    def rss_rules(self) -> dict[str, dict[str, Any]]:
+    def rss_rules(self) -> dict[str, Any]:
         self._record("rss_rules")
         if self.rss_rules_error is not None:
             raise self.rss_rules_error
-        return {name: dict(rule) for name, rule in self.rules.items()}
+        # A shallow copy: a malformed rule reaches the caller as it is.
+        return dict(self.rules)
 
-    def rss_set_rule(self, rule_name: str, rule_def: dict[str, Any]) -> None:
+    def rss_set_rule(
+        self, rule_name: str, rule_def: Mapping[str, Any]
+    ) -> None:
         self._record("rss_set_rule", rule_name)
         if self.set_rule_error is not None:
             raise self.set_rule_error
