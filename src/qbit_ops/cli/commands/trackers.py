@@ -438,10 +438,11 @@ def list_trackers(
 ) -> None:
     """List tracker identities in use, with their volume.
 
-    Tracker identity is always `host[:port]`, never a full announce URL.
-    Accepts the filters `trackers status` does, plus `--tracker-health`,
-    with the same semantics -- `--tracker` restricts the report after
-    aggregation rather than the selection.
+    Tracker identity is always `host[:port]`, never a full announce URL;
+    the tracker host is shown as is. Accepts the filters `trackers
+    status` does, plus `--tracker-health`, with the same semantics --
+    `--tracker` restricts the report after aggregation rather than the
+    selection.
 
     A torrent announcing to several trackers counts *entirely* in each
     aggregate, so summing a column over every tracker exceeds the
