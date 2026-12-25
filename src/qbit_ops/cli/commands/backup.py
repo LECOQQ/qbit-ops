@@ -244,12 +244,10 @@ def diff_backup(
 
     if output_format == OutputFormat.table:
         rendering.print_backup_diff(rendered_report)
+    elif output_format == OutputFormat.json:
+        rendering.print_json_output(rendered_report)
     else:
-        payload = rendering.spell_out_surrogates(rendered_report)
-        if output_format == OutputFormat.json:
-            rendering.print_json_output(payload)
-        else:
-            rendering.print_jsonl_output(payload)
+        rendering.print_jsonl_output(rendered_report)
 
     _exit_if_backup_diff(report)
 
