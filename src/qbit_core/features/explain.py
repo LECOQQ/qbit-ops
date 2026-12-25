@@ -30,7 +30,7 @@ from qbit_core.features.tracker_status import (
 from qbit_core.features.trackers import TrackerHealth
 from qbit_core.features.unregistered import are_unregistered
 from qbit_core.qbit.fields import get_field_as_string, get_optional_field
-from qbit_core.shared.parsers import format_byte_rate
+from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.selection import (
     ResolvedTorrent,
     TorrentNotFoundError,
@@ -64,6 +64,8 @@ __all__ = [
 SCHEMA_VERSION = "1"
 
 _QUEUED_STATES = frozenset({"queuedDL", "queuedUP"})
+# Four of the largest common pieces: a few bad ones are not worth naming.
+_WASTED_FLOOR = 64 * 1024 * 1024
 _METADATA_STATES = frozenset({"metaDL", "forcedMetaDL"})
 # Longest tracker text a sentence carries.
 _MESSAGE_LIMIT = 200
@@ -115,6 +117,8 @@ def format_evidence_value(evidence: Evidence) -> str:
         value, int | float
     ):
         return format_byte_rate(int(value))
+    if evidence.code in ("wasted", "size") and isinstance(value, int):
+        return format_bytes(value)
     if evidence.code == "tracker_health" and isinstance(value, str):
         return value.title()
     return str(value)
@@ -355,14 +359,43 @@ def build_torrent_explanation(
         with_paths=with_paths,
     )
 
+    wasted = _wasted_finding(snapshot)
+
     return ExplanationReport(
         schema_version=SCHEMA_VERSION,
         generated_at=generated_at or datetime.now(UTC),
         target_type="torrent",
         target_identity=resolved.hash,
         summary=finding.explanation,
-        findings=(finding,),
+        findings=(finding,) if wasted is None else (finding, wasted),
         overall_severity=finding.severity,
+    )
+
+
+def _wasted_finding(snapshot: TorrentSnapshot) -> ExplanationFinding | None:
+    """A signal, never a verdict, from 64 MiB and 1% of the size on."""
+    wasted = snapshot.wasted
+    if (
+        wasted is None
+        or wasted < _WASTED_FLOOR
+        or wasted * 100 < snapshot.size
+    ):
+        return None
+    return ExplanationFinding(
+        code="TORRENT_WASTED_DATA",
+        severity=ExplanationSeverity.INFO,
+        title="Downloaded data was discarded",
+        explanation=(
+            f"qBittorrent discarded {format_bytes(wasted)} of this "
+            "torrent's downloads, as failed or duplicate data. It may point "
+            "to the disk, the memory, a mounted share or peers sending bad "
+            "pieces, and proves none of them."
+        ),
+        evidence=(
+            Evidence("wasted", "Wasted", wasted, "torrents_info"),
+            Evidence("size", "Size", snapshot.size, "torrents_info"),
+        ),
+        next_steps=(_about(NextAction.INSPECT_TORRENT, snapshot),),
     )
 
 
