@@ -51,6 +51,11 @@ before it is applied - then abandoned. Nothing moved.</em></p>
 📖 Step by step on the [project site](https://lecoqq.github.io/qbit-ops/):
 change a passkey, follow a tracker that moved, free space, change machine.
 
+![Terminal recording: a passkey replaced on 10 torrents, previewed then applied](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey.gif)
+
+<p align="center"><em>A leaked passkey replaced from the command line: both
+keys at hidden prompts, a preview, then the confirmed change.</em></p>
+
 ## 🚀 Get started
 
 You need a qBittorrent instance with the Web UI enabled.

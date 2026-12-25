@@ -1,4 +1,4 @@
-<!-- translates: README.md 7fa023986b17 -->
+<!-- translates: README.md b6aefb1d7db8 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -55,6 +55,12 @@ groupée montrée avant d'être appliquée, puis abandonnée. Rien n'a bougé.</
 
 Les [recettes du site](https://lecoqq.github.io/qbit-ops/fr/) sont en français. La documentation de
 référence est en anglais ; cette page couvre l'essentiel pour démarrer.
+
+![Enregistrement d'un terminal : une passkey remplacée sur 10 torrents, en aperçu puis appliquée](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey.gif)
+
+<p align="center"><em>Une passkey qui a fuité, remplacée en ligne de commande :
+les deux clés à des invites cachées, un aperçu, puis le changement
+confirmé.</em></p>
 
 ## 🚀 Démarrer
 
