@@ -48,6 +48,10 @@ APP_CONFIG_DIR = "qbit-ops"
 _COMMAND_TIMEOUT_SECONDS = 30
 _COMMAND_OUTPUT_LIMIT = 64 * 1024
 _KILL_WAIT_SECONDS = 5
+COMMAND_REMOVED_WARNING = (
+    f"The {PASSWORD_COMMAND_VARIABLE} line was removed from the file, "
+    f"which named no {HOST_VARIABLE}."
+)
 # What `cmd.exe`, which reads the arguments of a batch file again, acts on.
 _CMD_CHARACTERS = frozenset('&|<>^%!"\r\n')
 # The only names a working-directory `.env` may set.
@@ -961,12 +965,18 @@ def settings_for_a_try(host: str) -> Iterator[None]:
             _files_host, _ignored_from_project, _left_out, _key_note = records
 
 
-def keep_other_lines(host: str, existing: str, connection: str) -> str:
+def keep_other_lines(
+    host: str,
+    existing: str,
+    connection: str,
+    *,
+    warnings: list[str] | None = None,
+) -> str:
     """`connection` in place of the connection lines of `existing`, the
     other lines around it kept -- unless that file names another instance
     than `host`, or has a host line that was not read: then `connection`
     alone. A line `dotenv` cannot read is dropped, and so is the password
-    command of a file that names no instance.
+    command of a file that names no instance, which `warnings` is told.
     """
     bindings = list(parse_stream(StringIO(existing)))
     values = _resolved(
@@ -978,6 +988,8 @@ def keep_other_lines(host: str, existing: str, connection: str) -> str:
     replaced = CONNECTION_VARIABLES
     if HOST_VARIABLE not in values:
         replaced += (PASSWORD_COMMAND_VARIABLE,)
+        if warnings is not None and PASSWORD_COMMAND_VARIABLE in values:
+            warnings.append(COMMAND_REMOVED_WARNING)
     parts: list[str] = []
     pending = connection
     for binding in bindings:

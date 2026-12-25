@@ -132,12 +132,13 @@ def _test_connection(config: QbitConfig) -> ConnectionAttempt:
 
 
 def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
+    warnings: list[str] = []
     try:
         written = write_connection_env_file(
             target,
             config,
             force=force,
-            merge=partial(keep_other_lines, config.host),
+            merge=partial(keep_other_lines, config.host, warnings=warnings),
         )
     except EnvFileExistsError as error:
         _fail_already_exists(error.path)
@@ -149,5 +150,7 @@ def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
 
     rendering.print_notice(f"Wrote {written}{private_mode_note()}")
     for source in collect_masking_sources(written):
-        rendering.print_warning(source.message)
+        warnings.append(source.message)
+    for warning in warnings:
+        rendering.print_warning(warning)
     rendering.print_notice(REPOSITORY_NOTICE)

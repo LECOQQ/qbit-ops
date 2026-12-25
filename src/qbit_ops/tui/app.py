@@ -2223,12 +2223,13 @@ class QbitOpsTuiApp(App[None]):
         if screen is None:
             return
         target = get_user_env_file()
+        warnings: list[str] = []
         try:
             written = write_connection_env_file(
                 target,
                 config,
                 force=force,
-                merge=partial(keep_other_lines, config.host),
+                merge=partial(keep_other_lines, config.host, warnings=warnings),
             )
         except (EnvFileExistsError, OSError) as error:
             screen.show_message(str(error))
@@ -2264,7 +2265,9 @@ class QbitOpsTuiApp(App[None]):
         else:
             self.notify(f"{wrote}\n{REPOSITORY_NOTICE}")
         for source in collect_masking_sources(written):
-            self.notify(shown(source.message), severity="warning")
+            warnings.append(source.message)
+        for warning in warnings:
+            self.notify(shown(warning), severity="warning")
         self.refresh_bindings()
         self._render_all()
         self._begin_refreshing()
