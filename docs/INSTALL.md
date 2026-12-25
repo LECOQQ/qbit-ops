@@ -162,30 +162,41 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 - **Order.** `QBIT_PASSWORD` of the shell, then the command, then
   `QBIT_PASSWORD` of a file. With an API key the command is not run. An
   exported empty `QBIT_PASSWORD_COMMAND` turns a file's command off.
+- **A login of the shell.** Exported and not blank, it counts as a password
+  would: no connection variable is read from the `.env` of the current
+  directory, and the API key of a file is left out.
 - **One instance.** A command kept for a host does not serve another:
   [one file per instance](#-one-file-per-instance).
-- **When it runs.** Before connecting, once per qbit-ops process. A status
-  bar therefore runs it at each refresh, while `tui` and the MCP server run
-  it once: restart them after a failure. `doctor` runs it, as it connects.
+- **When it runs.** Before connecting, once per qbit-ops process and per
+  instance. A status bar therefore runs it at each refresh, while `tui` and
+  the MCP server run it once. After a failure, saving the TUI form runs it
+  again; the MCP server must be restarted. `doctor` runs it, as it connects.
   `--help`, shell completion and `init` do not.
 - **No shell.** The line is split into a program and its arguments, and
   quotes group words: no pipe, no `~`, no `$HOME` (in the user file, `${NAME}`
   is replaced as in any value). The program is an absolute path or a name on
-  `PATH`, and it runs from your home folder.
+  `PATH`, its first word holds no `=`, and it runs from your home folder.
 - **No input.** Its standard input is closed, so a manager that reads its
-  master password there needs another way to unlock. It has 30 seconds.
+  master password there needs another way to unlock.
+- **Bounded.** It has 30 seconds and may print 64 KiB. A command still
+  running when qbit-ops ends is killed, a status bar that gave up included.
+  Only the program itself is killed: what it starts survives, and so does the
+  command when qbit-ops is stopped by `SIGTERM` or `SIGHUP`. If it is a
+  script, have it `exec` the manager.
 - **One line.** It prints the password alone, in UTF-8. The line ending is
-  removed and spaces are kept. A failure names the program, never its
-  arguments or what it printed.
-- **`init` and the TUI form** write the password you type and keep the command
-  line of the same instance. They say when the command still wins: remove its
-  line to use the typed password.
+  removed and spaces are kept. A failure names the program if it was found,
+  never its arguments or what it printed.
+- **`init` and the TUI form** write the password you type. They keep the
+  command line only when the file's `QBIT_HOST` names the same instance, and
+  say when the command still wins: remove its line to use what you typed.
 
 On Windows, a backslash stays as written and only quotes group words. In a
 file, wrap a quoted path in single quotes:
 `QBIT_PASSWORD_COMMAND='"C:\Program Files\Vault\vault.exe" read qbit'`. A
-`.cmd` or `.bat` file goes through `cmd.exe`, which reads its arguments
-again. None of this was tried on a Windows machine.
+program path or a `PATH` entry without a drive is not used. `cmd.exe` reads
+the arguments of a `.cmd` or `.bat` file again, so such a file is not run
+with `& | < > ^ % ! "` or a line end in an argument. None of this was tried on
+a Windows machine.
 
 ## ⌨️ Then turn on completion
 
