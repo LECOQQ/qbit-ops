@@ -31,6 +31,7 @@ from tests.test_tui_app import (
     WAIT_TIMEOUT,
     _AnotherModal,
     _held_event,
+    _press_button,
     _release_held_calls,  # noqa: F401  (autouse: releases every held call)
 )
 from tests.test_tui_setup import (
@@ -183,18 +184,19 @@ async def _walk(
     await _settle(app, pilot)
     yield "actions", _painted(app)
     for name in ("category-set", "tag-add", "tag-remove"):
-        app.screen.query_one(f"#actions-{name}", Button).press()
+        await _press_button(app, pilot, f"#actions-{name}")
         await _settle(app, pilot)
         yield name, _painted(app)
         await pilot.press("escape")
         await _settle(app, pilot)
-    app.screen.query_one("#actions-tag-add", Button).press()
+    await _press_button(app, pilot, "#actions-tag-add")
     await _settle(app, pilot)
     app.screen.query_one("#v-tags", Input).value = "extra"
     await pilot.press("enter")
     await _settle(app, pilot)
     yield "preview", _painted(app)
     app.screen.query_one("#preview-apply", Button).press()
+    await _wait_for(pilot, lambda: app._mutation_worker is not None)
     await _settle(app, pilot)
     yield "result", _painted(app)
 

@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import stat
 import threading
-import time
 from collections.abc import Callable, Iterator
 from io import StringIO
 from pathlib import Path
@@ -67,6 +66,7 @@ from tests.test_tui_app import (
     WAIT_TIMEOUT,
     _held_event,
     _release_held_calls,  # noqa: F401  (autouse: releases every held call)
+    _wait_for,
 )
 
 pytestmark = pytest.mark.tui
@@ -156,8 +156,27 @@ async def _fill_form(
     await pilot.pause()
 
 
+async def _press(app: QbitOpsTuiApp, pilot: Pilot) -> None:
+    """Press save and wait until the form has taken the press: only then
+    does the connection try it starts exist, for `_settle` to wait for."""
+    form = _form(app)
+    submit = form.submit
+    taken: list[bool] = []
+
+    def _taken(*, force: bool = False) -> None:
+        try:
+            submit(force=force)
+        finally:
+            taken.append(force)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(form, "submit", _taken)
+        form.query_one("#setup-save", Button).press()
+        await _wait_for(pilot, lambda: bool(taken))
+
+
 async def _press_save(app: QbitOpsTuiApp, pilot: Pilot) -> None:
-    _form(app).query_one("#setup-save", Button).press()
+    await _press(app, pilot)
     await _settle(app, pilot)
     if app._setup_screen() is None:
         # The refresh a saved form starts may not be among the workers
@@ -963,7 +982,7 @@ async def test_the_try_starts_once_the_request_under_way_is_over(
         await _wait_for(pilot, lambda: _form_ready(app))
         _type_new_instance(app)
         await pilot.pause()
-        _form(app).query_one("#setup-save", Button).press()
+        await _press(app, pilot)
         await pilot.pause(0.1)
         assert attempts == []
 
@@ -1330,9 +1349,8 @@ async def test_escaping_a_reconfigure_drops_a_stale_test_result(
         first.query_one("#setup-user", Input).value = NEW_USER
         first.query_one("#setup-password", Input).value = NEW_PASSWORD
         await pilot.pause()
-        first.query_one("#setup-save", Button).press()
-        await pilot.pause()
-        assert attempts, "the worker should already be testing the connection"
+        await _press(app, pilot)
+        await _wait_for(pilot, lambda: bool(attempts))
 
         # Cancel while that worker is still blocked on `release`.
         await pilot.press("escape")
@@ -1374,39 +1392,32 @@ async def test_a_send_during_an_abandoned_try_is_said_on_screen(
     )
     app, _created = _running_app([FakeQbitClient()])
 
-    def _send() -> str:
-        form = _form(app)
-        form.query_one("#setup-host", Input).value = NEW_HOST
-        form.query_one("#setup-user", Input).value = NEW_USER
-        form.query_one("#setup-password", Input).value = NEW_PASSWORD
-        form.query_one("#setup-save", Button).press()
-        return NEW_HOST
+    async def _send(pilot: Pilot) -> None:
+        _type_new_instance(app)
+        await _press(app, pilot)
 
     async with app.run_test() as pilot:
         await _settle(app, pilot)
         await _open_reconfigure(app, pilot)
-        _send()
-        await pilot.pause()
-        assert attempts, "the worker should already be testing the connection"
+        await _send(pilot)
+        await _wait_for(pilot, lambda: bool(attempts))
 
         # A second send of the same form keeps saying that it is testing.
-        _form(app).query_one("#setup-save", Button).press()
-        await pilot.pause()
+        await _press(app, pilot)
         status = _form(app).query_one("#setup-status", Static)
         assert "Testing" in str(status.content)
 
         await pilot.press("escape")
         await pilot.press("ctrl+o")
         await pilot.pause()
-        _send()
-        await pilot.pause()
+        await _send(pilot)
         status = _form(app).query_one("#setup-status", Static)
         assert "earlier connection test" in str(status.content)
         assert len(attempts) == 1
 
         release.set()
         await _settle(app, pilot)
-        _send()
+        await _send(pilot)
         await _settle(app, pilot)
         assert len(attempts) == 2
 
@@ -1494,13 +1505,6 @@ def _counted(original: Any, ticks: dict[str, int], key: str) -> Any:
         original()
 
     return counted
-
-
-async def _wait_for(pilot: Pilot, condition: Any) -> None:
-    deadline = time.monotonic() + WAIT_TIMEOUT
-    while not condition():
-        assert time.monotonic() < deadline, "the awaited state never came"
-        await pilot.pause(0.01)
 
 
 async def _after_ticks(
@@ -2199,6 +2203,7 @@ async def test_enter_sends_the_keys_typed_ahead_of_it(
         for key in [*"typed", "enter"]:
             character = key if len(key) == 1 else None
             app.post_message(events.Key(key, character))
+        await _wait_for(pilot, lambda: bool(attempts))
         await _settle(app, pilot)
 
         assert [config.password for config in attempts] == ["typed"]
@@ -2771,7 +2776,7 @@ async def test_the_crash_trace_of_a_failed_write_shows_no_secret(
             if confirmed:
                 await _press_save(app, pilot)
             monkeypatch.setattr(broken, _provoke_a_defect)
-            form.query_one("#setup-save", Button).press()
+            await _press(app, pilot)
             await _settle(app, pilot)
 
     trace = rendered.getvalue()
@@ -2798,9 +2803,8 @@ async def test_a_connection_saved_under_the_help_closes_the_form(
     async with app.run_test() as pilot:
         await _settle(app, pilot)
         await _fill_form(app, pilot)
-        _form(app).query_one("#setup-save", Button).press()
-        await pilot.pause()
-        assert held.wait(timeout=60)
+        await _press(app, pilot)
+        await _wait_for(pilot, held.is_set)
         await pilot.press("f1")
         await pilot.pause()
         assert isinstance(app.screen, HelpScreen)
