@@ -325,6 +325,15 @@ def restore_backup(
         nonlocal result
         result = apply_backup_restore(client, plan)
 
+    noted = False
+
+    def _note_rules(_applied: bool = False) -> None:
+        # Once, and before the question when one is asked.
+        nonlocal noted
+        if not noted:
+            rendering.print_backup_restore_rule_notes(plan)
+            noted = True
+
     applied = run_mutation(
         operation=MutationOperation.BACKUP_RESTORE,
         dry_run=dry_run,
@@ -340,10 +349,12 @@ def restore_backup(
         ),
         quiet=output_format == OutputFormat.json,
         incomplete=lambda: result is not None and bool(result.failures),
+        details=_note_rules,
     )
 
     if output_format == OutputFormat.table:
-        rendering.print_backup_restore_rule_notes(plan)
+        # For a plan with nothing to add, which lists no details.
+        _note_rules()
         rendering.print_backup_restore_failures(result)
 
     if verbose:
