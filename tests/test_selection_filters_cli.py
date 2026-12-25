@@ -16,7 +16,8 @@ import pytest
 from typer.main import get_command
 from typer.testing import CliRunner
 
-from qbit_ops.cli import rendering
+from qbit_core.shared.selection import Range, TorrentFilter
+from qbit_ops.cli import rendering, selector_options
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from tests.compatibility._captured_loader import (
@@ -1662,6 +1663,32 @@ def test_every_selecting_command_reads_the_seeder_bounds(
     assert result.exit_code in (ExitCode.ERROR, ExitCode.INVALID_USAGE)
     assert "seeder count 'several'" in " ".join(result.output.split())
     assert calls == []
+
+
+@pytest.mark.parametrize("argv", list(_selecting_commands(get_command(app))))
+def test_every_selecting_command_keeps_each_seeder_bound_on_its_side(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+) -> None:
+    built: list[TorrentFilter] = []
+    build = selector_options.build_torrent_filter
+
+    def recording(**criteria: Any) -> TorrentFilter:
+        built.append(build(**criteria))
+        return built[-1]
+
+    monkeypatch.setattr(selector_options, "build_torrent_filter", recording)
+    configure_qbit_backend(client=_swarm())
+
+    runner.invoke(
+        app,
+        [*argv, "--seeds-min", "2", "--seeds-max", "30"],
+        input=f"{'a' * 32}\n{'b' * 32}\n",
+    )
+
+    assert [found.swarm_seeds for found in built] == [Range(min=2, max=30)]
 
 
 # --- a seeder bound needs a tracker report ----------------------------------
