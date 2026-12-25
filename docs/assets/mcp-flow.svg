@@ -3,6 +3,7 @@
   <desc id="desc">On your machine, the AI client talks to qbit-ops-mcp over stdio. qbit-ops-mcp reads the qbit-ops settings and calls the qBittorrent Web API, on the same machine or another. The agent starts with library_summary, narrows with find_torrents, then reads one torrent with inspect_torrent or explain_torrent.</desc>
   <style>
     .bg { fill: #f9f5ee; stroke: #dcd5ca; }
+    .gap { fill: #f9f5ee; }
     .box { fill: #f0eae1; stroke: #dcd5ca; }
     .zone { fill: none; stroke: #635951; stroke-dasharray: 4 4; stroke-opacity: .6; }
     .rule { stroke: #dcd5ca; }
@@ -14,6 +15,7 @@
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; font-weight: 600; }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #1b1815; stroke: #3b3530; }
+      .gap { fill: #1b1815; }
       .box { fill: #25211d; stroke: #3b3530; }
       .zone, .arrow { stroke: #b2aba3; }
       .rule { stroke: #3b3530; }
@@ -25,6 +27,8 @@
 
   <rect class="zone" x="16.5" y="16.5" width="327" height="202" rx="12"/>
   <text class="label" x="28" y="36">YOUR MACHINE</text>
+
+  <rect class="gap" x="48" y="216" width="24" height="5"/>
 
   <rect class="box" x="28.5" y="46.5" width="303" height="58" rx="10"/>
   <text class="title" x="40" y="69">Your AI client</text>
