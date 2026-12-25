@@ -10038,6 +10038,8 @@ class _FakeWebApi:
         "sync/maindata": {"rid": 1, "full_update": True, "torrents": {}},
         "torrents/info": [make_torrent()],
         "torrents/trackers": [],
+        "torrents/categories": {},
+        "torrents/tags": [],
     }
 
     def __init__(self) -> None:
