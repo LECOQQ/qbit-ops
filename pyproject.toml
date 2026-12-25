@@ -40,7 +40,7 @@ typer = "*"
 rich = "^15.0.0"
 packaging = "*"
 textual = { version = ">=8.2.8", optional = true }
-mcp = { version = ">=2.1,<3", optional = true }
+mcp = { version = ">=2.4,<3", optional = true }
 
 [tool.poetry.extras]
 tui = ["textual"]
