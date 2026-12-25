@@ -254,6 +254,8 @@ def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
         raise typer.Exit(code=ExitCode.SUCCESS) from None
     except ConfigError as error:
         error_boundary.fail_configuration(error)
+    except BrokenPipeError:
+        raise  # The reader is gone: the command boundary ends it silently.
     except Exception as error:
         rendering.print_error(
             f"Unexpected error in status --watch: {failure_text(error)}"
