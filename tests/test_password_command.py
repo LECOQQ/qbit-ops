@@ -1032,6 +1032,16 @@ def test_a_failure_forgotten_while_it_is_read_is_still_said(
     assert len(command.runs) == 2
 
 
+def test_forgetting_the_failures_keeps_the_passwords_read(tmp_path, command):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line()))
+
+    assert _password() == SECRET
+    config.forget_failed_password_commands()
+
+    assert _password() == SECRET
+    assert len(command.runs) == 1
+
+
 # --- a command that never ends, or never stops printing -------------------
 
 
@@ -1242,6 +1252,34 @@ def test_a_refused_kill_stops_neither_the_other_commands_nor_the_wait(
         finally:
             for process in started:
                 type(process).kill(process)
+
+
+def test_a_command_that_closes_its_output_is_still_bounded(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(config, "_COMMAND_TIMEOUT_SECONDS", 1)
+    started = _recorded(monkeypatch)
+    script = tmp_path / "silent"
+    script.write_text(
+        f"#!{sys.executable}\nimport os, time\nos.close(1)\ntime.sleep(20)\n"
+    )
+    script.chmod(0o755)
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=str(script)))
+
+    with pytest.raises(ConfigError, match="did not finish"):
+        _password()
+
+    assert started[0].returncode is not None
+
+
+def test_no_command_is_started_once_qbit_ops_is_quitting(tmp_path, command):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line()))
+    config.stop_password_commands()
+
+    with pytest.raises(ConfigError, match="was not run"):
+        _password()
+
+    assert command.runs == []
 
 
 @pytest.mark.parametrize(
