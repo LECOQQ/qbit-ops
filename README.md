@@ -406,6 +406,10 @@ explore it conversationally. It is **read-only by default**.
 > *"What's the state of my library?"* -> *"Which torrents look
 > stalled?"* -> *"Why is this one stalled?"*
 
+<p align="center"><img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/mcp-flow.svg" alt="The AI client talks to qbit-ops-mcp on your machine, which calls the qBittorrent Web API." width="420"></p>
+
+Step by step: [Connect an agent](https://lecoqq.github.io/qbit-ops/recipes/connect-an-agent/).
+
 ```bash
 uv tool install "qbit-ops[mcp]"
 ```

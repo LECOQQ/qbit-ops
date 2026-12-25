@@ -1,4 +1,4 @@
-<!-- translates: README.md b6aefb1d7db8 -->
+<!-- translates: README.md 269667d3ac0e -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -236,6 +236,12 @@ invalide et ce qui a vraiment été appliqué.
 | ![Vue d'ensemble](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/overview.webp) | ![Tableau des torrents](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/torrents.webp) |
 
 `?` ou `F1` dans la TUI affiche les raccourcis disponibles ; `/` ou `,` ouvre la recherche.
+
+## 🤖 Avec un agent (expérimental)
+
+<p align="center"><img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/mcp-flow.fr.svg" alt="Le client IA parle à qbit-ops-mcp sur votre machine, qui appelle l'API Web de qBittorrent." width="420"></p>
+
+Pas à pas : [Brancher un agent](https://lecoqq.github.io/qbit-ops/fr/recettes/brancher-un-agent/).
 
 ## 📚 Documentation (en anglais)
 
