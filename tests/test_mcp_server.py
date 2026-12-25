@@ -17,6 +17,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -1083,3 +1084,69 @@ def test_sorted_pages_are_stable_and_keep_unknown_values_last(
     tied = ["a", "b", "c", "d"]
     ordered = ["e", *tied] if descending else [*tied, "e"]
     assert paged == [*ordered, "f"]
+
+
+def _sorted_rows(
+    monkeypatch: pytest.MonkeyPatch,
+    torrents: list[dict[str, Any]],
+    sort: str,
+    descending: bool,
+) -> list[dict[str, Any]]:
+    _serve(monkeypatch, FakeQbitClient(torrents=torrents))
+    _, text, found = _ask(
+        "find_torrents", {"sort": sort, "descending": descending}
+    )
+    assert found is not None, text
+    return list(found["torrents"])
+
+
+@pytest.mark.parametrize("descending", [False, True])
+def test_a_freed_sort_orders_by_the_estimate_and_keeps_unknown_last(
+    monkeypatch: pytest.MonkeyPatch, descending: bool
+) -> None:
+    def torrent(letter: str, **held: int) -> dict[str, Any]:
+        return make_torrent(
+            hash=letter * 40,
+            save_path="/data",
+            content_path=f"/data/{letter}",
+            **held,
+        )
+
+    torrents = [
+        torrent("d", size=300),
+        torrent("a", size=900, completed=900),
+        torrent("c", size=500, total_size=800, completed=500),
+        torrent("b", size=100, completed=100),
+    ]
+
+    rows = _sorted_rows(monkeypatch, torrents, "freed", descending)
+
+    known = [("b", 100), ("c", 500), ("a", 900)]
+    ordered = known[::-1] if descending else known
+    assert [(row["hash"][0], row["freed"]) for row in rows] == [
+        *ordered,
+        ("d", None),
+    ]
+    assert [row["hash"][0] for row in rows if "freed_is_minimum" in row] == [
+        "c"
+    ]
+
+
+@pytest.mark.parametrize("descending", [False, True])
+def test_an_added_on_sort_shows_each_date_and_keeps_unknown_last(
+    monkeypatch: pytest.MonkeyPatch, descending: bool
+) -> None:
+    added = {"a": _NOW - 3 * _DAY, "b": _NOW - 2 * _DAY, "c": _NOW - _DAY}
+    torrents = [make_torrent(hash="d" * 40)] + [
+        make_torrent(hash=letter * 40, added_on=added[letter])
+        for letter in "bca"
+    ]
+
+    rows = _sorted_rows(monkeypatch, torrents, "added_on", descending)
+
+    ordered = sorted(added, reverse=descending)
+    assert [row["hash"][0] for row in rows] == [*ordered, "d"]
+    assert [
+        datetime.fromisoformat(row["added_at"]).timestamp() for row in rows[:-1]
+    ] == [added[letter] for letter in ordered]
+    assert rows[-1]["added_at"] is None
