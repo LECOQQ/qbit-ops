@@ -439,6 +439,17 @@ _EXACT_WRITES = {
     ): "a message qbit-ops composes keeps its own line breaks",
     (
         "rendering.py",
+        "input",
+        "self.print(_keep_choices_whole(prompt, self), end='', "
+        "soft_wrap=False)",
+    ): "a question `Prompt` built from a `literal`, folded between words",
+    (
+        "rendering.py",
+        "input",
+        "super().input(prompt, **options)",
+    ): "the answer is read once the question is written",
+    (
+        "rendering.py",
         "prompt_line",
         "Prompt.ask(literal(label, 'prompt'), console=err_console, "
         "default=default)",
