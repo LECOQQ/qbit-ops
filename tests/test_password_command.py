@@ -1295,7 +1295,15 @@ def _windows_run(monkeypatch, program: str, argument: str):
 
 
 @pytest.mark.parametrize(
-    "program", [r"C:\tools\bw.cmd", r"C:\tools\BW.BAT", "C:\\tools\\bw.cmd. "]
+    "program",
+    [
+        r"C:\tools\bw.cmd",
+        r"C:\tools\BW.BAT",
+        "C:\\tools\\bw.cmd. ",
+        "C:\\tools\\bw.cmd\\. ",
+        "C:/tools/bw.cmd/.",
+        r"C:\tools\bw.cmd\x\..",
+    ],
 )
 @pytest.mark.parametrize(
     "argument",
@@ -1312,10 +1320,24 @@ def test_windows_gives_a_batch_file_nothing_it_would_read_again(
     assert argument not in said
 
 
+@pytest.mark.parametrize("program", [r"C:\a&b\bw.cmd", r"C:\100%\bw.bat"])
+def test_windows_runs_no_batch_file_whose_path_it_would_read_again(
+    monkeypatch, program
+):
+    said, started = _windows_run(monkeypatch, program, "plain")
+
+    assert started == []
+    assert "batch file" in said
+
+
 @pytest.mark.parametrize(
     ("program", "argument"),
-    [(r"C:\tools\bw.cmd", "a b"), (r"C:\tools\bw.exe", "a&b")],
-    ids=["batch-plain", "program"],
+    [
+        (r"C:\tools\bw.cmd", "a b"),
+        (r"C:\tools\bw.exe", "a&b"),
+        (r"C:\a&b\bw.exe", "a b"),
+    ],
+    ids=["batch-plain", "program", "program-path"],
 )
 def test_windows_starts_every_other_command(monkeypatch, program, argument):
     _, started = _windows_run(monkeypatch, program, argument)

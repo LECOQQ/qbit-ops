@@ -1,6 +1,7 @@
 """Load qBittorrent connection settings from the environment and env files."""
 
 import atexit
+import ntpath
 import os
 import re
 import shlex
@@ -443,19 +444,25 @@ def _read_output(
         done.set()
 
 
+def _is_batch_file(executable: str) -> bool:
+    """Whether Windows runs `executable` with `cmd.exe`: it resolves `.` and
+    `..`, and drops the dots and spaces a file name ends with."""
+    path = ntpath.normpath(ntpath.normpath(executable).rstrip(". "))
+    return path.rstrip(". ").lower().endswith((".cmd", ".bat"))
+
+
 def _run_password_command(command: str) -> str:
     """The one line `command` prints. A `ConfigError` names at most the
     program: its arguments and everything it wrote may hold a secret."""
     arguments = _split_command(command, windows=os.name == "nt")
     program = arguments[0]
     executable = _find_program(program)
-    # Windows drops the dots and spaces a file name ends with.
-    batch = executable.rstrip(". ").lower().endswith((".cmd", ".bat"))
-    if os.name == "nt" and batch:
-        if not _CMD_CHARACTERS.isdisjoint("".join(arguments[1:])):
+    if os.name == "nt" and _is_batch_file(executable):
+        read_again = executable + "".join(arguments[1:])
+        if not _CMD_CHARACTERS.isdisjoint(read_again):
             raise ConfigError(
-                f"{program} is a batch file, which would read again an "
-                'argument holding & | < > ^ % ! " or a line end.'
+                f"{program} is a batch file, which would read again a path or "
+                'an argument holding & | < > ^ % ! " or a line end.'
             )
     # Not the current directory, which may be anyone's.
     home = Path.home()

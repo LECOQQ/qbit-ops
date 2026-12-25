@@ -194,9 +194,9 @@ On Windows, a backslash stays as written and only quotes group words. In a
 file, wrap a quoted path in single quotes:
 `QBIT_PASSWORD_COMMAND='"C:\Program Files\Vault\vault.exe" read qbit'`. A
 program path or a `PATH` entry without a drive is not used. `cmd.exe` reads
-the arguments of a `.cmd` or `.bat` file again, so such a file is not run
-with `& | < > ^ % ! "` or a line end in an argument. None of this was tried on
-a Windows machine.
+the path and the arguments of a `.cmd` or `.bat` file again, so such a file is
+not run with `& | < > ^ % ! "` or a line end in either. None of this was tried
+on a Windows machine.
 
 ## ⌨️ Then turn on completion
 
