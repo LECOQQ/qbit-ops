@@ -22,7 +22,7 @@ def check(
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Check qBittorrent connectivity using `.env` settings."""
+    """Check that qBittorrent is reachable with the configured settings."""
     validate_format_support("connection_check", output_format)
     enabled = rendering.progress_enabled(
         output_format=output_format,

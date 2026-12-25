@@ -1102,11 +1102,10 @@ def search_qbit_torrents(
 ) -> None:
     """Search torrents by name, ranked -- read-only, never a selector.
 
-    A filter narrows the corpus searched; it never widens it, and a
-    filter from `INSPECTION_ONLY_FILTER_FIELDS` (`--tracker`,
-    `--exclude-tracker`, `--tracker-health`, `--unregistered`) is refused
-    before any qBittorrent call -- use `torrents list` for those criteria
-    instead.
+    A filter narrows the corpus searched; it never widens it. The tracker
+    filters (`--tracker`, `--exclude-tracker`, `--tracker-health`,
+    `--unregistered`) are refused before any qBittorrent call -- use
+    `torrents list` for those criteria instead.
     Costs exactly one `torrents_info()` regardless of corpus size. To
     act on a result, copy its hash and pass it to the mutating command
     you want (`torrents pause --hash ...`); `search` never produces a
@@ -1703,8 +1702,9 @@ def delete(
     Irreversible. Never skipped as a no-op: every matched torrent is
     always a change, unlike pause/resume/start. `--with-data` also
     deletes the downloaded files -- omitted, the torrent is only
-    removed from qBittorrent and its data stays on disk. Files another
-    torrent uses, or may use, are kept unless `--delete-shared-files`.
+    removed from qBittorrent and its data stays on disk. Files a torrent
+    outside the selection uses, or may use, are kept unless
+    `--delete-shared-files`.
     """
     _run_bulk_torrent_action(
         operation=MutationOperation.TORRENTS_DELETE,
