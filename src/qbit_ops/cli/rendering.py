@@ -129,7 +129,13 @@ class _SafeConsole(Console):
     that call, and its control segments are left alone. Line breaks and
     tabs stay: text that qbit-ops wrote itself may use them. Third-party
     text is neutralized earlier, in `literal`, line breaks included.
+
+    Rich's highlighter is off: it repaints numbers, paths and fragments of
+    addresses, and only the styles qbit-ops names belong on screen.
     """
+
+    def __init__(self, **options: Any) -> None:
+        super().__init__(highlight=False, **options)
 
     def _render_buffer(self, buffer: Iterable[Segment]) -> str:
         return super()._render_buffer(
@@ -166,19 +172,6 @@ def literal(text: str, style: str = "", *, keep_layout: bool = False) -> Text:
     return Text(
         make_control_characters_visible(text, keep_layout=keep_layout), style
     )
-
-
-def _highlighted(text: Text) -> Text:
-    """Highlight a composed `Text` the way `console.print` does a string.
-
-    Rich highlights a string (numbers, paths, addresses) but not a `Text`.
-    Same order as Rich: highlight the plain text, then lay the styles on.
-    Only for text given to `console.print`: table titles and cells are
-    never highlighted, strings or not.
-    """
-    highlighted = console.highlighter(text.plain)
-    highlighted.copy_styles(text)
-    return highlighted
 
 
 ProgressCallback = Callable[[int, int], None]
@@ -388,7 +381,7 @@ def print_notice(message: str) -> None:
     Literal text: these lines carry paths and hosts, and Rich reads
     `[...]` as markup and swallows it silently.
     """
-    console.print(_highlighted(literal(message)))
+    console.print(literal(message))
 
 
 def print_warning(message: str) -> None:
@@ -400,7 +393,7 @@ def print_warning(message: str) -> None:
     `print_notice`.
     """
     err_console.print(
-        _highlighted(Text.assemble(("⚠", "bold yellow"), " ", literal(message)))
+        Text.assemble(("⚠", "bold yellow"), " ", literal(message))
     )
 
 
@@ -444,14 +437,10 @@ def print_error(message: str, *, keep_layout: bool = False) -> None:
     """
     message = hide_magnets(message)
     err_console.print(
-        _highlighted(
-            Text.assemble(
-                ("✗ ERROR", "bold red"),
-                " ",
-                literal(
-                    sanitize_tracker_text(message), keep_layout=keep_layout
-                ),
-            )
+        Text.assemble(
+            ("✗ ERROR", "bold red"),
+            " ",
+            literal(sanitize_tracker_text(message), keep_layout=keep_layout),
         )
     )
 
@@ -462,13 +451,11 @@ def print_ambiguous_hash_error(
 ) -> None:
     """Print an actionable ambiguous-hash-prefix error on stderr."""
     err_console.print(
-        _highlighted(
-            Text.assemble(
-                ("✗ ERROR", "bold red"),
-                " Hash prefix '",
-                literal(value),
-                "' matches multiple torrents.",
-            )
+        Text.assemble(
+            ("✗ ERROR", "bold red"),
+            " Hash prefix '",
+            literal(value),
+            "' matches multiple torrents.",
         )
     )
     err_console.print()
@@ -476,19 +463,17 @@ def print_ambiguous_hash_error(
     displayed = candidates[:MAX_DISPLAYED_HASH_CANDIDATES]
     for candidate in displayed:
         err_console.print(
-            _highlighted(
-                Text.assemble(
-                    "  ",
-                    literal(candidate.hash[:12]),
-                    "…  ",
-                    literal(candidate.name),
-                )
+            Text.assemble(
+                "  ",
+                literal(candidate.hash[:12]),
+                "…  ",
+                literal(candidate.name),
             )
         )
 
     remaining = len(candidates) - len(displayed)
     if remaining > 0:
-        err_console.print(_highlighted(literal(f"  … and {remaining} more.")))
+        err_console.print(literal(f"  … and {remaining} more."))
 
     err_console.print()
     err_console.print("Use a longer prefix.")
@@ -811,27 +796,21 @@ def build_status_renderable(
     both render identically from the same `StatusSnapshot`.
     """
     parts: list[RenderableType] = [
-        _highlighted(
-            Text.assemble(
-                literal("qbit-ops", "bold"),
-                " · ",
-                literal(snapshot.health.value, _HEALTH_STYLES[snapshot.health]),
-            )
+        Text.assemble(
+            literal("qbit-ops", "bold"),
+            " · ",
+            literal(snapshot.health.value, _HEALTH_STYLES[snapshot.health]),
         )
     ]
 
     if watch is not None:
         refreshed_at = snapshot.generated_at.strftime("%Y-%m-%d %H:%M:%S UTC")
         parts.append(
-            _highlighted(
-                Text.assemble(
-                    literal(
-                        f"watching · refresh every {watch.interval:g}s · "
-                        f"iteration {watch.iteration} · "
-                        f"last refresh {refreshed_at}",
-                        "dim",
-                    )
-                )
+            literal(
+                f"watching · refresh every {watch.interval:g}s · "
+                f"iteration {watch.iteration} · "
+                f"last refresh {refreshed_at}",
+                "dim",
             )
         )
 
@@ -876,9 +855,7 @@ def build_status_renderable(
         parts.append("")
         parts.append("[bold]Alerts[/bold]")
         for alert in snapshot.alerts:
-            parts.append(
-                _highlighted(Text.assemble("  ", literal(alert.message)))
-            )
+            parts.append(Text.assemble("  ", literal(alert.message)))
 
     return Group(*parts)
 
@@ -999,15 +976,13 @@ def render_doctor_table(report: DoctorReport) -> None:
     order never depends on hashing.
     """
     console.print(
-        _highlighted(
-            Text.assemble(
-                literal("qbit-ops doctor", "bold"),
-                " · ",
-                literal(
-                    report.overall_status.value,
-                    _CHECK_STATUS_STYLES[report.overall_status],
-                ),
-            )
+        Text.assemble(
+            literal("qbit-ops doctor", "bold"),
+            " · ",
+            literal(
+                report.overall_status.value,
+                _CHECK_STATUS_STYLES[report.overall_status],
+            ),
         )
     )
     console.print()
@@ -1134,7 +1109,7 @@ _CONTEXT_EVIDENCE = frozenset(
 def _render_torrent_explanation(report: ExplanationReport) -> None:
     """Print the sentence first, its proof, then the one command to try."""
     for finding in report.findings:
-        console.print(_highlighted(literal(finding.explanation)))
+        console.print(literal(finding.explanation))
 
         proof = [
             item
@@ -1145,26 +1120,20 @@ def _render_torrent_explanation(report: ExplanationReport) -> None:
             console.print()
             for item in proof:
                 console.print(
-                    _highlighted(
-                        Text.assemble(
-                            "  ",
-                            literal(item.label.ljust(20)),
-                            " ",
-                            literal(format_evidence_value(item)),
-                        )
+                    Text.assemble(
+                        "  ",
+                        literal(item.label.ljust(20)),
+                        " ",
+                        literal(format_evidence_value(item)),
                     )
                 )
 
         for limitation in finding.limitations:
-            console.print(
-                _highlighted(Text.assemble("  ", literal(limitation)))
-            )
+            console.print(Text.assemble("  ", literal(limitation)))
 
         for command in finding.next_commands:
             console.print()
-            console.print(
-                _highlighted(Text.assemble("  Next  ", literal(command)))
-            )
+            console.print(Text.assemble("  Next  ", literal(command)))
 
 
 def render_explanation(report: ExplanationReport) -> None:
@@ -1179,20 +1148,16 @@ def render_explanation(report: ExplanationReport) -> None:
 
     style = _EXPLANATION_SEVERITY_STYLES[report.overall_severity]
     console.print(
-        _highlighted(
-            Text.assemble(
-                literal(report.target_type.capitalize(), "bold"),
-                " · ",
-                literal(report.target_identity),
-            )
+        Text.assemble(
+            literal(report.target_type.capitalize(), "bold"),
+            " · ",
+            literal(report.target_identity),
         )
     )
     console.print(
-        _highlighted(
-            Text.assemble(
-                "Severity · ",
-                literal(report.overall_severity.value, style),
-            )
+        Text.assemble(
+            "Severity · ",
+            literal(report.overall_severity.value, style),
         )
     )
     # A single-finding report's summary is, by construction
@@ -1203,51 +1168,41 @@ def render_explanation(report: ExplanationReport) -> None:
     if not report.findings or report.summary != report.findings[0].explanation:
         console.print()
         console.print("[bold]Summary[/bold]")
-        console.print(_highlighted(literal(report.summary)))
+        console.print(literal(report.summary))
 
     for finding in report.findings:
         console.print()
         finding_style = _EXPLANATION_SEVERITY_STYLES[finding.severity]
         console.print(
-            _highlighted(
-                Text.assemble(
-                    literal(finding.severity.value.upper(), finding_style),
-                    " · ",
-                    literal(finding.title, "bold"),
-                )
+            Text.assemble(
+                literal(finding.severity.value.upper(), finding_style),
+                " · ",
+                literal(finding.title, "bold"),
             )
         )
-        console.print(
-            _highlighted(Text.assemble("  ", literal(finding.explanation)))
-        )
+        console.print(Text.assemble("  ", literal(finding.explanation)))
 
         if finding.evidence:
             console.print("  [bold]Evidence[/bold]")
             for item in finding.evidence:
                 console.print(
-                    _highlighted(
-                        Text.assemble(
-                            "    ",
-                            literal(item.label.ljust(20)),
-                            " ",
-                            literal(format_evidence_value(item)),
-                        )
+                    Text.assemble(
+                        "    ",
+                        literal(item.label.ljust(20)),
+                        " ",
+                        literal(format_evidence_value(item)),
                     )
                 )
 
         if finding.limitations:
             console.print("  [bold]Limitations[/bold]")
             for limitation in finding.limitations:
-                console.print(
-                    _highlighted(Text.assemble("    ", literal(limitation)))
-                )
+                console.print(Text.assemble("    ", literal(limitation)))
 
         if finding.next_commands:
             console.print("  [bold]Consider[/bold]")
             for command in finding.next_commands:
-                console.print(
-                    _highlighted(Text.assemble("    ", literal(command)))
-                )
+                console.print(Text.assemble("    ", literal(command)))
 
 
 def render_explanation_report(
@@ -2630,8 +2585,14 @@ def _print_freed_space(plan: BulkTorrentActionPlan) -> None:
         if files.freed_is_minimum:
             freed = f"at least {freed}"
     selected = _format_optional_bytes(files.selected_bytes)
+    # The figure the delete is run for stands out; unknown, it does not.
+    style = "" if files.freed_bytes is None else "bold cyan"
     console.print(
-        _highlighted(literal(f"Frees {freed} of {selected} selected."))
+        Text.assemble(
+            "Frees ",
+            literal(freed, style),
+            literal(f" of {selected} selected."),
+        )
     )
     console.print(
         "Hardlinks are not detected: a file linked elsewhere frees no space."
@@ -2648,15 +2609,13 @@ def _print_delete_names(plan: BulkTorrentActionPlan, *, applied: bool) -> None:
         if applied
         else f"Torrents to delete ({count}):"
     )
-    console.print(_highlighted(literal(heading)))
+    console.print(literal(heading))
     for change in plan.changes[:MAX_DISPLAYED_DELETE_NAMES]:
         console.print(Text.assemble("  ", literal(change.name)))
     hidden = count - MAX_DISPLAYED_DELETE_NAMES
     if hidden > 0:
         console.print(
-            _highlighted(
-                literal(f"  ... and {hidden} more (--verbose lists all).")
-            )
+            literal(f"  ... and {hidden} more (--verbose lists all).")
         )
 
 
@@ -2721,7 +2680,7 @@ def _print_shared_files(
         heading = f"Shared or unproven files deleted for {count} torrent(s):"
     else:
         heading = f"Shared or unproven files to delete for {count} torrent(s):"
-    console.print(_highlighted(literal(heading)))
+    console.print(literal(heading))
 
     limit = None if verbose else MAX_DISPLAYED_DELETE_NAMES
     listed = {entry.hash for entry in shared}
@@ -2731,9 +2690,7 @@ def _print_shared_files(
     hidden = 0 if limit is None else count - limit
     if hidden > 0:
         console.print(
-            _highlighted(
-                literal(f"  ... and {hidden} more (--verbose lists all).")
-            )
+            literal(f"  ... and {hidden} more (--verbose lists all).")
         )
     if plan.delete_shared_files:
         return
@@ -3033,13 +2990,7 @@ def import_confirmation_message(plan: TorrentImportPlan) -> str:
 
 def print_existing_notice(count: int) -> None:
     err_console.print(
-        _highlighted(
-            Text.assemble(
-                literal(
-                    f"{count} torrent(s) already present, skipped.", "yellow"
-                )
-            )
-        )
+        literal(f"{count} torrent(s) already present, skipped.", "yellow")
     )
 
 
@@ -3083,9 +3034,7 @@ def print_import_outcome(result: TorrentImportResult | None) -> None:
     hidden = len(result.failed) - MAX_DISPLAYED_IMPORT_FAILURES
     if hidden > 0:
         err_console.print(
-            _highlighted(
-                literal(f"  ... and {hidden} more (--format json lists all).")
-            )
+            literal(f"  ... and {hidden} more (--format json lists all).")
         )
     if result.pending_hashes:
         err_console.print(
@@ -3362,9 +3311,7 @@ def print_backup_restore_failures(result: BackupRestoreResult | None) -> None:
     hidden = len(result.failures) - MAX_DISPLAYED_IMPORT_FAILURES
     if hidden > 0:
         err_console.print(
-            _highlighted(
-                literal(f"  ... and {hidden} more (--format json lists all).")
-            )
+            literal(f"  ... and {hidden} more (--format json lists all).")
         )
 
 

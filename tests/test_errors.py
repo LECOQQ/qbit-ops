@@ -1113,7 +1113,7 @@ def test_ambiguous_source_candidates_are_neutralized_on_six_lines(
     assert len(result.stderr.splitlines()) == 6
 
 
-def test_highlighting_and_styles_are_kept_on_a_coloured_console(
+def test_chosen_styles_alone_are_kept_on_a_coloured_console(
     styled_consoles: tuple[io.StringIO, io.StringIO],
 ) -> None:
     from qbit_ops.cli import rendering
@@ -1124,10 +1124,8 @@ def test_highlighting_and_styles_are_kept_on_a_coloured_console(
     rendering.print_table("Matching 5", ["Name"], [["x"]])
     out, err = (stream.getvalue() for stream in styled_consoles)
 
-    assert "\x1b[1;36m3\x1b[0m" in out
-    assert "\x1b[35m/data/\x1b[0m" in out
-    assert "\x1b[1;31m✗ ERROR\x1b[0m" in err
-    assert "\x1b[1;36m7\x1b[0m" in err
+    assert "Added 3 trackers to /data/dl\n" in out
+    assert "\x1b[1;31m✗ ERROR\x1b[0m Failed for 7 torrents\n" in err
     # Both table titles keep Rich's italic title style.
     assert out.count("\x1b[3m") == 2
     assert "\x1b[1;36mName" in out
