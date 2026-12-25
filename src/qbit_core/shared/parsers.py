@@ -1,13 +1,13 @@
 """Parse human-typed quantities into domain values.
 
-Bounded on purpose: sizes, durations, percentages and ratios -- the
-value families a selector, a retention rule or a reporting threshold
+Bounded on purpose: sizes, rates, durations, percentages and ratios --
+the value families a selector, a retention rule or a reporting threshold
 accepts from an operator. Not a general-purpose parsing module.
 
-Every function is pure and raises `InvalidInputError` before any
+Every parser is pure and raises `InvalidInputError` before any
 qBittorrent call, so an unparsable value can never reach a mutation.
-Error messages name the accepted forms rather than restating the
-rejected input, because these are typed by a human at a shell prompt.
+Error messages say what to type instead, because these values are typed
+by a human at a shell prompt.
 """
 
 import math
@@ -166,7 +166,7 @@ def parse_rate(value: str) -> int:
     if match is not None:
         # Zero is checked before the missing unit, or a bare `0` would be
         # answered with "did you mean '0KB'?" -- a suggestion that is
-        # itself refused two lines later.
+        # itself refused.
         if float(match.group("number")) == 0.0:
             raise _zero_rate_error(value)
         if match.group("unit") == "":

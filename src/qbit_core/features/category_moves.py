@@ -105,10 +105,10 @@ def judge_category_moves(
 ) -> CategoryMoves:
     """Judge assigning `category` (`""` to clear it) to `torrents`.
 
-    Reads the preferences, and the categories unless given, only when one of
-    `torrents` is not in manual management. A failed read is a doubt, never
-    an error: the change itself does not depend on it. A refused login is
-    raised.
+    Reads only when one of `torrents` is not in manual management: the
+    preferences, and for a non-empty `category` the categories unless
+    given. A failed read is a doubt, never an error: the change itself
+    does not depend on it. A refused login is raised.
     """
     managed = [t for t in torrents if t.auto_tmm is not False]
     if not managed:

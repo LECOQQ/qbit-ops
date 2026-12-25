@@ -1,7 +1,7 @@
 """Guided qBittorrent connection setup, shared by the CLI and the TUI.
 
 Owns the whole contract behind `qbit-ops init` and the TUI's first-run
-form: validating three values, testing them, writing them privately, and
+form: validating the values, testing them, writing them privately, and
 naming whatever already takes precedence over the file just written.
 Prompting and rendering stay in the two façades.
 """

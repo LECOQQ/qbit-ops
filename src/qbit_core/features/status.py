@@ -104,8 +104,8 @@ class TransferRates:
 class InstanceStats:
     """One `sync_maindata()['server_state']` reduced to the values a
     dashboard shows, distinct from `TransferRates` (current speed) --
-    not derived from `transfer_info()`. `instance_id`: unused hook for
-    a future multi-instance caller.
+    not derived from `transfer_info()`. `instance_id` is whatever the
+    caller passes; this module only carries it.
 
     Three fields carry a value qBittorrent encodes as a marker rather
     than a measure, and each keeps `None` for "unknown" instead of a
@@ -248,12 +248,11 @@ def collect_instance_stats_delta(
     `cache.server_state`.
 
     Built for a caller that repeats this every cycle on the same
-    connection (`qbit_ops.app_services.collect_tui_refresh`): once
-    `cache` carries a real `rid`, qBittorrent answers with only the
-    `server_state` keys that changed, not the whole payload -- see
-    `ServerStateCache`. A missing/default `cache` behaves exactly like
-    `collect_instance_stats`. Returns the stats plus the cache to pass
-    into the next cycle.
+    connection: once `cache` carries a real `rid`, qBittorrent answers
+    with only the `server_state` keys that changed, not the whole payload
+    -- see `ServerStateCache`. A missing/default `cache` behaves exactly
+    like `collect_instance_stats`. Returns the stats plus the cache to
+    pass into the next cycle.
     """
     cache = cache if cache is not None else ServerStateCache()
     maindata = client.sync_maindata(rid=cache.rid)

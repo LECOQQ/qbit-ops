@@ -389,17 +389,18 @@ class TorrentFilter:
     an AND NOT applied after inclusion. Bounded fields are `Range`
     objects, inclusive on both sides.
 
-    `trackers`, when set, always holds values pre-normalized to `host`
-    or `host:port` -- never a full URL, so a passkey can never reach
-    this model. `added` holds *resolved* datetimes: a relative duration like
-    `90d` is user intent, translated at the CLI boundary, so the filter
-    itself stays comparable and serializable.
+    `trackers` and `trackers_excluded` are compared as `host` or
+    `host:port`. `features.torrents.build_torrent_filter` reduces a URL to
+    that, dropping the path and query where a passkey usually sits; the
+    dataclass itself checks nothing. `added` holds *resolved* datetimes: a
+    relative duration like `90d` is user intent, translated at the CLI
+    boundary, so the filter itself stays comparable and serializable.
 
     `tracker_health` holds plain health tokens rather than the
     `TrackerHealth` enum: that enum belongs to
     `qbit_core.features.trackers`, and this module stays free of any
-    dependency on `features/`. The vocabulary is validated where the
-    enum lives (`features.torrents.build_torrent_filter`).
+    dependency on `features/`. The vocabulary is validated in
+    `features.torrents.build_torrent_filter`.
     """
 
     # --- identity and organisation
@@ -510,7 +511,7 @@ class SelectionRequest:
     torrent_hash: str | None = None
     select_all: bool = False
     filters: TorrentFilter = field(default_factory=TorrentFilter)
-    # `None` means no list was given; an empty list selects nothing.
+    # `None` means no list was given; an empty list is refused.
     listed: tuple[ListedHash, ...] | None = None
 
     @property
@@ -576,13 +577,13 @@ _EXCLUSIONS: tuple[tuple[str, str, str, str], ...] = (
 
 
 def validate_torrent_filter(filters: TorrentFilter) -> None:
-    """Reject a filter that cannot match anything, before any API call.
+    """Reject a contradictory filter, before any API call.
 
-    Only *provably* empty combinations are refused. A combination that
+    Refused: bounds that leave nothing, a value both required and excluded,
+    an invalid name pattern, and any tracker criterion next to "no tracker"
+    (an exclusion there is redundant rather than empty). A combination that
     merely happens to match nothing on this instance (`--state seeding
-    --incomplete`) is legitimate and left to return zero results: the
-    difference is whether the contradiction is in the request itself or
-    in the data.
+    --incomplete`) is left to return zero results.
     """
     for attribute, label in _RANGE_LABELS:
         bounds: Range[Any] = getattr(filters, attribute)
@@ -941,9 +942,8 @@ def _matches_state(torrent: Any, filters: TorrentFilter) -> bool:
 
     Enforces the unknown-never-matches rule: a torrent whose `state` or
     `progress` qBittorrent did not report satisfies no criterion built
-    on it -- coercing an absent `progress` to `0` once made
-    `--incomplete` match it, and an absent `state` made `--active` match
-    it, both widening a destructive selection with a value nobody
+    on it. Reading an absent `progress` as `0`, or an absent `state` as
+    not stopped, would widen a destructive selection with a value nobody
     reported.
 
     Exclusions stay "no match, nothing excluded": an unknown state is
@@ -1016,7 +1016,7 @@ def _matches_measures(torrent: Any, filters: TorrentFilter) -> bool:
 
     Every value is read through the optional accessors, so an absent,
     null, unparsable or sentinel field reads as unknown and satisfies no
-    bound (decision M1). Each bound is checked for `is_unset` before the
+    bound. Each bound is checked for `is_unset` before the
     field is even read: an unset `Range` matches everything regardless
     of the value, so reading it would cost a field access for nothing --
     paid by every torrent, on every call, when most filters leave most
@@ -1083,10 +1083,10 @@ def _is_under_path(save_path: str, prefix: str) -> bool:
     """Return whether `save_path` is `prefix` or lives beneath it.
 
     Case-sensitive; only a trailing separator is normalized (`/data` and
-    `/data/` are the same directory). Nothing else is rewritten -- these
-    are real POSIX paths, and resolving or case-folding them would
-    disagree with what qBittorrent reports. The separator check is what
-    stops `/downloads` from matching `/downloads-old`.
+    `/data/` are the same directory). Nothing else is rewritten: resolving
+    or case-folding a path would disagree with what qBittorrent reports.
+    The separator check is what stops `/downloads` from matching
+    `/downloads-old`.
     """
     boundary = prefix.rstrip("/")
     if boundary == "":
@@ -1190,9 +1190,9 @@ def describe_torrent_filter(filters: TorrentFilter) -> str:
     """Build a concise, deterministic human description of a torrent filter.
 
     Renders only the families actually set, in a fixed order, so the
-    same filter always reads the same way. Never renders anything beyond
-    what `TorrentFilter` carries -- tracker values are host-only by
-    construction, so this can never leak a passkey.
+    same filter always reads the same way. Values are echoed as held:
+    `build_torrent_filter` reduces a tracker URL to host and port, so a
+    passkey in its path or query is not repeated.
 
     Bounds render their stored value (bytes, seconds, ISO instants)
     rather than the operator's `10GiB`/`90d` shorthand: this line is an

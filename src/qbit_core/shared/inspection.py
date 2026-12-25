@@ -8,8 +8,8 @@ torrent's tracker list in the same response `torrents_info()` already
 returns -- but only on Web API >= 2.11.4 (qbittorrent-api's own
 `torrents_info` docstring; confirmed against qBittorrent's own
 `TorrentsController::infoAction`, which inserts the `"trackers"` key
-only when the `includeTrackers` request parameter is honored). Two of
-the four matrix entries in `qbittorrent-matrix.toml` predate that floor
+only when the `includeTrackers` request parameter is honored). Two
+matrix entries in `qbittorrent-matrix.toml` predate that floor
 (`qbit-4.6.7` at Web API 2.9.3, `qbit-5.0.0` at 2.11.2).
 
 Whether a given server actually honored the request is never inferred
@@ -274,9 +274,9 @@ def inspect_trackers(
     Tries one `torrents_info(include_trackers=True)` call covering the
     whole selection first; a torrent whose item did not carry the
     `"trackers"` field (server does not support or honor the parameter)
-    falls back to its own `torrents_trackers()` call, exactly the prior
-    behavior. `on_progress(completed, total)` fires once per torrent, in
-    order, regardless of which path served it.
+    falls back to its own `torrents_trackers()` call.
+    `on_progress(completed, total)` fires once per torrent, in order,
+    regardless of which path served it.
 
     `tolerate_lookup_errors` is a real policy difference between
     callers, not a convenience: a status report must stay readable while
@@ -311,8 +311,7 @@ def select_and_inspect(
     -- no separate INSPECT-stage call, no wasted request, on a server
     that honors it. On one that does not, the same response (still a
     valid, if trackers-less, `torrents_info()` result) feeds SELECT as
-    usual, and INSPECT falls back to `torrents_trackers()` per torrent,
-    exactly the prior behavior.
+    usual, and INSPECT falls back to `torrents_trackers()` per torrent.
 
     A request whose filters need tracker data is rejected: narrowing on
     a tracker host is an interpretation of the inspection result, so it

@@ -204,8 +204,9 @@ def _without_schemeless_address(word: re.Match[str]) -> str:
 def sanitize_tracker_text(text: str) -> str:
     """Strip tracker addresses, bare userinfo and named keys from free text.
 
-    URLs, percent-encoded or written without a scheme. Purely structural --
-    recognizes a shape, never a specific password or passkey value.
+    URLs, percent-encoded ones included, and addresses written without a
+    scheme that carry a key. Purely structural -- recognizes a shape,
+    never a specific password or passkey value.
     """
     sanitized = _URL_PATTERN.sub("<redacted-url>", text)
     sanitized = _PERCENT_ENCODED_URL_PATTERN.sub("<redacted-url>", sanitized)
@@ -299,13 +300,14 @@ _KNOWN_PARAMETERS = frozenset(
 
 @dataclass(frozen=True)
 class SafeTrackerIdentity:
-    """A tracker announce URL reduced to secret-free structural fields.
+    """A tracker announce URL reduced to structural fields.
 
     `path_shape` never reveals path content: every non-empty segment
     becomes a uniform `<secret>` placeholder, since qbit-ops cannot
     reliably distinguish a fixed path element from a secret one.
-    `query_keys` carries the parameter names it knows, never a value; any
-    other name reads `<secret>`.
+    `query_keys` carries the parameter names it knows and those of three
+    characters or fewer, never a value; any other name reads `<secret>`.
+    The host is kept as is.
     """
 
     identity: str
@@ -647,11 +649,11 @@ def redact_tracker_identity(url: str) -> str:
     identity shown in a prompt or preview is reduced to scheme +
     host[:port]. Rebuilds from `.hostname`/`.port` rather than
     `.netloc`, which would include userinfo (`user:pass@host`). Accepts
-    a bare host too (`--source`/`--tracker` no longer require a scheme,
-    see `_resolve_source_matcher`): without it, `urlsplit` would
-    misparse a bare `host:port` as scheme-colon-path instead of netloc,
-    so a schemeless value is parsed the same `//`-prefixed way
-    `normalize_tracker_host` already does.
+    a bare host too (`--source`/`--tracker` take one, see
+    `_resolve_source_matcher`): `urlsplit` would misparse a bare
+    `host:port` as scheme-colon-path instead of netloc, so a schemeless
+    value is parsed the same `//`-prefixed way `normalize_tracker_host`
+    does.
     """
     stripped = url.strip()
     written = stripped.split("/", 1)[0].lower()
@@ -673,7 +675,7 @@ def normalize_tracker_host(value: str) -> str:
 
     Accepts either a bare host or a full announce URL and extracts only
     the host and port; scheme, path, and query string (where a passkey
-    would live) are always discarded. Does not collapse a scheme's
+    usually sits) are always discarded. Does not collapse a scheme's
     default port (`https://host:443` stays `host:443`, distinct from
     `host`). Does not accept qBittorrent's DHT/PeX/LSD pseudo-tracker
     markers (e.g. `"** [DHT] **"`) -- callers must filter those out first.
@@ -917,7 +919,7 @@ def inspect_tracker(
 ) -> dict[str, Any]:
     """List torrents using a tracker, matched by normalized host[:port].
 
-    Every endpoint reported is reduced to secret-free structural fields
+    Every endpoint reported is reduced to structural fields
     (`SafeTrackerIdentity`, `TrackerHealth`) -- a full announce URL
     never reaches the returned data. Considers every tracker entry,
     including disabled ones.
@@ -991,9 +993,9 @@ def export_tracker_state(
 ) -> dict[str, Any]:
     """Export normalized tracker identities for every torrent.
 
-    Safe by default: trackers are reduced to `host[:port]` identities,
-    never a full announce URL or passkey. Distinct from `backup export`,
-    which legitimately carries raw announce URLs.
+    Trackers are reduced to `host[:port]` identities, never a full
+    announce URL. Distinct from `backup export`, which legitimately
+    carries raw announce URLs.
     """
     inspection = select_and_inspect(
         client, SelectionRequest(), on_progress=on_progress
@@ -1756,10 +1758,10 @@ def plan_tracker_passkey_replacement(
 
     The tracker template locates the passkey with a literal
     '{passkey}' placeholder, either as a query parameter value or a
-    full path segment. Neither `tracker_template` nor the plan's
-    summary fields carry `new_passkey`; it only appears inside each
-    change's `stale_urls` (see `PasskeyReplacementChange`). A URL with no
-    key at that position is left as it is, and counted in `not_covered`.
+    full path segment. The plan holds `new_passkey` in `passkeys` and in
+    each change's `stale_urls` only, both left out of `repr`. A URL with
+    no key at that position is left as it is; `not_covered` counts the
+    torrents with such a URL on the template's host.
     """
     scheme, netloc, mode, position = _parse_passkey_template(tracker_template)
     template_path_segments = (
@@ -1942,10 +1944,10 @@ def _resolve_source_matcher(source: str) -> Callable[[list[str]], list[str]]:
     Two forms are accepted:
 
     - a '{passkey}' placeholder anywhere in `source`: the matcher
-      recognizes a tracker URL by shape -- scheme, host, and every
-      non-placeholder path/query element -- and never by the actual
-      secret value there. Needed when one host serves more than one
-      announce path, so a bare host would over-match.
+      recognizes a tracker URL by shape -- scheme, host and path, the
+      query unread -- and never by the actual secret value there.
+      Needed when one host serves more than one announce path, so a
+      bare host would over-match.
     - otherwise, `source` is reduced to `host[:port]`
       (`normalize_tracker_host` -- a bare host or any full announce URL,
       only its host and port survive) and matched against every
@@ -2078,7 +2080,7 @@ def _distinct_source_identities(
 
 
 def _redact_source_candidate(url: str) -> str:
-    """Render one ambiguous source candidate without exposing its secret.
+    """Render one ambiguous source candidate without its path or query.
 
     Reuses `describe_tracker_url`'s structural redaction rather than a
     bespoke renderer: in host mode there is no way to know which

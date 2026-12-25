@@ -1,8 +1,8 @@
 """Classify raw qBittorrent torrent states; expose `TorrentSnapshot`, the
 qbittorrent-api-independent torrent model built from that classification.
 
-Shared by `qbit_core.features.status` and `.torrents` to avoid an import
-cycle between the two.
+A shared module, so that `features` modules need not import each other to
+read it.
 """
 
 from __future__ import annotations
@@ -153,7 +153,8 @@ def is_checking_state(state: str) -> bool:
 
 
 def is_actively_downloading_state(state: str) -> bool:
-    """True only while the download is running, never for a stopped one."""
+    """True for a downloading state, queued ones included; never for a
+    stopped or stalled one."""
     return state in _DOWNLOADING_ACTIVE_STATES
 
 
@@ -175,7 +176,7 @@ class TorrentSnapshot:
     them here rather than off a raw API object, so two callers can never
     disagree about the same torrent. `ratio` is qBittorrent's own value,
     never derived from `downloaded`/`uploaded`, so a rule built on it
-    always designates the same torrents as the `--ratio` filter.
+    always designates the same torrents as the ratio filters.
 
     `download_limit`/`upload_limit` are the torrent's own rate caps in
     bytes per second, and are plain `int` rather than optional: `0` is
@@ -389,9 +390,6 @@ def timestamp_field(torrent: Any, field_name: str) -> datetime | None:
         return None
 
 
-# Downloading/seeding are the two "active" groups a torrent spends most
-# of its life in; everything else (including a still-unclassified raw
-# state) stays neutral in whatever renders this label.
 _STATE_LABELS: dict[TorrentStateGroup, str] = {
     "downloading": "Downloading",
     "seeding": "Seeding",

@@ -113,8 +113,8 @@ def create_qbit_client(
     """Create and authenticate a qBittorrent API client from `config`.
 
     Never prints or exits: raises `QbitAuthenticationError`/
-    `QbitConnectionError` for the caller. No `.env`/environment
-    knowledge -- callers resolve a `QbitConfig` first.
+    `QbitConnectionError` for the caller. Reads no `.env` file: callers
+    resolve a `QbitConfig` first.
 
     `request_timeout` (seconds, applied to every request including the
     login) keeps a frozen qBittorrent from blocking a long-running

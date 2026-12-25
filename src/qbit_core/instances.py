@@ -60,8 +60,8 @@ def instances_from_environment(
     absent `QBIT_INSTANCES` yields one `default` instance read from
     `QBIT_HOST/QBIT_USER/QBIT_PASSWORD`. A non-blank `API_KEY` replaces
     `USER` and `PASSWORD`. Raises `InvalidInputError` for a bad or
-    duplicate name, or any variable missing or blank; messages name
-    variables, never their values.
+    duplicate name, or a required variable missing or blank; messages
+    quote instance names and name variables, never a connection value.
     """
     declared = environ.get(INSTANCES_VARIABLE, "")
     if declared.strip() == "":

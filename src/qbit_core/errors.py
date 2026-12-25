@@ -51,7 +51,10 @@ class AppError:
 
 
 class QbitCoreError(Exception):
-    """Base class for every domain exception `qbit_core` raises."""
+    """Base class of the shared domain exceptions.
+
+    Some feature exceptions derive from a builtin only.
+    """
 
 
 class RefusalCode(StrEnum):

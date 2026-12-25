@@ -1,7 +1,7 @@
 """Collect and represent a qbit-ops diagnostic report.
 
 Callable without Typer or Rich. Performs a bounded, documented number of
-remote calls: one login (by the caller) plus up to four read calls
+remote calls: the caller's connection attempt plus up to four read calls
 (`app_version`, `app_web_api_version`, `transfer_info`,
 `torrents_info`) -- never a per-torrent call.
 """
@@ -58,14 +58,11 @@ SCHEMA_VERSION = "1"
 _VERSION_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)")
 _URL_USERINFO_PATTERN = re.compile(r"://[^/@\s]+:[^/@\s]+@")
 
-# Web API floors already declared by `qbittorrent-api` itself
-# (`version_introduced`) for the two mutation capabilities qbit-ops
-# actually issues that carry a declared floor. `torrents/addTrackers`
-# and every read endpoint qbit-ops calls have no declared floor, so
-# they are not listed here. The pause/resume vs. stop/start Web API
-# 2.11.0 threshold is deliberately excluded: `qbittorrent-api` itself
-# selects the endpoint internally, so it is never a capability that
-# can be "missing" from qbit-ops's point of view.
+# Web API floors `qbittorrent-api` declares (`version_introduced`) for two
+# of the mutations qbit-ops issues: reannounce and tracker edit/removal.
+# Not every declared floor is listed (the tag endpoints have one too). The
+# pause/resume vs. stop/start threshold at 2.11.0 is left out on purpose:
+# `qbittorrent-api` picks the endpoint itself.
 _REQUIRED_WEB_API_CAPABILITIES: tuple[tuple[str, str], ...] = (
     ("torrent reannounce (torrents/reannounce)", "2.0.2"),
     (
@@ -87,10 +84,7 @@ class CheckStatus(StrEnum):
 class ConnectionOutcome(StrEnum):
     """Classify the result of one client-creation/login attempt.
 
-    Kept independent from `qbit_core.errors.QbitConnectionError`/
-    `QbitAuthenticationError` so this module never imports
-    `qbit_ops.cli.commands.doctor` (which imports this module) -- the
-    caller classifies its own exceptions into this enum before calling
+    The caller sorts its own exceptions into this enum before calling
     `collect_doctor_report()`.
     """
 
@@ -270,10 +264,9 @@ def _compute_overall_status(checks: list[DoctorCheck]) -> CheckStatus:
     return CheckStatus.PASS
 
 
-# The window titles the TUI can draw in small capitals. `Session` is the
-# worst case in the whole interface and is listed first for that reason:
-# it needs all three blocks at once, three of its letters from Latin
-# Extended-D (the least covered by terminal fonts) and one from IPA.
+# The window titles the TUI can draw in small capitals. `Session` comes
+# first as the worst case: it needs all three blocks at once, with three of
+# its letters from Latin Extended-D (the least covered by terminal fonts).
 # tests/test_tui_overview_windows.py compares them with the titles drawn.
 _SMALL_CAPS_TITLES: tuple[str, ...] = ("Session", "Trackers", "Transfer")
 
@@ -891,12 +884,11 @@ def _untested_version_evidence_check(
 
 
 def _capability_check(web_api_version: str | None) -> DoctorCheck:
-    """Report whether the Web API version exposes the capabilities
-    qbit-ops's mutation commands actually rely on.
+    """Report whether the Web API version reaches the floors listed in
+    `_REQUIRED_WEB_API_CAPABILITIES`.
 
     Separate from `COMPAT002`: backed by `qbittorrent-api`'s declared
-    floors, not the Docker matrix. Never invents a floor beyond the two
-    declared in `_REQUIRED_WEB_API_CAPABILITIES`.
+    floors, not the Docker matrix.
     """
     if web_api_version is None:
         return DoctorCheck(
@@ -1071,10 +1063,10 @@ def _torrent_states_check(torrents: list[Any] | None) -> DoctorCheck:
 
 
 def _redact(error: Exception | None, config: QbitConfig | None) -> str | None:
-    """Strip URL userinfo, the configured password and the API key from
-    error text.
+    """Strip `user:password@` from URLs, then the configured password and
+    API key, from a server error.
 
-    The single funnel every check must use before a `detail` field.
+    Every check passes a server error through here before a `detail`.
     """
     if error is None:
         return None
