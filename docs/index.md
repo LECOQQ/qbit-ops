@@ -45,6 +45,7 @@ Nothing has changed yet. The same command with `--no-dry-run` applies it.
 | add a magnet link from the terminal | [`torrents add`](recipes/add-magnet.md) |
 | pause or start torrents from a launcher | [Raycast, Alfred, rofi, PowerToys Run](recipes/launchers.md) |
 | let an agent look, and change only what you approve | [the MCP server](MCP.md) |
+| ask an AI client about your torrents | [Connect an agent over MCP](recipes/connect-an-agent.md) |
 
 ## Install
 

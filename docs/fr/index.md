@@ -44,6 +44,7 @@ Rien n'a encore changé. La même commande avec `--no-dry-run` l'applique.
 | ralentir une catégorie ou un tracker | [`torrents throttle`](recettes/limiter-la-vitesse.md) |
 | remettre catégories, tags et trackers | [`backup restore`](../COMMANDS.md#-restoring-from-a-backup-export) |
 | laisser un agent regarder, et ne rien changer sans votre accord | [le serveur MCP](../MCP.md) |
+| interroger vos torrents depuis un client IA | [brancher un agent](recettes/brancher-un-agent.md) |
 | retirer les torrents qu'un tracker a supprimés | [`torrents delete --unregistered`](recettes/torrents-bloques.md#-les-torrents-retirés-par-le-tracker) |
 | ajouter un lien magnet depuis le terminal | [`torrents add`](recettes/ajouter-un-magnet.md) |
 | mettre en pause ou relancer depuis un lanceur | [Raycast, Alfred, rofi, PowerToys Run](recettes/lanceurs.md) |
