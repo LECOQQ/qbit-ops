@@ -43,7 +43,7 @@ Rien n'a encore changé. La même commande avec `--no-dry-run` l'applique.
 | renommer une catégorie, taguer par tracker | [`torrents category set`](recettes/categories-et-tags.md) |
 | ralentir une catégorie ou un tracker | [`torrents throttle`](recettes/limiter-la-vitesse.md) |
 | remettre catégories, tags et trackers | [`backup restore`](../COMMANDS.md#-restoring-from-a-backup-export) |
-| laisser un agent regarder, sans rien changer | [le serveur MCP](../MCP.md) |
+| laisser un agent regarder, et ne rien changer sans votre accord | [le serveur MCP](../MCP.md) |
 | retirer les torrents qu'un tracker a supprimés | [`torrents delete --unregistered`](recettes/torrents-bloques.md#-les-torrents-retirés-par-le-tracker) |
 | ajouter un lien magnet depuis le terminal | [`torrents add`](recettes/ajouter-un-magnet.md) |
 | mettre en pause ou relancer depuis un lanceur | [Raycast, Alfred, rofi, PowerToys Run](recettes/lanceurs.md) |
@@ -76,5 +76,5 @@ La documentation de référence est en anglais :
 - [Commands](../COMMANDS.md) : chaque commande, filtre et format de sortie.
 - [Errors and exit codes](../ERRORS_AND_EXIT_CODES.md), pour les scripts.
 - [qBittorrent compatibility](../COMPATIBILITY.md) : les versions testées.
-- [MCP server](../MCP.md) : en lecture seule, pour un agent.
+- [MCP server](../MCP.md) : pour un agent, en lecture seule par défaut.
 - [Le code et les issues](https://github.com/LECOQQ/qbit-ops) sur GitHub.

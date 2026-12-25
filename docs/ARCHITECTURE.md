@@ -29,7 +29,7 @@ qbit_core/
 
 qbit_ops/
 ├── cli/        # Typer commands, Rich rendering, exit handling
-├── mcp/        # read-only tools for an agent, bounded server-side
+├── mcp/        # bounded tools for an agent, read-only by default
 ├── tui/        # Textual app, widgets, modals, theme, stylesheet
 ├── config.py   # .env/environment loading -> qbit_core.config.QbitConfig
 └── app_services.py  # create_qbit_client() env wrapper + TUI refresh glue
@@ -141,6 +141,13 @@ An MCP tool result lands in the model's context whole -- there is no
 `MAX_LIMIT` and defaults to `DEFAULT_LIMIT`, paging with `next_offset`
 instead of dropping the rest: a safety invariant, not a preference a
 client can raise.
+
+`preview_action` and `apply_action` are registered only when the server is
+started with `--allow-changes`; the other tools change nothing. The preview
+keeps the frozen plan in the server process and `apply_action` takes its
+identifier alone: the plan leaves at its first use, the user is asked
+through MCP elicitation, and the change is sent once, without the client
+library's retry (`send_once`).
 
 ### 🎨 TUI style system
 

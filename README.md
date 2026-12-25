@@ -46,7 +46,7 @@ before it is applied - then abandoned. Nothing moved.</em></p>
 - 🖥️ **A TUI when you'd rather look.** A live overview, a search that
   tolerates typos and word order, and filters you draft before applying.
 - 🤖 **Script it, or ask an agent.** JSON output for scripts, and an
-  experimental read-only MCP server.
+  experimental MCP server, read-only by default.
 
 📖 Step by step on the [project site](https://lecoqq.github.io/qbit-ops/):
 change a passkey, follow a tracker that moved, free space, change machine.
@@ -395,8 +395,8 @@ Press `?` or `F1` inside the TUI to see the available controls; `/` or `,` opens
 
 ## 🤖 Agent-ready (experimental)
 
-An MCP server exposes a **read-only, bounded** view of your library, so
-an agent can explore it conversationally:
+An MCP server exposes a **bounded** view of your library, so an agent can
+explore it conversationally. It is **read-only by default**.
 
 > *"What's the state of my library?"* -> *"Which torrents look
 > stalled?"* -> *"Why is this one stalled?"*
@@ -421,12 +421,22 @@ in its config file:
 It reads the same configuration the CLI does, so if `qbit-ops status`
 works, this works.
 
-**Five tools, no mutation.** Start broad with `library_summary`, narrow
-with `find_torrents` or total a selection with `aggregate_stats`, then
-settle on one torrent with `inspect_torrent` or `explain_torrent` --
-nothing that pauses, deletes or edits anything. Answers stay small
-whatever the library size, so a large one is explored by drilling down
-rather than dumped whole.
+**Six tools, none of which changes anything.** Start broad with
+`library_summary`, narrow with `find_torrents` or total a selection with
+`aggregate_stats`, then settle on one torrent with `inspect_torrent` or
+`explain_torrent`. Answers stay small whatever the library size, so a
+large one is explored by drilling down rather than dumped whole.
+
+**A new passkey, or a tracker that moved?** Ask the agent:
+`prepare_tracker_change` says how many torrents are concerned and gives
+the command to run in your own terminal, where the new passkey is typed at
+a hidden prompt, never in the conversation.
+
+**Changes, if you turn them on.** With `"args": ["--allow-changes"]`, the
+agent can preview a pause, a start, a reannounce, a tag change or a rate
+limit, then apply it once you confirm. No delete, no tracker edit. Enable
+it only in a client that shows you the question: the client is what asks,
+and it could answer on its own.
 
 > **Experimental and personal.** This is a spike, not a supported
 > surface: it may be extended, or removed. See

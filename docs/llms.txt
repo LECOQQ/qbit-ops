@@ -22,7 +22,7 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 - [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/): what each command does, with examples.
 - [Errors and exit codes](https://lecoqq.github.io/qbit-ops/ERRORS_AND_EXIT_CODES/): what a script can rely on.
 - [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/): the versions tested.
-- [MCP server](https://lecoqq.github.io/qbit-ops/MCP/): read-only access for an AI agent, experimental.
+- [MCP server](https://lecoqq.github.io/qbit-ops/MCP/): access for an AI agent, read-only by default, experimental.
 
 ## Optional
 

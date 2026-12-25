@@ -1,4 +1,4 @@
-<!-- translates: README.md e7d91a790de0 -->
+<!-- translates: README.md 7fa023986b17 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -48,7 +48,10 @@ groupée montrée avant d'être appliquée, puis abandonnée. Rien n'a bougé.</
   direct, une recherche qui tolère les fautes de frappe et l'ordre des
   mots, et des filtres préparés en brouillon avant d'être appliqués.
 - 🤖 **Scriptez-le, ou confiez-le à un agent.** Une sortie JSON pour les
-  scripts, et un serveur MCP expérimental en lecture seule.
+  scripts, et un serveur MCP expérimental, en lecture seule par défaut.
+  Il prépare la commande d'une nouvelle passkey ou d'un tracker qui a
+  déménagé, et, si vous l'activez, applique avec votre accord quelques
+  actions simples.
 
 Les [recettes du site](https://lecoqq.github.io/qbit-ops/fr/) sont en français. La documentation de
 référence est en anglais ; cette page couvre l'essentiel pour démarrer.

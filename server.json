@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.LECOQQ/qbit-ops",
   "title": "qbit-ops",
-  "description": "Read-only view of a qBittorrent library: summarise, search, inspect and explain torrents",
+  "description": "Search and explain a qBittorrent library. Read-only by default; changes need your approval",
   "repository": {
     "url": "https://github.com/LECOQQ/qbit-ops",
     "source": "github"
