@@ -42,9 +42,9 @@ _HIDDEN_PROMPT = (
 )
 
 
-def check_host(value: str, parameter: str) -> str:
+def check_host(value: object, parameter: str) -> str:
     """A bare `host[:port]`, normalized, or a refusal that repeats nothing."""
-    text = value.strip()
+    text = value.strip() if isinstance(value, str) else ""
     refusal = ValueError(
         f"{parameter} takes a bare host, such as tracker.example or "
         "tracker.example:2710. Do not paste an announce address or a passkey "

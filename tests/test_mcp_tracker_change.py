@@ -257,6 +257,8 @@ _NOT_A_HOST = {
     "two words": f"tracker.example {_KEY}",
     "nothing": "",
     "a number": 1234567890123456789,
+    "a list": [_KEY],
+    "a list written as text": f'["{_KEY}"]',
 }
 
 
@@ -283,6 +285,25 @@ def test_what_is_not_a_bare_host_is_refused_and_not_repeated(
         said = text + caplog.text + printed.out + printed.err
         assert str(value) not in said
         assert _KEY not in said
+
+
+@pytest.mark.parametrize("parameter", ["tracker", "new_host"])
+def test_a_host_is_checked_before_the_sdk_reads_it(
+    monkeypatch: pytest.MonkeyPatch, parameter: str
+) -> None:
+    # Releases of the SDK before 2.4 quote a value they refuse.
+    seen: list[object] = []
+    check = tracker_change.check_host
+
+    def record(value: object, name: str) -> str:
+        seen.append(value)
+        return check(value, name)
+
+    monkeypatch.setattr(tracker_change, "check_host", record)
+
+    is_error, _, _ = _ask({"tracker": "tracker.example", parameter: [_KEY]})
+
+    assert is_error and seen[-1] == [_KEY]
 
 
 def test_the_current_host_is_not_a_new_one(
