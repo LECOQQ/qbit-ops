@@ -30,6 +30,9 @@ COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 
 DEMO_COMPOSE := docker compose -f demo/compose.yml --project-name qbit-ops-demo
 DEMO_ENV_FILE := $(CURDIR)/demo/qbit-ops.env
+# Put before a demo command in the same shell line. A variable of the shell
+# wins over the env file, so none of the user's QBIT_* stays.
+DEMO_ONLY := unset $$(env | sed -n 's/^\(QBIT_[A-Za-z0-9_]*\)=.*/\1/p'); export QBIT_OPS_ENV_FILE="$(DEMO_ENV_FILE)"
 
 # One command-line recording per recipe, `demo/cli-<story>.tape`.
 CLI_STORIES := passkey tracker stalled space
@@ -471,7 +474,7 @@ demo-up: demo-doctor sync ## use: Generate demo fixtures, start the disposable q
 	@printf '\nNext: make demo-tui | make demo-record | make demo-down\n'
 
 demo-tui: demo-transfer ## use: Launch the qbit-ops TUI against the demo instance only
-	@QBIT_OPS_ENV_FILE="$(DEMO_ENV_FILE)" $(PY) qbit-ops tui
+	@$(DEMO_ONLY); $(PY) python demo/assert_demo_target.py && $(PY) qbit-ops tui
 
 demo-transfer: demo-doctor sync ## use: Restart the live seeder -> leecher transfer so the Overview graph is fresh
 	@$(PY) python demo/arm_transfer.py
@@ -486,16 +489,17 @@ demo-record: demo-transfer ## use: Record the hero GIF and the README stills wit
 		exit 1; \
 	fi
 	@mkdir -p demo/output
-	@vhs demo/tui.tape
+	@$(DEMO_ONLY); vhs demo/tui.tape
 	@printf '\nRe-arming the transfer: the hero tape outlives it, and the\nstills open on the same rate graph.\n\n'
 	@$(PY) python demo/arm_transfer.py
-	@vhs demo/shots.tape
+	@$(DEMO_ONLY); vhs demo/shots.tape
 	@rm -f demo/output/_shots-throwaway.gif
 	@printf '\n'
 	@ls -la demo/output/*.gif demo/output/*.png 2>/dev/null | awk '{printf "  %-46s %s\n", $$9, $$5}'
 	@printf '\nNext: make demo-beautify\n'
 
-# Each story starts from a fresh demo: three of them change it.
+# Each story starts from a fresh demo, and the last one leaves a fresh one
+# too: three of them change it.
 # `faststart` lets a browser play a video before it has all of it.
 demo-record-cli: demo-doctor sync ## use: Record the command-line stories with VHS, each on a fresh demo
 	@for tool in vhs ffmpeg; do \
@@ -505,12 +509,13 @@ demo-record-cli: demo-doctor sync ## use: Record the command-line stories with V
 	@set -e; for story in $(CLI_STORIES); do \
 		$(MAKE) demo-reset; \
 		sleep $(DEMO_SETTLE); \
-		PATH="$$(poetry env info --path)/bin:$$PATH" QBIT_OPS_ENV_FILE="$(DEMO_ENV_FILE)" \
-			vhs "demo/cli-$$story.tape"; \
+		$(DEMO_ONLY); \
+		PATH="$$(poetry env info --path)/bin:$$PATH" vhs "demo/cli-$$story.tape"; \
 		ffmpeg -y -v error -i "demo/output/cli-$$story.mp4" -c copy -movflags +faststart \
 			demo/output/_faststart.mp4; \
 		mv demo/output/_faststart.mp4 "demo/output/cli-$$story.mp4"; \
-	done
+	done; \
+	$(MAKE) demo-reset
 	@ls -la demo/output/cli-* | awk '{printf "  %-46s %s\n", $$9, $$5}'
 
 demo-beautify: ## use: Compose the recorded captures for the README

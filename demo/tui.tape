@@ -23,13 +23,15 @@ Set TypingSpeed 70ms
 Set BorderRadius 12
 
 Hide
+Source demo/guard.tape
 Type "PS1='$ ' TZ=UTC QBIT_OPS_ENV_FILE=demo/qbit-ops.env poetry run qbit-ops tui"
 Enter
 # Hidden, so the viewer arrives on a curve already half drawn rather than
 # on an empty axis. `demo-transfer` re-arms the transfer just before this
-# runs, and the leecher is capped at 100 kB/s: twenty-five seconds buys
-# roughly half of the graph's sixty-second window.
-Sleep 25s
+# runs, and the leecher is capped at 100 kB/s. The guard above takes about
+# two seconds of it, and twenty-three more buy over a third of the graph's
+# sixty-second window.
+Sleep 23s
 Show
 
 # The transfer, second by second.

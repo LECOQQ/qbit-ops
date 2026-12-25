@@ -6,6 +6,10 @@ Source demo/cli-common.tape
 # The applied screen repeats the preview: the tallest of the four.
 Set Height 1520
 
+Hide
+Source demo/guard.tape
+Show
+
 Sleep 500ms
 Type `qbit-ops torrents delete \`
 Enter

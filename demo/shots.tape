@@ -19,12 +19,14 @@ Set Framerate 6
 Set TypingSpeed 80ms
 
 Hide
+Source demo/guard.tape
 Type "PS1='$ ' TZ=UTC QBIT_OPS_ENV_FILE=demo/qbit-ops.env poetry run qbit-ops tui"
 Enter
-# Hidden, because the rate graph plots a 60s window and starts empty:
-# twenty-five seconds of the capped transfer buys roughly half of it.
-# `demo-record` re-arms the transfer just before this tape runs.
-Sleep 25s
+# Hidden, because the rate graph plots a 60s window and starts empty.
+# `demo-record` re-arms the transfer just before this tape runs; the guard
+# above takes about two seconds of it, and twenty-three more buy over a
+# third of the window.
+Sleep 23s
 Show
 
 # 1 -- Overview, on a graph that has had time to draw.
