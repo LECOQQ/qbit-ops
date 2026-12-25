@@ -332,8 +332,9 @@ def build_torrent_explanation(
     tracker details, evaluating the same findings for any caller
     (there is no second, TUI-only catalogue). `None` and `[]` are
     deliberately distinct: `None` means tracker data could not be
-    obtained (an explicit limitation is attached); `[]` means it was
-    obtained and the torrent has no tracker endpoints.
+    obtained, `[]` means it was obtained and the torrent has no tracker
+    endpoints. Only the stalled findings attach a limitation for `None`;
+    the other findings do not say that the trackers were unread.
     """
     snapshot = build_torrent_snapshot(torrent_item)
     resolved = ResolvedTorrent(hash=snapshot.hash, name=snapshot.name)
@@ -979,7 +980,8 @@ def _stalled_finding(
                 "A torrent whose transfer counters were reset would show "
                 "the same downloaded=0 reading; qbit-ops cannot distinguish "
                 "that case from a genuine local completion.",
-            ),
+            )
+            + ((tracker_limitation,) if tracker_limitation else ()),
             next_steps=(_about(NextAction.INSPECT_TORRENT, snapshot),),
         )
 
