@@ -360,6 +360,24 @@ def test_a_command_of_the_shell_keeps_the_key_of_a_file_out(
 
     assert loaded.api_key == ""
     assert with_password(loaded).password == SECRET
+    # A whole login in the shell: the key it leaves out is not worth a line.
+    assert config.take_ignored_connection_warning() is None
+
+
+def test_a_command_alone_in_the_shell_keeps_the_key_of_a_file_out(
+    tmp_path, command, monkeypatch
+):
+    _user_file(tmp_path, **_login(QBIT_API_KEY="qbt_" + "a" * 28))
+    monkeypatch.setenv("QBIT_PASSWORD_COMMAND", command.line())
+
+    loaded = load_qbit_config()
+
+    assert loaded.api_key == ""
+    assert loaded.username == USER
+    assert with_password(loaded).password == SECRET
+    said = config.take_ignored_connection_warning()
+    assert said is not None
+    assert "QBIT_API_KEY" in said and "QBIT_PASSWORD_COMMAND" in said
 
 
 def test_a_command_with_no_user_runs_nothing(tmp_path, command):
@@ -587,6 +605,24 @@ def test_a_failed_command_is_not_run_again(tmp_path, command):
             _password()
 
     assert len(command.runs) == 1
+
+
+def test_the_windows_line_of_the_install_guide_reads_as_said(tmp_path):
+    user_file = _user_file(tmp_path, **_login())
+    with user_file.open("a") as file:
+        file.write(
+            "QBIT_PASSWORD_COMMAND="
+            "'\"C:\\Program Files\\Vault\\vault.exe\" read qbit'\n"
+        )
+
+    loaded = load_qbit_config()
+
+    assert isinstance(loaded, config._CommandConfig)
+    assert config._split_command(loaded.command, windows=True) == [
+        r"C:\Program Files\Vault\vault.exe",
+        "read",
+        "qbit",
+    ]
 
 
 @pytest.mark.parametrize(

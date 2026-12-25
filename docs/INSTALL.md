@@ -146,6 +146,47 @@ other instance needs, or give it a file of its own. A `QBIT_HOST` line that
 is empty or cannot be read counts the same way. See
 [Getting connected](COMMANDS.md#-getting-connected).
 
+## 🔑 A password from a command
+
+`QBIT_PASSWORD_COMMAND` holds a command that prints the password, so no file
+has to keep it. Set it in the shell, or in the user file:
+
+```ini
+QBIT_HOST=http://localhost:8080
+QBIT_USER=admin
+QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
+```
+
+- **Never from the current directory.** A `.env` there that sets it is
+  refused: qbit-ops names the file and runs nothing.
+- **Order.** `QBIT_PASSWORD` of the shell, then the command, then
+  `QBIT_PASSWORD` of a file. With an API key the command is not run. An
+  exported empty `QBIT_PASSWORD_COMMAND` turns a file's command off.
+- **One instance.** A command kept for a host does not serve another:
+  [one file per instance](#-one-file-per-instance).
+- **When it runs.** Before connecting, once per qbit-ops process. A status
+  bar therefore runs it at each refresh, while `tui` and the MCP server run
+  it once: restart them after a failure. `doctor` runs it, as it connects.
+  `--help`, shell completion and `init` do not.
+- **No shell.** The line is split into a program and its arguments, and
+  quotes group words: no pipe, no `~`, no `$HOME` (in the user file, `${NAME}`
+  is replaced as in any value). The program is an absolute path or a name on
+  `PATH`, and it runs from your home folder.
+- **No input.** Its standard input is closed, so a manager that reads its
+  master password there needs another way to unlock. It has 30 seconds.
+- **One line.** It prints the password alone, in UTF-8. The line ending is
+  removed and spaces are kept. A failure names the program, never its
+  arguments or what it printed.
+- **`init` and the TUI form** write the password you type and keep the command
+  line of the same instance. They say when the command still wins: remove its
+  line to use the typed password.
+
+On Windows, a backslash stays as written and only quotes group words. In a
+file, wrap a quoted path in single quotes:
+`QBIT_PASSWORD_COMMAND='"C:\Program Files\Vault\vault.exe" read qbit'`. A
+`.cmd` or `.bat` file goes through `cmd.exe`, which reads its arguments
+again. None of this was tried on a Windows machine.
+
 ## ⌨️ Then turn on completion
 
 ```bash

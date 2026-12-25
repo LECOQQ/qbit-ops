@@ -110,6 +110,8 @@ other.
   exited `1`. `doctor` keeps `2`; `version` and `status --format bar`,
   `waybar` or `xbar` keep `0`.
 
+- 🔑 `QBIT_PASSWORD_COMMAND` takes the password from a command instead: see
+  [A password from a command](INSTALL.md#-a-password-from-a-command).
 - 🔎 **The test informs, it does not forbid.** A failed connection is
   reported and the write is offered anyway: an instance that is not
   started yet is as ordinary as a typo.
