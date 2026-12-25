@@ -68,6 +68,7 @@ from qbit_ops.cli.commands.status import (
     _WatchClient,
 )
 from qbit_ops.cli.completion_live import complete_live_choices
+from qbit_ops.mcp import actions as mcp_actions
 from qbit_ops.mcp import tools as mcp_tools
 from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.state import TuiController
@@ -526,6 +527,35 @@ def test_inspecting_one_torrent_costs_one_lookup() -> None:
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 1
     assert _preference_reads(client) == 0
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
+def test_an_mcp_change_reads_the_library_once_on_each_side(
+    torrents: int,
+) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+    wanted = {"name_contains": "0"}
+    request = mcp_actions.check_request(
+        "pause",
+        mcp_tools.torrent_filter(**wanted),
+        wanted,
+        None,
+        None,
+        None,
+    )
+
+    planned = mcp_actions.plan(client, request)
+    preview_calls = [name for name, _, _ in client.calls]
+    client.calls.clear()
+    mcp_actions.count_listed(client, planned)
+    mcp_actions.apply(client, planned)
+
+    assert len(planned.changes) == torrents
+    assert preview_calls == ["torrents_info"]
+    assert [name for name, _, _ in client.calls] == [
+        "torrents_info",
+        "torrents_pause",
+    ]
 
 
 # --- Refreshing surfaces --------------------------------------------------

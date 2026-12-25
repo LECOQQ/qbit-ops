@@ -5,8 +5,8 @@ The only module in the repository allowed to import the MCP SDK, which
 Textual. `qbit_ops.mcp.tools` deliberately does not import it: the
 bounded views stay testable, and usable, without the protocol.
 
-Personal spike. Read-only by construction -- there is no mutating tool
-to forget to guard, because none is registered.
+Read-only by default: the tools that change something are registered only
+with `--allow-changes`, and apply only what the user approves.
 """
 
 from __future__ import annotations
@@ -19,12 +19,20 @@ import signal
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Annotated, Any
 
 from mcp.server import MCPServer
-from mcp.server.mcpserver import Context
+from mcp.server.mcpserver import (
+    AcceptedElicitation,
+    Context,
+    Elicit,
+    ElicitationResult,
+    Resolve,
+)
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, InputRequiredResult
+from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
+from pydantic import BaseModel, Field
 
 from qbit_core.config import (
     ANY_CREDENTIALS,
@@ -41,7 +49,7 @@ from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_core.shared.sorting import TorrentSortField
 from qbit_ops import __version__
-from qbit_ops.mcp import tools
+from qbit_ops.mcp import actions, tools
 
 
 class _Server(MCPServer):
@@ -77,16 +85,19 @@ class _Server(MCPServer):
         return await super().call_tool(name, arguments, context)
 
 
-server = _Server(
-    name="qbit-ops",
-    instructions=(
-        "Read-only, bounded access to a qBittorrent library. Start with "
-        "library_summary, narrow with find_torrents, then inspect or "
-        "explain a single torrent by hash. Results are capped server-side: "
-        "a large library is explored by drilling down, never by listing "
-        "it whole."
-    ),
-    version=__version__,
+_DRILL_DOWN = (
+    "Start with library_summary, narrow with find_torrents, then inspect or "
+    "explain a single torrent by hash. Results are capped server-side: a "
+    "large library is explored by drilling down, never by listing it whole."
+)
+_INSTRUCTIONS = (
+    f"Read-only, bounded access to a qBittorrent library. {_DRILL_DOWN}"
+)
+_INSTRUCTIONS_WITH_CHANGES = (
+    f"Bounded access to a qBittorrent library. {_DRILL_DOWN} To change "
+    "something, call preview_action, show its result, then call "
+    "apply_action: the user is asked to confirm, and nothing changes "
+    "without that answer."
 )
 
 # Derived, never copied: a state token the classifier could not produce
@@ -115,6 +126,8 @@ _FIND_TORRENTS_DESCRIPTION = (
 
 
 _INFOHASH = re.compile(r"[0-9a-fA-F]{40}")
+
+_plans = actions.PlanStore()
 
 _client_lock = threading.Lock()
 _cached_client: Any | None = None
@@ -315,7 +328,6 @@ def _one_torrent(tool: Callable[..., Any], torrent_hash: str) -> Any:
     return found
 
 
-@server.tool()
 def library_summary() -> dict[str, Any]:
     """Counts, health and alerts for the whole library. Fixed size.
 
@@ -330,20 +342,22 @@ def _taking_filters[**P, R](tool: Callable[P, R]) -> Callable[P, R]:
     """Declare the `tools.Filters` fields as parameters of a tool."""
     own = inspect.signature(tool, eval_str=True)
     shared = inspect.signature(tools.Filters, eval_str=True).parameters
+    declared = [
+        parameter
+        for parameter in own.parameters.values()
+        if parameter.kind is not parameter.VAR_KEYWORD
+    ]
+    required = [p for p in declared if p.default is p.empty]
     tool.__signature__ = own.replace(  # type: ignore[attr-defined]
         parameters=[
+            *required,
             *shared.values(),
-            *(
-                parameter
-                for parameter in own.parameters.values()
-                if parameter.kind is not parameter.VAR_KEYWORD
-            ),
+            *(p for p in declared if p.default is not p.empty),
         ]
     )
     return tool
 
 
-@server.tool(description=_FIND_TORRENTS_DESCRIPTION)
 @_taking_filters
 def find_torrents(
     sort: str | None = None,
@@ -363,7 +377,6 @@ def find_torrents(
     )
 
 
-@server.tool()
 @_taking_filters
 def aggregate_stats(**filters: Any) -> dict[str, Any]:
     """Totals over a selection: sizes, transfer, ratio, seeding time.
@@ -375,7 +388,6 @@ def aggregate_stats(**filters: Any) -> dict[str, Any]:
     return _answer(tools.aggregate_stats, **filters)
 
 
-@server.tool()
 def inspect_torrent(torrent_hash: str) -> dict[str, Any] | None:
     """One torrent's state, sizes, rates, limits and tags, by full infohash.
 
@@ -384,7 +396,6 @@ def inspect_torrent(torrent_hash: str) -> dict[str, Any] | None:
     return _one_torrent(tools.inspect_torrent, torrent_hash)
 
 
-@server.tool()
 def explain_torrent(torrent_hash: str) -> dict[str, Any] | None:
     """Why this torrent is in its current state, with evidence.
 
@@ -392,6 +403,151 @@ def explain_torrent(torrent_hash: str) -> dict[str, Any] | None:
     `qbit-ops explain torrent` would say.
     """
     return _one_torrent(tools.explain, torrent_hash)
+
+
+_PREVIEW_DESCRIPTION = (
+    "Prepare a change on the torrents the find_torrents filters select; "
+    "nothing changes. At least one filter is required.\n\n"
+    "`tags` goes with tag_add and tag_remove. `download_limit` and "
+    "`upload_limit` go with throttle and read like '500KB' or 'unlimited'; "
+    "a direction left out is not touched.\n\n"
+    "The answer counts and names some of the torrents, and gives a "
+    "`plan_id` for apply_action, usable once and for a short time."
+)
+
+
+@_taking_filters
+def preview_action(
+    action: actions.ActionName,
+    tags: list[str] | None = None,
+    download_limit: str | None = None,
+    upload_limit: str | None = None,
+    **filters: Any,
+) -> dict[str, Any]:
+    _check_arguments(filters)
+    try:
+        request = actions.check_request(
+            action,
+            tools.torrent_filter(**filters),
+            filters,
+            tags,
+            download_limit,
+            upload_limit,
+        )
+    except ValueError as error:
+        raise ToolError(sanitize_tracker_text(str(error))) from None
+    planned = _answer(actions.plan, request=request)
+    return actions.preview(_plans, request, planned)
+
+
+class _Confirmation(BaseModel):
+    # No default, and strict: only a real `true` applies.
+    apply: bool = Field(strict=True, title="Apply this change")
+
+
+@dataclass(frozen=True)
+class _NotAsked:
+    client_can_ask: bool
+
+
+def _ask_user(
+    plan_id: str, ctx: Context[Any, Any]
+) -> Elicit[_Confirmation] | _NotAsked:
+    """Put the plan to the user, when the client can and it was not asked."""
+    capabilities = ctx.client_capabilities
+    asking = capabilities.elicitation if capabilities is not None else None
+    # A client that only opens links cannot show the question.
+    if asking is None or (asking.form is None and asking.url is not None):
+        return _NotAsked(client_can_ask=False)
+    kept = _plans.question(plan_id, resumed=ctx.request_state is not None)
+    if kept is None:
+        return _NotAsked(client_can_ask=True)
+    return Elicit(actions.confirmation(kept), _Confirmation)
+
+
+_NO_PLAN = (
+    "No such plan: it is unknown, already used or expired. Call "
+    "preview_action again."
+)
+
+
+def apply_action(
+    plan_id: str,
+    outcome: Annotated[ElicitationResult[_Confirmation], Resolve(_ask_user)],
+) -> dict[str, Any]:
+    """Apply a previewed change, after the user confirms it.
+
+    Takes the `plan_id` alone: the torrents are those of the preview.
+    """
+    answered = (
+        outcome.data if isinstance(outcome, AcceptedElicitation) else None
+    )
+    if isinstance(answered, _NotAsked) and answered.client_can_ask:
+        # Not taken: the call that is asking may still get its answer.
+        if _plans.waiting(plan_id):
+            raise ToolError(
+                "The user was already asked about this plan. Call "
+                "preview_action again."
+            )
+        raise ToolError(_NO_PLAN)
+    kept = _plans.take(plan_id)
+    if kept is None:
+        raise ToolError(_NO_PLAN)
+    if isinstance(answered, _NotAsked):
+        return {
+            "status": "not_applied",
+            "reason": "This client cannot ask the user to confirm.",
+            **actions.terminal_way(kept.command),
+        }
+    if not (isinstance(answered, _Confirmation) and answered.apply is True):
+        return {"status": "not_applied", "reason": "The user did not confirm."}
+
+    # A read first: it renews a lost session, which the change never retries,
+    # and a qBittorrent that does not answer is told before anything is sent.
+    try:
+        listed = _answer(actions.count_listed, planned=kept.plan)
+    except ToolError as error:
+        raise ToolError(f"Nothing was sent. {error}") from None
+    result = actions.apply(_client(), kept.plan)
+    if result["status"] == "unknown":
+        _drop_client()
+    if gone := len(kept.plan.changes) - listed:
+        result["gone"] = gone
+    return result
+
+
+_READ_ONLY = ToolAnnotations(read_only_hint=True)
+_CHANGES = ToolAnnotations(read_only_hint=False, destructive_hint=True)
+
+
+def build_server(*, allow_changes: bool = False) -> _Server:
+    """The server with its tools; without `allow_changes`, none changes."""
+    built = _Server(
+        name="qbit-ops",
+        instructions=(
+            _INSTRUCTIONS_WITH_CHANGES if allow_changes else _INSTRUCTIONS
+        ),
+        version=__version__,
+    )
+    built.add_tool(library_summary, annotations=_READ_ONLY)
+    built.add_tool(
+        find_torrents,
+        description=_FIND_TORRENTS_DESCRIPTION,
+        annotations=_READ_ONLY,
+    )
+    for reader in (aggregate_stats, inspect_torrent, explain_torrent):
+        built.add_tool(reader, annotations=_READ_ONLY)
+    if allow_changes:
+        built.add_tool(
+            preview_action,
+            description=_PREVIEW_DESCRIPTION,
+            annotations=_READ_ONLY,
+        )
+        built.add_tool(apply_action, annotations=_CHANGES)
+    return built
+
+
+server = build_server()
 
 
 def quiet_http_logs() -> None:
@@ -421,9 +577,18 @@ def _stop_password_commands_on_sigterm() -> None:
 
 def main() -> None:
     """Run the server on stdio -- the transport an MCP host launches."""
+    arguments = sys.argv[1:]
+    if any(argument != "--allow-changes" for argument in arguments):
+        # Not repeated: what was typed there may be anything.
+        print(
+            "qbit-ops-mcp: unknown argument. The only one is --allow-changes.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     quiet_http_logs()
     _stop_password_commands_on_sigterm()
-    asyncio.run(server.run_stdio_async())
+    running = build_server(allow_changes=True) if arguments else server
+    asyncio.run(running.run_stdio_async())
 
 
 if __name__ == "__main__":
