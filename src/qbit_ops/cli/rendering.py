@@ -114,6 +114,7 @@ from qbit_core.shared.selection import (
     torrent_filter_to_dict,
 )
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.cli.usage_errors import hide_magnets
 
 
 class _SafeConsole(Console):
@@ -415,9 +416,10 @@ def print_error(message: str, *, keep_layout: bool = False) -> None:
     """Print an error message on stderr, styled consistently.
 
     The single rendering funnel for every command's error output, so it
-    runs `sanitize_tracker_text` unconditionally: an upstream exception
-    may embed a tracker announce URL or credentials, and callers should
-    not each have to remember to sanitize before calling this. Literal
+    runs `hide_magnets` and `sanitize_tracker_text` unconditionally: an
+    upstream exception may embed a tracker announce URL, a magnet link or
+    credentials, and callers should not each have to remember to sanitize
+    before calling this. Literal
     text for the same reason as `print_notice`: the message can itself
     embed third-party text (a torrent name, a tracker message) that must
     not be interpreted as markup.
@@ -427,6 +429,7 @@ def print_error(message: str, *, keep_layout: bool = False) -> None:
     qbit-ops composes itself on several lines, whose third-party parts
     are already neutralized at composition.
     """
+    message = hide_magnets(message)
     err_console.print(
         _highlighted(
             Text.assemble(

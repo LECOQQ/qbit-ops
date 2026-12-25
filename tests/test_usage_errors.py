@@ -80,6 +80,35 @@ def test_every_command_reading_a_secret_refuses_without_repeating() -> None:
 _URL = f"https://t.example/announce/{_SECRET}"
 _MAGNET = f"magnet:?xt=urn:btih:{'a' * 40}&tr=https%3A%2F%2Ft.example%2F"
 _MAGNET += _SECRET
+# A space typed or pasted inside the name of a link does not end the link.
+_SPACED_MAGNET = f"magnet:?dn=A film&x.pk={_SECRET}"
+
+
+@pytest.mark.parametrize("option", ["--sort", "--state", "--tracker-health"])
+def test_a_refused_option_value_does_not_repeat_a_magnet_link(
+    runner: CliRunner, configure_qbit_backend: Any, option: str
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient())
+
+    result = runner.invoke(app, ["torrents", "list", option, _SPACED_MAGNET])
+
+    assert result.exit_code != ExitCode.SUCCESS, result.output
+    assert option.lstrip("-").partition("-")[0] in result.output.lower()
+    assert _SECRET not in _on_one_line(result.output)
+
+
+@pytest.mark.parametrize("source", ["MAGNET:?xt=x", "magnet:x", "no-such-file"])
+def test_a_message_that_spells_the_magnet_prefix_is_left_whole(
+    runner: CliRunner, configure_qbit_backend: Any, source: str
+) -> None:
+    """The masking of a typed link leaves the forms our own messages show."""
+    configure_qbit_backend(client=FakeQbitClient())
+
+    result = runner.invoke(app, ["torrents", "add", source])
+
+    assert result.exit_code != ExitCode.SUCCESS, result.output
+    assert "magnet:?" in _on_one_line(result.output)
+    assert "redacted" not in result.output
 
 
 @pytest.mark.parametrize(
@@ -97,6 +126,10 @@ _MAGNET += _SECRET
         ["status", f"t.example/announce?passkey={_SECRET}"],
         ["status", f"user:{_SECRET}@t.example"],
         ["status", f"MAGNET:?dn=x&x.pe={_SECRET}"],
+        ["torrents", _SPACED_MAGNET],
+        ["torrents", "list", _SPACED_MAGNET],
+        ["torrents", "list", "--format", _SPACED_MAGNET],
+        ["status", f"magnet:?dn=A film's\ncut&x.pk={_SECRET}"],
     ],
 )
 def test_no_usage_error_repeats_an_address_or_a_magnet_link(
