@@ -1156,6 +1156,41 @@ def test_request_after_login_redirected_to_http_is_refused(
 
 
 @pytest.mark.parametrize(
+    ("location", "shown"),
+    [
+        ("http://u:PART/WORD@h.example/", None),
+        ("http://u:PART#WORD@h.example/", None),
+        ("http://u:PART?WORD@h.example/", None),
+        ("http://u%3APART%40h.example/", None),
+        ("http://u:123/WORD%40h.example/", None),
+        ("http://h.example\\PART", None),
+        ("http://h.example;PART", None),
+        ("http://h.example,PART", None),
+        ("http://h.example PART", None),
+        ("http://PART:/", None),
+        ("http://u:PART@h.example/WORD", "h.example"),
+        ("http://h.example:8080/WORD", "h.example:8080"),
+        ("http://[2001:db8::1]:8080/WORD", "[2001:db8::1]:8080"),
+    ],
+)
+def test_a_refused_redirect_names_only_a_host_read_back(
+    location: str, shown: str | None
+) -> None:
+    """A `Location` whose credentials or path may have slid into the host
+    names no address at all."""
+    adapter, error = _post_through(location, guarded=True)
+
+    assert isinstance(error, _DowngradeRedirectRefused)
+    assert len(adapter.sent) == 1
+    message = str(error)
+    for leaked in ("part", "word", "123"):
+        assert leaked not in message.lower()
+    assert ("example" in message or "db8" in message) == (shown is not None)
+    if shown is not None:
+        assert f" {shown};" in message
+
+
+@pytest.mark.parametrize(
     "location",
     [
         "http://name:fake@[invalid/X?Q=1",  # malformed host
