@@ -623,7 +623,8 @@ def main() -> None:
             "qbit-ops-mcp: unknown argument. The only one is --allow-changes.",
             file=sys.stderr,
         )
-        raise SystemExit(2)
+        # Invalid usage, as every qbit-ops command exits it.
+        raise SystemExit(4)
     quiet_http_logs()
     _stop_password_commands_on_sigterm()
     running = build_server(allow_changes=True) if arguments else server
