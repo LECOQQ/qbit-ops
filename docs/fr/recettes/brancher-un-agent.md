@@ -34,10 +34,11 @@ qbit-ops status
 
 Le serveur lit les mêmes réglages que ces commandes&nbsp;: ne mettez ni votre
 mot de passe ni votre clé d'API dans la configuration du client. `init`
-enregistre la connexion dans vos réglages d'utilisateur, que le serveur lit
-quel que soit l'endroit d'où le client le lance. Une variable exportée dans
-votre shell, ou un `.env` rangé dans un autre dossier, peut ne pas lui
-parvenir.
+enregistre la connexion dans vos réglages d'utilisateur, que le serveur
+retrouve quel que soit l'endroit d'où le client le lance. Un `.env` avec des
+réglages de connexion dans le dossier d'où le client le lance passe devant
+eux. Une variable exportée dans votre shell, ou un `.env` rangé dans un autre
+dossier, peut ne pas parvenir au serveur.
 
 ## 📍 Si le client ne trouve pas la commande
 
@@ -94,7 +95,9 @@ Si le fichier liste déjà d'autres serveurs, ajoutez seulement l'entrée
 Pour vérifier, passez par le bouton **Add files, connectors, and more** de la
 zone de saisie, puis **Connectors** > **Manage connectors**, et choisissez
 `qbit-ops` pour voir ses outils. S'il n'y est pas, lisez
-`mcp-server-qbit-ops.log` dans le dossier `logs` de Claude.
+`mcp-server-qbit-ops.log` dans le dossier des journaux de Claude&nbsp;:
+`~/Library/Logs/Claude` sous macOS, `%APPDATA%\Claude\logs` sous Windows,
+`~/.config/Claude/logs` sous Linux.
 [Documentation MCP](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
 ## 🧠 Codex
@@ -161,7 +164,8 @@ Beaucoup de guides utilisent `.vscode/mcp.json` avec une clé `servers`&nbsp;;
 VS Code renvoie désormais les nouvelles configurations Copilot vers le
 fichier ci-dessus. Pour vérifier, lancez **MCP: List Servers**, puis posez une
 question et dépliez l'appel d'outil dans la conversation.
-[Documentation de VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+[Documentation de VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+et [sa page sur l'ajout d'un serveur](https://code.visualstudio.com/docs/agent-customization/mcp-servers).
 
 ## 🚀 Antigravity CLI
 
@@ -189,7 +193,10 @@ comptes individuels gratuits. Les licences Gemini Code Assist Standard ou
 Enterprise et les clés d'API payantes (Gemini ou Gemini Enterprise Agent
 Platform) le gardent
 ([annonce](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)).
-Le même bloc va dans `~/.gemini/settings.json`
+Le même bloc va dans `~/.gemini/settings.json`. Pour vérifier, lancez `/mcp`
+dans une session&nbsp;: `qbit-ops` y est marqué `CONNECTED`. `gemini mcp list`
+le liste aussi, mais comme déconnecté dans un dossier que vous n'avez pas
+approuvé avec `gemini trust`
 ([documentation](https://geminicli.com/docs/tools/mcp-server/)).
 
 ## ❓ Posez vos questions
