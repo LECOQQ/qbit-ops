@@ -1230,6 +1230,54 @@ def test_sigterm_on_the_mcp_server_leaves_no_command_running(tmp_path):
     _assert_gone(number)
 
 
+_KILL_SENDS_SIGTERM = """\
+import signal
+import subprocess
+
+from qbit_ops.mcp.server import main
+
+kill = subprocess.Popen.kill
+
+
+def kill_then_signal(process):
+    kill(process)
+    signal.raise_signal(signal.SIGTERM)
+
+
+subprocess.Popen.kill = kill_then_signal
+main()
+"""
+
+
+def test_a_second_sigterm_does_not_hang_the_mcp_server(tmp_path):
+    line, pid = _sleeper(tmp_path / "bin")
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=line))
+    server = tmp_path / "server.py"
+    server.write_text(_KILL_SENDS_SIGTERM)
+
+    with subprocess.Popen(
+        [sys.executable, str(server)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ) as process:
+        try:
+            assert process.stdin is not None
+            process.stdin.writelines(
+                json.dumps(sent) + "\n" for sent in _MCP_CALL
+            )
+            process.stdin.flush()
+            number = _started(pid)
+            process.send_signal(signal.SIGTERM)
+            process.wait(timeout=10)
+        finally:
+            process.kill()  # a hung server outlives its closed input
+
+    assert process.returncode == -signal.SIGTERM
+    _assert_gone(number)
+
+
 def _refused_kill(*_) -> None:
     raise PermissionError
 
