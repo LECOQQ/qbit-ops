@@ -71,7 +71,9 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
 
     try:
         client = error_boundary.create_qbit_client(config=config)
-        return collect_status_snapshot(client, host=host)
+        # The synced library alone carries the session's wasted total.
+        snapshot, _ = collect_watched_status(client, host=host)
+        return snapshot
     except Exception as error:
         failure = _classify_recoverable_qbit_failure(error)
         if failure is None:

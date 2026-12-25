@@ -415,6 +415,14 @@ def test_watch_reads_the_list_alone_from_the_reread_interval(
     for line in (*lines, expected):
         del line["generated_at"]
     assert expected["transfers"]["total"] == 1
+    # The torrent list carries no session total: unknown there, never 0.
+    session = expected.pop("session")
+    assert session == {"total_wasted_session": 0}
+    listed = read == "torrents_info"
+    for line in lines:
+        assert line.pop("session") == (
+            {"total_wasted_session": None} if listed else session
+        )
     assert lines == [expected, expected]
 
 

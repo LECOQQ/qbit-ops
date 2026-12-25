@@ -56,6 +56,7 @@ class LibraryStats:
     empty selection, `aggregate_ratio` when nothing was downloaded, and
     the seeding-time median when no torrent reports one. Counters stay
     `0` -- an empty selection is a legitimate answer, not a failure.
+    `wasted_bytes` sums the torrents that list it, `None` when none does.
     """
 
     torrents: int
@@ -70,6 +71,8 @@ class LibraryStats:
     seeding_time_median_seconds: int | None
     oldest_added_at: datetime | None
     newest_added_at: datetime | None
+    wasted_bytes: int | None
+    wasted_unknown_torrents: int
 
 
 @dataclass(frozen=True)
@@ -147,6 +150,7 @@ def aggregate_library_stats(
     sizes = [snapshot.size for snapshot in snapshots]
     seeding_times = _known(snapshot.seeding_time for snapshot in snapshots)
     added_moments = _known(snapshot.added_at for snapshot in snapshots)
+    wasted = _known(snapshot.wasted for snapshot in snapshots)
 
     return LibraryStats(
         torrents=len(snapshots),
@@ -163,6 +167,8 @@ def aggregate_library_stats(
         ),
         oldest_added_at=min(added_moments) if added_moments else None,
         newest_added_at=max(added_moments) if added_moments else None,
+        wasted_bytes=sum(wasted) if wasted or not snapshots else None,
+        wasted_unknown_torrents=len(snapshots) - len(wasted),
     )
 
 
@@ -296,6 +302,8 @@ def stats_report_to_dict(report: TorrentStatsReport) -> dict[str, Any]:
             ),
             "oldest_added_at": _isoformat(report.library.oldest_added_at),
             "newest_added_at": _isoformat(report.library.newest_added_at),
+            "wasted_bytes": report.library.wasted_bytes,
+            "wasted_unknown_torrents": report.library.wasted_unknown_torrents,
         },
         "instance": (
             None
