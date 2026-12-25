@@ -296,6 +296,11 @@ def _count(torrent: Any, field_name: str) -> int | None:
     return None if value is None or value < 0 else value
 
 
+def listed_seed_count(torrent: Any) -> int | None:
+    """Read `num_complete` as listed, seeders seen among peers included."""
+    return _count(torrent, "num_complete")
+
+
 def swarm_seed_count(torrent: Any) -> int | None:
     """Read the listed seeder count, or `None` when no tracker is configured.
 
@@ -305,7 +310,7 @@ def swarm_seed_count(torrent: Any) -> int | None:
     """
     if _integer(torrent, "trackers_count") == 0:
         return None
-    return _count(torrent, "num_complete")
+    return listed_seed_count(torrent)
 
 
 def _ratio(torrent: Any, field_name: str) -> float | None:

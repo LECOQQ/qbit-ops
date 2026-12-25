@@ -1268,6 +1268,18 @@ _NO_SEED = {"num_seeds": 0, "num_complete": 0}
             {**_NO_SEED, "availability": 0.0},
             id="one_failing_one_silent",
         ),
+        pytest.param(
+            [],
+            "connected",
+            {"num_seeds": 0, "num_leechs": 2, "trackers_count": 0},
+            id="no_tracker_and_no_swarm_count",
+        ),
+        pytest.param(
+            [],
+            "connected",
+            {"num_seeds": 0, "num_complete": 3, "trackers_count": 0},
+            id="no_tracker_and_a_listed_seed",
+        ),
     ],
 )
 def test_an_absent_swarm_proves_no_missing_piece(
@@ -1316,6 +1328,12 @@ def test_a_failed_tracker_read_proves_no_missing_piece() -> None:
     [
         pytest.param(
             [_CONTACTING], "connected", {"num_leechs": 2}, id="a_peer"
+        ),
+        pytest.param(
+            [],
+            "connected",
+            {"num_leechs": 2, "trackers_count": 0},
+            id="a_peer_and_no_tracker",
         ),
         pytest.param(
             [_failing("down"), _WORKING], "connected", {}, id="a_tracker"
