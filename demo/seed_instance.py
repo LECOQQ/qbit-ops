@@ -12,12 +12,19 @@ state if they drifted.
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 import qbittorrentapi
-from _demo_support import SeedError, assert_demo_host, wait_for_webui
+from _demo_support import (
+    SEEDER_CONTAINER_NAME,
+    SeedError,
+    assert_demo_host,
+    wait_for_webui,
+)
 from dotenv import dotenv_values
 from generate_fixtures import DOWNLOADS_DIR, Fixture, load_fixtures
 
@@ -67,6 +74,41 @@ def _ensure_categories(
             client.torrents_create_category(name=category)
 
 
+def _create_payloads(fixtures: list[Fixture]) -> None:
+    """Create the completed fixtures' files on the seeder's volume.
+
+    The volume is a tmpfs, mounted only while a container uses it, so it
+    is filled from inside the running seeder. The transfer fixture has
+    real bytes to copy; the others are sparse files of zeros.
+    """
+    for fixture in fixtures:
+        if not fixture.has_payload:
+            continue
+        target = f"/downloads/{fixture.file_name}"
+        command = (
+            ["cp", "-n", f"/fixtures/{fixture.file_name}", target]
+            if fixture.transfer_demo
+            else ["truncate", "-s", str(fixture.size), target]
+        )
+        try:
+            subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    "--user",
+                    f"{os.getuid()}:{os.getgid()}",
+                    SEEDER_CONTAINER_NAME,
+                    *command,
+                ],
+                check=True,
+            )
+        except (subprocess.CalledProcessError, FileNotFoundError) as error:
+            raise SeedError(
+                f"{fixture.name}: could not create its file in "
+                f"{SEEDER_CONTAINER_NAME!r} ({error})"
+            ) from error
+
+
 def _add_missing(
     client: qbittorrentapi.Client, fixtures: list[Fixture]
 ) -> None:
@@ -74,11 +116,14 @@ def _add_missing(
     for fixture in fixtures:
         if fixture.info_hash in present:
             continue
+        # Never hash a sparse file: reading its holes on a tmpfs
+        # allocates them in memory.
         client.torrents_add(
             torrent_files=fixture.torrent_path.read_bytes(),
             save_path="/downloads",
             category=fixture.category,
             use_auto_torrent_management=False,
+            is_skip_checking=fixture.has_payload and not fixture.transfer_demo,
         )
     _wait_for_hashes(client, [f.info_hash for f in fixtures])
 
@@ -159,6 +204,7 @@ def main() -> None:
 
     fixtures = load_fixtures()
     _ensure_categories(client, fixtures)
+    _create_payloads(fixtures)
     _add_missing(client, fixtures)
 
     print(f"\n{'HASH':10} {'STATE':12} {'CATEGORY':10} NAME")

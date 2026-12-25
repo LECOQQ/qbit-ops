@@ -9,6 +9,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# Must match the `qbittorrent` service's `container_name` in compose.yml.
+SEEDER_CONTAINER_NAME = "qbit-ops-demo"
+
 
 class SeedError(RuntimeError):
     """Raised when a disposable demo qBittorrent instance misbehaves."""
