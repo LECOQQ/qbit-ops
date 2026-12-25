@@ -24,7 +24,11 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, InputRequiredResult
 
-from qbit_core.config import ANY_CREDENTIALS, HOST_VARIABLE
+from qbit_core.config import (
+    ANY_CREDENTIALS,
+    HOST_VARIABLE,
+    PASSWORD_COMMAND_VARIABLE,
+)
 from qbit_core.errors import (
     InvalidInputError,
     QbitAuthenticationError,
@@ -199,10 +203,25 @@ def _answer(tool: Callable[..., Any], **kwargs: Any) -> Any:
     programming error stays internal.
     """
     from qbit_ops.app_services import classify_recoverable_qbit_failure
-    from qbit_ops.config import ConfigError, describe_config_error
+    from qbit_ops.config import (
+        ConfigError,
+        PasswordCommandError,
+        describe_config_error,
+    )
 
     try:
         return _call(tool, **kwargs)
+    except PasswordCommandError:
+        # The command is not run again in this process. Its program and its
+        # file are local paths too.
+        reason = describe_config_error(
+            ConfigError(
+                f"{PASSWORD_COMMAND_VARIABLE} gave no password, and this "
+                "server does not run it again. Once the password manager "
+                "answers, restart this server. On the machine that runs it, "
+                "'qbit-ops doctor' says what failed."
+            )
+        )
     except ConfigError:
         # The text of the error holds local paths, which stay on the machine.
         reason = describe_config_error(

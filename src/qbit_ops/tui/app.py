@@ -80,6 +80,7 @@ from qbit_ops.config import (
     WithheldCredentialsError,
     collect_masking_sources,
     describe_connection_config_source,
+    forget_failed_password_commands,
     get_user_env_file,
     keep_other_lines,
     load_qbit_config,
@@ -2241,6 +2242,8 @@ class QbitOpsTuiApp(App[None]):
             host = load_qbit_config(apply_settings=False).host
         except (ConfigError, OSError):
             host = config.host
+        # Saving is how the user asks again, a failed command with it.
+        forget_failed_password_commands()
         self.controller.reset_connection(host)
         # The instance-wide category/tag read is otherwise a one-shot
         # latch (`_instance_lists_requested`'s own docstring): reopen
