@@ -1131,3 +1131,58 @@ def test_highlighting_and_styles_are_kept_on_a_coloured_console(
     # Both table titles keep Rich's italic title style.
     assert out.count("\x1b[3m") == 2
     assert "\x1b[1;36mName" in out
+
+
+# --- 12: a reader that closes the pipe leaves no trace --------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["torrents", "list", "--format", "lines"],
+        ["torrents", "list", "--format", "csv"],
+        ["torrents", "list", "--format", "json"],
+        ["torrents", "list", "--format", "jsonl"],
+        ["status", "--watch", "--format", "jsonl"],
+    ],
+    ids=["lines", "csv", "json", "jsonl", "watch"],
+)
+@pytest.mark.parametrize("torrents", [1, 2_000], ids=["short", "long"])
+def test_a_closed_pipe_ends_the_command_without_a_word(
+    tmp_path: Path, argv: list[str], torrents: int
+) -> None:
+    script = (
+        "import sys\n"
+        "from qbit_ops.cli import error_boundary\n"
+        "from qbit_ops.cli.app import app\n"
+        "from tests.support import FakeQbitClient, make_config, make_torrent\n"
+        "client = FakeQbitClient(torrents=[\n"
+        "    make_torrent(hash=f'{number:040x}')\n"
+        f"    for number in range({torrents})\n"
+        "])\n"
+        "error_boundary.create_qbit_client = lambda **_: client\n"
+        "error_boundary.load_qbit_config = make_config\n"
+        "app(sys.argv[1:])\n"
+    )
+    root = Path(__file__).resolve().parent.parent
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", script, *argv],
+            stdout=writer,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "PYTHONPATH": os.pathsep.join([str(root), str(root / "src")]),
+                "HOME": str(tmp_path),
+                "XDG_CONFIG_HOME": str(tmp_path),
+            },
+        )
+    finally:
+        os.close(writer)
+
+    assert (result.returncode, result.stderr) == (1, "")
