@@ -46,6 +46,7 @@ APP_ENV_FILE_VARIABLE = "QBIT_OPS_ENV_FILE"
 APP_CONFIG_DIR = "qbit-ops"
 _COMMAND_TIMEOUT_SECONDS = 30
 _COMMAND_OUTPUT_LIMIT = 64 * 1024
+_KILL_WAIT_SECONDS = 5
 # What `cmd.exe`, which reads the arguments of a batch file again, acts on.
 _CMD_CHARACTERS = frozenset('&|<>^%!"\r\n')
 # The only names a working-directory `.env` may set.
@@ -358,8 +359,9 @@ def stop_password_commands() -> None:
     with _running_lock:
         _leaving = True
         for process, done in _running.items():
-            process.kill()
             done.set()
+            with suppress(OSError):
+                process.kill()
 
 
 # A read abandoned on a thread would otherwise leave its command running.
@@ -500,8 +502,10 @@ def _run_password_command(command: str) -> str:
         ) from None
     finally:
         if process.poll() is None:
-            process.kill()
-            process.wait()
+            # The system may refuse the kill, or not act on it.
+            with suppress(OSError, subprocess.TimeoutExpired):
+                process.kill()
+                process.wait(_KILL_WAIT_SECONDS)
         with _running_lock:
             del _running[process]
     return _printed_line(program, process.returncode, output)

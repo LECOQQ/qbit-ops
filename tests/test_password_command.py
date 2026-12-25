@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -1094,6 +1095,66 @@ def _recorded(monkeypatch) -> list[subprocess.Popen]:
 
     monkeypatch.setattr(config.subprocess, "Popen", recorded)
     return started
+
+
+def _refused_kill(*_) -> None:
+    raise PermissionError
+
+
+def _ignored_kill(*_) -> None:
+    """A kill that changes nothing, as on a process the system holds."""
+
+
+@pytest.mark.parametrize(
+    "kill", [_refused_kill, _ignored_kill], ids=["refused", "ignored"]
+)
+def test_a_command_that_cannot_be_killed_still_times_out(
+    tmp_path, monkeypatch, kill
+):
+    monkeypatch.setattr(config, "_COMMAND_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(config, "_KILL_WAIT_SECONDS", 0.2)
+    real_kill = subprocess.Popen.kill
+    monkeypatch.setattr(subprocess.Popen, "kill", kill)
+    started = _recorded(monkeypatch)
+    line, _ = _sleeper(tmp_path / "bin")
+    begun = time.monotonic()
+
+    try:
+        with pytest.raises(ConfigError, match="did not finish"):
+            config._run_password_command(line)
+        assert time.monotonic() - begun < 10
+        assert config._running == {}
+    finally:
+        for process in started:
+            real_kill(process)
+            process.wait()
+
+
+def test_a_refused_kill_stops_neither_the_other_commands_nor_the_wait(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(config, "_KILL_WAIT_SECONDS", 0.2)
+    started = _recorded(monkeypatch)
+
+    # Two threads past `with_password`, which runs one command at a time.
+    with ThreadPoolExecutor(2) as pool:
+        runs, numbers = [], []
+        try:
+            for name in ("first", "second"):
+                line, pid = _sleeper(tmp_path / name)
+                runs.append(pool.submit(config._run_password_command, line))
+                numbers.append(_started(pid))
+            monkeypatch.setattr(started[0], "kill", _refused_kill)
+
+            config.stop_password_commands()
+
+            for run in runs:
+                with pytest.raises(ConfigError, match="qbit-ops is quitting"):
+                    run.result(timeout=5)
+            _assert_gone(numbers[1])
+        finally:
+            for process in started:
+                type(process).kill(process)
 
 
 @pytest.mark.parametrize(
