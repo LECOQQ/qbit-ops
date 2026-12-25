@@ -214,6 +214,9 @@ class QbitModal(ModalScreen[None]):
         self._render_hints(self)
 
     def dismiss(self, result: None = None) -> AwaitComplete:
+        # A second press can be handled after the window has left.
+        if self not in self.app.screen_stack:
+            return AwaitComplete.nothing()
         # Textual pops the top screen, not this one, and a press handled
         # late can find the help opened over this window.
         cast("QbitOpsTuiApp", self.app)._close_help(self)
