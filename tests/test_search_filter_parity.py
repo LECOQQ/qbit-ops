@@ -28,7 +28,7 @@ from typer.testing import CliRunner
 
 from qbit_core.shared.parsers import parse_duration
 from qbit_core.shared.selection import (
-    INSPECTION_ONLY_FILTER_FIELDS,
+    TRACKER_DATA_FILTER_FIELDS,
     TorrentFilter,
 )
 from qbit_ops.cli.app import app
@@ -137,9 +137,6 @@ FILTER_MATRIX: dict[str, FilterCase] = {
         {"seeding_time": 86_400 * 30},
         {"seeding_time": 60},
     ),
-    "swarm_seeds": FilterCase(
-        ("--seeds-max", "3"), {"num_complete": 1}, {"num_complete": -1}
-    ),
     "added": FilterCase(
         ("--older-than", "365d"),
         {"added_on": 1_600_000_000},
@@ -166,7 +163,7 @@ FILTER_MATRIX: dict[str, FilterCase] = {
 def _composable_fields() -> set[str]:
     """Every `TorrentFilter` field a caller may compose with `search`."""
     return {field.name for field in dataclasses.fields(TorrentFilter)} - set(
-        INSPECTION_ONLY_FILTER_FIELDS
+        TRACKER_DATA_FILTER_FIELDS
     )
 
 
@@ -182,10 +179,10 @@ def test_the_matrix_covers_every_composable_filter() -> None:
     assert set(FILTER_MATRIX) == _composable_fields()
 
 
-def test_the_matrix_never_covers_an_inspection_only_field() -> None:
+def test_the_matrix_never_covers_a_tracker_data_field() -> None:
     """Those are refused, not filtered -- proving them here would assert
     the opposite of their contract."""
-    assert not set(FILTER_MATRIX) & set(INSPECTION_ONLY_FILTER_FIELDS)
+    assert not set(FILTER_MATRIX) & set(TRACKER_DATA_FILTER_FIELDS)
 
 
 # --- the filters form reads a relative window as the options do --------------

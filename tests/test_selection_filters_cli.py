@@ -10,6 +10,7 @@ import io
 import json
 import re
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from typer.main import get_command
@@ -18,6 +19,10 @@ from typer.testing import CliRunner
 from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
+from tests.compatibility._captured_loader import (
+    discover_matrix_ids,
+    load_captured_fixtures,
+)
 from tests.support import FakeQbitClient, make_torrent
 
 TORRENT_A = "a" * 40
@@ -1488,13 +1493,45 @@ def test_inspect_orders_its_results_by_name(
 # --- seeders in the swarm ---------------------------------------------------
 
 
-def _swarm() -> FakeQbitClient:
+_ANNOUNCE = "http://tracker.example:6969/announce"
+_OTHER_ANNOUNCE = "http://backup.example/announce"
+# Peers only: a tracker is configured and has reported nothing.
+SILENT = "d" * 40
+
+
+def _tracker(seeds: object, url: str = _ANNOUNCE) -> dict[str, object]:
+    return {"url": url, "status": 2, "num_seeds": seeds}
+
+
+_PSEUDO = tuple(
+    _tracker(0, f"** [{name}] **") for name in ("DHT", "PeX", "LSD")
+)
+
+
+def _swarm(*, embeds: bool = False) -> FakeQbitClient:
+    # qBittorrent never lists -1: without a report it lists the seeders
+    # it has seen among its peers, often 0.
+    seen = {
+        REAL_A: ("Common", 40, [_tracker(40)]),
+        REAL_B: ("Rare", 1, [_tracker(1)]),
+        ORPHAN: ("Unreported", 0, []),
+        SILENT: ("Silent", 0, [_tracker(-1)]),
+    }
     return FakeQbitClient(
         torrents=[
-            make_torrent(hash=REAL_A, name="Common", num_complete=40),
-            make_torrent(hash=REAL_B, name="Rare", num_complete=1),
-            make_torrent(hash=ORPHAN, name="Unreported", num_complete=-1),
-        ]
+            make_torrent(
+                hash=torrent_hash,
+                name=name,
+                num_complete=seeds,
+                trackers_count=len(trackers),
+            )
+            for torrent_hash, (name, seeds, trackers) in seen.items()
+        ],
+        trackers_by_hash={
+            torrent_hash: trackers
+            for torrent_hash, (_, _, trackers) in seen.items()
+        },
+        include_trackers_supported=embeds,
     )
 
 
@@ -1524,12 +1561,14 @@ def test_the_listing_renders_an_unreported_count_as_unknown(
     assert {t["name"]: t["swarm_seeds"] for t in listed} == {
         "Common": 40,
         "Rare": 1,
+        "Silent": 0,
         "Unreported": None,
     }
     rows = csv.DictReader(io.StringIO(run("--format", "csv")))
     assert {row["name"]: row["swarm_seeds"] for row in rows} == {
         "Common": "40",
         "Rare": "1",
+        "Silent": "0",
         "Unreported": "",
     }
     lines = run("--sort", "seeds", "--desc").splitlines()
@@ -1538,10 +1577,10 @@ def test_the_listing_renders_an_unreported_count_as_unknown(
     ordered = [
         name
         for line in lines
-        for name in ("Common", "Rare", "Unreported")
+        for name in ("Common", "Rare", "Silent", "Unreported")
         if name in line
     ]
-    assert ordered == ["Common", "Rare", "Unreported"]
+    assert ordered == ["Common", "Rare", "Silent", "Unreported"]
     assert "unknown" in next(line for line in lines if "Unreported" in line)
 
 
@@ -1623,3 +1662,222 @@ def test_every_selecting_command_reads_the_seeder_bounds(
     assert result.exit_code in (ExitCode.ERROR, ExitCode.INVALID_USAGE)
     assert "seeder count 'several'" in " ".join(result.output.split())
     assert calls == []
+
+
+# --- a seeder bound needs a tracker report ----------------------------------
+
+
+def _captured(matrix_id: str, name: str) -> Any:
+    return next(
+        fixture.payload
+        for fixture in load_captured_fixtures(matrix_id)
+        if fixture.name == name
+    )
+
+
+@pytest.mark.parametrize("embeds", [True, False])
+@pytest.mark.parametrize("tracked", [False, True], ids=["as-is", "silent"])
+@pytest.mark.parametrize("matrix_id", discover_matrix_ids())
+def test_deleting_rare_torrents_spares_every_captured_payload(
+    runner: CliRunner,
+    configure_qbit_backend,
+    matrix_id: str,
+    tracked: bool,
+    embeds: bool,
+) -> None:
+    """Each capture lists `num_complete: 0` and no tracker report,
+    with no tracker at all or with one that has not answered yet."""
+    torrent = dict(_captured(matrix_id, "torrent_complete"))
+    trackers: list = []
+    if tracked:
+        trackers = _captured(matrix_id, "trackers_tracked_torrent")
+        torrent["trackers_count"] = 1
+    client = FakeQbitClient(
+        torrents=[torrent],
+        trackers_by_hash={torrent["hash"]: trackers},
+        include_trackers_supported=embeds,
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [
+            "torrents",
+            "delete",
+            "--seeds-max",
+            "0",
+            "--with-data",
+            "--no-dry-run",
+            "--yes",
+        ],
+    )
+
+    assert result.exit_code == ExitCode.NO_MATCH, result.output
+    assert client.deleted_hashes == []
+
+
+@pytest.mark.parametrize("embeds", [True, False])
+@pytest.mark.parametrize(
+    ("trackers", "count", "retained"),
+    [
+        ([_tracker(0)], 1, True),
+        ([_tracker(0), _tracker(-1, _OTHER_ANNOUNCE)], 2, True),
+        ([_tracker(-1), _tracker(-1, _OTHER_ANNOUNCE)], 2, False),
+        ([*_PSEUDO, _tracker(-1)], 1, False),
+        ([*_PSEUDO], 1, False),
+        ([{"url": _ANNOUNCE, "status": 2}], 1, False),
+        ([_tracker(None)], 1, False),
+        ([_tracker("0")], 1, False),
+        ([_tracker(False)], 1, False),
+        ([_tracker(0)], None, True),
+        ([_tracker(0)], 0, False),
+    ],
+    ids=[
+        "reported-zero",
+        "one-of-two-reported",
+        "none-of-two-reported",
+        "pseudo-zeros-and-silent-tracker",
+        "pseudo-zeros-only",
+        "count-missing",
+        "count-null",
+        "count-text",
+        "count-boolean",
+        "trackers-count-missing",
+        "trackers-count-zero",
+    ],
+)
+def test_a_seeder_bound_keeps_only_a_reported_torrent(
+    runner: CliRunner,
+    configure_qbit_backend,
+    trackers: list,
+    count: int | None,
+    retained: bool,
+    embeds: bool,
+) -> None:
+    fields = {} if count is None else {"trackers_count": count}
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent(name="Film", num_complete=0, **fields)],
+            trackers_by_hash={make_torrent()["hash"]: trackers},
+            include_trackers_supported=embeds,
+        )
+    )
+
+    assert _names(runner, "--seeds-max", "0") == ["Film"] * retained
+
+
+def _targets(client: FakeQbitClient) -> set[str]:
+    """Every hash a mutation was sent for."""
+    batches = [
+        *client.paused_hashes,
+        *(hashes for hashes, _ in client.deleted_hashes),
+    ]
+    return {value for batch in batches for value in batch} | {
+        call[0]
+        for calls in (
+            client.added_trackers,
+            client.edited_trackers,
+            client.removed_trackers,
+        )
+        for call in calls
+    }
+
+
+@pytest.mark.parametrize("embeds", [True, False])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["torrents", "pause"],
+        ["torrents", "delete", "--with-data", "--yes"],
+        [
+            "trackers",
+            "add-if-present",
+            "--source",
+            _ANNOUNCE,
+            "--target",
+            "http://new.example/announce",
+            "--yes",
+        ],
+        [
+            "trackers",
+            "replace",
+            "--source",
+            _ANNOUNCE,
+            "--target",
+            "http://new.example/announce",
+            "--yes",
+        ],
+        ["trackers", "remove", "--tracker", _ANNOUNCE, "--yes"],
+    ],
+    ids=["pause", "delete", "add-if-present", "replace", "remove"],
+)
+def test_a_mutation_bounded_on_seeders_targets_reported_torrents_only(
+    runner: CliRunner,
+    configure_qbit_backend,
+    argv: list[str],
+    embeds: bool,
+) -> None:
+    client = _swarm(embeds=embeds)
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, [*argv, "--no-dry-run", "--seeds-max", "3"])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert _targets(client) == {REAL_B}
+
+
+@pytest.mark.parametrize("embeds", [True, False])
+def test_every_report_bounded_on_seeders_covers_reported_torrents_only(
+    runner: CliRunner, configure_qbit_backend, embeds: bool
+) -> None:
+    configure_qbit_backend(client=_swarm(embeds=embeds))
+
+    def read(*argv: str) -> dict:
+        result = runner.invoke(
+            app, [*argv, "--seeds-max", "3", "--format", "json"]
+        )
+        return json.loads(result.stdout)
+
+    assert _inspect_names(runner, "--seeds-max", "3") == ["Rare"]
+    assert read("torrents", "stats")["library"]["torrents"] == 1
+    assert read("trackers", "status")["matched_torrents"] == 1
+    listed = read("trackers", "list")["trackers"]
+    assert [tracker["torrent_count"] for tracker in listed] == [1]
+
+
+def test_a_failed_tracker_lookup_is_never_a_report(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    client = _swarm()
+    client.tracker_error_hashes = {REAL_B}
+    configure_qbit_backend(client=client)
+
+    listing = runner.invoke(app, ["torrents", "list", "--seeds-max", "3"])
+    status = runner.invoke(
+        app, ["trackers", "status", "--seeds-min", "0", "--format", "json"]
+    )
+
+    # A listing bounded on a tracker answer fails loudly, never partially.
+    assert listing.exit_code != ExitCode.SUCCESS, listing.output
+    report = json.loads(status.stdout)
+    assert report["matched_torrents"] == 1
+    assert report["collection_errors"] == 1
+
+
+@pytest.mark.parametrize(
+    "options",
+    [[], ["--sort", "seeds"]],
+    ids=["no-filter", "sorted"],
+)
+def test_reading_the_seeder_count_costs_no_tracker_lookup(
+    runner: CliRunner, configure_qbit_backend, options: list[str]
+) -> None:
+    client = _swarm()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["torrents", "list", *options])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert client.torrents_info_calls == 1
+    assert client.torrents_trackers_calls == 0
+    assert not client.calls[0][2].get("include_trackers")

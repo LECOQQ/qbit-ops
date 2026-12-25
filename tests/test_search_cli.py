@@ -13,7 +13,7 @@ import json
 import pytest
 from typer.testing import CliRunner
 
-from qbit_core.shared.selection import INSPECTION_ONLY_FILTER_FIELDS
+from qbit_core.shared.selection import TRACKER_DATA_FILTER_FIELDS
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from tests.support import FakeQbitClient, make_torrent
@@ -264,31 +264,30 @@ def test_search_exits_no_match_on_zero_hits(
     assert result.exit_code == ExitCode.NO_MATCH
 
 
-# --- INSPECTION_ONLY_FILTER_FIELDS: refused before any API call -----------
+# --- TRACKER_DATA_FILTER_FIELDS: refused before any API call --------------
 
-_CLI_INSPECTION_ONLY_FILTER_ARGV: dict[str, list[str]] = {
+_CLI_TRACKER_DATA_FILTER_ARGV: dict[str, list[str]] = {
     "trackers": ["--tracker", "tracker.example"],
     "trackers_excluded": ["--exclude-tracker", "tracker.example"],
     "tracker_health": ["--tracker-health", "healthy"],
     "unregistered": ["--unregistered"],
+    "swarm_seeds": ["--seeds-max", "0"],
 }
 
 
-def test_cli_inspection_only_filter_samples_cover_every_field() -> None:
+def test_cli_tracker_data_filter_samples_cover_every_field() -> None:
     """Non-vacuity: the parametrized test below must exercise every field
-    `INSPECTION_ONLY_FILTER_FIELDS` names, driven by the constant --
+    `TRACKER_DATA_FILTER_FIELDS` names, driven by the constant --
     never a hand-copied subset that could silently stop tracking it."""
-    assert set(_CLI_INSPECTION_ONLY_FILTER_ARGV) == set(
-        INSPECTION_ONLY_FILTER_FIELDS
-    )
+    assert set(_CLI_TRACKER_DATA_FILTER_ARGV) == set(TRACKER_DATA_FILTER_FIELDS)
 
 
 @pytest.mark.parametrize(
     ("field_name", "argv_fragment"),
-    sorted(_CLI_INSPECTION_ONLY_FILTER_ARGV.items()),
+    sorted(_CLI_TRACKER_DATA_FILTER_ARGV.items()),
     ids=lambda value: value if isinstance(value, str) else "argv",
 )
-def test_search_rejects_every_inspection_only_filter(
+def test_search_rejects_every_tracker_data_filter(
     runner: CliRunner,
     configure_qbit_backend,
     field_name: str,

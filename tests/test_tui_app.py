@@ -6753,12 +6753,17 @@ async def test_sort_screen_exposes_every_declared_sort_option() -> None:
             assert f"sort-{field.value}-desc" in ids
 
 
-async def test_the_torrents_table_shows_sorts_and_filters_on_seeders() -> None:
+async def test_the_torrents_table_shows_and_sorts_on_seeders() -> None:
     client = FakeQbitClient(
         torrents=[
             make_torrent(hash="a" * 40, name="Common", num_complete=40),
             make_torrent(hash="b" * 40, name="Rare", num_complete=1),
-            make_torrent(hash="c" * 40, name="Unreported", num_complete=-1),
+            make_torrent(
+                hash="c" * 40,
+                name="Unreported",
+                num_complete=0,
+                trackers_count=0,
+            ),
         ]
     )
     app = _app(client)
@@ -6780,21 +6785,6 @@ async def test_the_torrents_table_shows_sorts_and_filters_on_seeders() -> None:
         ]
         assert _visible_names(app) == ["Common", "Rare", "Unreported"]
         assert seeds == ["40", "1", "unknown"]
-
-        await pilot.press("f")
-        await pilot.pause()
-        app.screen.query_one("#f-seeds_max", Input).value = "3"
-        await _apply_filters_and_close(app, pilot)
-
-        assert _visible_names(app) == ["Rare"]
-
-        await pilot.press("f")
-        await pilot.pause()
-        assert app.screen.query_one("#f-seeds_max", Input).value == "3"
-
-        await pilot.press("escape")
-        await pilot.pause()
-        assert not isinstance(app.screen, SortScreen)
 
 
 async def test_sorting_makes_zero_qbittorrent_api_calls() -> None:

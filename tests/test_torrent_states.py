@@ -426,10 +426,14 @@ def test_captured_payloads_fill_every_list_field(capture: Path) -> None:
     absent = {name for name in _LIST_FIELDS if getattr(snapshot, name) is None}
     assert snapshot.never_seen_complete is True
     # qBittorrent 4.x has no `has_metadata`. A complete torrent reports an
-    # availability of -1, and an empty `download_path`.
-    assert absent == {"seen_complete_at", "availability", "download_path"} | (
-        {"has_metadata"} if capture.parent.name < "qbit-5" else set()
-    )
+    # availability of -1, and an empty `download_path`. The captured one
+    # has no tracker, so no swarm seeder count.
+    assert absent == {
+        "seen_complete_at",
+        "availability",
+        "download_path",
+        "swarm_seeds",
+    } | ({"has_metadata"} if capture.parent.name < "qbit-5" else set())
 
 
 def test_the_captures_are_found() -> None:

@@ -52,6 +52,7 @@ from qbit_core.qbit.fields import (
 )
 from qbit_core.qbit.protocols import QbitBulkTorrentMutator
 from qbit_core.shared.inspection import (
+    has_seed_report,
     read_trackers_with_discovery,
     select_and_inspect,
 )
@@ -63,8 +64,8 @@ from qbit_core.shared.search import (
 )
 from qbit_core.shared.selection import (
     EMPTY_TORRENT_FILTER,
-    INSPECTION_ONLY_FILTER_FIELDS,
     STATE_FILTER_VALUES,
+    TRACKER_DATA_FILTER_FIELDS,
     InvalidTorrentSelectorError,
     ListedHash,
     Range,
@@ -365,9 +366,9 @@ def select_torrents(
     """Select torrents by structured filter criteria.
 
     Loads once via `torrents_info()` and applies every cheap filter
-    first. A tracker filter reads the trackers from that same call
-    (`select_and_inspect`), with one `torrents_trackers()` per surviving
-    candidate only on a server that does not embed them.
+    first. A tracker filter or a seeder bound reads the trackers from that
+    same call (`select_and_inspect`), with one `torrents_trackers()` per
+    surviving candidate only on a server that does not embed them.
     `on_progress` reports real progress over the candidates.
 
     Returns the selection plus, when the INSPECT stage ran, the active
@@ -476,14 +477,17 @@ def matches_tracker_health(
 ) -> bool:
     """Apply the criteria on tracker answers to one inspected torrent.
 
-    Runs after INSPECT, in memory: `--tracker-health` and
-    `--unregistered`. A torrent with no verdict -- lookup failed, or no
-    endpoint reported -- matches neither: knowing nothing about a
-    torrent must never be enough to pause it.
+    Runs after INSPECT, in memory: the report a seeder bound needs,
+    `--tracker-health` and `--unregistered`. A torrent with no verdict
+    -- lookup failed, or no endpoint reported -- matches none of them:
+    knowing nothing about a torrent must never be enough to pause it.
 
     `--unregistered` judges every tracker of the torrent, or only the
     named ones when `--tracker` is given.
     """
+    if not filters.swarm_seeds.is_unset and not has_seed_report(raw_trackers):
+        return False
+
     if not filters.tracker_health and not filters.unregistered:
         return True
 
@@ -520,14 +524,13 @@ def select_torrents_from_items(
 
     Never calls the qBittorrent API -- for callers re-applying filters to
     an already-fetched snapshot. Cannot resolve any
-    `INSPECTION_ONLY_FILTER_FIELDS` criterion (each needs the torrent's
-    trackers); clear them with `without_inspection_criteria` and use
-    `select_torrents` instead when one is required.
+    `TRACKER_DATA_FILTER_FIELDS` criterion (each needs the torrent's
+    trackers); use `select_torrents` instead when one is required.
     """
     if filters.requires_inspection:
         raise ValueError(
             "select_torrents_from_items cannot resolve a tracker-derived "
-            f"filter ({', '.join(INSPECTION_ONLY_FILTER_FIELDS)}) without a "
+            f"filter ({', '.join(TRACKER_DATA_FILTER_FIELDS)}) without a "
             "qBittorrent client; use select_torrents instead."
         )
 
@@ -548,7 +551,7 @@ def search_torrents(
     """Search torrents by name, ranked -- a cul-de-sac, never a selector.
 
     Rejects a query that is blank or normalizes to blank, and any
-    `INSPECTION_ONLY_FILTER_FIELDS` filter, before any qBittorrent call
+    `TRACKER_DATA_FILTER_FIELDS` filter, before any qBittorrent call
     (see "Finding a torrent by name" in `docs/COMMANDS.md`). Costs
     exactly one `torrents_info()`: filters are applied via
     `select_torrents_from_items`, never `select_torrents`, whose
@@ -557,7 +560,7 @@ def search_torrents(
     """
     validate_search_query(query)
     if filters.requires_inspection:
-        fields = ", ".join(INSPECTION_ONLY_FILTER_FIELDS)
+        fields = ", ".join(TRACKER_DATA_FILTER_FIELDS)
         raise InvalidInputError(
             "Searching by name does not support tracker-derived filters "
             f"({fields}); use select_torrents for those criteria instead.",

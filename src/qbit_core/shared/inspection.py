@@ -37,7 +37,7 @@ dependency on `features/`.
 """
 
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from qbit_core.qbit.fields import (
@@ -51,6 +51,7 @@ from qbit_core.shared.selection import (
     Selection,
     SelectionRequest,
     select_from_items,
+    without_inspection_criteria,
 )
 from qbit_core.shared.torrent_states import TorrentSnapshot
 
@@ -111,6 +112,40 @@ class Inspection:
     def lookup_failures(self) -> int:
         """Count torrents whose tracker lookup failed and was tolerated."""
         return sum(1 for torrent in self.torrents if torrent.lookup_failed)
+
+
+def has_seed_report(raw_trackers: Iterable[Any]) -> bool:
+    """Return whether a real tracker has reported a seeder count.
+
+    A silent tracker sends `-1`; the DHT, PeX and LSD entries send 0
+    without being a report.
+    """
+    return any(
+        not is_pseudo_tracker_marker(get_field_as_string(tracker, "url"))
+        # `type`, not `isinstance`: a boolean is not a count.
+        and type(seeds := get_optional_field(tracker, "num_seeds")) is int
+        and seeds >= 0
+        for tracker in raw_trackers
+    )
+
+
+def _drop_unreported(inspection: Inspection) -> Inspection:
+    """Drop the torrents whose trackers answered with no seeder report.
+
+    A tolerated lookup failure stays, flagged, for the caller to count.
+    """
+    kept = tuple(
+        torrent
+        for torrent in inspection.torrents
+        if torrent.lookup_failed or has_seed_report(torrent.raw_trackers)
+    )
+    return Inspection(
+        selection=replace(
+            inspection.selection,
+            matched=tuple(torrent.snapshot for torrent in kept),
+        ),
+        torrents=kept,
+    )
 
 
 def read_item_trackers(reader: Any, item: Any) -> tuple[Any, ...]:
@@ -313,11 +348,12 @@ def select_and_inspect(
     valid, if trackers-less, `torrents_info()` result) feeds SELECT as
     usual, and INSPECT falls back to `torrents_trackers()` per torrent.
 
-    A request whose filters need tracker data is rejected: narrowing on
-    a tracker host is an interpretation of the inspection result, so it
-    belongs to the caller, after this returns.
+    A request whose filters narrow on a tracker is rejected: that is an
+    interpretation of the inspection result, so it belongs to the
+    caller, after this returns. Seeder bounds are applied here: the
+    listing first, then the report their trackers must hold.
     """
-    if request.requires_inspection:
+    if without_inspection_criteria(request.filters) != request.filters:
         raise ValueError(
             "select_and_inspect cannot resolve a tracker filter itself; "
             "narrow the returned Inspection instead."
@@ -326,10 +362,13 @@ def select_and_inspect(
     items = list(reader.torrents_info(include_trackers=True))
     selection = select_from_items(items, request)
     bulk_trackers = _extract_bulk_trackers(items)
-    return _build_inspection(
+    inspection = _build_inspection(
         reader,
         selection,
         bulk_trackers,
         on_progress=on_progress,
         tolerate_lookup_errors=tolerate_lookup_errors,
     )
+    if request.filters.swarm_seeds.is_unset:
+        return inspection
+    return _drop_unreported(inspection)

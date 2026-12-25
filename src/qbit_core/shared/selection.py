@@ -463,19 +463,17 @@ class TorrentFilter:
 
         `has_trackers` is deliberately absent: `trackers_count` comes
         from the same bulk listing as everything else, so asking "does
-        this torrent have any tracker at all" costs nothing.
+        this torrent have any tracker at all" costs nothing. A seeder
+        bound is narrowed on the listing, then confirmed by INSPECT.
         """
-        return any(
-            getattr(self, name) for name in INSPECTION_ONLY_FILTER_FIELDS
+        return (
+            any(getattr(self, name) for name in INSPECTION_ONLY_FILTER_FIELDS)
+            or not self.swarm_seeds.is_unset
         )
 
 
-# The one enumeration of the fields the INSPECT stage resolves. Both
-# `requires_inspection` and `without_inspection_criteria` read it, so a
-# field added here can never make the predicate and the teardown
-# disagree -- and disagreement is not a cosmetic defect: it either
-# raises inside `select_torrents_from_items` or costs a second INSPECT
-# pass over the whole selection.
+# The criteria only the INSPECT stage resolves; the caller narrows the
+# inspection on them, and `without_inspection_criteria` drops them.
 INSPECTION_ONLY_FILTER_FIELDS: tuple[str, ...] = (
     "trackers",
     "trackers_excluded",
@@ -483,17 +481,23 @@ INSPECTION_ONLY_FILTER_FIELDS: tuple[str, ...] = (
     "unregistered",
 )
 
+# Every filter a `torrents_info()` call alone cannot resolve: the seeder
+# bounds also need a tracker report.
+TRACKER_DATA_FILTER_FIELDS: tuple[str, ...] = (
+    *INSPECTION_ONLY_FILTER_FIELDS,
+    "swarm_seeds",
+)
+
 
 EMPTY_TORRENT_FILTER = TorrentFilter()
 
 
 def without_inspection_criteria(filters: TorrentFilter) -> TorrentFilter:
-    """Return the cheap counterpart of a filter: no INSPECT criterion left.
+    """Return the filter without the criteria only INSPECT resolves.
 
-    The single way to build the filter a `torrents_info()`-only pass may
-    receive. Every inspection-only field is reset to its own default, so
-    the result never requires inspection while every cheap criterion is
-    preserved untouched.
+    The single way to build the filter `select_and_inspect` receives.
+    The seeder bounds stay: they narrow the listing before INSPECT
+    confirms them.
     """
     defaults = TorrentFilter()
     return replace(
@@ -867,9 +871,9 @@ def _select_by_hash(
 def matches_cheap_filters(torrent: Any, filters: TorrentFilter) -> bool:
     """Return whether a torrent matches every `torrents_info()`-only filter.
 
-    Ignores every `INSPECTION_ONLY_FILTER_FIELDS` criterion, each of
-    which needs a per-torrent lookup -- callers that set one must narrow
-    the result after the INSPECT stage.
+    Ignores every `INSPECTION_ONLY_FILTER_FIELDS` criterion and the
+    tracker report a seeder bound needs: callers that set one must
+    narrow the result after the INSPECT stage.
     """
     return (
         _matches_organisation(torrent, filters)

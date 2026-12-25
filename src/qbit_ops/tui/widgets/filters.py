@@ -213,7 +213,7 @@ def _measures_rows() -> list[_Row]:
             "uploaded_max",
             placeholder="50GiB",
         ),
-        _range_row(pane, "Seeds", "seeds_min", "seeds_max", placeholder="5"),
+        _Row(pane),
         _Row(pane, _label("Age"), _hint("time since, e.g. 90d · 6h · 2w")),
         _range_row(pane, "Added", "added_min", "added_max", placeholder="7d"),
         _range_row(
@@ -258,13 +258,14 @@ def _trackers_rows() -> list[_Row]:
         _Row(pane),
         _Row(
             pane,
-            _hint("Host, exclusion and health need a per-torrent scan"),
+            _hint("Host, health and seeder filters need a tracker scan"),
         ),
         _Row(pane, _hint("(the INSPECT stage). They stay CLI-only:")),
         _Row(
             pane,
             _hint("--tracker   --exclude-tracker   --tracker-health"),
         ),
+        _Row(pane, _hint("--seeds-min   --seeds-max")),
     ]
     return _padded(pane, rows)
 
@@ -360,8 +361,6 @@ class FiltersPanel(Vertical):
             draft.last_activity_max
         )
         self.query_one("#f-seeded_for", Input).value = draft.seeded_for
-        self.query_one("#f-seeds_min", Input).value = draft.seeds_min
-        self.query_one("#f-seeds_max", Input).value = draft.seeds_max
         self.query_one("#f-no_trackers", Checkbox).value = draft.no_trackers
 
     def _select_radio(self, selector: str, index: int) -> None:
@@ -414,8 +413,6 @@ class FiltersPanel(Vertical):
             "#f-last_activity_max", Input
         ).value
         d.seeded_for = self.query_one("#f-seeded_for", Input).value
-        d.seeds_min = self.query_one("#f-seeds_min", Input).value
-        d.seeds_max = self.query_one("#f-seeds_max", Input).value
         d.no_trackers = self.query_one("#f-no_trackers", Checkbox).value
         self.draft = d
         return d

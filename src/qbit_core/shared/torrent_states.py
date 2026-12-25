@@ -297,11 +297,14 @@ def _count(torrent: Any, field_name: str) -> int | None:
 
 
 def swarm_seed_count(torrent: Any) -> int | None:
-    """Read the seeders the trackers last reported, or `None`.
+    """Read the listed seeder count, or `None` when no tracker is configured.
 
-    The one reading the model and the seeder filters share: `-1` means no
-    tracker has reported yet, which is not a torrent without seeders.
+    The list never sends `-1`: without a tracker report, `num_complete`
+    holds the seeders seen among peers, often 0. A seeder bound confirms
+    the report from the torrent's trackers.
     """
+    if _integer(torrent, "trackers_count") == 0:
+        return None
     return _count(torrent, "num_complete")
 
 
