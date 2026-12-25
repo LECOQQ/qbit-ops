@@ -30,7 +30,7 @@ from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
 )
-from qbit_ops.config import load_qbit_config
+from qbit_ops.config import load_qbit_config, with_password
 
 __all__ = [
     "create_qbit_client",
@@ -53,7 +53,9 @@ def create_qbit_client(
     bound = (
         {} if request_timeout is None else {"request_timeout": request_timeout}
     )
-    return _create_qbit_client(config or load_qbit_config(), **bound)
+    return _create_qbit_client(
+        with_password(config or load_qbit_config()), **bound
+    )
 
 
 @dataclass(frozen=True)

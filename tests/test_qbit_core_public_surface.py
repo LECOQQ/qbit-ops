@@ -44,8 +44,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.config": """
         ANY_CREDENTIALS API_KEY_VARIABLE CONNECTION_VARIABLES HOST_VARIABLE
-        PASSWORD_VARIABLE QbitConfig USER_VARIABLE credential_names
-        normalize_value validate_api_key
+        PASSWORD_COMMAND_VARIABLE PASSWORD_VARIABLE QbitConfig USER_VARIABLE
+        credential_names normalize_value validate_api_key
     """,
     "qbit_core.errors": """
         AppError ErrorCategory InvalidInputError QbitAuthenticationError
@@ -59,7 +59,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.features.connection_setup": """
         ConnectionAttempt DEFAULT_HOST DEFAULT_USERNAME ENV_FILE_MODE
-        EnvFileExistsError MaskingSource build_connection_config
+        EnvFileExistsError MaskingKind MaskingSource build_connection_config
         detect_masking_sources try_connection write_connection_env_file
     """,
     "qbit_core.features.category_moves": """

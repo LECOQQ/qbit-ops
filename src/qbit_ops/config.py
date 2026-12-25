@@ -2,11 +2,14 @@
 
 import os
 import re
+import shlex
+import shutil
 import stat
+import subprocess
 import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import StringIO
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,6 +23,7 @@ from qbit_core.config import (
     API_KEY_VARIABLE,
     CONNECTION_VARIABLES,
     HOST_VARIABLE,
+    PASSWORD_COMMAND_VARIABLE,
     PASSWORD_VARIABLE,
     USER_VARIABLE,
     QbitConfig,
@@ -28,6 +32,7 @@ from qbit_core.config import (
 )
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.connection_setup import (
+    MaskingKind,
     MaskingSource,
     detect_masking_sources,
 )
@@ -36,8 +41,15 @@ PROJECT_ENV_FILE = ".env"
 SMALL_CAPS_TITLES_VARIABLE = "QBIT_OPS_SMALL_CAPS_TITLES"
 APP_ENV_FILE_VARIABLE = "QBIT_OPS_ENV_FILE"
 APP_CONFIG_DIR = "qbit-ops"
+_COMMAND_TIMEOUT_SECONDS = 30
 # The only names a working-directory `.env` may set.
 PROJECT_ENV_VARIABLES = (*CONNECTION_VARIABLES, SMALL_CAPS_TITLES_VARIABLE)
+# What a file supplies under the rule of one instance. The password command
+# is never set by a working-directory `.env`: entering a folder would then
+# run a stranger's program.
+_CONNECTION_NAMES = (*CONNECTION_VARIABLES, PASSWORD_COMMAND_VARIABLE)
+# Read from the files, never written to `os.environ`.
+_NEVER_EXPORTED = (*PROJECT_ENV_VARIABLES, PASSWORD_COMMAND_VARIABLE)
 # The names that decide which file is read, or whether: no file may set
 # them, or what is read would change from one pass to the next.
 _FILE_CHOOSERS = (
@@ -65,7 +77,7 @@ _HOST_CONTINUATION = re.compile(
 # name in a badly written file can be half of a secret.
 _SHOWN_NAMES = frozenset(
     {
-        *PROJECT_ENV_VARIABLES,
+        *_NEVER_EXPORTED,
         "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
         "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
         "REQUESTS_CA_BUNDLE",
@@ -105,6 +117,11 @@ _held_aside: set[str] = set()
 # The TUI reads and writes the records above from more than one thread.
 _files_lock = threading.RLock()
 
+# What each password command gave, (password, failure): one run per command
+# and per process, as a password manager may prompt.
+_command_runs: dict[str, tuple[str, str]] = {}
+_command_lock = threading.Lock()
+
 
 @contextmanager
 def _one_pass() -> Iterator[None]:
@@ -126,6 +143,9 @@ __all__ = [
     "describe_connection_config_source",
     "load_small_caps_titles_preference",
     "shell_host_contradicts",
+    "awaits_password_command",
+    "with_password",
+    "describe_password_source",
     "take_ignored_connection_variables",
     "take_ignored_connection_warning",
     "unused_credential_variables",
@@ -155,10 +175,18 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
     """Load qBittorrent configuration from `.env` and environment variables.
 
     `apply_settings=False` reads it and writes nothing to `os.environ`, for
-    a caller that runs while a request may be under way.
+    a caller that runs while a request may be under way. No command is run:
+    a caller about to connect passes the result to `with_password`.
     """
     # One read of the files: a pipe gives its content once.
     resolution = _resolve()
+    if resolution.refused is not None:
+        raise ConfigError(
+            f"{PASSWORD_COMMAND_VARIABLE} is set in {resolution.refused}, the "
+            ".env of the current directory: it is never run from there, and "
+            "nothing was run. Remove that line, or set the variable in the "
+            f"environment or in {get_user_env_file()}."
+        )
     values = (
         _load_env_files(resolution)
         if apply_settings
@@ -175,12 +203,14 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
             # A configuration fault, found before anything is sent. The
             # message never quotes the key.
             raise ConfigError(str(error)) from None
-    username = password = ""
+    username = password = command = ""
     if not api_key:
         username = _read_required_env(values, USER_VARIABLE, missing_variables)
-        password = _read_required_env(
-            values, PASSWORD_VARIABLE, missing_variables
-        )
+        command = _password_command(resolution, values)
+        if not command:
+            password = _read_required_env(
+                values, PASSWORD_VARIABLE, missing_variables
+            )
 
     if missing_variables:
         variables = ", ".join(missing_variables)
@@ -208,9 +238,189 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
             + (f" {resolution.key_note}" if resolution.key_note else "")
         )
 
+    if command:
+        return _CommandConfig(
+            host=host,
+            username=username,
+            command=command,
+            origin=resolution.origin.get(PASSWORD_COMMAND_VARIABLE),
+        )
     return QbitConfig(
         host=host, username=username, password=password, api_key=api_key
     )
+
+
+@dataclass(frozen=True)
+class _CommandConfig(QbitConfig):
+    """A configuration whose password a command has yet to give."""
+
+    command: str = field(default="", repr=False)
+    origin: Path | None = None  # the file the command comes from
+
+
+def _password_command(resolution: "_Resolution", values: dict[str, str]) -> str:
+    """The command to take the password from; "" when `QBIT_PASSWORD` of the
+    shell wins over it, or none is set."""
+    exported = PASSWORD_VARIABLE not in resolution.added
+    if exported and normalize_value(values.get(PASSWORD_VARIABLE, "")):
+        return ""
+    return normalize_value(values.get(PASSWORD_COMMAND_VARIABLE, ""))
+
+
+def describe_password_source() -> str | None:
+    """Where `load_qbit_config()` takes the password from, never what it is;
+    `None` when a key is used or none is set."""
+    resolution = _resolve()
+    values = _connection_values(resolution)
+    if normalize_value(values.get(API_KEY_VARIABLE, "")):
+        return None
+    name = PASSWORD_COMMAND_VARIABLE
+    if not _password_command(resolution, values):
+        name = PASSWORD_VARIABLE
+        if not normalize_value(values.get(name, "")):
+            return None
+    return f"{name} in {resolution.origin.get(name, 'the environment')}"
+
+
+def awaits_password_command(config: QbitConfig) -> bool:
+    """Whether connecting with `config` takes running a command first."""
+    return isinstance(config, _CommandConfig)
+
+
+def with_password(config: QbitConfig) -> QbitConfig:
+    """`config` with its password, running the password command when that is
+    where it comes from. For a caller about to connect, and no other."""
+    if not isinstance(config, _CommandConfig):
+        return config
+    return QbitConfig(
+        host=config.host,
+        username=config.username,
+        password=_password_from_command(config.command, config.origin),
+    )
+
+
+def _password_from_command(command: str, origin: Path | None) -> str:
+    """What `command` gives, running it on the first call only."""
+    named = f"{PASSWORD_COMMAND_VARIABLE} in {origin or 'the environment'}"
+    # A relative file is a file of the current directory.
+    if origin is not None and not origin.is_absolute():
+        raise ConfigError(
+            f"{named} is not run: a relative path to a file follows the "
+            "current directory."
+        )
+    with _command_lock:
+        if command not in _command_runs:
+            try:
+                _command_runs[command] = (_run_password_command(command), "")
+            except ConfigError as error:
+                _command_runs[command] = ("", str(error))
+        password, failure = _command_runs[command]
+    if failure:
+        raise ConfigError(f"{named}: {failure}")
+    return password
+
+
+def _split_command(command: str, *, windows: bool) -> list[str]:
+    """`command` as a program and its arguments, for no shell to read.
+
+    Under Windows a backslash separates folders: it stays as written, and
+    quotes alone group words."""
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    if windows:
+        lexer.escape = ""
+    try:
+        arguments = list(lexer)
+    except ValueError:
+        raise ConfigError(
+            "it cannot be split into words: an open quote or a trailing "
+            "backslash."
+        ) from None
+    if not arguments or not arguments[0]:
+        raise ConfigError("it names no program.")
+    if re.match(r"[A-Za-z_]\w*=", arguments[0]):
+        raise ConfigError(
+            "it starts with a variable assignment, which only a shell reads."
+        )
+    return arguments
+
+
+def _find_program(program: str) -> str:
+    """The file `program` names, never looked for in the current directory."""
+    if os.path.dirname(program):
+        if os.path.isabs(program):
+            return program
+        raise ConfigError(
+            f"{program.split()[0]} is not run: give an absolute path, or a "
+            "name found on PATH."
+        )
+    for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        if os.path.isabs(directory):
+            found = shutil.which(os.path.join(directory, program))
+            if found:
+                return found
+    raise ConfigError(f"{program.split()[0]} was not found on PATH.")
+
+
+def _run_password_command(command: str) -> str:
+    """The one line `command` prints. A `ConfigError` names the program only:
+    its arguments and everything it wrote may hold a secret."""
+    arguments = _split_command(command, windows=os.name == "nt")
+    program = arguments[0]
+    executable = _find_program(program)
+    # Not the current directory, which may be anyone's.
+    home = Path.home()
+    folder = home if home.is_dir() else Path(os.path.abspath(os.sep))
+    try:
+        # The user's own command, without a shell, never from a folder's file.
+        # nosemgrep
+        process = subprocess.Popen(
+            [executable, *arguments[1:]],
+            cwd=folder,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, ValueError):
+        # The first word alone: a quoted command holds its arguments too.
+        raise ConfigError(f"{program.split()[0]} could not be run.") from None
+    try:
+        output, _ = process.communicate(timeout=_COMMAND_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ConfigError(
+            f"{program} did not finish within {_COMMAND_TIMEOUT_SECONDS} "
+            "seconds."
+        ) from None
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        # Under Windows a thread may still be reading it.
+        if process.stdout is not None and os.name != "nt":
+            process.stdout.close()
+    code = process.returncode
+    if code != 0:
+        ended = f"exited with code {code}"
+        if code < 0:
+            ended = f"was stopped by signal {-code}"
+        raise ConfigError(f"{program} {ended}.")
+    try:
+        printed = output.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ConfigError(
+            f"{program} printed something that is not UTF-8 text."
+        ) from None
+    # One line ending goes; a space may be part of the password.
+    for ending in ("\r\n", "\n", "\r"):
+        if printed.endswith(ending):
+            printed = printed.removesuffix(ending)
+            break
+    if not printed.strip():
+        raise ConfigError(f"{program} printed no password.")
+    if "\n" in printed or "\r" in printed:
+        raise ConfigError(f"{program} printed more than one line.")
+    return printed
 
 
 def shell_host_contradicts(host: str) -> bool:
@@ -244,7 +454,7 @@ def _instance(host: str) -> tuple[str, ...]:
 
 
 def unused_credential_variables() -> tuple[str, ...]:
-    """The user and password variables that are set while a key is used.
+    """The login variables that are set while a key is used.
 
     The key wins over them; names only, never a value.
     """
@@ -253,7 +463,11 @@ def unused_credential_variables() -> tuple[str, ...]:
         return ()
     return tuple(
         name
-        for name in (USER_VARIABLE, PASSWORD_VARIABLE)
+        for name in (
+            USER_VARIABLE,
+            PASSWORD_VARIABLE,
+            PASSWORD_COMMAND_VARIABLE,
+        )
         if normalize_value(values.get(name, ""))
     )
 
@@ -288,6 +502,7 @@ class _Resolution:
     left_out: tuple[tuple[Path, tuple[str, ...]], ...]
     # What to say of a file's key half a login of the shell leaves out.
     key_note: str
+    refused: Path | None  # a folder's `.env` that sets a password command
 
 
 def _for_another_instance(
@@ -325,7 +540,9 @@ def _resolve(tried: str = "") -> _Resolution:
     any variable; the working-directory `.env` is cut to
     `PROJECT_ENV_VARIABLES`, is not interpolated, and is not read for the
     four connection variables once the shell provides any of them (see
-    `take_ignored_connection_variables`).
+    `take_ignored_connection_variables`). A password command in it is
+    recorded as `refused`, never supplied; elsewhere the command follows the
+    rules of the connection variables.
 
     The four connection variables are claimed atomically by the first
     default file with a non-empty value for any of them; a later file never
@@ -347,12 +564,17 @@ def _resolve(tried: str = "") -> _Resolution:
     ignored: list[str] = []
     withheld: Path | None = None
     left_out: list[tuple[Path, tuple[str, ...]]] = []
+    refused: Path | None = None
 
-    # A key from a file never wins over a username or password the shell
-    # provides: the shell outranks every file.
+    # A key from a file never wins over a login the shell provides: the
+    # shell outranks every file.
     shell_login = [
         name
-        for name in (USER_VARIABLE, PASSWORD_VARIABLE)
+        for name in (
+            USER_VARIABLE,
+            PASSWORD_VARIABLE,
+            PASSWORD_COMMAND_VARIABLE,
+        )
         if (os.environ.get(name) or "").strip()
     ]
     key_file: Path | None = None  # the file whose key this leaves out
@@ -372,7 +594,7 @@ def _resolve(tried: str = "") -> _Resolution:
                 and not _set_by_the_shell(name)
                 and _environment_name(name) not in _FILE_CHOOSERS
             )
-            if connection and any(n in CONNECTION_VARIABLES for n in names):
+            if connection and any(n in _CONNECTION_NAMES for n in names):
                 withheld = env_file
             left_out.append((env_file, names))
             return
@@ -382,12 +604,13 @@ def _resolve(tried: str = "") -> _Resolution:
                 or _set_by_the_shell(name)
                 or name in added
                 or _environment_name(name) in _FILE_CHOOSERS
-                or (name in CONNECTION_VARIABLES and not connection)
+                or (name in _CONNECTION_NAMES and not connection)
             ):
                 continue
             if name == API_KEY_VARIABLE and shell_login:
                 # Half a login is no credential of its own: say what it cost.
-                if len(shell_login) == 1 and value.strip():
+                whole = USER_VARIABLE in shell_login and len(shell_login) > 1
+                if not whole and value.strip():
                     key_file = env_file
                 continue
             added[name], origin[name] = value, env_file
@@ -411,8 +634,7 @@ def _resolve(tried: str = "") -> _Resolution:
         claimed = False
         user_env_file = get_user_env_file()
         shell_provides_connection = any(
-            (os.environ.get(name) or "").strip()
-            for name in CONNECTION_VARIABLES
+            (os.environ.get(name) or "").strip() for name in _CONNECTION_NAMES
         )
         for env_file in _default_files_to_read():
             with _readable(env_file):
@@ -426,6 +648,9 @@ def _resolve(tried: str = "") -> _Resolution:
             else:
                 project_file = env_file
                 values, unread_host_line = _read_project_env(env_file)
+                command = values.pop(PASSWORD_COMMAND_VARIABLE, None)
+                if (command or "").strip():
+                    refused = env_file
                 # Before its connection names are dropped, the host with them.
                 elsewhere = _leaves_aside(values, unread_host_line, tried)
                 if shell_provides_connection:
@@ -436,12 +661,11 @@ def _resolve(tried: str = "") -> _Resolution:
                         if values.pop(name, None) is not None
                     ]
             claims = not claimed and any(
-                (values.get(name) or "").strip()
-                for name in CONNECTION_VARIABLES
+                (values.get(name) or "").strip() for name in _CONNECTION_NAMES
             )
             claimed = claimed or claims
             take(env_file, values, claims, elsewhere)
-    supplied = [name for name in CONNECTION_VARIABLES if name in added]
+    supplied = [name for name in _CONNECTION_NAMES if name in added]
     return _Resolution(
         added=added,
         origin=origin,
@@ -452,6 +676,7 @@ def _resolve(tried: str = "") -> _Resolution:
         ignored=tuple(ignored),
         withheld=withheld,
         left_out=tuple(left_out),
+        refused=refused,
         key_note=(
             ""
             if key_file is None
@@ -475,8 +700,8 @@ def _set_by_the_shell(name: str) -> bool:
 
 
 def _connection_values(resolution: _Resolution) -> dict[str, str]:
-    """The values of `PROJECT_ENV_VARIABLES`, once every name and value a
-    file gives has been found to be one an environment takes."""
+    """The values of `_NEVER_EXPORTED`, once every name and value a file
+    gives has been found to be one an environment takes."""
     for name, value in resolution.added.items():
         origin = resolution.origin[name]
         if "=" in name or "\0" in name:
@@ -486,24 +711,22 @@ def _connection_values(resolution: _Resolution) -> dict[str, str]:
             shown = name if name in _SHOWN_NAMES else "A variable"
             raise ConfigError(f"{shown} in {origin} holds a NUL byte.")
     values = {
-        name: os.environ[name]
-        for name in PROJECT_ENV_VARIABLES
-        if name in os.environ
+        name: os.environ[name] for name in _NEVER_EXPORTED if name in os.environ
     }
     values.update(
         (name, value)
         for name, value in resolution.added.items()
-        if name in PROJECT_ENV_VARIABLES
+        if name in _NEVER_EXPORTED
     )
     return values
 
 
 @_one_pass()
 def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
-    """Resolve the configuration; return the values of `PROJECT_ENV_VARIABLES`.
+    """Resolve the configuration; return the values of `_NEVER_EXPORTED`.
 
-    Those five names are never written to `os.environ`, so for them it is
-    always the shell's. The other variables of the trusted files (a proxy,
+    Those names are never written to `os.environ`, so for them it is always
+    the shell's. The other variables of the trusted files (a proxy,
     a certificate bundle...) are added to it unless the shell has them, and
     leave it once no file gives them.
     A NUL byte or a name no environment takes is refused before anything is
@@ -520,7 +743,7 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     given: dict[str, tuple[str, str]] = {}
     for name, value in resolution.added.items():
         key = _environment_name(name)
-        if key not in PROJECT_ENV_VARIABLES:
+        if key not in _NEVER_EXPORTED:
             given.setdefault(key, (name, value))
     for name, value in _from_files.items():
         if name not in given and os.environ.get(name) == value:
@@ -727,7 +950,8 @@ def _read_project_env(env_file: Path) -> tuple[dict[str, str | None], bool]:
     return {
         variable: value
         for variable, value in values.items()
-        if variable in PROJECT_ENV_VARIABLES
+        # The password command comes through to be refused.
+        if variable in _NEVER_EXPORTED
     }, unread_host_line
 
 
@@ -805,6 +1029,7 @@ def _forget_project_env_history() -> None:
     global _left_out, _left_out_reported, _key_note, _key_note_reported
     global _files_host
     _key_note, _key_note_reported = "", False
+    _command_runs.clear()
     _from_files.clear()
     _held_aside.clear()
     _files_host = ""
@@ -880,14 +1105,37 @@ def collect_masking_sources(target: Path) -> tuple[MaskingSource, ...]:
             resolution.project_file,
             resolution.project_names,
         )
+        over_password = _command_over_saved_password(resolution, target)
     except ConfigError:
-        project_file, project_names = None, ()
-    return detect_masking_sources(
+        project_file, project_names, over_password = None, (), ()
+    return over_password + detect_masking_sources(
         target,
         environment=os.environ,
         explicit_env_file_variable=APP_ENV_FILE_VARIABLE,
         project_env_file=project_file,
         project_env_variables=project_names,
+    )
+
+
+def _command_over_saved_password(
+    resolution: _Resolution, target: Path
+) -> tuple[MaskingSource, ...]:
+    """The password command that would be run in place of the password just
+    saved in `target`, if one is set."""
+    values = _connection_values(resolution)
+    if normalize_value(values.get(API_KEY_VARIABLE, "")):
+        return ()
+    if not _password_command(resolution, values):
+        return ()
+    origin = resolution.origin.get(PASSWORD_COMMAND_VARIABLE)
+    if origin not in (None, target):
+        return ()
+    return (
+        MaskingSource(
+            kind=MaskingKind.PASSWORD_COMMAND,
+            variable=PASSWORD_COMMAND_VARIABLE,
+            origin="this shell" if origin is None else str(origin),
+        ),
     )
 
 
