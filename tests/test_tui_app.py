@@ -2231,6 +2231,27 @@ async def test_details_show_required_safe_fields() -> None:
         assert "https://" not in rendered
 
 
+@pytest.mark.parametrize(
+    ("figure", "cell"), [(3072, "3.0 KiB"), (None, "unavailable")]
+)
+async def test_details_show_wasted_data_or_say_it_is_unavailable(
+    figure: int | None, cell: str
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(name="Alpha", total_wasted=figure)],
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+
+        rendered = _static_text(await _open_details(app, pilot))
+
+    assert "Wasted" in rendered
+    assert cell in rendered
+
+
 async def test_r_with_no_focus_is_safe() -> None:
     client = FakeQbitClient(torrents=[])
     app = _app(client)
