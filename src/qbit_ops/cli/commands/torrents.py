@@ -2382,13 +2382,7 @@ def import_torrents(
         Path,
         typer.Argument(help="A .torrent file, a directory, or a .zip archive."),
     ],
-    dry_run: Annotated[
-        bool,
-        typer.Option(
-            "--dry-run/--no-dry-run",
-            help="Apply changes instead of previewing them.",
-        ),
-    ] = True,
+    dry_run: DryRunOption = True,
     assume_yes: Annotated[
         bool,
         typer.Option("--yes", help="Skip confirmation for real execution."),
