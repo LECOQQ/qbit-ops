@@ -25,6 +25,7 @@ so the Overview's Trackers window has a list rather than nothing.
 make demo-up        # generate fixtures, start all three containers, seed and pair them
 make demo-tui       # restart the live transfer, then launch the TUI against the seeder only
 make demo-record    # restart the live transfer, then record both tapes with VHS
+make demo-record-cli  # record the four command-line stories, each on a fresh demo
 make demo-beautify  # compose the recorded captures onto backgrounds for the README
 make demo-transfer  # restart the live transfer on its own, without launching anything
 make demo-reset     # wipe and recreate the exact same demo inventory
@@ -72,8 +73,13 @@ copied. The fourth resolves nowhere.
 | --- | --- | --- |
 | `tracker-primary.example` | 10 | normally |
 | `tracker-mirror.example` | 3 | normally |
-| `tracker-error.example` | 2 | 404, on a path the service rejects |
-| `tracker-dead.invalid` | 1 | never resolves |
+| `tracker-error.example` | 1 | 404, on a path the service rejects |
+| `tracker-dead.invalid` | 2 | never resolves |
+
+A fifth name, `tracker-new.example`, holds no torrent at first: it is
+where the recorded tracker "moves". The primary URLs carry
+`demo-old-passkey`, a key that is fake at a glance, for the recording
+that replaces it.
 
 The spread is uneven on purpose: the Trackers window is worth showing when
 it ranks, and the two failing hosts fail differently, so `trackers
@@ -97,11 +103,18 @@ make demo-record    demo/output/qbit-ops-demo.gif   the hero, from demo/tui.tape
                     demo/output/*.png               six stills, from demo/shots.tape
 make demo-beautify  demo/output/*.webp              the stills, framed and tinted
                     demo/output/qbit-ops-hero.gif   the hero, same treatment
+make demo-record-cli  demo/output/cli-<story>.mp4   one video per recipe, from demo/cli-<story>.tape
+                      demo/output/cli-<story>.png   its poster
+                      demo/output/cli-passkey.gif   the one the READMEs show
 ```
 
 The two tapes are split because their constraints are opposite: a still
 is read, so it can be wide and slow; the hero GIF is watched, so every
 frame is paid for.
+
+The command-line tapes share `demo/cli-common.tape`. To publish, copy
+`cli-*.mp4`, `cli-*.png` and `cli-passkey.gif` to `docs/assets/`, under
+the same names.
 
 ## Troubleshooting
 

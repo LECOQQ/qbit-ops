@@ -25,10 +25,16 @@ COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 .PHONY: site site-serve
 .PHONY: test-newest-python
 .PHONY: format-check typecheck arch-check deps-outdated deps-outdated-all deps-update deps-audit image-multiarch test-docker
+.PHONY: demo-record-cli
 .PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-translation check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-record demo-beautify demo-down demo-doctor
 
 DEMO_COMPOSE := docker compose -f demo/compose.yml --project-name qbit-ops-demo
 DEMO_ENV_FILE := $(CURDIR)/demo/qbit-ops.env
+
+# One command-line recording per recipe, `demo/cli-<story>.tape`.
+CLI_STORIES := passkey tracker stalled space
+# Seconds a fresh demo gets to announce to its trackers before a recording.
+DEMO_SETTLE := 20
 
 # One hue per still, all from beautify's aurora/nebula family: same
 # near-black base, same halo geometry, only the tint changes. Six
@@ -488,6 +494,24 @@ demo-record: demo-transfer ## use: Record the hero GIF and the README stills wit
 	@printf '\n'
 	@ls -la demo/output/*.gif demo/output/*.png 2>/dev/null | awk '{printf "  %-46s %s\n", $$9, $$5}'
 	@printf '\nNext: make demo-beautify\n'
+
+# Each story starts from a fresh demo: three of them change it.
+# `faststart` lets a browser play a video before it has all of it.
+demo-record-cli: demo-doctor sync ## use: Record the command-line stories with VHS, each on a fresh demo
+	@for tool in vhs ffmpeg; do \
+		command -v "$$tool" >/dev/null 2>&1 || { printf '[MISSING] %s not found\n' "$$tool" >&2; exit 1; }; \
+	done
+	@mkdir -p demo/output
+	@set -e; for story in $(CLI_STORIES); do \
+		$(MAKE) demo-reset; \
+		sleep $(DEMO_SETTLE); \
+		PATH="$$(poetry env info --path)/bin:$$PATH" QBIT_OPS_ENV_FILE="$(DEMO_ENV_FILE)" \
+			vhs "demo/cli-$$story.tape"; \
+		ffmpeg -y -v error -i "demo/output/cli-$$story.mp4" -c copy -movflags +faststart \
+			demo/output/_faststart.mp4; \
+		mv demo/output/_faststart.mp4 "demo/output/cli-$$story.mp4"; \
+	done
+	@ls -la demo/output/cli-* | awk '{printf "  %-46s %s\n", $$9, $$5}'
 
 demo-beautify: ## use: Compose the recorded captures for the README
 	@if ! command -v beautify >/dev/null 2>&1; then \
