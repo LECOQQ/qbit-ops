@@ -3284,21 +3284,13 @@ def print_backup_restore_details(
     print_table("Details", ["Action", "Field", "Name", "Hash", "Detail"], rows)
 
 
-def spell_out_surrogates(value: Any) -> Any:
-    """Spell lone surrogates as `\\udXXX` text, throughout a JSON payload.
+def spell_out_surrogates(text: str) -> str:
+    """Spell lone surrogates as `\\udXXX` text, for a CSV cell.
 
-    An export file can hold one; a JSON reader refuses or alters it.
+    No output can encode one. JSON keeps the exact value: `json.dumps`
+    escapes it.
     """
-    if isinstance(value, str):
-        return value.encode("utf-8", "backslashreplace").decode("utf-8")
-    if isinstance(value, dict):
-        return {
-            spell_out_surrogates(key): spell_out_surrogates(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [spell_out_surrogates(item) for item in value]
-    return value
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def backup_restore_result_to_dict(
@@ -3336,4 +3328,4 @@ def backup_restore_result_to_dict(
             ],
         }
 
-    return spell_out_surrogates(payload)
+    return payload

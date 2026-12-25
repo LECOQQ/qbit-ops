@@ -420,6 +420,7 @@ class FakeQbitClient:
         self, torrent_hash: str, urls: str | list[str]
     ) -> None:
         self._record("torrents_add_trackers", torrent_hash, urls)
+        _encode_as_the_library(*([urls] if isinstance(urls, str) else urls))
         if self.add_trackers_error is not None:
             raise self.add_trackers_error
         self.added_trackers.append((torrent_hash, urls))
@@ -459,6 +460,7 @@ class FakeQbitClient:
 
     def torrents_create_category(self, name: str, **kwargs: Any) -> None:
         self._record("torrents_create_category", name, **kwargs)
+        _encode_as_the_library(name)
         if self.create_category_error is not None:
             raise self.create_category_error
         self.created_categories.append(name)
@@ -472,6 +474,7 @@ class FakeQbitClient:
             torrent_hashes=torrent_hashes,
             category=category,
         )
+        _encode_as_the_library(category)
         if self.set_category_error is not None:
             raise self.set_category_error
         self.set_categories.append((torrent_hashes, category))
@@ -482,9 +485,10 @@ class FakeQbitClient:
         self._record(
             "torrents_add_tags", torrent_hashes=torrent_hashes, tags=tags
         )
+        tag_list = [tags] if isinstance(tags, str) else list(tags)
+        _encode_as_the_library(*tag_list)
         if self.add_tags_error is not None:
             raise self.add_tags_error
-        tag_list = [tags] if isinstance(tags, str) else list(tags)
         self.added_tags.append((torrent_hashes, tag_list))
         self.tags.update(tag_list)
 
@@ -541,6 +545,16 @@ MALFORMED_DELTAS: dict[str, dict[str, Any]] = {
     "removed_int": {"torrents_removed": 5},
     "removed_nested": {"torrents_removed": [["a" * 40]]},
 }
+
+
+def _encode_as_the_library(*values: str) -> None:
+    """The library encodes what it writes, and reports a value it cannot
+    encode as a connection error."""
+    try:
+        for value in values:
+            value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise qbittorrentapi.APIConnectionError("Failed to connect.") from None
 
 
 class MalformedDeltaClient(FakeQbitClient):

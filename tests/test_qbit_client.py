@@ -49,6 +49,7 @@ from qbit_core.errors import (
     QbitConnectionError,
 )
 from qbit_core.qbit.client import (
+    UNENCODABLE_VALUE_MESSAGE,
     UNREADABLE_ANSWER_MESSAGE,
     _blank_login_error,
     _connection_failure,
@@ -3070,6 +3071,31 @@ def test_a_failed_login_keeps_no_password_in_what_it_raises(
 _PAGE = b"<html><body>UNMISTAKABLE-PROXY-PAGE</body></html>"
 _NOT_A_LIST = [_PAGE, b"", b"{}", b'{"a": 1}', b'["a"]', b"5", b"null"]
 _ONE_TORRENT = b'[{"hash": "' + b"a" * 40 + b'", "name": "x"}]'
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda client: client.torrents_create_category(name="x\udcff"),
+        lambda client: client.torrents_add_tags(
+            torrent_hashes="a" * 40, tags=["x\udcff"]
+        ),
+    ],
+    ids=["category", "tag"],
+)
+def test_a_value_the_library_cannot_encode_is_not_called_unreachable(
+    reading: _FakeQbit, write: Callable[[Any], object]
+) -> None:
+    client = create_qbit_client(_config(reading, "http"))
+    received = len(reading.received)
+
+    with pytest.raises(qbittorrentapi.APIConnectionError) as raised:
+        write(client)
+
+    assert failure_text(raised.value) == UNENCODABLE_VALUE_MESSAGE
+    assert not [
+        path for _, path, _ in reading.received[received:] if "torrents" in path
+    ]
 
 
 def _answer_200(fake: _FakeQbit, endpoint: str, body: bytes) -> None:
