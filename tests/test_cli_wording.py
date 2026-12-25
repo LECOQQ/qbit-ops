@@ -432,11 +432,31 @@ def test_a_tracker_command_is_not_proposed_for_what_is_no_host(
         "trackér.example",
     ],
 )
-def test_a_tracker_command_names_its_host(host: str) -> None:
+def test_a_tracker_command_names_its_host(
+    host: str, configure_qbit_backend: Callable[..., None]
+) -> None:
+    announced = f"[{host[:-5]}]:6969" if host.count(":") > 1 else host
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent(hash=HASH)],
+            trackers_by_hash={
+                HASH: [{"url": f"https://{announced}/announce", "status": 2}]
+            },
+        )
+    )
     command = cli_command(NextStep(NextAction.TRACKER_STATUS, host))
-
     assert command is not None
-    assert shlex.split(command)[-2:] == ["--tracker", host]
+
+    argv = [*shlex.split(command)[1:], "--format", "json"]
+
+    result = CliRunner().invoke(app, argv)
+
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["matched_torrents"] == 1
+    # The command names the tracker it was proposed for, not merely one
+    # the parser accepts.
+    assert len(report["trackers"]) == 1
 
 
 @pytest.mark.parametrize(
