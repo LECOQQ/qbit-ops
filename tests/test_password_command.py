@@ -964,8 +964,13 @@ def test_an_empty_command_line_of_a_folder_refuses_nothing(tmp_path, command):
 # --- one password per command and per instance ----------------------------
 
 
-def test_a_password_read_for_one_instance_serves_no_other(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("other_host", "other_user"),
+    [(OTHER_HOST, USER), (HOST, "someone-else")],
+    ids=["instance", "user"],
+)
+def test_a_password_read_for_one_login_serves_no_other(
+    tmp_path, monkeypatch, other_host, other_user
 ):
     store = tmp_path / "store"
     script = tmp_path / "read-store"
@@ -977,10 +982,13 @@ def test_a_password_read_for_one_instance_serves_no_other(
         _write(
             tmp_path / f"{name}.env",
             QBIT_HOST=host,
-            QBIT_USER=USER,
+            QBIT_USER=user,
             QBIT_PASSWORD_COMMAND=str(script),
         )
-        for name, host in (("first", HOST), ("second", OTHER_HOST))
+        for name, host, user in (
+            ("first", HOST, USER),
+            ("second", other_host, other_user),
+        )
     )
 
     store.write_text("PASSWORD-OF-FIRST")

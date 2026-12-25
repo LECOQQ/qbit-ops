@@ -125,8 +125,8 @@ _held_aside: set[str] = set()
 _files_lock = threading.RLock()
 
 # What each password command gave, (password, failure): one run per command,
-# instance and process, as a password manager may prompt.
-_command_runs: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {}
+# instance, user and process, as a password manager may prompt.
+_command_runs: dict[tuple[str, tuple[str, ...], str], tuple[str, str]] = {}
 _command_lock = threading.Lock()
 # The commands under way, each with what its caller waits on, and whether the
 # process is leaving: no command then outlives it.
@@ -314,14 +314,14 @@ def with_password(config: QbitConfig) -> QbitConfig:
     return QbitConfig(
         host=config.host,
         username=config.username,
-        password=_password_from_command(
-            config.command, config.origin, config.host
-        ),
+        password=_password_from_command(config),
     )
 
 
-def _password_from_command(command: str, origin: Path | None, host: str) -> str:
-    """What `command` gives for `host`, running it on the first call only."""
+def _password_from_command(config: _CommandConfig) -> str:
+    """What the command of `config` gives for its login, running it on the
+    first call only."""
+    command, origin = config.command, config.origin
     named = f"{PASSWORD_COMMAND_VARIABLE} in {origin or 'the environment'}"
     # A relative file is a file of the current directory.
     if origin is not None and not origin.is_absolute():
@@ -329,8 +329,8 @@ def _password_from_command(command: str, origin: Path | None, host: str) -> str:
             f"{named} is not run: a relative path to a file follows the "
             "current directory."
         )
-    # The same line may read something else for another instance.
-    key = (command, _instance(host))
+    # The same line may read something else for another instance or user.
+    key = (command, _instance(config.host), config.username)
     with _command_lock:
         # Read once: `forget_failed_password_commands` takes no lock.
         result = _command_runs.get(key)
