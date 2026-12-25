@@ -671,10 +671,10 @@ def classify_recoverable_qbit_failure(
         # The library's text is the server's to word; ours names the variables.
         answer = getattr(error, "response", None)
         names = getattr(answer, "credential_names", ANY_CREDENTIALS)
-        return RecoverableFailure(
-            "authentication_failed",
-            f"qBittorrent refused the request. Check {names}.",
-        )
+        said = f"qBittorrent refused the request. Check {names}."
+        if isinstance(error, qbittorrentapi.HTTP401Error):
+            said = f"{said} {_HOST_CHECK}"
+        return RecoverableFailure("authentication_failed", said)
     if isinstance(error, _InvalidAddress):
         return RecoverableFailure("configuration_invalid", failure_text(error))
     if isinstance(error, QbitConnectionError | OSError):
