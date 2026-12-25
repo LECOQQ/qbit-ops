@@ -10,7 +10,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import signal
 import socket
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -275,6 +278,47 @@ def test_the_server_introduces_itself_with_the_installed_version() -> None:
     assert asyncio.run(greeting()) == __version__
 
 
+@pytest.fixture
+def sigterm() -> Iterator[None]:
+    """The default disposition of `SIGTERM` for one test, then the one the
+    process had."""
+    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    yield
+    signal.signal(signal.SIGTERM, previous)
+
+
+@pytest.fixture
+def not_serving(monkeypatch: pytest.MonkeyPatch, sigterm: None) -> None:
+    """`main` without the server it would run."""
+    monkeypatch.setattr(asyncio, "run", lambda _coroutine: None)
+    monkeypatch.setattr(server.server, "run_stdio_async", lambda: None)
+
+
+@pytest.mark.usefixtures("not_serving")
+def test_the_server_handles_sigterm_once_it_runs() -> None:
+    server.main()
+
+    assert callable(signal.getsignal(signal.SIGTERM))
+
+
+@pytest.mark.usefixtures("not_serving")
+def test_the_server_leaves_an_ignored_sigterm_ignored() -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+    server.main()
+
+    assert signal.getsignal(signal.SIGTERM) == signal.SIG_IGN
+
+
+@pytest.mark.usefixtures("not_serving")
+def test_the_server_starts_off_the_main_thread() -> None:
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(server.main).result()
+
+    assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
+@pytest.mark.usefixtures("not_serving")
 def test_the_server_keeps_the_http_library_from_logging_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -282,8 +326,6 @@ def test_the_server_keeps_the_http_library_from_logging_requests(
     the place for them."""
     http_log = logging.getLogger("urllib3")
     monkeypatch.setattr(http_log, "level", logging.NOTSET)
-    monkeypatch.setattr(asyncio, "run", lambda _coroutine: None)
-    monkeypatch.setattr(server.server, "run_stdio_async", lambda: None)
 
     server.main()
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import signal
 import sys
 import threading
 from collections.abc import Callable
@@ -363,9 +364,28 @@ def quiet_http_logs() -> None:
     logging.getLogger("urllib3").setLevel(logging.ERROR)
 
 
+def _stop_password_commands_on_sigterm() -> None:
+    """A signal runs no `atexit`: kill the command waited for, then end as
+    the signal would have. A `SIGTERM` already ignored or handled stays so."""
+    # Only the main thread may set a handler.
+    if threading.current_thread() is not threading.main_thread():
+        return
+    if signal.getsignal(signal.SIGTERM) != signal.SIG_DFL:
+        return
+    from qbit_ops.config import stop_password_commands
+
+    def stop(signum: int, _: object) -> None:
+        stop_password_commands()
+        signal.signal(signum, signal.SIG_DFL)
+        signal.raise_signal(signum)
+
+    signal.signal(signal.SIGTERM, stop)
+
+
 def main() -> None:
     """Run the server on stdio -- the transport an MCP host launches."""
     quiet_http_logs()
+    _stop_password_commands_on_sigterm()
     asyncio.run(server.run_stdio_async())
 
 
