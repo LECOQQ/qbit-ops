@@ -1,4 +1,4 @@
-"""`SetupScreen` -- the connection form, on first run and on `ctrl+o`.
+"""`SetupScreen` -- the connection form: first run, refused login, `ctrl+o`.
 
 Collects and renders only. Validating, testing and writing all happen
 through `qbit_core.features.connection_setup`, the same path

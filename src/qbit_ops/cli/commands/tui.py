@@ -54,9 +54,9 @@ def register(app: typer.Typer) -> None:
         and focused-torrent details, and reaches exactly two kinds of
         write: LOW-risk bulk torrent actions (pause/resume/reannounce/
         category/tags/throttle, never `delete`), and its own
-        configuration file, saved from the connection form that opens
-        when qbit-ops is not set up, or with `ctrl+o`. Requires the
-        optional `tui` extra.
+        configuration file, saved from the connection form, which opens
+        when qbit-ops is not set up, after a refused login, or with
+        `ctrl+o`. Requires the optional `tui` extra.
         """
         if not (interval > 0) or math.isinf(interval):
             error_boundary.fail(
