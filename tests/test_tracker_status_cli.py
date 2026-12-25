@@ -705,9 +705,13 @@ def test_list_verbose_at_80_columns_never_cuts_a_byte_value(
     result = runner.invoke(app, ["trackers", "list", "--verbose"])
 
     assert result.exit_code == 0
-    cells = [
-        line.split("│") for line in result.stdout.splitlines() if "│" in line
-    ]
+    # Data rows only, under the header rule: on a Windows console the
+    # header is drawn with the same "│" as the data.
+    lines = result.stdout.splitlines()
+    rule = next(
+        i for i, line in enumerate(lines) if line.startswith(("┡", "├"))
+    )
+    cells = [line.split("│") for line in lines[rule + 1 :] if "│" in line]
     # Size, Downloaded, Uploaded and Buffer, each joined across its lines.
     assert [
         "".join(row[column].strip() for row in cells).replace(" ", "")
