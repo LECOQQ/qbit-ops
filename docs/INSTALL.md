@@ -162,9 +162,9 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 - **Order.** `QBIT_PASSWORD` of the shell, then the command, then
   `QBIT_PASSWORD` of a file. With an API key the command is not run. An
   exported empty `QBIT_PASSWORD_COMMAND` turns a file's command off.
-- **A login of the shell.** Exported and not blank, it counts as a password
-  would: no connection variable is read from the `.env` of the current
-  directory, and the API key of a file is left out.
+- **A login of the shell.** Exported and not blank, `QBIT_PASSWORD_COMMAND`
+  counts as a password would: no connection variable is read from the `.env`
+  of the current directory, and the API key of a file is left out.
 - **One instance.** A command kept for a host does not serve another:
   [one file per instance](#-one-file-per-instance).
 - **When it runs.** Before connecting, once per qbit-ops process, instance
