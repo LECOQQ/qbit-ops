@@ -1,0 +1,132 @@
+"""What a usage error repeats of the command line."""
+
+from typing import Any
+
+import pytest
+import typer
+from typer.testing import CliRunner
+
+from qbit_ops.cli.app import app
+from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.usage_errors import SecretReadingCommand
+from tests.support import FakeQbitClient
+
+_SECRET = "UNMISTAKABLEkey"
+_TARGET = [
+    "--source",
+    "old.example",
+    "--target",
+    "https://new.example/announce/{passkey}",
+]
+# Every command that reads a secret, on stdin or at a prompt.
+_SECRET_READERS = [
+    ["trackers", "add-if-present", *_TARGET],
+    ["trackers", "replace", *_TARGET],
+    ["trackers", "replace-passkey"],
+    ["init"],
+]
+
+
+def _on_one_line(output: str) -> str:
+    """The text without the panel borders and line breaks, which may cut a
+    value in two."""
+    return "".join(output.replace("\u2502", " ").split())
+
+
+@pytest.mark.parametrize(
+    "command", _SECRET_READERS, ids=[" ".join(c[:2]) for c in _SECRET_READERS]
+)
+def test_a_secret_typed_as_an_argument_is_never_repeated(
+    runner: CliRunner, configure_qbit_backend: Any, command: list[str]
+) -> None:
+    client = FakeQbitClient()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, [*command, _SECRET])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "takes no argument" in result.output
+    assert _SECRET not in _on_one_line(result.output)
+    assert client.calls == []
+
+
+def _leaf_commands(command: Any, path: str) -> list[tuple[str, Any]]:
+    children = getattr(command, "commands", None)
+    if children is None:
+        return [(path, command)]
+    return [
+        leaf
+        for name, child in children.items()
+        for leaf in _leaf_commands(child, f"{path} {name}".strip())
+    ]
+
+
+def test_every_command_reading_a_secret_refuses_without_repeating() -> None:
+    readers = {
+        path
+        for path, command in _leaf_commands(typer.main.get_command(app), "")
+        if path == "init"
+        or any("--passkey-stdin" in param.opts for param in command.params)
+    }
+    quiet = {
+        path
+        for path, command in _leaf_commands(typer.main.get_command(app), "")
+        if isinstance(command, SecretReadingCommand)
+    }
+
+    assert quiet == readers
+
+
+_URL = f"https://t.example/announce/{_SECRET}"
+_MAGNET = f"magnet:?xt=urn:btih:{'a' * 40}&tr=https%3A%2F%2Ft.example%2F"
+_MAGNET += _SECRET
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [_URL],
+        [f"--{_URL}"],
+        ["torrents", _MAGNET],
+        ["torrents", _URL],
+        ["torrents", "list", _URL],
+        ["torrents", "list", "--format", _MAGNET],
+        ["torrents", "list", f"--{_URL}"],
+        ["torrents", "add", f"--{_URL}"],
+        ["status", "--format", _URL],
+        ["status", f"t.example/announce?passkey={_SECRET}"],
+        ["status", f"user:{_SECRET}@t.example"],
+        ["status", f"MAGNET:?dn=x&x.pe={_SECRET}"],
+    ],
+)
+def test_no_usage_error_repeats_an_address_or_a_magnet_link(
+    runner: CliRunner, argv: list[str]
+) -> None:
+    result = runner.invoke(app, argv)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert _SECRET not in _on_one_line(result.output)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [_URL, _MAGNET, f"t.example/announce?passkey={_SECRET}"],
+    ids=["url", "magnet", "schemeless"],
+)
+def test_an_address_given_to_import_as_a_file_is_not_repeated(
+    runner: CliRunner, configure_qbit_backend: Any, source: str
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient())
+
+    result = runner.invoke(app, ["torrents", "import", source])
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "torrents add" in result.output
+    assert _SECRET not in _on_one_line(result.output)
+
+
+def test_a_mistyped_word_is_still_quoted(runner: CliRunner) -> None:
+    result = runner.invoke(app, ["torrents", "lsit"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "'lsit'" in result.output
