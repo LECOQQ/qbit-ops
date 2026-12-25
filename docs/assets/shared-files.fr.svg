@@ -32,7 +32,7 @@
   <path class="arrow" d="M155 70H167M162 65l5 5-5 5"/>
   <rect class="gone" x="171.5" y="40.5" width="172" height="58" rx="10"/>
   <text class="title" x="183" y="63">Ses fichiers</text>
-  <text class="note" x="183" y="83">supprimés</text>
+  <text class="note" x="183" y="83">disparus pour de bon</text>
 
   <rect class="picked" x="16.5" y="114.5" width="134" height="58" rx="10"/>
   <text class="title" x="28" y="137">Torrent B</text>
@@ -43,9 +43,9 @@
   <path class="arrow" d="M155 144H167M162 139l5 5-5 5M155 212H167M162 207l5 5-5 5"/>
   <rect class="done" x="171.5" y="114.5" width="172" height="126" rx="10"/>
   <text class="title" x="183" y="171">En commun</text>
-  <text class="note" x="183" y="192">restent sur le disque</text>
+  <text class="note" x="183" y="192">demeurent en place</text>
 
-  <text class="note" x="16" y="269">A et B quittent qBittorrent, C partage encore.</text>
-  <text class="note" x="16" y="291">Les liens entre dossiers ne sont pas vus.</text>
-  <text class="note" x="16" y="313">Aperçu d'abord : --no-dry-run applique.</text>
+  <text class="note" x="16" y="269">A et B quittent qBittorrent&#160;; C partage encore.</text>
+  <text class="note" x="16" y="291">qbit-ops ne voit pas les liens entre dossiers.</text>
+  <text class="note" x="16" y="313">L'aperçu vient d'abord&#160;; --no-dry-run agit.</text>
 </svg>

@@ -32,7 +32,7 @@
   <path class="arrow" d="M155 70H167M162 65l5 5-5 5"/>
   <rect class="gone" x="171.5" y="40.5" width="172" height="58" rx="10"/>
   <text class="title" x="183" y="63">Its files</text>
-  <text class="note" x="183" y="83">deleted</text>
+  <text class="note" x="183" y="83">gone for good</text>
 
   <rect class="picked" x="16.5" y="114.5" width="134" height="58" rx="10"/>
   <text class="title" x="28" y="137">Torrent B</text>
@@ -43,9 +43,9 @@
   <path class="arrow" d="M155 144H167M162 139l5 5-5 5M155 212H167M162 207l5 5-5 5"/>
   <rect class="done" x="171.5" y="114.5" width="172" height="126" rx="10"/>
   <text class="title" x="183" y="171">Shared files</text>
-  <text class="note" x="183" y="192">kept on disk</text>
+  <text class="note" x="183" y="192">remain on disk</text>
 
   <text class="note" x="16" y="269">A and B leave qBittorrent; C goes on seeding.</text>
-  <text class="note" x="16" y="291">Links between folders are not detected.</text>
-  <text class="note" x="16" y="313">Preview first: --no-dry-run applies.</text>
+  <text class="note" x="16" y="291">qbit-ops cannot see links between folders.</text>
+  <text class="note" x="16" y="313">The preview comes first; --no-dry-run acts.</text>
 </svg>

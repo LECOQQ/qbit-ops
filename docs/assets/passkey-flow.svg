@@ -27,27 +27,27 @@
   <rect class="bg" x=".5" y=".5" width="359" height="407" rx="14"/>
 
   <rect class="box" x="16.5" y="16.5" width="327" height="62" rx="10"/>
-  <text class="title" x="28" y="40">Torrents that hold the old key</text>
+  <text class="title" x="28" y="40">Torrents still on the old key</text>
   <text class="mono" x="28" y="63">tracker.example/announce/<tspan class="key">&lt;old key&gt;</tspan></text>
 
   <path class="arrow" d="M180 83V99M175 94l5 5 5-5"/>
 
   <rect class="preview" x="16.5" y="104.5" width="327" height="76" rx="10"/>
-  <text class="title" x="28" y="127">1. Preview</text>
+  <text class="title" x="28" y="127">1. The preview</text>
   <text class="mono" x="28" y="147">qbit-ops trackers replace-passkey</text>
-  <text class="note" x="28" y="166">asks for both keys, changes nothing</text>
+  <text class="note" x="28" y="166">asks for both keys, touches nothing</text>
 
   <path class="arrow" d="M180 185V201M175 196l5 5 5-5"/>
 
   <rect class="act" x="16.5" y="206.5" width="327" height="76" rx="10"/>
-  <text class="title" x="28" y="229">2. Apply, then confirm</text>
+  <text class="title" x="28" y="229">2. The real thing</text>
   <text class="mono" x="28" y="249">… replace-passkey --no-dry-run</text>
-  <text class="note" x="28" y="268">same summary again, then your y</text>
+  <text class="note" x="28" y="268">the same summary, awaiting your y</text>
 
   <path class="arrow" d="M180 287V303M175 298l5 5 5-5"/>
 
   <rect class="done" x="16.5" y="308.5" width="327" height="83" rx="10"/>
-  <text class="title" x="28" y="332">Same torrents, new key</text>
+  <text class="title" x="28" y="332">Same torrents, under a new key</text>
   <text class="mono" x="28" y="355">tracker.example/announce/<tspan class="key">&lt;new key&gt;</tspan></text>
-  <text class="note" x="28" y="377">their other trackers are left alone</text>
+  <text class="note" x="28" y="377">their other trackers stay untouched</text>
 </svg>

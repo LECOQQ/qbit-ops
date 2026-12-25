@@ -29,18 +29,18 @@
 
   <rect class="box" x="28.5" y="46.5" width="303" height="56" rx="10"/>
   <text class="mono" x="40" y="68">old.json</text>
-  <text class="note" x="40" y="88">written by qbit-ops backup export</text>
+  <text class="note" x="40" y="88">left by qbit-ops backup export</text>
 
   <rect class="box" x="28.5" y="110.5" width="303" height="56" rx="10"/>
   <text class="mono" x="40" y="132">BT_backup</text>
-  <text class="note" x="40" y="152">the .torrent files of qBittorrent</text>
+  <text class="note" x="40" y="152">the .torrent files qBittorrent keeps</text>
 
   <rect class="box" x="28.5" y="174.5" width="303" height="58" rx="10"/>
   <text class="title" x="40" y="197">Your files</text>
-  <text class="note" x="40" y="217">your downloads</text>
+  <text class="note" x="40" y="217">everything you have downloaded</text>
 
   <path class="arrow" d="M180 249V269M175 264l5 5 5-5"/>
-  <text class="note" x="192" y="264">copy all three</text>
+  <text class="note" x="192" y="264">take all three along</text>
 
   <rect class="zone" x="16.5" y="274.5" width="327" height="332" rx="12"/>
   <text class="label" x="28" y="294">NEW MACHINE</text>
@@ -48,21 +48,21 @@
   <rect class="box" x="28.5" y="304.5" width="303" height="76" rx="10"/>
   <text class="title" x="40" y="327">1. Import, stopped</text>
   <text class="cmd" x="40" y="347">torrents import … --save-path …</text>
-  <text class="note" x="40" y="366">BT_backup, pointed at your files</text>
+  <text class="note" x="40" y="366">BT_backup finds your files again</text>
 
   <path class="arrow" d="M180 384V396M175 391l5 5 5-5"/>
 
   <rect class="box" x="28.5" y="400.5" width="303" height="76" rx="10"/>
   <text class="title" x="40" y="423">2. Restore</text>
   <text class="cmd" x="40" y="443">backup restore old.json</text>
-  <text class="note" x="40" y="462">categories, tags and trackers</text>
+  <text class="note" x="40" y="462">categories, tags and trackers return</text>
 
   <path class="arrow" d="M180 480V492M175 487l5 5 5-5"/>
 
   <rect class="done" x="28.5" y="496.5" width="303" height="76" rx="10"/>
   <text class="title" x="40" y="519">3. Start</text>
   <text class="cmd" x="40" y="539">torrents start …</text>
-  <text class="note" x="40" y="558">qBittorrent checks the files first</text>
+  <text class="note" x="40" y="558">qBittorrent checks it all, then resumes</text>
 
-  <text class="note" x="28" y="593">Each previews first: --no-dry-run applies.</text>
+  <text class="note" x="28" y="593">The preview comes first; --no-dry-run acts.</text>
 </svg>

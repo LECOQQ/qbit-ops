@@ -27,16 +27,16 @@
   </style>
   <rect class="bg" x=".5" y=".5" width="359" height="423" rx="14"/>
 
-  <text class="title" x="16" y="27">Un torrent à l'ancienne adresse</text>
+  <text class="title" x="16" y="27">Un torrent resté à l'ancienne adresse</text>
   <rect class="old" x="16.5" y="39.5" width="92" height="24" rx="6"/>
   <text class="mono soft" x="62" y="56" text-anchor="middle">old.example</text>
   <rect class="chip" x="114.5" y="39.5" width="106" height="24" rx="6"/>
   <text class="mono" x="167" y="56" text-anchor="middle">other.example</text>
-  <text class="note" x="16" y="92">Après l'une de ces trois commandes :</text>
+  <text class="note" x="16" y="92">Trois commandes, trois destins&#160;:</text>
 
   <rect class="box" x="16.5" y="104.5" width="327" height="86" rx="10"/>
   <text class="mono cmd" x="28" y="126">trackers replace</text>
-  <text class="note" x="28" y="145">la nouvelle adresse prend sa place</text>
+  <text class="note" x="28" y="145">la nouvelle prend la place de l'ancienne</text>
   <rect class="new" x="28.5" y="154.5" width="92" height="24" rx="6"/>
   <text class="mono ok" x="74" y="171" text-anchor="middle">new.example</text>
   <rect class="chip" x="126.5" y="154.5" width="106" height="24" rx="6"/>
@@ -44,7 +44,7 @@
 
   <rect class="box" x="16.5" y="200.5" width="327" height="86" rx="10"/>
   <text class="mono cmd" x="28" y="222">trackers add-if-present</text>
-  <text class="note" x="28" y="241">la nouvelle adresse s'ajoute à côté</text>
+  <text class="note" x="28" y="241">la nouvelle s'installe à ses côtés</text>
   <rect class="old" x="28.5" y="250.5" width="92" height="24" rx="6"/>
   <text class="mono soft" x="74" y="267" text-anchor="middle">old.example</text>
   <rect class="new" x="126.5" y="250.5" width="92" height="24" rx="6"/>
@@ -54,9 +54,9 @@
 
   <rect class="box" x="16.5" y="296.5" width="327" height="86" rx="10"/>
   <text class="mono cmd" x="28" y="318">trackers remove</text>
-  <text class="note" x="28" y="337">elle part, et rien ne la remplace</text>
+  <text class="note" x="28" y="337">l'ancienne s'en va, sans successeur</text>
   <rect class="chip" x="28.5" y="346.5" width="106" height="24" rx="6"/>
   <text class="mono" x="81" y="363" text-anchor="middle">other.example</text>
 
-  <text class="note" x="16" y="405">Aperçu d'abord : --no-dry-run applique.</text>
+  <text class="note" x="16" y="405">L'aperçu vient d'abord&#160;; --no-dry-run agit.</text>
 </svg>
