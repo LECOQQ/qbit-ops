@@ -879,6 +879,41 @@ def test_init_writes_the_typed_password_and_runs_nothing(
     assert ("QBIT_PASSWORD_COMMAND" in written) is kept
     said = " ".join((result.stdout + result.stderr).split())
     assert ("wins over the password saved in this file" in said) is kept
+    assert (config.COMMAND_REMOVED_WARNING in said) is (not named)
+
+
+@pytest.mark.tui
+async def test_the_form_says_the_command_line_it_removed(
+    tmp_path, command, monkeypatch
+):
+    user_file = _user_file(
+        tmp_path, QBIT_USER=USER, QBIT_PASSWORD_COMMAND=command.line()
+    )
+    _connection(monkeypatch)
+    interface = QbitOpsTuiApp(
+        client_factory=FakeQbitClient,
+        host=HOST,
+        refresh_interval=999.0,
+        needs_setup=True,
+    )
+    notices: list[str] = []
+    monkeypatch.setattr(
+        interface, "notify", lambda message, **_: notices.append(message)
+    )
+
+    async with interface.run_test() as pilot:
+        await _settle(interface, pilot)
+        screen = _form(interface)
+        screen.query_one("#setup-host", Input).value = HOST
+        screen.query_one("#setup-user", Input).value = USER
+        screen.query_one("#setup-password", Input).value = "typed"
+        await pilot.pause()
+        await _press_save(interface, pilot)
+        await _press_save(interface, pilot)  # the file exists: confirm
+
+    assert "QBIT_PASSWORD_COMMAND" not in user_file.read_text()
+    assert config.COMMAND_REMOVED_WARNING in notices
+    assert command.runs == []
 
 
 @pytest.mark.parametrize(

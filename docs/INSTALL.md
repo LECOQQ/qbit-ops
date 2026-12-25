@@ -189,7 +189,8 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
   never its arguments or what it printed.
 - **`init` and the TUI form** write the password you type. They keep the
   command line only when the file's `QBIT_HOST` names the same instance, and
-  say when the command still wins: remove its line to use what you typed.
+  say when the command still wins: remove its line to use what you typed. They
+  also say when they removed it from a file that named no `QBIT_HOST`.
 
 On Windows, a backslash stays as written and only quotes group words. In a
 file, wrap a quoted path in single quotes:
