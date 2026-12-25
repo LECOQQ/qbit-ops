@@ -124,6 +124,7 @@ def export_backup(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
     )
+    unread: list[str] = []
     with error_boundary.qbit_error_boundary():
         config = error_boundary.load_qbit_config()
         client = error_boundary.create_qbit_client(config=config)
@@ -144,6 +145,7 @@ def export_backup(
                     "unknown" if web_api_version is None else web_api_version
                 ),
                 match_mode=match.value,
+                on_rules_unread=unread.append,
             )
 
     summary = state["summary"]
@@ -159,7 +161,8 @@ def export_backup(
     if summary["rss_rules"] is None:
         table_rows = {**summary_rows, "rss_rules": "unknown"}
         rendering.print_warning(
-            "The RSS rules could not be read: this export does not hold them."
+            "The RSS rules could not be read, so this export does not hold "
+            f"them: {unread[0]}"
         )
 
     if output is not None:

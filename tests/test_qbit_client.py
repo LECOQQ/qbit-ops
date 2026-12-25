@@ -48,6 +48,10 @@ from qbit_core.errors import (
     QbitBannedError,
     QbitConnectionError,
 )
+from qbit_core.features.backup import (
+    apply_backup_restore,
+    plan_backup_restore,
+)
 from qbit_core.qbit.client import (
     UNENCODABLE_VALUE_MESSAGE,
     UNREADABLE_ANSWER_MESSAGE,
@@ -3382,3 +3386,106 @@ def test_an_unreadable_answer_is_not_retried_by_the_mcp_server(
 
     assert reading.requests.count(("POST", _LOGIN)) == 1
     assert "UNMISTAKABLE" not in _chain(raised.value)
+
+
+# What a 200 answer can hold in place of the RSS rules. The library reads
+# the first five as no rule at all.
+_NOT_RULES = [b"null", b"[]", b"false", b"0", b'""']
+_NOT_RULES += [b"true", b"5", b'{"e": "no"}', _PAGE, b""]
+_ONE_RULE = {"torrents": [], "rss_rules": {"mine": {"enabled": True}}}
+
+
+def _answer_for_backups(fake: _FakeQbit, rules: bytes) -> None:
+    _answer_200(fake, "app/version", b"v5.0.1")
+    _answer_200(fake, "torrents/categories", b"{}")
+    _answer_200(fake, "rss/setRule", b"")
+    _answer_200(fake, "rss/rules", rules)
+
+
+def _rule_writes_received(fake: _FakeQbit) -> int:
+    return sum(path.endswith("/rss/setRule") for _, path in fake.requests)
+
+
+@pytest.mark.parametrize("body", _NOT_RULES)
+def test_rules_not_read_are_unknown_to_an_export(
+    reading: _FakeQbit, runner: CliRunner, tmp_path: Path, body: bytes
+) -> None:
+    _answer_for_backups(reading, body)
+    output = tmp_path / "export.json"
+
+    result = runner.invoke(app, ["backup", "export", "--output", str(output)])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    state = json.loads(output.read_text(encoding="utf-8"))
+    assert (state["rss_rules"], state["summary"]["rss_rules"]) == (None, None)
+    assert "UNMISTAKABLE" not in result.output
+
+
+@pytest.mark.parametrize("body", _NOT_RULES)
+def test_a_restore_writes_nothing_when_the_rules_are_not_read(
+    reading: _FakeQbit, runner: CliRunner, tmp_path: Path, body: bytes
+) -> None:
+    _answer_for_backups(reading, body)
+    export_file = tmp_path / "rules.json"
+    export_file.write_text(json.dumps(_ONE_RULE), encoding="utf-8")
+
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), "--no-dry-run", "--yes"]
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert _rule_writes_received(reading) == 0
+
+
+@pytest.mark.parametrize("body", _NOT_RULES)
+def test_no_rule_is_written_when_the_read_before_it_fails(
+    reading: _FakeQbit, body: bytes
+) -> None:
+    _answer_for_backups(reading, b"{}")
+    client = create_qbit_client(_config(reading, "http"))
+    plan = plan_backup_restore(client, _ONE_RULE)
+    _answer_200(reading, "rss/rules", body)
+
+    result = apply_backup_restore(client, plan)
+
+    assert [failure.name for failure in result.failures] == ["mine"]
+    assert _rule_writes_received(reading) == 0
+
+
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [(b"{}", 1), (b'{"kept": {}}', 1), (b'{"mine": {}}', 0)],
+)
+def test_an_object_of_rules_is_read(
+    reading: _FakeQbit,
+    runner: CliRunner,
+    tmp_path: Path,
+    body: bytes,
+    written: int,
+) -> None:
+    _answer_for_backups(reading, body)
+    export_file = tmp_path / "rules.json"
+    export_file.write_text(json.dumps(_ONE_RULE), encoding="utf-8")
+
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), "--no-dry-run", "--yes"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert _rule_writes_received(reading) == written
+
+
+@pytest.mark.parametrize("code", [401, 500])
+def test_an_export_names_why_the_rules_were_not_read(
+    reading: _FakeQbit, runner: CliRunner, tmp_path: Path, code: int
+) -> None:
+    _answer_for_backups(reading, b"{}")
+    for method in ("GET", "POST"):
+        reading.answers[(method, "/api/v2/rss/rules")] = (code, _PAGE)
+    output = tmp_path / "export.json"
+
+    result = runner.invoke(app, ["backup", "export", "--output", str(output)])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert str(code) in result.stderr.replace(str(tmp_path), "")
+    assert "UNMISTAKABLE" not in result.output

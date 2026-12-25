@@ -2,13 +2,14 @@
 
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from qbit_core.config import QbitConfig
+from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.torrents import list_torrents_with_trackers
 from qbit_core.features.trackers import (
     TrackerMatchMode,
@@ -18,7 +19,7 @@ from qbit_core.features.trackers import (
     redact_tracker_identity,
     sanitize_tracker_text,
 )
-from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.client import failure_text, is_qbit_error
 from qbit_core.qbit.fields import (
     get_field_as_string,
     get_field_as_tag_list,
@@ -46,6 +47,10 @@ class BackupExportError(ValueError):
     """Report an export file that cannot be written, read or used."""
 
 
+_FAILED_READS = (QbitAuthenticationError, QbitConnectionError, OSError)
+_NOT_RULES = "the answer is not a list of rules"
+
+
 def export_instance_state(
     client: Any,
     config: QbitConfig,
@@ -53,6 +58,7 @@ def export_instance_state(
     qbittorrent_version: str,
     web_api_version: str,
     match_mode: TrackerMatchMode = "exact",
+    on_rules_unread: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Export torrents, trackers, RSS rules and metadata.
 
@@ -66,7 +72,8 @@ def export_instance_state(
     `QBIT_HOST` can itself embed the qBittorrent password as userinfo.
 
     `rss_rules` and `summary.rss_rules` are `None` when the rules could
-    not be read, which is not the same as no rule.
+    not be read, which is not the same as no rule: `on_rules_unread` is
+    then told why, in words safe to show.
     """
     torrents = _add_normalized_trackers(
         list_torrents_with_trackers(client),
@@ -80,11 +87,17 @@ def export_instance_state(
         for tracker in torrent["normalized_trackers"]
     )
     tracker_usage = dict(sorted(usage.items()))
+    # The rest of the backup stands without the rules; the file says so.
     try:
         rss_rules = _as_rules(client.rss_rules())
-    except Exception:
-        # The rest of the backup still stands; the file says it is missing.
-        rss_rules = None
+        unread = _NOT_RULES
+    except Exception as error:
+        # A failed read only: a defect of ours is raised.
+        if not (isinstance(error, _FAILED_READS) or is_qbit_error(error)):
+            raise
+        rss_rules, unread = None, sanitize_tracker_text(failure_text(error))
+    if rss_rules is None and on_rules_unread is not None:
+        on_rules_unread(unread)
 
     return {
         "metadata": {
@@ -809,8 +822,8 @@ def _read_live_rules(client: Any) -> dict[str, dict[str, Any]]:
     if rules is None:
         # Read as "no rule", it would let the restore overwrite them.
         raise BackupExportError(
-            "Unable to read the RSS rules of this instance: the answer is "
-            "not a list of rules. Nothing was changed."
+            f"Unable to read the RSS rules of this instance: {_NOT_RULES}. "
+            "Nothing was changed."
         )
 
     return rules

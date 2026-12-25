@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
 from typer.testing import CliRunner
 
-from qbit_core.errors import QbitConnectionError
+from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.backup import (
     BackupExportError,
     apply_backup_restore,
@@ -1146,19 +1147,28 @@ def test_export_keeps_the_rules_and_their_feed_addresses_in_the_file(
 
 
 @pytest.mark.parametrize(
-    "fake",
+    "error",
     [
-        {"rss_rules_error": QbitConnectionError(f"lost {FEED}")},
-        {"rss_rules": {"new": "not a rule"}},
+        QbitConnectionError(f"UNMISTAKABLE-cause {FEED}"),
+        QbitAuthenticationError(f"UNMISTAKABLE-cause {FEED}"),
+        OSError(f"UNMISTAKABLE-cause {FEED}"),
+        qbittorrentapi.APIError("UNMISTAKABLE-cause"),
+        None,
     ],
+    ids=["connection", "login", "socket", "library", "not-rules"],
 )
 def test_export_says_unreadable_rules_are_unknown_not_none(
     runner: CliRunner,
     configure_qbit_backend,
     tmp_path: Path,
-    fake: dict[str, Any],
+    error: Exception | None,
 ) -> None:
-    configure_qbit_backend(client=FakeQbitClient(torrents=[], **fake))
+    client = FakeQbitClient(
+        torrents=[],
+        rss_rules={"new": "not a rule"},
+        rss_rules_error=error,
+    )
+    configure_qbit_backend(client=client)
     output = tmp_path / "export.json"
 
     result = runner.invoke(app, ["backup", "export", "--output", str(output)])
@@ -1168,8 +1178,26 @@ def test_export_says_unreadable_rules_are_unknown_not_none(
     assert state["rss_rules"] is None
     assert state["summary"]["rss_rules"] is None
     assert "unknown" in result.stdout
-    assert "could not be read" in result.stderr
+    assert "⚠" in result.stderr
+    # A bare library error is an unreadable answer: its text is not said.
+    said = error is not None and type(error) is not qbittorrentapi.APIError
+    assert ("UNMISTAKABLE-cause" in result.stderr) is said
     assert FEED_KEY not in result.output
+
+
+def test_export_does_not_hide_a_defect_behind_unknown_rules(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path
+) -> None:
+    client = FakeQbitClient(
+        torrents=[], rss_rules_error=TypeError("UNMISTAKABLE-defect")
+    )
+    configure_qbit_backend(client=client)
+    output = tmp_path / "export.json"
+
+    result = runner.invoke(app, ["backup", "export", "--output", str(output)])
+
+    assert result.exit_code != ExitCode.SUCCESS
+    assert not output.exists()
 
 
 @pytest.mark.parametrize(
