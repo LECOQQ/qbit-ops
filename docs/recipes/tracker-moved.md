@@ -36,7 +36,9 @@ qbit-ops trackers replace \
   its port if the address has one: `old.example:6969`.
 - `--target` is the whole new announce URL. On a private tracker, write
   `{passkey}` where your key goes: a hidden prompt asks for it, you never
-  type it in the command. On a public one, give the URL as it is.
+  type it in the command. On a public one, give the URL as it is. If qbit-ops
+  sees a key being lost, the preview and the confirmation say on how many
+  torrents.
 
 This is a preview:
 
