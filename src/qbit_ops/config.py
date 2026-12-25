@@ -332,12 +332,15 @@ def _password_from_command(command: str, origin: Path | None, host: str) -> str:
     # The same line may read something else for another instance.
     key = (command, _instance(host))
     with _command_lock:
-        if key not in _command_runs:
+        # Read once: `forget_failed_password_commands` takes no lock.
+        result = _command_runs.get(key)
+        if result is None:
             try:
-                _command_runs[key] = (_run_password_command(command), "")
+                result = (_run_password_command(command), "")
             except ConfigError as error:
-                _command_runs[key] = ("", str(error))
-        password, failure = _command_runs[key]
+                result = ("", str(error))
+            _command_runs[key] = result
+    password, failure = result
     if failure:
         raise PasswordCommandError(f"{named}: {failure}")
     return password

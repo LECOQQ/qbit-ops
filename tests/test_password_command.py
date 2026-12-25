@@ -30,7 +30,12 @@ from qbit_ops.cli.completion_cache import (
 )
 from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.config import ConfigError, load_qbit_config, with_password
+from qbit_ops.config import (
+    ConfigError,
+    PasswordCommandError,
+    load_qbit_config,
+    with_password,
+)
 from qbit_ops.mcp import server
 from qbit_ops.tui.app import QbitOpsTuiApp
 from tests.support import FakeQbitClient, make_interactive
@@ -985,6 +990,38 @@ def test_a_password_read_for_one_instance_serves_no_other(
     monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(second))
 
     assert _password() == "PASSWORD-OF-SECOND"
+
+
+class _ForgottenAtOnce(dict):
+    """The failures kept are forgotten right after each access, as another
+    thread may do."""
+
+    def __contains__(self, key):
+        found = super().__contains__(key)
+        config.forget_failed_password_commands()
+        return found
+
+    def get(self, key, default=None):
+        found = super().get(key, default)
+        config.forget_failed_password_commands()
+        return found
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        config.forget_failed_password_commands()
+
+
+def test_a_failure_forgotten_while_it_is_read_is_still_said(
+    tmp_path, command, monkeypatch
+):
+    monkeypatch.setattr(config, "_command_runs", _ForgottenAtOnce())
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line(code=1)))
+
+    for _ in range(2):
+        with pytest.raises(PasswordCommandError):
+            _password()
+
+    assert len(command.runs) == 2
 
 
 # --- a command that never ends, or never stops printing -------------------
