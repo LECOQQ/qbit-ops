@@ -137,6 +137,19 @@ class _SafeConsole(Console):
     def __init__(self, **options: Any) -> None:
         super().__init__(highlight=False, **options)
 
+    def input(self, prompt: str | Text = "", **options: Any) -> str:
+        """Ask like `Console.input`, a question folded between words.
+
+        Rich prints the question under the `soft_wrap` of the console, which
+        stderr turns on: the terminal would then cut it inside a word.
+        """
+        if isinstance(prompt, Text) and self.is_terminal:
+            self.print(
+                _keep_choices_whole(prompt, self), end="", soft_wrap=False
+            )
+            prompt = ""
+        return super().input(prompt, **options)
+
     def _render_buffer(self, buffer: Iterable[Segment]) -> str:
         return super()._render_buffer(
             (
@@ -151,6 +164,19 @@ class _SafeConsole(Console):
             )
             for segment in buffer
         )
+
+
+def _keep_choices_whole(question: Text, screen: Console) -> Text:
+    """Break before "[y/n]" rather than leave "(n):" alone on a line."""
+    start = question.plain.rfind("[y/n]")
+    if start < 0:
+        return question
+    last = question.wrap(screen, screen.width)[-1].plain
+    if len(last.rstrip()) >= len(question.plain[start:].rstrip()):
+        return question
+    head, choices = question.divide([start])
+    head.rstrip()
+    return Text("\n").join([head, choices])
 
 
 console = _SafeConsole()
