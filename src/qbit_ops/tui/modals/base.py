@@ -42,8 +42,8 @@ if TYPE_CHECKING:
 # truncates a border label past `width - BORDER_LABEL_MARGIN`
 # (`qbit_ops.tui.tab_bar`, measured against Textual's own
 # `render_border_label`), so the real floor is the footer's own worst
-# case plus that margin: 68 + 6 = 74. `large` was never the content's
-# requirement, only headroom nothing used -- `wide` (76) clears that
+# case plus that margin: 68 + 6 = 74. `large` would only add headroom
+# nothing uses -- `wide` (76) clears that
 # floor, and leaves `large` for a modal that genuinely needs it
 # (`DetailsScreen`, `ExplainScreen`).
 MODAL_WIDTHS: Final[dict[str, int]] = {

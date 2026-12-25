@@ -106,8 +106,8 @@ def run_mutation(
     def _print(status: MutationStatus) -> None:
         # `summary_rows` is called even when quiet, because a caller that
         # renders its own payload still needs to learn the status --
-        # skipping the call left it reading the default and reporting
-        # `preview` on a mutation that had actually been applied.
+        # without the call it reads the default and reports `preview` on a
+        # mutation that was applied.
         rows = summary_rows(status)
         if not quiet:
             rendering.print_summary(rows)

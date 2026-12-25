@@ -246,9 +246,9 @@ def explain(client: Any, torrent_hash: str) -> dict[str, Any] | None:
                 "title": finding.title,
                 "explanation": finding.explanation,
                 # `limitations` is the field that stops an agent stating
-                # a conclusion more firmly than the engine did. Dropping
-                # it left the verdict looking unqualified -- on a product
-                # whose promise is evidence, never a guess.
+                # a conclusion more firmly than the engine did: without
+                # it the verdict looks unqualified -- on a product whose
+                # promise is evidence, never a guess.
                 "evidence": [
                     {
                         "code": item.code,

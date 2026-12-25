@@ -80,10 +80,10 @@ MainScreen.narrow {
     padding: 0 1;
     margin-bottom: 1;
 }
-/* A fraction, not `auto`. `auto` looked right and was circular:
-   `BrandHeader` picks its variant from the width it is *given*, so an
-   auto column sized itself from the smallest variant, which then kept
-   the header small. Nine to ten leaves the wordmark its full form at
+/* A fraction, not `auto`, which would be circular: `BrandHeader` picks
+   its variant from the width it is *given*, so an auto column would size
+   itself from the smallest variant, which would then keep the header
+   small. Nine to ten leaves the wordmark its full form at
    140 columns and its compact one down to 110, and still gives the plot
    the wider half. */
 #overview-identity {
@@ -114,10 +114,9 @@ MainScreen.narrow {
     margin-left: 1;
 }
 /* Three fractions to two: the tracker table has six columns to fit and
-   the Session window a label plus a value. An `auto` Session window was
-   tried first and rejected -- its width then moved with its longest
-   category list, so the tracker table's columns shifted whenever an
-   operator added a category. */
+   the Session window a label plus a value. An `auto` Session window
+   would take its width from its longest category list, so the tracker
+   table's columns would shift whenever an operator added a category. */
 #overview-windows {
     height: 1fr;
 }
@@ -487,16 +486,12 @@ QbitModal {
 }
 
 /* -- sort -- */
-/* Measured (`scripts/tui_wireframe.py --inventory`): 48x20 for 14
-   one-line options, of which 6 rows were pure chrome -- the dialog's
-   own round `$primary` border plus a *second*, near-identical round
-   border drawn by the `RadioSet` immediately inside it (the generic
-   `.qbit-dialog RadioSet` rule above). One frame already says "this is
-   the Sort dialog"; a second one in the same colour repeats it rather
-   than adding information. Dropped the same way `.f-tristate` already
-   drops it for filters' own `RadioSet`s -- an id selector so it wins
-   outright, focused or not, rather than re-fighting the specificity
-   tie `.f-tristate` had to. */
+/* The generic `.qbit-dialog RadioSet` rule above would draw a second,
+   near-identical round border just inside the dialog's own. One frame
+   already says "this is the Sort dialog"; a second one in the same
+   colour adds no information. Dropped as `.f-tristate` drops it for
+   filters' own `RadioSet`s -- an id selector so it wins outright,
+   focused or not. */
 #sort-dialog RadioSet {
     border: none;
 }
@@ -582,7 +577,7 @@ FiltersPanel {
    decide it -- named explicitly instead, to keep the focus signal
    every other Input/Checkbox in the app already carries. `border-left`,
    not a full border: see the measurement at `Input:focus` above --
-   the same destructive-at-`height:1` defect applied here too. */
+   the same destructive-at-`height:1` effect applies here too. */
 .qbit-dialog Checkbox.f-check:focus {
     border-left: heavy $primary;
 }
@@ -602,7 +597,7 @@ FiltersPanel {
 }
 
 /* -- value-action modals (category set / tag add / tag remove /
-   throttle) -- one patron, four instantiations. Same row/field/label
+   throttle) -- one pattern, four instantiations. Same row/field/label
    vocabulary as filters (`.f-row`-style), scoped under `.v-` so the
    two never fight over a shared class name. */
 .v-scope {
@@ -649,7 +644,7 @@ FiltersPanel {
     margin-top: 1;
     color: $text-error;
 }
-/* The "contexte" slot as a labelled block, not a flat `Label   value ·
+/* The "context" slot as a labelled block, not a flat `Label   value ·
    value` line: the label owns the blank line above (separating it from
    the field the operator is editing) and reads bold/`$text`, same
    grammar as `.v-label`; the values below it are `.v-source`'s own

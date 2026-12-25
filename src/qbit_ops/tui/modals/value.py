@@ -89,7 +89,7 @@ class ValueActionScreen(QbitModal):
         self.query_one("#v-source", Static).update(shown(value))
 
     def source_text(self) -> tuple[str, str]:
-        """The "contexte" slot: a `(label, value)` pair, styled as two
+        """The "context" slot: a `(label, value)` pair, styled as two
         distinct levels (`.v-source-label` bold, `.v-source` muted) --
         the same "label names it, value is the content" split
         `.v-label`/`.v-field` use for what the operator types, applied

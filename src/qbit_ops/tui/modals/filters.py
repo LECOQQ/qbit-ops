@@ -95,7 +95,7 @@ class FiltersScreen(QbitModal):
     MODAL_TITLE = "Filters"
     # `wide`, not `large`: measured (`MODAL_WIDTHS`' own comment,
     # `modals/base.py`) that this dialog's floor is its own footer, not
-    # its fields -- `large` (100) left ~26 columns nothing used.
+    # its fields -- `large` (100) would leave ~26 columns unused.
     MODAL_WIDTH = "wide"
     MODAL_KEYS = (
         KeyHint(("pageup", "pagedown"), "Section"),

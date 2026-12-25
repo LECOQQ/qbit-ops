@@ -5,10 +5,10 @@ costs an API call of its own.
 
 The Trackers window states its own limits, because it shows a *derived*
 truth: activity is inferred from torrent rates, not read from an
-announce. Four devices keep it from being mistaken for the real thing --
-a glyph alphabet disjoint from `TrackerHealth`'s, a title that names the
-derivation, a last line naming what is not read here, and the CLI's
-`trackers` command keeping the announce status for itself.
+announce. Three things keep it from being mistaken for the real thing --
+a glyph alphabet disjoint from `TrackerHealth`'s, a last line naming what
+is not read here, and tracker health being left to `trackers status` and
+the Details view.
 """
 
 from __future__ import annotations
@@ -83,9 +83,10 @@ TRACKERS_TITLE = "Trackers"
 # The window names what it does not know, on its own last line: "idle"
 # here means "moving nothing", never "not announcing".
 #
-# It deliberately points nowhere: no gesture in this app currently
-# reaches per-tracker announce status. An announcement is only worth
-# making when the gesture it names exists and does what it says.
+# It deliberately points nowhere: no gesture in this app reports announce
+# status per tracker across the library (the Details view shows one
+# torrent's). An announcement is only worth making when the gesture it
+# names exists and does what it says.
 TRACKERS_DISCLAIMER = "announce status not read here"
 SESSION_TITLE = "Session"
 
