@@ -19,6 +19,8 @@ remplace la liste entière de chacun par celle-là : les autres sont effacés
 sans un mot (vu en 5.3.1). qbit-ops change l'URL que vous nommez, et ne
 touche pas au reste.
 
+![Les torrents dont l'URL d'annonce contient l'ancienne clé passent par un aperçu, qui ne change rien. Avec --no-dry-run et votre confirmation, chaque URL d'annonce reçoit la nouvelle clé, et les autres trackers ne bougent pas.](../../assets/passkey-flow.fr.svg)
+
 ## 🧭 Avant de commencer
 
 - qbit-ops [installé](../../INSTALL.md) et connecté (`qbit-ops init`).

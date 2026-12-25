@@ -66,6 +66,8 @@ quitté la liste.
   médiathèque, la place ne revient qu'une fois la copie de la médiathèque
   supprimée elle aussi.
 
+![Les torrents A et B sont sélectionnés, pas le torrent C. Les fichiers que seul A utilise sont supprimés. Ceux que B et C partagent restent sur le disque. A et B quittent qBittorrent, et C continue de partager.](../../assets/shared-files.fr.svg)
+
 ## ✅ Appliquer
 
 Les filtres de votre dernier aperçu, avec le tag à épargner :

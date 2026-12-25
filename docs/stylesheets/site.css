@@ -267,3 +267,9 @@ body[data-md-color-scheme] {
   .qo-home h1 { font-size: 2.1em; }
   .qo-home .qo-mascot { width: 5.2rem; margin: 0 0 0.4rem 0.8rem; }
 }
+
+/* Diagrams: centred, and drawn in the scheme the reader chose, not the
+   system one. */
+.md-typeset img[src$=".svg"] { display: block; margin-inline: auto; }
+body[data-md-color-scheme="default"] .md-typeset img[src$=".svg"] { color-scheme: light; }
+body[data-md-color-scheme="slate"] .md-typeset img[src$=".svg"] { color-scheme: dark; }
