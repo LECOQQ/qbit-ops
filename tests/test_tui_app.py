@@ -5131,6 +5131,34 @@ async def test_actions_modal_opens_with_selection() -> None:
         await pilot.pause()
 
 
+@pytest.mark.parametrize(
+    "button_id", ["actions-cancel", "actions-pause", "actions-tag-add"]
+)
+async def test_a_second_press_on_a_closing_actions_window_does_nothing(
+    button_id: str,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash="a" * 40, name="Alpha")]
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+        await pilot.press("space")
+        await pilot.press("a")
+        await pilot.pause()
+
+        button = app.screen.query_one(f"#{button_id}", Button)
+        button.press()
+        button.press()
+        await _settle(app, pilot)
+
+        opened = [type(screen) for screen in app.screen_stack[1:]]
+        assert len(opened) == (0 if button_id == "actions-cancel" else 1)
+        assert ActionsScreen not in opened
+
+
 async def test_each_low_risk_action_opens_a_preview() -> None:
     for button_id in ("actions-pause", "actions-resume", "actions-reannounce"):
         client = FakeQbitClient(
