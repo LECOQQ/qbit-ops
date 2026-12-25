@@ -641,6 +641,19 @@ def test_a_failed_add_never_repeats_what_the_server_said(
     assert "UNMISTAKABLE" not in result.output + result.stderr
 
 
+@pytest.mark.parametrize("error", [RuntimeError("cut"), None])
+def test_a_failed_add_says_where_to_look(
+    runner: CliRunner, client: FakeQbitClient, error: Exception | None
+) -> None:
+    client.torrents_add_error = error
+    client.torrents_add_answer = "Fails."
+
+    result = _run(runner, MAGNET, *APPLY)
+
+    assert result.exit_code == 1
+    assert "torrents list" in result.stderr
+
+
 def test_a_refused_file_never_shows_its_announce_address(
     runner: CliRunner, client: FakeQbitClient, tmp_path: Path
 ) -> None:

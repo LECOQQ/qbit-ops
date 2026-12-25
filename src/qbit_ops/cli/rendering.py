@@ -2942,6 +2942,13 @@ def print_existing_notice(count: int) -> None:
 MAX_DISPLAYED_IMPORT_FAILURES = 10
 
 
+# A POST is sent again after a cut connection or a 5xx answer.
+_UNCONFIRMED_ADD = (
+    "A failed or refused torrent may still have reached qBittorrent: "
+    "check `torrents list`."
+)
+
+
 def print_import_outcome(result: TorrentImportResult | None) -> None:
     """Say which torrents qBittorrent did not confirm, below the summary
     that reads `INCOMPLETE`."""
@@ -2981,6 +2988,8 @@ def print_import_outcome(result: TorrentImportResult | None) -> None:
             "Pending torrents are accepted but not yet added by "
             "qBittorrent; they are not counted as imported."
         )
+    if result.failed:
+        err_console.print(literal(_UNCONFIRMED_ADD))
 
 
 def import_result_to_dict(
@@ -3117,6 +3126,8 @@ def print_torrent_add_outcome(
                     "yellow",
                 )
             )
+    if any(outcome.status == "failed" for outcome in outcomes):
+        err_console.print(literal(_UNCONFIRMED_ADD))
     if any(outcome.status == "sent" for outcome in outcomes):
         err_console.print(
             "qBittorrent downloads a URL itself: check `torrents list` to "
