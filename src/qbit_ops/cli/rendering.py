@@ -1285,19 +1285,6 @@ def print_csv_rows(fieldnames: list[str], rows: list[tuple[str, ...]]) -> None:
     typer.echo(buffer.getvalue(), nl=False, color=True)
 
 
-def get_optional_client_value(client: Any, method_name: str) -> str:
-    method = getattr(client, method_name, None)
-    if method is None:
-        return "unknown"
-
-    try:
-        value = method()
-    except Exception:
-        return "unknown"
-
-    return str(value)
-
-
 def print_json_output(payload: Any) -> None:
     typer.echo(json.dumps(payload, indent=2, sort_keys=True))
 
