@@ -382,6 +382,40 @@ def test_a_short_list_is_never_capped_at_all() -> None:
     assert "Free space" in rendered and "Queueing" in rendered
 
 
+# --- the size row ------------------------------------------------------
+
+
+def _session_rows(*torrents: dict[str, object]) -> list[list[str]]:
+    from qbit_core.features.status import build_status_snapshot_from_data
+    from qbit_ops.tui.state import TuiState, build_library_breakdown
+    from qbit_ops.tui.widgets.overview_windows import build_session_window
+
+    state = TuiState()
+    state.status = build_status_snapshot_from_data(
+        qbittorrent_version="5.2.3",
+        api_version="2.11.4",
+        transfer_info_data={"dl_info_speed": 0, "up_info_speed": 0},
+        torrents=list(torrents),
+    )
+    state.library_breakdown = build_library_breakdown(list(torrents))
+    body = build_session_window(state, width=50).plain
+    return [line.split() for line in body.splitlines()]
+
+
+def test_the_size_of_an_unfinished_torrent_is_not_said_to_be_on_disk() -> None:
+    rows = _session_rows(
+        make_torrent(size=4 * 1024**3, progress=0.25, amount_left=3 * 1024**3)
+    )
+
+    assert ["Total", "size", "4.0", "GiB"] in rows
+
+
+def test_the_size_row_keeps_its_name_before_anything_is_computed() -> None:
+    rows = _session_rows()
+
+    assert ["Total", "size", "–"] in rows  # ai-hygiene: allow-em-dash
+
+
 # --- _fold -------------------------------------------------------------
 
 

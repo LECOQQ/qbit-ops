@@ -379,12 +379,12 @@ def _append_library(
     text: Text, library: LibraryBreakdown | None, width: int
 ) -> None:
     if library is None or library.total_size_bytes == 0:
-        _row(text, "Size", _NOT_COMPUTED)
+        _row(text, "Total size", _NOT_COMPUTED)
         _row(text, "Categories", _NOT_COMPUTED)
         _row(text, "Tags", _NOT_COMPUTED)
         return
 
-    _row(text, "Size", f"{_format_bytes(library.total_size_bytes)} on disk")
+    _row(text, "Total size", _format_bytes(library.total_size_bytes))
     text.append("\n")
     _wrapped_row(text, "Categories", library.categories, width)
     tags = list(library.tags)
