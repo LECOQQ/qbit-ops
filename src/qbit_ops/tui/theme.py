@@ -39,7 +39,7 @@ _BRAND_BLUE: Final = "#5fa8d3"
 # brand-orange primary would turn every separator and inactive border
 # warm brown -- and an inactive border in the same family as the focus
 # accent is *less* readable, not more. Pinned to the cool grey the app
-# is designed against: this change unifies the brand, not the ground.
+# is designed against.
 _PANEL: Final = "#242f38"
 
 QBIT_OPS_THEME: Final = Theme(

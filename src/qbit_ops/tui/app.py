@@ -220,8 +220,8 @@ class QbitOpsTuiApp(App[None]):
     BINDINGS = [
         Binding("q", "quit", "Quit"),
         # Never shown in the footer: the top workspace-tabs strip is
-        # the sole visible way to advertise switching pages now (see
-        # `WorkspaceTabs`) -- these keys still work.
+        # the sole visible way to advertise switching pages (see
+        # `WorkspaceTabs`) -- these keys work all the same.
         Binding("1", "show_overview", "Overview", show=False),
         Binding("g", "show_overview", "Overview", show=False),
         Binding("2", "show_torrents", "Torrents", show=False),
@@ -1368,7 +1368,7 @@ class QbitOpsTuiApp(App[None]):
         search = Input(value=self.controller.state.search, id="search-input")
         # Mounted into `#footer-row`, alongside `CommandBar` -- not a
         # separate row above the footer. Zero-width/borderless (see the
-        # the stylesheet): it renders nothing itself, it only captures
+        # stylesheet): it renders nothing itself, it only captures
         # keystrokes, while `CommandBar.set_search_state` renders the
         # visible `search: xxx`/`Total: y` tokens in its place. Awaited:
         # focusing a widget immediately after an unawaited `mount()` can

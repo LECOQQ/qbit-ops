@@ -74,8 +74,8 @@ class DetailsScreen(QbitModal):
     def _render_panel(self) -> None:
         # Named `_render_panel`, not `_render`: `Widget._render()` is
         # Textual's own internal rendering-pipeline method (returns a
-        # `Visual`) -- overriding it here silently broke this screen's
-        # own paint (it started returning `None` instead of a `Visual`).
+        # `Visual`) -- an override returning `None` breaks this screen's
+        # own paint.
         app = cast("QbitOpsTuiApp", self.app)
         self.query_one(DetailsPanel).render_state(
             app.controller.state, app_width=app.size.width

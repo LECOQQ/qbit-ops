@@ -82,22 +82,22 @@ _LOGO_COMPACT: tuple[str, ...] = (
 
 # BrandHeader picks its variant from its own measured logo widths, not
 # the general card-layout breakpoints in `formatting.py` -- reusing those
-# made the compact wordmark disappear far before it needed to.
+# would make the compact wordmark disappear far before it needs to.
 #
 # The margins are one column each: the wordmark does not own the
 # full width, it owns the identity column inside the
-# ᴛʀᴀɴꜱꜰᴇʀ window's border, beside the graph. A wider margin dropped the
-# full wordmark at 140 columns -- the very width the design is drawn at.
+# ᴛʀᴀɴꜱꜰᴇʀ window's border, beside the graph. A wider margin would drop
+# the full wordmark at 140 columns -- the very width the design is drawn
+# at.
 _FULL_LOGO_WIDTH = max(len(line) for line in _LOGO_FULL)
 _COMPACT_LOGO_WIDTH = max(len(line) for line in _LOGO_COMPACT)
 _BRAND_FULL_MIN_WIDTH = _FULL_LOGO_WIDTH + 1  # 58
 _BRAND_COMPACT_MIN_WIDTH = _COMPACT_LOGO_WIDTH + 1  # 46
 
 # Kept only for the variant that has no wordmark to identify the app
-# with. Beside a drawn wordmark the tagline restated what the picture
-# already said, and the hint restated `[?|F1→Help]` in the command bar --
-# together they cost the masthead three of its ten lines, on the page
-# whose measured problem was emptiness.
+# with. Beside a drawn wordmark the tagline would restate what the picture
+# already says, and the hint would restate `[?|F1→Help]` in the command
+# bar, at the cost of lines the masthead needs.
 _TAGLINE_COMPACT = "Safe qBittorrent operations"
 _HINT_NARROW = "Dry-run first · ? Help"
 
@@ -303,9 +303,9 @@ class OverviewPanel(VerticalScroll):
             f"{_refresh_subtitle(state)} · {TABLE_NAV_HINT}"
         )
 
-        # Its own widget, outside the fixed-height masthead: folding it
-        # into the rail made every window below move a row the moment a
-        # refresh went stale.
+        # Its own widget, outside the fixed-height masthead: folded into
+        # the rail, it would move every window below by a row the moment a
+        # refresh goes stale.
         stale = self.query_one("#overview-stale", Static)
         stale.display = state.stale
         stale.update("[bold]STALE[/] -- showing last-good data")

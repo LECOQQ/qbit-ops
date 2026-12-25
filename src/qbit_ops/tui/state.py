@@ -126,8 +126,8 @@ GRAPH_SAMPLE_INTERVAL_SECONDS = 1.0
 
 # The window is sixty seconds, and *that* is what fixes the plot at
 # sixty columns -- the dependency runs window -> width, never the other
-# way. Letting the width decide gave an exact but ugly label ("-62s");
-# the leftover columns now widen the left gutter instead, so `now` still
+# way. Letting the width decide would give an exact but ugly label
+# ("-62s"); the leftover columns widen the left gutter instead, so `now`
 # ends flush right and the marks read -60s and -30s.
 GRAPH_WINDOW_SECONDS = 60
 GRAPH_WINDOW_SLOTS = int(GRAPH_WINDOW_SECONDS / GRAPH_SAMPLE_INTERVAL_SECONDS)
@@ -640,8 +640,8 @@ class TuiState:
     categories_available: tuple[str, ...] = ()
     tags_available: tuple[str, ...] = ()
     """Every category/tag declared on the instance, including one no
-    torrent currently carries -- read once (`TuiController.
-    collect_instance_lists`) and reinvalidated only by our own
+    torrent currently carries -- read once per connection
+    (`TuiController.collect_instance_lists`), again after our own
     category-creating/tag-adding mutations, never by a TTL."""
 
     def focused_torrent(self) -> TorrentSnapshot | None:

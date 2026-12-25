@@ -223,7 +223,7 @@ _COLUMN_WIDTHS: dict[str, int] = {
 # `Sel` (the leading table column) carries two independent, always
 # side-by-side glyphs -- focus first, selection second -- never merged
 # into one symbol, so a reader can tell "focused", "selected", and
-# "both" apart at a glance (`›✓`). `_SELECTED_MARK` (U+2714, "heavy
+# "both" apart at a glance (`›✔`). `_SELECTED_MARK` (U+2714, "heavy
 # check mark") is also reused, unstyled, as a plain bullet in preview
 # text below -- keep both usages in sync if this glyph ever changes.
 # Both glyphs use the brand accent, not Textual's default (blue)
@@ -407,8 +407,8 @@ _TORRENTS_BORDER_COLS = 2
 # Approximates `.qbit-dialog.-large`'s fixed `width: 100`
 # (`qbit_ops.tcss`) -- computed here, not read back from the live
 # widget, for the same pre-layout-timing reason as every other width
-# helper in this module. The 86%/60-100 clamp below predates that
-# fixed-width rule; it has not been re-verified against it.
+# helper in this module. The 86%/60-100 clamp below has not been checked
+# against that fixed-width rule.
 # `_DETAILS_DIALOG_BORDER_COLS` accounts for the dialog's own round
 # border (2) plus `padding: 1 2` (4 columns).
 _DETAILS_DIALOG_WIDTH_FRACTION = 0.86
