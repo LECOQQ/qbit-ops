@@ -21,6 +21,14 @@ its port too if its address has one.
 
 ## 👀 Preview the deletion
 
+<video controls muted playsinline preload="metadata" width="1100" height="800" style="max-width:100%;height:auto" poster="../../assets/cli-space.png" aria-label="Terminal recording: a preview of 3 finished torrents to delete with their files, 2.6 MiB to free, then the deletion applied and confirmed.">
+  <source src="../assets/cli-space.mp4" type="video/mp4">
+  <a href="../assets/cli-space.mp4">Recording: 3 finished torrents and their files, previewed then deleted.</a>
+</video>
+
+The recording selects the finished torrents of one category; the commands
+below select by tracker, seeding time and ratio.
+
 The same filters, with the names:
 
 ```bash

@@ -6,6 +6,11 @@ translation: fr/recettes/torrents-bloques/
 
 # Find out why torrents are stalled
 
+<video controls muted playsinline preload="metadata" width="1280" height="700" style="max-width:100%;height:auto" poster="../../assets/cli-stalled.png" aria-label="Terminal recording: the list of 3 stalled, unfinished torrents, then one of them explained: its only tracker answers Host not found.">
+  <source src="../assets/cli-stalled.mp4" type="video/mp4">
+  <a href="../assets/cli-stalled.mp4">Recording: the stalled torrents listed, then one of them explained.</a>
+</video>
+
 `stalled` means that qBittorrent has nobody to exchange data with right
 now. On a finished torrent, that is normal: nobody is asking for it. The
 ones to look at are not finished:
@@ -34,6 +39,8 @@ Take one of those torrents. The first characters of its hash are enough:
 ```bash
 qbit-ops torrents inspect --hash c9a7dc3e1c29
 ```
+
+`qbit-ops explain torrent --hash c9a7dc3e1c29` sums it up in one sentence.
 
 In the Trackers table, `msg=` is the tracker's own answer. Each tracker has
 its wording, but it comes down to this:

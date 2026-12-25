@@ -7,6 +7,11 @@ translation: recipes/stalled-torrents/
 
 # Comprendre pourquoi des torrents sont bloqués
 
+<video controls muted playsinline preload="metadata" width="1280" height="700" style="max-width:100%;height:auto" poster="../../../assets/cli-stalled.png" aria-label="Enregistrement d'un terminal : la liste de 3 torrents bloqués et inachevés, puis l'un d'eux expliqué : son seul tracker répond Host not found.">
+  <source src="../../assets/cli-stalled.mp4" type="video/mp4">
+  <a href="../../assets/cli-stalled.mp4">Enregistrement : les torrents bloqués listés, puis l'un d'eux expliqué.</a>
+</video>
+
 « Bloqué » (`stalled`) veut dire que qBittorrent n'a personne avec qui
 échanger en ce moment. Sur un torrent terminé, c'est normal : personne ne
 le demande. Ceux à regarder ne sont pas finis :
@@ -35,6 +40,8 @@ Prenez un de ces torrents. Les premiers caractères de son hash suffisent :
 ```bash
 qbit-ops torrents inspect --hash c9a7dc3e1c29
 ```
+
+`qbit-ops explain torrent --hash c9a7dc3e1c29` le résume en une phrase.
 
 Dans le tableau des trackers, `msg=` est la réponse du tracker lui-même.
 Chacun a sa formule, mais cela revient à ceci :
