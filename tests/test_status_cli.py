@@ -232,6 +232,40 @@ def test_status_keeps_a_measured_zero(
     assert "unavailable" not in table
 
 
+@pytest.mark.parametrize(
+    ("served", "figure", "cell"),
+    [
+        (3072, 3072, "3.0 KiB"),
+        (0, 0, "0 B"),
+        (-1, None, "unavailable"),
+        (None, None, "unavailable"),
+    ],
+    ids=["listed", "zero", "negative", "absent"],
+)
+def test_status_reads_the_session_wasted_figure(
+    runner: CliRunner,
+    configure_qbit_backend,
+    served: int | None,
+    figure: int | None,
+    cell: str,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(session_wasted=served))
+
+    payload = json.loads(
+        runner.invoke(app, ["status", "--format", "json"]).stdout
+    )
+    rows = runner.invoke(
+        app, ["status", "--format", "csv"]
+    ).stdout.splitlines()
+    table = runner.invoke(app, ["status"]).stdout
+
+    assert payload["session"] == {"total_wasted_session": figure}
+    expected = "" if figure is None else str(figure)
+    assert f"session,total_wasted_session,{expected}" in rows
+    row = next(x for x in table.splitlines() if "Wasted this session" in x)
+    assert row.strip(" │").split("session", 1)[1].strip(" │") == cell
+
+
 def test_status_quiet_emits_no_stdout_when_healthy(
     runner: CliRunner,
     configure_qbit_backend,

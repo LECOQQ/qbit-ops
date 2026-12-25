@@ -896,6 +896,25 @@ def test_a_restore_reads_the_rules_once_per_step_and_writes_each() -> None:
 
 
 @pytest.mark.parametrize("torrents", [3, 60])
+def test_a_one_shot_status_asks_no_more_as_the_library_grows(
+    configure_qbit_backend, torrents: int
+) -> None:
+    """The synced library replaces the listing: it alone has the session."""
+    client = _library(torrents=torrents, embeds_trackers=True)
+    configure_qbit_backend(client=client)
+
+    result = CliRunner().invoke(app, ["status", "--format", "json"])
+
+    assert "total_wasted_session" in json.loads(result.stdout)["session"]
+    assert [name for name, _, _ in client.calls] == [
+        "app_version",
+        "app_web_api_version",
+        "transfer_info",
+        "sync_maindata",
+    ]
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
 def test_an_add_reads_three_times_and_sends_one_call_per_source(
     configure_qbit_backend, torrents: int
 ) -> None:

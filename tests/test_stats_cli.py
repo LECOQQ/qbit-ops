@@ -203,6 +203,66 @@ def test_the_table_and_the_payload_report_the_same_transfer(
             assert "Downloaded      0 B" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("figures", "total", "unknown", "cell"),
+    [
+        ([2048, 1024], 3072, 0, "3.0 KiB"),
+        ([2048, None], 2048, 1, "≥ 2.0 KiB (1 without a value)"),
+        ([0, None], 0, 1, "≥ 0 B (1 without a value)"),
+        ([None, -1], None, 2, "unavailable"),
+        ([], 0, 0, "0 B"),
+    ],
+    ids=["whole", "partial", "partial-zero", "unknown", "empty"],
+)
+def test_the_wasted_total_never_counts_a_missing_figure_as_zero(
+    runner: CliRunner,
+    configure_qbit_backend,
+    figures: list[int | None],
+    total: int | None,
+    unknown: int,
+    cell: str,
+) -> None:
+    torrents = [
+        make_torrent(hash=f"{index:040x}", total_wasted=figure)
+        for index, figure in enumerate(figures)
+    ]
+    configure_qbit_backend(client=_client(torrents=torrents))
+
+    payload = _payload(
+        runner.invoke(app, ["torrents", "stats", "--format", "json"])
+    )["library"]
+    table = runner.invoke(app, ["torrents", "stats"], env=WIDE_TERMINAL).stdout
+
+    assert payload["wasted_bytes"] == total
+    assert payload["wasted_unknown_torrents"] == unknown
+    row = next(x for x in table.splitlines() if x.strip().startswith("Wasted"))
+    assert row.split(maxsplit=1)[1].rstrip() == cell
+
+
+def test_the_wasted_total_covers_the_selection_only(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(
+        client=_client(
+            torrents=[
+                make_torrent(
+                    hash=TORRENT_A_HASH, category="movies", total_wasted=5
+                ),
+                make_torrent(
+                    hash=TORRENT_B_HASH, category="music", total_wasted=7
+                ),
+            ]
+        )
+    )
+
+    result = runner.invoke(
+        app,
+        ["torrents", "stats", "--category", "music", "--format", "json"],
+    )
+
+    assert _payload(result)["library"]["wasted_bytes"] == 7
+
+
 # --- the instance block, in every format ------------------------------------
 
 

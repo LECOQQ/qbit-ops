@@ -42,7 +42,7 @@ class FakeQbitClient:
         connected_peers: int = 0,
         session_downloaded: int = 0,
         session_uploaded: int = 0,
-        session_wasted: int = 0,
+        session_wasted: int | None = 0,
         dht_nodes: int = 0,
         download_rate_limit: int = 0,
         upload_rate_limit: int = 0,
@@ -276,6 +276,8 @@ class FakeQbitClient:
             "dl_info_speed": self.download_speed,
             "up_info_speed": self.upload_speed,
         }
+        if self.session_wasted is None:
+            del full_state["total_wasted_session"]
         self._maindata_rid += 1
         torrents = {
             torrent["hash"]: {
