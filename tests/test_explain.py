@@ -1231,6 +1231,16 @@ def test_completed_from_disk_needs_no_peer_without_a_proved_failure(
     assert "needs no peer" in finding.explanation
 
 
+def test_completed_from_disk_says_its_trackers_could_not_be_read() -> None:
+    client = _client(state="stalledUP", progress=1.0, downloaded=0)
+    client.tracker_error_hashes = {HASH_A}
+
+    finding = _finding(client)
+
+    assert "needs no peer" in finding.explanation
+    assert any("could not be collected" in item for item in finding.limitations)
+
+
 _CONTACTING = {"url": "https://tracker.example/announce", "status": 1}
 _NO_SEED = {"num_seeds": 0, "num_complete": 0}
 
