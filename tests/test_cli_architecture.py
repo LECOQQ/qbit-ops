@@ -411,7 +411,7 @@ _COLUMNS = frozenset(
     "TimeElapsedColumn".split()
 )
 _TRUSTED_NAMES = frozenset(
-    {"literal", "_highlighted", "Text", "make_control_characters_visible"}
+    {"literal", "Text", "make_control_characters_visible"}
 )
 # (file, function, call): the writes no general form covers, and why.
 _EXACT_WRITES = {
@@ -433,9 +433,9 @@ _EXACT_WRITES = {
     (
         "rendering.py",
         "print_error",
-        "err_console.print(_highlighted(Text.assemble(('✗ ERROR', "
-        "'bold red'), ' ', literal(sanitize_tracker_text(message), "
-        "keep_layout=keep_layout))))",
+        "err_console.print(Text.assemble(('✗ ERROR', 'bold red'), ' ', "
+        "literal(sanitize_tracker_text(message), "
+        "keep_layout=keep_layout)))",
     ): "a message qbit-ops composes keeps its own line breaks",
     (
         "rendering.py",
@@ -475,8 +475,6 @@ def _literal_on_console(node: ast.expr, safe: set[str]) -> bool:
             return True
         case ast.Call(func=ast.Name(id="Text"), args=[ast.Constant()]):
             return not node.keywords
-        case ast.Call(func=ast.Name(id="_highlighted"), args=[item]):
-            return check(item) and not node.keywords
         case ast.Call(func=ast.Name(id=name)) if name in _BUILDERS:
             return True
         # Their arguments are checked as writes of their own.
@@ -837,7 +835,7 @@ def _reference_refused(
                 return not (
                     isinstance(outer, ast.Call) and outer.func is parent
                 )
-            return attribute_of not in {"highlighter", "width", "is_terminal"}
+            return attribute_of not in {"width", "is_terminal"}
     if isinstance(node, ast.Attribute):
         if node.attr in {"stdout", "stderr", "__stdout__", "__stderr__"}:
             if ast.unparse(node.value) == "sys":
@@ -875,6 +873,11 @@ def _refused_writes(
             )
             refused.append((function, ast.unparse(shown)))
         match node:
+            # Rich's highlighter paints what qbit-ops did not choose to.
+            case ast.keyword(arg="highlight" | "highlighter", value=value) if (
+                ast.unparse(value) != "False"
+            ):
+                refused.append((function, ast.unparse(parents[node])))
             case ast.Return(value=value) if (
                 function in _BUILDERS and value is not None
             ):
@@ -1028,6 +1031,13 @@ def _in_function(body: str) -> str:
         "progress.add_task(f'{value}')",
         "progress.update(value, description=json.dumps(value))",
         "progress.track(values, description=value)",
+        # The highlighter turned back on.
+        "table = Table(highlight=True)",
+        "screen_of_its_own = _SafeConsole(highlight=True)",
+        "column = TextColumn('{task.description}', markup=False, "
+        "highlighter=None)",
+        "console.highlighter = value",
+        "mark = console.highlighter(value)",
         # Writers the guard does not know by name.
         "from rich.status import Status\n"
         "Status(f'Testing {value}...', console=err_console)",
@@ -1100,8 +1110,7 @@ def test_the_write_guard_refuses(body: str) -> None:
         "console.print()",
         "console.print('[bold]Done[/bold]')",
         "console.print(literal(value))",
-        "console.print(_highlighted(Text.assemble(('!', 'bold'), ' ', "
-        "literal(value))))",
+        "console.print(Text.assemble(('!', 'bold'), ' ', literal(value)))",
         "err_console.status(literal(value), spinner='dots')",
         "Confirm.ask(literal(value, 'prompt'), console=err_console, "
         "default=False)",
