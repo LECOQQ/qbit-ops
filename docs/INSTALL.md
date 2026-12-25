@@ -180,9 +180,10 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
   master password there needs another way to unlock.
 - **Bounded.** It has 30 seconds and may print 64 KiB. A command still
   running when qbit-ops ends is killed, a status bar that gave up included.
-  Only the program itself is killed: what it starts survives, and so does the
-  command when qbit-ops is stopped by `SIGTERM` or `SIGHUP`. If it is a
-  script, have it `exec` the manager.
+  Only the program itself is killed: what it starts survives, and one that
+  holds the output open counts as the 30 seconds running out. The command
+  survives when qbit-ops is stopped by `SIGHUP`, or by `SIGTERM` unless it is
+  the MCP server. If it is a script, have it `exec` the manager.
 - **One line.** It prints the password alone, in UTF-8. The line ending is
   removed and spaces are kept. A failure names the program if it was found,
   never its arguments or what it printed.

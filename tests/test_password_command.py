@@ -1142,6 +1142,48 @@ def _recorded(monkeypatch) -> list[subprocess.Popen]:
     return started
 
 
+_MCP_CALL = [
+    {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        },
+    },
+    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "library_summary", "arguments": {}},
+    },
+]
+
+
+def test_sigterm_on_the_mcp_server_leaves_no_command_running(tmp_path):
+    line, pid = _sleeper(tmp_path / "bin")
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=line))
+
+    with subprocess.Popen(
+        [str(Path(sys.executable).parent / "qbit-ops-mcp")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ) as process:
+        process.stdin.writelines(json.dumps(sent) + "\n" for sent in _MCP_CALL)
+        process.stdin.flush()
+        number = _started(pid)
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=10)
+
+    assert process.returncode == -signal.SIGTERM
+    _assert_gone(number)
+
+
 def _refused_kill(*_) -> None:
     raise PermissionError
 
