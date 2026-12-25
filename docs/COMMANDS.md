@@ -1276,7 +1276,7 @@ qbit-ops torrents add https://example.com/a.torrent --category linux --stopped
   added. So does an option that cannot be taken as given: a relative
   `--save-path` (qBittorrent would put it under its default folder), a
   `--category` with a backslash, a leading or trailing slash or `//`, or a
-  link given to `--save-path`, `--category` or `--tag`.
+  link or a credential given to `--save-path`, `--category` or `--tag`.
 - 🔎 The preview shows each source, its size (`unknown` for a magnet or a
   URL), whether it is already there, and where the data will go: the
   explicit `--save-path`, the folder of the category, or qBittorrent's

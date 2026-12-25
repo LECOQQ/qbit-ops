@@ -178,6 +178,9 @@ def test_an_upper_case_magnet_is_told_to_use_lower_case(
         ("--category", f" magnet:?tr={PASSKEY}"),
         ("--tag", URL),
         ("--tag", f"iso, Magnet:?tr={PASSKEY}"),
+        ("--save-path", f"/data/passkey={PASSKEY}"),
+        ("--category", f"user:{PASSKEY}@tracker.example"),
+        ("--tag", f"tracker.example/announce?passkey={PASSKEY}"),
     ],
     ids=[
         "save path URL",
@@ -186,6 +189,9 @@ def test_an_upper_case_magnet_is_told_to_use_lower_case(
         "category magnet",
         "tag URL",
         "second tag of a list",
+        "save path with a named key",
+        "category with a userinfo",
+        "tag with an address without a scheme",
     ],
 )
 @pytest.mark.parametrize(

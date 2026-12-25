@@ -12,6 +12,7 @@ from qbit_core.features.torrent_import import (
     parse_add_sources,
     plan_torrent_add,
 )
+from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.execution import MutationOperation
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.commands._shared import (
@@ -46,9 +47,14 @@ def _refuse_links(
     }
     for option, given in values.items():
         for value in given:
-            if "://" in value or value.strip().lower().startswith("magnet:"):
+            if (
+                "://" in value
+                or value.strip().lower().startswith("magnet:")
+                or sanitize_tracker_text(value) != value.strip()
+            ):
                 error_boundary.fail(
-                    f"{option} must not be a link; give a link as a source."
+                    f"{option} must not be a link or hold a credential; "
+                    "give a link as a source."
                 )
 
 
