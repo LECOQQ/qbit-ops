@@ -1739,6 +1739,11 @@ def _format_optional_buffer(buffer_bytes: int | None) -> str:
     return f"{sign}{format_bytes(abs(buffer_bytes))}"
 
 
+def _optional_cell(value: int | float | None) -> str:
+    """A CSV cell: empty when the value is unknown."""
+    return "" if value is None else str(value)
+
+
 def _tracker_inventory_payload(report: TrackerStatusReport) -> dict[str, Any]:
     """Build the `trackers list` payload every machine format renders.
 
@@ -1812,19 +1817,11 @@ def render_tracker_inventory(
                     str(aggregate.exclusive_torrent_count),
                     str(aggregate.endpoint_count),
                     str(aggregate.total_size_bytes),
-                    str(aggregate.downloaded_bytes),
-                    str(aggregate.uploaded_bytes),
-                    (
-                        ""
-                        if aggregate.aggregate_ratio is None
-                        else str(aggregate.aggregate_ratio)
-                    ),
+                    _optional_cell(aggregate.downloaded_bytes),
+                    _optional_cell(aggregate.uploaded_bytes),
+                    _optional_cell(aggregate.aggregate_ratio),
                     str(aggregate.seeding_time_total_seconds),
-                    (
-                        ""
-                        if aggregate.buffer_bytes is None
-                        else str(aggregate.buffer_bytes)
-                    ),
+                    _optional_cell(aggregate.buffer_bytes),
                 )
                 for aggregate in report.trackers
             ],
@@ -1858,8 +1855,8 @@ def render_tracker_inventory(
                     str(aggregate.exclusive_torrent_count),
                     str(aggregate.endpoint_count),
                     format_bytes(aggregate.total_size_bytes),
-                    format_bytes(aggregate.downloaded_bytes),
-                    format_bytes(aggregate.uploaded_bytes),
+                    _format_optional_bytes(aggregate.downloaded_bytes),
+                    _format_optional_bytes(aggregate.uploaded_bytes),
                     _format_optional_buffer(aggregate.buffer_bytes),
                     _format_optional_ratio(aggregate.aggregate_ratio),
                     # A cumulative total nobody retypes, so it reads in
@@ -1870,7 +1867,14 @@ def render_tracker_inventory(
                 ]
                 for aggregate in report.trackers
             ],
-            fold_columns={"Tracker"},
+            # A cut size reads as another size: the byte cells wrap.
+            fold_columns={
+                "Tracker",
+                "Size",
+                "Downloaded",
+                "Uploaded",
+                "Buffer",
+            },
         )
     else:
         print_table(
@@ -1881,7 +1885,7 @@ def render_tracker_inventory(
                     aggregate.identity,
                     str(aggregate.torrent_count),
                     format_bytes(aggregate.total_size_bytes),
-                    format_bytes(aggregate.uploaded_bytes),
+                    _format_optional_bytes(aggregate.uploaded_bytes),
                     _format_optional_buffer(aggregate.buffer_bytes),
                     _format_optional_ratio(aggregate.aggregate_ratio),
                 ]

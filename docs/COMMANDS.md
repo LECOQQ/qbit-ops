@@ -798,7 +798,7 @@ columns whether the terminal is narrow or wide:
 | `Tracker` | Normalized identity, `host[:port]` -- never an announce URL |
 | `Torrents` | Retained torrents announcing to this tracker |
 | `Size` | Sum of their sizes |
-| `Uploaded` | Sum of the known uploaded bytes |
+| `Uploaded` | Sum of the uploaded bytes |
 | `Buffer` | Total uploaded minus total downloaded, signed |
 | `Ratio` | Total uploaded ÷ total downloaded |
 
@@ -808,7 +808,7 @@ columns whether the terminal is narrow or wide:
 | --- | --- |
 | `Excl` | Among the tracker's torrents, those carrying **no other** tracker identity |
 | `Endpoints` | Endpoints observed for this identity |
-| `Downloaded` | Sum of the known downloaded bytes |
+| `Downloaded` | Sum of the downloaded bytes |
 | `Seed Time` | Sum of the known seeding times |
 
 `json`, `jsonl` and `csv` always carry all ten fields, regardless of
@@ -833,8 +833,8 @@ the full list.
 `torrents list --sort` follows. Ties break by tracker identity, and a
 tracker with nothing downloaded yet -- `null` ratio, see "Reading the
 numbers" below -- sorts after every tracker with a real ratio,
-regardless of `--desc`. A tracker whose buffer is unknown sorts last the
-same way.
+regardless of `--desc`. A tracker whose uploaded total or buffer is
+unknown sorts last the same way.
 
 ### The columns do not add up, on purpose
 
@@ -864,10 +864,11 @@ answer differently:
 - 🧮 The ratio is total uploaded ÷ total downloaded, never the average
   of the per-torrent ratios. `null` when nothing was downloaded.
 - ❔ A measure qBittorrent never reported is left **out** of its
-  aggregate, never counted as `0`.
-- ⚖️ The buffer is unknown when any torrent of the row lacks either
-  total: `unknown` in the table, `null` in JSON, empty in CSV. It is the
-  view of this client: a tracker may count other clients on the same
+  aggregate, never counted as `0`. Here, an uploaded or downloaded total
+  one torrent of the row lacks is unknown instead: `unknown` in the
+  table, `null` in JSON, empty in CSV.
+- ⚖️ The buffer and the ratio are unknown when either total is. The
+  buffer is the view of this client: a tracker may count other clients on the same
   account and torrents removed since, so its own figure can differ.
 - ⏱️ `Seed Time` is a cumulative total nobody retypes, so it reads in
   the conventional units `torrents stats` uses for its own total (`1y`
