@@ -375,6 +375,8 @@ def _stop_password_commands_on_sigterm() -> None:
     from qbit_ops.config import stop_password_commands
 
     def stop(signum: int, _: object) -> None:
+        # A second one would run over this one and wait for its lock.
+        signal.signal(signum, signal.SIG_IGN)
         stop_password_commands()
         signal.signal(signum, signal.SIG_DFL)
         signal.raise_signal(signum)
