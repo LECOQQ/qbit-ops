@@ -216,9 +216,9 @@ _REFUSALS: list[tuple[Callable[[], object], str]] = [
     ),
     (
         _selected(),
-        "Provide --hash, --all, or at least one filter (--category, --state, "
-        "--tracker, --completed, --incomplete, --active, --inactive, "
-        "--stalled, --errored, --unregistered).",
+        "Provide --hash, --all, --hashes-from, or at least one filter "
+        "(--category, --state, --tracker, --completed, --incomplete, "
+        "--active, --inactive, --stalled, --errored, --unregistered).",
     ),
     (
         lambda: search_torrents(

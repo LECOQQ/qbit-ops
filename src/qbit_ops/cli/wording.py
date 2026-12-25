@@ -132,9 +132,9 @@ _REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
         "Use --all alone, without any other filter."
     ),
     RefusalCode.NO_SELECTOR: lambda _: (
-        "Provide --hash, --all, or at least one filter (--category, "
-        "--state, --tracker, --completed, --incomplete, --active, "
-        "--inactive, --stalled, --errored, --unregistered)."
+        "Provide --hash, --all, --hashes-from, or at least one filter "
+        "(--category, --state, --tracker, --completed, --incomplete, "
+        "--active, --inactive, --stalled, --errored, --unregistered)."
     ),
     RefusalCode.SEARCH_NEEDS_NO_TRACKER: lambda details: (
         "torrents search does not support tracker-derived filters "
