@@ -26,6 +26,11 @@ qbit-ops torrents list --tracker old.example
 
 ## 🔁 Replace the old address
 
+<video controls muted playsinline preload="metadata" width="1100" height="700" style="max-width:100%;height:auto" poster="../../assets/cli-tracker.png" aria-label="Terminal recording: a preview of a tracker address replaced on 3 torrents, then the same command applied and confirmed.">
+  <source src="../assets/cli-tracker.mp4" type="video/mp4">
+  <a href="../assets/cli-tracker.mp4">Recording: a tracker address replaced on 3 torrents, previewed then applied.</a>
+</video>
+
 ```bash
 qbit-ops trackers replace \
   --source old.example \
