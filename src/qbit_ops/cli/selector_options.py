@@ -151,17 +151,9 @@ ErroredOption = Annotated[
     typer.Option("--errored", help="Restrict to torrents reporting an error."),
 ]
 
-# `start` documents `--completed` in terms of the Web UI action it
-# reproduces; every other command uses the plain wording above.
 StartCompletedOption = Annotated[
     bool,
-    typer.Option(
-        "--completed",
-        help=(
-            "Restrict to completed torrents (Web UI 'Start All' is "
-            "--completed --all)."
-        ),
-    ),
+    typer.Option("--completed", help="Restrict to completed torrents."),
 ]
 
 # --- shared mutation options ------------------------------------------------
