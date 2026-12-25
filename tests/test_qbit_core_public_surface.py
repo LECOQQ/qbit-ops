@@ -23,6 +23,7 @@ from __future__ import annotations
 import ast
 import importlib
 import pkgutil
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -316,6 +317,20 @@ def test_qbit_ops_and_waitarr_only_use_the_declared_surface() -> None:
         "qbit_ops or the Waitarr wheel test import names not covered by "
         f"the module's declared __all__: {violations}"
     )
+
+
+def test_the_library_doc_lists_status_and_explain_as_public() -> None:
+    doc = Path(__file__).parent.parent / "docs" / "LIBRARY.md"
+    listed = set(
+        re.findall(
+            r"^\| `(qbit_core[\w.]*)` \|",
+            doc.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+    )
+
+    assert {"qbit_core.features.status", "qbit_core.features.explain"} <= listed
+    assert listed <= set(_FROZEN_SURFACE)
 
 
 def test_every_consumed_module_declares_a_surface() -> None:
