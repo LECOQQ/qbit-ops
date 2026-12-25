@@ -3214,12 +3214,15 @@ def backup_restore_summary_rows(
     plan: BackupRestorePlan,
     *,
     status: MutationStatus,
+    result: BackupRestoreResult | None = None,
 ) -> dict[str, Any]:
     rule_rows: dict[str, Any] = {}
     if plan.rules_status == "compared":
+        # One found there since the preview was not added.
+        found = 0 if result is None else len(result.rules_unchanged)
         rule_rows = {
-            "rss_rules_to_add": len(plan.rule_changes),
-            "rss_rules_unchanged": len(plan.identical_rules),
+            "rss_rules_to_add": len(plan.rule_changes) - found,
+            "rss_rules_unchanged": len(plan.identical_rules) + found,
             "rss_rules_differing": len(plan.differing_rules),
         }
     elif plan.rules_status == "unknown":
@@ -3258,8 +3261,8 @@ def print_backup_restore_rule_notes(plan: BackupRestorePlan) -> None:
     if plan.differing_rules:
         names = ", ".join(map(sanitize_tracker_text, plan.differing_rules))
         print_warning(
-            "RSS rules already there with other settings, left as they are: "
-            f"{names}"
+            "RSS rules left out, their name already taken by another rule "
+            f"(other settings, or spaces apart): {names}"
         )
     if plan.rule_changes:
         print_warning(
@@ -3353,9 +3356,12 @@ def print_backup_restore_details(
     failed_rules = {
         failure.name for failure in failures if failure.action == "set_rss_rule"
     }
+    found_rules = set(() if result is None else result.rules_unchanged)
     for change in plan.rule_changes:
         name = sanitize_tracker_text(change.name)
         action = "restored" if applied else "would_restore"
+        if change.name in found_rules:
+            action = "unchanged"
         rows.append(
             [
                 "failed" if name in failed_rules else action,
