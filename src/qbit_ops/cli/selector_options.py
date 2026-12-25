@@ -513,6 +513,24 @@ SeededForOption = Annotated[
         ),
     ),
 ]
+_SEEDS_HELP = (
+    "as their trackers last reported it. A torrent with no report yet is "
+    "unknown and never matches."
+)
+SeedsMinOption = Annotated[
+    str | None,
+    typer.Option(
+        "--seeds-min",
+        help=f"Restrict to at least N seeders in the swarm, {_SEEDS_HELP}",
+    ),
+]
+SeedsMaxOption = Annotated[
+    str | None,
+    typer.Option(
+        "--seeds-max",
+        help=f"Restrict to at most N seeders in the swarm, {_SEEDS_HELP}",
+    ),
+]
 OlderThanOption = Annotated[
     str | None,
     typer.Option(
@@ -611,6 +629,8 @@ def build_filter_from_options(
     uploaded_min: str | None = None,
     uploaded_max: str | None = None,
     seeded_for: str | None = None,
+    seeds_min: str | None = None,
+    seeds_max: str | None = None,
     older_than: str | None = None,
     newer_than: str | None = None,
     completed_before: str | None = None,
@@ -666,6 +686,8 @@ def build_filter_from_options(
                 uploaded_min=uploaded_min,
                 uploaded_max=uploaded_max,
                 seeded_for=seeded_for,
+                seeds_min=seeds_min,
+                seeds_max=seeds_max,
                 older_than=older_than,
                 newer_than=newer_than,
                 completed_before=completed_before,

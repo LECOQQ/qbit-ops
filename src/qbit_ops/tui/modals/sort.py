@@ -34,6 +34,8 @@ _OPTIONS: tuple[tuple[SortField, SortDirection, str], ...] = (
     (SortField.UP, SortDirection.ASCENDING, "Upload speed (low-high)"),
     (SortField.RATIO, SortDirection.DESCENDING, "Ratio (high-low)"),
     (SortField.RATIO, SortDirection.ASCENDING, "Ratio (low-high)"),
+    (SortField.SEEDS, SortDirection.ASCENDING, "Seeds (low-high)"),
+    (SortField.SEEDS, SortDirection.DESCENDING, "Seeds (high-low)"),
     (SortField.CATEGORY, SortDirection.ASCENDING, "Category (A-Z)"),
     (SortField.CATEGORY, SortDirection.DESCENDING, "Category (Z-A)"),
 )

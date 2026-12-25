@@ -363,12 +363,27 @@ SELECT ──► INSPECT ──► PLAN ──► APPLY
 | --- | --- |
 | `--size-min` / `--size-max` | `1024`, `500MB`, `1.5TiB` |
 | `--ratio-min` / `--ratio-max` | `1`, `2.5` |
+| `--seeds-min` / `--seeds-max` | `3` -- seeders in the swarm, a whole number |
 | `--progress-min` / `--progress-max` | `95%` or a `0`–`1` fraction like `0.95` |
 | `--uploaded-min` / `--uploaded-max` | same size syntax |
 | `--seeded-for` | `30d` -- seeded for **at least** this long |
 | `--older-than` / `--newer-than` | `90d`, `12h` -- based on when the torrent was added |
 | `--inactive-for` / `--active-within` | `90d`, `24h` -- based on the last byte transferred |
 | `--completed-before` / `--completed-within` | `90d`, `7d` -- based on when the download finished |
+
+The seeder count is what the trackers last reported, not a live count of
+the swarm. A torrent with no report yet is **unknown**: it matches neither
+`--seeds-min` nor `--seeds-max`, so it is never selected as rare.
+`torrents list` shows it in the `Seeds` column (`swarm_seeds` in `json`
+and `csv`), and prints `unknown`, `null` or an empty cell.
+
+```bash
+# the torrents few others still seed
+qbit-ops torrents list --seeds-max 3 --sort seeds
+
+# old, well-seeded elsewhere: previewed, removed only with --no-dry-run
+qbit-ops torrents delete --seeds-min 20 --seeded-for 90d --with-data
+```
 
 **Trackers**
 
@@ -546,7 +561,7 @@ rows truncated first and reordered after. It never changes what is
 selected: `summary.matched` still counts every match. `--desc` reverses
 the direction and requires `--sort`.
 
-Eleven fields: `name`, `state`, `progress`, `down`, `up`, `ratio`,
+Twelve fields: `name`, `state`, `progress`, `down`, `up`, `ratio`, `seeds`,
 `category`, `size`, `added_on`, `seeding_time`, `freed`.
 
 `freed` is the space `torrents delete --with-data` would free for each
@@ -576,9 +591,9 @@ depending on `--format`. Sort at the caller instead (`jq`, `column`,
 Without `--sort`, rows are ordered by name. Ties (two torrents sorting
 equal on the chosen field) break by name then hash, so two runs over an
 unmoving library render the same order. A torrent missing the sorted
-measure (`added_on`/`seeding_time` on an older instance) is never treated
-as zero -- it is grouped after every torrent with a real value, at the
-end regardless of `--desc`.
+measure (`added_on`/`seeding_time` on an older instance, a seeder count no
+tracker has reported) is never treated as zero -- it is grouped after every
+torrent with a real value, at the end regardless of `--desc`.
 
 ### Where the filters work
 

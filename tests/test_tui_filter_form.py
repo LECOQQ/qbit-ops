@@ -68,6 +68,7 @@ def test_every_torrent_filter_field_is_classified_exactly_once() -> None:
         "progress",
         "uploaded",
         "seeding_time",
+        "swarm_seeds",
         "added",
         "completed_at",
         "last_activity",
@@ -347,6 +348,8 @@ _FIELD_EDITS: tuple[tuple[str, str | int | bool, str | int | bool], ...] = (
     ("last_activity_min", "48h", "3d"),
     ("last_activity_max", "48h", "3d"),
     ("seeded_for", "48h", "3d"),
+    ("seeds_min", "0", "2"),
+    ("seeds_max", "5", "6"),
     ("no_trackers", True, False),
 )
 

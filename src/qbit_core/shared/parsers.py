@@ -25,6 +25,7 @@ __all__ = [
     "parse_percentage",
     "parse_rate",
     "parse_ratio",
+    "parse_seed_count",
     "parse_size",
 ]
 
@@ -68,6 +69,8 @@ _WRITTEN_DURATION_UNITS = ("d", "h", "m", "s")
 # `int`: every integer count stays under it, on the way in and, once
 # multiplied by its unit, on the way back out.
 _MAX_DURATION_DIGITS = 4000
+_COUNT_PATTERN = re.compile(r"[0-9]+")
+_MAX_COUNT_DIGITS = 18
 _DURATION_CEILING = 10**_MAX_DURATION_DIGITS
 
 # Calendar units are deliberately absent: a month has no fixed length
@@ -402,6 +405,20 @@ def parse_ratio(value: str) -> float:
     if ratio < 0.0:
         raise InvalidInputError(f"Ratio '{value}' must not be negative.")
     return ratio
+
+
+def parse_seed_count(value: str) -> int:
+    """Parse a number of seeders: a whole number `>= 0`."""
+    normalized = _require_compact(value, field_name="seeder count")
+    if _COUNT_PATTERN.fullmatch(normalized) is None:
+        raise InvalidInputError(
+            f"Invalid seeder count '{value}': use a whole number, such as '3'."
+        )
+    if len(normalized) > _MAX_COUNT_DIGITS:
+        raise _OutOfRangeError(
+            "Use a smaller seeder count: the number is too large."
+        )
+    return int(normalized)
 
 
 def _require_compact(value: str, *, field_name: str) -> str:

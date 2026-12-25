@@ -3229,6 +3229,7 @@ async def test_torrents_columns_disclose_progressively() -> None:
         "Progress",
         "Rate",
         "Ratio",
+        "Seeds",
     )
 
 
@@ -6751,6 +6752,46 @@ async def test_sort_screen_exposes_every_declared_sort_option() -> None:
             assert f"sort-{field.value}-asc" in ids
             assert f"sort-{field.value}-desc" in ids
 
+
+async def test_the_torrents_table_shows_sorts_and_filters_on_seeders() -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash="a" * 40, name="Common", num_complete=40),
+            make_torrent(hash="b" * 40, name="Rare", num_complete=1),
+            make_torrent(hash="c" * 40, name="Unreported", num_complete=-1),
+        ]
+    )
+    app = _app(client)
+
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+
+        await pilot.press("s")
+        await pilot.pause()
+        app.screen.query_one("#sort-seeds-desc", RadioButton).value = True
+        await _settle(app, pilot)
+
+        table = app.query_one("#torrents", DataTable)
+        keys = [str(column.value) for column in table.columns]
+        seeds = [
+            str(table.get_row_at(row)[keys.index("Seeds")])
+            for row in range(table.row_count)
+        ]
+        assert _visible_names(app) == ["Common", "Rare", "Unreported"]
+        assert seeds == ["40", "1", "unknown"]
+
+        await pilot.press("f")
+        await pilot.pause()
+        app.screen.query_one("#f-seeds_max", Input).value = "3"
+        await _apply_filters_and_close(app, pilot)
+
+        assert _visible_names(app) == ["Rare"]
+
+        await pilot.press("f")
+        await pilot.pause()
+        assert app.screen.query_one("#f-seeds_max", Input).value == "3"
+
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, SortScreen)
@@ -7686,7 +7727,7 @@ async def test_filters_and_sort_modals_still_expose_all_options() -> None:
         await pilot.press("s")
         await pilot.pause()
         radios = app.screen.query(RadioButton)
-        assert len(radios) == 14
+        assert len(radios) == 16
         await pilot.press("escape")
         await pilot.pause()
 

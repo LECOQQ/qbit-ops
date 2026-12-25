@@ -296,6 +296,15 @@ def _count(torrent: Any, field_name: str) -> int | None:
     return None if value is None or value < 0 else value
 
 
+def swarm_seed_count(torrent: Any) -> int | None:
+    """Read the seeders the trackers last reported, or `None`.
+
+    The one reading the model and the seeder filters share: `-1` means no
+    tracker has reported yet, which is not a torrent without seeders.
+    """
+    return _count(torrent, "num_complete")
+
+
 def _ratio(torrent: Any, field_name: str) -> float | None:
     value: Any = get_optional_field(torrent, field_name)
     # The bounds also refuse NaN, the infinities and oversized integers.
@@ -356,7 +365,7 @@ def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
         has_metadata=get_optional_bool(torrent, "has_metadata"),
         connected_seeds=_count(torrent, "num_seeds"),
         connected_leechers=_count(torrent, "num_leechs"),
-        swarm_seeds=_count(torrent, "num_complete"),
+        swarm_seeds=swarm_seed_count(torrent),
         swarm_leechers=_count(torrent, "num_incomplete"),
         queue_position=_integer(torrent, "priority"),
         seen_complete_at=seen_complete_at,

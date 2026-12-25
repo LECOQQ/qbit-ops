@@ -180,7 +180,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.shared.parsers": """
         format_byte_rate format_bytes format_exact_duration parse_duration
         parse_duration_window parse_percentage parse_rate parse_ratio
-        parse_size
+        parse_seed_count parse_size
     """,
     "qbit_core.shared.private_file": """
         private_mode_note write_private_text

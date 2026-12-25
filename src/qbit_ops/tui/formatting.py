@@ -199,6 +199,7 @@ _ALL_COLUMNS: tuple[str, ...] = (
     "Progress",
     "Rate",
     "Ratio",
+    "Seeds",
 )
 
 # Compact, predictable widths for operational columns -- `Name` is
@@ -217,6 +218,7 @@ _COLUMN_WIDTHS: dict[str, int] = {
     "State": 11,
     "Rate": 26,
     "Ratio": 7,
+    "Seeds": 7,
     "Category": 14,
 }
 
@@ -258,9 +260,9 @@ def _columns_for_width(width: int) -> tuple[str, ...]:
     """Pick which table columns to show, in order, for a given App width.
 
     `Sel`/`Name`/`State`/`Progress` are always shown. Removal order as
-    width shrinks: Category first (medium tier), then Rate and Ratio
-    together (narrow tier) -- Category is the least operationally
-    urgent column, and at narrow widths every column below
+    width shrinks: Category and Seeds first (medium tier), then Rate and
+    Ratio together (narrow tier) -- neither of the first two is as
+    operationally urgent, and at narrow widths every column below
     State/Progress competes directly with `Name`'s own legibility.
     """
     if width < NARROW_WIDTH_THRESHOLD:
@@ -499,6 +501,11 @@ def _torrent_row_values(
         "Progress": _progress_cell(torrent.progress, bar=bar),
         "Rate": _format_rate_cell(torrent.download_rate, torrent.upload_rate),
         "Ratio": f"{torrent.ratio:.2f}",
+        "Seeds": (
+            "unknown"
+            if torrent.swarm_seeds is None
+            else str(torrent.swarm_seeds)
+        ),
         "Category": Text(visible(format_category_label(torrent.category))),
     }
 
@@ -510,6 +517,7 @@ _SORT_FIELD_LABELS: dict[SortField, str] = {
     SortField.DOWN: "Down speed",
     SortField.UP: "Up speed",
     SortField.RATIO: "Ratio",
+    SortField.SEEDS: "Seeds",
     SortField.CATEGORY: "Category",
 }
 
@@ -537,6 +545,7 @@ _SORT_FIELD_COLUMN: dict[SortField, str] = {
     SortField.DOWN: "Rate",
     SortField.UP: "Rate",
     SortField.RATIO: "Ratio",
+    SortField.SEEDS: "Seeds",
     SortField.CATEGORY: "Category",
 }
 
