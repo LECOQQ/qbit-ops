@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 424" width="420" height="495" role="img" aria-labelledby="title desc">
+  <title id="title">Remplacer, ajouter à côté ou retirer un tracker : ce que garde chaque torrent</title>
+  <desc id="desc">Un torrent a old.example et other.example. trackers replace laisse new.example et other.example. trackers add-if-present laisse old.example, new.example et other.example. trackers remove laisse other.example. Les trois commencent par un aperçu.</desc>
+  <style>
+    .bg { fill: #f9f5ee; stroke: #dcd5ca; }
+    .box { fill: #f0eae1; stroke: #dcd5ca; }
+    .chip { fill: #f9f5ee; stroke: #dcd5ca; }
+    .old { fill: none; stroke: #635951; stroke-dasharray: 3 3; }
+    .new { fill: #f9f5ee; stroke: #27713d; stroke-width: 1.5; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; }
+    .title { font-size: 15px; font-weight: 600; }
+    .note { font-size: 13px; fill: #635951; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 11.5px; }
+    .cmd { font-size: 13px; font-weight: 600; }
+    .soft { fill: #635951; }
+    .ok { fill: #27713d; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1b1815; stroke: #3b3530; }
+      .box { fill: #25211d; stroke: #3b3530; }
+      .chip { fill: #1b1815; stroke: #3b3530; }
+      .old { stroke: #b2aba3; }
+      .new { fill: #1b1815; stroke: #79d28d; }
+      text { fill: #f0ece5; }
+      .note, .soft { fill: #b2aba3; }
+      .ok { fill: #79d28d; }
+    }
+  </style>
+  <rect class="bg" x=".5" y=".5" width="359" height="423" rx="14"/>
+
+  <text class="title" x="16" y="27">Un torrent à l'ancienne adresse</text>
+  <rect class="old" x="16.5" y="39.5" width="92" height="24" rx="6"/>
+  <text class="mono soft" x="62" y="56" text-anchor="middle">old.example</text>
+  <rect class="chip" x="114.5" y="39.5" width="106" height="24" rx="6"/>
+  <text class="mono" x="167" y="56" text-anchor="middle">other.example</text>
+  <text class="note" x="16" y="92">Après l'une de ces trois commandes :</text>
+
+  <rect class="box" x="16.5" y="104.5" width="327" height="86" rx="10"/>
+  <text class="mono cmd" x="28" y="126">trackers replace</text>
+  <text class="note" x="28" y="145">la nouvelle adresse prend sa place</text>
+  <rect class="new" x="28.5" y="154.5" width="92" height="24" rx="6"/>
+  <text class="mono ok" x="74" y="171" text-anchor="middle">new.example</text>
+  <rect class="chip" x="126.5" y="154.5" width="106" height="24" rx="6"/>
+  <text class="mono" x="179" y="171" text-anchor="middle">other.example</text>
+
+  <rect class="box" x="16.5" y="200.5" width="327" height="86" rx="10"/>
+  <text class="mono cmd" x="28" y="222">trackers add-if-present</text>
+  <text class="note" x="28" y="241">la nouvelle adresse s'ajoute à côté</text>
+  <rect class="old" x="28.5" y="250.5" width="92" height="24" rx="6"/>
+  <text class="mono soft" x="74" y="267" text-anchor="middle">old.example</text>
+  <rect class="new" x="126.5" y="250.5" width="92" height="24" rx="6"/>
+  <text class="mono ok" x="172" y="267" text-anchor="middle">new.example</text>
+  <rect class="chip" x="224.5" y="250.5" width="106" height="24" rx="6"/>
+  <text class="mono" x="277" y="267" text-anchor="middle">other.example</text>
+
+  <rect class="box" x="16.5" y="296.5" width="327" height="86" rx="10"/>
+  <text class="mono cmd" x="28" y="318">trackers remove</text>
+  <text class="note" x="28" y="337">elle part, et rien ne la remplace</text>
+  <rect class="chip" x="28.5" y="346.5" width="106" height="24" rx="6"/>
+  <text class="mono" x="81" y="363" text-anchor="middle">other.example</text>
+
+  <text class="note" x="16" y="405">Aperçu d'abord : --no-dry-run applique.</text>
+</svg>

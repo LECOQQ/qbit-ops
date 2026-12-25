@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 310" width="420" height="362" role="img" aria-labelledby="title desc">
+  <title id="title">Deleting with data when two torrents share their files</title>
+  <desc id="desc">Torrents A and B are selected, torrent C is not. The files that only A uses are deleted. The files that B and C both use stay on disk. A and B leave qBittorrent and C goes on seeding.</desc>
+  <style>
+    .bg { fill: #f9f5ee; stroke: #dcd5ca; }
+    .box { fill: #f0eae1; stroke: #dcd5ca; }
+    .picked { fill: #f0eae1; stroke: #a04a04; stroke-width: 1.5; }
+    .gone { fill: none; stroke: #635951; stroke-dasharray: 4 4; }
+    .done { fill: #f0eae1; stroke: #27713d; stroke-width: 1.5; }
+    .arrow { fill: none; stroke: #635951; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; }
+    .title { font-size: 15px; font-weight: 600; }
+    .note { font-size: 13px; fill: #635951; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1b1815; stroke: #3b3530; }
+      .box { fill: #25211d; stroke: #3b3530; }
+      .picked { fill: #25211d; stroke: #faa24b; }
+      .gone, .arrow { stroke: #b2aba3; }
+      .done { fill: #25211d; stroke: #79d28d; }
+      text { fill: #f0ece5; }
+      .note { fill: #b2aba3; }
+    }
+  </style>
+  <rect class="bg" x=".5" y=".5" width="359" height="309" rx="14"/>
+
+  <text class="mono" x="16" y="26">torrents delete --with-data</text>
+
+  <rect class="picked" x="16.5" y="40.5" width="134" height="58" rx="10"/>
+  <text class="title" x="28" y="63">Torrent A</text>
+  <text class="note" x="28" y="83">selected</text>
+  <path class="arrow" d="M155 70H167M162 65l5 5-5 5"/>
+  <rect class="gone" x="171.5" y="40.5" width="172" height="58" rx="10"/>
+  <text class="title" x="183" y="63">Its files</text>
+  <text class="note" x="183" y="83">deleted</text>
+
+  <rect class="picked" x="16.5" y="114.5" width="134" height="58" rx="10"/>
+  <text class="title" x="28" y="137">Torrent B</text>
+  <text class="note" x="28" y="157">selected</text>
+  <rect class="box" x="16.5" y="182.5" width="134" height="58" rx="10"/>
+  <text class="title" x="28" y="205">Torrent C</text>
+  <text class="note" x="28" y="225">not selected</text>
+  <path class="arrow" d="M155 144H167M162 139l5 5-5 5M155 212H167M162 207l5 5-5 5"/>
+  <rect class="done" x="171.5" y="114.5" width="172" height="126" rx="10"/>
+  <text class="title" x="183" y="171">Shared files</text>
+  <text class="note" x="183" y="192">kept on disk</text>
+
+  <text class="note" x="16" y="269">A and B leave qBittorrent; C goes on seeding.</text>
+  <text class="note" x="16" y="291">When in doubt, the files stay.</text>
+</svg>

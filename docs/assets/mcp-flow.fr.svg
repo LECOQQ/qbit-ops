@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 634" width="420" height="740" role="img" aria-labelledby="title desc">
+  <title id="title">Comment un client IA lit une bibliothèque qBittorrent avec qbit-ops</title>
+  <desc id="desc">Sur votre machine, le client IA parle à qbit-ops-mcp par stdio. qbit-ops-mcp lit la configuration de qbit-ops et appelle l'API Web de qBittorrent, sur la même machine ou une autre. L'agent commence par library_summary, réduit avec find_torrents, puis lit un torrent avec inspect_torrent ou explain_torrent.</desc>
+  <style>
+    .bg { fill: #f9f5ee; stroke: #dcd5ca; }
+    .box { fill: #f0eae1; stroke: #dcd5ca; }
+    .zone { fill: none; stroke: #635951; stroke-dasharray: 4 4; stroke-opacity: .6; }
+    .rule { stroke: #dcd5ca; }
+    .arrow { fill: none; stroke: #635951; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; }
+    .title { font-size: 15px; font-weight: 600; }
+    .note { font-size: 13px; fill: #635951; }
+    .label { font-size: 11px; font-weight: 600; letter-spacing: .1em; fill: #635951; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1b1815; stroke: #3b3530; }
+      .box { fill: #25211d; stroke: #3b3530; }
+      .zone, .arrow { stroke: #b2aba3; }
+      .rule { stroke: #3b3530; }
+      text { fill: #f0ece5; }
+      .note, .label { fill: #b2aba3; }
+    }
+  </style>
+  <rect class="bg" x=".5" y=".5" width="359" height="633" rx="14"/>
+
+  <rect class="zone" x="16.5" y="16.5" width="327" height="202" rx="12"/>
+  <text class="label" x="28" y="36">VOTRE MACHINE</text>
+
+  <rect class="box" x="28.5" y="46.5" width="303" height="58" rx="10"/>
+  <text class="title" x="40" y="69">Votre client IA</text>
+  <text class="note" x="40" y="89">Claude, Codex, VS Code…</text>
+
+  <path class="arrow" d="M60 109V143M55 114l5-5 5 5M55 138l5 5 5-5"/>
+  <text class="note" x="76" y="131">MCP, par stdio</text>
+
+  <rect class="box" x="28.5" y="148.5" width="303" height="58" rx="10"/>
+  <text class="mono" x="40" y="171">qbit-ops-mcp</text>
+  <text class="note" x="40" y="191">lit la configuration de qbit-ops</text>
+
+  <path class="arrow" d="M60 211V257M55 216l5-5 5 5M55 252l5 5 5-5"/>
+  <text class="note" x="76" y="239">API Web</text>
+
+  <rect class="box" x="28.5" y="262.5" width="303" height="58" rx="10"/>
+  <text class="title" x="40" y="285">qBittorrent</text>
+  <text class="note" x="40" y="305">sur cette machine ou une autre</text>
+
+  <path class="rule" d="M16 342.5H344"/>
+  <text class="label" x="16" y="364">DU RÉSUMÉ AU DÉTAIL</text>
+
+  <rect class="box" x="16.5" y="376.5" width="327" height="56" rx="10"/>
+  <text class="mono" x="28" y="398">library_summary</text>
+  <text class="note" x="28" y="418">comptes et alertes, en taille fixe</text>
+
+  <path class="arrow" d="M180 436V448M175 443l5 5 5-5"/>
+
+  <rect class="box" x="16.5" y="452.5" width="327" height="73" rx="10"/>
+  <text class="mono" x="28" y="474">find_torrents</text>
+  <text class="note" x="28" y="494">filtrés et triés, une page à la fois</text>
+  <text class="note" x="28" y="511">aggregate_stats en fait les totaux</text>
+
+  <path class="arrow" d="M96 529V541M91 536l5 5 5-5M264 529V541M259 536l5 5 5-5"/>
+
+  <rect class="box" x="16.5" y="545.5" width="159" height="72" rx="10"/>
+  <text class="mono" x="28" y="567">inspect_torrent</text>
+  <text class="note" x="28" y="587">les champs d'un</text>
+  <text class="note" x="28" y="603">torrent</text>
+
+  <rect class="box" x="184.5" y="545.5" width="159" height="72" rx="10"/>
+  <text class="mono" x="196" y="567">explain_torrent</text>
+  <text class="note" x="196" y="587">pourquoi il est</text>
+  <text class="note" x="196" y="603">dans cet état</text>
+</svg>
