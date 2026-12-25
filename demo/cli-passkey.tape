@@ -4,6 +4,7 @@ Output demo/output/cli-passkey.mp4
 Output demo/output/cli-passkey.gif
 
 Source demo/cli-common.tape
+Set Height 1170
 
 Sleep 500ms
 Type "qbit-ops trackers replace-passkey"
