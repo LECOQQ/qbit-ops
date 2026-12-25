@@ -35,8 +35,8 @@ before it is applied - then abandoned. Nothing moved.</em></p>
 - 🧪 **Preview before anything changes.** Every bulk action is a dry run
   first, and the selection you previewed is exactly what `--no-dry-run`
   applies.
-- 🧹 **Reclaim space without touching what matters.** Delete by ratio,
-  seeding time or tag, and exclude what you tagged to keep.
+- 🧹 **Free space, keep what is shared.** Delete by ratio, seeder count or
+  once a tracker drops it; files a kept torrent also uses stay on disk.
 - 🩺 **Find out what hurts.** Tracker health across the library, stalled
   torrents, and `explain` to say why a torrent or a tracker is in that
   state.
@@ -45,8 +45,8 @@ before it is applied - then abandoned. Nothing moved.</em></p>
   the whole library at once.
 - 🖥️ **A TUI when you'd rather look.** A live overview, a search that
   tolerates typos and word order, and filters you draft before applying.
-- 🤖 **Script it, or ask an agent.** JSON output for scripts, and an
-  experimental MCP server, read-only by default.
+- 🤖 **Script it, or let an agent prepare.** JSON output for scripts, and an
+  experimental MCP server: read-only by default, and it asks before a change.
 
 📖 Step by step on the [project site](https://lecoqq.github.io/qbit-ops/):
 change a passkey, follow a tracker that moved, free space, change machine.
@@ -146,173 +146,138 @@ qbit-ops tui
 
 ## 🎸 Greatest hits
 
-### 🧹 Reclaiming space
+The small dramas of a large library, and how each one can end. A command
+that would change something only shows a preview, until you add
+`--no-dry-run`.
 
-**Reclaim disk without touching what matters.**
+### 🔑 The passkey was in the screenshot
 
-```bash
-qbit-ops torrents delete --ratio-min 2 --seeded-for 90d --exclude-tag keep
-```
-
-```text
-scanned   2418
-matched   407
-status    PREVIEW (dry-run)
-```
-
-Nothing is deleted: review it, add `--no-dry-run`, and *that exact
-selection* is what will run.
-
-**Know what your library actually weighs.**
-
-```bash
-qbit-ops torrents stats
-qbit-ops torrents stats --category sonarr
-```
-
-Size, transfer and seeding time over exactly the torrents you filter
-for. How qBittorrent's all-time counters are handled is in
-[Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/).
-
-### 🩺 Finding out what hurts
-
-**Find out which tracker is hurting you.**
-
-```bash
-qbit-ops trackers status
-qbit-ops explain tracker --tracker tracker.example
-```
-
-One line per tracker, health aggregated across every torrent that
-announces to it, and then the reasoning behind the verdict.
-
-**Act on every torrent stuck behind a dead tracker.**
-
-```bash
-qbit-ops torrents list --tracker-health critical
-qbit-ops torrents pause --tracker-health critical --no-dry-run
-```
-
-Selects on *each torrent's own* trackers, and gives the same verdict
-`explain torrent` does - it is the same computation. How a torrent with
-mixed tracker health is scored, and why a non-answer never matches, is
-in [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/).
-
-**See what each tracker is actually carrying.**
-
-```bash
-qbit-ops trackers list
-qbit-ops trackers list --category sonarr
-```
-
-Torrents, size, transferred bytes, ratio and seeding time per tracker,
-plus `EXCL` - the torrents that tracker is the *only* home of, which is
-the real answer to "what would I lose by leaving?". The columns
-deliberately do not sum to your library total; the reason is in
-[Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/).
-
-### 🔀 Surviving a tracker that moved, or died
-
-Four commands, one shape: say what changes, preview what it would touch,
-then apply. Each one walks your whole library so you never have to open
-a torrent to fix it.
-
-**Rotate a leaked passkey everywhere at once.**
+**It is also in four hundred torrents.**
 
 ```bash
 qbit-ops trackers replace-passkey
 ```
 
-It asks for the old passkey and the new one at hidden prompts, finds the
-old one wherever it sits in your tracker URLs, and previews the URL forms
-with the key masked. Neither key ever goes on the command line.
+You type the old key, then the new one, at hidden prompts, never on the
+command line. qbit-ops finds the old one wherever it sits in your tracker
+URLs, shows each URL form with the key masked, and changes them all in one
+go. A script
+[sends both keys on standard input](https://lecoqq.github.io/qbit-ops/recipes/change-passkey/#-from-a-script).
 
-To drive it from a script, pipe the old key then the new one, and add
-`--yes` alongside `--no-dry-run`: stdin is then busy carrying the keys, so
-the confirmation cannot read your answer there too.
+### 🚚 Your tracker has moved
 
-```bash
-{ pass show tracker/old-passkey | head -n 1
-  pass show tracker/new-passkey | head -n 1; } |
-  qbit-ops trackers replace-passkey --passkey-stdin --no-dry-run --yes
-```
-
-`--tracker "https://tracker.example/announce/{passkey}"` changes one URL
-shape only, whatever key it holds, and then reads the new passkey alone.
-
-**Follow a tracker that changed address.**
+**Three hundred torrents have not heard the news.**
 
 ```bash
-qbit-ops trackers replace \
-  --source "old.example" \
+# it moved
+qbit-ops trackers replace --source "old.example" \
   --target "https://new.example/announce/{passkey}"
-```
-
-`--source` takes a bare host: identifying a tracker was never what a
-passkey was for. `--target` needs the placeholder, because a tracker this
-tool has never seen cannot have its passkey position guessed.
-
-**Keep a dying tracker while you move off it.**
-
-```bash
-qbit-ops trackers add-if-present \
-  --source "dying.example" \
+# it is fading: announce to a second one as well
+qbit-ops trackers add-if-present --source "dying.example" \
   --target "https://backup.example/announce"
-```
-
-Adds the second tracker *next to* the first, on the torrents that carry
-the first and only those. Both announce, so nothing stops seeding while
-the old host makes up its mind. Torrent filters narrow the scan further
-if you only want part of the library.
-
-**Retire a tracker for good.**
-
-```bash
+# it is gone
 qbit-ops trackers remove --tracker "dead.example"
 ```
 
-Drops it from every torrent that still lists it.
+On a private tracker, write `{passkey}` where your key goes: a hidden prompt
+asks for it, and you never type it in the command.
 
-### 🔎 Finding it, and unsticking it
+### 🧹 The disk is full
 
-**Find a torrent without remembering its exact name.**
+**And the biggest folder also feeds a torrent you meant to keep.**
+
+```bash
+qbit-ops torrents delete --ratio-min 2 --seeded-for 90d --exclude-tag keep \
+  --with-data
+```
+
+```text
+Frees 4.0 GiB of 8.0 GiB selected.
+Hardlinks are not detected: a file linked elsewhere frees no space.
+```
+
+Files that a torrent you keep also uses stay on disk, and the preview says
+which, and how much space it expects to free. The selected torrent itself
+still goes. Symlinks and a folder mounted twice go unseen too:
+[check those first](https://lecoqq.github.io/qbit-ops/recipes/free-space/#-check-two-things-first).
+
+### 🌱 Ask the swarm
+
+**A hundred people seed one ISO, three seed the other. They do not deserve
+the same fate.**
+
+```bash
+# the rare ones: look before you touch
+qbit-ops torrents list --seeds-max 3 --sort seeds
+# the crowded ones: 20 seeders or more reported
+qbit-ops torrents delete --seeds-min 20 --seeded-for 90d --with-data
+# the ones a tracker has dropped
+qbit-ops torrents delete --unregistered
+```
+
+The count is what the trackers last reported: a snapshot, not a promise that
+the others keep seeding. A torrent with no report matches neither bound.
+`--unregistered` takes a torrent only when every enabled tracker answers, in
+a known wording, that it is not registered; a tracker that is merely down
+does not count.
+
+### 🩺 "Stalled", says qBittorrent
+
+**Thank you. Very helpful.**
+
+```bash
+qbit-ops explain torrent --hash 3f2a1b
+qbit-ops explain tracker --tracker tracker.example
+```
+
+`explain` says why, from what it observed, and invents no cause the evidence
+does not support. When a nudge may be enough,
+`qbit-ops torrents reannounce --stalled` gives one to every stalled torrent.
+
+### 📡 One tracker is letting you down
+
+**The trick is knowing which, and how much hangs on it.**
+
+```bash
+qbit-ops trackers status                              # health, per tracker
+qbit-ops torrents pause --tracker-health critical     # pause whatever has no working tracker left
+qbit-ops trackers list --verbose                      # what each one carries
+```
+
+A torrent with one working tracker left is not `critical`. Thinking of
+leaving? The `Excl` column counts the torrents no other tracker carries.
+
+### 🔎 You know you have it
+
+**You type "ubunutu". It finds Ubuntu anyway.**
 
 ```bash
 qbit-ops torrents search "iso ubunutu desktp"       # typos, word order
 qbit-ops torrents pause --hash 3f2a1b               # copy the hash, then act
 ```
 
-Ranked, tolerant, and read-only by construction: a search result is
-never a mutation target. Accents and case are folded before anything is
-compared. `--name-contains`/`--name-regex` stay the exact, deterministic
-option for that.
+A search only reads, and its ranking never picks a target for you. Rather
+tick several by hand?
+[`--format lines` feeds `fzf`, and `--hashes-from` takes the answer](https://lecoqq.github.io/qbit-ops/COMMANDS/#a-list-of-hashes---hashes-from).
 
-**Unstick a queue that stopped moving.**
+### ➕ Before it lands in the wrong folder
 
-```bash
-qbit-ops torrents list --stalled
-qbit-ops torrents reannounce --stalled --no-dry-run
-```
-
-**Pick torrents from a list, here with `fzf`.**
-
-```bash
-qbit-ops torrents list --format lines | fzf --multi > picked.txt
-qbit-ops torrents pause --hashes-from picked.txt                 # preview
-qbit-ops torrents pause --hashes-from picked.txt --no-dry-run    # apply
-```
-
-For the torrents no tracker registers any more,
-`qbit-ops torrents delete --unregistered` previews their removal.
-
-### ➕ Adding what comes next
-
-**Add a magnet link, a URL or a `.torrent` file, and see first where it
-will land.**
+**Ask where it will go while the answer can still change.**
 
 ```bash
 qbit-ops torrents add 'magnet:?xt=urn:btih:...' ./debian.torrent --category linux
 ```
+
+### 🤖 The agent does the legwork
+
+**It prepares. You decide.**
+
+The experimental [MCP server](https://lecoqq.github.io/qbit-ops/MCP/) is
+read-only by default. Told that your passkey changed, it hands you the
+command to run in your own terminal. Add `--allow-changes`, off until you
+do, and it can preview a pause, a tag or a speed limit, then apply it once
+you say yes. No delete, no tracker edit. Turn it on only in a client that
+shows you the question.
 
 ## 🛡️ Safety by default
 
