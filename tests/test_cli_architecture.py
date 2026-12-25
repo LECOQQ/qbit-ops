@@ -350,6 +350,9 @@ _RICH_IMPORTS = {
     "rich.table": {"Table"},
     "rich.text": {"Text"},
 }
+# The two bases `usage_errors.py` subclasses: importing them writes nothing,
+# and a call on them is read like any other.
+_TYPER_IMPORTS = {"typer.core": {"TyperCommand", "TyperGroup"}}
 # What `cli/` reads on a library imported whole.
 _LIBRARY_ATTRIBUTES: dict[str, set[str]] = {
     "typer": {
@@ -372,7 +375,9 @@ _CLOSED_MODULES = frozenset(
 _WHOLE_IMPORTS = frozenset({"os", "sys", "typer"})
 # Names no module of qbit-ops passes on to another.
 _LIBRARY_NAMES = frozenset().union(
-    {"rich", "typer", "click", "sys"}, *_RICH_IMPORTS.values()
+    {"rich", "typer", "click", "sys"},
+    *_RICH_IMPORTS.values(),
+    *_TYPER_IMPORTS.values(),
 )
 # Calls that write their text to stderr as it is when the command ends.
 _ENDINGS = frozenset(
@@ -759,8 +764,8 @@ def _import_refused(node: ast.Import | ast.ImportFrom) -> bool:
             )
         case ast.ImportFrom(level=0, module=str(module), names=aliases):
             root = module.split(".")[0]
-            if root == "rich":
-                offered = _RICH_IMPORTS.get(module, set())
+            if root == "rich" or module in _TYPER_IMPORTS:
+                offered = (_RICH_IMPORTS | _TYPER_IMPORTS).get(module, set())
                 return any(a.asname or a.name not in offered for a in aliases)
             return root in _CLOSED_MODULES or any(
                 a.name in _LIBRARY_NAMES | _CONSOLES | {"*"}
@@ -1077,6 +1082,9 @@ def _in_function(body: str) -> str:
         "stop = typer.Exit",
         "exit(value)",
         "quit(value)",
+        "from typer.core import rich_utils",
+        "from typer.core import TyperGroup as Group",
+        "rendering.TyperGroup",
         "ctx.fail(value)",
         "ctx.exit(value)",
         "sys.stderr.write(value)",
@@ -1124,6 +1132,7 @@ def test_the_write_guard_refuses(body: str) -> None:
         "import typer",
         "from rich.progress import BarColumn, Progress",
         "from rich.text import Text",
+        "from typer.core import TyperCommand, TyperGroup",
         "from qbit_ops.cli import error_boundary, rendering",
         "error_boundary.fail(value)",
         "raise typer.BadParameter('Use --hash or --all.', param_hint='--hash')",

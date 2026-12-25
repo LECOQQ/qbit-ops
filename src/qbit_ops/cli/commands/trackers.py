@@ -44,7 +44,7 @@ from qbit_ops.cli.commands._shared import (
 )
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_cache import merge_instance_vocabulary
-from qbit_ops.cli.exit_codes import ExitCode, TrackerStatusExitCode
+from qbit_ops.cli.exit_codes import TrackerStatusExitCode
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import (
     REPORT_TRACKER_FILTER_HELP,
@@ -89,6 +89,7 @@ from qbit_ops.cli.selector_options import (
     UploadedMinOption,
     build_filter_from_options,
 )
+from qbit_ops.cli.usage_errors import SecretReadingCommand
 from qbit_ops.cli.validation import (
     check_inspected_tracker,
     check_passkey_tracker,
@@ -137,7 +138,7 @@ class TrackerMatchModeOption(StrEnum):
     without_query = "without-query"
 
 
-@trackers_app.command()
+@trackers_app.command(cls=SecretReadingCommand)
 @error_boundary.catch_internal_errors
 def add_if_present(
     source: Annotated[
@@ -796,7 +797,7 @@ def inspect_tracker_usage(
     exit_if_no_targeted_matches(report["matched_tracker"])
 
 
-@trackers_app.command()
+@trackers_app.command(cls=SecretReadingCommand)
 @error_boundary.catch_internal_errors
 def replace(
     source: Annotated[
@@ -1109,14 +1110,9 @@ def _read_new_passkey(*, passkey_stdin: bool) -> str:
     return new_passkey
 
 
-# Extra arguments are collected rather than refused by the parser, whose
-# error would quote them: one of them may well be a passkey.
-@trackers_app.command(
-    name="replace-passkey", context_settings={"allow_extra_args": True}
-)
+@trackers_app.command(name="replace-passkey", cls=SecretReadingCommand)
 @error_boundary.catch_internal_errors
 def replace_tracker_passkey_command(
-    context: typer.Context,
     tracker: Annotated[
         str | None,
         typer.Option(
@@ -1207,13 +1203,6 @@ def replace_tracker_passkey_command(
     goes on the command line: it is piped via `--passkey-stdin` or typed at
     a hidden prompt.
     """
-    if context.args:
-        error_boundary.fail(
-            "This command takes no argument: a passkey is never read from "
-            "the command line. Use --passkey-stdin or the hidden prompts.",
-            ErrorCategory.INVALID_INPUT,
-            exit_code=ExitCode.INVALID_USAGE,
-        )
     if tracker is not None:
         try:
             check_passkey_template(tracker)
