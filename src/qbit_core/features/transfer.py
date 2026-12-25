@@ -102,7 +102,8 @@ class RestoreOutcome(StrEnum):
 class TransferRestoreResult:
     """One outcome per setting, and why a request failed.
 
-    `errors` holds one message per failed read or write.
+    `errors` says why each `failed` setting failed: one message for a
+    failed request, and one per limit pair the preferences could not give.
     """
 
     alternative_mode: RestoreOutcome
@@ -372,10 +373,11 @@ def _read_limit(preferences: Mapping[str, Any], key: str) -> int:
         )
     try:
         value = int(raw)
-    except (TypeError, ValueError, OverflowError) as error:
+    except (TypeError, ValueError, OverflowError):
+        # No chain: the cause quotes the server's answer.
         raise QbitCoreError(
             f"qBittorrent preferences hold a non-numeric {key!r} value."
-        ) from error
+        ) from None
     return max(0, value)
 
 
@@ -387,6 +389,4 @@ def _parse_mode(raw: Any) -> bool:
         return True
     if normalized in ("0", "false"):
         return False
-    raise QbitCoreError(
-        f"Unexpected alternative-speed mode from qBittorrent: {raw!r}."
-    )
+    raise QbitCoreError("Unexpected alternative-speed mode from qBittorrent.")

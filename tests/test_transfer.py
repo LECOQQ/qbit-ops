@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import traceback
 from typing import Any
 
 import pytest
@@ -372,6 +373,27 @@ def test_restore_errors_do_not_quote_the_answer(method: str) -> None:
 
     assert len(result.errors) == 1
     assert "UNMISTAKABLE" not in result.errors[0]
+
+
+@pytest.mark.parametrize("unreadable", ["mode", "limit"])
+def test_an_unreadable_answer_stays_out_of_transfer_errors(
+    unreadable: str,
+) -> None:
+    client = _as_left()
+    answer = "<html>UNMISTAKABLE-ANSWER-TEXT</html>"
+    if unreadable == "mode":
+        client.speed_limits_mode_raw = answer
+    else:
+        client.preferences["dl_limit"] = answer
+
+    result = _restore(client)
+    with pytest.raises(QbitCoreError) as caught:
+        read_transfer_settings(client)
+
+    assert len(result.errors) == 1
+    assert "UNMISTAKABLE" not in result.errors[0]
+    printed = "".join(traceback.format_exception(caught.value))
+    assert "UNMISTAKABLE" not in printed
 
 
 @pytest.mark.parametrize(

@@ -97,11 +97,12 @@ of one pair go together. Each setting gets one `RestoreOutcome`:
 | `failed` | a read or a write failed, `errors` says why: do not count it as given back |
 
 A failed request does not raise, and the other settings are still handled.
-A failed write may nevertheless have reached qBittorrent. A value can
-change between the read and the write and is then overwritten; below Web
-API 2.8.14 a mode change in that window inverts the result. To retry, name
-only the settings that `failed`: one already restored reads as changed
-since.
+In a pair that `written` names, a limit that is not an integer >= 0, there
+or in `before`, raises `InvalidInputError` before any request. A failed
+write may nevertheless have reached qBittorrent. A value can change between
+the read and the write and is then overwritten; below Web API 2.8.14 a mode
+change in that window inverts the result. To retry, name only the settings
+that `failed`: one already restored reads as changed since.
 
 Limits are **bytes per second**, `0` meaning unlimited. qBittorrent
 reports an unlimited limit as a negative number on some paths; it is
