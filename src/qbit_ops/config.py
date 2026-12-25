@@ -1235,8 +1235,8 @@ def collect_masking_sources(target: Path) -> tuple[MaskingSource, ...]:
 def _command_over_saved_password(
     resolution: _Resolution, target: Path
 ) -> tuple[MaskingSource, ...]:
-    """The password command that would be run in place of the password just
-    saved in `target`, if one is set."""
+    """The password command that takes the place of what was just saved in
+    `target`, a password or an API key, if one is set."""
     values = _connection_values(resolution)
     if normalize_value(values.get(API_KEY_VARIABLE, "")):
         return ()
@@ -1245,9 +1245,13 @@ def _command_over_saved_password(
     origin = resolution.origin.get(PASSWORD_COMMAND_VARIABLE)
     if origin not in (None, target):
         return ()
+    saved, _ = _read_env_file(target)
+    kind = MaskingKind.PASSWORD_COMMAND
+    if normalize_value(saved.get(API_KEY_VARIABLE) or ""):
+        kind = MaskingKind.PASSWORD_COMMAND_OVER_KEY
     return (
         MaskingSource(
-            kind=MaskingKind.PASSWORD_COMMAND,
+            kind=kind,
             variable=PASSWORD_COMMAND_VARIABLE,
             origin="this shell" if origin is None else str(origin),
         ),

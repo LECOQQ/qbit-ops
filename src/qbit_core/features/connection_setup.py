@@ -249,6 +249,7 @@ class MaskingKind(StrEnum):
     PROJECT_ENV_FILE = "project_env_file"
     EXPLICIT_ENV_FILE = "explicit_env_file"
     PASSWORD_COMMAND = "password_command"
+    PASSWORD_COMMAND_OVER_KEY = "password_command_over_key"
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,11 @@ class MaskingSource:
             return (
                 f"{self.variable} is set in {self.origin} and wins over the "
                 "password saved in this file. Remove it to use that password."
+            )
+        if self.kind is MaskingKind.PASSWORD_COMMAND_OVER_KEY:
+            return (
+                f"{self.variable} is set in {self.origin}, so the API key "
+                "saved in this file is not used. Remove it to use that key."
             )
         if self.kind is MaskingKind.PROJECT_ENV_FILE:
             return (
