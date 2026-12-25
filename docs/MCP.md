@@ -14,8 +14,9 @@ library, for talking to it through an agent.
 ## 🚫 What it is not
 
 It is not the qbit-ops CLI over MCP. The CLI exposes dozens of filter
-options on `torrents list` alone; the tools below expose a fraction of
-that. That is the design, not a gap to close.
+options on `torrents list` alone; the tools below take the ones that
+cover what a library holds and what it shares back. Every parameter is
+read by the model at all times, so the rest stays in the CLI.
 
 The reason: an MCP tool result cannot be piped through `jq` or `head` --
 it lands in the model's context whole. Listing a large library would
@@ -32,10 +33,36 @@ Each step returns enough to choose the next one.
 | Tool | Answers |
 |---|---|
 | `library_summary` | counts, health and alerts, in fixed size |
-| `find_torrents` | by state group, category and/or name, one page at a time |
-| `aggregate_stats` | totals over a selection, so nobody adds bytes by hand |
+| `find_torrents` | the torrents matching the filters, sorted on request, one page at a time |
+| `aggregate_stats` | totals over the same filters, so nobody adds bytes by hand |
 | `inspect_torrent` | the fields of one torrent, by full infohash |
 | `explain_torrent` | why it is in that state, with its evidence and limitations |
+
+## 🔎 Selecting
+
+`find_torrents` and `aggregate_stats` take the same filters, and every
+filter given must match:
+
+- `state_group`, `category`, `tag`, `name_contains`, `tracker` (`host[:port]`);
+- `ratio_min`, `ratio_max`, `size_min`, `size_max`, `wasted_min`;
+- `older_than` (added longer ago), `seeded_for`;
+- `stalled` and `unregistered`, which restrict only when `true`.
+
+Sizes and durations are written as on the command line (`"20GB"`, `"30d"`),
+and each filter means what the CLI option of the same name means.
+`tracker` and `unregistered` read the trackers of each torrent the other
+filters keep, so combine them with one of those on a large library.
+`find_torrents` also takes `sort` and `descending`, and a sorted row shows
+the figure it was sorted by.
+
+When a bound cannot judge a torrent because the server reports no figure,
+the torrent is left out and the answer counts it in `unknown_values`.
+
+| You ask | The calls |
+|---|---|
+| "Which torrents over 20 GB, shared for more than 30 days, have a ratio under 1? And how much is that?" | `find_torrents` with `{"size_min": "20GB", "seeded_for": "30d", "ratio_max": 1}`, then `aggregate_stats` with the same arguments |
+| "What takes the most space in my films category?" | `find_torrents` with `{"category": "films", "sort": "size", "descending": true}` |
+| "Which torrents of this tracker are no longer registered?" | `find_torrents` with `{"tracker": "tracker.example.org", "unregistered": true}` |
 
 **No tool mutates**, and none is planned here. `pause`, `delete`,
 tracker edits and imports are absent by construction rather than

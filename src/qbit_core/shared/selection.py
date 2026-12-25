@@ -16,8 +16,8 @@ is anything needing a per-torrent tracker lookup (the INSPECT stage).
 import re
 from bisect import bisect_left
 from collections.abc import Callable, Collection, Iterable, Sequence
-from dataclasses import dataclass, field, replace
-from datetime import datetime
+from dataclasses import dataclass, field, fields, replace
+from datetime import UTC, datetime
 from typing import Any, TypedDict, get_args
 
 from qbit_core.errors import InvalidInputError, QbitCoreError, RefusalCode
@@ -577,6 +577,51 @@ class Selection:
     resolved_hash: str | None = None
     # A wasted bound was asked of a listing that carries no wasted data.
     wasted_unreported: bool = False
+    # Per bound posed, how many torrents had no figure to compare with it,
+    # among those the other cheap criteria keep. A bound with none is absent.
+    unknown_figures: tuple[tuple[str, int], ...] = ()
+
+
+# The bounded criteria of a filter, read from the type so none is forgotten.
+_BOUNDS: tuple[str, ...] = tuple(
+    item.name
+    for item in fields(TorrentFilter)
+    if isinstance(item.default, Range)
+)
+_DATE_BOUNDS = frozenset({"added", "completed_at", "last_activity"})
+
+
+def _unknown_figures(
+    torrents: Sequence[Any], filters: TorrentFilter
+) -> tuple[tuple[str, int], ...]:
+    """Count what each posed bound leaves out for want of a figure."""
+    posed = [name for name in _BOUNDS if not getattr(filters, name).is_unset]
+    if not posed:
+        return ()
+    unbounded: dict[str, Any] = {name: Range() for name in _BOUNDS}
+    others = replace(filters, **unbounded)
+    candidates = [
+        torrent
+        for torrent in torrents
+        if matches_cheap_filters(torrent, others)
+    ]
+    counts: list[tuple[str, int]] = []
+    for name in posed:
+        lowest: Any = (
+            datetime.min.replace(tzinfo=UTC)
+            if name in _DATE_BOUNDS
+            else float("-inf")
+        )
+        # Every known figure passes this bound: what fails it has none, as
+        # the measures themselves read it.
+        probe: dict[str, Any] = {name: Range(min=lowest)}
+        any_figure = TorrentFilter(**probe)
+        unknown = sum(
+            not _matches_measures(torrent, any_figure) for torrent in candidates
+        )
+        if unknown:
+            counts.append((name, unknown))
+    return tuple(counts)
 
 
 _RANGE_LABELS: tuple[tuple[str, str], ...] = (
@@ -812,6 +857,7 @@ def select_from_items(
         matched=_sorted_by_name(matched),
         request=request,
         wasted_unreported=effective.wasted_unreadable(torrents),
+        unknown_figures=_unknown_figures(torrents, effective),
     )
 
 

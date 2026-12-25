@@ -410,6 +410,7 @@ def select_torrents(
             matched=tuple(torrent.snapshot for torrent in matched),
             request=SelectionRequest(filters=filters),
             wasted_unreported=inspection.selection.wasted_unreported,
+            unknown_figures=inspection.selection.unknown_figures,
         ),
         {torrent.snapshot.hash: torrent.tracker_count for torrent in matched},
     )

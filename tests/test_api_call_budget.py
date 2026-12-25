@@ -806,6 +806,52 @@ def test_a_shared_session_tui_cycle_rereads_the_library() -> None:
 _ONE = f"{1:040x}"
 
 
+_MCP_SELECTING = {
+    "find_torrents": mcp_tools.find_torrents,
+    "aggregate_stats": mcp_tools.aggregate_stats,
+}
+
+
+@pytest.mark.parametrize("tool", _MCP_SELECTING)
+@pytest.mark.parametrize(
+    ("filters", "lookups"),
+    [
+        ({"size_min": "1B", "wasted_min": "0B"}, 0),
+        ({"category": "rare", "tracker": "t.example"}, 3),
+        ({"category": "rare", "unregistered": True}, 3),
+        ({"unregistered": True}, 60),
+    ],
+)
+def test_an_mcp_selection_reads_trackers_after_the_cheap_filters(
+    tool: str, filters: dict[str, Any], lookups: int
+) -> None:
+    client = _library(torrents=60, embeds_trackers=False)
+    for torrent in client.torrents[:3]:
+        torrent["category"] = "rare"
+
+    _MCP_SELECTING[tool](client, **filters)
+
+    assert client.torrents_info_calls == 1
+    assert client.torrents_trackers_calls == lookups
+
+
+@pytest.mark.parametrize(
+    "sort", [None, "size", "freed"], ids=["unsorted", "size", "freed"]
+)
+def test_an_mcp_sort_reads_file_lists_for_freed_space_only(
+    sort: str | None,
+) -> None:
+    client = _library(torrents=120, embeds_trackers=True)
+
+    mcp_tools.find_torrents(client, sort=sort)
+
+    listings = [call for call in client.calls if call[0] == "torrents_info"]
+    files = [call for call in client.calls if call[0] == "torrents_files"]
+    assert len(listings) == (2 if sort == "freed" else 1)
+    assert len(files) <= (MAX_FILE_LIST_READS if sort == "freed" else 0)
+    assert client.torrents_trackers_calls == 0
+
+
 def _controller(client: FakeQbitClient) -> TuiController:
     return TuiController(client_factory=lambda: client)
 

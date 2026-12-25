@@ -12,6 +12,7 @@ to forget to guard, because none is registered.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
 import signal
@@ -36,9 +37,9 @@ from qbit_core.errors import (
     QbitConnectionError,
     RefusalCode,
 )
-from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
+from qbit_core.shared.sorting import TorrentSortField
 from qbit_ops import __version__
 from qbit_ops.mcp import tools
 
@@ -67,6 +68,12 @@ class _Server(MCPServer):
                     f"{name} {takes}. Another argument is refused, never "
                     "ignored."
                 )
+            # `true` would be read as a ratio of 1.
+            for parameter in ("ratio_min", "ratio_max"):
+                if isinstance(arguments.get(parameter), bool):
+                    raise ToolError(
+                        f"The {parameter} parameter takes a number."
+                    )
         return await super().call_tool(name, arguments, context)
 
 
@@ -88,16 +95,22 @@ server = _Server(
 # wrong".
 _STATE_GROUPS = ", ".join(sorted(STATE_FILTER_VALUES))
 
+_SORT_FIELDS = ", ".join(field.value for field in TorrentSortField)
+
 _FIND_TORRENTS_DESCRIPTION = (
-    "Find torrents by state group, category and/or name fragment.\n\n"
-    f"`state_group` is one of qbit-ops's canonical groups ({_STATE_GROUPS}). "
-    "A stopped torrent is in `stopped`, never in `downloading` or "
-    "`seeding`. `category` "
-    "matches exactly, and is the axis the operator defines himself -- "
-    "often what separates two torrents that look identical. Results are "
-    "capped server-side; `matched` tells you how many exist beyond what "
-    "was returned, and `next_offset` is where to resume -- `null` once "
-    "you have seen everything."
+    "Find torrents; every filter given must match.\n\n"
+    f"`state_group` is one of the canonical groups ({_STATE_GROUPS}); a "
+    "stopped torrent is only in `stopped`. `category` and `tag` match the "
+    "whole value, `name_contains` a part of the name, all ignoring case. "
+    "`tracker` is a host[:port]. "
+    "Sizes read like '20GB', durations like '30d': `older_than` means added "
+    "longer ago, `seeded_for` seeded at least that long. Bounds are "
+    "inclusive. `stalled` and `unregistered` restrict only when true. "
+    "`tracker` and `unregistered` read trackers: add a cheaper filter.\n\n"
+    f"`sort` is one of {_SORT_FIELDS}; `descending` reverses it. Results "
+    "are capped: `matched` counts them all, `next_offset` is where to "
+    "resume (`null` at the end). `unknown_values` counts torrents a bound "
+    "could not judge."
 )
 
 
@@ -246,18 +259,15 @@ def _answer(tool: Callable[..., Any], **kwargs: Any) -> Any:
     raise ToolError(sanitize_tracker_text(reason)) from None
 
 
-def _check_filters(
-    state_group: str | None,
-    category: str | None,
-    name_contains: str | None = None,
+def _check_arguments(
+    filters: dict[str, Any],
+    sort: str | None = None,
+    descending: bool = False,
 ) -> None:
-    """Refuse a filter that cannot be built, before any call."""
+    """Refuse a filter or a sort that cannot be built, before any call."""
     try:
-        build_torrent_filter(
-            categories=() if category is None else [category],
-            states=[state_group] if state_group else (),
-            name_contains=() if name_contains is None else [name_contains],
-        )
+        tools.torrent_filter(**filters)
+        tools.sort_field(sort, descending)
     except ValueError as error:
         raise ToolError(sanitize_tracker_text(_in_tool_terms(error))) from None
 
@@ -278,6 +288,17 @@ def _in_tool_terms(error: ValueError) -> str:
     ):
         parameter = str(error.details["criterion"]).replace("-", "_")
         return f"The {parameter} parameter was given an empty text."
+    if isinstance(error, InvalidInputError):
+        if error.code is RefusalCode.BLANK_TRACKER:
+            return "The tracker parameter was given an empty text."
+        if error.code is RefusalCode.IMPOSSIBLE_RANGE:
+            bound = error.details["criterion"]
+            return (
+                f"{bound}_min is greater than {bound}_max: no torrent can "
+                "satisfy both."
+            )
+        if error.code is RefusalCode.UNKNOWN_SORT_FIELD:
+            return f"Unknown sort value. Supported values: {_SORT_FIELDS}."
     return str(error)
 
 
@@ -305,39 +326,53 @@ def library_summary() -> dict[str, Any]:
     return _answer(tools.library_summary)
 
 
+def _taking_filters[**P, R](tool: Callable[P, R]) -> Callable[P, R]:
+    """Declare the `tools.Filters` fields as parameters of a tool."""
+    own = inspect.signature(tool, eval_str=True)
+    shared = inspect.signature(tools.Filters, eval_str=True).parameters
+    tool.__signature__ = own.replace(  # type: ignore[attr-defined]
+        parameters=[
+            *shared.values(),
+            *(
+                parameter
+                for parameter in own.parameters.values()
+                if parameter.kind is not parameter.VAR_KEYWORD
+            ),
+        ]
+    )
+    return tool
+
+
 @server.tool(description=_FIND_TORRENTS_DESCRIPTION)
+@_taking_filters
 def find_torrents(
-    state_group: str | None = None,
-    category: str | None = None,
-    name_contains: str | None = None,
+    sort: str | None = None,
+    descending: bool = False,
     limit: int | None = None,
     offset: int = 0,
+    **filters: Any,
 ) -> dict[str, Any]:
-    _check_filters(state_group, category, name_contains)
+    _check_arguments(filters, sort, descending)
     return _answer(
         tools.find_torrents,
-        state_group=state_group,
-        category=category,
-        name_contains=name_contains,
+        sort=sort,
+        descending=descending,
         limit=limit,
         offset=offset,
+        **filters,
     )
 
 
 @server.tool()
-def aggregate_stats(
-    state_group: str | None = None,
-    category: str | None = None,
-) -> dict[str, Any]:
+@_taking_filters
+def aggregate_stats(**filters: Any) -> dict[str, Any]:
     """Totals over a selection: sizes, transfer, ratio, seeding time.
 
     Use this instead of adding up fields from `find_torrents` yourself.
-    Same filters, fixed-size answer whatever the selection.
+    Takes its filters, with the same meaning. Fixed-size answer.
     """
-    _check_filters(state_group, category)
-    return _answer(
-        tools.aggregate_stats, state_group=state_group, category=category
-    )
+    _check_arguments(filters)
+    return _answer(tools.aggregate_stats, **filters)
 
 
 @server.tool()
