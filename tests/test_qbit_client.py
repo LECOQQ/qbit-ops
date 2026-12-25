@@ -1084,7 +1084,7 @@ def test_login_redirected_from_https_to_http_is_refused(
 
     message = str(raised.value)
     assert "redirect" in message
-    assert f"http://127.0.0.1:{fakes.plain_target.port}" in message
+    assert f"plain HTTP at 127.0.0.1:{fakes.plain_target.port};" in message
     for leaked in ("evil", "pw", "secret", "fake-", _LOGIN, "?"):
         assert leaked not in message
     assert fakes.plain_target.requests == []
@@ -1117,7 +1117,12 @@ def test_login_redirected_through_https_to_http_is_refused(
     ],
 )
 def test_request_after_login_redirected_to_http_is_refused(
-    fakes: _Fakes, status: int, method: str, path: str, call: Any
+    fakes: _Fakes,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    method: str,
+    path: str,
+    call: Any,
 ) -> None:
     """The session cookie, and a body, must not follow a redirect to http
     either; the error leaves through the usual CLI path, with no trace."""
@@ -1133,9 +1138,46 @@ def test_request_after_login_redirected_to_http_is_refused(
     with pytest.raises(typer.Exit), qbit_error_boundary():
         call(client)
 
+    refused_at = fakes.plain_target.url("http").split("/")[2]
+    assert refused_at in capsys.readouterr().err.replace("\n", "")
     assert fakes.plain_target.requests == []
     # Refused, not retried: once per call above, no replay inside the library.
     assert fakes.tls.requests.count((method, path)) == 2
+
+
+@pytest.mark.parametrize(
+    ("location", "shown"),
+    [
+        ("http://u:PART/WORD@h.example/", None),
+        ("http://u:PART#WORD@h.example/", None),
+        ("http://u:PART?WORD@h.example/", None),
+        ("http://u%3APART%40h.example/", None),
+        ("http://u:123/WORD%40h.example/", None),
+        ("http://h.example\\PART", None),
+        ("http://h.example;PART", None),
+        ("http://h.example,PART", None),
+        ("http://h.example PART", None),
+        ("http://PART:/", None),
+        ("http://u:PART@h.example/WORD", "h.example"),
+        ("http://h.example:8080/WORD", "h.example:8080"),
+        ("http://[2001:db8::1]:8080/WORD", "[2001:db8::1]:8080"),
+    ],
+)
+def test_a_refused_redirect_names_only_a_host_read_back(
+    location: str, shown: str | None
+) -> None:
+    """A `Location` whose credentials or path may have slid into the host
+    names no address at all."""
+    adapter, error = _post_through(location, guarded=True)
+
+    assert isinstance(error, _DowngradeRedirectRefused)
+    assert len(adapter.sent) == 1
+    message = str(error)
+    for leaked in ("part", "word", "123"):
+        assert leaked not in message.lower()
+    assert ("example" in message or "db8" in message) == (shown is not None)
+    if shown is not None:
+        assert f" {shown};" in message
 
 
 @pytest.mark.parametrize(

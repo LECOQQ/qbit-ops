@@ -526,7 +526,9 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
             PreparedRequest().prepare_url(url, None)
             return response
         if url.lower().startswith("http://"):
-            shown = _without_credentials(f"http://{urlsplit(url).netloc}")
+            # Without the scheme: a façade masks a URL, target and all.
+            parts = split_host(url)
+            shown = parts[1] if parts else None
     except (RequestException, ValueError):
         # Not knowing where it leads is not a reason to follow it. The
         # cause is dropped: it quotes the address the server sent.
@@ -534,8 +536,8 @@ def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
     if shown is None:
         raise _unreadable_redirect()
     raise _DowngradeRedirectRefused(
-        f"qBittorrent answered an https request with a redirect to "
-        f"{shown}; a redirect to plain HTTP is refused."
+        f"qBittorrent answered an https request with a redirect to plain "
+        f"HTTP at {shown}; it is refused."
     )
 
 
@@ -589,16 +591,6 @@ def _tried_address(host: str) -> str:
     if parts is None:
         return f"the address in {HOST_VARIABLE}"
     return parts[1]
-
-
-def _without_credentials(host: str) -> str:
-    """`host` without the `user:password@` it may carry, for messages."""
-    scheme, separator, rest = host.partition("://")
-    if not separator:
-        scheme, rest = "", host
-    authority, slash, path = rest.partition("/")
-    shown = authority.rpartition("@")[2]
-    return f"{scheme}{separator}{shown}{slash}{path}"
 
 
 def is_qbit_error(error: Exception) -> bool:
