@@ -35,6 +35,7 @@ from qbit_core.shared.parsers import (
     parse_duration_window,
     parse_percentage,
     parse_ratio,
+    parse_seed_count,
     parse_size,
 )
 from qbit_core.shared.torrent_states import (
@@ -44,6 +45,7 @@ from qbit_core.shared.torrent_states import (
     classify_torrent_direction,
     classify_torrent_state,
     is_stopped_state,
+    swarm_seed_count,
     timestamp_field,
 )
 
@@ -285,6 +287,7 @@ class SelectorRanges(TypedDict):
     progress: Range[float]
     uploaded: Range[int]
     seeding_time: Range[int]
+    swarm_seeds: Range[int]
     added: Range[datetime]
     completed_at: Range[datetime]
     last_activity: Range[datetime]
@@ -301,6 +304,8 @@ def parse_selector_ranges(
     uploaded_min: str | None = None,
     uploaded_max: str | None = None,
     seeded_for: str | None = None,
+    seeds_min: str | None = None,
+    seeds_max: str | None = None,
     older_than: str | None = None,
     newer_than: str | None = None,
     completed_before: str | None = None,
@@ -321,6 +326,7 @@ def parse_selector_ranges(
         progress=_parse_range(parse_percentage, progress_min, progress_max),
         uploaded=_parse_range(parse_size, uploaded_min, uploaded_max),
         seeding_time=_parse_range(parse_duration, seeded_for, None),
+        swarm_seeds=_parse_range(parse_seed_count, seeds_min, seeds_max),
         added=_relative_window(older_than, newer_than, now),
         completed_at=_relative_window(completed_before, completed_within, now),
         last_activity=_relative_window(inactive_for, active_within, now),
@@ -428,6 +434,7 @@ class TorrentFilter:
     progress: Range[float] = Range()
     uploaded: Range[int] = Range()
     seeding_time: Range[int] = Range()
+    swarm_seeds: Range[int] = Range()
     added: Range[datetime] = Range()
     completed_at: Range[datetime] = Range()
     last_activity: Range[datetime] = Range()
@@ -559,6 +566,7 @@ _RANGE_LABELS: tuple[tuple[str, str], ...] = (
     ("progress", "progress"),
     ("uploaded", "uploaded size"),
     ("seeding_time", "seeding time"),
+    ("swarm_seeds", "seeder count"),
 )
 
 _WINDOW_LABELS: tuple[tuple[str, str], ...] = (
@@ -1047,6 +1055,11 @@ def _matches_measures(torrent: Any, filters: TorrentFilter) -> bool:
     ):
         return False
 
+    if not filters.swarm_seeds.is_unset and not filters.swarm_seeds.contains(
+        swarm_seed_count(torrent)
+    ):
+        return False
+
     if not filters.added.is_unset and not filters.added.contains(
         timestamp_field(torrent, "added_on")
     ):
@@ -1162,6 +1175,7 @@ def torrent_filter_to_dict(filters: TorrentFilter) -> dict[str, Any]:
         "progress": _range_to_dict(filters.progress),
         "uploaded": _range_to_dict(filters.uploaded),
         "seeding_time": _range_to_dict(filters.seeding_time),
+        "swarm_seeds": _range_to_dict(filters.swarm_seeds),
         "added": _range_to_dict(filters.added),
         "completed_at": _range_to_dict(filters.completed_at),
         "last_activity": _range_to_dict(filters.last_activity),
@@ -1231,6 +1245,7 @@ def describe_torrent_filter(filters: TorrentFilter) -> str:
     _append_bounds(parts, "progress", filters.progress)
     _append_bounds(parts, "uploaded", filters.uploaded)
     _append_bounds(parts, "seeding-time", filters.seeding_time)
+    _append_bounds(parts, "seeds", filters.swarm_seeds)
     _append_bounds(parts, "added", filters.added)
     _append_bounds(parts, "completed-at", filters.completed_at)
     _append_bounds(parts, "last-activity", filters.last_activity)

@@ -1423,6 +1423,7 @@ def torrent_snapshot_to_dict(
         "size": snapshot.size,
         "progress": snapshot.progress,
         "ratio": snapshot.ratio,
+        "swarm_seeds": snapshot.swarm_seeds,
         "tracker_count": tracker_count,
         "download_rate": snapshot.download_rate,
         "upload_rate": snapshot.upload_rate,
@@ -1513,8 +1514,14 @@ def print_torrent_selection(
 
     if output_format == OutputFormat.csv:
         print_csv_rows(
-            TORRENT_CSV_FIELDNAMES,
-            [_torrent_csv_row(torrent) for torrent in torrents],
+            [*TORRENT_CSV_FIELDNAMES, "swarm_seeds"],
+            [
+                (
+                    *_torrent_csv_row(torrent),
+                    _optional_cell(torrent["swarm_seeds"]),
+                )
+                for torrent in torrents
+            ],
         )
         return
 
@@ -1531,6 +1538,10 @@ def print_torrent_selection(
             _torrent_audit_row(torrent, include_tracker_count=inspected)
             for torrent in torrents
         ]
+        columns.append("Seeds")
+        for row, torrent in zip(rows, torrents, strict=True):
+            seeds = torrent["swarm_seeds"]
+            row.append(UNKNOWN_METRIC_LABEL if seeds is None else str(seeds))
         if freed is not None:
             columns.append("Frees")
             keys = [torrent["hash"].lower() for torrent in torrents]

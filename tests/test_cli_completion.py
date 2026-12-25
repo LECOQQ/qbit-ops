@@ -162,6 +162,7 @@ def test_complete_choices_deduplicates_repeated_values() -> None:
                 "progress",
                 "ratio",
                 "seeding_time",
+                "seeds",
                 "size",
                 "state",
                 "up",
@@ -169,7 +170,7 @@ def test_complete_choices_deduplicates_repeated_values() -> None:
         ),
         (
             "qbit-ops torrents list --sort s",
-            ["seeding_time", "size", "state"],
+            ["seeding_time", "seeds", "size", "state"],
         ),
         (
             "qbit-ops trackers list --sort ",

@@ -7,14 +7,14 @@ tuple-out), so `qbit_ops.tui` and `qbit_ops.cli` share exactly one
 grouping and tie-break logic rather than risking two silently
 diverging definitions of "sort by state".
 
-`SortField` (the seven columns the TUI's local sort exposes) and
-`TorrentSortField` (all eleven `torrents list --sort` accepts) are kept
-as two distinct enums rather than one grown to eleven members: the TUI's
+`SortField` (the eight columns the TUI's local sort exposes) and
+`TorrentSortField` (all twelve `torrents list --sort` accepts) are kept
+as two distinct enums rather than one grown to twelve members: the TUI's
 sort-picker modal renders one button pair per `SortField` member, and
 `tests/test_tui_app.py::test_sort_screen_exposes_every_declared_sort_option`
 asserts that correspondence -- widening the enum would silently create
 four field values with no picker entry. Both enums share the same
-string values for their seven common fields, and `_SORT_KEY_FUNCS` is
+string values for their eight common fields, and `_SORT_KEY_FUNCS` is
 keyed by that plain string, so one table of key functions serves both.
 """
 
@@ -57,12 +57,13 @@ class SortField(StrEnum):
     UP = "up"
     RATIO = "ratio"
     CATEGORY = "category"
+    SEEDS = "seeds"
 
 
 class TorrentSortField(StrEnum):
     """`torrents list --sort`'s full vocabulary.
 
-    The same seven values as `SortField`, plus four the TUI's table
+    The same eight values as `SortField`, plus four the TUI's table
     never shows: `size`, `added_on`, `seeding_time`, `freed`.
     """
 
@@ -73,6 +74,7 @@ class TorrentSortField(StrEnum):
     UP = "up"
     RATIO = "ratio"
     CATEGORY = "category"
+    SEEDS = "seeds"
     SIZE = "size"
     ADDED_ON = "added_on"
     SEEDING_TIME = "seeding_time"
@@ -100,6 +102,7 @@ _SORT_KEY_FUNCS: dict[str, Callable[[TorrentSnapshot], Any]] = {
     "up": lambda t: t.upload_rate,
     "ratio": lambda t: t.ratio,
     "category": lambda t: format_category_label(t.category).casefold(),
+    "seeds": lambda t: t.swarm_seeds,
     "size": lambda t: t.size,
     "added_on": lambda t: t.added_at,
     "seeding_time": lambda t: t.seeding_time,
@@ -132,8 +135,8 @@ def sort_torrent_snapshots(
     `freed` gives the bytes per lowercase hash that `"freed"` sorts by,
     since a snapshot does not carry them.
 
-    A torrent whose primary value is `None` (an `added_on`/
-    `seeding_time` qBittorrent never reported) is never folded into the
+    A torrent whose primary value is `None` (an `added_on`, a
+    `seeding_time` or a seeder count never reported) is never folded into the
     comparison -- `None` is not a low or a high value, it is an
     unknown. Every such torrent is grouped at the end, after every
     torrent with a real value, regardless of `direction`: a fixed,
