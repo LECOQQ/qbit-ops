@@ -186,9 +186,11 @@ accounts. Gemini Code Assist Standard or Enterprise licences and paid API keys
 (Gemini or Gemini Enterprise Agent Platform) keep it
 ([announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)).
 The same block goes in `~/.gemini/settings.json`. To check, run `/mcp` in a
-session: `qbit-ops` shows as `CONNECTED`. `gemini mcp list` lists it too, but
-as disconnected in a folder you have not trusted with `gemini trust`
-([documentation](https://geminicli.com/docs/tools/mcp-server/)).
+session: `qbit-ops` shows as `CONNECTED`. In an untrusted folder, Gemini CLI
+connects no MCP server, so neither `/mcp` nor `gemini mcp list` shows it
+connected there: run `gemini trust` first
+([documentation](https://geminicli.com/docs/tools/mcp-server/),
+[trusted folders](https://geminicli.com/docs/cli/trusted-folders/)).
 
 ## ❓ Ask it
 
@@ -215,13 +217,58 @@ The client chooses its calls; these are the ones to expect.
     `find_torrents` with `{"tracker": "tracker.example",
     "unregistered": true}`.
 
+## ✋ Changes, with your approval
+
+Changes are off by default. `--allow-changes` turns them on. In a JSON file,
+add it to the entry:
+
+```json
+{
+  "mcpServers": {
+    "qbit-ops": {
+      "command": "qbit-ops-mcp",
+      "args": ["--allow-changes"]
+    }
+  }
+}
+```
+
+In Claude Code, run `claude mcp remove qbit-ops` if you added it already, then:
+
+```bash
+claude mcp add --scope user qbit-ops -- qbit-ops-mcp --allow-changes
+```
+
+The agent prepares a preview, your client asks you the question, and nothing
+is sent without a yes. It can pause, start, reannounce, add or remove tags
+and set rate limits. It cannot delete, or change a tracker or a category.
+
+**Turn this on only in a client that shows you the question**: the client is
+what asks, and it could answer on its own. More on
+[the MCP server](../MCP.md) page.
+
 ## 🔑 Passkey or tracker changes
 
-The agent can find the torrents concerned: ask how many use `old.example`
-(`aggregate_stats` with `{"tracker": "old.example"}`, the port included if the
-address has one). Run the change yourself, in your own terminal:
-[change your passkey](change-passkey.md) or
-[follow a tracker that moved](tracker-moved.md).
+Say what changed, in plain words:
+
+- **"My passkey on tracker.example changed."**
+
+    `prepare_tracker_change` with `{"tracker": "tracker.example"}`.
+
+- **"old.example moved to new.example."**
+
+    `prepare_tracker_change` with `{"tracker": "old.example",
+    "new_host": "new.example"}`.
+
+The tool takes hosts only, the port included if the address has one, never an
+announce URL. It answers how many torrents announce to that host and, when
+there is something to change, the `qbit-ops` command to run in your own
+terminal. That command shows a preview, `--no-dry-run` applies it, and a
+passkey is typed there at a hidden prompt. For a tracker that moved, the new
+address in the command is a guess: put the one the tracker gives, keeping
+`{passkey}` if it is there. The recipes
+[change your passkey](change-passkey.md) and
+[follow a tracker that moved](tracker-moved.md) take you through it.
 
 **Never paste a passkey, or an announce URL, into the conversation.**
 
