@@ -1496,6 +1496,31 @@ def test_windows_runs_no_batch_file_whose_path_it_would_read_again(
     assert "batch file" in said
 
 
+def test_windows_quotes_no_unfound_word_it_refuses_as_a_batch_file(
+    monkeypatch,
+):
+    """A whole line between quotes is one word, which may hold a secret."""
+    _as_windows(monkeypatch)
+    line = '"C:/V/v.exe read --token UNMISTAKABLE&ARGUMENT C:/V/hook.cmd"'
+    for name, value in _login(QBIT_PASSWORD_COMMAND=line).items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigError, match="is a batch file") as error:
+        _password()
+
+    assert "its program is a batch file" in str(error.value)
+    assert "UNMISTAKABLE" not in str(error.value)
+
+
+def test_windows_names_the_batch_file_it_found(tmp_path, monkeypatch):
+    script = tmp_path / "bw.cmd"
+    script.write_text("")
+
+    said, _ = _windows_run(monkeypatch, str(script), "a&b")
+
+    assert "bw is a batch file" in said
+
+
 @pytest.mark.parametrize(
     ("program", "argument"),
     [

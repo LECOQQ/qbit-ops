@@ -466,8 +466,9 @@ def _run_password_command(command: str) -> str:
     if os.name == "nt" and _is_batch_file(executable):
         read_again = executable + "".join(arguments[1:])
         if not _CMD_CHARACTERS.isdisjoint(read_again):
+            named = program if os.path.isfile(executable) else "its program"
             raise ConfigError(
-                f"{program} is a batch file, which would read again a path or "
+                f"{named} is a batch file, which would read again a path or "
                 'an argument holding & | < > ^ % ! " or a line end.'
             )
     # Not the current directory, which may be anyone's.
