@@ -4,6 +4,7 @@ The command of these tests is a script written in a temporary folder; each
 run of it leaves a line in a trace file.
 """
 
+import json
 import os
 import shlex
 import sys
@@ -11,14 +12,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
+from qbit_core.errors import QbitConnectionError
 from qbit_ops import app_services, config
-from qbit_ops.config import (
-    ConfigError,
-    load_qbit_config,
-    with_password,
+from qbit_ops.cli.app import app
+from qbit_ops.cli.completion_cache import (
+    read_instance_vocabulary,
+    record_cold_start_probe,
 )
+from qbit_ops.cli.completion_live import complete_live_choices
+from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.config import ConfigError, load_qbit_config, with_password
+from tests.support import make_interactive
 
 HOST = "http://127.0.0.1:1"
 OTHER_HOST = "http://127.0.0.2:1"
@@ -89,6 +96,7 @@ def isolated(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     (tmp_path / "home").mkdir()
     (tmp_path / "folder").mkdir()
     monkeypatch.chdir(tmp_path / "folder")
@@ -453,7 +461,7 @@ def test_one_line_ending_is_taken_off(tmp_path, command, output, password):
     ids=["empty", "newline", "blank", "trailing", "two", "bytes", "code"],
 )
 def test_a_command_that_gives_no_password_is_a_configuration_error(
-    tmp_path, command, options, said
+    tmp_path, command, capfd, options, said
 ):
     user_file = _user_file(
         tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line(**options))
@@ -469,6 +477,8 @@ def test_a_command_that_gives_no_password_is_a_configuration_error(
     assert ARGUMENT not in message
     assert WRITTEN not in message
     assert error.value.__context__ is None
+    # Nothing the script wrote reaches the terminal either.
+    assert capfd.readouterr() == ("", "")
 
 
 def test_a_command_stopped_by_a_signal_is_said_so(tmp_path, command):
@@ -590,3 +600,214 @@ def test_a_failed_command_is_not_run_again(tmp_path, command):
 )
 def test_the_command_is_split_into_words(windows, line, words):
     assert config._split_command(line, windows=windows) == words
+
+
+# --- what each command of qbit-ops runs -----------------------------------
+
+
+@pytest.fixture
+def connections(monkeypatch):
+    """The configurations handed to the client, none of which connects."""
+    sent: list[QbitConfig] = []
+
+    def refuse(loaded, **_):
+        sent.append(loaded)
+        raise QbitConnectionError(f"no server for {loaded.password}")
+
+    monkeypatch.setattr(app_services, "_create_qbit_client", refuse)
+    return sent
+
+
+def _assert_shows_no_secret(result):
+    for secret in (SECRET, ARGUMENT, WRITTEN):
+        assert secret not in result.stdout
+        assert secret not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--help"],
+        ["status", "--help"],
+        ["torrents", "list", "--help"],
+        ["doctor", "--help"],
+        ["init", "--help"],
+        ["tui", "--help"],
+    ],
+    ids=" ".join,
+)
+def test_help_runs_nothing(tmp_path, command, connections, arguments):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line()))
+
+    result = CliRunner().invoke(app, arguments)
+
+    assert result.exit_code == 0
+    assert command.runs == []
+    assert connections == []
+
+
+@pytest.mark.parametrize("vocabulary", ["categories", "tags", "tracker_hosts"])
+def test_completion_runs_nothing(tmp_path, command, connections, vocabulary):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line()))
+
+    assert complete_live_choices(vocabulary)("") == []
+
+    assert command.runs == []
+    assert connections == []
+    assert not read_instance_vocabulary(HOST).cold_start_probe_failed
+
+
+def test_completion_still_answers_from_its_cache(tmp_path, command):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line()))
+    record_cold_start_probe(HOST, categories=("films",), tags=())
+
+    assert complete_live_choices("categories")("") == ["films"]
+    assert command.runs == []
+
+
+def test_a_listing_logs_in_with_what_the_command_prints(
+    tmp_path, command, connections
+):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line()))
+
+    result = CliRunner().invoke(app, ["torrents", "list"])
+
+    assert [loaded.password for loaded in connections] == [SECRET]
+    assert len(command.runs) == 1
+    assert ARGUMENT not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["torrents", "list"],
+        ["status", "--watch", "--format", "jsonl"],
+    ],
+    ids=" ".join,
+)
+def test_a_command_that_fails_stops_before_any_connection(
+    tmp_path, command, connections, arguments
+):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line(code=1)))
+
+    result = CliRunner().invoke(app, arguments)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert "exited with code 1" in result.stderr
+    assert connections == []
+    assert len(command.runs) == 1
+    _assert_shows_no_secret(result)
+
+
+def test_status_reports_a_failed_command_as_a_configuration_fault(
+    tmp_path, command, connections
+):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line(code=1)))
+
+    result = CliRunner().invoke(app, ["status", "--format", "json"])
+
+    assert "configuration_invalid" in result.stdout
+    assert "exited with code 1" in result.stderr
+    assert connections == []
+    _assert_shows_no_secret(result)
+
+
+def _doctor_checks(result):
+    checks = json.loads(result.stdout)["checks"]
+    return {check["code"]: check for check in checks}
+
+
+def test_doctor_runs_the_command_and_says_where_the_password_is_from(
+    tmp_path, command, connections
+):
+    user_file = _user_file(
+        tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line())
+    )
+
+    result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+
+    assert (
+        f"The password comes from QBIT_PASSWORD_COMMAND in {user_file}."
+        in _doctor_checks(result)["CFG004"]["message"]
+    )
+    assert [loaded.password for loaded in connections] == [SECRET]
+    assert len(command.runs) == 1
+    # The error of the client repeats the password: `doctor` redacts it.
+    _assert_shows_no_secret(result)
+
+
+def test_doctor_names_the_command_that_failed(tmp_path, command, connections):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line(code=2)))
+
+    result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+
+    failed = _doctor_checks(result)["CFG001"]
+    assert failed["status"] == "fail"
+    said = json.dumps(failed)
+    assert f"{command.folder / 'fetch'} exited with code 2" in said
+    assert connections == []
+    _assert_shows_no_secret(result)
+
+
+@pytest.mark.parametrize(
+    ("answered", "kept"), [(HOST, True), (OTHER_HOST, False)]
+)
+def test_init_writes_the_typed_password_and_runs_nothing(
+    tmp_path, command, monkeypatch, answered, kept
+):
+    user_file = _user_file(
+        tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line())
+    )
+    make_interactive(monkeypatch)
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.prompt_line",
+        lambda label, **_: answered if label == "Host" else USER,
+    )
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.prompt_secret",
+        lambda label: "" if label.startswith("API key") else "typed",
+    )
+    tried: list[QbitConfig] = []
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", tried.append
+    )
+
+    result = CliRunner().invoke(app, ["init", "--force"])
+
+    assert result.exit_code == 0
+    assert command.runs == []
+    assert [loaded.password for loaded in tried] == ["typed"]
+    written = user_file.read_text()
+    assert "typed" in written
+    assert SECRET not in written
+    assert ("QBIT_PASSWORD_COMMAND" in written) is kept
+    said = " ".join((result.stdout + result.stderr).split())
+    assert ("wins over the password saved in this file" in said) is kept
+
+
+@pytest.mark.parametrize(
+    ("shell", "said"),
+    [
+        ({}, ["{file}"]),
+        ({"QBIT_PASSWORD_COMMAND": "true"}, ["this shell"]),
+        ({"QBIT_PASSWORD": "exported"}, ["exported in this shell"]),
+        ({"QBIT_API_KEY": "qbt_" + "a" * 28}, ["exported in this shell"]),
+    ],
+    ids=["file", "shell", "password", "api-key"],
+)
+def test_a_saved_password_that_a_command_overrides_is_said(
+    tmp_path, command, monkeypatch, shell, said
+):
+    user_file = _user_file(
+        tmp_path,
+        **_login(QBIT_PASSWORD="typed", QBIT_PASSWORD_COMMAND=command.line()),
+    )
+    for name, value in shell.items():
+        monkeypatch.setenv(name, value)
+
+    sources = config.collect_masking_sources(user_file)
+
+    assert len(sources) == len(said)
+    for source, part in zip(sources, said, strict=True):
+        assert part.format(file=user_file) in source.message
+    assert command.runs == []
