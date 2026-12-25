@@ -123,9 +123,9 @@ _held_aside: set[str] = set()
 # The TUI reads and writes the records above from more than one thread.
 _files_lock = threading.RLock()
 
-# What each password command gave, (password, failure): one run per command
-# and per process, as a password manager may prompt.
-_command_runs: dict[str, tuple[str, str]] = {}
+# What each password command gave, (password, failure): one run per command,
+# instance and process, as a password manager may prompt.
+_command_runs: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {}
 _command_lock = threading.Lock()
 # The commands under way, each with what its caller waits on, and whether the
 # process is leaving: no command then outlives it.
@@ -307,12 +307,14 @@ def with_password(config: QbitConfig) -> QbitConfig:
     return QbitConfig(
         host=config.host,
         username=config.username,
-        password=_password_from_command(config.command, config.origin),
+        password=_password_from_command(
+            config.command, config.origin, config.host
+        ),
     )
 
 
-def _password_from_command(command: str, origin: Path | None) -> str:
-    """What `command` gives, running it on the first call only."""
+def _password_from_command(command: str, origin: Path | None, host: str) -> str:
+    """What `command` gives for `host`, running it on the first call only."""
     named = f"{PASSWORD_COMMAND_VARIABLE} in {origin or 'the environment'}"
     # A relative file is a file of the current directory.
     if origin is not None and not origin.is_absolute():
@@ -320,13 +322,15 @@ def _password_from_command(command: str, origin: Path | None) -> str:
             f"{named} is not run: a relative path to a file follows the "
             "current directory."
         )
+    # The same line may read something else for another instance.
+    key = (command, _instance(host))
     with _command_lock:
-        if command not in _command_runs:
+        if key not in _command_runs:
             try:
-                _command_runs[command] = (_run_password_command(command), "")
+                _command_runs[key] = (_run_password_command(command), "")
             except ConfigError as error:
-                _command_runs[command] = ("", str(error))
-        password, failure = _command_runs[command]
+                _command_runs[key] = ("", str(error))
+        password, failure = _command_runs[key]
     if failure:
         raise ConfigError(f"{named}: {failure}")
     return password
@@ -932,7 +936,8 @@ def keep_other_lines(host: str, existing: str, connection: str) -> str:
     """`connection` in place of the connection lines of `existing`, the
     other lines around it kept -- unless that file names another instance
     than `host`, or has a host line that was not read: then `connection`
-    alone. A line `dotenv` cannot read is dropped.
+    alone. A line `dotenv` cannot read is dropped, and so is the password
+    command of a file that names no instance.
     """
     bindings = list(parse_stream(StringIO(existing)))
     values = _resolved(
@@ -940,11 +945,15 @@ def keep_other_lines(host: str, existing: str, connection: str) -> str:
     )
     if _for_another_instance(values, _has_unread_host_line(existing), host):
         return connection
+    # Nothing ties that command to `host`: its password would be sent there.
+    replaced = CONNECTION_VARIABLES
+    if HOST_VARIABLE not in values:
+        replaced += (PASSWORD_COMMAND_VARIABLE,)
     parts: list[str] = []
     pending = connection
     for binding in bindings:
         text = binding.original.string
-        if binding.key in CONNECTION_VARIABLES:
+        if binding.key in replaced:
             # The blank lines above it stay.
             parts += [text[: len(text) - len(text.lstrip())], pending]
             pending = ""
