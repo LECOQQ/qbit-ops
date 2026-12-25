@@ -140,9 +140,10 @@ def collect_tui_refresh(
     first call after a (re)connection -- i.e. when `cache` is `None` or
     empty. Two calls on a later cycle on the same connection,
     `transfer_info` and a `sync_maindata` delta, plus `torrents_info`
-    when `collect_library_delta` reads the library again. The one kept
-    library feeds both the status counters and the unfiltered selection.
-    Raises unchanged; callers classify via
+    when `collect_library_delta` reads the library again, and each
+    version call that has not yet returned a readable version. The one
+    kept library feeds both the status counters and the unfiltered
+    selection. Raises unchanged; callers classify via
     `classify_recoverable_qbit_failure`.
     """
     cache = cache if cache is not None else TuiRefreshCache()
