@@ -81,6 +81,11 @@ def _create_payloads(fixtures: list[Fixture]) -> None:
     is filled from inside the running seeder. The transfer fixture has
     real bytes to copy; the others are sparse files of zeros.
     """
+    # Missing on Windows, where the demo does not run.
+    user = (
+        f"{os.getuid()}:"  # pyright: ignore[reportAttributeAccessIssue]
+        f"{os.getgid()}"  # pyright: ignore[reportAttributeAccessIssue]
+    )
     for fixture in fixtures:
         if not fixture.has_payload:
             continue
@@ -96,7 +101,7 @@ def _create_payloads(fixtures: list[Fixture]) -> None:
                     "docker",
                     "exec",
                     "--user",
-                    f"{os.getuid()}:{os.getgid()}",
+                    user,
                     SEEDER_CONTAINER_NAME,
                     *command,
                 ],
