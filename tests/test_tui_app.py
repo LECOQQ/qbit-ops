@@ -238,9 +238,9 @@ def _sample_once(app: QbitOpsTuiApp) -> None:
     measured second has to do both.
     """
     tick = app.controller.open_rate_slot()
-    app.controller.settle_rate_sample(
-        tick, app.controller.collect_transfer_rates()
-    )
+    rates = app.controller.collect_transfer_rates()
+    assert rates is not None
+    app.controller.settle_rate_sample(tick, rates)
 
 
 def _calls_besides_the_sampler(

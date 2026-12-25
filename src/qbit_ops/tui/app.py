@@ -522,8 +522,8 @@ class QbitOpsTuiApp(App[None]):
             return
         assert event.worker.result is not None
         generation, rates = event.worker.result
-        if generation != self.controller.connection_generation:
-            # Asked of the configuration just left.
+        if rates is None or generation != self.controller.connection_generation:
+            # Nothing was asked, or asked of the configuration just left.
             return
         self.controller.settle_rate_sample(self._sample_tick, rates)
         self._sample_tick = None

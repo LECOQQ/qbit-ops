@@ -1005,16 +1005,20 @@ class TuiController:
 
     def collect_transfer_rates(
         self, still_wanted: Callable[[], bool] | None = None
-    ) -> TransferRates:
+    ) -> TransferRates | None:
         """One `transfer_info()` call, and nothing else. Worker threads only.
 
         The graph's own second-by-second sample. Deliberately *not* the
         five-call refresh: a torrent list per second to move a trace
         would be an absurd price, and the two numbers this needs are the
-        cheapest call qBittorrent offers.
+        cheapest call qBittorrent offers. `None` when `still_wanted` says
+        no: nothing was asked, which is not a failed read.
         """
-        with self._remote_operation(still_wanted) as client:
-            return read_transfer_rates(client)
+        try:
+            with self._remote_operation(still_wanted) as client:
+                return read_transfer_rates(client)
+        except _AbandonedReadError:
+            return None
 
     def open_rate_slot(self) -> int:
         """Advance the graph one second. UI-thread only, zero API calls.

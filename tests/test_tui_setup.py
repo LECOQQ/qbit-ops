@@ -602,6 +602,67 @@ async def test_a_rate_sample_never_sends_a_login_of_its_own() -> None:
     assert len(logins) == 1
 
 
+async def test_a_rate_sample_with_no_open_client_is_not_a_failure() -> None:
+    built: list[None] = []
+    client = FakeQbitClient(torrents=[make_torrent()])
+
+    def _refused_once() -> FakeQbitClient:
+        built.append(None)
+        if len(built) == 1:
+            raise QbitConnectionError("502 Bad Gateway")
+        return client
+
+    app = QbitOpsTuiApp(
+        client_factory=_refused_once,
+        host=OLD_HOST,
+        refresh_interval=LARGE_INTERVAL,
+    )
+    controller = app.controller
+
+    async def _idle(pilot: Pilot) -> None:
+        await _wait_for(
+            pilot, lambda: not any(w.is_running for w in app.workers)
+        )
+        await pilot.pause()
+
+    async def _sample(pilot: Pilot) -> WorkerState:
+        app._start_rate_sample()
+        worker = app._sample_worker
+        assert worker is not None
+        await _idle(pilot)
+        return worker.state
+
+    async with app.run_test() as pilot:
+        await _wait_for(
+            pilot,
+            lambda: controller.state.connection
+            is not ConnectionState.CONNECTING,
+        )
+        assert app._sample_timer is not None
+        app._sample_timer.stop()
+        await _idle(pilot)
+        before = controller.state.connection, controller.state.last_error
+
+        assert await _sample(pilot) is WorkerState.SUCCESS
+        assert controller.state.rate_history.downloads[-1] is None
+        assert (
+            controller.state.connection,
+            controller.state.last_error,
+        ) == before
+        assert len(built) == 1
+
+        app._start_periodic_refresh()
+        await _idle(pilot)
+        assert await _sample(pilot) is WorkerState.SUCCESS
+        assert controller.state.rate_history.downloads[-1] is not None
+
+        # A connection change closes the session: the same non-event.
+        controller.reset_connection(OLD_HOST)
+        assert await _sample(pilot) is WorkerState.SUCCESS
+        assert controller.state.rate_history.downloads[-1] is None
+        assert len(built) == 2
+
+
 async def test_reconfiguring_a_running_tui_talks_to_the_new_instance(
     isolated_target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
