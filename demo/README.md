@@ -132,9 +132,12 @@ The two tapes are split because their constraints are opposite: a still
 is read, so it can be wide and slow; the hero GIF is watched, so every
 frame is paid for.
 
-The command-line tapes share `demo/cli-common.tape`. The published
-videos, posters and README GIF are these captures framed apart, outside
-these targets, and copied to `docs/assets/` under the same names.
+The command-line tapes share `demo/cli-common.tape`. The published videos
+are filmed from the same tapes at a larger size, then framed, with a camera
+that follows the typing and pulls back for the result. The posters and the
+README GIF are framed captures, without the camera. All of this is done
+outside these targets, and the files are copied to `docs/assets/` under the
+same names.
 
 ## Troubleshooting
 
