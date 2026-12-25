@@ -1,14 +1,16 @@
 """What a usage error repeats of the command line."""
 
+import time
 from typing import Any
 
 import pytest
 import typer
 from typer.testing import CliRunner
 
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.usage_errors import SecretReadingCommand
+from qbit_ops.cli.usage_errors import SecretReadingCommand, hide_magnets
 from tests.support import FakeQbitClient
 
 _SECRET = "UNMISTAKABLEkey"
@@ -111,6 +113,40 @@ def test_a_message_that_spells_the_magnet_prefix_is_left_whole(
     assert "redacted" not in result.output
 
 
+def test_every_bad_source_of_one_command_is_still_named(
+    runner: CliRunner, configure_qbit_backend: Any
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient())
+
+    result = runner.invoke(
+        app, ["torrents", "add", "MAGNET:?xt=x", "magnet:x", "no-such-file"]
+    )
+
+    assert result.exit_code != ExitCode.SUCCESS, result.output
+    assert "argument3" in _on_one_line(result.output)
+    assert "redacted" not in result.output
+
+
+def test_an_error_about_a_host_named_magnet_is_left_whole(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rendering.print_error(
+        "Cannot reach qBittorrent at magnet:8080. Check QBIT_HOST."
+    )
+
+    assert "CheckQBIT_HOST." in _on_one_line(capsys.readouterr().err)
+
+
+def test_a_long_run_of_quotes_is_hidden_without_delay() -> None:
+    message = "magnet:?dn=a" + "'" * 40_000 + "x"
+
+    started = time.perf_counter()
+    hidden = hide_magnets(message)
+
+    assert time.perf_counter() - started < 1.0
+    assert hidden == "<redacted-magnet>"
+
+
 @pytest.mark.parametrize(
     "argv",
     [
@@ -130,6 +166,9 @@ def test_a_message_that_spells_the_magnet_prefix_is_left_whole(
         ["torrents", "list", _SPACED_MAGNET],
         ["torrents", "list", "--format", _SPACED_MAGNET],
         ["status", f"magnet:?dn=A film's\ncut&x.pk={_SECRET}"],
+        # A link that starts like one of the forms our messages show.
+        ["torrents", f"magnet:? dn=A&x.pk={_SECRET}"],
+        ["torrents", "list", f"magnet:?) x.pk={_SECRET}"],
     ],
 )
 def test_no_usage_error_repeats_an_address_or_a_magnet_link(

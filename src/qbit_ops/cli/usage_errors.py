@@ -14,18 +14,27 @@ from qbit_core.features.trackers import sanitize_tracker_text
 UsageError = cast(Any, typer.BadParameter.__bases__[0])
 
 # A typed magnet link may hold spaces, so nothing tells where it ends: it
-# goes to the end of the message, the closing quote or parenthesis apart.
-# The forms our own messages show, such as "magnet:?xt=...", are kept.
+# goes to the end of the message. The forms our own messages show are kept,
+# where the message ends after them or goes on with ";". A host named
+# "magnet" is followed by its port, in digits.
 _MAGNET = re.compile(
-    r"(?is)magnet:(?=\S)(?!\?(?:\s|\)|xt=\.\.\.\))).*?(?=['\")]*\.?\Z)"
+    r"(?is)magnet:(?=[^\s\d])"
+    r"(?!\?(?: in lower case|xt=\.\.\.\)|\))(?=;|\.?\Z))"
+    r".*"
 )
 # A URL read as a path: its double slash is folded into one.
 _URL_AS_PATH = re.compile(r"(?i)[a-z][a-z0-9+.-]+:/")
 
 
 def hide_magnets(text: str) -> str:
-    """Cut a magnet link, and all that follows it, out of an error message."""
-    return _MAGNET.sub("<redacted-magnet>", text)
+    """Cut a magnet link, and all that follows it, out of an error message,
+    the quote or parenthesis that closes the message apart."""
+
+    def _hidden(found: re.Match[str]) -> str:
+        link = found[0].removesuffix(".").rstrip("'\")")
+        return "<redacted-magnet>" + found[0][len(link) :]
+
+    return _MAGNET.sub(_hidden, text)
 
 
 def _hide_addresses(text: str) -> str:
