@@ -372,12 +372,18 @@ SELECT ──► INSPECT ──► PLAN ──► APPLY
 | `--completed-before` / `--completed-within` | `90d`, `7d` -- based on when the download finished |
 
 The seeder count is what the trackers last reported, not a live count of
-the swarm. A torrent with no report yet is **unknown**: it matches neither
-`--seeds-min` nor `--seeds-max`, so it is never selected as rare.
-`torrents list` shows it in the `Seeds` column from 120 columns wide, and
-at any width once the list is sorted or filtered on seeds. `json` and `csv`
-always carry it, as `swarm_seeds`. Unknown prints as `unknown`, `null` or an
-empty cell.
+the swarm. A torrent with no tracker is **unknown**. Without a tracker
+report, qBittorrent gives the seeders it has seen among peers instead,
+often `0`, and that is the number shown. `--seeds-min` and `--seeds-max`
+ask for a report: they read the trackers of the torrents in range, and
+keep those where a tracker has reported a count (DHT, PeX and Local Peer
+Discovery are not trackers). A torrent with no report matches neither, so
+it is never selected as rare, and a tracker read that fails is never taken
+for a report.
+`torrents list` shows the count in the `Seeds` column from 120 columns
+wide, and at any width once the list is sorted or filtered on seeds. `json`
+and `csv` always carry it, as `swarm_seeds`. Unknown prints as `unknown`,
+`null` or an empty cell.
 
 ```bash
 # the torrents few others still seed
@@ -541,14 +547,16 @@ character in a name is shown, never written as such. `--limit` applies,
 ### Cost
 
 One listing call, then the cheap filters, and only then, if you asked
-for `--tracker`, `--exclude-tracker`, `--tracker-health` or
-`--unregistered`, the trackers of the surviving torrents. qBittorrent sends them with a listing when it
+for `--tracker`, `--exclude-tracker`, `--tracker-health`,
+`--unregistered`, `--seeds-min` or `--seeds-max`, the trackers of the
+surviving torrents. qBittorrent sends them with a listing when it
 can; an older server takes one tracker lookup per surviving torrent, and
 filtering first is what keeps that count proportional to your selection
 instead of your whole instance. `--no-tracker` needs no lookup at all.
 
-Combining them costs nothing extra: `--tracker`, `--tracker-health` and
-`--unregistered` are answered from that single pass, never from two.
+Combining them costs nothing extra: `--tracker`, `--tracker-health`,
+`--unregistered` and the seeder bounds are answered from that single pass,
+never from two.
 
 ### Sorting `torrents list`
 
@@ -593,9 +601,9 @@ depending on `--format`. Sort at the caller instead (`jq`, `column`,
 Without `--sort`, rows are ordered by name. Ties (two torrents sorting
 equal on the chosen field) break by name then hash, so two runs over an
 unmoving library render the same order. A torrent missing the sorted
-measure (`added_on`/`seeding_time` on an older instance, a seeder count no
-tracker has reported) is never treated as zero -- it is grouped after every
-torrent with a real value, at the end regardless of `--desc`.
+measure (`added_on`/`seeding_time` on an older instance, the seeder count
+of a torrent with no tracker) is never treated as zero -- it is grouped
+after every torrent with a real value, at the end regardless of `--desc`.
 
 ### Where the filters work
 
@@ -622,7 +630,8 @@ torrent by name" below.
 `--unregistered` is offered on `torrents list`, `torrents stats`,
 `torrents inspect`, `trackers list`, `trackers status` and every
 torrent-level mutation above. The tracker operations do not take it, and
-`torrents search` refuses it like the other tracker filters.
+`torrents search` refuses it like the other tracker filters. It also
+refuses `--seeds-min` and `--seeds-max`, which read the trackers too.
 
 The same filters always select the same torrents, whichever command
 consumes them -- listing, inspecting or mutating.
@@ -747,11 +756,11 @@ a tier name doesn't.
 `torrents search` accepts the same composable filters as `torrents list`
 (see "Selecting torrents" above), applied *before* ranking -- searching
 a smaller corpus, never re-ranking a smaller one. `--tracker`,
-`--exclude-tracker` and `--tracker-health` are the one exception: they
-need the trackers, which an older server only gives one torrent at a
-time, and `search` is bounded to exactly one `torrents_info()` call
-regardless of library size, so they are refused with a message pointing
-at `torrents list`.
+`--exclude-tracker`, `--tracker-health`, `--unregistered`, `--seeds-min`
+and `--seeds-max` are the exception: they need the trackers, which an
+older server only gives one torrent at a time, and `search` is bounded to
+exactly one `torrents_info()` call regardless of library size, so they are
+refused with a message pointing at `torrents list`.
 
 ### What "tolerant" does not mean
 
@@ -969,7 +978,7 @@ rule removes the possibility instead of documenting the trap.
   in seconds.
 - 💸 Cost: with no selector, one `sync/maindata` call carries both the
   all-time counters and the torrents. With one, one listing call, plus
-  the tracker lookups a `--tracker` filter already implies.
+  the tracker lookups a tracker or seeder filter already implies.
 
 `csv` uses the long `section,key,value` shape `status` already uses, so
 an absent `instance` block is simply absent instead of leaving empty
