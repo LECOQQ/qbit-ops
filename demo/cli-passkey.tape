@@ -33,10 +33,15 @@ Type "qbit-ops trackers replace-passkey --no-dry-run"
 Sleep 500ms
 Enter
 Wait+Screen /Old passkey/
+# A hidden prompt drops what arrives before it has taken the terminal.
+Sleep 700ms
 Type "demo-old-passkey"
+Sleep 300ms
 Enter
 Wait+Screen /New passkey/
+Sleep 500ms
 Type "demo-new-passkey"
+Sleep 300ms
 Enter
 Wait+Screen /y\/n/
 Sleep 2s
