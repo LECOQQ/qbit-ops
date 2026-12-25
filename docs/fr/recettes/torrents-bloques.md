@@ -7,9 +7,9 @@ translation: recipes/stalled-torrents/
 
 # Comprendre pourquoi des torrents sont bloqués
 
-<video controls muted playsinline preload="metadata" width="1280" height="700" style="max-width:100%;height:auto" poster="../../../assets/cli-stalled.png" aria-label="Enregistrement d'un terminal : la liste de 3 torrents bloqués et inachevés, puis l'un d'eux expliqué : son seul tracker répond Host not found.">
+<video controls muted playsinline preload="metadata" width="1080" height="600" style="max-width:100%;height:auto" poster="../../../assets/cli-stalled.png" aria-label="Enregistrement d'un terminal : un torrent bloqué expliqué : son seul tracker répond Host not found.">
   <source src="../../assets/cli-stalled.mp4" type="video/mp4">
-  <a href="../../assets/cli-stalled.mp4">Enregistrement : les torrents bloqués listés, puis l'un d'eux expliqué.</a>
+  <a href="../../assets/cli-stalled.mp4">Enregistrement : un torrent bloqué expliqué.</a>
 </video>
 
 « Bloqué » (`stalled`) veut dire que qBittorrent n'a personne avec qui

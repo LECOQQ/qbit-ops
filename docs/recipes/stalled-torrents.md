@@ -6,9 +6,9 @@ translation: fr/recettes/torrents-bloques/
 
 # Find out why torrents are stalled
 
-<video controls muted playsinline preload="metadata" width="1280" height="700" style="max-width:100%;height:auto" poster="../../assets/cli-stalled.png" aria-label="Terminal recording: the list of 3 stalled, unfinished torrents, then one of them explained: its only tracker answers Host not found.">
+<video controls muted playsinline preload="metadata" width="1080" height="600" style="max-width:100%;height:auto" poster="../../assets/cli-stalled.png" aria-label="Terminal recording: one stalled torrent explained: its only tracker answers Host not found.">
   <source src="../assets/cli-stalled.mp4" type="video/mp4">
-  <a href="../assets/cli-stalled.mp4">Recording: the stalled torrents listed, then one of them explained.</a>
+  <a href="../assets/cli-stalled.mp4">Recording: a stalled torrent explained.</a>
 </video>
 
 `stalled` means that qBittorrent has nobody to exchange data with right
