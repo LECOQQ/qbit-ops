@@ -58,10 +58,8 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
 )
 from qbit_core.qbit.client import (
-    UNREADABLE_ANSWER_MESSAGE,
     failure_text,
     is_refused_login,
-    is_unreadable_answer,
 )
 from qbit_core.qbit.fields import (
     get_field_as_int,
@@ -82,7 +80,6 @@ from qbit_core.shared.torrent_states import (
     is_stopped_state,
 )
 from qbit_ops.app_services import (
-    RecoverableFailure,
     TuiRefreshCache,
     TuiRefreshResult,
     classify_recoverable_qbit_failure,
@@ -1056,7 +1053,7 @@ class TuiController:
             )
             return
 
-        failure = _classify_failure(error)
+        failure = classify_recoverable_qbit_failure(error)
         if failure is None:
             raise error
         # Force reconnect (a fresh login) on the next attempt rather than
@@ -1557,7 +1554,7 @@ class TuiController:
         """
         if request_id != self._detail_request_id:
             return
-        failure = _classify_failure(error)
+        failure = classify_recoverable_qbit_failure(error)
         if failure is None:
             raise error
         self.state.last_error = AppError(
@@ -1799,18 +1796,9 @@ def _classify_one_mutation_error(
     if isinstance(error, ConfigError):
         return (ErrorCategory.CONFIGURATION, failure_text(error))
 
-    failure = _classify_failure(error)
+    failure = classify_recoverable_qbit_failure(error)
     if failure is None:
         return None
     if failure.code == "authentication_failed":
         return (ErrorCategory.AUTHENTICATION, failure.message)
     return (ErrorCategory.UNAVAILABLE, failure.message)
-
-
-def _classify_failure(error: Exception) -> RecoverableFailure | None:
-    """`classify_recoverable_qbit_failure`, plus an unreadable answer."""
-    if is_unreadable_answer(error):
-        return RecoverableFailure(
-            "qbittorrent_unavailable", UNREADABLE_ANSWER_MESSAGE
-        )
-    return classify_recoverable_qbit_failure(error)
