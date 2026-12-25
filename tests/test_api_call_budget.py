@@ -49,6 +49,12 @@ from qbit_core.features.torrents import (
     select_torrents,
 )
 from qbit_core.features.tracker_status import collect_tracker_status
+from qbit_core.features.transfer import (
+    SpeedLimits,
+    TransferChanges,
+    TransferSettings,
+    restore_transfer_settings,
+)
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
@@ -532,6 +538,28 @@ def test_a_status_line_costs_one_read(torrents: int) -> None:
     )
 
     assert calls == ["sync_maindata"]
+
+
+def test_giving_back_every_setting_costs_two_reads_and_two_writes() -> None:
+    client = FakeQbitClient(alt_speed_limits=True, global_limits=(2048, 2048))
+    before = TransferSettings(False, SpeedLimits(0, 0), SpeedLimits(0, 0))
+    written = TransferChanges(
+        True, SpeedLimits(2048, 2048), SpeedLimits(10240, 10240)
+    )
+
+    calls = _calls_of(
+        client,
+        lambda: restore_transfer_settings(
+            client, before=before, written=written
+        ),
+    )
+
+    assert calls == [
+        "transfer_speed_limits_mode",
+        "transfer_set_speed_limits_mode",
+        "app_preferences",
+        "app_set_preferences",
+    ]
 
 
 @pytest.mark.parametrize("torrents", [3, 60])
