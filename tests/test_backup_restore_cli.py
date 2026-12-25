@@ -4,6 +4,7 @@ import builtins
 import errno
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Any
@@ -1283,6 +1284,7 @@ def test_restore_names_a_rule_it_will_not_overwrite(
     assert "same" not in result.stderr
 
 
+@pytest.mark.parametrize("output_format", ["table", "json"])
 @pytest.mark.parametrize(
     ("options", "answer"),
     [(["--no-dry-run"], "n\n"), (["--no-dry-run"], "y\n"), ([], "")],
@@ -1295,6 +1297,7 @@ def test_restore_says_what_it_leaves_once_and_before_asking(
     tmp_path: Path,
     options: list[str],
     answer: str,
+    output_format: str,
 ) -> None:
     exported, client = _rule_set()
     exported["zz-mine"] = _rule()
@@ -1304,13 +1307,21 @@ def test_restore_says_what_it_leaves_once_and_before_asking(
     export_file = _write_rules_export(tmp_path / "export.json", exported)
 
     result = runner.invoke(
-        app, ["backup", "restore", str(export_file), *options], input=answer
+        app,
+        [
+            *["backup", "restore", str(export_file), *options],
+            *["--format", output_format],
+        ],
+        input=answer,
     )
 
     assert result.exit_code == ExitCode.SUCCESS
     assert result.stderr.count("zz-mine") == 1
     if options:
-        assert result.stderr.index("zz-mine") < result.stderr.index("[y/n]")
+        # Both warnings: the rules left out, and the download one.
+        assert result.stderr.partition("[y/n]")[0].count("⚠") == 2
+    if output_format == "json" and answer != "n\n":
+        assert "rss_rules" in json.loads(result.stdout)
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
@@ -1484,6 +1495,63 @@ def test_a_rule_found_identical_at_apply_time_is_not_counted_as_added(
     assert summaries[-1]["rss_rules_unchanged"] == 1
     actions = {row[2]: row[0] for row in tables[-1]}
     assert actions == {"early": "unchanged", "new": "restored"}
+
+
+def test_the_question_counts_the_enabled_rules_to_add(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    client = FakeQbitClient(torrents=[])
+    configure_qbit_backend(client=client)
+    make_interactive(monkeypatch)
+    unset = _rule()
+    del unset["enabled"]
+    export_file = _write_rules_export(
+        tmp_path / "export.json",
+        {"on": _rule(), "unset": unset, "off": _rule(enabled=False)},
+    )
+    asked: list[str] = []
+
+    def _decline(prompt: str) -> bool:
+        asked.append(prompt)
+        return False
+
+    monkeypatch.setattr(rendering, "confirm", _decline)
+
+    runner.invoke(app, ["backup", "restore", str(export_file), "--no-dry-run"])
+
+    # The last two numbers asked about: rules to add, then enabled ones.
+    # A rule without the setting is enabled for qBittorrent.
+    assert re.findall(r"\d+", asked[0])[-2:] == ["3", "2"]
+    assert _rule_writes(client) == []
+
+
+@pytest.mark.parametrize("output_format", ["table", "json", "jsonl"])
+def test_diff_masks_an_address_in_the_name_of_a_setting(
+    runner: CliRunner, tmp_path: Path, output_format: str
+) -> None:
+    setting = f"by {FEED}"
+    baseline = _write_rules_export(
+        tmp_path / "a.json", {"mine": _rule(**{setting: 1})}
+    )
+    target = _write_rules_export(
+        tmp_path / "b.json", {"mine": _rule(**{setting: 2})}
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            *["backup", "diff", str(baseline), str(target)],
+            *["--format", output_format],
+        ],
+    )
+
+    assert result.exit_code == ExitCode.NO_MATCH
+    assert "mine" in result.stdout
+    assert "by " in result.stdout
+    assert FEED_KEY not in result.output
 
 
 def test_apply_writes_no_rule_it_cannot_check_first() -> None:

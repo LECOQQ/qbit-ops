@@ -337,6 +337,10 @@ def restore_backup(
             rendering.print_backup_restore_rule_notes(plan)
             noted = True
 
+    if output_format == OutputFormat.json:
+        # `details` is skipped then, and a question may still follow.
+        _note_rules()
+
     applied = run_mutation(
         operation=MutationOperation.BACKUP_RESTORE,
         dry_run=dry_run,
