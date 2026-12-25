@@ -1,4 +1,4 @@
-"""A malformed `--tracker`/`--source` is a usage error, never quoted."""
+"""A malformed tracker option is a usage error, never quoted."""
 
 import pytest
 import typer.main
@@ -67,7 +67,7 @@ UNUSABLE_TEMPLATES = [
     "{passkey}",
     f"https://{{passkey}}.host/{SECRET}",
 ]
-TRACKER_OPTIONS = ("--tracker", "--exclude-tracker", "--source")
+TRACKER_OPTIONS = ("--tracker", "--exclude-tracker", "--source", "--target")
 
 
 def _tracker_options() -> list[tuple[str, ...]]:
@@ -110,6 +110,8 @@ def test_the_command_tree_names_the_known_tracker_options() -> None:
         ("trackers", "inspect", "--tracker"),
         ("trackers", "add-if-present", "--source"),
         ("trackers", "replace", "--source"),
+        ("trackers", "add-if-present", "--target"),
+        ("trackers", "replace", "--target"),
         ("trackers", "replace-passkey", "--tracker"),
         ("trackers", "remove", "--tracker"),
         ("explain", "tracker", "--tracker"),
@@ -145,6 +147,8 @@ def test_an_accepted_tracker_value_names_its_identity(
     [
         ("trackers", "add-if-present", "--source"),
         ("trackers", "replace", "--source"),
+        ("trackers", "add-if-present", "--target"),
+        ("trackers", "replace", "--target"),
         ("trackers", "remove", "--tracker"),
     ],
     ids=" ".join,
