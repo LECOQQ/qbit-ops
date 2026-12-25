@@ -37,8 +37,9 @@ Rien n'a encore changé. La même commande avec `--no-dry-run` l'applique.
 |---|---|
 | changer votre passkey sur tous vos torrents | [`trackers replace-passkey`](recettes/changer-sa-passkey.md) |
 | suivre un tracker qui a déménagé | [`trackers replace`](recettes/tracker-demenage.md) |
-| savoir pourquoi des torrents sont bloqués | [`trackers status`](recettes/torrents-bloques.md) |
-| libérer de la place, sans toucher à ce qui doit encore seeder | [`torrents delete`](recettes/liberer-de-la-place.md) avec `--seeded-for` |
+| savoir pourquoi des torrents sont bloqués | [`trackers status`, `explain torrent`](recettes/torrents-bloques.md) |
+| libérer de la place, sans toucher à ce qui doit encore seeder ni aux fichiers en cross-seed | [`torrents delete`](recettes/liberer-de-la-place.md) avec `--seeded-for` |
+| garder les torrents rares, retirer les très partagés | [`torrents delete --seeds-min`](recettes/liberer-de-la-place.md#-ou-choisir-selon-lessaim) |
 | changer de machine, ou passer à Docker | [`torrents import`](recettes/changer-de-machine.md) |
 | renommer une catégorie, taguer par tracker | [`torrents category set`](recettes/categories-et-tags.md) |
 | ralentir une catégorie ou un tracker | [`torrents throttle`](recettes/limiter-la-vitesse.md) |
@@ -48,6 +49,7 @@ Rien n'a encore changé. La même commande avec `--no-dry-run` l'applique.
 | retirer les torrents qu'un tracker a supprimés | [`torrents delete --unregistered`](recettes/torrents-bloques.md#-les-torrents-retirés-par-le-tracker) |
 | ajouter un lien magnet depuis le terminal | [`torrents add`](recettes/ajouter-un-magnet.md) |
 | mettre en pause ou relancer depuis un lanceur | [Raycast, Alfred, rofi, PowerToys Run](recettes/lanceurs.md) |
+| voir l'état dans la barre de menus de macOS | [xbar ou SwiftBar](recettes/lanceurs.md#-la-barre-de-menus-de-macos-avec-xbar-ou-swiftbar) |
 
 ## Installer
 
