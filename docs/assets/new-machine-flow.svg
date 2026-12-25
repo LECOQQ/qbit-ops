@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 601" width="420" height="701" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 623" width="420" height="727" role="img" aria-labelledby="title desc">
   <title id="title">What travels to the new machine, and which step uses it</title>
-  <desc id="desc">From the old machine, copy old.json made by backup export, the BT_backup folder and your downloaded files. On the new one, torrents import adds the .torrent files stopped, pointed at your files, backup restore puts categories, tags and trackers back from old.json, then torrents start makes qBittorrent check the files.</desc>
+  <desc id="desc">From the old machine, copy old.json made by backup export, the BT_backup folder and your downloaded files. On the new one, torrents import adds the .torrent files stopped, pointed at your files, backup restore puts categories, tags and trackers back from old.json, then torrents start makes qBittorrent check the files. Each previews first: --no-dry-run applies.</desc>
   <style>
     .bg { fill: #f9f5ee; stroke: #dcd5ca; }
     .box { fill: #f0eae1; stroke: #dcd5ca; }
@@ -22,7 +22,7 @@
       .note, .label { fill: #b2aba3; }
     }
   </style>
-  <rect class="bg" x=".5" y=".5" width="359" height="600" rx="14"/>
+  <rect class="bg" x=".5" y=".5" width="359" height="622" rx="14"/>
 
   <rect class="zone" x="16.5" y="16.5" width="327" height="228" rx="12"/>
   <text class="label" x="28" y="36">OLD MACHINE</text>
@@ -37,12 +37,12 @@
 
   <rect class="box" x="28.5" y="174.5" width="303" height="58" rx="10"/>
   <text class="title" x="40" y="197">Your files</text>
-  <text class="note" x="40" y="217">in the folders you want from now on</text>
+  <text class="note" x="40" y="217">your downloads</text>
 
   <path class="arrow" d="M180 249V269M175 264l5 5 5-5"/>
   <text class="note" x="192" y="264">copy all three</text>
 
-  <rect class="zone" x="16.5" y="274.5" width="327" height="310" rx="12"/>
+  <rect class="zone" x="16.5" y="274.5" width="327" height="332" rx="12"/>
   <text class="label" x="28" y="294">NEW MACHINE</text>
 
   <rect class="box" x="28.5" y="304.5" width="303" height="76" rx="10"/>
@@ -61,6 +61,8 @@
 
   <rect class="done" x="28.5" y="496.5" width="303" height="76" rx="10"/>
   <text class="title" x="40" y="519">3. Start</text>
-  <text class="cmd" x="40" y="539">torrents start</text>
+  <text class="cmd" x="40" y="539">torrents start …</text>
   <text class="note" x="40" y="558">qBittorrent checks the files first</text>
+
+  <text class="note" x="28" y="593">Each previews first: --no-dry-run applies.</text>
 </svg>
