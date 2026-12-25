@@ -1,4 +1,4 @@
-<!-- translates: README.md 269667d3ac0e -->
+<!-- translates: README.md 63ecd314901d -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -35,9 +35,9 @@ groupée montrée avant d'être appliquée, puis abandonnée. Rien n'a bougé.</
 - 🧪 **Un aperçu avant tout changement.** Chaque action groupée commence
   par une simulation, et la sélection prévisualisée est exactement celle
   que `--no-dry-run` applique.
-- 🧹 **De la place, sans toucher à l'essentiel.** Supprimez par ratio,
-  durée de partage ou tag, en excluant ce que vous avez tagué pour le
-  garder.
+- 🧹 **De la place, en gardant ce qui est partagé.** Supprimez par ratio,
+  nombre de seeds ou abandon par le tracker ; les fichiers qu'un torrent
+  conservé utilise aussi restent sur le disque.
 - 🩺 **Trouvez ce qui coince.** L'état des trackers sur toute la
   bibliothèque, les torrents bloqués, et `explain` pour dire pourquoi un
   torrent ou un tracker est dans cet état.
@@ -47,11 +47,9 @@ groupée montrée avant d'être appliquée, puis abandonnée. Rien n'a bougé.</
 - 🖥️ **Une TUI quand vous préférez regarder.** Une vue d'ensemble en
   direct, une recherche qui tolère les fautes de frappe et l'ordre des
   mots, et des filtres préparés en brouillon avant d'être appliqués.
-- 🤖 **Scriptez-le, ou confiez-le à un agent.** Une sortie JSON pour les
-  scripts, et un serveur MCP expérimental, en lecture seule par défaut.
-  Il prépare la commande d'une nouvelle passkey ou d'un tracker qui a
-  déménagé, et, si vous l'activez, applique avec votre accord quelques
-  actions simples.
+- 🤖 **Scriptez-le, ou laissez un agent préparer.** Une sortie JSON pour les
+  scripts, et un serveur MCP expérimental : en lecture seule par défaut, et
+  il demande votre accord avant tout changement.
 
 Les [recettes du site](https://lecoqq.github.io/qbit-ops/fr/) sont en français. La documentation de
 référence est en anglais ; cette page couvre l'essentiel pour démarrer.
@@ -158,17 +156,20 @@ qbit-ops tui
 **Libérez du disque sans toucher à ce qui compte.**
 
 ```bash
-qbit-ops torrents delete --ratio-min 2 --seeded-for 90d --exclude-tag keep
+qbit-ops torrents delete --ratio-min 2 --seeded-for 90d --exclude-tag keep \
+  --with-data
 ```
 
 ```text
-scanned   2418
-matched   407
-status    PREVIEW (dry-run)
+Frees 4.0 GiB of 8.0 GiB selected.
+Hardlinks are not detected: a file linked elsewhere frees no space.
 ```
 
-Rien n'est supprimé : relisez la sélection, ajoutez `--no-dry-run`, et
-c'est *exactement cette sélection* qui sera traitée.
+Rien n'est supprimé tant que vous n'ajoutez pas `--no-dry-run`. Les fichiers
+qu'un torrent conservé utilise aussi restent sur le disque, et l'aperçu dit
+lesquels, et combien d'espace la suppression doit libérer. Les liens durs,
+les liens symboliques et un dossier monté deux fois ne sont pas détectés :
+[à vérifier d'abord](https://lecoqq.github.io/qbit-ops/fr/recettes/liberer-de-la-place/#-vérifier-deux-choses-dabord).
 
 **Choisissez des torrents dans une liste, ici avec `fzf`.**
 
