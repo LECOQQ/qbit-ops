@@ -14,7 +14,10 @@ from typer.testing import CliRunner
 from qbit_core.errors import QbitConnectionError
 from qbit_core.features.backup import (
     BackupExportError,
+    apply_backup_restore,
+    diff_backup_exports,
     load_export_file,
+    plan_backup_restore,
     write_export_file,
 )
 from qbit_core.qbit.client import (
@@ -1070,3 +1073,409 @@ def test_export_still_replaces_a_symlink_to_a_folder(
     assert result.exit_code == ExitCode.SUCCESS
     assert not output.is_symlink()
     assert list(folder.iterdir()) == []
+
+
+# --- RSS auto-download rules ---------------------------------------------
+
+FEED_KEY = "UNMISTAKABLE-feed-passkey"
+FEED = f"https://feeds.example/rss?passkey={FEED_KEY}"
+
+
+def _rule(**settings: Any) -> dict[str, Any]:
+    return {
+        "enabled": True,
+        "mustContain": "linux",
+        "affectedFeeds": [FEED],
+        "lastMatch": "",
+        **settings,
+    }
+
+
+def _write_rules_export(
+    path: Path, rules: Any, torrents: list[dict[str, Any]] | None = None
+) -> Path:
+    path.write_text(
+        json.dumps({"torrents": torrents or [], "rss_rules": rules}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _rule_writes(client: FakeQbitClient) -> list[str]:
+    return [args[0] for name, args, _ in client.calls if name == "rss_set_rule"]
+
+
+def _rule_set() -> tuple[dict[str, Any], FakeQbitClient]:
+    """One rule to add, one already there, one there with other settings."""
+    exported = {
+        "new": _rule(),
+        "same": _rule(lastMatch="before"),
+        "other": _rule(mustContain="bsd"),
+    }
+    client = FakeQbitClient(
+        torrents=[],
+        rss_rules={
+            "same": _rule(lastMatch="after", priority=3),
+            "other": _rule(
+                mustContain="hurd", affectedFeeds=[f"{FEED}&extra=1"]
+            ),
+        },
+    )
+    return exported, client
+
+
+def test_export_keeps_the_rules_and_their_feed_addresses_in_the_file(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path
+) -> None:
+    configure_qbit_backend(
+        client=FakeQbitClient(torrents=[], rss_rules={"new": _rule()})
+    )
+    output = tmp_path / "export.json"
+
+    result = runner.invoke(
+        app,
+        ["backup", "export", "--output", str(output), "--format", "json"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS
+    state = json.loads(output.read_text(encoding="utf-8"))
+    assert state["rss_rules"] == {"new": _rule()}
+    assert state["summary"]["rss_rules"] == 1
+    assert json.loads(result.stdout)["summary"]["rss_rules"] == 1
+    assert FEED_KEY not in result.output
+
+
+@pytest.mark.parametrize(
+    "fake",
+    [
+        {"rss_rules_error": QbitConnectionError(f"lost {FEED}")},
+        {"rss_rules": {"new": "not a rule"}},
+    ],
+)
+def test_export_says_unreadable_rules_are_unknown_not_none(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    fake: dict[str, Any],
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=[], **fake))
+    output = tmp_path / "export.json"
+
+    result = runner.invoke(
+        app, ["backup", "export", "--output", str(output)]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS
+    state = json.loads(output.read_text(encoding="utf-8"))
+    assert state["rss_rules"] is None
+    assert state["summary"]["rss_rules"] is None
+    assert "unknown" in result.stdout
+    assert "could not be read" in result.stderr
+    assert FEED_KEY not in result.output
+
+
+@pytest.mark.parametrize(
+    "options",
+    [[], ["--verbose"], ["--format", "json"], ["--verbose", "--no-dry-run"]],
+    ids=["preview", "verbose", "json", "declined"],
+)
+def test_restore_shows_rules_without_their_feed_addresses(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    options: list[str],
+) -> None:
+    caplog.set_level("DEBUG")
+    exported, client = _rule_set()
+    # A rule's name is free text: one of each fate carries an address.
+    for fate in ("added", "unchanged", "differing"):
+        exported[f"{fate} {FEED}"] = _rule()
+    client.rules[f"unchanged {FEED}"] = _rule()
+    client.rules[f"differing {FEED}"] = _rule(mustContain="hurd")
+    configure_qbit_backend(client=client)
+    make_interactive(monkeypatch)
+    export_file = _write_rules_export(tmp_path / "export.json", exported)
+
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), *options], input="n\n"
+    )
+
+    assert _rule_writes(client) == []
+    assert "rss" in result.stdout.lower()
+    assert FEED_KEY not in result.output
+    assert FEED_KEY not in caplog.text
+
+
+def test_restore_adds_only_the_rules_whose_name_is_free(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path
+) -> None:
+    exported, client = _rule_set()
+    other_before = dict(client.rules["other"])
+    configure_qbit_backend(client=client)
+    export_file = _write_rules_export(tmp_path / "export.json", exported)
+
+    result = runner.invoke(
+        app,
+        [
+            *["backup", "restore", str(export_file), "--no-dry-run", "--yes"],
+            *["--format", "json"],
+        ],
+    )
+
+    # No torrent matched: the rules alone make something to restore.
+    assert result.exit_code == ExitCode.SUCCESS
+    assert _rule_writes(client) == ["new"]
+    assert client.rules["new"] == _rule()
+    assert client.rules["other"] == other_before
+    payload = json.loads(result.stdout)
+    assert payload["rss_rules"] == {
+        "to_add": ["new"],
+        "unchanged": ["same"],
+        "differing": ["other"],
+    }
+    assert payload["result"]["rss_rules_restored"] == 1
+    assert FEED_KEY not in result.output
+
+
+def test_restore_names_a_rule_it_will_not_overwrite(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path
+) -> None:
+    exported, client = _rule_set()
+    del exported["new"]
+    configure_qbit_backend(client=client)
+    export_file = _write_rules_export(tmp_path / "export.json", exported)
+
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), "--no-dry-run", "--yes"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert _rule_writes(client) == []
+    assert "other" in result.stderr
+    assert "same" not in result.stderr
+
+
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_restore_masks_the_feed_address_a_refused_rule_echoes(
+    runner: CliRunner,
+    configure_qbit_backend,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    output_format: str,
+) -> None:
+    caplog.set_level("DEBUG")
+    client = FakeQbitClient(
+        torrents=[], set_rule_error=RuntimeError(f"refused {FEED}")
+    )
+    configure_qbit_backend(client=client)
+    export_file = _write_rules_export(
+        tmp_path / "export.json", {f"named {FEED}": _rule()}
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            *["backup", "restore", str(export_file), "--no-dry-run", "--yes"],
+            *["--verbose", "--format", output_format],
+        ],
+    )
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "set_rss_rule" in result.output
+    assert FEED_KEY not in result.output
+    assert FEED_KEY not in caplog.text
+
+
+def test_restore_changes_nothing_when_the_live_rules_are_unreadable(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path
+) -> None:
+    client = FakeQbitClient(
+        torrents=[{"hash": TORRENT_HASH, "name": "Torrent A", "category": ""}],
+        rss_rules={"new": "not a rule"},
+    )
+    configure_qbit_backend(client=client)
+    export_file = _write_rules_export(
+        tmp_path / "export.json",
+        {"new": _rule()},
+        [_export_torrent(trackers=[])],
+    )
+
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), "--no-dry-run", "--yes"]
+    )
+
+    assert result.exit_code == ExitCode.ERROR
+    assert client.set_categories == []
+    assert _rule_writes(client) == []
+    assert FEED_KEY not in result.output
+
+
+def test_apply_does_not_overwrite_a_rule_added_after_the_preview() -> None:
+    client = FakeQbitClient(torrents=[])
+    export = {
+        "torrents": [],
+        "rss_rules": {"changed": _rule(), "identical": _rule()},
+    }
+    plan = plan_backup_restore(client, export)
+    client.rules = {
+        "changed": _rule(mustContain="hurd"),
+        "identical": _rule(),
+    }
+
+    result = apply_backup_restore(client, plan)
+
+    assert _rule_writes(client) == []
+    assert result.rules_restored == 0
+    assert [(f.action, f.name) for f in result.failures] == [
+        ("set_rss_rule", "changed")
+    ]
+
+
+def test_apply_writes_no_rule_it_cannot_check_first() -> None:
+    client = FakeQbitClient(torrents=[])
+    plan = plan_backup_restore(
+        client, {"torrents": [], "rss_rules": {"new": _rule()}}
+    )
+    client.rss_rules_error = QbitConnectionError("lost")
+
+    result = apply_backup_restore(client, plan)
+
+    assert _rule_writes(client) == []
+    assert [failure.name for failure in result.failures] == ["new"]
+    assert FEED_KEY not in repr(plan)
+
+
+@pytest.mark.parametrize(
+    ("export", "expected"),
+    [
+        ({}, None),
+        (
+            {"rss_rules": None},
+            {"to_add": None, "unchanged": None, "differing": None},
+        ),
+        ({"rss_rules": {}}, {"to_add": [], "unchanged": [], "differing": []}),
+    ],
+    ids=["older-export", "rules-not-read", "no-rule"],
+)
+def test_restore_without_recorded_rules_reads_none(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    export: dict[str, Any],
+    expected: Any,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[{"hash": TORRENT_HASH, "name": "Torrent A", "category": ""}]
+    )
+    configure_qbit_backend(client=client)
+    export_file = tmp_path / "export.json"
+    export_file.write_text(
+        json.dumps({"torrents": [_export_torrent(trackers=[])], **export}),
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), "--format", "json"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert json.loads(result.stdout)["rss_rules"] == expected
+    assert "rss_rules" not in [name for name, _, _ in client.calls]
+
+
+@pytest.mark.parametrize(
+    "rules", [[], "all", {"new": FEED}, {"new": [FEED]}, 0]
+)
+def test_an_export_with_malformed_rules_is_refused(
+    runner: CliRunner, tmp_path: Path, rules: Any
+) -> None:
+    export_file = _write_rules_export(tmp_path / "export.json", rules)
+
+    for command in (
+        ["backup", "restore", str(export_file)],
+        ["backup", "diff", str(export_file), str(export_file)],
+    ):
+        result = runner.invoke(app, command)
+
+        assert result.exit_code == ExitCode.ERROR
+        assert "rss_rules" in result.output
+        assert FEED_KEY not in result.output
+
+
+@pytest.mark.parametrize("output_format", ["table", "json", "jsonl"])
+@pytest.mark.parametrize("reveal", [[], ["--reveal-sensitive"]])
+def test_diff_names_changed_rules_and_settings_but_no_value(
+    runner: CliRunner,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    output_format: str,
+    reveal: list[str],
+) -> None:
+    caplog.set_level("DEBUG")
+    baseline = _write_rules_export(
+        tmp_path / "a.json",
+        {"gone": _rule(), "kept": _rule(), f"named {FEED}": _rule()},
+    )
+    target = _write_rules_export(
+        tmp_path / "b.json",
+        {
+            "fresh": _rule(),
+            "kept": _rule(affectedFeeds=[f"{FEED}&extra=1"], lastMatch="x"),
+            f"altered {FEED}": _rule(savePath=FEED),
+        },
+    )
+    state = json.loads(baseline.read_text(encoding="utf-8"))
+    state["rss_rules"][f"altered {FEED}"] = _rule(savePath="")
+    _write_rules_export(baseline, state["rss_rules"])
+
+    result = runner.invoke(
+        app,
+        [
+            *["backup", "diff", str(baseline), str(target)],
+            *["--format", output_format, *reveal],
+        ],
+    )
+
+    assert result.exit_code == ExitCode.NO_MATCH
+    for word in ("fresh", "gone", "kept", "affectedFeeds"):
+        assert word in result.stdout
+    assert "lastMatch" not in result.stdout
+    # A rule's own name is shown as written under `--reveal-sensitive`,
+    # like any other name of the report.
+    if not reveal:
+        assert FEED_KEY not in result.output
+    assert FEED_KEY not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("baseline", "target", "identical", "unknown"),
+    [
+        ({}, {}, True, False),
+        ({"rss_rules": {}}, {"rss_rules": {}}, True, False),
+        ({"rss_rules": {"a": {}}}, {}, None, True),
+        ({}, {"rss_rules": {"a": {}}}, None, True),
+        ({"rss_rules": None}, {"rss_rules": None}, None, True),
+        ({"rss_rules": None}, {}, None, True),
+        ({"rss_rules": {}}, {"rss_rules": {"a": {}}}, False, False),
+    ],
+)
+def test_diff_never_reads_unrecorded_rules_as_no_rule(
+    baseline: dict[str, Any],
+    target: dict[str, Any],
+    identical: bool | None,
+    unknown: bool,
+) -> None:
+    summary = diff_backup_exports(
+        {"torrents": [], **baseline}, {"torrents": [], **target}
+    )["summary"]
+
+    assert summary["identical"] is identical
+    assert summary["rss_rules_unknown"] is unknown
+    compared = "rss_rules" in baseline and "rss_rules" in target
+    compared = compared and None not in (
+        baseline["rss_rules"],
+        target["rss_rules"],
+    )
+    assert (summary["rss_rules_added"] is None) is not compared
