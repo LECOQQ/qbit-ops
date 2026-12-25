@@ -22,7 +22,11 @@ A command line that does not parse (unknown option or subcommand, missing argume
 
 A value that the command checks itself exits `1`: for example `--state zzz`, `--sort zzz`, `--tracker-health zzz`, `--older-than zzz`, `--size-min zzz`, or an existing format that the command does not offer.
 
-`--hashes-from` stops before any change. It exits `4` when the list cannot be read (missing or unreadable file, over 16 MiB, not UTF-8, a terminal on standard input), `2` when a line matches no torrent, and `1` when the list holds no hash, a line is not a hash or matches several torrents, another selector comes with it, or standard input is asked to also carry a passkey or to apply without `--yes`.
+`--hashes-from` stops before any change. It exits `4` when the list cannot be read (missing or unreadable file, over 16 MiB, not UTF-8, a terminal on standard input or a non-blocking one with nothing ready before the end of the list), `2` when a line matches no torrent, and `1` when the list holds no hash, a line is not a hash or matches several torrents, another selector comes with it, or standard input is asked to also carry a passkey or to apply without `--yes`.
+
+A text filter given an empty or blank text (`--category ''`, `--name-regex ' '`) exits `4` before any request.
+
+An answer from qBittorrent that cannot be read, such as a proxy's page in place of a list, is a failed read and never an empty library: a command exits `1`, and `status` exits `3`.
 
 `explain torrent` exits `1` when every enabled tracker of the torrent answers that it is not registered and the torrent is seeding (`uploading`, `forcedUP`), downloading (`downloading`, `forcedDL`), stalled (`stalledUP`, `stalledDL`) or fetching its metadata (`metaDL`, `forcedMetaDL`). A torrent that is stopped, queued, being checked or moved, or in error keeps the exit code of that state. `--no-tracker` with `--unregistered` exits `1` before any request.
 
