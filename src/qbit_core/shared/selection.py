@@ -189,6 +189,7 @@ class UnknownListedHashError(HashListError):
 
 
 _HASH_PREFIX = re.compile(r"[0-9a-fA-F]{1,64}")
+_LINE_END = re.compile(r"\r\n?|\n")
 
 
 def parse_hash_list(text: str) -> tuple[ListedHash, ...]:
@@ -199,7 +200,9 @@ def parse_hash_list(text: str) -> tuple[ListedHash, ...]:
     refused: it never stands for every torrent.
     """
     entries: dict[str, ListedHash] = {}
-    for line, content in enumerate(text.split("\n"), start=1):
+    # A carriage return alone ends a line too: read as blank space, it
+    # would keep the first hash and drop the others without a word.
+    for line, content in enumerate(_LINE_END.split(text), start=1):
         words = content.split(maxsplit=1)
         if not words:
             continue
