@@ -1358,13 +1358,18 @@ qbit-ops backup restore export.json --no-dry-run --yes
 - 📦 `backup export` keeps every rule as qBittorrent holds it, feed
   addresses included; its summary shows the count only. Rules that cannot
   be read do not stop the export: the file records `"rss_rules": null`,
-  the summary shows `unknown`, and a warning goes to stderr.
-- ➕ `backup restore` adds a rule whose name is free. A rule already
+  the summary shows `unknown`, and a warning on stderr says why.
+- ➕ `backup restore` adds a rule whose name is free, spaces around it
+  aside, since qBittorrent may drop them as it writes. A rule already
   there is never written: with the same settings it is counted as
-  unchanged, with other settings it is named in a warning and left as it
-  is. Settings are compared where both rules record them; `lastMatch` and
-  `previouslyMatchedEpisodes` are history, not compared, and written back
-  with an added rule.
+  unchanged; with other settings, or under a name that differs only by
+  those spaces, it is named in a warning and left out. Settings are
+  compared where both rules record them, `torrentParams` as a whole;
+  `lastMatch` and `previouslyMatchedEpisodes` are history, not compared,
+  and written back with an added rule.
+- ⏱️ A rule that appears between the preview and the write is not
+  overwritten: identical, it is counted as unchanged; otherwise it is
+  reported as a failure.
 - ⚠️ The feeds, categories and folders a rule cites are not checked, and
   the feeds themselves are not restored: add them in qBittorrent. With RSS
   auto-downloading on, an enabled rule may start downloading as soon as it

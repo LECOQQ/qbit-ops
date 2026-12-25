@@ -899,8 +899,8 @@ def plan_backup_restore(
     locally (matched by hash); never adds a torrent absent locally,
     never overwrites an existing category, and never removes a tag or
     tracker. An RSS rule is planned only under a name the instance does
-    not have. The feeds, categories and folders a rule cites are not
-    checked.
+    not have, spaces around it aside. The feeds, categories and folders
+    a rule cites are not checked.
 
     Raises `BackupExportError` when the export records rules and the
     instance's own cannot be read.
