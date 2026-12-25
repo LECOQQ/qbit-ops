@@ -22,7 +22,10 @@ from qbit_core.errors import (
     QbitConnectionError,
 )
 from qbit_core.qbit.client import failure_text, is_qbit_error
-from qbit_core.shared.selection import AmbiguousTorrentHashError
+from qbit_core.shared.selection import (
+    AmbiguousTorrentHashError,
+    take_unreported_wasted_warning,
+)
 from qbit_ops.app_services import create_qbit_client
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.rendering import (
@@ -71,6 +74,7 @@ def catch_internal_errors(
 
     @functools.wraps(command)
     def wrapper(*args: Any, **kwargs: Any) -> None:
+        take_unreported_wasted_warning()
         try:
             command(*args, **kwargs)
             # A short output is still buffered: a reader already gone is
@@ -111,8 +115,16 @@ def catch_internal_errors(
             raise typer.Exit(code=ExitCode.INTERNAL) from error
         finally:
             _warn_about_ignored_connection_variables()
+            _warn_about_unreported_wasted()
 
     return wrapper
+
+
+def _warn_about_unreported_wasted() -> None:
+    """Say, once, why a wasted bound found nothing on this server."""
+    warning = take_unreported_wasted_warning()
+    if warning:
+        print_warning(warning)
 
 
 def _warn_about_ignored_connection_variables() -> None:

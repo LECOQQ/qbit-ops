@@ -8,12 +8,12 @@ grouping and tie-break logic rather than risking two silently
 diverging definitions of "sort by state".
 
 `SortField` (the eight columns the TUI's local sort exposes) and
-`TorrentSortField` (all twelve `torrents list --sort` accepts) are kept
-as two distinct enums rather than one grown to twelve members: the TUI's
+`TorrentSortField` (all thirteen `torrents list --sort` accepts) are kept
+as two distinct enums rather than one grown to thirteen members: the TUI's
 sort-picker modal renders one button pair per `SortField` member, and
 `tests/test_tui_app.py::test_sort_screen_exposes_every_declared_sort_option`
 asserts that correspondence -- widening the enum would silently create
-four field values with no picker entry. Both enums share the same
+five field values with no picker entry. Both enums share the same
 string values for their eight common fields, and `_SORT_KEY_FUNCS` is
 keyed by that plain string, so one table of key functions serves both.
 """
@@ -63,8 +63,8 @@ class SortField(StrEnum):
 class TorrentSortField(StrEnum):
     """`torrents list --sort`'s full vocabulary.
 
-    The same eight values as `SortField`, plus four the TUI's table
-    never shows: `size`, `added_on`, `seeding_time`, `freed`.
+    The same eight values as `SortField`, plus five the TUI's table
+    never shows: `size`, `added_on`, `seeding_time`, `freed`, `wasted`.
     """
 
     NAME = "name"
@@ -79,6 +79,7 @@ class TorrentSortField(StrEnum):
     ADDED_ON = "added_on"
     SEEDING_TIME = "seeding_time"
     FREED = "freed"
+    WASTED = "wasted"
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,7 @@ _SORT_KEY_FUNCS: dict[str, Callable[[TorrentSnapshot], Any]] = {
     "size": lambda t: t.size,
     "added_on": lambda t: t.added_at,
     "seeding_time": lambda t: t.seeding_time,
+    "wasted": lambda t: t.wasted,
 }
 
 

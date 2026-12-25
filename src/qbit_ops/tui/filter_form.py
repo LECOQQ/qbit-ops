@@ -6,12 +6,11 @@ that must be able to disagree -- a plain dataclass of strings compared
 against another is what makes that comparison possible without
 touching a single widget.
 
-Every one of `TorrentFilter`'s 29 fields is reachable here except the
-five `TRACKER_DATA_FILTER_FIELDS`, which the `Trackers` pane
-declares CLI-only instead of exposing (see `PANE_FIELDS` and
-`CLI_ONLY_TORRENT_FILTER_FIELDS` below; `tests/test_tui_filter_form.py`
-derives the 29 from `dataclasses.fields(TorrentFilter)`, so a field
-added there cannot be silently left unclassified).
+Every one of `TorrentFilter`'s 30 fields is reachable here except the
+ones in `CLI_ONLY_TORRENT_FILTER_FIELDS` below (see `PANE_FIELDS`;
+`tests/test_tui_filter_form.py` derives the fields from
+`dataclasses.fields(TorrentFilter)`, so a field added there cannot be
+silently left unclassified).
 """
 
 from __future__ import annotations
@@ -366,16 +365,15 @@ PANE_FIELDS: dict[str, tuple[str, ...]] = {
     "Trackers": TRACKERS_FIELDS,
 }
 
-# `TorrentFilter` fields the Trackers pane declares CLI-only instead of
-# exposing -- checked for exact equality against
-# `TRACKER_DATA_FILTER_FIELDS` by `tests/test_tui_filter_form.py`,
-# never assumed to still match it.
+# `TorrentFilter` fields no pane exposes: `TRACKER_DATA_FILTER_FIELDS`, which
+# the Trackers pane declares CLI-only, and `wasted`.
 CLI_ONLY_TORRENT_FILTER_FIELDS: tuple[str, ...] = (
     "trackers",
     "trackers_excluded",
     "tracker_health",
     "unregistered",
     "swarm_seeds",
+    "wasted",
 )
 
 

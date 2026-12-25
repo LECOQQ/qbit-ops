@@ -77,6 +77,7 @@ from qbit_core.shared.selection import (
     format_category_label,
     matches_cheap_filters,
     normalize_tokens,
+    note_unreported_wasted,
     resolve_torrent_hash,
     select_from_items,
     torrent_filter_to_dict,
@@ -197,6 +198,7 @@ def build_torrent_filter(
     uploaded: Range[int] = _UNBOUNDED_INT,
     seeding_time: Range[int] = _UNBOUNDED_INT,
     swarm_seeds: Range[int] = _UNBOUNDED_INT,
+    wasted: Range[int] = _UNBOUNDED_INT,
     added: Range[datetime] = _UNBOUNDED_TIME,
     completed_at: Range[datetime] = _UNBOUNDED_TIME,
     last_activity: Range[datetime] = _UNBOUNDED_TIME,
@@ -285,6 +287,7 @@ def build_torrent_filter(
         uploaded=uploaded,
         seeding_time=seeding_time,
         swarm_seeds=swarm_seeds,
+        wasted=wasted,
         added=added,
         completed_at=completed_at,
         last_activity=last_activity,
@@ -1658,6 +1661,8 @@ def inspect_filtered_torrents(
         for torrent in all_torrents
         if matches_cheap_filters(torrent, filters)
     ]
+    if not candidates:
+        note_unreported_wasted(filters, all_torrents)
     candidates.sort(
         key=lambda item: get_field_as_string(item, "name").casefold()
     )

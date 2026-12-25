@@ -79,6 +79,7 @@ FIELD_PROJECTIONS: dict[str, frozenset[str]] = {
     "connected_seeds": frozenset(),
     "connected_leechers": frozenset(),
     "swarm_seeds": frozenset({CLI_LIST}),
+    "wasted": frozenset({CLI_LIST}),
     "swarm_leechers": frozenset(),
     "queue_position": frozenset(),
     "seen_complete_at": frozenset(),
@@ -137,6 +138,7 @@ def _sample_snapshot() -> TorrentSnapshot:
         max_seeding_time_minutes=1,
         max_inactive_seeding_time_minutes=1,
         availability=1.0,
+        wasted=1,
     )
 
 
