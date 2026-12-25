@@ -33,7 +33,7 @@ aussi dans qBittorrent, dans l'onglet Trackers d'un de ces torrents.
 
 ## 👀 L'aperçu
 
-<video controls muted playsinline preload="metadata" width="1600" height="714" style="max-width:100%;height:auto;border-radius:8px" poster="../../../assets/cli-passkey.png" aria-label="Enregistrement d'un terminal montrant les deux passkeys tapées à des invites cachées, l'aperçu de 10 torrents à modifier, puis la même commande appliquée et confirmée.">
+<video controls muted playsinline preload="metadata" width="1452" height="704" style="max-width:100%;height:auto;border-radius:8px" poster="../../../assets/cli-passkey.png" aria-label="Enregistrement d'un terminal montrant les deux passkeys tapées à des invites cachées, l'aperçu de 10 torrents à modifier, puis la même commande appliquée et confirmée.">
   <source src="../../assets/cli-passkey.mp4" type="video/mp4">
   <a href="../../assets/cli-passkey.mp4">Enregistrement d'une passkey remplacée sur 10 torrents, en aperçu puis appliquée.</a>
 </video>

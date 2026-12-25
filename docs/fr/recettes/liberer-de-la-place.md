@@ -23,7 +23,7 @@ avec chacun. Écrivez aussi son port si son adresse en a un.
 
 ## 👀 Prévisualiser la suppression
 
-<video controls muted playsinline preload="metadata" width="1080" height="1520" style="max-width:100%;height:auto" poster="../../../assets/cli-space.png" aria-label="Enregistrement d'un terminal montrant l'aperçu de 3 torrents terminés à supprimer avec leurs fichiers, 11,7 Gio à libérer, puis la suppression appliquée et confirmée.">
+<video controls muted playsinline preload="metadata" width="1452" height="762" style="max-width:100%;height:auto;border-radius:8px" poster="../../../assets/cli-space.png" aria-label="Enregistrement d'un terminal montrant l'aperçu de 3 torrents terminés à supprimer avec leurs fichiers, 11,7 Gio à libérer, puis la suppression appliquée et confirmée.">
   <source src="../../assets/cli-space.mp4" type="video/mp4">
   <a href="../../assets/cli-space.mp4">Enregistrement de 3 torrents terminés et de leurs fichiers, en aperçu puis supprimés.</a>
 </video>

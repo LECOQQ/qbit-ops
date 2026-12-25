@@ -21,7 +21,7 @@ its port too if its address has one.
 
 ## 👀 Preview the deletion
 
-<video controls muted playsinline preload="metadata" width="1080" height="1520" style="max-width:100%;height:auto" poster="../../assets/cli-space.png" aria-label="Terminal recording: a preview of 3 finished torrents to delete with their files, 11.7 GiB to free, then the deletion applied and confirmed.">
+<video controls muted playsinline preload="metadata" width="1452" height="762" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-space.png" aria-label="Terminal recording: a preview of 3 finished torrents to delete with their files, 11.7 GiB to free, then the deletion applied and confirmed.">
   <source src="../assets/cli-space.mp4" type="video/mp4">
   <a href="../assets/cli-space.mp4">Recording: 3 finished torrents and their files, previewed then deleted.</a>
 </video>
