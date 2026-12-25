@@ -197,6 +197,29 @@ def test_a_failed_mutation_never_says_the_library_text(
         assert marker not in said
 
 
+@pytest.mark.parametrize(
+    "command", ["tag-add", "tag-remove", "category-set", "category-clear"]
+)
+def test_a_failed_action_is_not_named_by_its_internal_name(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    command: str,
+) -> None:
+    client = _FailingClient(
+        _answered_an_error(),
+        torrents=[make_torrent(hash=HASH, category="old", tags="old-tag")],
+        categories={"old": {}},
+        tags=["old-tag"],
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, COMMANDS[command](tmp_path))
+
+    assert client.attempted, result.stdout + result.stderr
+    assert command.replace("-", "_") not in result.stdout + result.stderr
+
+
 _SOURCES = Path(__file__).resolve().parent.parent / "src"
 # `str()` of an error of these types may be the library's own text: its
 # request errors are all `OSError`s.
