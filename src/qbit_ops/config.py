@@ -1,5 +1,6 @@
 """Load qBittorrent connection settings from the environment and env files."""
 
+import atexit
 import os
 import re
 import shlex
@@ -7,11 +8,13 @@ import shutil
 import stat
 import subprocess
 import threading
+import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from io import StringIO
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from typing import IO
 from urllib.parse import urlsplit
 
 from dotenv.main import DotEnv
@@ -42,6 +45,9 @@ SMALL_CAPS_TITLES_VARIABLE = "QBIT_OPS_SMALL_CAPS_TITLES"
 APP_ENV_FILE_VARIABLE = "QBIT_OPS_ENV_FILE"
 APP_CONFIG_DIR = "qbit-ops"
 _COMMAND_TIMEOUT_SECONDS = 30
+_COMMAND_OUTPUT_LIMIT = 64 * 1024
+# What `cmd.exe`, which reads the arguments of a batch file again, acts on.
+_CMD_CHARACTERS = frozenset('&|<>^%!"\r\n')
 # The only names a working-directory `.env` may set.
 PROJECT_ENV_VARIABLES = (*CONNECTION_VARIABLES, SMALL_CAPS_TITLES_VARIABLE)
 # What a file supplies under the rule of one instance. The password command
@@ -121,6 +127,11 @@ _files_lock = threading.RLock()
 # and per process, as a password manager may prompt.
 _command_runs: dict[str, tuple[str, str]] = {}
 _command_lock = threading.Lock()
+# The commands under way, each with what its caller waits on, and whether the
+# process is leaving: no command then outlives it.
+_running: dict["subprocess.Popen[bytes]", threading.Event] = {}
+_running_lock = threading.Lock()
+_leaving = False
 
 
 @contextmanager
@@ -145,6 +156,7 @@ __all__ = [
     "shell_host_contradicts",
     "awaits_password_command",
     "with_password",
+    "stop_password_commands",
     "describe_password_source",
     "take_ignored_connection_variables",
     "take_ignored_connection_warning",
@@ -320,6 +332,21 @@ def _password_from_command(command: str, origin: Path | None) -> str:
     return password
 
 
+def stop_password_commands() -> None:
+    """Kill the password commands under way and start no other: for a process
+    on its way out."""
+    global _leaving
+    with _running_lock:
+        _leaving = True
+        for process, done in _running.items():
+            process.kill()
+            done.set()
+
+
+# A read abandoned on a thread would otherwise leave its command running.
+atexit.register(stop_password_commands)
+
+
 def _split_command(command: str, *, windows: bool) -> list[str]:
     """`command` as a program and its arguments, for no shell to read.
 
@@ -339,55 +366,114 @@ def _split_command(command: str, *, windows: bool) -> list[str]:
         ) from None
     if not arguments or not arguments[0].strip():
         raise ConfigError("it names no program.")
-    if re.match(r"[A-Za-z_]\w*=", arguments[0]):
+    # Never quoted: what holds a `=` may be a value.
+    if "=" in arguments[0]:
         raise ConfigError(
-            "it starts with a variable assignment, which only a shell reads."
+            "its first word holds a `=`, as a variable assignment does, which "
+            "only a shell reads."
         )
     return arguments
 
 
+def _is_anchored(path: str) -> bool:
+    """Whether `path` leads to the same place from any current directory:
+    under Windows, that takes a drive or a share."""
+    if os.name == "nt":
+        return PureWindowsPath(path).is_absolute()
+    return os.path.isabs(path)
+
+
 def _find_program(program: str) -> str:
-    """The file `program` names, never looked for in the current directory."""
+    """The file `program` names, never looked for in the current directory.
+
+    A program that is not found is not quoted: it may be a secret set in its
+    place."""
     if os.path.dirname(program):
-        if os.path.isabs(program):
+        if _is_anchored(program):
             return program
         raise ConfigError(
-            f"{program.split()[0]} is not run: give an absolute path, or a "
-            "name found on PATH."
+            "its program is not run: give an absolute path, or a name found "
+            "on PATH."
         )
     for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
-        if os.path.isabs(directory):
+        if _is_anchored(directory):
             found = shutil.which(os.path.join(directory, program))
             if found:
                 return found
-    raise ConfigError(f"{program.split()[0]} was not found on PATH.")
+    raise ConfigError("its program was not found on PATH.")
+
+
+def _read_output(
+    stream: IO[bytes], output: bytearray, done: threading.Event
+) -> None:
+    """Read `stream` into `output` until it ends or passes the limit. The
+    stream is closed here, by the one thread that reads it."""
+    try:
+        with stream:
+            while len(output) <= _COMMAND_OUTPUT_LIMIT:
+                chunk = os.read(stream.fileno(), _COMMAND_OUTPUT_LIMIT)
+                if not chunk:
+                    break
+                output += chunk
+    finally:
+        done.set()
 
 
 def _run_password_command(command: str) -> str:
-    """The one line `command` prints. A `ConfigError` names the program only:
-    its arguments and everything it wrote may hold a secret."""
+    """The one line `command` prints. A `ConfigError` names at most the
+    program: its arguments and everything it wrote may hold a secret."""
     arguments = _split_command(command, windows=os.name == "nt")
     program = arguments[0]
     executable = _find_program(program)
+    # Windows drops the dots and spaces a file name ends with.
+    batch = executable.rstrip(". ").lower().endswith((".cmd", ".bat"))
+    if os.name == "nt" and batch:
+        if not _CMD_CHARACTERS.isdisjoint("".join(arguments[1:])):
+            raise ConfigError(
+                f"{program} is a batch file, which would read again an "
+                'argument holding & | < > ^ % ! " or a line end.'
+            )
     # Not the current directory, which may be anyone's.
     home = Path.home()
     root = Path(os.path.abspath(os.sep))
     folder = home if home.is_absolute() and home.is_dir() else root
+    done = threading.Event()
+    with _running_lock:
+        if _leaving:
+            raise ConfigError("it was not run: qbit-ops is quitting.")
+        try:
+            # The user's own command, without a shell, never from a folder's
+            # file.
+            # nosemgrep
+            process = subprocess.Popen(
+                [executable, *arguments[1:]],
+                cwd=folder,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+            )
+        except (OSError, ValueError):
+            # A program that is not there may be a secret set in its place.
+            named = program if os.path.isfile(executable) else "its program"
+            raise ConfigError(f"{named} could not be run.") from None
+        _running[process] = done
+    output = bytearray()
+    deadline = time.monotonic() + _COMMAND_TIMEOUT_SECONDS
     try:
-        # The user's own command, without a shell, never from a folder's file.
-        # nosemgrep
-        process = subprocess.Popen(
-            [executable, *arguments[1:]],
-            cwd=folder,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
-    except (OSError, ValueError):
-        # The first word alone: a quoted command holds its arguments too.
-        raise ConfigError(f"{program.split()[0]} could not be run.") from None
-    try:
-        output, _ = process.communicate(timeout=_COMMAND_TIMEOUT_SECONDS)
+        assert process.stdout is not None
+        threading.Thread(
+            target=_read_output,
+            args=(process.stdout, output, done),
+            daemon=True,
+        ).start()
+        if not done.wait(_COMMAND_TIMEOUT_SECONDS):
+            raise subprocess.TimeoutExpired(program, _COMMAND_TIMEOUT_SECONDS)
+        if _leaving:
+            raise ConfigError(f"{program} was stopped: qbit-ops is quitting.")
+        if len(output) > _COMMAND_OUTPUT_LIMIT:
+            raise ConfigError(f"{program} printed more than 64 KiB.")
+        process.wait(max(0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
         raise ConfigError(
             f"{program} did not finish within {_COMMAND_TIMEOUT_SECONDS} "
@@ -397,10 +483,13 @@ def _run_password_command(command: str) -> str:
         if process.poll() is None:
             process.kill()
             process.wait()
-        # Under Windows a thread may still be reading it.
-        if process.stdout is not None and os.name != "nt":
-            process.stdout.close()
-    code = process.returncode
+        with _running_lock:
+            del _running[process]
+    return _printed_line(program, process.returncode, output)
+
+
+def _printed_line(program: str, code: int, output: bytearray) -> str:
+    """The password in the `output` of a `program` that ended with `code`."""
     if code != 0:
         ended = f"exited with code {code}"
         if code < 0:
@@ -1028,9 +1117,10 @@ def _forget_project_env_history() -> None:
     """Reset what earlier passes recorded; for tests."""
     global _ignored_from_project, _ignored_reported
     global _left_out, _left_out_reported, _key_note, _key_note_reported
-    global _files_host
+    global _files_host, _leaving
     _key_note, _key_note_reported = "", False
     _command_runs.clear()
+    _leaving = False
     _from_files.clear()
     _held_aside.clear()
     _files_host = ""

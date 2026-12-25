@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import rich
+from rich.console import RenderableType
 from rich.segment import Segments
 from rich.traceback import Traceback
 from textual import events
@@ -84,6 +85,7 @@ from qbit_ops.config import (
     load_qbit_config,
     settings_for_a_try,
     shell_host_contradicts,
+    stop_password_commands,
 )
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.formatting import (
@@ -398,6 +400,16 @@ class QbitOpsTuiApp(App[None]):
         `resolve_key_display`'s docstring for why `^R` reads as macOS
         but nowhere else."""
         return resolve_key_display(binding, is_macos=self._is_macos)
+
+    def exit(
+        self,
+        result: None = None,
+        return_code: int = 0,
+        message: RenderableType | None = None,
+    ) -> None:
+        # The thread waiting for a password command would hold the exit back.
+        stop_password_commands()
+        super().exit(result, return_code, message)
 
     def on_mount(self) -> None:
         # Registered before anything paints: `$primary` must already be
