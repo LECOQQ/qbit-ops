@@ -1219,6 +1219,7 @@ def test_sigterm_on_the_mcp_server_leaves_no_command_running(tmp_path):
         stderr=subprocess.DEVNULL,
         text=True,
     ) as process:
+        assert process.stdin is not None
         process.stdin.writelines(json.dumps(sent) + "\n" for sent in _MCP_CALL)
         process.stdin.flush()
         number = _started(pid)
