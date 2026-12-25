@@ -56,7 +56,7 @@ class CategorySetDraft:
         """Raises `InvalidInputError` for a blank name, or an unknown
         one with `create` unchecked -- checked against `known_categories`
         (the cached instance-wide list), never a live call: opening or
-        editing this modal costs zero API calls (criterion 9ter)."""
+        editing this modal costs zero API calls."""
         name = require_non_blank(self.category, field_name="Category")
         needs_creation = name not in known_categories
         if needs_creation and not self.create:

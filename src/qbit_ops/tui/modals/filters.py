@@ -57,9 +57,9 @@ class FiltersScreen(QbitModal):
     announced.** A real user's `alt+left`/`alt+right` keypress is
     intercepted by the window manager before it ever reaches the
     terminal -- a near-universal virtual-desktop shortcut on Linux --
-    so the binding worked in every test (`pilot.press` injects the
+    so a binding on them passes a test (`pilot.press` injects the
     Textual key event directly, bypassing the WM entirely) while being
-    dead on a real desktop. The announcement guard only checks that an
+    dead on such a desktop. The announcement guard only checks that an
     announced key is *bound*, not that pressing it *does* something
     (see `test_every_announced_key_is_a_binding_that_is_actually_active`).
     `pageup`/`pagedown` carry no such OS-level meaning, so they become
@@ -79,7 +79,7 @@ class FiltersScreen(QbitModal):
     `QbitModal.compose`) as long as neither actually needs to scroll,
     reaching this screen's own binding regardless. Measured in a live
     app (`textual==8.2.8`) at the dialog's normal fixed height (19
-    lines, criterion 2) that holds -- but shrink the terminal enough
+    lines) that holds -- but shrink the terminal enough
     that `.qbit-dialog`'s `max-height: 90%` clips it (verified at
     height 20), and `#filters-dialog.allow_vertical_scroll` flips to
     `True`: a non-priority `pageup` is then consumed by the dialog's
@@ -243,8 +243,7 @@ class FiltersScreen(QbitModal):
         shown = len(state.visible.matched) if state.visible is not None else 0
         total = state.total_torrents or 0
         # The list's own state, never the form's: this line never
-        # reflects an un-applied draft, only what Apply last committed
-        # (criterion 8).
+        # reflects an un-applied draft, only what Apply last committed.
         noun = "filter" if applied_count == 1 else "filters"
         self.query_one(".f-count", Static).update(
             f"{applied_count} {noun} applied · showing {shown} of {total}"

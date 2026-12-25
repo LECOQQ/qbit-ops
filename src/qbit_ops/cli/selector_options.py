@@ -1,10 +1,9 @@
 """Declare the torrent-selector CLI options exactly once.
 
-`torrents list` and the five bulk mutation commands
-(`pause`/`resume`/`start`/`reannounce`/`delete`) all expose the same
-selector vocabulary. Declaring it per command let help text, flag
-spelling and ordering drift independently; every option now has one
-definition here, reused as an `Annotated` alias.
+The `torrents` commands that select by filters, from `list` to the bulk
+mutation commands, expose the same selector vocabulary. Every option has
+one definition here, reused as an `Annotated` alias, so that help text,
+flag spelling and ordering cannot drift between commands.
 
 Only genuinely per-command wording stays per command: `--hash` and
 `--all` name the action they perform, so they get one alias each, built

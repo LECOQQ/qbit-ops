@@ -29,7 +29,7 @@ from qbit_ops.tui.filter_form import FiltersDraft
 from qbit_ops.tui.widgets.checkbox import QbitCheckbox
 from qbit_ops.tui.widgets.radio import QbitRadioButton
 
-# The zone every pane is centred into -- criterion 2's invariant.
+# The zone every pane is centred into: the dialog keeps one height.
 PANE_HEIGHT = 10
 
 

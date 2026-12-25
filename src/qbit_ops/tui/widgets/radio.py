@@ -4,10 +4,7 @@ The same fix as `QbitCheckbox` (`qbit_ops.tui.widgets.checkbox`), applied
 to the other half of Textual's `ToggleButton` family: `RadioButton`
 always renders `BUTTON_LEFT` + `BUTTON_INNER` + `BUTTON_RIGHT` --
 `▐●▌`, selected or not, only the inner glyph's *colour* changing.
-Two solid half-blocks around a dot was the second control grammar this
-product carried -- `QbitCheckbox` already replaced its own `▐X▌` with
-one glyph; this brings `RadioButton` to the same rule instead of
-leaving the two to keep disagreeing.
+One glyph keeps both controls to one grammar.
 
 `✓` marks the option currently selected in its `RadioSet`; every other
 option renders a blank placeholder, never `✗` -- `✗` is this product's

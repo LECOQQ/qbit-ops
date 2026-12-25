@@ -207,7 +207,7 @@ _ALL_COLUMNS: tuple[str, ...] = (
 # it needs a wider column when it renders a bar than when it renders a
 # bare percentage, see `_progress_column_width`. `State`'s width is its
 # longest actual label ("Downloading", 11 cols), not a round number --
-# a wider column here was the entire visible gap between `State` and
+# a wider column here shows as a gap between `State` and
 # `Progress`, since `DataTable`'s own `cell_padding` is table-wide, not
 # settable per-column-pair. `Rate` fits the common "both directions
 # active" case (e.g. "↓ 18.0 MiB/s  ↑ 2.0 MiB/s", 25 cells); an
