@@ -1,17 +1,24 @@
-"""Read and change qBittorrent's global speed limits and alternative mode.
+"""Read, change and give back qBittorrent's speed limits and alternative mode.
 
 Limits are bytes per second, `0` meaning unlimited. `read_transfer_settings`
-is the snapshot a caller keeps before changing anything; giving settings
-back is the caller's decision, never a blind rewrite (docs/LIBRARY.md).
+is the snapshot a caller keeps before changing anything, and
+`restore_transfer_settings` gives back what the caller says it changed,
+never the whole snapshot (docs/LIBRARY.md).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from enum import StrEnum
+from typing import Any, Protocol
 
 from qbit_core.errors import InvalidInputError, QbitCoreError
+from qbit_core.qbit.client import (
+    failure_text,
+    is_qbit_error,
+    is_unreadable_answer,
+)
 from qbit_core.qbit.fields import (
     get_field,
     get_field_as_int,
@@ -24,11 +31,15 @@ from qbit_core.qbit.protocols import (
 )
 
 __all__ = [
+    "RestoreOutcome",
     "SpeedLimits",
+    "TransferChanges",
     "TransferInfo",
+    "TransferRestoreResult",
     "TransferSettings",
     "read_transfer_info",
     "read_transfer_settings",
+    "restore_transfer_settings",
     "set_alternative_limits",
     "set_alternative_mode",
     "set_global_limits",
@@ -66,8 +77,49 @@ class TransferInfo:
     session_uploaded: int
 
 
+@dataclass(frozen=True)
+class TransferChanges:
+    """What a caller changed, holding the values it wrote.
+
+    `None` means the caller did not change that setting.
+    """
+
+    alternative_mode: bool | None = None
+    global_limits: SpeedLimits | None = None
+    alternative_limits: SpeedLimits | None = None
+
+
+class RestoreOutcome(StrEnum):
+    """What `restore_transfer_settings` did with one setting."""
+
+    RESTORED = "restored"
+    CHANGED_SINCE = "left: changed since"
+    UNCHANGED = "unchanged"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class TransferRestoreResult:
+    """One outcome per setting, and why a request failed.
+
+    `errors` holds one message per failed read or write.
+    """
+
+    alternative_mode: RestoreOutcome
+    global_limits: RestoreOutcome
+    alternative_limits: RestoreOutcome
+    errors: tuple[str, ...] = ()
+
+
+class _SettingsRestorer(
+    QbitTransferSettingsReader, QbitTransferSettingsMutator, Protocol
+):
+    """Reads both settings sources and writes them."""
+
+
 _GLOBAL_KEYS = ("dl_limit", "up_limit")
 _ALTERNATIVE_KEYS = ("alt_dl_limit", "alt_up_limit")
+_KIB = 1024
 
 
 def read_transfer_settings(
@@ -140,6 +192,149 @@ def set_global_limits(
     """Set the normal limits, same rounding as `set_alternative_limits`."""
     _validate_limits(limits)
     client.app_set_preferences(_preferences_for(_GLOBAL_KEYS, limits))
+
+
+def restore_transfer_settings(
+    client: _SettingsRestorer,
+    *,
+    before: TransferSettings,
+    written: TransferChanges,
+) -> TransferRestoreResult:
+    """Give back `before` for what the caller changed and nobody changed since.
+
+    The alternative mode and each limit pair are judged on their own. A
+    setting is written only when its current value still equals the one
+    in `written`, compared after qBittorrent's rounding to whole KiB/s.
+    A setting absent from `written`, or written with the value it had in
+    `before`, is `UNCHANGED` and never written. Both pairs are written by
+    one request.
+
+    The value can still change between the read and the write, and is
+    then overwritten; below Web API 2.8.14 a mode change in that window
+    inverts the result (see `set_alternative_mode`).
+
+    A failed read or write does not raise: the setting is `FAILED`, never
+    `RESTORED`, and the others are still handled. A failed write may
+    have reached qBittorrent. Raises `InvalidInputError`, before any
+    request, on a limit that is not an integer >= 0.
+    """
+    changed: dict[str, tuple[tuple[str, str], SpeedLimits, SpeedLimits]] = {}
+    for name, keys, old, new in (
+        (
+            "global_limits",
+            _GLOBAL_KEYS,
+            before.global_limits,
+            written.global_limits,
+        ),
+        (
+            "alternative_limits",
+            _ALTERNATIVE_KEYS,
+            before.alternative_limits,
+            written.alternative_limits,
+        ),
+    ):
+        if new is None:
+            continue
+        _validate_limits(old)
+        _validate_limits(new)
+        if _as_stored(new) != _as_stored(old):
+            changed[name] = (keys, old, new)
+
+    errors: list[str] = []
+    mode = RestoreOutcome.UNCHANGED
+    if written.alternative_mode not in (None, before.alternative_mode):
+        mode = _restore_mode(
+            client,
+            before.alternative_mode,
+            written.alternative_mode,
+            errors,
+        )
+    limits = _restore_limits(client, changed, errors)
+    return TransferRestoreResult(
+        alternative_mode=mode,
+        global_limits=limits.get("global_limits", RestoreOutcome.UNCHANGED),
+        alternative_limits=limits.get(
+            "alternative_limits", RestoreOutcome.UNCHANGED
+        ),
+        errors=tuple(errors),
+    )
+
+
+def _restore_mode(
+    client: _SettingsRestorer,
+    old: bool,
+    new: bool,
+    errors: list[str],
+) -> RestoreOutcome:
+    try:
+        if _parse_mode(client.transfer_speed_limits_mode()) != new:
+            return RestoreOutcome.CHANGED_SINCE
+        client.transfer_set_speed_limits_mode(intended_state=old)
+    except Exception as error:
+        errors.append(_request_failure(error))
+        return RestoreOutcome.FAILED
+    return RestoreOutcome.RESTORED
+
+
+def _restore_limits(
+    client: _SettingsRestorer,
+    changed: Mapping[str, tuple[tuple[str, str], SpeedLimits, SpeedLimits]],
+    errors: list[str],
+) -> dict[str, RestoreOutcome]:
+    if not changed:
+        return {}
+    try:
+        preferences = client.app_preferences()
+    except Exception as error:
+        errors.append(_request_failure(error))
+        return dict.fromkeys(changed, RestoreOutcome.FAILED)
+
+    outcomes: dict[str, RestoreOutcome] = {}
+    values: dict[str, int] = {}
+    due: list[str] = []
+    for name, (keys, old, new) in changed.items():
+        try:
+            current = _limits_from_preferences(preferences, keys)
+        except QbitCoreError as error:
+            errors.append(str(error))
+            outcomes[name] = RestoreOutcome.FAILED
+            continue
+        if _as_stored(current) != _as_stored(new):
+            outcomes[name] = RestoreOutcome.CHANGED_SINCE
+            continue
+        values.update(_preferences_for(keys, old))
+        due.append(name)
+
+    if not due:
+        return outcomes
+    try:
+        client.app_set_preferences(values)
+    except Exception as error:
+        errors.append(_request_failure(error))
+        outcomes.update(dict.fromkeys(due, RestoreOutcome.FAILED))
+    else:
+        outcomes.update(dict.fromkeys(due, RestoreOutcome.RESTORED))
+    return outcomes
+
+
+def _request_failure(error: Exception) -> str:
+    """Word a failed request; re-raise anything else, a defect."""
+    if not (
+        isinstance(error, QbitCoreError | OSError)
+        or is_qbit_error(error)
+        or is_unreadable_answer(error)
+    ):
+        raise error
+    return failure_text(error)
+
+
+def _as_stored(limits: SpeedLimits) -> SpeedLimits:
+    """The pair as qBittorrent keeps it (see `set_alternative_limits`)."""
+    download, upload = (
+        value and max(_KIB, value - value % _KIB)
+        for value in (limits.download, limits.upload)
+    )
+    return SpeedLimits(download, upload)
 
 
 def _validate_limits(limits: SpeedLimits) -> None:

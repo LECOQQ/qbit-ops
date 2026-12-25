@@ -21,7 +21,7 @@ underscore name, is internal.
 |---|---|
 | `qbit_core` | `QbitConfig`, `create_qbit_client`, the error classes, `__version__` |
 | `qbit_core.instances` | `QbitInstance`, `instances_from_environment`, `validate_instance_name` |
-| `qbit_core.features.transfer` | read and change global speed limits and the alternative mode |
+| `qbit_core.features.transfer` | read and change global speed limits and the alternative mode, give back what was changed (`restore_transfer_settings`) |
 | `qbit_core.features.torrents` | select (`build_torrent_filter`, `select_torrents`), search (`search_torrents`), inspect (`inspect_torrent`, `inspect_filtered_torrents`), plan and apply bulk actions (`plan_bulk_torrent_action`, `apply_bulk_torrent_action`), pause and resume by hash, read the declared categories and tags, the listing as answered and one torrent's trackers (`known_categories`, `known_tags`, `read_torrent_items`, `read_torrent_trackers`) |
 | `qbit_core.features.trackers` | inspect and export tracker usage (`inspect_tracker`, `export_tracker_state`), plan and apply tracker changes (`plan_tracker_*`, `apply_tracker_*`), redact announce URLs |
 | `qbit_core.features.status` | read a snapshot of the instance (`collect_status_snapshot`), watch it (`watch_status`), render it (`snapshot_to_json_dict`, `snapshot_to_csv_rows`) |
@@ -58,7 +58,9 @@ import os
 from qbit_core import create_qbit_client
 from qbit_core.features.transfer import (
     SpeedLimits,
+    TransferChanges,
     read_transfer_settings,
+    restore_transfer_settings,
     set_alternative_limits,
     set_alternative_mode,
 )
@@ -73,17 +75,33 @@ set_alternative_limits(client, throttle)
 set_alternative_mode(client, True)
 ...  # playback happens
 
-# Give back only what was changed, and only if it is still as it was
-# left: a setting changed by hand in between is someone's decision.
-now = read_transfer_settings(client)
-if now.alternative_mode and now.alternative_limits == throttle:
-    set_alternative_mode(client, before.alternative_mode)
-    set_alternative_limits(client, before.alternative_limits)
+result = restore_transfer_settings(
+    client,
+    before=before,
+    written=TransferChanges(alternative_mode=True, alternative_limits=throttle),
+)
+print(result.alternative_mode, result.alternative_limits, result.errors)
 ```
 
-There is no `restore` helper on purpose: rewriting a whole snapshot would
-also reset the global limits, and silently overwrite a change made by hand
-since the snapshot was taken.
+`restore_transfer_settings` gives back only what `TransferChanges` names,
+and only where the current value is still the one written. The alternative
+mode, the global limits and the alternative limits are judged on their own:
+a person may switch the mode off and leave the limits. Download and upload
+of one pair go together. Each setting gets one `RestoreOutcome`:
+
+| Outcome | Meaning |
+|---|---|
+| `restored` | the value held before was written back |
+| `left: changed since` | the current value is no longer the one written: left alone |
+| `unchanged` | not named, or written with the value it already had: never written |
+| `failed` | a read or a write failed, `errors` says why: do not count it as given back |
+
+A failed request does not raise, and the other settings are still handled.
+A failed write may nevertheless have reached qBittorrent. A value can
+change between the read and the write and is then overwritten; below Web
+API 2.8.14 a mode change in that window inverts the result. To retry, name
+only the settings that `failed`: one already restored reads as changed
+since.
 
 Limits are **bytes per second**, `0` meaning unlimited. qBittorrent
 reports an unlimited limit as a negative number on some paths; it is
@@ -91,8 +109,8 @@ normalized to `0`. The Web API reference says KiB/s for the preferences,
 but every tested version exchanges bytes/s
 ([docs/COMPATIBILITY.md](COMPATIBILITY.md)). qBittorrent stores whole
 KiB: a written value is rounded down to a multiple of 1024 (a non-zero
-value below 1024 becomes 1024). Write whole KiB to compare a value read
-back with the one written.
+value below 1024 becomes 1024). The helper compares after that rounding;
+to compare by hand, write whole KiB.
 
 ## ⏱️ Request timeout
 

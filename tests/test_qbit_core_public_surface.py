@@ -142,7 +142,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.features.transfer": """
         SpeedLimits TransferInfo TransferSettings read_transfer_info
         read_transfer_settings set_alternative_limits set_alternative_mode
-        set_global_limits
+        set_global_limits RestoreOutcome TransferChanges
+        TransferRestoreResult restore_transfer_settings
     """,
     "qbit_core.features.unregistered": """
         KNOWN_UNREGISTERED_MESSAGES UnregisteredMessage are_unregistered
