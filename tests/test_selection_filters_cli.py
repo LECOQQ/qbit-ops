@@ -1908,3 +1908,218 @@ def test_reading_the_seeder_count_costs_no_tracker_lookup(
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 0
     assert not client.calls[0][2].get("include_trackers")
+
+
+# --- wasted data ------------------------------------------------------------
+
+_NO_WASTED_DATA = "lists no wasted data"
+
+
+def _wasted_library() -> FakeQbitClient:
+    """Two readable figures, and every way of not having one."""
+    figures: dict[str, Any] = {
+        "Big": 3_000_000_000,
+        "Small": 1024,
+        "Negative": -1,
+        "Text": "3000000000",
+        "Boolean": True,
+    }
+    torrents = [
+        make_torrent(hash=f"{index:040x}", name=name, total_wasted=figure)
+        for index, (name, figure) in enumerate(figures.items())
+    ]
+    torrents.append(make_torrent(hash=f"{9:040x}", name="Absent"))
+    return FakeQbitClient(torrents=torrents)
+
+
+@pytest.mark.parametrize("argv", list(_selecting_commands(get_command(app))))
+def test_every_selecting_command_passes_the_wasted_bound_on(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+) -> None:
+    """A command that dropped the bound would widen its selection."""
+    built: list[TorrentFilter] = []
+    build = selector_options.build_torrent_filter
+
+    def recording(**criteria: Any) -> TorrentFilter:
+        built.append(build(**criteria))
+        return built[-1]
+
+    monkeypatch.setattr(selector_options, "build_torrent_filter", recording)
+    configure_qbit_backend(client=_swarm())
+
+    runner.invoke(
+        app,
+        [*argv, "--wasted-min", "1KiB"],
+        input=f"{'a' * 32}\n{'b' * 32}\n",
+    )
+
+    assert [found.wasted for found in built] == [Range(min=1024)]
+
+
+@pytest.mark.parametrize(
+    ("bound", "names"),
+    [("0B", ["Big", "Small"]), ("1GiB", ["Big"])],
+)
+def test_only_a_readable_figure_reaches_a_wasted_bound(
+    runner: CliRunner,
+    configure_qbit_backend,
+    bound: str,
+    names: list[str],
+) -> None:
+    configure_qbit_backend(client=_wasted_library())
+
+    assert _names(runner, "--wasted-min", bound) == names
+
+
+@pytest.mark.parametrize(
+    ("options", "names"),
+    [
+        (["--sort", "wasted"], ["Small", "Big"]),
+        (["--sort", "wasted", "--desc"], ["Big", "Small"]),
+    ],
+)
+def test_an_unavailable_figure_sorts_last_both_ways(
+    runner: CliRunner,
+    configure_qbit_backend,
+    options: list[str],
+    names: list[str],
+) -> None:
+    configure_qbit_backend(client=_wasted_library())
+
+    result = runner.invoke(app, ["torrents", "list", *options])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    listed = [
+        word
+        for line in result.stdout.splitlines()
+        for word in line.split()
+        if word in ("Big", "Small", "Negative", "Text", "Boolean", "Absent")
+    ]
+    assert listed[:2] == names
+    assert sorted(listed[2:]) == ["Absent", "Boolean", "Negative", "Text"]
+
+
+def test_machine_formats_leave_an_unavailable_figure_empty(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_wasted_library())
+
+    listed = json.loads(
+        runner.invoke(app, ["torrents", "list", "--format", "json"]).stdout
+    )["torrents"]
+    rows = csv.DictReader(
+        io.StringIO(
+            runner.invoke(app, ["torrents", "list", "--format", "csv"]).stdout
+        )
+    )
+
+    assert {t["name"]: t["wasted"] for t in listed} == {
+        "Big": 3_000_000_000,
+        "Small": 1024,
+        "Negative": None,
+        "Text": None,
+        "Boolean": None,
+        "Absent": None,
+    }
+    assert {row["name"]: row["wasted"] for row in rows} == {
+        "Big": "3000000000",
+        "Small": "1024",
+        "Negative": "",
+        "Text": "",
+        "Boolean": "",
+        "Absent": "",
+    }
+
+
+@pytest.mark.parametrize(
+    ("width", "options", "shown"),
+    [
+        (80, [], False),
+        (139, [], False),
+        (140, [], True),
+        (80, ["--sort", "wasted"], True),
+        (80, ["--wasted-min", "0B"], True),
+        (80, ["--sort", "ratio"], False),
+    ],
+)
+def test_the_wasted_column_waits_for_room_unless_it_is_asked_for(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    width: int,
+    options: list[str],
+    shown: bool,
+) -> None:
+    monkeypatch.setattr(rendering.console, "width", width)
+    configure_qbit_backend(client=_wasted_library())
+
+    result = runner.invoke(app, ["torrents", "list", *options])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    header = next(x for x in result.stdout.splitlines() if "Hash" in x)
+    assert ("Wasted" in header) is shown, result.stdout
+
+
+@pytest.mark.parametrize("matrix_id", discover_matrix_ids())
+def test_deleting_wasteful_torrents_spares_an_unlisted_figure(
+    runner: CliRunner, configure_qbit_backend, matrix_id: str
+) -> None:
+    """A capture without `total_wasted` matches no bound and says why."""
+    torrent = dict(_captured(matrix_id, "torrent_complete"))
+    client = FakeQbitClient(torrents=[torrent])
+    configure_qbit_backend(client=client)
+    listed = "total_wasted" in torrent
+
+    result = runner.invoke(
+        app,
+        [
+            "torrents",
+            "delete",
+            "--wasted-min",
+            "0B",
+            "--with-data",
+            "--no-dry-run",
+            "--yes",
+        ],
+    )
+
+    expected = [([torrent["hash"]], True)] if listed else []
+    assert client.deleted_hashes == expected, result.output
+    warned = _NO_WASTED_DATA in " ".join(result.stderr.split())
+    assert warned is not listed, result.output
+
+
+@pytest.mark.parametrize("argv", list(_selecting_commands(get_command(app))))
+def test_an_empty_answer_without_the_figure_says_why(
+    runner: CliRunner, configure_qbit_backend, argv: list[str]
+) -> None:
+    client = _swarm()
+    # `category set x` refuses an unknown category before it selects.
+    client.categories = {"x": {"name": "x", "savePath": ""}}
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        [*argv, "--wasted-min", "1KiB"],
+        input=f"{'a' * 32}\n{'b' * 32}\n",
+    )
+
+    assert " ".join(result.stderr.split()).count(_NO_WASTED_DATA) == 1, (
+        result.output
+    )
+
+
+def test_a_partly_listed_figure_raises_no_warning(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_wasted_library())
+
+    result = runner.invoke(
+        app, ["torrents", "list", "--wasted-min", "1TiB"]
+    )
+
+    assert result.exit_code == ExitCode.NO_MATCH, result.output
+    assert _NO_WASTED_DATA not in result.stderr

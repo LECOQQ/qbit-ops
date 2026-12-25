@@ -74,7 +74,6 @@ def catch_internal_errors(
 
     @functools.wraps(command)
     def wrapper(*args: Any, **kwargs: Any) -> None:
-        take_unreported_wasted_warning()
         try:
             command(*args, **kwargs)
             # A short output is still buffered: a reader already gone is
