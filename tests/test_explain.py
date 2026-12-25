@@ -483,6 +483,45 @@ def test_torrent_explanation_uses_at_most_one_tracker_lookup() -> None:
 # TUI-only rule catalogue.
 
 
+_MIB = 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    ("wasted", "size", "named"),
+    [
+        (64 * _MIB, 6400 * _MIB, True),
+        (64 * _MIB - 1, 100 * _MIB, False),
+        (64 * _MIB, 6400 * _MIB + 1, False),
+        (None, 100 * _MIB, False),
+        (-1, 100 * _MIB, False),
+    ],
+    ids=["at-both", "below-floor", "below-share", "unlisted", "negative"],
+)
+def test_wasted_data_is_named_from_a_floor_and_a_share_of_the_size(
+    wasted: int | None, size: int, named: bool
+) -> None:
+    torrent = make_torrent(
+        hash=HASH_A, state="uploading", size=size, total_wasted=wasted
+    )
+    client = FakeQbitClient(torrents=[torrent])
+
+    report = explain_torrent(client, HASH_A)
+    plain = explain_torrent(
+        FakeQbitClient(torrents=[{**torrent, "total_wasted": None}]), HASH_A
+    )
+
+    assert report is not None and plain is not None
+    codes = [finding.code for finding in report.findings]
+    expected = [finding.code for finding in plain.findings]
+    assert codes == expected + ["TORRENT_WASTED_DATA"] * named
+    assert report.summary == plain.summary
+    assert report.overall_severity == plain.overall_severity
+    if named:
+        signal = report.findings[-1]
+        assert signal.severity is ExplanationSeverity.INFO
+        assert evidence_to_dict(signal.evidence[0])["value"] == wasted
+
+
 def test_pure_builder_matches_explain_torrent_for_the_same_torrent() -> None:
     torrent = make_torrent(hash=HASH_A, name="T1", state="stalledDL")
     raw_trackers = [{"url": "https://tracker.example/announce", "status": 2}]

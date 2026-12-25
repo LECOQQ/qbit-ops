@@ -297,6 +297,27 @@ def test_explain_torrent_critical_exits_two(
     assert result.exit_code == ExplainExitCode.CRITICAL
 
 
+def test_explain_torrent_writes_wasted_data_in_byte_units(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=TORRENT_A,
+                state="uploading",
+                size=1_073_741_824,
+                total_wasted=134_217_728,
+            )
+        ]
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["explain", "torrent", "--hash", TORRENT_A])
+
+    words = result.stdout.split()
+    assert "128.0" in words and "134217728" not in result.stdout, result.stdout
+
+
 def test_explain_torrent_help_documents_hash_and_format(
     runner: CliRunner,
 ) -> None:
