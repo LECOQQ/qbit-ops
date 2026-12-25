@@ -544,6 +544,8 @@ def test_a_command_that_is_too_slow_is_stopped(tmp_path, command, monkeypatch):
         (f"TOKEN={ARGUMENT} fetch", "variable assignment"),
         (f"fetch '{ARGUMENT}", "cannot be split"),
         ("''", "names no program"),
+        ("' '", "names no program"),
+        ("' \t' fetch", "names no program"),
     ],
     ids=[
         "bare",
@@ -555,6 +557,8 @@ def test_a_command_that_is_too_slow_is_stopped(tmp_path, command, monkeypatch):
         "assignment",
         "quote",
         "nothing",
+        "blank",
+        "blank-first",
     ],
 )
 def test_a_command_that_cannot_be_started_names_no_argument(
@@ -568,6 +572,29 @@ def test_a_command_that_cannot_be_started_names_no_argument(
 
     assert ARGUMENT not in str(error.value)
     assert "the environment" in str(error.value)
+
+
+def test_a_command_holding_a_null_byte_is_refused(tmp_path):
+    line = f"/bin/sh\0 {ARGUMENT}"
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=line))
+
+    with pytest.raises(ConfigError, match="NUL byte") as error:
+        _password()
+
+    assert ARGUMENT not in str(error.value)
+
+
+@pytest.mark.parametrize("home", ["", ".", "below"])
+def test_a_relative_home_is_not_where_the_command_runs(
+    tmp_path, command, monkeypatch, home
+):
+    (tmp_path / "folder" / "below").mkdir()
+    monkeypatch.setenv("HOME", home)
+    for name, value in _login(QBIT_PASSWORD_COMMAND=command.line()).items():
+        monkeypatch.setenv(name, value)
+
+    assert _password() == SECRET
+    assert command.runs[0].startswith(f"{os.path.abspath(os.sep)} [")
 
 
 @pytest.mark.parametrize("path", [".", "", "relative"])
