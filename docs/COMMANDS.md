@@ -1346,7 +1346,8 @@ qbit-ops backup restore export.json --no-dry-run --yes
   in `--verbose` output or any format, never the raw URL.
 - Exit code is non-zero if no export entry matches a local torrent, or
   any restore action (category creation, category/tag/tracker
-  assignment) fails via the API.
+  assignment) fails via the API. The summary then reads `INCOMPLETE`, and
+  each failed action is listed below it.
 
 ## 🔀 Comparing two exports
 

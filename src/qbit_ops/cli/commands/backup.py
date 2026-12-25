@@ -323,10 +323,16 @@ def restore_backup(
             plan
         ),
         quiet=output_format == OutputFormat.json,
+        incomplete=lambda: result is not None and bool(result.failures),
     )
 
+    if output_format == OutputFormat.table:
+        rendering.print_backup_restore_failures(result)
+
     if verbose:
-        rendering.print_backup_restore_details(plan, applied=applied)
+        rendering.print_backup_restore_details(
+            plan, applied=applied, result=result
+        )
 
     if output_format == OutputFormat.json:
         rendering.print_json_output(
