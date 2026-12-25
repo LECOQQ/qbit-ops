@@ -26,6 +26,8 @@ A value that the command checks itself exits `1`: for example `--state zzz`, `--
 
 `explain torrent` exits `1` when every enabled tracker of the torrent answers that it is not registered and the torrent is seeding (`uploading`, `forcedUP`), downloading (`downloading`, `forcedDL`), stalled (`stalledUP`, `stalledDL`) or fetching its metadata (`metaDL`, `forcedMetaDL`). A torrent that is stopped, queued, being checked or moved, or in error keeps the exit code of that state. `--no-tracker` with `--unregistered` exits `1` before any request.
 
+A command whose reader closes the pipe before the end (`| head`) exits `1` without a message.
+
 ## 📤 Structured output
 
 On a successful machine-readable invocation:

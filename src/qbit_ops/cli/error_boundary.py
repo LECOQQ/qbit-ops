@@ -8,8 +8,9 @@ copy, so a single `monkeypatch.setattr` affects every command uniformly.
 """
 
 import functools
+import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, NoReturn
 
 import typer
@@ -72,9 +73,16 @@ def catch_internal_errors(
     def wrapper(*args: Any, **kwargs: Any) -> None:
         try:
             command(*args, **kwargs)
+            # A short output is still buffered: a reader already gone is
+            # met here, not by the interpreter as it shuts down.
+            with suppress(AttributeError):  # `>&-` leaves no stream.
+                sys.stdout.flush()
         except typer.Exit:
             raise
         except KeyboardInterrupt:
+            raise
+        except BrokenPipeError:
+            # `| head`: Click ends the command without a word.
             raise
         except ConfigError as error:
             # From a command that reads the files outside the boundary.
