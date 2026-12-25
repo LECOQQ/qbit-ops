@@ -39,38 +39,38 @@
 
   <rect class="box" x="28.5" y="148.5" width="303" height="58" rx="10"/>
   <text class="mono" x="40" y="171">qbit-ops-mcp</text>
-  <text class="note" x="40" y="191">lit la configuration de qbit-ops</text>
+  <text class="note" x="40" y="191">puise ses réglages dans qbit-ops</text>
 
   <path class="arrow" d="M60 211V257M55 216l5-5 5 5M55 252l5 5 5-5"/>
   <text class="note" x="76" y="239">API Web</text>
 
   <rect class="box" x="28.5" y="262.5" width="303" height="58" rx="10"/>
   <text class="title" x="40" y="285">qBittorrent</text>
-  <text class="note" x="40" y="305">sur cette machine ou une autre</text>
+  <text class="note" x="40" y="305">ici même, ou sur une autre machine</text>
 
   <path class="rule" d="M16 342.5H344"/>
-  <text class="label" x="16" y="364">DU RÉSUMÉ AU DÉTAIL</text>
+  <text class="label" x="16" y="364">DE LA VUE D'ENSEMBLE AU DÉTAIL</text>
 
   <rect class="box" x="16.5" y="376.5" width="327" height="56" rx="10"/>
   <text class="mono" x="28" y="398">library_summary</text>
-  <text class="note" x="28" y="418">comptes et alertes, en taille fixe</text>
+  <text class="note" x="28" y="418">les comptes et les alertes, d'un regard</text>
 
   <path class="arrow" d="M180 436V448M175 443l5 5 5-5"/>
 
   <rect class="box" x="16.5" y="452.5" width="327" height="73" rx="10"/>
   <text class="mono" x="28" y="474">find_torrents</text>
-  <text class="note" x="28" y="494">filtrés et triés, une page à la fois</text>
-  <text class="note" x="28" y="511">aggregate_stats en fait les totaux</text>
+  <text class="note" x="28" y="494">ceux que l'on cherche, page après page</text>
+  <text class="note" x="28" y="511">aggregate_stats en fait la somme</text>
 
   <path class="arrow" d="M96 529V541M91 536l5 5 5-5M264 529V541M259 536l5 5 5-5"/>
 
   <rect class="box" x="16.5" y="545.5" width="159" height="72" rx="10"/>
   <text class="mono" x="28" y="567">inspect_torrent</text>
-  <text class="note" x="28" y="587">les champs d'un</text>
-  <text class="note" x="28" y="603">torrent</text>
+  <text class="note" x="28" y="587">un torrent,</text>
+  <text class="note" x="28" y="603">sous la loupe</text>
 
   <rect class="box" x="184.5" y="545.5" width="159" height="72" rx="10"/>
   <text class="mono" x="196" y="567">explain_torrent</text>
-  <text class="note" x="196" y="587">pourquoi il est</text>
-  <text class="note" x="196" y="603">dans cet état</text>
+  <text class="note" x="196" y="587">le pourquoi</text>
+  <text class="note" x="196" y="603">de son état</text>
 </svg>

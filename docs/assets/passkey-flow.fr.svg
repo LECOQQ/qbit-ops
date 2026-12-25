@@ -27,7 +27,7 @@
   <rect class="bg" x=".5" y=".5" width="359" height="407" rx="14"/>
 
   <rect class="box" x="16.5" y="16.5" width="327" height="62" rx="10"/>
-  <text class="title" x="28" y="40">Torrents avec l'ancienne clé</text>
+  <text class="title" x="28" y="40">Les torrents restés à l'ancienne clé</text>
   <text class="mono" x="28" y="63">tracker.example/announce/<tspan class="key">&lt;ancienne&gt;</tspan></text>
 
   <path class="arrow" d="M180 83V99M175 94l5 5 5-5"/>
@@ -35,19 +35,19 @@
   <rect class="preview" x="16.5" y="104.5" width="327" height="76" rx="10"/>
   <text class="title" x="28" y="127">1. L'aperçu</text>
   <text class="mono" x="28" y="147">qbit-ops trackers replace-passkey</text>
-  <text class="note" x="28" y="166">demande les deux clés, ne change rien</text>
+  <text class="note" x="28" y="166">demande les deux clés, ne touche à rien</text>
 
   <path class="arrow" d="M180 185V201M175 196l5 5 5-5"/>
 
   <rect class="act" x="16.5" y="206.5" width="327" height="76" rx="10"/>
-  <text class="title" x="28" y="229">2. L'application, à confirmer</text>
+  <text class="title" x="28" y="229">2. Le passage à l'acte</text>
   <text class="mono" x="28" y="249">… replace-passkey --no-dry-run</text>
-  <text class="note" x="28" y="268">le même résumé, puis votre y</text>
+  <text class="note" x="28" y="268">le même résumé, suspendu à votre y</text>
 
   <path class="arrow" d="M180 287V303M175 298l5 5 5-5"/>
 
   <rect class="done" x="16.5" y="308.5" width="327" height="83" rx="10"/>
-  <text class="title" x="28" y="332">Les mêmes, avec la nouvelle clé</text>
+  <text class="title" x="28" y="332">Les mêmes, sous leur nouvelle clé</text>
   <text class="mono" x="28" y="355">tracker.example/announce/<tspan class="key">&lt;nouvelle&gt;</tspan></text>
-  <text class="note" x="28" y="377">leurs autres trackers ne bougent pas</text>
+  <text class="note" x="28" y="377">leurs autres trackers demeurent intacts</text>
 </svg>
