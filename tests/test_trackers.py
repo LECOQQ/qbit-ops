@@ -969,6 +969,7 @@ FIELDS_SHOWN_IN_REPR = {
         "category_needs_creation",
         "download_limit",
         "upload_limit",
+        "wasted_unreported",
     },
     "BulkTorrentChange": {"hash", "name"},
     "PasskeyReplacementChange": {"hash", "name", "stale_url_count"},

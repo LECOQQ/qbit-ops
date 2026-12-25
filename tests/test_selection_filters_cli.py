@@ -16,6 +16,7 @@ import pytest
 from typer.main import get_command
 from typer.testing import CliRunner
 
+from qbit_core.features.torrents import select_torrents_from_items
 from qbit_core.shared.selection import Range, TorrentFilter
 from qbit_ops.cli import rendering, selector_options
 from qbit_ops.cli.app import app
@@ -2110,6 +2111,38 @@ def test_an_empty_answer_without_the_figure_says_why(
     assert (
         " ".join(result.stderr.split()).count(_NO_WASTED_DATA) == 1
     ), result.output
+
+
+def test_a_library_selection_leaves_no_warning_for_the_next_command(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=TORRENT_A, name="Absent")]
+    )
+    configure_qbit_backend(client=client)
+    selection = select_torrents_from_items(
+        client.torrents_info(), TorrentFilter(wasted=Range(min=1))
+    )
+
+    result = runner.invoke(app, ["torrents", "list"])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert _NO_WASTED_DATA not in " ".join(result.stderr.split())
+    assert selection.wasted_unreported
+
+
+def test_a_filtered_inspection_keeps_the_warning_out_of_its_report(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_swarm())
+
+    result = runner.invoke(
+        app,
+        ["torrents", "inspect", "--wasted-min", "1KiB", "--format", "json"],
+    )
+
+    assert set(json.loads(result.stdout)) == {"filters", "summary", "torrents"}
+    assert _NO_WASTED_DATA in " ".join(result.stderr.split())
 
 
 def test_a_partly_listed_figure_raises_no_warning(

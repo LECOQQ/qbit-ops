@@ -560,6 +560,7 @@ def list_trackers(
     )
 
     rendering.render_tracker_inventory(report, output_format, verbose=verbose)
+    rendering.print_unreported_wasted(report.wasted_unreported)
 
 
 @trackers_app.command(name="status")
@@ -696,6 +697,7 @@ def trackers_status_command(
     _fill_completion_cache_from_report(config.host, report)
 
     rendering.render_tracker_status(report, output_format, verbose=verbose)
+    rendering.print_unreported_wasted(report.wasted_unreported)
     raise typer.Exit(code=tracker_status_exit_code(report.overall_health))
 
 

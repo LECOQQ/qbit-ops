@@ -51,8 +51,6 @@ from qbit_core.shared.torrent_states import (
 )
 
 __all__ = [
-    "note_unreported_wasted",
-    "take_unreported_wasted_warning",
     "AmbiguousTorrentHashError",
     "HashListError",
     "ListedHash",
@@ -464,6 +462,14 @@ class TorrentFilter:
         """
         return self == TorrentFilter()
 
+    def wasted_unreadable(self, torrents: Sequence[Any]) -> bool:
+        """Whether a wasted bound here has no figure at all to read."""
+        return (
+            not self.wasted.is_unset
+            and bool(torrents)
+            and all(wasted_byte_count(torrent) is None for torrent in torrents)
+        )
+
     @property
     def requires_inspection(self) -> bool:
         """Return whether resolving this filter needs the INSPECT stage.
@@ -569,6 +575,8 @@ class Selection:
     matched: tuple[TorrentSnapshot, ...]
     request: SelectionRequest
     resolved_hash: str | None = None
+    # A wasted bound was asked of a listing that carries no wasted data.
+    wasted_unreported: bool = False
 
 
 _RANGE_LABELS: tuple[tuple[str, str], ...] = (
@@ -799,41 +807,11 @@ def select_from_items(
             if matches_cheap_filters(torrent, effective)
         ]
 
-    if not matched:
-        note_unreported_wasted(effective, torrents)
-
     return Selection(
         scanned=len(torrents),
         matched=_sorted_by_name(matched),
         request=request,
-    )
-
-
-_wasted_unreported = False
-
-
-def note_unreported_wasted(
-    filters: TorrentFilter, torrents: Sequence[Any]
-) -> None:
-    """Remember a wasted bound applied to a listing without the figure."""
-    global _wasted_unreported
-    if (
-        not filters.wasted.is_unset
-        and torrents
-        and all(wasted_byte_count(torrent) is None for torrent in torrents)
-    ):
-        _wasted_unreported = True
-
-
-def take_unreported_wasted_warning() -> str | None:
-    """Why a wasted bound matched nothing, once, or `None`."""
-    global _wasted_unreported
-    reported, _wasted_unreported = _wasted_unreported, False
-    if not reported:
-        return None
-    return (
-        "The wasted bound matches nothing here: this server lists no wasted "
-        "data. qBittorrent lists it from 5.2."
+        wasted_unreported=effective.wasted_unreadable(torrents),
     )
 
 

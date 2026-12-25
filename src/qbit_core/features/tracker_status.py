@@ -119,6 +119,8 @@ class TrackerStatusReport:
     trackers: tuple[TrackerAggregate, ...]
     collection_errors: int
     overall_health: TrackerHealth
+    # See `Selection.wasted_unreported`.
+    wasted_unreported: bool = False
 
 
 _EXIT_CODE_BY_OVERALL_HEALTH: dict[TrackerHealth, int] = {
@@ -446,6 +448,7 @@ def collect_tracker_status(
         trackers=trackers,
         collection_errors=collection_errors,
         overall_health=overall_health,
+        wasted_unreported=inspection.selection.wasted_unreported,
     )
 
 

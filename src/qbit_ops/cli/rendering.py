@@ -404,6 +404,19 @@ def print_warning(message: str) -> None:
     )
 
 
+def print_unreported_wasted(unreported: bool) -> None:
+    """Say why a wasted bound found nothing on this server.
+
+    Every command that takes the bound calls this with what its result
+    carries.
+    """
+    if unreported:
+        print_warning(
+            "The wasted bound matches nothing here: this server lists no "
+            "wasted data. qBittorrent lists it from 5.2."
+        )
+
+
 def print_cancelled() -> None:
     console.print("Operation cancelled.")
 

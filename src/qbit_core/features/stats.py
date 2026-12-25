@@ -130,6 +130,8 @@ class TorrentStatsReport:
     request: SelectionRequest
     library: LibraryStats
     instance: InstanceStats | None
+    # See `Selection.wasted_unreported`.
+    wasted_unreported: bool = False
 
 
 def aggregate_library_stats(
@@ -186,6 +188,7 @@ def build_stats_report(
             selection.matched, scanned=selection.scanned
         ),
         instance=instance,
+        wasted_unreported=selection.wasted_unreported,
     )
 
 
@@ -276,6 +279,7 @@ def _resolve_selection(
         scanned=selection.scanned,
         matched=selection.matched,
         request=request,
+        wasted_unreported=selection.wasted_unreported,
     )
 
 

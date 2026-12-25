@@ -198,9 +198,15 @@ def inspect_selection(
 ) -> Inspection:
     """`select_and_inspect`, refusing a list that matches badly."""
     try:
-        return select_and_inspect(client, request, on_progress=on_progress)
+        inspection = select_and_inspect(
+            client, request, on_progress=on_progress
+        )
     except HashListError as error:
         fail_selection(error)
+    # Here, not after the plan: planning can fail, and the reason an empty
+    # selection is empty must still be said.
+    rendering.print_unreported_wasted(inspection.selection.wasted_unreported)
+    return inspection
 
 
 def resolve_tracker_target(

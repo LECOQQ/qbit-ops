@@ -419,6 +419,7 @@ def _run_bulk_torrent_action(
         )
     elif verbose and not listed:
         rendering.print_bulk_torrent_details(plan, applied=applied)
+    rendering.print_unreported_wasted(plan.wasted_unreported)
     exit_if_no_targeted_matches(plan.matched)
 
 
@@ -641,6 +642,7 @@ def list_qbit_torrents(
                 resolved_sort and resolved_sort[0] is TorrentSortField.WASTED
             ),
         )
+    rendering.print_unreported_wasted(selection.wasted_unreported)
     if not filters.is_empty:
         exit_if_no_targeted_matches(len(selection.matched))
 
@@ -790,6 +792,7 @@ def show_torrent_stats(
         error_boundary.fail_ambiguous_hash(error)
 
     rendering.render_torrent_stats(report, output_format)
+    rendering.print_unreported_wasted(report.wasted_unreported)
 
 
 @torrents_app.command(name="categories")
@@ -998,11 +1001,13 @@ def inspect_qbit_torrent(
                 report = inspect_filtered_torrents(
                     client, filters, on_progress=advance
                 )
+        wasted_unreported = report.pop("wasted_unreported", False)
         rendering.print_filtered_torrent_inspection(
             report,
             output_format,
             description=describe_torrent_filter(filters),
         )
+        rendering.print_unreported_wasted(wasted_unreported)
         exit_if_no_targeted_matches(report["summary"]["matched"])
         return
 
@@ -1216,6 +1221,7 @@ def search_qbit_torrents(
     rendering.print_search_results(
         results, output_format, mode=mode, limit=limit, verbose=verbose
     )
+    rendering.print_unreported_wasted(results.wasted_unreported)
     exit_if_no_targeted_matches(results.matched)
 
 
