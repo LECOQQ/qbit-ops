@@ -89,6 +89,9 @@ class ActionsScreen(QbitModal):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         app = cast("QbitOpsTuiApp", self.app)
+        # An earlier press already closed the window: its action ran.
+        if self not in app.screen_stack:
+            return
         button_id = event.button.id
         if button_id == "actions-cancel" or button_id is None:
             self.dismiss()
