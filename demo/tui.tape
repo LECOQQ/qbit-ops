@@ -2,8 +2,8 @@
 #
 # One story, not a tour: the transfer is alive, a typo still finds the
 # torrent, and a bulk action shows exactly what it would touch -- then
-# is abandoned. The last frame is the preview, because that is the frame
-# a reader remembers.
+# is abandoned. The preview is held for four seconds, because that is the
+# frame a reader remembers.
 #
 # `Set Framerate 12` is the single biggest lever on file size, and it was
 # absent: VHS defaults to 50, which is why the first recorded demo shipped
@@ -23,7 +23,7 @@ Set TypingSpeed 70ms
 Set BorderRadius 12
 
 Hide
-Type "PS1='$ ' QBIT_OPS_ENV_FILE=demo/qbit-ops.env poetry run qbit-ops tui"
+Type "PS1='$ ' TZ=UTC QBIT_OPS_ENV_FILE=demo/qbit-ops.env poetry run qbit-ops tui"
 Enter
 # Hidden, so the viewer arrives on a curve already half drawn rather than
 # on an empty axis. `demo-transfer` re-arms the transfer just before this
