@@ -313,7 +313,7 @@ qbit-ops torrents add 'magnet:?xt=urn:btih:...' ./debian.torrent --category linu
 - 🧊 **Frozen plans.** The previewed selection is the selection that gets applied.
 - 🚫 **No silent “all”.** Bulk actions require a hash, `--all`, or an explicit filter.
 - ❔ **Unknown is never a match.** A value qBittorrent didn't report never widens a selection.
-- 🔒 **Secret-safe output.** Tracker passkeys and announce URLs stay redacted in normal output.
+- 🔒 **Redacted output.** Announce URLs stay redacted in normal output; the tracker host is shown as is.
 - ✅ **Honest results.** qbit-ops reports what was submitted or observed, not what it cannot prove.
 
 ## 🎯 Target exactly what you mean

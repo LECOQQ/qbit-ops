@@ -1,4 +1,4 @@
-<!-- translates: README.md 09bf09f43363 -->
+<!-- translates: README.md ca7b46cbd05f -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -189,7 +189,7 @@ exemples dans le [README anglais](https://github.com/LECOQQ/qbit-ops/blob/main/R
 - 🧊 **Plans figés.** La sélection prévisualisée est celle qui est appliquée.
 - 🚫 **Jamais « tout » par défaut.** Une action groupée exige un hash, `--all` ou un filtre explicite.
 - ❔ **L'inconnu ne correspond jamais.** Une valeur que qBittorrent n'a pas remontée n'élargit jamais une sélection.
-- 🔒 **Une sortie sans secret.** Les passkeys et les URL d'annonce des trackers restent masquées dans la sortie normale.
+- 🔒 **Des sorties masquées.** Les URL d'annonce des trackers restent masquées dans la sortie normale ; l'hôte du tracker s'affiche tel quel.
 - ✅ **Des résultats honnêtes.** qbit-ops rapporte ce qui a été soumis ou observé, pas ce qu'il ne peut pas prouver.
 
 ## 🧭 En quoi `qbit-ops` est-il différent ?

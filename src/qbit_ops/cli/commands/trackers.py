@@ -602,10 +602,10 @@ def trackers_status_command(
 ) -> None:
     """Report aggregated tracker health across selected torrents.
 
-    Aggregates into stable, redacted tracker identities (`host` or
-    `host:port` -- never a full announce URL or passkey) and reports
-    torrent/endpoint counts and health per identity. Filters use the
-    same vocabulary as `torrents list`.
+    Aggregates into stable tracker identities (`host` or `host:port`
+    -- never a full announce URL; the tracker host is shown as is) and
+    reports torrent/endpoint counts and health per identity. Filters
+    use the same vocabulary as `torrents list`.
 
     Exit code: 0 healthy, 1 warning, 2 critical, 3 when torrents
     matched but none of their tracker lists could be read. A failed
@@ -701,8 +701,8 @@ def inspect_tracker_usage(
     Matches by normalized host[:port] (a full announce URL is also
     accepted; only its host and port are used) -- the same identity
     `trackers status` and `torrents list --tracker` use. Every matching
-    endpoint is reduced to secret-free structural fields; a full
-    announce URL or passkey is never present in the output.
+    endpoint is reduced to structural fields: never a full announce
+    URL; the tracker host is shown as is.
     """
     validate_format_support("trackers_inspect", output_format)
     enabled = rendering.progress_enabled(
@@ -1327,10 +1327,10 @@ def export_trackers(
 ) -> None:
     """Export normalized tracker identities per torrent.
 
-    Safe by default: identities are always `host[:port]`, never a full
-    announce URL or passkey. For a restorable backup that legitimately
-    needs raw tracker URLs, use `backup export` instead (see
-    docs/COMMANDS.md, "Restoring from a `backup export`").
+    Identities are always `host[:port]`, never a full announce URL;
+    the tracker host is shown as is. For a restorable backup that
+    legitimately needs raw tracker URLs, use `backup export` instead
+    (see docs/COMMANDS.md, "Restoring from a `backup export`").
     """
     validate_format_support("trackers_export", output_format)
     enabled = rendering.progress_enabled(
