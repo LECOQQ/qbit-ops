@@ -134,6 +134,7 @@ _RATIOS = ("", "   ", "0", "1", " 1.5 ", "2", "-1", "1 5", "nan", "inf", "x")
 _SIZES = ("", "0", "1GB", " 2GiB ", "-1", "5 GB", "10XB", "1e400GB", "x")
 _PERCENTAGES = ("", "0", "0.5", "10%", " 90% ", "95", "101%", "x")
 _DURATIONS = ("", "  ", "0d", "1d", " 12h ", "45d", "45", "-1d", "999999999d")
+_COUNTS = ("", " 0 ", "3", "12", "-1", "+3", "1.5", "1 2", "x", "9" * 19)
 
 # (form field, command option) for each end of every textual bound.
 _Bound = tuple[str, str]
@@ -151,6 +152,7 @@ _BOUND_FAMILIES: tuple[tuple[_Bound, _Bound | None, tuple[str, ...]], ...] = (
         _SIZES,
     ),
     (("seeded_for", "seeded_for"), None, _DURATIONS),
+    (("seeds_min", "seeds_min"), ("seeds_max", "seeds_max"), _COUNTS),
     (("added_min", "older_than"), ("added_max", "newer_than"), _DURATIONS),
     (
         ("completed_at_min", "completed_before"),

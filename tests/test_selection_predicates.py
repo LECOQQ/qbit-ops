@@ -413,6 +413,41 @@ def test_seeding_time_zero_is_a_value_not_unknown() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "filters",
+    [
+        TorrentFilter(swarm_seeds=Range(min=0)),
+        TorrentFilter(swarm_seeds=Range(max=10**9)),
+        TorrentFilter(swarm_seeds=Range(min=0, max=10**9)),
+    ],
+)
+@pytest.mark.parametrize("reported", [None, -1, -2, "3", True, 1.5])
+def test_an_unreported_seeder_count_matches_no_seeder_bound(
+    filters: TorrentFilter, reported: object
+) -> None:
+    assert not _matches(filters, num_complete=reported)
+    assert not _matches(filters)
+
+
+@pytest.mark.parametrize(
+    ("bounds", "matching"),
+    [
+        (Range(max=0), [0]),
+        (Range(max=3), [0, 3]),
+        (Range(min=3), [3, 4]),
+        (Range(min=3, max=3), [3]),
+    ],
+)
+def test_seeder_bounds_are_inclusive_and_zero_is_a_count(
+    bounds: Range[int], matching: list[int]
+) -> None:
+    filters = TorrentFilter(swarm_seeds=bounds)
+
+    assert [
+        count for count in (0, 3, 4) if _matches(filters, num_complete=count)
+    ] == matching
+
+
 def test_added_window_is_evaluated_in_utc() -> None:
     added_on = 1_700_000_000
     moment = datetime.fromtimestamp(added_on, tz=UTC)
@@ -643,6 +678,12 @@ _SHARED_MEASURES: tuple[
     tuple[str, TorrentFilter, str, tuple[Any, ...]], ...
 ] = (
     (
+        "num_complete",
+        TorrentFilter(swarm_seeds=Range(max=10**9)),
+        "swarm_seeds",
+        (None, -1, -2, "3", True),
+    ),
+    (
         "uploaded",
         TorrentFilter(uploaded=Range(max=10**12)),
         "uploaded",
@@ -675,6 +716,7 @@ _SHARED_MEASURES: tuple[
 )
 
 _EVERY_MEASURE_KNOWN: dict[str, Any] = {
+    "num_complete": 12,
     "uploaded": 9_400_000_000,
     "seeding_time": 86_400 * 30,
     "added_on": 1_700_000_000,

@@ -137,6 +137,9 @@ FILTER_MATRIX: dict[str, FilterCase] = {
         {"seeding_time": 86_400 * 30},
         {"seeding_time": 60},
     ),
+    "swarm_seeds": FilterCase(
+        ("--seeds-max", "3"), {"num_complete": 1}, {"num_complete": -1}
+    ),
     "added": FilterCase(
         ("--older-than", "365d"),
         {"added_on": 1_600_000_000},
