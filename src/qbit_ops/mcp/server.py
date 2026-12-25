@@ -49,7 +49,7 @@ from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_core.shared.sorting import TorrentSortField
 from qbit_ops import __version__
-from qbit_ops.mcp import actions, tools
+from qbit_ops.mcp import actions, tools, tracker_change
 
 
 class _Server(MCPServer):
@@ -405,6 +405,30 @@ def explain_torrent(torrent_hash: str) -> dict[str, Any] | None:
     return _one_torrent(tools.explain, torrent_hash)
 
 
+def prepare_tracker_change(
+    tracker: str, new_host: str | None = None
+) -> dict[str, Any]:
+    """The command for a tracker's new passkey, or for its new host.
+
+    Changes nothing. Use it when the user says their passkey changed or a
+    tracker moved, and give them the command to run in their own terminal.
+    `tracker` is the current host[:port]; give `new_host` only when the
+    tracker moved. Neither takes an announce address or a passkey: never ask
+    the user for one.
+    """
+    try:
+        tracker = tracker_change.check_host(tracker, "tracker")
+        if new_host is not None:
+            new_host = tracker_change.check_host(new_host, "new_host")
+    except ValueError as error:
+        raise ToolError(str(error)) from None
+    if new_host == tracker:
+        raise ToolError(
+            "new_host is the current host: leave it out for a new passkey."
+        )
+    return _answer(tracker_change.prepare, tracker=tracker, new_host=new_host)
+
+
 _PREVIEW_DESCRIPTION = (
     "Prepare a change on the torrents the find_torrents filters select; "
     "nothing changes. At least one filter is required.\n\n"
@@ -535,7 +559,12 @@ def build_server(*, allow_changes: bool = False) -> _Server:
         description=_FIND_TORRENTS_DESCRIPTION,
         annotations=_READ_ONLY,
     )
-    for reader in (aggregate_stats, inspect_torrent, explain_torrent):
+    for reader in (
+        aggregate_stats,
+        inspect_torrent,
+        explain_torrent,
+        prepare_tracker_change,
+    ):
         built.add_tool(reader, annotations=_READ_ONLY)
     if allow_changes:
         built.add_tool(

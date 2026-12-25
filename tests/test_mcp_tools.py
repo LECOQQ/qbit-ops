@@ -21,7 +21,7 @@ from qbit_core.features.status import (
 )
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.mcp import tools
+from qbit_ops.mcp import tools, tracker_change
 from tests.support import FakeQbitClient, make_torrent, mutating_client_methods
 from tests.test_torrent_snapshot_projection import FIELD_PROJECTIONS, MCP_FULL
 
@@ -266,14 +266,14 @@ def test_no_mcp_tool_can_mutate() -> None:
     mutating = mutating_client_methods()
     assert {"torrents_add", "app_set_preferences"} <= mutating
 
-    source = (tools.__file__,)
+    source = (tools.__file__, tracker_change.__file__)
     for path in source:
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
         for method in mutating:
             assert f".{method}(" not in text, (
-                f"qbit_ops/mcp/tools.py calls client.{method}() -- the V0 "
-                "surface is read-only by construction"
+                f"{path} calls client.{method}() -- what a server without "
+                "--allow-changes serves is read-only by construction"
             )
 
 
@@ -293,6 +293,7 @@ def test_registered_mcp_tools_are_exactly_the_read_only_set() -> None:
         "aggregate_stats",
         "inspect_torrent",
         "explain_torrent",
+        "prepare_tracker_change",
     }
 
 

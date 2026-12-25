@@ -70,6 +70,7 @@ from qbit_ops.cli.commands.status import (
 from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.mcp import actions as mcp_actions
 from qbit_ops.mcp import tools as mcp_tools
+from qbit_ops.mcp import tracker_change as mcp_tracker_change
 from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.state import TuiController
 from tests.support import (
@@ -423,6 +424,9 @@ TRACKER_READS: dict[str, Callable[[FakeQbitClient], Any]] = {
     ),
     "trackers list and status": lambda client: collect_tracker_status(
         client, TorrentFilter()
+    ),
+    "mcp tracker change": lambda client: mcp_tracker_change.prepare(
+        client, "tracker.example"
     ),
 }
 
