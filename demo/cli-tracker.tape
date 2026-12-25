@@ -3,7 +3,7 @@
 Output demo/output/cli-tracker.mp4
 
 Source demo/cli-common.tape
-Set Height 1140
+Set Height 530
 
 Hide
 Source demo/guard.tape

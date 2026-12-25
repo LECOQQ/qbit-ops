@@ -1,8 +1,9 @@
 # docs/recipes/stalled-torrents.md -- ask why a stalled torrent is stuck.
-# The listing before it is left out: its table needs twice the columns.
+# The listing before it is left out: its table needs a wider terminal.
 Output demo/output/cli-stalled.mp4
 
 Source demo/cli-common.tape
+Set Height 430
 
 Hide
 Source demo/guard.tape

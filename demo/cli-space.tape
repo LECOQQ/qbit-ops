@@ -3,8 +3,8 @@
 Output demo/output/cli-space.mp4
 
 Source demo/cli-common.tape
-# The applied screen repeats the preview: the tallest of the four.
-Set Height 1520
+# The listing stands above the confirmation: the tallest of the four.
+Set Height 600
 
 Hide
 Source demo/guard.tape

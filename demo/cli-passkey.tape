@@ -4,7 +4,7 @@ Output demo/output/cli-passkey.mp4
 Output demo/output/cli-passkey.gif
 
 Source demo/cli-common.tape
-Set Height 530
+Set Height 550
 
 Hide
 Source demo/guard.tape
