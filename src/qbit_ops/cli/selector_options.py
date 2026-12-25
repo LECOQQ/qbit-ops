@@ -531,6 +531,17 @@ SeedsMaxOption = Annotated[
         help=f"Restrict to at most N seeders in the swarm, {_SEEDS_HELP}",
     ),
 ]
+WastedMinOption = Annotated[
+    str | None,
+    typer.Option(
+        "--wasted-min",
+        help=(
+            "Restrict to torrents that discarded at least SIZE of downloaded "
+            "data, e.g. '1GiB'. Listed from qBittorrent 5.2: a torrent "
+            "without the figure never matches."
+        ),
+    ),
+]
 OlderThanOption = Annotated[
     str | None,
     typer.Option(
@@ -631,6 +642,7 @@ def build_filter_from_options(
     seeded_for: str | None = None,
     seeds_min: str | None = None,
     seeds_max: str | None = None,
+    wasted_min: str | None = None,
     older_than: str | None = None,
     newer_than: str | None = None,
     completed_before: str | None = None,
@@ -688,6 +700,7 @@ def build_filter_from_options(
                 seeded_for=seeded_for,
                 seeds_min=seeds_min,
                 seeds_max=seeds_max,
+                wasted_min=wasted_min,
                 older_than=older_than,
                 newer_than=newer_than,
                 completed_before=completed_before,

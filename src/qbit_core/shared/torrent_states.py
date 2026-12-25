@@ -251,6 +251,7 @@ class TorrentSnapshot:
     max_seeding_time_minutes: int | None = None
     max_inactive_seeding_time_minutes: int | None = None
     availability: float | None = None
+    wasted: int | None = None
 
     @property
     def is_paused(self) -> bool:
@@ -311,6 +312,11 @@ def swarm_seed_count(torrent: Any) -> int | None:
     if _integer(torrent, "trackers_count") == 0:
         return None
     return listed_seed_count(torrent)
+
+
+def wasted_byte_count(torrent: Any) -> int | None:
+    """Read `total_wasted`, listed from qBittorrent 5.2, or `None`."""
+    return _count(torrent, "total_wasted")
 
 
 def _ratio(torrent: Any, field_name: str) -> float | None:
@@ -389,6 +395,7 @@ def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
             torrent, "max_inactive_seeding_time"
         ),
         availability=_availability(torrent),
+        wasted=wasted_byte_count(torrent),
     )
 
 

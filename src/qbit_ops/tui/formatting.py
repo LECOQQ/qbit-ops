@@ -707,6 +707,12 @@ def _format_details_metrics(torrent: TorrentSnapshot) -> str:
         ("Download", _format_byte_rate(torrent.download_rate)),
         ("Upload", _format_byte_rate(torrent.upload_rate)),
         ("Size", _format_bytes(torrent.size)),
+        (
+            "Wasted",
+            "unavailable"
+            if torrent.wasted is None
+            else _format_bytes(torrent.wasted),
+        ),
     )
     hash_line = (
         f"[dim]Hash[/dim]  [bold]{shown(_shorten_hash(torrent.hash))}[/bold]"

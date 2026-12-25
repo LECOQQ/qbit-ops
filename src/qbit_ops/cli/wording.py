@@ -30,6 +30,7 @@ _RANGE_FLAGS = {
     "uploaded": "--uploaded",
     "seeding_time": "--seeded-for",
     "swarm_seeds": "--seeds",
+    "wasted": "--wasted",
 }
 _WINDOW_FLAGS = {
     "added": ("--newer-than", "--older-than"),

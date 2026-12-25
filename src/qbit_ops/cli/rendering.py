@@ -562,6 +562,7 @@ _WHOLE_HASH_MIN_WIDTH = 80
 
 # Below it, one more column would cut the values already shown.
 _SEEDS_COLUMN_MIN_WIDTH = 120
+_WASTED_COLUMN_MIN_WIDTH = 140
 # A shorter name or text no longer says what it names: a table drops its
 # borders before the name gets there.
 _READABLE_TEXT_WIDTH = 10
@@ -1427,6 +1428,7 @@ def torrent_snapshot_to_dict(
         "progress": snapshot.progress,
         "ratio": snapshot.ratio,
         "swarm_seeds": snapshot.swarm_seeds,
+        "wasted": snapshot.wasted,
         "tracker_count": tracker_count,
         "download_rate": snapshot.download_rate,
         "upload_rate": snapshot.upload_rate,
@@ -1465,6 +1467,7 @@ def print_torrent_selection(
     limit: int = 0,
     freed: FreedEstimate | None = None,
     sorted_by_seeds: bool = False,
+    sorted_by_wasted: bool = False,
 ) -> None:
     """Print a torrent selection, one shared shape for every filter.
 
@@ -1482,8 +1485,9 @@ def print_torrent_selection(
     `freed` adds the table column `Frees`, and under the table why a shown
     value is unknown.
 
-    The table column `Seeds` needs a wide terminal, unless the selection
-    is sorted or filtered on it. Machine formats always carry the count.
+    The table columns `Seeds` and `Wasted` need a wide terminal, unless the
+    selection is sorted or filtered on them. Machine formats always carry
+    both.
     """
     inspected = tracker_counts is not None
     matched = selection.matched
@@ -1521,11 +1525,12 @@ def print_torrent_selection(
 
     if output_format == OutputFormat.csv:
         print_csv_rows(
-            [*TORRENT_CSV_FIELDNAMES, "swarm_seeds"],
+            [*TORRENT_CSV_FIELDNAMES, "swarm_seeds", "wasted"],
             [
                 (
                     *_torrent_csv_row(torrent),
                     _optional_cell(torrent["swarm_seeds"]),
+                    _optional_cell(torrent["wasted"]),
                 )
                 for torrent in torrents
             ],
@@ -1556,6 +1561,14 @@ def print_torrent_selection(
                 row.append(
                     UNKNOWN_METRIC_LABEL if seeds is None else str(seeds)
                 )
+        if (
+            sorted_by_wasted
+            or not filters.wasted.is_unset
+            or console.width >= _WASTED_COLUMN_MIN_WIDTH
+        ):
+            columns.append("Wasted")
+            for row, torrent in zip(rows, torrents, strict=True):
+                row.append(_format_wasted(torrent["wasted"]))
         if freed is not None:
             columns.append("Frees")
             keys = [torrent["hash"].lower() for torrent in torrents]
@@ -1603,12 +1616,20 @@ def _print_unknown_freed(freed: FreedEstimate, shown: Sequence[str]) -> None:
 
 
 UNKNOWN_METRIC_LABEL = "unknown"
+UNAVAILABLE_METRIC_LABEL = "unavailable"
 
 
 def _format_optional_bytes(byte_count: int | None) -> str:
     return (
         UNKNOWN_METRIC_LABEL if byte_count is None else format_bytes(byte_count)
     )
+
+
+def _format_wasted(byte_count: int | None) -> str:
+    """Show wasted data a server does not list as unavailable, never 0."""
+    if byte_count is None:
+        return UNAVAILABLE_METRIC_LABEL
+    return format_bytes(byte_count)
 
 
 def _format_optional_ratio(ratio: float | None) -> str:

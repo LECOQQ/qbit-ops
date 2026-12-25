@@ -194,6 +194,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         format_category_label normalize_tokens torrent_filter_to_dict
         validate_selection_request SelectorRanges parse_selector_ranges
         HashListError ListedHash UnknownListedHashError parse_hash_list
+        note_unreported_wasted take_unreported_wasted_warning
     """,
     "qbit_core.shared.small_caps": """
         SMALL_CAPS UNMAPPABLE_LETTERS to_small_caps

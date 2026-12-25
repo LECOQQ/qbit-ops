@@ -137,6 +137,11 @@ FILTER_MATRIX: dict[str, FilterCase] = {
         {"seeding_time": 86_400 * 30},
         {"seeding_time": 60},
     ),
+    "wasted": FilterCase(
+        ("--wasted-min", "1GiB"),
+        {"total_wasted": 2_147_483_648},
+        {"total_wasted": 0},
+    ),
     "added": FilterCase(
         ("--older-than", "365d"),
         {"added_on": 1_600_000_000},

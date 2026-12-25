@@ -47,9 +47,12 @@ from qbit_core.shared.torrent_states import (
     is_stopped_state,
     swarm_seed_count,
     timestamp_field,
+    wasted_byte_count,
 )
 
 __all__ = [
+    "note_unreported_wasted",
+    "take_unreported_wasted_warning",
     "AmbiguousTorrentHashError",
     "HashListError",
     "ListedHash",
@@ -288,6 +291,7 @@ class SelectorRanges(TypedDict):
     uploaded: Range[int]
     seeding_time: Range[int]
     swarm_seeds: Range[int]
+    wasted: Range[int]
     added: Range[datetime]
     completed_at: Range[datetime]
     last_activity: Range[datetime]
@@ -306,6 +310,7 @@ def parse_selector_ranges(
     seeded_for: str | None = None,
     seeds_min: str | None = None,
     seeds_max: str | None = None,
+    wasted_min: str | None = None,
     older_than: str | None = None,
     newer_than: str | None = None,
     completed_before: str | None = None,
@@ -327,6 +332,7 @@ def parse_selector_ranges(
         uploaded=_parse_range(parse_size, uploaded_min, uploaded_max),
         seeding_time=_parse_range(parse_duration, seeded_for, None),
         swarm_seeds=_parse_range(parse_seed_count, seeds_min, seeds_max),
+        wasted=_parse_range(parse_size, wasted_min, None),
         added=_relative_window(older_than, newer_than, now),
         completed_at=_relative_window(completed_before, completed_within, now),
         last_activity=_relative_window(inactive_for, active_within, now),
@@ -435,6 +441,7 @@ class TorrentFilter:
     uploaded: Range[int] = Range()
     seeding_time: Range[int] = Range()
     swarm_seeds: Range[int] = Range()
+    wasted: Range[int] = Range()
     added: Range[datetime] = Range()
     completed_at: Range[datetime] = Range()
     last_activity: Range[datetime] = Range()
@@ -571,6 +578,7 @@ _RANGE_LABELS: tuple[tuple[str, str], ...] = (
     ("uploaded", "uploaded size"),
     ("seeding_time", "seeding time"),
     ("swarm_seeds", "seeder count"),
+    ("wasted", "wasted size"),
 )
 
 _WINDOW_LABELS: tuple[tuple[str, str], ...] = (
@@ -791,10 +799,41 @@ def select_from_items(
             if matches_cheap_filters(torrent, effective)
         ]
 
+    if not matched:
+        note_unreported_wasted(effective, torrents)
+
     return Selection(
         scanned=len(torrents),
         matched=_sorted_by_name(matched),
         request=request,
+    )
+
+
+_wasted_unreported = False
+
+
+def note_unreported_wasted(
+    filters: TorrentFilter, torrents: Sequence[Any]
+) -> None:
+    """Remember a wasted bound applied to a listing without the figure."""
+    global _wasted_unreported
+    if (
+        not filters.wasted.is_unset
+        and torrents
+        and all(wasted_byte_count(torrent) is None for torrent in torrents)
+    ):
+        _wasted_unreported = True
+
+
+def take_unreported_wasted_warning() -> str | None:
+    """Why a wasted bound matched nothing, once, or `None`."""
+    global _wasted_unreported
+    reported, _wasted_unreported = _wasted_unreported, False
+    if not reported:
+        return None
+    return (
+        "The wasted bound matches nothing here: this server lists no wasted "
+        "data. qBittorrent lists it from 5.2."
     )
 
 
@@ -1064,6 +1103,11 @@ def _matches_measures(torrent: Any, filters: TorrentFilter) -> bool:
     ):
         return False
 
+    if not filters.wasted.is_unset and not filters.wasted.contains(
+        wasted_byte_count(torrent)
+    ):
+        return False
+
     if not filters.added.is_unset and not filters.added.contains(
         timestamp_field(torrent, "added_on")
     ):
@@ -1180,6 +1224,7 @@ def torrent_filter_to_dict(filters: TorrentFilter) -> dict[str, Any]:
         "uploaded": _range_to_dict(filters.uploaded),
         "seeding_time": _range_to_dict(filters.seeding_time),
         "swarm_seeds": _range_to_dict(filters.swarm_seeds),
+        "wasted": _range_to_dict(filters.wasted),
         "added": _range_to_dict(filters.added),
         "completed_at": _range_to_dict(filters.completed_at),
         "last_activity": _range_to_dict(filters.last_activity),
@@ -1250,6 +1295,7 @@ def describe_torrent_filter(filters: TorrentFilter) -> str:
     _append_bounds(parts, "uploaded", filters.uploaded)
     _append_bounds(parts, "seeding-time", filters.seeding_time)
     _append_bounds(parts, "seeds", filters.swarm_seeds)
+    _append_bounds(parts, "wasted", filters.wasted)
     _append_bounds(parts, "added", filters.added)
     _append_bounds(parts, "completed-at", filters.completed_at)
     _append_bounds(parts, "last-activity", filters.last_activity)
