@@ -338,6 +338,30 @@ def test_the_login_after_saving_again_does_not_go_through_the_shell_proxy(
     assert (proxied, bool(reached)) == ([], True)
 
 
+def test_the_try_of_init_uses_the_settings_of_the_file_of_that_instance(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("NO_PROXY", "no_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "unset below, restored after")
+        monkeypatch.delenv(name)
+    with _listener() as (port, reached), _listener() as (proxy, proxied):
+        monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy}")
+        host = f"http://127.0.0.1:{port}"
+        isolated_target.parent.mkdir(parents=True)
+        isolated_target.write_text(
+            f"QBIT_HOST={host}\nNO_PROXY=127.0.0.1\n", encoding="utf-8"
+        )
+        _answer_prompts(monkeypatch, hosts=[host])
+
+        result = runner.invoke(app, ["init", "--force"], input="n\n")
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert (proxied, bool(reached)) == ([], True)
+    assert os.environ.get("NO_PROXY") is None
+
+
 # --- a host the shell contradicts ----------------------------------------
 
 

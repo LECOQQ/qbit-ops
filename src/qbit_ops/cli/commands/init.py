@@ -28,6 +28,7 @@ from qbit_ops.config import (
     collect_masking_sources,
     get_user_env_file,
     keep_other_lines,
+    settings_for_a_try,
     shell_host_contradicts,
 )
 
@@ -119,7 +120,8 @@ def _test_connection(config: QbitConfig) -> ConnectionAttempt:
     )
     address = redact_host(config.host)
     with rendering.transient_spinner(f"Testing {address}...", enabled=enabled):
-        attempt = try_connection(config)
+        with settings_for_a_try(config.host):
+            attempt = try_connection(config)
 
     if attempt.ok:
         rendering.print_notice(f"Testing {address} ... ✓")
