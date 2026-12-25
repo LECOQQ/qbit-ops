@@ -292,8 +292,8 @@ def check_tracker_hosts(values: list[str]) -> list[str]:
 
 
 def check_tracker_source(value: str | None) -> str | None:
-    """Option callback: the tracker a mutation rewrites, which may also
-    be a `{passkey}` template.
+    """Option callback: a tracker a mutation rewrites or writes, which may
+    also be a `{passkey}` template.
     """
     if value is None:
         return None

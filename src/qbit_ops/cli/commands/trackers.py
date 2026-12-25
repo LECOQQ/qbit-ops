@@ -164,6 +164,7 @@ def add_if_present(
             "is a secret (examples above), filled from --passkey-stdin or "
             "a hidden prompt. A tracker with no secret in its URL is "
             "passed as-is.",
+            callback=check_tracker_source,
         ),
     ],
     category: CategoryOption = [],  # noqa: B006
@@ -263,11 +264,6 @@ def add_if_present(
     'https://new.example/announce/{passkey}' or
     'https://new.example/announce?passkey={passkey}'.
     """
-    try:
-        target = require_non_blank(target, field_name="--target")
-    except InvalidInputError as error:
-        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
-
     # Read before the target's passkey: standard input may carry either.
     listed = read_hash_list(
         hashes_from,
@@ -823,6 +819,7 @@ def replace(
             "is a secret (examples above), filled from --passkey-stdin or "
             "a hidden prompt. A tracker with no secret in its URL is "
             "passed as-is.",
+            callback=check_tracker_source,
         ),
     ],
     dry_run: Annotated[
@@ -918,11 +915,6 @@ def replace(
     'https://new.example/announce/{passkey}' or
     'https://new.example/announce?passkey={passkey}'.
     """
-    try:
-        target = require_non_blank(target, field_name="--target")
-    except InvalidInputError as error:
-        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
-
     # Read before the target's passkey: standard input may carry either.
     listed = read_hash_list(
         hashes_from,
