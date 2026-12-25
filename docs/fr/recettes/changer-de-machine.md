@@ -25,8 +25,11 @@ compte sur un tracker privé garde ses propres chiffres.
 qbit-ops backup export --output old.json
 ```
 
-Ce fichier contient vos passkeys : gardez-le comme un mot de passe. Arrêtez
-ensuite qBittorrent, et copiez sur la nouvelle machine :
+Ce fichier contient vos passkeys, et les adresses de flux de vos règles de
+téléchargement automatique RSS : gardez-le comme un mot de passe.
+Des règles illisibles sont signalées par un avertissement, et ne sont alors
+pas dans le fichier.
+Arrêtez ensuite qBittorrent, et copiez sur la nouvelle machine :
 
 - `old.json` ;
 - vos fichiers téléchargés, dans les dossiers que vous voulez désormais ;
@@ -77,7 +80,19 @@ qbit-ops backup restore old.json
 ```
 
 Ne sautez pas cette étape : les fichiers de `BT_backup` ne contiennent pas
-les trackers. Appliquez-la avec `--no-dry-run`.
+les trackers.
+
+La même commande ajoute vos
+[règles de téléchargement automatique RSS](../../COMMANDS.md#rss-auto-download-rules),
+du moins celles dont le nom est libre, sans en écraser aucune. Vos flux,
+eux, ne reviennent pas. Ajoutez-les de nouveau dans qBittorrent.
+
+**Avant d'appliquer, coupez le téléchargement automatique RSS** dans
+qBittorrent. S'il est actif, une règle activée peut lancer des
+téléchargements dès son écriture. Réactivez-le une fois vos torrents
+vérifiés.
+
+Appliquez ensuite avec `--no-dry-run`.
 
 ## 🚀 En lancer un, puis les autres
 

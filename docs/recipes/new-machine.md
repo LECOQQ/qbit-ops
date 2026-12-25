@@ -24,7 +24,9 @@ although your account on a private tracker keeps its own count.
 qbit-ops backup export --output old.json
 ```
 
-This file holds your passkeys: keep it like a password. Then stop
+This file holds your passkeys, and the feed addresses of your RSS
+auto-download rules: keep it like a password. A warning tells you if the
+rules could not be read: they are then not in the file. Then stop
 qBittorrent, and copy to the new machine:
 
 - `old.json`;
@@ -75,7 +77,17 @@ qbit-ops backup restore old.json
 ```
 
 Do not skip this step: the files in `BT_backup` do not hold the trackers.
-Apply it with `--no-dry-run`.
+
+The same command adds your
+[RSS auto-download rules](../COMMANDS.md#rss-auto-download-rules): those
+whose name is free, without overwriting any. Your feeds do not come back:
+add them again in qBittorrent.
+
+**Before you apply, turn RSS auto-downloading off** in qBittorrent. With it
+on, an enabled rule may start downloading as soon as it is written. Turn it
+back on once your torrents are checked.
+
+Then apply with `--no-dry-run`.
 
 ## 🚀 Start one, then the others
 
