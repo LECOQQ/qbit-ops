@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 import shlex
 import threading
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
+from qbit_core.errors import QbitAuthenticationError
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
     apply_bulk_torrent_action,
@@ -57,6 +59,14 @@ _COMMANDS = {
     "tag_remove": "tag remove",
     "throttle": "throttle",
 }
+# What PowerShell, cmd or fish do not read as a POSIX shell does, quoted or
+# not; and a dash after a space, which cmd reads as an option of its own.
+_SHELL_DIVERGENT = re.compile(r"""[&|;<>$%^\\"'`,@\u2018-\u201f]|\s-""")
+# Characters that show nothing, though Python calls them printable.
+_BLANK = re.compile(
+    r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164"
+    r"\ufe00-\ufe0f\uffa0\U0001d159\U000e0100-\U000e01ef]"
+)
 
 
 @dataclass(frozen=True)
@@ -75,6 +85,9 @@ class KeptPlan:
     plan_id: str
     plan: BulkTorrentActionPlan
     command: str | None
+    # Where it was planned: never answered nor logged, a host can be private.
+    instance: str = field(repr=False)
+    selected_by: str
     expires_at: float
     asked: bool = False
 
@@ -91,14 +104,25 @@ class PlanStore:
         self._lock = threading.Lock()
         self._plans: dict[str, KeptPlan] = {}
 
-    def keep(self, plan: BulkTorrentActionPlan, command: str | None) -> str:
+    def keep(
+        self,
+        plan: BulkTorrentActionPlan,
+        command: str | None,
+        instance: str,
+        selected_by: str,
+    ) -> str:
         with self._lock:
             self._forget_expired()
             while len(self._plans) >= MAX_PLANS:
                 del self._plans[next(iter(self._plans))]
             plan_id = secrets.token_urlsafe(16)
             self._plans[plan_id] = KeptPlan(
-                plan_id, plan, command, self._clock() + PLAN_SECONDS
+                plan_id,
+                plan,
+                command,
+                instance,
+                selected_by,
+                self._clock() + PLAN_SECONDS,
             )
             return plan_id
 
@@ -155,13 +179,17 @@ def check_request(
         # qBittorrent reads an empty list of tags to remove as all of them.
         if not names:
             raise ValueError(f"{action} takes at least one tag name.")
+        # A tag is written as given, so the question shows it as given.
         if len(names) > MAX_TAGS or any(
-            len(name) > MAX_TAG_LENGTH or "," in name or not name.isprintable()
+            len(name) > MAX_TAG_LENGTH
+            or "," in name
+            or shown(name, MAX_TAG_LENGTH) != name
             for name in names
         ):
             raise ValueError(
-                f"Give at most {MAX_TAGS} tags of {MAX_TAG_LENGTH} printable "
-                "characters each, without commas."
+                f"Give at most {MAX_TAGS} tags of {MAX_TAG_LENGTH} characters "
+                "each, without commas, that the confirmation can show as "
+                "written: no hidden character, address or key."
             )
     elif tags is not None:
         raise ValueError(f"{action} takes no tags.")
@@ -186,10 +214,15 @@ def check_request(
     return Request(action, selector, dict(filters), names, rates)  # type: ignore[arg-type]
 
 
-def plan(client: Any, request: Request) -> BulkTorrentActionPlan:
-    """Select and judge the torrents. Changes nothing."""
+def instance_of(client: Any) -> str:
+    """Which qBittorrent `client` talks to, to compare and never to show."""
+    return str(getattr(client, "host", ""))
+
+
+def plan(client: Any, request: Request) -> tuple[str, BulkTorrentActionPlan]:
+    """Select and judge the torrents, and say where. Changes nothing."""
     rates = {name: parse_rate(value) for name, value in request.rates}
-    return plan_bulk_torrent_action(
+    return instance_of(client), plan_bulk_torrent_action(
         client,
         request.action,
         filters=request.selector,
@@ -200,21 +233,27 @@ def plan(client: Any, request: Request) -> BulkTorrentActionPlan:
 
 
 def preview(
-    store: PlanStore, request: Request, planned: BulkTorrentActionPlan
+    store: PlanStore,
+    request: Request,
+    instance: str,
+    planned: BulkTorrentActionPlan,
 ) -> dict[str, Any]:
     """The bounded view of a plan, kept when it would change something."""
     command = cli_command(request)
+    selected_by = _selected_by(request.filters)
     answer: dict[str, Any] = {
         "action": request.action,
+        "summary": _headline(planned),
+        "selected_by": selected_by,
         "will_change": len(planned.changes),
         "unchanged": dict(Counter(skip.reason for skip in planned.skipped)),
         "names": [shown(c.name) for c in planned.changes[:SHOWN_NAMES]],
     }
     if request.tags:
-        answer["tags"] = [shown(name) for name in request.tags]
+        answer["tags"] = list(request.tags)
     answer.update(request.rates)
     if planned.changes:
-        answer["plan_id"] = store.keep(planned, command)
+        answer["plan_id"] = store.keep(planned, command, instance, selected_by)
         answer["expires_in_seconds"] = PLAN_SECONDS
     else:
         answer["note"] = "Nothing would change: there is no plan to apply."
@@ -241,23 +280,44 @@ def terminal_way(command: str | None) -> dict[str, str | None]:
     }
 
 
+def _criteria(
+    filters: Mapping[str, Any],
+) -> Iterator[tuple[str, str | None]]:
+    """The filters that restrict, with `None` for one that takes no value.
+
+    A tracker address is its host.
+    """
+    for name, value in filters.items():
+        if value is None or value is False:
+            continue
+        if value is True:
+            yield name, None
+        elif name == "tracker":
+            yield name, normalize_tracker_host(str(value))
+        else:
+            yield name, str(value)
+
+
+def _selected_by(filters: Mapping[str, Any]) -> str:
+    return ", ".join(
+        name if text is None else f"{name} {_quoted(text)}"
+        for name, text in _criteria(filters)
+    )
+
+
 def cli_command(request: Request) -> str | None:
     """The `qbit-ops` preview of the same request, or `None`.
 
     `None` when a value holds something a command must not carry: a
-    character that does not print, or an address with its key.
+    character that does not print, one another shell reads differently, or
+    an address with its key.
     """
     words = ["qbit-ops", "torrents", *_COMMANDS[request.action].split()]
     values: list[str] = []
-    for name, value in request.filters.items():
-        if value is None or value is False:
-            continue
+    for name, text in _criteria(request.filters):
         flag = "state" if name == "state_group" else name.replace("_", "-")
         words.append(f"--{flag}")
-        if value is not True:
-            text = str(value)
-            if name == "tracker":
-                text = normalize_tracker_host(text)
+        if text is not None:
             words.append(shlex.quote(text))
             values.append(text)
     for name, value in request.rates:
@@ -269,7 +329,9 @@ def cli_command(request: Request) -> str | None:
         words += ["--", *map(shlex.quote, request.tags)]
         values += request.tags
     if any(
-        not value.isprintable() or sanitize_tracker_text(value) != value.strip()
+        not value.isprintable()
+        or _SHELL_DIVERGENT.search(value)
+        or sanitize_tracker_text(value) != value.strip()
         for value in values
     ):
         return None
@@ -287,9 +349,18 @@ def _visible(character: str) -> str:
     if category == "Zs":
         return " "
     # Controls, direction marks, invisible and line separators.
-    if category[0] in "CZ":
+    if category[0] in "CZ" or _BLANK.match(character):
         return f"\\u{ord(character):04x}"
     return character
+
+
+def _headline(planned: BulkTorrentActionPlan) -> str:
+    """The action and how much of the library it touches."""
+    noun = "torrent" if planned.scanned == 1 else "torrents"
+    return (
+        f"{_VERBS[planned.action]} {len(planned.changes)} of "
+        f"{planned.scanned} {noun}"
+    )
 
 
 def confirmation(kept: KeptPlan) -> str:
@@ -300,10 +371,13 @@ def confirmation(kept: KeptPlan) -> str:
     """
     planned = kept.plan
     count = len(planned.changes)
-    noun = "torrent" if count == 1 else "torrents"
-    lines = [f"qbit-ops: {_VERBS[planned.action]} {count} {noun}?"]
+    lines = [
+        f"qbit-ops: {_headline(planned)}?",
+        f"Selected by: {kept.selected_by}",
+    ]
     if planned.tags:
-        lines.append(f"Tags: {', '.join(map(_quoted, planned.tags))}")
+        tags = (_quoted(tag, MAX_TAG_LENGTH) for tag in planned.tags)
+        lines.append(f"Tags: {', '.join(tags)}")
     for label, limit in (
         ("Download", planned.download_limit),
         ("Upload", planned.upload_limit),
@@ -322,8 +396,8 @@ def confirmation(kept: KeptPlan) -> str:
     return "\n".join(lines)
 
 
-def _quoted(text: str) -> str:
-    escaped = shown(text).replace('"', '\\"')
+def _quoted(text: str, length: int = SHOWN_NAME_LENGTH) -> str:
+    escaped = shown(text, length).replace('"', '\\"')
     return f'"{escaped}"'
 
 
@@ -333,7 +407,11 @@ def count_listed(client: Any, planned: BulkTorrentActionPlan) -> int:
     return len(list_torrent_snapshots(client, hashes=hashes))
 
 
-def apply(client: Any, planned: BulkTorrentActionPlan) -> dict[str, Any]:
+def apply(
+    client: Any,
+    planned: BulkTorrentActionPlan,
+    on_refused_login: Callable[[QbitAuthenticationError], None],
+) -> dict[str, Any]:
     """Send the frozen plan once, and say only what is known."""
     answer: dict[str, Any] = {
         "action": planned.action,
@@ -342,7 +420,11 @@ def apply(client: Any, planned: BulkTorrentActionPlan) -> dict[str, Any]:
     try:
         with send_once(client):
             apply_bulk_torrent_action(client, planned)
-    except Exception:
+    except Exception as error:
+        # The core wraps what a call raised: a login refused while sending
+        # is one the caller must not send again.
+        if isinstance(error.__cause__, QbitAuthenticationError):
+            on_refused_login(error.__cause__)
         return answer | {
             "status": "unknown",
             "note": (

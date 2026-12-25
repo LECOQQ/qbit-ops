@@ -162,6 +162,8 @@ def test_a_new_passkey_command_changes_the_torrents_it_announced(
     assert _touched(fake) == set()
     assert answer["torrents"] == 2
     assert answer["names"] == ["Torrent a", "Torrent b"]
+    reaches_more = tracker_change._MAY_REACH_MORE in answer["notes"]
+    assert reaches_more is (case == "no single shape")
     assert len(answer["commands"]) == commands
     assert "UNMISTAKABLE" not in text + json.dumps(answer)
     changed: set[str] = set()
@@ -173,6 +175,29 @@ def test_a_new_passkey_command_changes_the_torrents_it_announced(
             assert len(touched) == offered["torrents"]
         changed |= touched
     assert changed == expected
+
+
+def test_a_command_that_reaches_further_than_the_count_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    configure_qbit_backend: Callable[..., Any],
+) -> None:
+    announces = {
+        _A: f"https://tracker.example/rss/{_KEY}/announce",
+        _B: f"https://mirror.example/{_KEY}/announce",
+    }
+    _serve(monkeypatch, _library(announces))
+
+    is_error, text, answer = _ask({"tracker": "tracker.example"})
+
+    assert not is_error, text
+    assert answer["torrents"] == 1
+    assert tracker_change._MAY_REACH_MORE in answer["notes"]
+    (offered,) = answer["commands"]
+    touched = _type_into_the_command(
+        runner, configure_qbit_backend, offered["command"], announces
+    )
+    assert touched == {_A, _B}
 
 
 def test_addresses_with_no_key_give_no_passkey_command(
@@ -220,6 +245,11 @@ def test_a_new_host_command_is_read_by_the_command_line(
 
     assert not is_error, text
     assert "UNMISTAKABLE" not in text + json.dumps(answer)
+    # Where the key goes is said before the command that takes it there.
+    assert list(answer)[-2:] == ["notes", "commands"]
+    assert "new.example:8443" in answer["notes"][0]
+    prompted = tracker_change._HIDDEN_PROMPT in answer["notes"]
+    assert prompted is (case != "with no key")
     (offered,) = answer["commands"]
     words = shlex.split(offered["command"])
     assert words[words.index("--source") + 1] == "tracker.example"
@@ -258,7 +288,11 @@ _NOT_A_HOST = {
     "nothing": "",
     "a number": 1234567890123456789,
     "a list": [_KEY],
+    "an object": {"passkey": _KEY},
     "a list written as text": f'["{_KEY}"]',
+    "a letter of another alphabet": "tr\u0430cker.example",
+    "a letter that folds to another": "tracker.\u017fample",
+    "a port in other digits": "tracker.example:\u0668\u0660",
 }
 
 
@@ -288,22 +322,19 @@ def test_what_is_not_a_bare_host_is_refused_and_not_repeated(
 
 
 @pytest.mark.parametrize("parameter", ["tracker", "new_host"])
-def test_a_host_is_checked_before_the_sdk_reads_it(
+def test_an_internationalized_name_is_taken_in_its_ascii_form(
     monkeypatch: pytest.MonkeyPatch, parameter: str
 ) -> None:
-    # Releases of the SDK before 2.4 quote a value they refuse.
-    seen: list[object] = []
-    check = tracker_change.check_host
+    _serve(monkeypatch, _library({_A: _PATH}))
+    name = "торрентыфильмы.example"
+    written = name.encode("idna").decode()
+    arguments = {"tracker": "tracker.example", parameter: name}
 
-    def record(value: object, name: str) -> str:
-        seen.append(value)
-        return check(value, name)
+    is_error, refusal, _ = _ask(arguments)
+    assert is_error and "xn--" in refusal
 
-    monkeypatch.setattr(tracker_change, "check_host", record)
-
-    is_error, _, _ = _ask({"tracker": "tracker.example", parameter: [_KEY]})
-
-    assert is_error and seen[-1] == [_KEY]
+    is_error, text, _ = _ask({**arguments, parameter: written})
+    assert not is_error, text
 
 
 def test_the_current_host_is_not_a_new_one(
