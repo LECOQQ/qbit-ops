@@ -54,6 +54,7 @@ from qbit_ops.cli.selector_options import (
     CompletedBeforeOption,
     CompletedOption,
     CompletedWithinOption,
+    DryRunOption,
     ErroredOption,
     ExcludeCategoryOption,
     ExcludeNameOption,
@@ -202,13 +203,7 @@ def add_if_present(
     inactive_for: InactiveForOption = None,
     active_within: ActiveWithinOption = None,
     hashes_from: HashesFromOption = None,
-    dry_run: Annotated[
-        bool,
-        typer.Option(
-            "--dry-run/--no-dry-run",
-            help="Apply changes instead of previewing them.",
-        ),
-    ] = True,
+    dry_run: DryRunOption = True,
     match: Annotated[
         TrackerMatchModeOption,
         typer.Option(
@@ -820,13 +815,7 @@ def replace(
             callback=check_tracker_source,
         ),
     ],
-    dry_run: Annotated[
-        bool,
-        typer.Option(
-            "--dry-run/--no-dry-run",
-            help="Apply changes instead of previewing them.",
-        ),
-    ] = True,
+    dry_run: DryRunOption = True,
     match: Annotated[
         TrackerMatchModeOption,
         typer.Option(
@@ -1128,13 +1117,7 @@ def replace_tracker_passkey_command(
             "also read stdin.",
         ),
     ] = False,
-    dry_run: Annotated[
-        bool,
-        typer.Option(
-            "--dry-run/--no-dry-run",
-            help="Apply changes instead of previewing them.",
-        ),
-    ] = True,
+    dry_run: DryRunOption = True,
     assume_yes: Annotated[
         bool,
         typer.Option(
@@ -1384,13 +1367,7 @@ def remove(
             callback=check_tracker_source,
         ),
     ],
-    dry_run: Annotated[
-        bool,
-        typer.Option(
-            "--dry-run/--no-dry-run",
-            help="Apply changes instead of previewing them.",
-        ),
-    ] = True,
+    dry_run: DryRunOption = True,
     assume_yes: Annotated[
         bool,
         typer.Option(

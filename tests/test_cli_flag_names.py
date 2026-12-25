@@ -1,5 +1,6 @@
-"""One flag name per role across sister commands."""
+"""One flag name per role, and one help text, across sister commands."""
 
+from collections.abc import Iterator
 from typing import Any
 
 import typer
@@ -10,25 +11,38 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
 
 
-def _flags_by_command(
+def _leaf_commands(
     command: Any, path: tuple[str, ...] = ()
-) -> dict[str, set[str]]:
+) -> Iterator[tuple[str, Any]]:
     children = getattr(command, "commands", None)
     if children is None:
-        return {
-            " ".join(path): {
-                flag
-                for param in command.params
-                for flag in (*param.opts, *param.secondary_opts)
-            }
-        }
-    flags: dict[str, set[str]] = {}
+        yield " ".join(path), command
+        return
     for name, child in children.items():
-        flags.update(_flags_by_command(child, (*path, name)))
-    return flags
+        yield from _leaf_commands(child, (*path, name))
 
 
-_FLAGS = _flags_by_command(typer.main.get_command(app))
+_COMMANDS = dict(_leaf_commands(typer.main.get_command(app)))
+_FLAGS = {
+    path: {
+        flag
+        for param in command.params
+        for flag in (*param.opts, *param.secondary_opts)
+    }
+    for path, command in _COMMANDS.items()
+}
+
+
+def test_dry_run_has_one_help_text_on_every_command() -> None:
+    texts = {
+        path: param.help
+        for path, command in _COMMANDS.items()
+        for param in command.params
+        if "--dry-run" in param.opts
+    }
+
+    assert {CLI_COMMAND_PATH[op] for op in MUTATION_RISK} <= set(texts)
+    assert len(set(texts.values())) == 1, texts
 
 
 def test_every_mutation_that_asks_for_confirmation_offers_yes() -> None:
