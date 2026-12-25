@@ -1245,7 +1245,9 @@ qbit-ops torrents import archive.zip --no-dry-run --yes   # actually import
   When not every torrent is imported, the summary reads `INCOMPLETE`
   instead of `APPLIED`. An HTTP refusal is given as its status code,
   without the text of the answer; a connection that was cut or timed out
-  is shown by its error type only.
+  is shown by its error type only. A torrent reported as not imported may
+  still have reached qBittorrent (an add is sent again after a cut
+  connection or a 5xx answer): check `torrents list`.
 - Exit code is non-zero if nothing is importable, an API call fails,
   qBittorrent refuses or leaves pending any torrent of the import, or
   any invalid file was found -- even in dry-run, so a broken input is
@@ -1292,7 +1294,8 @@ qbit-ops torrents add https://example.com/a.torrent --category linux --stopped
   it, `sent` that a URL was handed over and not yet downloaded (check
   `torrents list`), `pending` that it is held, `failed` that it was
   refused, with the HTTP status or error type and never the text of the
-  answer.
+  answer. A `failed` torrent may still have reached qBittorrent (an add is
+  sent again after a cut connection or a 5xx answer): check `torrents list`.
 - Exit code is `1` if a source is invalid, a call fails or a torrent is
   refused or left pending, and `2` if every source is already there.
 

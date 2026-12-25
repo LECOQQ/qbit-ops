@@ -98,7 +98,8 @@ def add_torrents(
 
     qBittorrent receives links as written and fetches them itself. One bad
     source adds nothing. A torrent it already has is not sent again; what
-    a URL holds cannot be checked beforehand.
+    a URL holds cannot be checked beforehand. A failed or refused torrent
+    may still have reached qBittorrent: check `torrents list`.
     """
     validate_format_support(_FORMATS_OF, output_format)
     _refuse_links(save_path, category, tags)

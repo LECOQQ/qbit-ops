@@ -308,6 +308,7 @@ def test_import_refused_by_qbittorrent_says_so_and_exits_non_zero(
     assert result.exit_code == ExitCode.ERROR
     assert "Import incomplete: 0 of 1" in result.stderr
     assert "sample.torrent" in result.stderr
+    assert "torrents list" in result.stderr
 
 
 def test_import_partly_refused_reports_each_status_in_json(
