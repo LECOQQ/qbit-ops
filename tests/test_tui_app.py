@@ -35,11 +35,11 @@ import asyncio
 import json
 import re
 import threading
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from time import sleep
+from time import monotonic, sleep
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -292,6 +292,23 @@ async def _settle(app: QbitOpsTuiApp, pilot: Pilot) -> None:
     """
     await app.workers.wait_for_complete()
     await pilot.pause()
+
+
+async def _wait_for(pilot: Pilot, condition: Callable[[], object]) -> None:
+    deadline = monotonic() + WAIT_TIMEOUT
+    while not condition():
+        assert monotonic() < deadline, "the awaited state never came"
+        await pilot.pause(0.01)
+
+
+async def _press_button(
+    app: QbitOpsTuiApp, pilot: Pilot, selector: str
+) -> None:
+    """Press a button that opens the next window and wait until it has:
+    only then does the read it starts exist, for `_settle` to wait for."""
+    window = app.screen
+    window.query_one(selector, Button).press()
+    await _wait_for(pilot, lambda: app.screen is not window)
 
 
 async def _settle_one(
@@ -4094,8 +4111,7 @@ async def test_the_keys_an_explanation_names_reach_only_that_torrent(
             assert app.controller.state.focused_hash == explained
             return
         assert isinstance(app.screen, ActionsScreen)
-        app.screen.query_one("#actions-reannounce", Button).press()
-        await _settle(app, pilot)
+        await _press_button(app, pilot, "#actions-reannounce")
         await _settle(app, pilot)
 
         assert isinstance(app.screen, PreviewScreen)
@@ -6207,7 +6223,7 @@ async def test_down_from_the_last_preview_button_wraps_to_the_first() -> None:
         await pilot.press("space")
         await pilot.press("a")
         await pilot.pause()
-        app.screen.query_one("#actions-pause", Button).press()
+        await _press_button(app, pilot, "#actions-pause")
         await _settle(app, pilot)
         assert isinstance(app.screen, PreviewScreen)
 
@@ -10559,8 +10575,10 @@ async def test_a_button_pressed_before_f1_closes_its_own_window(
         await pilot.pause()
 
         # The press is handled after the help is up.
-        app.screen.query_one(button, Button).press()
+        window = app.screen
+        window.query_one(button, Button).press()
         app.action_toggle_help()
+        await _wait_for(pilot, lambda: window not in app.screen_stack)
         await _settle(app, pilot)
 
         assert [type(s) for s in app.screen_stack[1:]] == left
