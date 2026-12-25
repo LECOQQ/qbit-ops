@@ -337,7 +337,7 @@ def _split_command(command: str, *, windows: bool) -> list[str]:
             "it cannot be split into words: an open quote or a trailing "
             "backslash."
         ) from None
-    if not arguments or not arguments[0]:
+    if not arguments or not arguments[0].strip():
         raise ConfigError("it names no program.")
     if re.match(r"[A-Za-z_]\w*=", arguments[0]):
         raise ConfigError(
@@ -371,7 +371,8 @@ def _run_password_command(command: str) -> str:
     executable = _find_program(program)
     # Not the current directory, which may be anyone's.
     home = Path.home()
-    folder = home if home.is_dir() else Path(os.path.abspath(os.sep))
+    root = Path(os.path.abspath(os.sep))
+    folder = home if home.is_absolute() and home.is_dir() else root
     try:
         # The user's own command, without a shell, never from a folder's file.
         # nosemgrep
