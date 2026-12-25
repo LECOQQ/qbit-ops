@@ -305,9 +305,9 @@ def restore_backup(
     and never removes a tag or tracker: a field missing from an older
     export is treated as "not captured", not "must be cleared".
 
-    An RSS rule is added only under a name not already there; one there
-    with other settings is reported and left as it is. The feeds,
-    categories and folders a rule cites are not checked.
+    An RSS rule is added only under a name not already there, spaces around
+    it aside; one there with other settings is reported and left as it is.
+    The feeds, categories and folders a rule cites are not checked.
     """
     validate_format_support("backup_restore", output_format)
     try:
