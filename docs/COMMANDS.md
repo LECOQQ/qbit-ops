@@ -183,7 +183,9 @@ qbit-ops tui --small-caps-titles
   and of the TUI (default `5`). It must be a finite, positive number;
   `status --interval` without `--watch` is refused. From `60` seconds,
   `status --watch` reads the torrent list alone, which is lighter and
-  shows the same.
+  shows the same, except the session's wasted total: unavailable there.
+- 🗑️ `status` shows the data discarded since qBittorrent started, as
+  `Wasted this session` (`session.total_wasted_session` in JSON).
 - 🔠 `tui --small-caps-titles` draws window titles in Unicode small
   capitals instead of letter-spaced capitals. It needs a font that
   covers the three Unicode blocks they use (`doctor` reports whether
@@ -368,6 +370,7 @@ SELECT ──► INSPECT ──► PLAN ──► APPLY
 | `--seeds-min` / `--seeds-max` | `3` -- seeders in the swarm, a whole number |
 | `--progress-min` / `--progress-max` | `95%` or a `0`–`1` fraction like `0.95` |
 | `--uploaded-min` / `--uploaded-max` | same size syntax |
+| `--wasted-min` | same size syntax -- downloaded data discarded, listed from qBittorrent 5.2 |
 | `--seeded-for` | `30d` -- seeded for **at least** this long |
 | `--older-than` / `--newer-than` | `90d`, `12h` -- based on when the torrent was added |
 | `--inactive-for` / `--active-within` | `90d`, `24h` -- based on the last byte transferred |
@@ -393,6 +396,22 @@ qbit-ops torrents list --seeds-max 3 --sort seeds
 
 # old, well-seeded elsewhere: previewed, removed only with --no-dry-run
 qbit-ops torrents delete --seeds-min 20 --seeded-for 90d --with-data
+```
+
+**Wasted data** is what qBittorrent downloaded then discarded, as failed
+or duplicate pieces. The torrent list gives it from qBittorrent 5.2.
+Before that, or without a readable value, it is **unavailable**, never
+`0`: no `--wasted-min` bound matches it, and a bound on a server that
+lists none says so.
+`torrents list` shows the `Wasted` column from 140 columns wide, and at
+any width once the list is sorted or filtered on it. `json` and `csv`
+always carry it, as `wasted`, `null` or an empty cell when unavailable.
+`explain torrent` adds an informational finding once it reaches 64 MiB
+and 1% of the size: a possible sign of the disk, the memory, a mounted
+share or peers sending bad pieces, never a verdict.
+
+```bash
+qbit-ops torrents list --wasted-min 1GiB --sort wasted --desc
 ```
 
 **Trackers**
@@ -573,8 +592,8 @@ rows truncated first and reordered after. It never changes what is
 selected: `summary.matched` still counts every match. `--desc` reverses
 the direction and requires `--sort`.
 
-Twelve fields: `name`, `state`, `progress`, `down`, `up`, `ratio`, `seeds`,
-`category`, `size`, `added_on`, `seeding_time`, `freed`.
+Thirteen fields: `name`, `state`, `progress`, `down`, `up`, `ratio`, `seeds`,
+`wasted`, `category`, `size`, `added_on`, `seeding_time`, `freed`.
 
 `freed` is the space `torrents delete --with-data` would free for each
 torrent alone, shown in a `Frees` column: `0 B` when another torrent uses
@@ -603,8 +622,9 @@ depending on `--format`. Sort at the caller instead (`jq`, `column`,
 Without `--sort`, rows are ordered by name. Ties (two torrents sorting
 equal on the chosen field) break by name then hash, so two runs over an
 unmoving library render the same order. A torrent missing the sorted
-measure (`added_on`/`seeding_time` on an older instance, the seeder count
-of a torrent with no tracker) is never treated as zero -- it is grouped
+measure (`added_on`/`seeding_time` on an older instance, the wasted data
+before qBittorrent 5.2, the seeder count of a torrent with no tracker) is
+never treated as zero -- it is grouped
 after every torrent with a real value, at the end regardless of `--desc`.
 
 ### Where the filters work
@@ -941,7 +961,7 @@ command still exits `0`.
 
 | Block | What it measures |
 | --- | --- |
-| `library` | The torrents **currently present** and kept by your selection: count, total/average/largest size, downloaded and uploaded bytes, selection ratio, seeding time total and median, oldest and newest added date. |
+| `library` | The torrents **currently present** and kept by your selection: count, total/average/largest size, downloaded, uploaded and wasted bytes, selection ratio, seeding time total and median, oldest and newest added date. |
 | `instance` | qBittorrent's own **all-time** counters, the ones in the WebUI *Statistics* dialog: total downloaded, total uploaded, global share ratio. They include torrents you have since deleted, and qBittorrent exposes them for the whole instance only. |
 
 > The `instance` block appears **if and only if** the invocation carries
@@ -966,6 +986,10 @@ rule removes the possibility instead of documenting the trap.
 - ❔ A measure qBittorrent never reported is left **out** of its
   aggregate, never counted as `0` or as a 1970 date. Its "unset" marker
   is negative, so counting it would take bytes *away* from a total.
+- 🗑️ A **Wasted** total missing some torrents' value reads
+  `≥ 1.2 GiB (3 without a value)`, and `unavailable` when none has one.
+  Machine output carries `wasted_bytes` (`null` when unavailable) and
+  `wasted_unknown_torrents`.
 - 📀 Size is the same size `--size-min`/`--size-max` filter on, so
   `torrents stats` and `torrents list` always agree.
 - ⏱️ The two halves of **Seeding time** use different units on purpose.
