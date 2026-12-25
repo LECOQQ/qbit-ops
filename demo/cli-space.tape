@@ -3,13 +3,15 @@
 Output demo/output/cli-space.mp4
 
 Source demo/cli-common.tape
-# The preview names every torrent: a taller window than the others.
-Set Height 800
+# The applied screen repeats the preview: the tallest of the four.
+Set Height 1520
 
 Sleep 500ms
-Type `qbit-ops torrents delete --category sonarr --completed \`
+Type `qbit-ops torrents delete \`
 Enter
-Type `  --with-data --verbose`
+Type `  --category sonarr --completed \`
+Enter
+Type `  --with-data`
 Sleep 700ms
 Enter
 Wait+Screen /Frees/
@@ -21,7 +23,9 @@ Hide
 Ctrl+L
 Show
 
-Type `qbit-ops torrents delete --category sonarr --completed \`
+Type `qbit-ops torrents delete \`
+Enter
+Type `  --category sonarr --completed \`
 Enter
 Type `  --with-data --no-dry-run`
 Sleep 700ms

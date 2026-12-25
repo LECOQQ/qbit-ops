@@ -3,13 +3,16 @@
 Output demo/output/cli-tracker.mp4
 
 Source demo/cli-common.tape
+Set Height 1140
 
 Sleep 500ms
 Type `qbit-ops trackers replace \`
 Enter
 Type `  --source tracker-mirror.example:6969 \`
 Enter
-Type `  --target "http://tracker-new.example:6969/announce"`
+Type `  --target \`
+Enter
+Type `  "http://tracker-new.example:6969/announce"`
 Sleep 700ms
 Enter
 Wait+Screen /PREVIEW/
@@ -25,7 +28,9 @@ Type `qbit-ops trackers replace \`
 Enter
 Type `  --source tracker-mirror.example:6969 \`
 Enter
-Type `  --target "http://tracker-new.example:6969/announce" \`
+Type `  --target \`
+Enter
+Type `  "http://tracker-new.example:6969/announce" \`
 Enter
 Type `  --no-dry-run`
 Sleep 500ms
