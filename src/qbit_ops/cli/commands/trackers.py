@@ -605,9 +605,13 @@ def trackers_status_command(
     Aggregates into stable, redacted tracker identities (`host` or
     `host:port` -- never a full announce URL or passkey) and reports
     torrent/endpoint counts and health per identity. Filters use the
-    same vocabulary as `torrents list`. The exit code reflects overall
-    health: 0 healthy, 1 warning, 2 critical, 3 unavailable, 4 invalid
-    usage.
+    same vocabulary as `torrents list`.
+
+    Exit code: 0 healthy, 1 warning, 2 critical, 3 when torrents
+    matched but none of their tracker lists could be read. A failed
+    command, such as an unreachable instance or a refused login, exits
+    1 too; a rejected filter or option, or a configuration error,
+    exits 4.
     """
     validate_format_support("trackers_status", output_format)
     try:

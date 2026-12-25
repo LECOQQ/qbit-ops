@@ -273,7 +273,8 @@ def register(app: typer.Typer) -> None:
                 "--format",
                 help=(
                     "Output format. bar, waybar and xbar print one short "
-                    "status for a bar and always exit 0."
+                    "status for a bar and exit 0 whatever the health, "
+                    "offline included."
                 ),
             ),
         ] = StatusFormat.table,

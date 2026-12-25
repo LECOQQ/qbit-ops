@@ -96,8 +96,8 @@ def register(app: typer.Typer) -> None:
         independently: a failed prerequisite produces `skipped`
         downstream checks instead of aborting the report. Unlike other
         commands, a configuration/connection/authentication failure here
-        is not fatal -- it becomes a `fail`/`warning` check, and the
-        exit code reflects `report.overall_status`.
+        is not fatal -- it becomes a `fail`/`warning` check. The exit
+        code follows the worst check: 0 pass, 1 warning, 2 failure.
         """
         validate_format_support("doctor", output_format)
         enabled = rendering.progress_enabled(

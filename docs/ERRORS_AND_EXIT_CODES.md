@@ -16,11 +16,16 @@ Fatal command errors are written to **stderr**. Successful or operational report
 | 4 | 🚫 invalid qbit-ops usage or configuration |
 | 70 | 💥 unexpected internal qbit-ops error |
 
-Exact meanings vary for health-style commands such as `status`, `doctor`, `trackers status`, and `explain`. Use the command's `--help` and structured output when scripting.
+The health-style commands give these codes their own meanings. Read the structured output too when scripting.
+
+- `status`: `0` healthy, `1` warning, `2` critical, `3` unreachable instance, refused login or unreadable answer, `4` configuration error or rejected option. `--watch` does not report health: it exits `0` on `Ctrl+C`.
+- `doctor`: `0` no warning or failed check, `1` a warning, `2` a failed check, a configuration or connection failure included.
+- `trackers status`: `0` healthy, `1` warning or failed command, `2` critical, `3` torrents matched but none of their tracker lists could be read, `4` rejected filter or option, or configuration error.
+- `explain`: `0` info, `1` warning, unknown or failed command, `2` critical, `3` nothing to explain (no such torrent, or no observation for the tracker), `4` configuration error.
 
 A command line that does not parse (unknown option or subcommand, missing argument or value, a value the parser rejects such as `--limit abc` or a `--format` name that does not exist) exits `4` on every command, so it never reads as a `2`. A duration, size or rate too large to represent exits `4` too. So does a `--tracker`, `--exclude-tracker`, `--source` or `--target` value that names no readable host (blank, `/x`, `host:abc`, an unclosed IPv6 bracket), before any request and without repeating it; `trackers replace-passkey` still exits `1` on a `{passkey}` template it cannot read.
 
-A value that the command checks itself exits `1`: for example `--state zzz`, `--sort zzz`, `--tracker-health zzz`, `--older-than zzz`, `--size-min zzz`, or an existing format that the command does not offer.
+A value that the command checks itself exits `1`: for example `--state zzz`, `--sort zzz`, `--tracker-health zzz`, `--older-than zzz`, `--size-min zzz`, or an existing format that the command does not offer. `status` and `trackers status` exit `4` for such a value instead.
 
 `--hashes-from` stops before any change. It exits `4` when the list cannot be read (missing or unreadable file, over 16 MiB, not UTF-8, a terminal on standard input or a non-blocking one with nothing ready before the end of the list), `2` when a line matches no torrent, and `1` when the list holds no hash, a line is not a hash or matches several torrents, another selector comes with it, or standard input is asked to also carry a passkey or to apply without `--yes`.
 
