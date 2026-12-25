@@ -487,13 +487,13 @@ def _run_password_command(command: str) -> str:
             daemon=True,
         ).start()
         if not done.wait(_COMMAND_TIMEOUT_SECONDS):
-            raise subprocess.TimeoutExpired(program, _COMMAND_TIMEOUT_SECONDS)
+            raise TimeoutError
         if _leaving:
             raise ConfigError(f"{program} was stopped: qbit-ops is quitting.")
         if len(output) > _COMMAND_OUTPUT_LIMIT:
             raise ConfigError(f"{program} printed more than 64 KiB.")
         process.wait(max(0, deadline - time.monotonic()))
-    except subprocess.TimeoutExpired:
+    except (TimeoutError, subprocess.TimeoutExpired):
         raise ConfigError(
             f"{program} did not finish within {_COMMAND_TIMEOUT_SECONDS} "
             "seconds."
