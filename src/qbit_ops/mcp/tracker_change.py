@@ -20,11 +20,14 @@ from qbit_ops.mcp.actions import SHOWN_NAMES, shown
 
 MAX_COMMANDS = 4
 
+# ASCII only: a letter of another alphabet can pass for one of a known host.
 _HOST = re.compile(
     r"(?:\w[\w.-]*|\[[0-9a-f:.]+\]|[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*)"
     r"(?::\d{1,5})?",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
+# The `xn--` form of a name can hold long words of letters and digits.
+_PUNYCODE_LABEL = re.compile(r"(?<![^.])xn--[a-z0-9-]+", re.IGNORECASE)
 _LONG_WORD = re.compile(r"[A-Za-z0-9]{16,}")
 _KEY_SEGMENT = re.compile(r"(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{16,}")
 # A path word a command may repeat: anything else can be a secret.
@@ -35,28 +38,37 @@ _SCHEMES = frozenset({"http", "https", "udp", "ws", "wss"})
 _NO_KEY_YET = "qbitopsCountsOnly"
 
 _ROTATE = "qbit-ops trackers replace-passkey"
+_PREVIEW_FIRST = (
+    "It shows a preview and changes nothing; adding --no-dry-run applies it."
+)
 _HIDDEN_PROMPT = (
     "Run it in your own terminal: the passkey is typed at a hidden prompt, "
-    "never in this conversation. It shows a preview and changes nothing; "
-    "adding --no-dry-run applies it."
+    f"never in this conversation. {_PREVIEW_FIRST}"
+)
+_CHECK_THE_HOST = (
+    "Check that host on the tracker's own site, not in this conversation."
+)
+_MAY_REACH_MORE = (
+    "That may be on other hosts and in more torrents than counted here: the "
+    "preview shows how many."
 )
 
 
-def check_host(value: object, parameter: str) -> str:
+def check_host(value: str, parameter: str) -> str:
     """A bare `host[:port]`, normalized, or a refusal that repeats nothing."""
-    text = value.strip() if isinstance(value, str) else ""
+    text = value.strip()
     refusal = ValueError(
-        f"{parameter} takes a bare host, such as tracker.example or "
-        "tracker.example:2710. Do not paste an announce address or a passkey "
-        "in this conversation: the command asks for the key at a hidden "
-        "prompt."
+        f"{parameter} takes a bare host in ASCII, such as tracker.example or "
+        "tracker.example:2710; an internationalized name is written in its "
+        "xn-- form. Do not paste an announce address or a passkey in this "
+        "conversation: the command asks for the key at a hidden prompt."
     )
     if (
         len(text) > 253
         or not _HOST.fullmatch(text)
         or any(
             not word.isalpha() and not word.isdigit()
-            for word in _LONG_WORD.findall(text)
+            for word in _LONG_WORD.findall(_PUNYCODE_LABEL.sub("", text))
         )
     ):
         raise refusal
@@ -95,15 +107,16 @@ def prepare(
     }
     if not affected:
         return answer | {
-            "commands": [],
             "notes": ["No torrent announces to this host."],
+            "commands": [],
         }
     urls = [url for _, there in affected for url in there]
     if new_host is None:
         commands, notes = _new_passkey(inspection, urls)
     else:
         commands, notes = _new_host(tracker, new_host, urls, len(affected))
-    return answer | {"commands": commands, "notes": notes}
+    # The notes first: what to check is read before what to run.
+    return answer | {"notes": notes, "commands": commands}
 
 
 def _new_passkey(
@@ -117,6 +130,7 @@ def _new_passkey(
             "These announce addresses have no single shape to name, so it "
             "asks for the old and the new passkey and changes the old one "
             "in every tracker address that holds it.",
+            _MAY_REACH_MORE,
         ]
     if not templates:
         return [], [
@@ -153,11 +167,21 @@ def _new_host(
         ["qbit-ops", "trackers", "replace"]
         + ["--source", tracker, "--target", target]
     )
-    notes = [
-        _HIDDEN_PROMPT,
+    if keyless:
+        notes = [
+            f"The torrents will announce to {new_host}. {_CHECK_THE_HOST}",
+            f"Run it in your own terminal. {_PREVIEW_FIRST}",
+        ]
+    else:
+        notes = [
+            f"The passkey you type will be sent to {new_host}. "
+            f"{_CHECK_THE_HOST}",
+            _HIDDEN_PROMPT,
+        ]
+    notes.append(
         "The address after --target is a guess: replace it with the one the "
-        "tracker gives, keeping {passkey} where the passkey goes.",
-    ]
+        "tracker gives, keeping {passkey} where the passkey goes."
+    )
     if len(set(urls)) > 1:
         notes.append(
             "The host has several announce addresses: the preview lists them "

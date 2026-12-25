@@ -548,11 +548,12 @@ def test_an_mcp_change_reads_the_library_once_on_each_side(
         None,
     )
 
-    planned = mcp_actions.plan(client, request)
+    _, planned = mcp_actions.plan(client, request)
     preview_calls = [name for name, _, _ in client.calls]
     client.calls.clear()
     mcp_actions.count_listed(client, planned)
-    mcp_actions.apply(client, planned)
+    refusals: list[object] = []
+    mcp_actions.apply(client, planned, refusals.append)
 
     assert len(planned.changes) == torrents
     assert preview_calls == ["torrents_info"]

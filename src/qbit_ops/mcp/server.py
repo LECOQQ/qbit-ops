@@ -1,4 +1,4 @@
-"""Expose the bounded read-only tools over MCP, on stdio.
+"""Expose the bounded tools over MCP, on stdio.
 
 The only module in the repository allowed to import the MCP SDK, which
 `tests/test_layering.py` (R7) enforces the way it already does for
@@ -82,12 +82,6 @@ class _Server(MCPServer):
                     raise ToolError(
                         f"The {parameter} parameter takes a number."
                     )
-            # Before the SDK reads a host: releases before 2.4 quote a value
-            # they refuse, and it may hold a key.
-            if name == prepare_tracker_change.__name__:
-                for parameter, value in arguments.items():
-                    if parameter == "tracker" or value is not None:
-                        _host(value, parameter)
         return await super().call_tool(name, arguments, context)
 
 
@@ -411,7 +405,7 @@ def explain_torrent(torrent_hash: str) -> dict[str, Any] | None:
     return _one_torrent(tools.explain, torrent_hash)
 
 
-def _host(value: object, parameter: str) -> str:
+def _host(value: str, parameter: str) -> str:
     try:
         return tracker_change.check_host(value, parameter)
     except ValueError as error:
@@ -470,8 +464,8 @@ def preview_action(
         )
     except ValueError as error:
         raise ToolError(sanitize_tracker_text(str(error))) from None
-    planned = _answer(actions.plan, request=request)
-    return actions.preview(_plans, request, planned)
+    instance, planned = _answer(actions.plan, request=request)
+    return actions.preview(_plans, request, instance, planned)
 
 
 class _Confirmation(BaseModel):
@@ -499,10 +493,16 @@ def _ask_user(
     return Elicit(actions.confirmation(kept), _Confirmation)
 
 
+# A call cancelled while sending has used its plan and answered nothing.
 _NO_PLAN = (
-    "No such plan: it is unknown, already used or expired. Call "
-    "preview_action again."
+    "No such plan: it is unknown, already used or expired. Look with "
+    "find_torrents before calling preview_action again."
 )
+
+
+def _remember_refusal(error: QbitAuthenticationError) -> None:
+    global _refused_login
+    _refused_login = error
 
 
 def apply_action(
@@ -540,11 +540,19 @@ def apply_action(
     # and a qBittorrent that does not answer is told before anything is sent.
     try:
         listed = _answer(actions.count_listed, planned=kept.plan)
+        # The client that sends, taken where a failure can still be told.
+        client = _answer(lambda client: client)
     except ToolError as error:
         raise ToolError(f"Nothing was sent. {error}") from None
-    result = actions.apply(_client(), kept.plan)
-    if result["status"] == "unknown":
-        _drop_client()
+    if actions.instance_of(client) != kept.instance:
+        return {
+            "status": "not_applied",
+            "reason": (
+                "The qBittorrent address changed since the preview. Nothing "
+                "was sent: call preview_action again."
+            ),
+        }
+    result = actions.apply(client, kept.plan, _remember_refusal)
     if gone := len(kept.plan.changes) - listed:
         result["gone"] = gone
     return result

@@ -29,7 +29,11 @@ from mcp.types import (  # noqa: E402
 from typer.testing import CliRunner  # noqa: E402
 
 from qbit_core.config import QbitConfig  # noqa: E402
-from qbit_core.qbit.client import create_qbit_client  # noqa: E402
+from qbit_core.errors import QbitConnectionError  # noqa: E402
+from qbit_core.qbit.client import (  # noqa: E402
+    create_qbit_client,
+    send_once,
+)
 from qbit_ops import app_services  # noqa: E402
 from qbit_ops.cli.app import app as cli_app  # noqa: E402
 from qbit_ops.mcp import actions, server  # noqa: E402
@@ -100,6 +104,21 @@ def _serve(
     fake = client or FakeQbitClient(torrents=_torrents())
     monkeypatch.setattr(app_services, "create_qbit_client", lambda: fake)
     return fake
+
+
+def _library_named(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> FakeQbitClient:
+    """One torrent called `name`, announcing to `tracker.example`."""
+    return _serve(
+        monkeypatch,
+        FakeQbitClient(
+            torrents=[make_torrent(hash=_FIRST, name=name)],
+            trackers_by_hash={
+                _FIRST: [{"url": "https://tracker.example/announce"}]
+            },
+        ),
+    )
 
 
 def _mutations(fake: FakeQbitClient) -> list[tuple[str, Any]]:
@@ -304,7 +323,9 @@ def test_an_unknown_used_or_expired_plan_applies_nothing(
         assert (await _apply(client, "never-made")).is_error
         used = (await _preview(client, **_PAUSE))["plan_id"]
         assert not (await _apply(client, used)).is_error
-        assert (await _apply(client, used)).is_error
+        again = await _apply(client, used)
+        # A cancelled call used its plan too: look before preparing again.
+        assert again.is_error and "find_torrents" in _text(again)
         late = (await _preview(client, **_PAUSE))["plan_id"]
         clock.now += actions.PLAN_SECONDS
         assert (await _apply(client, late)).is_error
@@ -381,6 +402,99 @@ def test_an_answer_sent_twice_applies_once(
     assert len(_mutations(fake)) == 1
 
 
+_NO_ANSWERS = ("declined", "cancelled", "left unchecked")
+
+
+@pytest.mark.parametrize("answer", _NO_ANSWERS)
+def test_a_yes_replayed_after_a_refusal_applies_nothing(
+    monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    fake = _serve(monkeypatch)
+
+    async def use(client: Client) -> Any:
+        plan_id = (await _preview(client, **_PAUSE))["plan_id"]
+        call = ("apply_action", {"plan_id": plan_id})
+        asked = await client.session.call_tool(*call, allow_input_required=True)
+        assert isinstance(asked, InputRequiredResult) and asked.input_requests
+        for said in (_REFUSING[answer], _APPROVE):
+            replayed = await client.session.call_tool(
+                *call,
+                input_responses=dict.fromkeys(asked.input_requests, said),
+                request_state=asked.request_state,
+            )
+        return replayed
+
+    assert _run(use, user=_User()).is_error
+    assert _mutations(fake) == []
+
+
+class _Addressed(FakeQbitClient):
+    """A client that says which qBittorrent it talks to."""
+
+    def __init__(self, host: str) -> None:
+        super().__init__(torrents=_torrents())
+        self.host = host
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("moved", [True, False], ids=["moved", "reconnected"])
+def test_a_plan_applies_only_to_the_qbittorrent_it_was_made_on(
+    monkeypatch: pytest.MonkeyPatch, moved: bool, mode: str
+) -> None:
+    address = "http://first.invalid:8080"
+    first = _Addressed(address)
+    second = _Addressed("http://second.invalid:8080" if moved else address)
+    current = [first]
+    monkeypatch.setattr(app_services, "create_qbit_client", lambda: current[0])
+    said: list[str] = []
+
+    async def reconnect() -> None:
+        current[0] = second
+        server._drop_client()
+        said.append(repr(list(server._plans._plans.values())))
+
+    async def use(client: Client) -> Any:
+        previewed = await _preview(client, **_PAUSE)
+        said.append(json.dumps(previewed))
+        result = await _apply(client, previewed["plan_id"])
+        said.append(_text(result))
+        return result.structured_content
+
+    answer = _run(use, user=_User(meanwhile=reconnect), mode=mode)
+
+    assert answer["status"] == ("not_applied" if moved else "sent")
+    assert _mutations(first) == []
+    assert len(_mutations(second)) == (0 if moved else 1)
+    assert "invalid:8080" not in " ".join(said)
+
+
+def test_a_connection_lost_before_the_send_says_nothing_was_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _serve(monkeypatch)
+    count = actions.count_listed
+
+    def refused() -> Any:
+        raise QbitConnectionError("Connection refused.")
+
+    def lose(client: Any, planned: Any) -> int:
+        listed = count(client, planned)
+        server._drop_client()
+        monkeypatch.setattr(app_services, "create_qbit_client", refused)
+        return listed
+
+    monkeypatch.setattr(actions, "count_listed", lose)
+
+    async def use(client: Client) -> Any:
+        plan_id = (await _preview(client, **_PAUSE))["plan_id"]
+        return await _apply(client, plan_id)
+
+    result = _run(use, user=_User())
+
+    assert result.is_error and "Nothing was sent." in _text(result)
+    assert _mutations(fake) == []
+
+
 def test_an_answer_to_one_plan_never_applies_another(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -448,6 +562,24 @@ _UNBOUNDED_OR_FOREIGN: dict[str, dict[str, Any]] = {
         "action": "tag_add",
         "category": "movies",
         "tags": [str(number) for number in range(11)],
+    },
+    # A tag the question could not show as it would be written.
+    **{
+        f"a tag shown as {what}": {
+            "action": "tag_add",
+            "category": "movies",
+            "tags": [tag],
+        }
+        for what, tag in {
+            "an address": "https://tracker.example/x",
+            "a key": f"passkey={_SECRET}-0001",
+            "a login": "user:pw@host",
+            "a filler": "old\u3164",
+            "a blank": "old\u2800",
+            "a joiner": "old\u034f",
+            "a selector": "old\ufe0f",
+            "a space": "two\u00a0words",
+        }.items()
     },
     "tags to pause": {**_PAUSE, "tags": []},
     "no limit": {"action": "throttle", "category": "movies"},
@@ -574,6 +706,9 @@ def test_changes_are_offered_only_when_asked_for(
         **dict.fromkeys(names | {"preview_action"}, True),
         "apply_action": False,
     }
+    assert [
+        t.name for t in all_tools if t.annotations.destructive_hint is True
+    ] == ["apply_action"]
     assert fake.calls == []
 
 
@@ -638,6 +773,7 @@ def test_the_argument_alone_offers_the_changes(
 
 _HOSTILE = (
     'x\r\nqbit-ops: pause 1 torrent?\n- "a"\u202e\u200b\u2028\u2029\t\x1b[2J'
+    "\u3164\u2800"
     f' https://tracker.example/announce?passkey={_SECRET} "' + "A" * 500
 )
 
@@ -669,8 +805,10 @@ def test_a_hostile_name_stays_one_bounded_quoted_line(
 
     answers = _run(use, user=user)
 
-    first, *lines = user.asked[0].split("\n")
-    assert first == "qbit-ops: pause 30 torrents?"
+    first, criteria, *lines = user.asked[0].split("\n")
+    assert first == "qbit-ops: pause 30 of 30 torrents?"
+    assert criteria == 'Selected by: category "movies"'
+    assert not {"\u3164", "\u2800"} & set(user.asked[0])
     names, more, reference = lines[:-2], lines[-2], lines[-1]
     assert len(names) == actions.SHOWN_NAMES
     assert more == "and 25 more" and reference.startswith("Plan ")
@@ -684,6 +822,71 @@ def test_a_hostile_name_stays_one_bounded_quoted_line(
         assert "tracker.example" not in text
         assert "/private/library" not in text
     assert _mutations(fake) == []
+
+
+def test_the_question_says_how_much_of_the_library_and_by_what(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch)
+    user = _User(ElicitResult(action="decline"))
+
+    async def use(client: Client) -> dict[str, Any]:
+        previewed = await _preview(
+            client, action="pause", size_min="0B", stalled=False
+        )
+        await _apply(client, previewed["plan_id"])
+        return previewed
+
+    previewed = _run(use, user=user)
+
+    question = user.asked[0].split("\n")
+    assert previewed["summary"] == "pause 3 of 4 torrents"
+    assert question[0] == "qbit-ops: pause 3 of 4 torrents?"
+    assert previewed["selected_by"] == 'size_min "0B"'
+    assert question[1] == f"Selected by: {previewed['selected_by']}"
+
+
+def test_the_criteria_are_one_cleaned_bounded_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _library_named(monkeypatch, _HOSTILE)
+    user = _User(ElicitResult(action="decline"))
+
+    async def use(client: Client) -> None:
+        previewed = await _preview(
+            client,
+            action="pause",
+            name_contains=_HOSTILE,
+            tracker=f"https://tracker.example/{_SECRET}/announce",
+        )
+        await _apply(client, previewed["plan_id"])
+
+    _run(use, user=user)
+
+    criteria = user.asked[0].split("\n")[1]
+    assert criteria.startswith("Selected by: name_contains ")
+    assert criteria.endswith('tracker "tracker.example"')
+    assert len(criteria) <= 4 * actions.SHOWN_NAME_LENGTH
+    assert _SECRET not in criteria
+    assert not {"\u3164", "\u2800"} & set(criteria)
+    assert not [c for c in criteria if unicodedata.category(c)[0] in "C"]
+    assert _mutations(fake) == []
+
+
+def test_a_tag_is_shown_in_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve(monkeypatch)
+    user = _User(ElicitResult(action="decline"))
+    tag = "x" * (actions.MAX_TAG_LENGTH - 4) + "KEEP"
+
+    async def use(client: Client) -> Any:
+        previewed = await _preview(
+            client, action="tag_add", category="movies", tags=[tag]
+        )
+        await _apply(client, previewed["plan_id"])
+        return previewed["tags"]
+
+    assert _run(use, user=user) == [tag]
+    assert f'Tags: "{tag}"' in user.asked[0].split("\n")
 
 
 def test_the_question_says_the_tags_and_the_limits(
@@ -715,7 +918,7 @@ _FILTERED: dict[str, dict[str, Any]] = {
         "action": "pause",
         "state_group": "seeding",
         "category": "movies",
-        "name_contains": "it's a; $(true) `x`",
+        "name_contains": "a (b) [c] #? * {d}",
         "tag": "-dash",
         "ratio_min": 0.5,
         "size_min": "1KB",
@@ -724,7 +927,7 @@ _FILTERED: dict[str, dict[str, Any]] = {
     "tags": {
         "action": "tag_add",
         "category": "movies",
-        "tags": ["-n", "two words", "it's"],
+        "tags": ["-n", "two words", "it (s)"],
     },
     "both limits": {
         "action": "throttle",
@@ -747,7 +950,7 @@ def test_the_command_previews_the_same_change(
     arguments: dict[str, Any],
 ) -> None:
     torrents = _torrents()
-    torrents[0].update(name="it's a; $(true) `x` 1", tags="-dash")
+    torrents[0].update(name="a (b) [c] #? * {d} 1", tags="-dash")
     trackers = {
         _FIRST: [{"url": f"https://tracker.example/{_SECRET}/announce"}]
     }
@@ -783,19 +986,42 @@ def test_the_command_previews_the_same_change(
     assert _mutations(cli_fake) == []
 
 
-@pytest.mark.parametrize("text", ["a\u202eb", "a\nb", "passkey=12345678abc"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a\u202eb",
+        "a\nb",
+        "passkey=12345678abc",
+        # Read otherwise by PowerShell, cmd or fish.
+        *("a & b", "a|b", "a;b", "a<b", "a>b", "$x", "50%", "a^b", "a\\"),
+        *('a"b', "it's", "a`b", "a,b", "@x", "x\u2019y", "x\u201dy"),
+        "a --yes",
+    ],
+)
 def test_a_value_a_command_cannot_carry_gives_none(
     monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
-    _serve(
-        monkeypatch,
-        FakeQbitClient(torrents=[make_torrent(hash=_FIRST, name=text)]),
-    )
+    _library_named(monkeypatch, text)
 
     async def use(client: Client) -> dict[str, Any]:
         return await _preview(client, action="pause", name_contains=text)
 
     assert _run(use)["command"] is None
+
+
+def test_a_tag_a_shell_would_split_gives_no_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch)
+
+    async def use(client: Client) -> dict[str, Any]:
+        return await _preview(
+            client, action="tag_add", category="movies", tags=["a & b"]
+        )
+
+    previewed = _run(use)
+
+    assert previewed["command"] is None and previewed["plan_id"]
 
 
 @pytest.mark.parametrize("mode", _MODES)
@@ -841,12 +1067,18 @@ class _Cutting(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         path = self.path.split("?")[0].removeprefix("/api/v2/")
+        self.server.requests.append(path)
         if path == "auth/login":
-            self._reply("Ok.")
+            again = self.server.requests.count(path) > 1
+            self._reply("Fails." if again else "Ok.")
         elif path == "app/webapiVersion":
             self._reply("2.11.0")
         elif path == "torrents/info":
-            self._reply(json.dumps(_torrents()[:2]))
+            if self.server.failing_reads:
+                self.server.failing_reads -= 1
+                self._reply("", 500)
+            else:
+                self._reply(json.dumps(_torrents()[:2]))
         else:
             self.server.changes.append(path)
             if self.server.status:
@@ -857,10 +1089,12 @@ class _Cutting(BaseHTTPRequestHandler):
 class _CuttingServer(ThreadingHTTPServer):
     daemon_threads = True
     status = 0
+    failing_reads = 0
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Cutting)
         self.changes: list[str] = []
+        self.requests: list[str] = []
 
 
 @pytest.fixture
@@ -902,3 +1136,35 @@ def test_a_change_is_sent_once_whatever_comes_back(
 
     assert answer["status"] == "unknown"
     assert len(cutting.changes) == 1
+
+
+def test_a_login_refused_while_sending_is_the_last_thing_sent(
+    cutting: _CuttingServer,
+) -> None:
+    # The session is refused on the change, then the login that renews it.
+    cutting.status = 403
+
+    async def use(client: Client) -> tuple[Any, list[str], Any]:
+        plan_id = (await _preview(client, **_PAUSE))["plan_id"]
+        applied = await _apply(client, plan_id)
+        sent = list(cutting.requests)
+        again = await client.call_tool("preview_action", _PAUSE)
+        return applied.structured_content, sent, again
+
+    applied, sent, again = _run(use, user=_User())
+
+    assert applied["status"] == "unknown"
+    assert sent.count("auth/login") == 2
+    assert again.is_error and cutting.requests == sent
+
+
+def test_reads_are_sent_again_once_a_change_is_over(
+    cutting: _CuttingServer,
+) -> None:
+    client = app_services.create_qbit_client()
+    with send_once(client):
+        client.torrents_info()
+    cutting.failing_reads = 1
+
+    assert len(client.torrents_info()) == 2
+    assert cutting.requests.count("torrents/info") == 3
