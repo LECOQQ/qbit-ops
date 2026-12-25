@@ -2131,6 +2131,12 @@ class QbitOpsTuiApp(App[None]):
             return
 
         if self._testing_connection():
+            # No settings held: the try under way is one the form was left on.
+            if self._setup_config is None:
+                screen.show_message(
+                    "An earlier connection test is still running. "
+                    "Try again once it has ended."
+                )
             return
 
         self._setup_config = config
