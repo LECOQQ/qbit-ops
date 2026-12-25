@@ -559,6 +559,9 @@ def print_summary(rows: dict[str, Any], title: str = "Summary") -> None:
 # From this width on, a hash is kept on one line; below it, it folds as the
 # other columns give way.
 _WHOLE_HASH_MIN_WIDTH = 80
+
+# Below it, one more column would cut the values already shown.
+_SEEDS_COLUMN_MIN_WIDTH = 120
 # A shorter name or text no longer says what it names: a table drops its
 # borders before the name gets there.
 _READABLE_TEXT_WIDTH = 10
@@ -1461,6 +1464,7 @@ def print_torrent_selection(
     tracker_counts: Mapping[str, int] | None = None,
     limit: int = 0,
     freed: FreedEstimate | None = None,
+    sorted_by_seeds: bool = False,
 ) -> None:
     """Print a torrent selection, one shared shape for every filter.
 
@@ -1477,6 +1481,9 @@ def print_torrent_selection(
 
     `freed` adds the table column `Frees`, and under the table why a shown
     value is unknown.
+
+    The table column `Seeds` needs a wide terminal, unless the selection
+    is sorted or filtered on it. Machine formats always carry the count.
     """
     inspected = tracker_counts is not None
     matched = selection.matched
@@ -1538,10 +1545,17 @@ def print_torrent_selection(
             _torrent_audit_row(torrent, include_tracker_count=inspected)
             for torrent in torrents
         ]
-        columns.append("Seeds")
-        for row, torrent in zip(rows, torrents, strict=True):
-            seeds = torrent["swarm_seeds"]
-            row.append(UNKNOWN_METRIC_LABEL if seeds is None else str(seeds))
+        if (
+            sorted_by_seeds
+            or not filters.swarm_seeds.is_unset
+            or console.width >= _SEEDS_COLUMN_MIN_WIDTH
+        ):
+            columns.append("Seeds")
+            for row, torrent in zip(rows, torrents, strict=True):
+                seeds = torrent["swarm_seeds"]
+                row.append(
+                    UNKNOWN_METRIC_LABEL if seeds is None else str(seeds)
+                )
         if freed is not None:
             columns.append("Frees")
             keys = [torrent["hash"].lower() for torrent in torrents]

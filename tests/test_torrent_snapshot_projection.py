@@ -78,7 +78,7 @@ FIELD_PROJECTIONS: dict[str, frozenset[str]] = {
     "has_metadata": frozenset(),
     "connected_seeds": frozenset(),
     "connected_leechers": frozenset(),
-    "swarm_seeds": frozenset(),
+    "swarm_seeds": frozenset({CLI_LIST}),
     "swarm_leechers": frozenset(),
     "queue_position": frozenset(),
     "seen_complete_at": frozenset(),

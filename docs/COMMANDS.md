@@ -374,8 +374,10 @@ SELECT ──► INSPECT ──► PLAN ──► APPLY
 The seeder count is what the trackers last reported, not a live count of
 the swarm. A torrent with no report yet is **unknown**: it matches neither
 `--seeds-min` nor `--seeds-max`, so it is never selected as rare.
-`torrents list` shows it in the `Seeds` column (`swarm_seeds` in `json`
-and `csv`), and prints `unknown`, `null` or an empty cell.
+`torrents list` shows it in the `Seeds` column from 120 columns wide, and
+at any width once the list is sorted or filtered on seeds. `json` and `csv`
+always carry it, as `swarm_seeds`. Unknown prints as `unknown`, `null` or an
+empty cell.
 
 ```bash
 # the torrents few others still seed

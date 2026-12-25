@@ -629,6 +629,9 @@ def list_qbit_torrents(
             tracker_counts=tracker_counts,
             limit=limit,
             freed=freed,
+            sorted_by_seeds=bool(
+                resolved_sort and resolved_sort[0] is TorrentSortField.SEEDS
+            ),
         )
     if not filters.is_empty:
         exit_if_no_targeted_matches(len(selection.matched))
