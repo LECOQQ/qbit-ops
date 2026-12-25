@@ -2197,3 +2197,36 @@ def test_cancelled_before_dispatch_never_reports_success() -> None:
     assert outcome.cancelled_before_dispatch is True
     assert outcome.error_category is None
     assert "submitted for" not in _format_result_text(outcome)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "host_check_named"),
+    [
+        (qbittorrentapi.Unauthorized401Error, True),
+        (qbittorrentapi.Forbidden403Error, False),
+    ],
+)
+def test_the_refused_request_screen_names_the_host_check_on_a_401_only(
+    refusal: type[Exception], host_check_named: bool
+) -> None:
+    from qbit_core.features.torrents import build_bulk_action_plan_from_snapshot
+
+    plan = build_bulk_action_plan_from_snapshot(
+        [make_torrent(hash=HASH_A, name="Alpha", state="downloading")],
+        "pause",
+        (HASH_A,),
+    )
+    category, message = _classify_mutation_error(refusal("server words"))
+    outcome = MutationUiResult.from_plan(
+        plan,
+        MutationStatus.CANCELLED,
+        operation_id=1,
+        error_category=category,
+        error_message=message,
+    )
+
+    text = _format_result_text(outcome)
+
+    assert "Authentication failed" in text
+    assert ("Host header" in text) is host_check_named
+    assert "server words" not in text
