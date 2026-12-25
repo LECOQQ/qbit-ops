@@ -5,6 +5,10 @@ Output demo/output/cli-tracker.mp4
 Source demo/cli-common.tape
 Set Height 1140
 
+Hide
+Source demo/guard.tape
+Show
+
 Sleep 500ms
 Type `qbit-ops trackers replace \`
 Enter

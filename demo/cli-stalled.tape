@@ -4,6 +4,10 @@ Output demo/output/cli-stalled.mp4
 
 Source demo/cli-common.tape
 
+Hide
+Source demo/guard.tape
+Show
+
 Sleep 500ms
 Type "qbit-ops explain torrent --hash 4275d26c"
 Sleep 700ms

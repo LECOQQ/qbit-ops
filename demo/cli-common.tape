@@ -3,9 +3,9 @@
 #
 # One story per tape, read on a phone as much as on a desktop: about fifty
 # columns and a large font, so the text stays legible in a video 390 pixels
-# wide. Each tape sets the height of its longest screen. The Makefile puts
-# `qbit-ops` on PATH and points it at the demo instance, so a tape types
-# only the commands a reader would.
+# wide. Each tape sets the height of its longest screen, then sources
+# `demo/guard.tape` under `Hide`, which points `qbit-ops` at the demo
+# instance, so what it shows is only the commands a reader would type.
 Set Shell "bash"
 Set FontSize 30
 Set Width 1080

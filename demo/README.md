@@ -15,7 +15,9 @@ so the Overview's Trackers window has a list rather than nothing.
 
 - Docker with the `compose` plugin
 - Poetry (`make install` already sets up the project)
-- [VHS](https://github.com/charmbracelet/vhs) -- optional, only for `make demo-record`
+- [VHS](https://github.com/charmbracelet/vhs), with the `ttyd` and `ffmpeg`
+  it needs -- optional, only for `make demo-record` and
+  `make demo-record-cli`, which also runs `ffmpeg` itself
 - `beautify` -- optional, only for `make demo-beautify`; it is a separate
   local tool, and the target says where to install it from if it is missing
 
@@ -42,6 +44,11 @@ make demo-doctor    # check that docker, compose and poetry are present
   the repository `.env` and `~/.config/qbit-ops/.env` are never read. It
   only ever talks to the seeder; the leecher's WebUI is not consumed by
   the application at all.
+- A `QBIT_*` variable of your shell would win over that file, so
+  `demo-tui`, `demo-record`, `demo-record-cli` and every tape, run by hand
+  too, drop them all first. They then run `demo/assert_demo_target.py`,
+  which stops them unless `qbit-ops` would talk to `127.0.0.1:18080`. It
+  checks the address, not who answers on it.
 - Fixed demo-only credentials (`demo` / `demo-only`); no real qBittorrent
   instance, private tracker, or passkey is ever contacted.
 - DHT, PeX, LSD, and UPnP/NAT-PMP are disabled on both instances from
@@ -136,6 +143,9 @@ a frame: their text keeps the whole width on a phone.
 - **`make demo-up` hangs waiting for the WebUI**: check `docker logs qbit-ops-demo`
   or `docker logs qbit-ops-demo-leecher`.
 - **Stale state after edits to `fixtures.toml`**: run `make demo-reset`.
+- **After a reboot**: run `make demo-reset`, not `make demo-up`. The
+  seeder's downloads live in a tmpfs, which a reboot empties, while its
+  state in `demo/generated` stays.
 - **The Overview graph is flat**: `make demo-tui` and `make demo-record` both
   restart the transfer before launching anything, but if the leecher container
   isn't running (`make demo-up` was never called, or crashed) `demo-transfer`
