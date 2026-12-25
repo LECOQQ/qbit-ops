@@ -17,6 +17,8 @@ appliquez.
 | répond encore, une seconde est disponible | [`trackers add-if-present`](#-ajouter-la-nouvelle-à-côté) |
 | est morte, rien ne la remplace | [`trackers remove`](#-retirer-un-tracker-mort) |
 
+![Un torrent a old.example et other.example. trackers replace laisse new.example et other.example, trackers add-if-present laisse les trois, et trackers remove laisse other.example. Chacune commence par un aperçu.](../../assets/tracker-actions.fr.svg)
+
 Il vous faut qbit-ops [installé](../../INSTALL.md) et connecté
 (`qbit-ops init`). Pour voir les torrents concernés :
 

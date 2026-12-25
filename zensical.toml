@@ -30,6 +30,7 @@ nav = [
     { "Limit the speed" = "recipes/limit-speed.md" },
     { "Add a magnet" = "recipes/add-magnet.md" },
     { "Launchers" = "recipes/launchers.md" },
+    { "Connect an agent" = "recipes/connect-an-agent.md" },
   ] },
   { "Reference" = [
     { "Install" = "INSTALL.md" },
@@ -51,6 +52,7 @@ nav = [
       { "Limiter la vitesse" = "fr/recettes/limiter-la-vitesse.md" },
       { "Ajouter un magnet" = "fr/recettes/ajouter-un-magnet.md" },
       { "Lanceurs" = "fr/recettes/lanceurs.md" },
+      { "Brancher un agent" = "fr/recettes/brancher-un-agent.md" },
     ] },
     { "Référence, en anglais" = [
       { "Install" = "INSTALL.md" },

@@ -15,6 +15,7 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 - [Limit the speed](https://lecoqq.github.io/qbit-ops/recipes/limit-speed/): a rate limit on a category, a tracker or a tag.
 - [Add a magnet](https://lecoqq.github.io/qbit-ops/recipes/add-magnet/): add a magnet link from the terminal, with a preview.
 - [Launchers](https://lecoqq.github.io/qbit-ops/recipes/launchers/): Raycast, Alfred, rofi and PowerToys Run scripts for status, search, pause and start.
+- [Connect an agent](https://lecoqq.github.io/qbit-ops/recipes/connect-an-agent/): set up the MCP server in Claude, Codex, Cursor, VS Code or Antigravity CLI.
 
 ## Reference
 
