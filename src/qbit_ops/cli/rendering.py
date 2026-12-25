@@ -2880,14 +2880,37 @@ def print_replacement_details(
     print_table("Details", ["Action", "Name", "Hash", "Info"], rows)
 
 
+_KEEP_A_KEY = "To keep one, put {passkey} where it goes in --target."
+
+
 def replacement_confirmation_message(plan: TrackerReplacementPlan) -> str:
-    return (
+    message = (
         f"Replace {redact_tracker_identity(plan.source_tracker)} with "
         f"{redact_tracker_identity(plan.target_tracker)} on "
         f"{plan.matched_source} torrent(s) "
         f"({plan.replaced_url_count} replaced, {plan.removed_url_count} "
         "removed)? Private torrents relying solely on the source tracker "
         "will lose their announce until the target tracker takes over."
+    )
+    if plan.key_lost_count:
+        message += (
+            f" {plan.key_lost_count} of them would lose their tracker key: "
+            f"the address left in place has none. {_KEEP_A_KEY}"
+        )
+    return message
+
+
+def print_replacement_key_warning(
+    plan: TrackerReplacementPlan, *, applied: bool
+) -> None:
+    if not plan.key_lost_count:
+        return
+
+    lost = "lost" if applied else "would lose"
+    advice = "" if applied else f" {_KEEP_A_KEY}"
+    print_warning(
+        f"{plan.key_lost_count} torrent(s) {lost} their tracker key: the "
+        f"address left in place has none.{advice}"
     )
 
 

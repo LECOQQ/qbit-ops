@@ -1015,7 +1015,12 @@ FIELDS_SHOWN_IN_REPR = {
         "matched_tracker",
         "changes",
     },
-    "TrackerReplacementChange": {"hash", "name", "already_had_target"},
+    "TrackerReplacementChange": {
+        "hash",
+        "name",
+        "already_had_target",
+        "loses_key",
+    },
     "TrackerReplacementPlan": {
         "match",
         "scanned",
