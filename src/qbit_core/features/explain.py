@@ -4,8 +4,8 @@ Every finding comes from a small, explicit rule catalogue evaluated
 over already-classified data -- no generic rule engine, no confidence
 scoring. When qbit-ops cannot classify something, it says so via
 `ExplanationSeverity.UNKNOWN` or an explicit limitation rather than
-guessing. Tracker-derived evidence is always the same secret-free
-structural data `qbit_core.features.trackers` produces.
+guessing. Tracker-derived evidence is the same sanitized data
+`qbit_core.features.trackers` produces.
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ SCHEMA_VERSION = "1"
 
 _QUEUED_STATES = frozenset({"queuedDL", "queuedUP"})
 _METADATA_STATES = frozenset({"metaDL", "forcedMetaDL"})
-# Longest tracker text a sentence or an evidence row carries.
+# Longest tracker text a sentence carries.
 _MESSAGE_LIMIT = 200
 
 
@@ -78,8 +78,7 @@ class ExplanationSeverity(StrEnum):
 
 
 # Most severe first: `_overall_severity` picks the first value present
-# among a report's findings, and `explanation_exit_code` relies on this
-# same ordering being the one true precedence used everywhere.
+# among a report's findings.
 _SEVERITY_PRECEDENCE = (
     ExplanationSeverity.CRITICAL,
     ExplanationSeverity.WARNING,

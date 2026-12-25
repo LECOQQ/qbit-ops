@@ -108,7 +108,7 @@ def blocks_used(word: str) -> dict[str, tuple[str, ...]]:
 
 
 def describe_coverage(words: tuple[str, ...]) -> str:
-    """One line per block, naming the glyphs `words` need from it."""
+    """Name, block by block, the glyphs `words` need from each."""
     needed: dict[str, set[str]] = {}
     for word in words:
         for block, glyphs in blocks_used(word).items():

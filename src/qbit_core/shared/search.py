@@ -60,9 +60,6 @@ _MODE_TIERS: dict[SearchMode, frozenset[MatchTier]] = {
     "fuzzy": frozenset(_TIER_ORDER),
 }
 
-# The fuzzy tier's two figured points:
-# never a `_score_name_match`-style parameter default, since the floor
-# lives with the caller, not the callee.
 FUZZY_SIMILARITY_THRESHOLD = 0.75
 FUZZY_MAX_TOKEN_LENGTH_GAP = 2
 
@@ -197,9 +194,9 @@ def _search_snapshots_over_tiers(
             continue
         tier, secondary_a, secondary_b, similarity = classified
         # The final tie-break is (tier, secondary, name.casefold(), hash)
-        # -- except tier 0 itself, whose *secondary* order is "hash
-        # ascending" (see the ladder table): the hash must prime over
-        # the name there, not merely serve as the last-resort split.
+        # -- except tier 0 itself, ordered by hash first: the hash must
+        # prime over the name there, not merely serve as the last-resort
+        # split.
         # Both slots stay `str` either way, so the sort key's shape
         # never depends on which tier produced it. Hashes compare
         # lowercased, same casing `_matches_hash` already normalizes to.

@@ -54,7 +54,7 @@ _WINDOWS_DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
 
 class TorrentImportError(ValueError):
-    """Report a source-level failure: bad path, or a rejected archive."""
+    """Report a bad path, a rejected archive, or a bad source of `add`."""
 
 
 @dataclass(frozen=True)
@@ -260,9 +260,8 @@ def _discover_zip(source: Path) -> list[_RawEntry]:
                 continue
             try:
                 with archive.open(info) as handle:
-                    # Read one byte past the declared size: catches a
-                    # declared-vs-actual mismatch without trusting the
-                    # zip's own metadata.
+                    # Bounded whatever size the archive declares: one byte
+                    # past the limit is enough to refuse the entry.
                     data = handle.read(MAX_TORRENT_FILE_SIZE + 1)
             except (OSError, zipfile.BadZipFile, RuntimeError) as error:
                 entries.append(
@@ -542,9 +541,9 @@ _URL_SCHEMES = ("http", "https")
 class AddSource:
     """One checked source of `torrents add`.
 
-    Every shown field is safe to print. `link` and `torrent_bytes` hold what
-    is sent to qBittorrent, announce URLs and passkeys included, so they
-    stay out of `repr`.
+    `name` and `host` are filtered before they are kept. `link` and
+    `torrent_bytes` hold what is sent to qBittorrent, announce URLs and
+    passkeys included, so they stay out of `repr`.
     """
 
     position: int
@@ -773,7 +772,7 @@ def _file_source(position: int, value: str) -> AddSource:
         raise _BadSource("exceeds the maximum torrent size")
     try:
         decoded = decode_torrent(data)
-    except ValueError:  # its message quotes bytes of the file
+    except ValueError:
         raise _BadSource("is not a valid .torrent file") from None
     info = decoded.root[b"info"]
     v2 = decoded.info_hash_v2

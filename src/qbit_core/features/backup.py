@@ -42,7 +42,7 @@ __all__ = [
 
 
 class BackupExportError(ValueError):
-    """Report invalid backup export payloads."""
+    """Report an export file that cannot be written, read or used."""
 
 
 def export_instance_state(
@@ -331,12 +331,12 @@ def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
     Addresses inside torrent, category and tag names are removed too.
 
     `backup diff`'s default rendering: `report` (from
-    `diff_backup_exports`) is computed against raw, exact tracker URLs
-    (so a passkey rotation is still detected as a real difference), but
-    nothing derived from it reaches output without passing through here
-    first -- `--reveal-sensitive` bypasses this and renders `report`
-    directly. Never mutates `report`; fields with no raw tracker data
-    are passed through unchanged.
+    `diff_backup_exports`) compares the tracker URLs as exported (raw in
+    the default `exact` match mode, so a passkey rotation is then a real
+    difference), and its tracker fields reach output only through here --
+    `--reveal-sensitive` bypasses this and renders `report` directly.
+    Never mutates `report`; fields with no raw tracker data are passed
+    through unchanged.
     """
     redacted_changed_torrents = [
         {
@@ -598,7 +598,7 @@ def _add_normalized_trackers(
 # ever created here -- that is `torrents import`'s job). Every mutation
 # is additive: an existing category is never overwritten, an existing
 # tag or tracker is never removed. A field missing from an older export
-# (e.g. no "tags" key before this was added) naturally yields zero
+# (e.g. no "tags" key) naturally yields zero
 # changes for that field -- "not captured" is indistinguishable from
 # "nothing to add", which is exactly the safe behavior wanted.
 

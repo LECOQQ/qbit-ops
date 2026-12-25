@@ -1,10 +1,11 @@
 """Shared mutation risk classification and execution policy.
 
-Every mutation this project can apply is classified into exactly one
-`MutationRisk` tier and goes through the same `ExecutionPolicy.decide()`
-logic to determine whether it previews, applies silently, prompts for
-confirmation, or refuses. See `MutationOperation` for why the
-classification stays CLI-agnostic.
+Every mutation the CLI and TUI can apply is classified into exactly one
+`MutationRisk` tier. The CLI passes it to `ExecutionPolicy.decide()` to
+determine whether a command previews, applies silently, prompts for
+confirmation, or refuses. The library's speed-limit writers
+(`features.transfer`) are not classified. See `MutationOperation` for why
+the classification stays CLI-agnostic.
 """
 
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ class MutationRisk(StrEnum):
 
 
 class MutationOperation(StrEnum):
-    """Every kind of mutation this project can apply to a qBittorrent
+    """Every kind of mutation the CLI and TUI apply to a qBittorrent
     instance -- one member per distinct blast radius, not per interface.
     "Mutating" means changing the *qBittorrent instance*; writing only
     qbit-ops' own configuration file (`init`) is out of scope.
@@ -61,9 +62,9 @@ class MutationOperation(StrEnum):
     TRACKERS_REPLACE_PASSKEY = "trackers_replace_passkey"
 
 
-# The single source of truth for risk classification. Tests assert this
-# dict covers every mutating command registered on the Typer app, so a
-# new mutation command cannot silently ship unclassified.
+# The single source of truth for risk classification. Tests tie this dict
+# to every command of the Typer app that offers `--dry-run`, so a new
+# previewing command cannot silently ship unclassified.
 MUTATION_RISK: dict[MutationOperation, MutationRisk] = {
     MutationOperation.TORRENTS_PAUSE: MutationRisk.LOW,
     MutationOperation.TORRENTS_RESUME: MutationRisk.LOW,

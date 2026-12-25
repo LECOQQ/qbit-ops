@@ -3,8 +3,6 @@
 Turns the pure SELECT stage (`qbit_core.shared.selection`) into
 client-facing use cases: fetching torrents, resolving a
 `SelectionRequest` against them, and planning/applying bulk actions.
-Every result carries `TorrentSnapshot` directly -- display concerns
-such as the `(uncategorized)` label belong to the rendering layers.
 """
 
 from collections.abc import (
@@ -343,8 +341,8 @@ def _normalize_tracker_host_filter(value: str, *, excluded: bool) -> str:
     """Reduce one tracker filter value to a bare `host[:port]`.
 
     Accepting a full announce URL is a convenience, but only its host
-    and port survive -- which is also what keeps a passkey out of the
-    filter, and therefore out of every summary built from it.
+    and port survive -- which also keeps a passkey in its path or query
+    out of the filter, and of every summary built from it.
     """
     normalized = normalize_tracker_host(value)
     if normalized == "":
@@ -520,10 +518,9 @@ def select_torrents_from_items(
 
     Never calls the qBittorrent API -- for callers re-applying filters to
     an already-fetched snapshot. Cannot resolve any
-    `INSPECTION_ONLY_FILTER_FIELDS` criterion (each needs a per-torrent
-    `torrents_trackers()` lookup); clear them with
-    `without_inspection_criteria` and use `select_torrents` instead when
-    one is required.
+    `INSPECTION_ONLY_FILTER_FIELDS` criterion (each needs the torrent's
+    trackers); clear them with `without_inspection_criteria` and use
+    `select_torrents` instead when one is required.
     """
     if filters.requires_inspection:
         raise ValueError(
@@ -793,9 +790,8 @@ def validate_torrent_selector(
 ) -> None:
     """Ensure a bulk torrent selector is safe and unambiguous.
 
-    Thin adapter over `validate_selection_request`, kept for callers
-    that still pass loose selector arguments rather than a
-    `SelectionRequest`.
+    Thin adapter over `validate_selection_request` for loose selector
+    arguments rather than a `SelectionRequest`.
     """
     validate_selection_request(
         SelectionRequest(
@@ -873,9 +869,8 @@ def plan_bulk_torrent_action(
     meaningful for `action="delete"`; `category` for `"category_set"`;
     `tags` for `"tag_add"`/`"tag_remove"`.
 
-    `category_needs_creation` is the caller's own read of
-    `client.torrents_categories()` (see `resolve_category_availability`)
-    -- planning never issues that read itself. See
+    `category_needs_creation` is the caller's answer from
+    `resolve_category_availability`; planning does not work it out. See
     `BulkTorrentActionPlan.category_needs_creation` for when it survives
     into the returned plan.
 
@@ -1078,13 +1073,14 @@ def build_bulk_action_plan_from_snapshot(
     apply to an explicit hash set.
 
     `category`/`tags`/`download_limit`/`upload_limit` are the same
-    "target value" arguments `plan_bulk_torrent_action` takes, read
-    from `raw_torrents` here instead of a second `torrents_info()`
-    call. Without them, `_bulk_action_skip_reason` never sees a target
-    to compare against, so a `category_set`/`tag_add`/`tag_remove`/
-    `throttle` plan built here could never report `already_set` /
-    `already_tagged` / `not_tagged` / `already_at_limit` -- an
-    already-satisfied torrent would look like a real change.
+    target values `plan_bulk_torrent_action` takes; what each torrent
+    holds now is read from `raw_torrents`, with no second
+    `torrents_info()` call. Without them, `_bulk_action_skip_reason`
+    never sees a target to compare against, so a `category_set`/
+    `tag_add`/`tag_remove`/`throttle` plan built here could never report
+    `already_set` / `already_tagged` / `not_tagged` /
+    `already_at_limit` -- an already-satisfied torrent would look like a
+    real change.
     """
     by_hash: dict[str, Any] = {
         get_field_as_string(item, "hash").lower(): item for item in raw_torrents
@@ -1228,8 +1224,8 @@ def _delete_with_data(
         else {entry.hash.lower() for entry in report.shared}
     )
 
-    # Entries that keep their files go first: if the second call fails,
-    # no file has been removed yet.
+    # Entries that keep their files go first: if that call fails, no file
+    # has been removed yet.
     removed: list[str] = []
     for delete_files, group in (
         (False, [value for value in hashes if value.lower() in kept]),
@@ -1300,8 +1296,8 @@ class HashActionStatus(StrEnum):
 
     `CHANGED` means the call succeeded but is unconfirmed -- no
     per-torrent API feedback. Never treat `UNCHANGED` as `CHANGED`:
-    both are "successful", but only `CHANGED` means state actually
-    moved.
+    both are "successful", but only `CHANGED` torrents were sent to
+    qBittorrent.
     """
 
     CHANGED = "changed"
@@ -1333,7 +1329,7 @@ class BulkHashActionResult:
 
     @property
     def changed_hashes(self) -> tuple[str, ...]:
-        """Hashes whose state actually changed as a result of this call."""
+        """Hashes an accepted call was sent for."""
         return tuple(
             outcome.torrent_hash
             for outcome in self.outcomes
@@ -1599,13 +1595,13 @@ def _build_torrent_details(
 ) -> dict[str, Any]:
     """Build a detailed torrent report from already-fetched trackers.
 
-    Takes the raw tracker payload rather than a client so one
-    `torrents_trackers()` call serves both the selection decision and
-    the report -- the two can never disagree.
+    Takes the raw tracker payload rather than a client so one tracker
+    read serves both the selection decision and the report -- the two can
+    never disagree.
 
     Uses `get_safe_tracker_details`, not `_get_tracker_details`: this
-    feeds `torrents inspect`, an ordinary read command, so trackers must
-    be secret-free.
+    feeds `torrents inspect`, an ordinary read command, so no announce
+    URL may reach it.
     """
     trackers = get_safe_tracker_details(raw_trackers)
     active_tracker_count = sum(1 for tracker in trackers if tracker["enabled"])
@@ -1639,13 +1635,12 @@ def inspect_filtered_torrents(
     """Build the detailed report of every torrent matching a filter.
 
     The multi-torrent counterpart of `inspect_torrent`, with the same
-    secret-free per-torrent shape -- `get_safe_tracker_details`, never
-    the raw announce URLs `backup export` legitimately carries.
+    per-torrent shape -- `get_safe_tracker_details`, never the raw
+    announce URLs `backup export` legitimately carries.
 
-    Selection reuses exactly the same steps `torrents list` and every
-    mutation use, never reimplemented here -- otherwise the same
-    selector could target different torrents depending on the command
-    consuming it.
+    Selection reuses the predicates `torrents list` and every mutation
+    use, none reimplemented here -- otherwise the same selector could
+    target different torrents depending on the command consuming it.
 
     Reads the trackers from the one `torrents_info()` call, with one
     `torrents_trackers()` per candidate only on a server that does not
@@ -1745,12 +1740,12 @@ def get_peer_discovery_details(trackers: Any) -> list[dict[str, Any]]:
 
 
 def get_safe_tracker_details(trackers: Any) -> list[dict[str, Any]]:
-    """Extract secret-free structural tracker details for display.
+    """Extract structural tracker details for display.
 
     Mirrors the endpoint shape `inspect_tracker` in
     `qbit_core.features.trackers` produces: a normalized identity plus
-    structural URL fields, never a raw announce URL, passkey, or query
-    value.
+    structural URL fields, never a raw announce URL, its path content or
+    a query value. The host is kept as is.
     """
     tracker_details: list[dict[str, Any]] = []
     trackers = list(trackers)
