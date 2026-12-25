@@ -31,6 +31,7 @@ from typer.testing import CliRunner
 from qbit_core.config import QbitConfig
 from qbit_core.features import status as status_features
 from qbit_core.features.backup import (
+    apply_backup_restore,
     export_instance_state,
     plan_backup_restore,
 )
@@ -846,7 +847,20 @@ def test_a_backup_export_command_asks_each_version_once(
         "app_web_api_version",
         "torrents_info",
         "app_preferences",
+        "rss_rules",
     ]
+
+
+def test_a_restore_reads_the_rules_once_per_step_and_writes_each() -> None:
+    client = FakeQbitClient(torrents=[], rss_rules={})
+    export = {"torrents": [], "rss_rules": {"a": {}, "b": {}, "c": {}}}
+
+    preview = _calls_of(client, lambda: plan_backup_restore(client, export))
+    plan = plan_backup_restore(client, export)
+    applied = _calls_of(client, lambda: apply_backup_restore(client, plan))
+
+    assert [c for c in preview if c.startswith("rss")] == ["rss_rules"]
+    assert applied == ["rss_rules", *["rss_set_rule"] * 3]
 
 
 @pytest.mark.parametrize("torrents", [3, 60])

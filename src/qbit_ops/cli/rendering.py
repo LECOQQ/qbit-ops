@@ -2204,13 +2204,29 @@ def print_backup_diff(report: dict[str, Any]) -> None:
         return
 
     if summary["identical"] is None:
+        rules = "; RSS rules: unknown" if summary["rss_rules_unknown"] else ""
         print_line(
             "Backup diff: no difference found, but not everything could be "
             f"compared. Torrents with unknown category: "
             f"{summary['category_unknown']}; unknown tags: "
-            f"{summary['tags_unknown']} (an export does not record them)."
+            f"{summary['tags_unknown']}{rules} (an export does not record "
+            "them)."
         )
         return
+
+    rules_diff = report["rss_rules"]
+    rule_rows: dict[str, Any] = {}
+    if rules_diff is not None:
+        rule_rows = {
+            key: summary[key]
+            for key in (
+                "rss_rules_added",
+                "rss_rules_removed",
+                "rss_rules_changed",
+            )
+        }
+    elif summary["rss_rules_unknown"]:
+        rule_rows = {"rss_rules": "unknown"}
 
     shared = summary["baseline"]["torrents"] - summary["removed_torrents"]
     print_summary(
@@ -2231,9 +2247,25 @@ def print_backup_diff(report: dict[str, Any]) -> None:
             "tracker_usage_added": summary["tracker_usage_added"],
             "tracker_usage_removed": summary["tracker_usage_removed"],
             "tracker_usage_changed": summary["tracker_usage_changed"],
+            **rule_rows,
         },
         title="Backup Diff",
     )
+
+    if rules_diff is not None and any(rules_diff.values()):
+        print_table(
+            "Changed RSS Rules",
+            ["Change", "Name", "Settings"],
+            [
+                *(["added", name, ""] for name in rules_diff["added"]),
+                *(["removed", name, ""] for name in rules_diff["removed"]),
+                *(
+                    ["changed", change["name"], ", ".join(change["fields"])]
+                    for change in rules_diff["changed"]
+                ),
+            ],
+            fold_columns={"Settings"},
+        )
 
     if report["added_torrents"]:
         print_table(
@@ -3183,6 +3215,16 @@ def backup_restore_summary_rows(
     *,
     status: MutationStatus,
 ) -> dict[str, Any]:
+    rule_rows: dict[str, Any] = {}
+    if plan.rules_status == "compared":
+        rule_rows = {
+            "rss_rules_to_add": len(plan.rule_changes),
+            "rss_rules_unchanged": len(plan.identical_rules),
+            "rss_rules_differing": len(plan.differing_rules),
+        }
+    elif plan.rules_status == "unknown":
+        rule_rows = {"rss_rules": "unknown (not recorded in this export)"}
+
     return {
         "matched": plan.matched,
         "unmatched": len(plan.unmatched_hashes),
@@ -3190,17 +3232,41 @@ def backup_restore_summary_rows(
         "category_changes": len(plan.category_changes),
         "tag_changes": len(plan.tag_changes),
         "tracker_changes": len(plan.tracker_changes),
+        **rule_rows,
         "status": status,
     }
 
 
 def backup_restore_confirmation_message(plan: BackupRestorePlan) -> str:
+    rules = ""
+    if plan.rule_changes:
+        enabled = sum(change.enabled for change in plan.rule_changes)
+        rules = (
+            f" and add {len(plan.rule_changes)} RSS rule(s), "
+            f"{enabled} of them enabled"
+        )
     return (
         f"Restore category/tags/trackers on {plan.matched} matched "
         f"torrent(s) ({len(plan.category_changes)} category, "
         f"{len(plan.tag_changes)} tag, {len(plan.tracker_changes)} "
-        "tracker change(s))?"
+        f"tracker change(s)){rules}?"
     )
+
+
+def print_backup_restore_rule_notes(plan: BackupRestorePlan) -> None:
+    """Say what the RSS rule counts leave out, on stderr."""
+    if plan.differing_rules:
+        names = ", ".join(map(sanitize_tracker_text, plan.differing_rules))
+        print_warning(
+            "RSS rules already there with other settings, left as they are: "
+            f"{names}"
+        )
+    if plan.rule_changes:
+        print_warning(
+            "RSS rules are added as recorded: the feeds, categories and "
+            "folders they cite are not checked. With RSS auto-downloading "
+            "on, an enabled rule may start downloading at once."
+        )
 
 
 def print_backup_restore_failures(result: BackupRestoreResult | None) -> None:
@@ -3283,6 +3349,22 @@ def print_backup_restore_details(
                 f"{len(change.added_trackers)} url(s)",
             ]
         )
+    # A rule has no hash, and its definition is never shown.
+    failed_rules = {
+        failure.name for failure in failures if failure.action == "set_rss_rule"
+    }
+    for change in plan.rule_changes:
+        name = sanitize_tracker_text(change.name)
+        action = "restored" if applied else "would_restore"
+        rows.append(
+            [
+                "failed" if name in failed_rules else action,
+                "rss_rule",
+                name,
+                "",
+                "enabled" if change.enabled else "disabled",
+            ]
+        )
 
     print_table("Details", ["Action", "Field", "Name", "Hash", "Detail"], rows)
 
@@ -3294,6 +3376,24 @@ def spell_out_surrogates(text: str) -> str:
     escapes it.
     """
     return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _restore_rules_to_dict(plan: BackupRestorePlan) -> dict[str, Any] | None:
+    """Return `None` for an export without rules, `None` lists for one
+    whose rules are unknown."""
+    if plan.rules_status == "absent":
+        return None
+
+    compared = plan.rules_status == "compared"
+    names = {
+        "to_add": [change.name for change in plan.rule_changes],
+        "unchanged": plan.identical_rules,
+        "differing": plan.differing_rules,
+    }
+    return {
+        key: list(map(sanitize_tracker_text, value)) if compared else None
+        for key, value in names.items()
+    }
 
 
 def backup_restore_result_to_dict(
@@ -3312,6 +3412,7 @@ def backup_restore_result_to_dict(
         "category_changes": len(plan.category_changes),
         "tag_changes": len(plan.tag_changes),
         "tracker_changes": len(plan.tracker_changes),
+        "rss_rules": _restore_rules_to_dict(plan),
         "result": None,
     }
     if result is not None:
@@ -3320,6 +3421,7 @@ def backup_restore_result_to_dict(
             "categories_restored": result.categories_restored,
             "tags_restored": result.tags_restored,
             "trackers_restored": result.trackers_restored,
+            "rss_rules_restored": result.rules_restored,
             "failures": [
                 {
                     "hash": failure.hash,

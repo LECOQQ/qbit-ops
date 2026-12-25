@@ -63,6 +63,9 @@ class FakeQbitClient:
         global_limits: tuple[int, int] = (0, 0),
         alt_limits: tuple[int, int] = (10240, 10240),
         transfer_settings_error: Exception | None = None,
+        rss_rules: dict[str, dict[str, Any]] | None = None,
+        rss_rules_error: Exception | None = None,
+        set_rule_error: Exception | None = None,
     ) -> None:
         """Store fake instance data returned to callers.
 
@@ -109,6 +112,9 @@ class FakeQbitClient:
         self.torrents_add_error = torrents_add_error
         self.torrents_add_answer = torrents_add_answer
         self.torrents_delete_error = torrents_delete_error
+        self.rules = dict(rss_rules or {})
+        self.rss_rules_error = rss_rules_error
+        self.set_rule_error = set_rule_error
         self.categories = dict(categories or {})
         self.tags: set[str] = set(tags or ())
         self.create_category_error = create_category_error
@@ -457,6 +463,18 @@ class FakeQbitClient:
         carries -- mirrors `torrents_categories` for tags."""
         self._record("torrents_tags")
         return sorted(self.tags)
+
+    def rss_rules(self) -> dict[str, dict[str, Any]]:
+        self._record("rss_rules")
+        if self.rss_rules_error is not None:
+            raise self.rss_rules_error
+        return {name: dict(rule) for name, rule in self.rules.items()}
+
+    def rss_set_rule(self, rule_name: str, rule_def: dict[str, Any]) -> None:
+        self._record("rss_set_rule", rule_name)
+        if self.set_rule_error is not None:
+            raise self.set_rule_error
+        self.rules[rule_name] = dict(rule_def)
 
     def torrents_create_category(self, name: str, **kwargs: Any) -> None:
         self._record("torrents_create_category", name, **kwargs)

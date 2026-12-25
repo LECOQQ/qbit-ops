@@ -2,10 +2,11 @@
 
 import json
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from qbit_core.config import QbitConfig
 from qbit_core.features.torrents import list_torrents_with_trackers
@@ -53,15 +54,19 @@ def export_instance_state(
     web_api_version: str,
     match_mode: TrackerMatchMode = "exact",
 ) -> dict[str, Any]:
-    """Export torrents, trackers and metadata for backup or audit.
+    """Export torrents, trackers, RSS rules and metadata.
 
     qbit-ops's one deliberately sensitive export: unlike `trackers
     list`/`inspect`/`status`/`export`, this legitimately needs raw
     tracker announce URLs (including any passkey) to restore trackers
-    later. Treat the resulting file as a credential: never echo it to a
-    terminal summary, and store it with restrictive permissions.
+    later, and the RSS feed addresses a rule names, which often carry a
+    key too. Treat the resulting file as a credential: never echo it to
+    a terminal summary, and store it with restrictive permissions.
     `metadata.qbit_host` is reduced to scheme + host[:port] since
     `QBIT_HOST` can itself embed the qBittorrent password as userinfo.
+
+    `rss_rules` and `summary.rss_rules` are `None` when the rules could
+    not be read, which is not the same as no rule.
     """
     torrents = _add_normalized_trackers(
         list_torrents_with_trackers(client),
@@ -75,6 +80,11 @@ def export_instance_state(
         for tracker in torrent["normalized_trackers"]
     )
     tracker_usage = dict(sorted(usage.items()))
+    try:
+        rss_rules = _as_rules(client.rss_rules())
+    except Exception:
+        # The rest of the backup still stands; the file says it is missing.
+        rss_rules = None
 
     return {
         "metadata": {
@@ -90,10 +100,42 @@ def export_instance_state(
             "torrents": len(torrents),
             "unique_trackers": len(tracker_usage),
             "tracker_match": match_mode,
+            "rss_rules": None if rss_rules is None else len(rss_rules),
         },
         "torrents": torrents,
         "tracker_usage": tracker_usage,
+        "rss_rules": rss_rules,
     }
+
+
+# Matching history: qBittorrent rewrites it whenever a rule matches.
+_RULE_HISTORY_FIELDS = frozenset({"lastMatch", "previouslyMatchedEpisodes"})
+
+
+def _as_rules(value: Any) -> dict[str, dict[str, Any]] | None:
+    """Return RSS rules by name, or `None` if `value` is not that."""
+    if not isinstance(value, Mapping) or not all(
+        isinstance(name, str) and isinstance(rule, Mapping)
+        for name, rule in value.items()
+    ):
+        return None
+
+    return {name: dict(rule) for name, rule in value.items()}
+
+
+def _differing_rule_fields(
+    rule: Mapping[str, Any], other: Mapping[str, Any]
+) -> list[str]:
+    """Name the settings both rules record with another value.
+
+    A setting only one of them has is not compared: rules gain fields
+    from one qBittorrent version to the next.
+    """
+    return sorted(
+        key
+        for key in (rule.keys() & other.keys()) - _RULE_HISTORY_FIELDS
+        if rule[key] != other[key]
+    )
 
 
 def write_export_file(
@@ -187,6 +229,14 @@ def load_export_file(path: Path) -> dict[str, Any]:
             f"Export file {path} has an invalid 'tracker_usage' object."
         )
 
+    # `null` says the export could not read them.
+    rss_rules = payload.get("rss_rules")
+    if rss_rules is not None and _as_rules(rss_rules) is None:
+        raise BackupExportError(
+            f"Export file {path} has an invalid 'rss_rules' object: "
+            "expected an object of rules by name."
+        )
+
     return payload
 
 
@@ -197,11 +247,16 @@ def diff_backup_exports(
     baseline_source: str = "baseline",
     target_source: str = "target",
 ) -> dict[str, Any]:
-    """Compare the trackers, category and tags of two export payloads.
+    """Compare trackers, category, tags and RSS rules of two payloads.
 
     A category or tags that either side does not record are counted as
     unknown for that torrent, never compared. `summary.identical` is
     `None` when no difference was found but something was unknown.
+
+    Rules are compared by name, and only the names of differing settings
+    are reported, never a value: a feed address may hold a key.
+    `rss_rules` is `None`, with `None` counts, when they were not
+    compared: neither side records any, or one side's are unknown.
     """
     baseline_torrents = _index_torrents_by_hash(baseline["torrents"])
     target_torrents = _index_torrents_by_hash(target["torrents"])
@@ -272,6 +327,15 @@ def diff_backup_exports(
         )
 
     tracker_usage_diff = _diff_tracker_usage(baseline_usage, target_usage)
+    baseline_rules = _as_rules(baseline.get("rss_rules"))
+    target_rules = _as_rules(target.get("rss_rules"))
+    rules_diff = None
+    if baseline_rules is not None and target_rules is not None:
+        rules_diff = _diff_rules(baseline_rules, target_rules)
+    # Two exports made before rules were kept have none to compare.
+    rules_unknown = rules_diff is None and (
+        "rss_rules" in baseline or "rss_rules" in target
+    )
     differs = bool(
         added_torrents
         or removed_torrents
@@ -281,9 +345,10 @@ def diff_backup_exports(
         or tracker_usage_diff["added"]
         or tracker_usage_diff["removed"]
         or tracker_usage_diff["changed"]
+        or (rules_diff is not None and any(rules_diff.values()))
     )
     identical: bool | None = not differs
-    if not differs and (category_unknown or tags_unknown):
+    if not differs and (category_unknown or tags_unknown or rules_unknown):
         identical = None
 
     return {
@@ -309,6 +374,13 @@ def diff_backup_exports(
             "category_unknown": category_unknown,
             "tag_changes": len(tag_changes),
             "tags_unknown": tags_unknown,
+            **{
+                f"rss_rules_{kind}": (
+                    None if rules_diff is None else len(rules_diff[kind])
+                )
+                for kind in ("added", "removed", "changed")
+            },
+            "rss_rules_unknown": rules_unknown,
         },
         "added_torrents": added_torrents,
         "removed_torrents": removed_torrents,
@@ -316,6 +388,23 @@ def diff_backup_exports(
         "category_changes": category_changes,
         "tag_changes": tag_changes,
         "tracker_usage": tracker_usage_diff,
+        "rss_rules": rules_diff,
+    }
+
+
+def _diff_rules(
+    baseline: dict[str, dict[str, Any]], target: dict[str, dict[str, Any]]
+) -> dict[str, list[Any]]:
+    changed = [
+        {"name": name, "fields": fields}
+        for name in sorted(baseline.keys() & target.keys())
+        if (fields := _differing_rule_fields(baseline[name], target[name]))
+    ]
+
+    return {
+        "added": sorted(target.keys() - baseline.keys()),
+        "removed": sorted(baseline.keys() - target.keys()),
+        "changed": changed,
     }
 
 
@@ -328,7 +417,7 @@ def has_backup_diff(report: dict[str, Any]) -> bool:
 def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
     """Reduce a diff report's tracker fields to safe `host[:port]` identities.
 
-    Addresses inside torrent, category and tag names are removed too.
+    Addresses inside torrent, category, tag and rule names are removed too.
 
     `backup diff`'s default rendering: `report` (from
     `diff_backup_exports`) compares the tracker URLs as exported (raw in
@@ -396,6 +485,27 @@ def redact_backup_diff(report: dict[str, Any]) -> dict[str, Any]:
         "category_changes": redacted_category_changes,
         "tag_changes": redacted_tag_changes,
         "tracker_usage": redacted_usage,
+        "rss_rules": _redact_rules_diff(report["rss_rules"]),
+    }
+
+
+def _redact_rules_diff(rules_diff: dict[str, Any] | None) -> Any:
+    if rules_diff is None:
+        return None
+
+    return {
+        "added": [sanitize_tracker_text(n) for n in rules_diff["added"]],
+        "removed": [sanitize_tracker_text(n) for n in rules_diff["removed"]],
+        # A setting's name is free text too in a hand-written export.
+        "changed": [
+            {
+                "name": sanitize_tracker_text(change["name"]),
+                "fields": [
+                    sanitize_tracker_text(str(f)) for f in change["fields"]
+                ],
+            }
+            for change in rules_diff["changed"]
+        ],
     }
 
 
@@ -604,6 +714,20 @@ def _add_normalized_trackers(
 
 
 @dataclass(frozen=True)
+class BackupRestoreRuleChange:
+    """An RSS rule to add. `definition` holds it as recorded, feed
+    addresses and their keys included: never render it."""
+
+    name: str
+    definition: Mapping[str, Any] = field(repr=False)
+
+    @property
+    def enabled(self) -> bool:
+        # qBittorrent reads a rule without the setting as enabled.
+        return self.definition.get("enabled") is not False
+
+
+@dataclass(frozen=True)
 class BackupRestoreCategoryChange:
     hash: str
     name: str
@@ -637,11 +761,28 @@ class BackupRestorePlan:
     category_changes: tuple[BackupRestoreCategoryChange, ...]
     tag_changes: tuple[BackupRestoreTagChange, ...]
     tracker_changes: tuple[BackupRestoreTrackerChange, ...]
+    # "absent": the export predates rules; "unknown": it could not read
+    # them; "compared": the three tuples below cover all of its rules.
+    rules_status: Literal["absent", "unknown", "compared"] = "absent"
+    rule_changes: tuple[BackupRestoreRuleChange, ...] = ()
+    identical_rules: tuple[str, ...] = ()
+    differing_rules: tuple[str, ...] = ()
+
+    @property
+    def rules_matched(self) -> int:
+        return (
+            len(self.rule_changes)
+            + len(self.identical_rules)
+            + len(self.differing_rules)
+        )
 
     @property
     def has_changes(self) -> bool:
         return bool(
-            self.category_changes or self.tag_changes or self.tracker_changes
+            self.category_changes
+            or self.tag_changes
+            or self.tracker_changes
+            or self.rule_changes
         )
 
 
@@ -660,6 +801,19 @@ class BackupRestoreResult:
     tags_restored: int
     trackers_restored: int
     failures: tuple[BackupRestoreFailure, ...]
+    rules_restored: int = 0
+
+
+def _read_live_rules(client: Any) -> dict[str, dict[str, Any]]:
+    rules = _as_rules(client.rss_rules())
+    if rules is None:
+        # Read as "no rule", it would let the restore overwrite them.
+        raise BackupExportError(
+            "Unable to read the RSS rules of this instance: the answer is "
+            "not a list of rules. Nothing was changed."
+        )
+
+    return rules
 
 
 def _real_tracker_urls_from_export(trackers: Any) -> set[str]:
@@ -700,12 +854,36 @@ def _real_tracker_urls_live(trackers: Any) -> set[str]:
 def plan_backup_restore(
     client: Any, export: dict[str, Any]
 ) -> BackupRestorePlan:
-    """Plan an additive restore of category/tags/trackers from `export`.
+    """Plan an additive restore from `export`.
 
-    Only affects torrents already present locally (matched by hash);
-    never adds a torrent absent locally, never overwrites an existing
-    category, and never removes a tag or tracker.
+    Category, tags and trackers only affect torrents already present
+    locally (matched by hash); never adds a torrent absent locally,
+    never overwrites an existing category, and never removes a tag or
+    tracker. An RSS rule is planned only under a name the instance does
+    not have. The feeds, categories and folders a rule cites are not
+    checked.
+
+    Raises `BackupExportError` when the export records rules and the
+    instance's own cannot be read.
     """
+    recorded_rules = _as_rules(export.get("rss_rules"))
+    live_rules = _read_live_rules(client) if recorded_rules else {}
+    rules_status: Literal["absent", "unknown", "compared"] = "absent"
+    if recorded_rules is not None:
+        rules_status = "compared"
+    elif "rss_rules" in export:
+        rules_status = "unknown"
+    rule_changes: list[BackupRestoreRuleChange] = []
+    identical_rules: list[str] = []
+    differing_rules: list[str] = []
+    for name, definition in sorted((recorded_rules or {}).items()):
+        if name not in live_rules:
+            rule_changes.append(BackupRestoreRuleChange(name, definition))
+        elif _differing_rule_fields(definition, live_rules[name]):
+            differing_rules.append(name)
+        else:
+            identical_rules.append(name)
+
     wants_trackers = any(
         _real_tracker_urls_from_export(entry.get("trackers"))
         for entry in export.get("torrents", [])
@@ -791,6 +969,10 @@ def plan_backup_restore(
         category_changes=tuple(category_changes),
         tag_changes=tuple(tag_changes),
         tracker_changes=tuple(tracker_changes),
+        rules_status=rules_status,
+        rule_changes=tuple(rule_changes),
+        identical_rules=tuple(identical_rules),
+        differing_rules=tuple(differing_rules),
     )
 
 
@@ -868,10 +1050,63 @@ def apply_backup_restore(
                 )
             )
 
+    # Last: an enabled rule may start downloading into the categories.
+    rules_restored = _add_rules(client, plan.rule_changes, failures)
+
     return BackupRestoreResult(
         categories_created=tuple(categories_created),
         categories_restored=categories_restored,
         tags_restored=tags_restored,
         trackers_restored=trackers_restored,
         failures=tuple(failures),
+        rules_restored=rules_restored,
     )
+
+
+def _add_rules(
+    client: Any,
+    changes: tuple[BackupRestoreRuleChange, ...],
+    failures: list[BackupRestoreFailure],
+) -> int:
+    """Add each rule whose name is still free, returning how many were."""
+    if not changes:
+        return 0
+
+    def _failed(change: BackupRestoreRuleChange, message: str) -> None:
+        failures.append(
+            BackupRestoreFailure(
+                hash="",
+                name=sanitize_tracker_text(change.name),
+                action="set_rss_rule",
+                # The request holds the feed addresses.
+                message=sanitize_tracker_text(message),
+            )
+        )
+
+    # Read again: `rss/setRule` replaces a rule of the same name, and one
+    # may have been added since the preview.
+    try:
+        live_rules = _read_live_rules(client)
+    except Exception as error:
+        for change in changes:
+            _failed(change, f"Not written: {failure_text(error)}")
+        return 0
+
+    restored = 0
+    for change in changes:
+        live_rule = live_rules.get(change.name)
+        if live_rule is not None:
+            if _differing_rule_fields(change.definition, live_rule):
+                _failed(
+                    change, "Added since the preview: it was not overwritten."
+                )
+            continue
+        try:
+            client.rss_set_rule(
+                rule_name=change.name, rule_def=dict(change.definition)
+            )
+            restored += 1
+        except Exception as error:
+            _failed(change, failure_text(error))
+
+    return restored

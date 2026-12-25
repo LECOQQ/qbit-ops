@@ -35,8 +35,8 @@ from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 
 backup_app = typer.Typer(
-    help="Export and compare qBittorrent state; restore categories, tags "
-    "and trackers."
+    help="Export and compare qBittorrent state; restore categories, tags, "
+    "trackers and RSS rules."
 )
 
 
@@ -99,10 +99,12 @@ def export_backup(
         ),
     ] = None,
 ) -> None:
-    """Export torrents, trackers and metadata for backup or audit.
+    """Export torrents, trackers, RSS rules and metadata.
 
     The export holds the raw tracker announce URLs, including your
-    personal tracker keys (passkeys): keep the file like a password.
+    personal tracker keys (passkeys), and the RSS feed addresses your
+    rules name, which often hold a key too: keep the file like a
+    password. Rules that cannot be read are recorded as unknown.
     Prefer `--output FILE` over redirecting stdout, which would create
     the file with your default permissions. On Windows, either way the
     file takes its folder's permissions.
@@ -151,7 +153,14 @@ def export_backup(
         "torrents": summary["torrents"],
         "unique_trackers": summary["unique_trackers"],
         "tracker_match": summary["tracker_match"],
+        "rss_rules": summary["rss_rules"],
     }
+    table_rows = summary_rows
+    if summary["rss_rules"] is None:
+        table_rows = {**summary_rows, "rss_rules": "unknown"}
+        rendering.print_warning(
+            "The RSS rules could not be read: this export does not hold them."
+        )
 
     if output is not None:
         try:
@@ -166,7 +175,7 @@ def export_backup(
         elif output_format == OutputFormat.jsonl:
             rendering.print_jsonl_output(report)
         else:
-            rendering.print_summary(summary_rows, title="Backup Export")
+            rendering.print_summary(table_rows, title="Backup Export")
             rendering.print_notice(f"Wrote {output}{private_mode_note()}")
         return
 
@@ -178,7 +187,7 @@ def export_backup(
         rendering.print_jsonl_output(state)
         return
 
-    rendering.print_summary(summary_rows, title="Backup Export")
+    rendering.print_summary(table_rows, title="Backup Export")
     typer.echo("Use --format json for the full backup payload.")
 
 
@@ -218,8 +227,10 @@ def diff_backup(
 ) -> None:
     """Compare two backup or tracker export JSON files.
 
-    Compares trackers, category and tags. A category or tags that an
-    export does not record are reported as unknown, not as a difference.
+    Compares trackers, category, tags and RSS rules. A category, tags or
+    rules that an export does not record are reported as unknown, not as
+    a difference. A changed rule names the settings that differ, never
+    their values, even with `--reveal-sensitive`.
 
     Redacts tracker identities to `host[:port]` by default, in every
     `--format` -- a backup export legitimately contains raw announce
@@ -283,13 +294,17 @@ def restore_backup(
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Additively restore category/tags/trackers from an export.
+    """Additively restore category/tags/trackers and RSS rules.
 
-    Only affects torrents already present here, matched by hash --
-    never adds a torrent absent locally (see `torrents import` for
-    that). Never overwrites an existing category, and never removes a
-    tag or tracker: a field missing from an older export is treated as
-    "not captured", not "must be cleared".
+    Category, tags and trackers only affect torrents already present
+    here, matched by hash -- never adds a torrent absent locally (see
+    `torrents import` for that). Never overwrites an existing category,
+    and never removes a tag or tracker: a field missing from an older
+    export is treated as "not captured", not "must be cleared".
+
+    An RSS rule is added only under a name not already there; one there
+    with other settings is reported and left as it is. The feeds,
+    categories and folders a rule cites are not checked.
     """
     validate_format_support("backup_restore", output_format)
     try:
@@ -299,7 +314,10 @@ def restore_backup(
 
     with error_boundary.qbit_error_boundary():
         client = error_boundary.create_qbit_client()
-        plan = plan_backup_restore(client, export)
+        try:
+            plan = plan_backup_restore(client, export)
+        except BackupExportError as error:
+            error_boundary.fail(str(error))
 
     result: BackupRestoreResult | None = None
 
@@ -311,7 +329,7 @@ def restore_backup(
         operation=MutationOperation.BACKUP_RESTORE,
         dry_run=dry_run,
         assume_yes=assume_yes,
-        matched=plan.matched,
+        matched=plan.matched + plan.rules_matched,
         has_changes=plan.has_changes,
         apply_fn=_apply,
         summary_rows=lambda status: rendering.backup_restore_summary_rows(
@@ -325,6 +343,7 @@ def restore_backup(
     )
 
     if output_format == OutputFormat.table:
+        rendering.print_backup_restore_rule_notes(plan)
         rendering.print_backup_restore_failures(result)
 
     if verbose:
@@ -339,7 +358,7 @@ def restore_backup(
             )
         )
 
-    exit_if_no_targeted_matches(plan.matched)
+    exit_if_no_targeted_matches(plan.matched + plan.rules_matched)
 
     if result is not None and result.failures:
         raise typer.Exit(code=ExitCode.ERROR)

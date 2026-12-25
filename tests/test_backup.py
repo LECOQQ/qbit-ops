@@ -74,6 +74,7 @@ def test_export_instance_state_includes_metadata_and_trackers() -> None:
         "torrents": 1,
         "unique_trackers": 1,
         "tracker_match": "without-query",
+        "rss_rules": 0,
     }
     assert state["tracker_usage"] == {
         "https://tracker.example/announce": 1,
@@ -842,6 +843,10 @@ class FakeQbitClient:
     def torrents_categories(self) -> dict[str, dict[str, Any]]:
         """Return fake registered categories."""
         return dict(self.categories)
+
+    def rss_rules(self) -> dict[str, dict[str, Any]]:
+        """Return no RSS rule."""
+        return {}
 
     def torrents_create_category(self, name: str, **kwargs: Any) -> None:
         """Record a fake category creation."""

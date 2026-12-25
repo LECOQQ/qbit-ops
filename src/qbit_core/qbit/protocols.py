@@ -99,6 +99,25 @@ class QbitTransferSettingsMutator(Protocol):
 
 
 @runtime_checkable
+class QbitRssRuleReader(Protocol):
+    """Read-only RSS auto-download rule introspection."""
+
+    def rss_rules(self) -> Mapping[str, Any]:
+        """Return every rule by name. A rule names its feed addresses,
+        which often carry a key."""
+        ...
+
+
+@runtime_checkable
+class QbitRssRuleMutator(Protocol):
+    """RSS rule writes -- never reachable from the TUI."""
+
+    def rss_set_rule(self, rule_name: str, rule_def: Mapping[str, Any]) -> None:
+        """Add the rule, replacing one of the same name."""
+        ...
+
+
+@runtime_checkable
 class QbitAppInfoReader(Protocol):
     """Read-only application/Web API version introspection."""
 
