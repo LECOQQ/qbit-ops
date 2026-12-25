@@ -23,12 +23,12 @@ avec chacun. Écrivez aussi son port si son adresse en a un.
 
 ## 👀 Prévisualiser la suppression
 
-<video controls muted playsinline preload="metadata" width="1080" height="1520" style="max-width:100%;height:auto" poster="../../../assets/cli-space.png" aria-label="Enregistrement d'un terminal : l'aperçu de 3 torrents terminés à supprimer avec leurs fichiers, 11,7 Gio à libérer, puis la suppression appliquée et confirmée.">
+<video controls muted playsinline preload="metadata" width="1080" height="1520" style="max-width:100%;height:auto" poster="../../../assets/cli-space.png" aria-label="Enregistrement d'un terminal montrant l'aperçu de 3 torrents terminés à supprimer avec leurs fichiers, 11,7 Gio à libérer, puis la suppression appliquée et confirmée.">
   <source src="../../assets/cli-space.mp4" type="video/mp4">
-  <a href="../../assets/cli-space.mp4">Enregistrement : 3 torrents terminés et leurs fichiers, en aperçu puis supprimés.</a>
+  <a href="../../assets/cli-space.mp4">Enregistrement de 3 torrents terminés et de leurs fichiers, en aperçu puis supprimés.</a>
 </video>
 
-L'enregistrement sélectionne les torrents terminés d'une catégorie ; les
+L'enregistrement sélectionne les torrents terminés d'une catégorie, alors que les
 commandes ci-dessous sélectionnent par tracker, durée de partage et ratio.
 
 Les mêmes filtres, avec les noms :
