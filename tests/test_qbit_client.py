@@ -1084,7 +1084,7 @@ def test_login_redirected_from_https_to_http_is_refused(
 
     message = str(raised.value)
     assert "redirect" in message
-    assert f"http://127.0.0.1:{fakes.plain_target.port}" in message
+    assert f"plain HTTP at 127.0.0.1:{fakes.plain_target.port};" in message
     for leaked in ("evil", "pw", "secret", "fake-", _LOGIN, "?"):
         assert leaked not in message
     assert fakes.plain_target.requests == []
@@ -1117,7 +1117,12 @@ def test_login_redirected_through_https_to_http_is_refused(
     ],
 )
 def test_request_after_login_redirected_to_http_is_refused(
-    fakes: _Fakes, status: int, method: str, path: str, call: Any
+    fakes: _Fakes,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    method: str,
+    path: str,
+    call: Any,
 ) -> None:
     """The session cookie, and a body, must not follow a redirect to http
     either; the error leaves through the usual CLI path, with no trace."""
@@ -1133,6 +1138,8 @@ def test_request_after_login_redirected_to_http_is_refused(
     with pytest.raises(typer.Exit), qbit_error_boundary():
         call(client)
 
+    refused_at = fakes.plain_target.url("http").split("/")[2]
+    assert refused_at in capsys.readouterr().err.replace("\n", "")
     assert fakes.plain_target.requests == []
     # Refused, not retried: once per call above, no replay inside the library.
     assert fakes.tls.requests.count((method, path)) == 2
