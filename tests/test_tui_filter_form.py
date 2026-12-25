@@ -10,7 +10,11 @@ from textual import events
 from textual.widgets import Input, Static
 
 from qbit_core.errors import InvalidInputError
-from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
+from qbit_core.shared.selection import (
+    TRACKER_DATA_FILTER_FIELDS,
+    TorrentFilter,
+    matches_cheap_filters,
+)
 from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.filter_form import (
     CLI_ONLY_TORRENT_FILTER_FIELDS,
@@ -46,6 +50,7 @@ def test_every_torrent_filter_field_is_classified_exactly_once() -> None:
     all_fields = {f.name for f in dataclasses.fields(TorrentFilter)}
     cli_only = set(CLI_ONLY_TORRENT_FILTER_FIELDS)
     assert cli_only < all_fields
+    assert cli_only == set(TRACKER_DATA_FILTER_FIELDS)
 
     exposed_via_draft = {
         "categories",
@@ -348,8 +353,6 @@ _FIELD_EDITS: tuple[tuple[str, str | int | bool, str | int | bool], ...] = (
     ("last_activity_min", "48h", "3d"),
     ("last_activity_max", "48h", "3d"),
     ("seeded_for", "48h", "3d"),
-    ("seeds_min", "0", "2"),
-    ("seeds_max", "5", "6"),
     ("no_trackers", True, False),
 )
 

@@ -15,6 +15,7 @@ import pytest
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.selection import (
+    INSPECTION_ONLY_FILTER_FIELDS,
     Range,
     SelectionRequest,
     TagCriterion,
@@ -231,6 +232,7 @@ def test_is_empty_covers_every_declared_field() -> None:
         "progress",
         "uploaded",
         "seeding_time",
+        "swarm_seeds",
         "added",
         "completed_at",
         "last_activity",
@@ -254,6 +256,17 @@ def test_only_tracker_derived_filters_require_inspection() -> None:
         trackers_excluded=("tracker.example",)
     ).requires_inspection
     assert TorrentFilter(tracker_health=("critical",)).requires_inspection
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [Range(max=0), Range(min=0), Range(min=2, max=9)],
+    ids=["max-zero", "min-zero", "both"],
+)
+def test_a_seeder_bound_requires_inspection(bounds: Range[int]) -> None:
+    """A bound of 0 included: the listing alone cannot confirm a report."""
+    assert not TorrentFilter(swarm_seeds=Range()).requires_inspection
+    assert TorrentFilter(swarm_seeds=bounds).requires_inspection
 
 
 def test_no_tracker_is_cheap_because_trackers_count_is_in_the_listing() -> None:
@@ -288,6 +301,7 @@ _NON_DEFAULT_VALUE_BY_FIELD: dict[str, Any] = {
     "progress": Range(min=0.99),
     "uploaded": Range(min=1024),
     "seeding_time": Range(min=60),
+    "swarm_seeds": Range(max=0),
     "added": Range(max=datetime(2026, 1, 1)),
     "completed_at": Range(max=datetime(2026, 1, 1)),
     "last_activity": Range(max=datetime(2026, 1, 1)),
@@ -312,32 +326,30 @@ def test_every_declared_field_has_a_non_default_sample() -> None:
 
 
 @pytest.mark.parametrize("field_name", sorted(_NON_DEFAULT_VALUE_BY_FIELD))
-def test_the_cheap_filter_never_requires_inspection(field_name: str) -> None:
-    """Whichever field carries a value, the cheap counterpart must be
-    resolvable from `torrents_info()` alone.
-
-    A field the predicate calls expensive but the teardown forgets to
-    clear is not a cosmetic mismatch: `select_torrents_from_items`
-    raises on it, and `collect_tracker_status` pays a second INSPECT
-    pass over the whole selection.
+def test_the_cheap_filter_holds_no_inspection_only_criterion(
+    field_name: str,
+) -> None:
+    """Whichever field carries a value, `select_and_inspect` must accept
+    the cheap counterpart: it refuses any criterion left to the caller.
     """
     filters = TorrentFilter(
         **{field_name: _NON_DEFAULT_VALUE_BY_FIELD[field_name]}
     )
+    cheap = without_inspection_criteria(filters)
 
-    assert not without_inspection_criteria(filters).requires_inspection
+    for name in INSPECTION_ONLY_FILTER_FIELDS:
+        assert getattr(cheap, name) == getattr(TorrentFilter(), name)
 
 
 def test_the_cheap_filter_preserves_every_criterion_it_can_resolve() -> None:
-    """The teardown drops the expensive criteria and nothing else."""
+    """The teardown drops the expensive criteria and nothing else: the
+    seeder bounds stay, the listing narrows on them first."""
     filters = TorrentFilter(**_NON_DEFAULT_VALUE_BY_FIELD)
     cheap = without_inspection_criteria(filters)
 
-    assert not cheap.requires_inspection
     for name, value in _NON_DEFAULT_VALUE_BY_FIELD.items():
-        if TorrentFilter(**{name: value}).requires_inspection:
-            continue
-        assert getattr(cheap, name) == value
+        if name not in INSPECTION_ONLY_FILTER_FIELDS:
+            assert getattr(cheap, name) == value
 
 
 # --- has_selector -----------------------------------------------------------

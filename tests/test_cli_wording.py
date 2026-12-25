@@ -227,8 +227,8 @@ _REFUSALS: list[tuple[Callable[[], object], str]] = [
             filters=TorrentFilter(trackers=("v",)),
         ),
         "torrents search does not support tracker-derived filters "
-        "(trackers, trackers_excluded, tracker_health, unregistered); use "
-        "`torrents list` for those criteria instead.",
+        "(trackers, trackers_excluded, tracker_health, unregistered, "
+        "swarm_seeds); use `torrents list` for those criteria instead.",
     ),
     (
         lambda: collect_tracker_status(

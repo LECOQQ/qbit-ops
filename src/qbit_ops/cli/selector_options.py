@@ -514,8 +514,8 @@ SeededForOption = Annotated[
     ),
 ]
 _SEEDS_HELP = (
-    "as their trackers last reported it. A torrent with no report yet is "
-    "unknown and never matches."
+    "as their trackers last reported it. A torrent with no tracker report "
+    "never matches, whatever count qBittorrent lists for it."
 )
 SeedsMinOption = Annotated[
     str | None,

@@ -56,7 +56,11 @@ from qbit_core.features.transfer import (
     TransferSettings,
     restore_transfer_settings,
 )
-from qbit_core.shared.selection import SelectionRequest, TorrentFilter
+from qbit_core.shared.selection import (
+    Range,
+    SelectionRequest,
+    TorrentFilter,
+)
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands.status import (
@@ -472,6 +476,34 @@ def test_a_server_embedding_no_tracker_is_asked_once_per_torrent(
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 60
     assert _preference_reads(client) == 0
+
+
+_RARE = TorrentFilter(swarm_seeds=Range(max=3))
+
+SEEDER_BOUND_READS: dict[str, Callable[[FakeQbitClient], Any]] = {
+    "torrents list": lambda client: select_torrents(client, _RARE),
+    "torrents inspect": lambda client: inspect_filtered_torrents(client, _RARE),
+    "trackers list and status": lambda client: collect_tracker_status(
+        client, _RARE
+    ),
+}
+
+
+@pytest.mark.parametrize("path", SEEDER_BOUND_READS)
+@pytest.mark.parametrize("embeds", [True, False])
+def test_a_seeder_bound_reads_trackers_for_listing_survivors_only(
+    path: str, embeds: bool
+) -> None:
+    """60 torrents: 3 within the bound, the rest above it or untracked."""
+    client = _library(torrents=60, embeds_trackers=embeds)
+    for index, torrent in enumerate(client.torrents):
+        torrent["num_complete"] = 1 if index < 3 else 40 * (index % 2)
+        torrent["trackers_count"] = 1 if index < 3 else index % 2
+
+    SEEDER_BOUND_READS[path](client)
+
+    assert client.torrents_info_calls == 1
+    assert client.torrents_trackers_calls == (0 if embeds else 3)
 
 
 def test_a_restore_asking_for_no_tracker_reads_none() -> None:

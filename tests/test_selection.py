@@ -134,7 +134,6 @@ _RATIOS = ("", "   ", "0", "1", " 1.5 ", "2", "-1", "1 5", "nan", "inf", "x")
 _SIZES = ("", "0", "1GB", " 2GiB ", "-1", "5 GB", "10XB", "1e400GB", "x")
 _PERCENTAGES = ("", "0", "0.5", "10%", " 90% ", "95", "101%", "x")
 _DURATIONS = ("", "  ", "0d", "1d", " 12h ", "45d", "45", "-1d", "999999999d")
-_COUNTS = ("", " 0 ", "3", "12", "-1", "+3", "1.5", "1 2", "x", "9" * 19)
 
 # (form field, command option) for each end of every textual bound.
 _Bound = tuple[str, str]
@@ -152,7 +151,6 @@ _BOUND_FAMILIES: tuple[tuple[_Bound, _Bound | None, tuple[str, ...]], ...] = (
         _SIZES,
     ),
     (("seeded_for", "seeded_for"), None, _DURATIONS),
-    (("seeds_min", "seeds_min"), ("seeds_max", "seeds_max"), _COUNTS),
     (("added_min", "older_than"), ("added_max", "newer_than"), _DURATIONS),
     (
         ("completed_at_min", "completed_before"),
@@ -259,6 +257,22 @@ def test_an_empty_bound_is_refused_never_read_as_unbounded(
     given: dict[str, Any] = {option: ""}
 
     assert _meaning(lambda: build_filter_from_options(**given)) is None
+
+
+@pytest.mark.parametrize("option", ["seeds_min", "seeds_max"])
+@pytest.mark.parametrize("typed", ["", "-1", "+3", "1.5", "1 2", "x", "9" * 19])
+def test_a_seeder_bound_that_is_no_count_is_refused(
+    option: str, typed: str
+) -> None:
+    given: dict[str, Any] = {option: typed}
+
+    assert _meaning(lambda: build_filter_from_options(**given)) is None
+
+
+def test_a_seeder_bound_reads_a_whole_number() -> None:
+    built = build_filter_from_options(seeds_min=" 0 ", seeds_max="12")
+
+    assert built.swarm_seeds == Range(min=0, max=12)
 
 
 @pytest.mark.parametrize(

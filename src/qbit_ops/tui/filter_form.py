@@ -7,7 +7,7 @@ against another is what makes that comparison possible without
 touching a single widget.
 
 Every one of `TorrentFilter`'s 29 fields is reachable here except the
-four `INSPECTION_ONLY_FILTER_FIELDS`, which the `Trackers` pane
+five `TRACKER_DATA_FILTER_FIELDS`, which the `Trackers` pane
 declares CLI-only instead of exposing (see `PANE_FIELDS` and
 `CLI_ONLY_TORRENT_FILTER_FIELDS` below; `tests/test_tui_filter_form.py`
 derives the 29 from `dataclasses.fields(TorrentFilter)`, so a field
@@ -120,10 +120,8 @@ class FiltersDraft:
     last_activity_min: str = ""
     last_activity_max: str = ""
     seeded_for: str = ""
-    seeds_min: str = ""
-    seeds_max: str = ""
 
-    # -- trackers (the one exposed field; the other four are CLI-only)
+    # -- trackers (the one exposed field; the other five are CLI-only)
     no_trackers: bool = False
 
     def __post_init__(self) -> None:
@@ -174,8 +172,6 @@ class FiltersDraft:
             uploaded_min=_given(self.uploaded_min),
             uploaded_max=_given(self.uploaded_max),
             seeded_for=_given(self.seeded_for),
-            seeds_min=_given(self.seeds_min),
-            seeds_max=_given(self.seeds_max),
             older_than=typed("added_min"),
             newer_than=typed("added_max"),
             completed_before=typed("completed_at_min"),
@@ -283,8 +279,6 @@ class FiltersDraft:
             last_activity_min=ago("last_activity_min"),
             last_activity_max=ago("last_activity_max"),
             seeded_for=_duration_str(filters.seeding_time.min),
-            seeds_min=_str(filters.swarm_seeds.min),
-            seeds_max=_str(filters.swarm_seeds.max),
             no_trackers=filters.has_trackers is False,
         )
 
@@ -355,8 +349,6 @@ MEASURES_FIELDS: tuple[str, ...] = (
     "last_activity_min",
     "last_activity_max",
     "seeded_for",
-    "seeds_min",
-    "seeds_max",
 )
 TRACKERS_FIELDS: tuple[str, ...] = ("no_trackers",)
 
@@ -376,13 +368,14 @@ PANE_FIELDS: dict[str, tuple[str, ...]] = {
 
 # `TorrentFilter` fields the Trackers pane declares CLI-only instead of
 # exposing -- checked for exact equality against
-# `INSPECTION_ONLY_FILTER_FIELDS` by `tests/test_tui_filter_form.py`,
+# `TRACKER_DATA_FILTER_FIELDS` by `tests/test_tui_filter_form.py`,
 # never assumed to still match it.
 CLI_ONLY_TORRENT_FILTER_FIELDS: tuple[str, ...] = (
     "trackers",
     "trackers_excluded",
     "tracker_health",
     "unregistered",
+    "swarm_seeds",
 )
 
 
@@ -447,7 +440,6 @@ def pane_applied_count(pane: str, applied: TorrentFilter) -> int:
                 not applied.progress.is_unset,
                 not applied.uploaded.is_unset,
                 not applied.seeding_time.is_unset,
-                not applied.swarm_seeds.is_unset,
                 not applied.added.is_unset,
                 not applied.completed_at.is_unset,
                 not applied.last_activity.is_unset,
