@@ -194,10 +194,11 @@ Enterprise et les clés d'API payantes (Gemini ou Gemini Enterprise Agent
 Platform) le gardent
 ([annonce](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)).
 Le même bloc va dans `~/.gemini/settings.json`. Pour vérifier, lancez `/mcp`
-dans une session&nbsp;: `qbit-ops` y est marqué `CONNECTED`. `gemini mcp list`
-le liste aussi, mais comme déconnecté dans un dossier que vous n'avez pas
-approuvé avec `gemini trust`
-([documentation](https://geminicli.com/docs/tools/mcp-server/)).
+dans une session&nbsp;: `qbit-ops` y est marqué `CONNECTED`. Dans un dossier
+non approuvé, Gemini CLI ne connecte aucun serveur MCP, et ni `/mcp` ni
+`gemini mcp list` ne l'y montrent connecté&nbsp;: lancez d'abord `gemini trust`
+([documentation](https://geminicli.com/docs/tools/mcp-server/),
+[dossiers de confiance](https://geminicli.com/docs/cli/trusted-folders/)).
 
 ## ❓ Posez vos questions
 
@@ -225,13 +226,60 @@ Le client choisit ses appels&nbsp;; voici ceux à attendre.
     `find_torrents` avec `{"tracker": "tracker.example",
     "unregistered": true}`.
 
+## ✋ Changer, avec votre accord
+
+Les changements sont désactivés par défaut. `--allow-changes` les active. Dans
+un fichier JSON, ajoutez-le à l'entrée&nbsp;:
+
+```json
+{
+  "mcpServers": {
+    "qbit-ops": {
+      "command": "qbit-ops-mcp",
+      "args": ["--allow-changes"]
+    }
+  }
+}
+```
+
+Dans Claude Code, lancez `claude mcp remove qbit-ops` si vous l'aviez déjà
+ajouté, puis&nbsp;:
+
+```bash
+claude mcp add --scope user qbit-ops -- qbit-ops-mcp --allow-changes
+```
+
+L'agent prépare un aperçu, votre client vous pose la question, et rien ne part
+sans un oui. Il peut mettre en pause, reprendre, réannoncer, ajouter ou retirer
+des tags et limiter les débits. Il ne peut ni supprimer, ni changer un tracker
+ou une catégorie.
+
+**N'activez cela que dans un client qui vous affiche la question**&nbsp;: c'est
+lui qui la pose, et il pourrait y répondre seul. Le détail est sur la page
+[du serveur MCP](../../MCP.md), en anglais.
+
 ## 🔑 Changer de passkey ou de tracker
 
-L'agent peut trouver les torrents concernés. Demandez combien utilisent
-`old.example` (`aggregate_stats` avec `{"tracker": "old.example"}`, port
-compris si l'adresse en a un). Lancez le changement vous-même, dans votre
-terminal&nbsp;: [changer sa passkey](changer-sa-passkey.md) ou
-[suivre un tracker qui a déménagé](tracker-demenage.md).
+Dites ce qui a changé, avec vos mots&nbsp;:
+
+- **«&nbsp;Ma passkey sur tracker.example a changé.&nbsp;»**
+
+    `prepare_tracker_change` avec `{"tracker": "tracker.example"}`.
+
+- **«&nbsp;old.example a déménagé vers new.example.&nbsp;»**
+
+    `prepare_tracker_change` avec `{"tracker": "old.example",
+    "new_host": "new.example"}`.
+
+L'outil ne prend que des noms d'hôte, port compris si l'adresse en a un,
+jamais une URL d'annonce. Il répond combien de torrents annoncent à cet hôte
+et, s'il y a quelque chose à changer, la commande `qbit-ops` à taper dans
+votre propre terminal. Cette commande montre un aperçu, `--no-dry-run`
+l'applique, et la passkey s'y tape à une invite masquée. Pour un tracker
+déménagé, la nouvelle adresse de la commande est supposée&nbsp;: mettez celle
+que donne le tracker, en gardant `{passkey}` s'il y est. Les recettes
+[changer sa passkey](changer-sa-passkey.md) et
+[suivre un tracker qui a déménagé](tracker-demenage.md) vous guident.
 
 **Ne collez jamais une passkey, ni une URL d'annonce, dans la conversation.**
 
