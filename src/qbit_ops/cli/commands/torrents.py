@@ -2437,7 +2437,9 @@ def import_torrents(
 
     Torrents already present in qBittorrent are never re-sent, whether
     or not `--skip-existing` is given -- the flag only silences the
-    notice about them. Added paused unless `--start` is given.
+    notice about them. Added paused unless `--start` is given. A failed or
+    refused torrent may still have reached qBittorrent: check
+    `torrents list`.
     """
     validate_format_support("torrents_import", output_format)
     enabled = rendering.progress_enabled(
