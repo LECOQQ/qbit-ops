@@ -1266,6 +1266,61 @@ async def test_escaping_a_reconfigure_drops_a_stale_test_result(
         assert str(second.query_one("#setup-status", Static).content) == ""
 
 
+async def test_a_send_during_an_abandoned_try_is_said_on_screen(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_existing_env_file(isolated_target)
+    release = _held_event()
+    attempts: list[QbitConfig] = []
+
+    def _blocking_factory(config: QbitConfig) -> Any:
+        attempts.append(config)
+        assert release.wait(timeout=WAIT_TIMEOUT), "test setup deadlocked"
+        return object()
+
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client",
+        _blocking_factory,
+    )
+    app, _created = _running_app([FakeQbitClient()])
+
+    def _send() -> str:
+        form = _form(app)
+        form.query_one("#setup-host", Input).value = NEW_HOST
+        form.query_one("#setup-user", Input).value = NEW_USER
+        form.query_one("#setup-password", Input).value = NEW_PASSWORD
+        form.query_one("#setup-save", Button).press()
+        return NEW_HOST
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _open_reconfigure(app, pilot)
+        _send()
+        await pilot.pause()
+        assert attempts, "the worker should already be testing the connection"
+
+        # A second send of the same form keeps saying that it is testing.
+        _form(app).query_one("#setup-save", Button).press()
+        await pilot.pause()
+        status = _form(app).query_one("#setup-status", Static)
+        assert "Testing" in str(status.content)
+
+        await pilot.press("escape")
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        _send()
+        await pilot.pause()
+        status = _form(app).query_one("#setup-status", Static)
+        assert "earlier connection test" in str(status.content)
+        assert len(attempts) == 1
+
+        release.set()
+        await _settle(app, pilot)
+        _send()
+        await _settle(app, pilot)
+        assert len(attempts) == 2
+
+
 async def test_the_setup_border_offers_escape_only_where_it_works() -> None:
     """The form is the whole application on first run: dismissing it
     would leave a TUI with no instance to talk to, so the key is refused
