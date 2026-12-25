@@ -15,6 +15,7 @@ import pytest
 from typer.main import get_command
 from typer.testing import CliRunner
 
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from tests.support import FakeQbitClient, make_torrent
@@ -1542,6 +1543,37 @@ def test_the_listing_renders_an_unreported_count_as_unknown(
     ]
     assert ordered == ["Common", "Rare", "Unreported"]
     assert "unknown" in next(line for line in lines if "Unreported" in line)
+
+
+@pytest.mark.parametrize(
+    ("width", "options", "shown"),
+    [
+        (60, [], False),
+        (80, [], False),
+        (119, [], False),
+        (120, [], True),
+        (80, ["--sort", "seeds"], True),
+        (80, ["--seeds-min", "0"], True),
+        (80, ["--seeds-max", "50"], True),
+        (80, ["--sort", "ratio"], False),
+    ],
+)
+def test_the_seeds_column_waits_for_room_unless_it_is_asked_for(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    width: int,
+    options: list[str],
+    shown: bool,
+) -> None:
+    monkeypatch.setattr(rendering.console, "width", width)
+    configure_qbit_backend(client=_swarm())
+
+    result = runner.invoke(app, ["torrents", "list", *options])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    header = next(x for x in result.stdout.splitlines() if "Hash" in x)
+    assert ("Seeds" in header) is shown, result.stdout
 
 
 _SEEDS_FLAGS = ("--seeds-min", "--seeds-max")
