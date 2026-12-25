@@ -104,7 +104,6 @@ from qbit_ops.cli.selector_options import (
     SeededForOption,
     SeedsMaxOption,
     SeedsMinOption,
-    WastedMinOption,
     SizeMaxOption,
     SizeMinOption,
     StalledOption,
@@ -129,6 +128,7 @@ from qbit_ops.cli.selector_options import (
     UploadedMinOption,
     UploadLimitOption,
     VerboseOption,
+    WastedMinOption,
     build_filter_from_options,
 )
 from qbit_ops.cli.usage_errors import names_an_address

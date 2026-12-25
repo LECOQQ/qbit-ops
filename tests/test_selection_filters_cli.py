@@ -2107,9 +2107,9 @@ def test_an_empty_answer_without_the_figure_says_why(
         input=f"{'a' * 32}\n{'b' * 32}\n",
     )
 
-    assert " ".join(result.stderr.split()).count(_NO_WASTED_DATA) == 1, (
-        result.output
-    )
+    assert (
+        " ".join(result.stderr.split()).count(_NO_WASTED_DATA) == 1
+    ), result.output
 
 
 def test_a_partly_listed_figure_raises_no_warning(
@@ -2117,9 +2117,7 @@ def test_a_partly_listed_figure_raises_no_warning(
 ) -> None:
     configure_qbit_backend(client=_wasted_library())
 
-    result = runner.invoke(
-        app, ["torrents", "list", "--wasted-min", "1TiB"]
-    )
+    result = runner.invoke(app, ["torrents", "list", "--wasted-min", "1TiB"])
 
     assert result.exit_code == ExitCode.NO_MATCH, result.output
     assert _NO_WASTED_DATA not in result.stderr
