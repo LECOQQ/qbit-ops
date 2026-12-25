@@ -608,7 +608,8 @@ def test_the_server_refuses_an_argument_it_does_not_know(
     with pytest.raises(SystemExit) as stopped:
         server.main()
 
-    assert stopped.value.code == 2
+    # 4: invalid usage, as on every qbit-ops command.
+    assert stopped.value.code == 4
     assert "--allow-changes" in capsys.readouterr().err
 
 
