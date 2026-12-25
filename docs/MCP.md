@@ -54,8 +54,8 @@ passkey is typed there at a hidden prompt.
 
 | You say | The call | The command you get |
 |---|---|---|
-| "My passkey on tracker.example.org changed" | `{"tracker": "tracker.example.org"}` | `qbit-ops trackers replace-passkey --tracker 'https://tracker.example.org/announce/{passkey}'` |
-| "old.example.org moved to new.example.org" | `{"tracker": "old.example.org", "new_host": "new.example.org"}` | `qbit-ops trackers replace --source old.example.org --target 'https://new.example.org/announce/{passkey}'` |
+| "My passkey on tracker.example.org changed" | `{"tracker": "tracker.example.org"}` | `qbit-ops trackers replace-passkey --tracker "https://tracker.example.org/announce/{passkey}"` |
+| "old.example.org moved to new.example.org" | `{"tracker": "old.example.org", "new_host": "new.example.org"}` | `qbit-ops trackers replace --source old.example.org --target "https://new.example.org/announce/{passkey}"` |
 
 The address of a moved tracker is a guess: replace it with the one the
 tracker gives, keeping `{passkey}` where the key goes. When the current

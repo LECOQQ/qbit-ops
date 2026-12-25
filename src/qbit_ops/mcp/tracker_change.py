@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import shlex
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
@@ -16,7 +15,7 @@ from qbit_core.features.trackers import (
 )
 from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
-from qbit_ops.mcp.actions import SHOWN_NAMES, shown
+from qbit_ops.mcp.actions import SHOWN_NAMES, command_line, shown
 
 MAX_COMMANDS = 4
 
@@ -139,7 +138,7 @@ def _new_passkey(
         ]
     commands = [
         {
-            "command": f"{_ROTATE} --tracker {shlex.quote(template)}",
+            "command": command_line([*_ROTATE.split(), "--tracker", template]),
             "torrents": plan_tracker_passkey_replacement(
                 inspection, template, _NO_KEY_YET
             ).matched_source,
@@ -163,7 +162,7 @@ def _new_host(
     target = f"https://{new_host}/announce"
     if not keyless:
         target = f"{target}/{PASSKEY_PLACEHOLDER}"
-    command = shlex.join(
+    command = command_line(
         ["qbit-ops", "trackers", "replace"]
         + ["--source", tracker, "--target", target]
     )

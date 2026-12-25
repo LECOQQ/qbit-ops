@@ -96,6 +96,8 @@ def _type_into_the_command(
     changed."""
     words = shlex.split(command)
     assert words[0] == "qbit-ops"
+    # cmd.exe keeps single quotes as part of the value.
+    assert "'" not in command
     assert not {"--no-dry-run", "--yes", "--passkey-stdin"} & set(words)
 
     typed: str | None = None

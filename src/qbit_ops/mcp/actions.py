@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import secrets
-import shlex
 import threading
 import time
 import unicodedata
@@ -62,6 +61,10 @@ _COMMANDS = {
 # What PowerShell, cmd or fish do not read as a POSIX shell does, quoted or
 # not; and a dash after a space, which cmd reads as an option of its own.
 _SHELL_DIVERGENT = re.compile(r"""[&|;<>$%^\\"'`,@\u2018-\u201f]|\s-""")
+# Still read inside double quotes by bash, fish, PowerShell or cmd; PowerShell
+# takes a curly double quote for a plain one.
+_READ_IN_QUOTES = re.compile(r'["$`\\%!\u201c-\u201e]')
+_BARE_WORD = re.compile(r"[A-Za-z0-9_./:+-]+")
 # Characters that show nothing, though Python calls them printable.
 _BLANK = re.compile(
     r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164"
@@ -305,6 +308,20 @@ def _selected_by(filters: Mapping[str, Any]) -> str:
     )
 
 
+def command_line(words: Sequence[str]) -> str | None:
+    """`words` as bash, fish, PowerShell and cmd all read them, or `None`.
+
+    Double quotes only: cmd keeps single quotes as part of the value.
+    """
+    if any(
+        not word.isprintable() or _READ_IN_QUOTES.search(word) for word in words
+    ):
+        return None
+    return " ".join(
+        word if _BARE_WORD.fullmatch(word) else f'"{word}"' for word in words
+    )
+
+
 def cli_command(request: Request) -> str | None:
     """The `qbit-ops` preview of the same request, or `None`.
 
@@ -318,24 +335,23 @@ def cli_command(request: Request) -> str | None:
         flag = "state" if name == "state_group" else name.replace("_", "-")
         words.append(f"--{flag}")
         if text is not None:
-            words.append(shlex.quote(text))
+            words.append(text)
             values.append(text)
     for name, value in request.rates:
         flag = "--down" if name == "download_limit" else "--up"
-        words += [flag, shlex.quote(value)]
+        words += [flag, value]
         values.append(value)
     if request.tags:
         # After `--`, a tag that starts with a dash stays a tag.
-        words += ["--", *map(shlex.quote, request.tags)]
+        words += ["--", *request.tags]
         values += request.tags
     if any(
-        not value.isprintable()
-        or _SHELL_DIVERGENT.search(value)
+        _SHELL_DIVERGENT.search(value)
         or sanitize_tracker_text(value) != value.strip()
         for value in values
     ):
         return None
-    return " ".join(words)
+    return command_line(words)
 
 
 def shown(text: str, length: int = SHOWN_NAME_LENGTH) -> str:
