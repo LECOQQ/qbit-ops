@@ -82,6 +82,12 @@ class _Server(MCPServer):
                     raise ToolError(
                         f"The {parameter} parameter takes a number."
                     )
+            # Before the SDK reads a host: releases before 2.4 quote a value
+            # they refuse, and it may hold a key.
+            if name == prepare_tracker_change.__name__:
+                for parameter, value in arguments.items():
+                    if parameter == "tracker" or value is not None:
+                        _host(value, parameter)
         return await super().call_tool(name, arguments, context)
 
 
@@ -405,6 +411,13 @@ def explain_torrent(torrent_hash: str) -> dict[str, Any] | None:
     return _one_torrent(tools.explain, torrent_hash)
 
 
+def _host(value: object, parameter: str) -> str:
+    try:
+        return tracker_change.check_host(value, parameter)
+    except ValueError as error:
+        raise ToolError(str(error)) from None
+
+
 def prepare_tracker_change(
     tracker: str, new_host: str | None = None
 ) -> dict[str, Any]:
@@ -416,12 +429,9 @@ def prepare_tracker_change(
     tracker moved. Neither takes an announce address or a passkey: never ask
     the user for one.
     """
-    try:
-        tracker = tracker_change.check_host(tracker, "tracker")
-        if new_host is not None:
-            new_host = tracker_change.check_host(new_host, "new_host")
-    except ValueError as error:
-        raise ToolError(str(error)) from None
+    tracker = _host(tracker, "tracker")
+    if new_host is not None:
+        new_host = _host(new_host, "new_host")
     if new_host == tracker:
         raise ToolError(
             "new_host is the current host: leave it out for a new passkey."
