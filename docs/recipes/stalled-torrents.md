@@ -6,7 +6,7 @@ translation: fr/recettes/torrents-bloques/
 
 # Find out why torrents are stalled
 
-<video controls muted playsinline preload="metadata" width="1080" height="600" style="max-width:100%;height:auto" poster="../../assets/cli-stalled.png" aria-label="A terminal recording of a stalled torrent being explained. The name of its only tracker does not resolve.">
+<video controls muted playsinline preload="metadata" width="1452" height="562" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-stalled.png" aria-label="A terminal recording of a stalled torrent being explained. The name of its only tracker does not resolve.">
   <source src="../assets/cli-stalled.mp4" type="video/mp4">
   <a href="../assets/cli-stalled.mp4">Recording: a stalled torrent explained.</a>
 </video>

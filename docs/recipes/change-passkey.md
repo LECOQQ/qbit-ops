@@ -29,7 +29,7 @@ qBittorrent, in the Trackers tab of any of those torrents.
 
 ## 👀 Preview
 
-<video controls muted playsinline preload="metadata" width="1600" height="714" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-passkey.png" aria-label="Terminal recording: both passkeys typed at hidden prompts, a preview of 10 torrents to change, then the same command applied and confirmed.">
+<video controls muted playsinline preload="metadata" width="1452" height="704" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-passkey.png" aria-label="Terminal recording: both passkeys typed at hidden prompts, a preview of 10 torrents to change, then the same command applied and confirmed.">
   <source src="../assets/cli-passkey.mp4" type="video/mp4">
   <a href="../assets/cli-passkey.mp4">Recording: a passkey replaced on 10 torrents, previewed then applied.</a>
 </video>

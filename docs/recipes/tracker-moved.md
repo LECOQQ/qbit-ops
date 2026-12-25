@@ -26,7 +26,7 @@ qbit-ops torrents list --tracker old.example
 
 ## 🔁 Replace the old address
 
-<video controls muted playsinline preload="metadata" width="1080" height="1140" style="max-width:100%;height:auto" poster="../../assets/cli-tracker.png" aria-label="Terminal recording: a preview of a tracker address replaced on 3 torrents, then the same command applied and confirmed.">
+<video controls muted playsinline preload="metadata" width="1452" height="680" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-tracker.png" aria-label="Terminal recording: a preview of a tracker address replaced on 3 torrents, then the same command applied and confirmed.">
   <source src="../assets/cli-tracker.mp4" type="video/mp4">
   <a href="../assets/cli-tracker.mp4">Recording: a tracker address replaced on 3 torrents, previewed then applied.</a>
 </video>
