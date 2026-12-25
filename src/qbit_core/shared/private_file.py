@@ -49,7 +49,9 @@ def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:
         ) as handle:
             # Missing on Windows before Python 3.13.
             if hasattr(os, "fchmod"):
-                os.fchmod(handle.fileno(), 0o600)  # pyright: ignore
+                os.fchmod(  # pyright: ignore[reportAttributeAccessIssue]
+                    handle.fileno(), 0o600
+                )
             handle.write(content.value)
         os.replace(temp_path, path)
     except BaseException as error:
