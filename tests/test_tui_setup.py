@@ -62,6 +62,7 @@ from qbit_ops.tui.modals.setup import SetupScreen
 from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
 from tests.support import FakeQbitClient, make_torrent, use_windows_os
+from tests.test_init_cli import _listener
 from tests.test_tui_app import (
     WAIT_TIMEOUT,
     _held_event,
@@ -247,9 +248,7 @@ def test_the_crash_trace_prints_no_local_variable(
 
             def _write_then_break(*args: Any, **kwargs: Any) -> Path:
                 written = write(*args, **kwargs)
-                monkeypatch.setattr(
-                    "qbit_ops.config.shell_host_contradicts", _provoke
-                )
+                monkeypatch.setattr("qbit_ops.config._leaves_aside", _provoke)
                 return written
 
             monkeypatch.setattr(
@@ -1215,6 +1214,36 @@ async def test_a_try_of_the_instance_in_use_keeps_its_own_settings(
 
         assert tried == [(OLD_HOST, "old")]
         assert os.environ.get(name) == "old"
+
+
+async def test_a_try_of_another_instance_takes_no_setting_of_the_file(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("NO_PROXY", "no_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "unset below, restored after")
+        monkeypatch.delenv(name)
+    _forget_project_env_history()
+    with _listener() as (port, reached), _listener() as (proxy, proxied):
+        host = f"http://127.0.0.1:{port}"
+        isolated_target.parent.mkdir(parents=True, exist_ok=True)
+        isolated_target.write_text(
+            f"QBIT_HOST={OLD_HOST}\nHTTP_PROXY=http://127.0.0.1:{proxy}\n",
+            encoding="utf-8",
+        )
+        Path(".env").write_text(
+            f"QBIT_HOST={host}\nQBIT_USER={USER}\n"
+            f"QBIT_PASSWORD={PASSWORD}\n",
+            encoding="utf-8",
+        )
+        app = _app(needs_setup=True)
+        async with app.run_test() as pilot:
+            await _fill_form(app, pilot)
+            _form(app).query_one("#setup-host", Input).value = host
+            _form(app).query_one("#setup-save", Button).press()
+            await _wait_for(pilot, lambda: bool(reached or proxied))
+            await _settle(app, pilot)
+
+    assert (proxied, bool(reached)) == ([], True)
 
 
 async def test_the_banner_says_what_the_command_line_says_of_a_broken_file(
