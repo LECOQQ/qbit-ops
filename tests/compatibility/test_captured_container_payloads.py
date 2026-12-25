@@ -374,6 +374,25 @@ def test_a_captured_server_state_builds_complete_instance_stats(
         assert stats.queueing_enabled == fixture.payload["queueing"]
 
 
+# The tested versions whose `torrents/info` lists `total_wasted`.
+_LISTS_WASTED = {"qbit-5.2.3", "qbit-5.2.4", "qbit-5.3.0", "qbit-5.3.1"}
+
+
+@pytest.mark.parametrize("matrix_id", discover_matrix_ids())
+def test_wasted_data_reads_unknown_where_the_listing_has_none(
+    matrix_id: str,
+) -> None:
+    payloads = {f.name: f.payload for f in load_captured_fixtures(matrix_id)}
+    torrent = payloads["torrent_complete"]
+    listed = matrix_id in _LISTS_WASTED
+
+    wasted = build_torrent_snapshot(torrent).wasted
+
+    assert ("total_wasted" in torrent) is listed
+    assert wasted == (torrent["total_wasted"] if listed else None)
+    assert "total_wasted_session" in payloads["sync_maindata_server_state"]
+
+
 @pytest.mark.parametrize("matrix_id", discover_matrix_ids())
 def test_the_three_sentinels_never_become_a_measure(matrix_id: str) -> None:
     """A fresh instance reports `'-'` ratio and a `firewalled`

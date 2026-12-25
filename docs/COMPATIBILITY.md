@@ -35,6 +35,14 @@ qbit-ops doctor
 
 An untested version is not automatically incompatible.
 
+## 🗑️ Wasted data
+
+The per-torrent figure (`total_wasted` in the torrent list) is listed on
+5.2.3, 5.2.4, 5.3.0 and 5.3.1, and absent from 4.6.7, 5.0.0 and 5.1.4.
+Where it is absent, qbit-ops shows it as unavailable, never `0`, and no
+`--wasted-min` bound matches. The session total
+(`total_wasted_session`) is served by all seven.
+
 ## 🐢 Speed limits
 
 `qbit_core.features.transfer` reads and writes the global and alternative
