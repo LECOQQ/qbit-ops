@@ -444,9 +444,9 @@ def list_trackers(
     """List tracker identities in use, with their volume.
 
     Tracker identity is always `host[:port]`, never a full announce URL.
-    Accepts the same filters as `trackers status`, with the same
-    semantics -- `--tracker` restricts the report after aggregation
-    rather than the selection.
+    Accepts the filters `trackers status` does, plus `--tracker-health`,
+    with the same semantics -- `--tracker` restricts the report after
+    aggregation rather than the selection.
 
     A torrent announcing to several trackers counts *entirely* in each
     aggregate, so summing a column over every tracker exceeds the
@@ -465,8 +465,7 @@ def list_trackers(
     `--verbose`.
 
     Without `--sort`, the busiest tracker (most torrents) renders
-    first -- unlike `torrents list`, this command had a chosen order
-    before (hostname), so this is a replacement, not a new default.
+    first.
 
     Always exits `0` on tracker health: this is an inventory, not a
     diagnostic, so a script asking "what trackers exist" is never broken
@@ -613,8 +612,9 @@ def trackers_status_command(
     Aggregates into stable, redacted tracker identities (`host` or
     `host:port` -- never a full announce URL or passkey) and reports
     torrent/endpoint counts and health per identity. Filters use the
-    same vocabulary as `torrents list`. Exit code reflects overall
-    health (`TrackerStatusExitCode`), not a plain success/failure.
+    same vocabulary as `torrents list`. The exit code reflects overall
+    health: 0 healthy, 1 warning, 2 critical, 3 unavailable, 4 invalid
+    usage.
     """
     validate_format_support("trackers_status", output_format)
     try:

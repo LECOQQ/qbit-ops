@@ -263,7 +263,7 @@ def restore_backup(
         bool,
         typer.Option(
             "--dry-run/--no-dry-run",
-            help="Apply changes instead of previewing them.",
+            help="Preview the changes only; --no-dry-run applies them.",
         ),
     ] = True,
     assume_yes: Annotated[
