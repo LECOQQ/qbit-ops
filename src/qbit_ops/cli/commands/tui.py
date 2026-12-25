@@ -13,6 +13,7 @@ from qbit_core.config import QbitConfig
 from qbit_core.errors import ErrorCategory
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
+from qbit_ops.cli.help_text import with_examples
 from qbit_ops.config import (
     MissingVariablesError,
     WithheldCredentialsError,
@@ -21,7 +22,7 @@ from qbit_ops.config import (
 
 
 def register(app: typer.Typer) -> None:
-    @app.command()
+    @app.command(**with_examples("qbit-ops tui", "qbit-ops tui --interval 10"))
     @error_boundary.catch_internal_errors
     def tui(
         interval: Annotated[

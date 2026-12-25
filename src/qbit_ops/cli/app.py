@@ -4,6 +4,7 @@ from typing import Annotated
 
 import typer
 
+from qbit_core.features.trackers import make_control_characters_visible
 from qbit_ops import __version__
 from qbit_ops.cli.commands import doctor as doctor_commands
 from qbit_ops.cli.commands import init as init_commands
@@ -17,6 +18,7 @@ from qbit_ops.cli.commands.torrents import torrents_app
 from qbit_ops.cli.commands.torrents_add import register as register_add
 from qbit_ops.cli.commands.trackers import trackers_app
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.help_text import HELP_OPTIONS, start_with
 from qbit_ops.cli.usage_errors import RootGroup, UsageError
 
 PROJECT_NAME = "qbit-ops"
@@ -26,8 +28,35 @@ PROJECT_NAME = "qbit-ops"
 # copy of Click.
 UsageError.exit_code = ExitCode.INVALID_USAGE
 
+
+def _project_identity() -> str:
+    return f"{PROJECT_NAME} {__version__}"
+
+
+class _Root(RootGroup):
+    def short_help_text(self, ctx: typer.Context) -> str:
+        # The identity stays on the first line of a bare run.
+        return f"{_project_identity()}\n{super().short_help_text(ctx)}"
+
+    def show_short_help(self, ctx: typer.Context) -> None:
+        # A bare run succeeds: it asks for nothing wrong.
+        for line in self.short_help_text(ctx).split("\n"):
+            typer.echo(make_control_characters_visible(line))
+        raise typer.Exit(code=ExitCode.SUCCESS)
+
+
+# `context_settings` reaches every group and command below.
 app = typer.Typer(
-    add_completion=True, help="Administer qBittorrent.", cls=RootGroup
+    add_completion=True,
+    help="Administer qBittorrent.",
+    cls=_Root,
+    context_settings=HELP_OPTIONS,
+    epilog=start_with(
+        "qbit-ops init",
+        "qbit-ops doctor",
+        "qbit-ops status",
+        "qbit-ops torrents list --limit 20",
+    ),
 )
 app.add_typer(connection_app, name="connection")
 app.add_typer(backup_app, name="backup")
@@ -44,10 +73,6 @@ doctor_commands.register(app)
 init_commands.register(app)
 tui_commands.register(app)
 version_commands.register(app)
-
-
-def _project_identity() -> str:
-    return f"{PROJECT_NAME} {__version__}"
 
 
 def _print_version(ctx: typer.Context, value: bool) -> None:
@@ -76,7 +101,7 @@ def main(
         ),
     ] = False,
 ) -> None:
-    """Print the project name and version when no command is provided."""
+    """Print the identity when options are given but no command is."""
     if ctx.invoked_subcommand is None:
         typer.echo(_project_identity())
         raise typer.Exit(code=ExitCode.SUCCESS)

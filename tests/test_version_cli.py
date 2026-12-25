@@ -92,7 +92,9 @@ def test_version_option_prints_the_installed_version(
 def test_version_option_matches_the_bare_invocation_identity(
     runner: CliRunner,
 ) -> None:
-    assert runner.invoke(app, ["--version"]).stdout == runner.invoke(app).stdout
+    identity = runner.invoke(app, ["--version"]).stdout
+
+    assert runner.invoke(app).stdout.startswith(identity)
 
 
 def test_version_option_never_creates_a_client(

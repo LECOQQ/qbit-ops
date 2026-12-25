@@ -13,6 +13,7 @@ from qbit_core.features.doctor import (
     doctor_exit_code,
 )
 from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.cli.wording import with_cli_remediations
@@ -85,7 +86,9 @@ def _collect_doctor_report() -> DoctorReport:
 
 
 def register(app: typer.Typer) -> None:
-    @app.command()
+    @app.command(
+        **with_examples("qbit-ops doctor", "qbit-ops doctor --format json")
+    )
     @error_boundary.catch_internal_errors
     def doctor(
         output_format: Annotated[

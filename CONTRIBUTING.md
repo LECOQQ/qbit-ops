@@ -52,6 +52,7 @@ security scans, release and publishing.
 - 🔒 Raw tracker credentials must not appear in ordinary output.
 - ♻️ CLI and TUI share feature logic rather than reimplement it.
 - 🧩 Compatibility claims remain limited to exact tested evidence.
+- 📟 The command line follows the [Command Line Interface Guidelines](https://clig.dev): a new command answers `-h` and shows an example.
 
 ## 📝 Commits
 

@@ -5,13 +5,23 @@ from typing import Annotated
 import typer
 
 from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import validate_format_support
 
-connection_app = typer.Typer(help="Check qBittorrent connectivity.")
+connection_app = typer.Typer(
+    help="Check qBittorrent connectivity.",
+    cls=ShortHelpGroup,
+    epilog=start_with("qbit-ops connection check"),
+)
 
 
-@connection_app.command()
+@connection_app.command(
+    **with_examples(
+        "qbit-ops connection check",
+        "qbit-ops connection check --format json",
+    )
+)
 @error_boundary.catch_internal_errors
 def check(
     output_format: Annotated[
