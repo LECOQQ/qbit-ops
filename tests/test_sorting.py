@@ -243,6 +243,26 @@ def test_parse_torrent_sort_field_accepts_every_declared_value() -> None:
         assert parse_torrent_sort_field(field.value) is field
 
 
+@pytest.mark.parametrize("field", [SortField.SEEDS, TorrentSortField.SEEDS])
+@pytest.mark.parametrize("direction", list(SortDirection))
+def test_unreported_seeders_sort_last_in_both_directions(
+    field: SortField | TorrentSortField, direction: SortDirection
+) -> None:
+    unreported = _snap(hash="a" * 40, name="A", num_complete=-1)
+    many = _snap(hash="b" * 40, name="B", num_complete=20)
+    none = _snap(hash="c" * 40, name="C", num_complete=0)
+    absent = _snap(hash="d" * 40, name="D")
+
+    result = sort_torrent_snapshots(
+        (unreported, many, none, absent), field, direction
+    )
+
+    known = [none, many]
+    if direction is SortDirection.DESCENDING:
+        known.reverse()
+    assert list(result) == [*known, unreported, absent]
+
+
 def test_parse_torrent_sort_field_rejects_unknown_and_lists_every_field() -> (
     None
 ):

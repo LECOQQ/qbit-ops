@@ -5,11 +5,14 @@ isolation; this file proves the flags reach them -- parsing, option
 plumbing, and rejection before any qBittorrent call.
 """
 
+import csv
+import io
 import json
 import re
 from datetime import UTC, datetime
 
 import pytest
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from qbit_ops.cli.app import app
@@ -1479,3 +1482,112 @@ def test_inspect_orders_its_results_by_name(
         "Mike",
         "Zulu",
     ]
+
+
+# --- seeders in the swarm ---------------------------------------------------
+
+
+def _swarm() -> FakeQbitClient:
+    return FakeQbitClient(
+        torrents=[
+            make_torrent(hash=REAL_A, name="Common", num_complete=40),
+            make_torrent(hash=REAL_B, name="Rare", num_complete=1),
+            make_torrent(hash=ORPHAN, name="Unreported", num_complete=-1),
+        ]
+    )
+
+
+def test_the_seeder_filters_never_select_an_unreported_torrent(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_swarm())
+
+    assert _names(runner, "--seeds-max", "3") == ["Rare"]
+    assert _names(runner, "--seeds-min", "20") == ["Common"]
+    assert _names(runner, "--seeds-min", "0") == ["Common", "Rare"]
+
+
+def test_the_listing_renders_an_unreported_count_as_unknown(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_swarm())
+
+    def run(*options: str) -> str:
+        result = runner.invoke(
+            app, ["torrents", "list", *options], env={"COLUMNS": "200"}
+        )
+        assert result.exit_code == ExitCode.SUCCESS, result.output
+        return result.stdout
+
+    listed = json.loads(run("--format", "json"))["torrents"]
+    assert {t["name"]: t["swarm_seeds"] for t in listed} == {
+        "Common": 40,
+        "Rare": 1,
+        "Unreported": None,
+    }
+    rows = csv.DictReader(io.StringIO(run("--format", "csv")))
+    assert {row["name"]: row["swarm_seeds"] for row in rows} == {
+        "Common": "40",
+        "Rare": "1",
+        "Unreported": "",
+    }
+    lines = run("--sort", "seeds", "--desc").splitlines()
+    header = next(line for line in lines if "Hash" in line)
+    assert "Seeds" in header
+    ordered = [
+        name
+        for line in lines
+        for name in ("Common", "Rare", "Unreported")
+        if name in line
+    ]
+    assert ordered == ["Common", "Rare", "Unreported"]
+    assert "unknown" in next(line for line in lines if "Unreported" in line)
+
+
+_SEEDS_FLAGS = ("--seeds-min", "--seeds-max")
+# What a command checks before it builds its selection.
+_REQUIRED_FIRST = {
+    "torrents throttle": ["--down", "unlimited"],
+    "trackers replace-passkey": ["--passkey-stdin"],
+}
+
+
+def _selecting_commands(command, path: tuple[str, ...] = ()):
+    """Every leaf command that takes the shared selectors, with its argv."""
+    children = getattr(command, "commands", None)
+    if children is not None:
+        for name, child in children.items():
+            yield from _selecting_commands(child, (*path, name))
+        return
+    if not any("--seeded-for" in param.opts for param in command.params):
+        return
+    argv = list(path)
+    for param in command.params:
+        if param.required:
+            if param.param_type_name == "option":
+                argv.append(param.opts[0])
+            argv.append("x")
+    name = " ".join(path)
+    yield pytest.param([*argv, *_REQUIRED_FIRST.get(name, [])], id=name)
+
+
+@pytest.mark.parametrize("flag", _SEEDS_FLAGS)
+@pytest.mark.parametrize("argv", list(_selecting_commands(get_command(app))))
+def test_every_selecting_command_reads_the_seeder_bounds(
+    runner: CliRunner,
+    configure_qbit_backend,
+    argv: list[str],
+    flag: str,
+) -> None:
+    """A declared option a command does not pass on would widen its
+    selection in silence: an unreadable bound must reach the parser."""
+    calls = configure_qbit_backend(client=_swarm())
+
+    passkeys = f"{'a' * 32}\n{'b' * 32}\n"
+
+    result = runner.invoke(app, [*argv, flag, "several"], input=passkeys)
+
+    # `trackers status` has its own code for a failure before its loop.
+    assert result.exit_code in (ExitCode.ERROR, ExitCode.INVALID_USAGE)
+    assert "seeder count 'several'" in " ".join(result.output.split())
+    assert calls == []
