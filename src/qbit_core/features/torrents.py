@@ -77,7 +77,6 @@ from qbit_core.shared.selection import (
     format_category_label,
     matches_cheap_filters,
     normalize_tokens,
-    note_unreported_wasted,
     resolve_torrent_hash,
     select_from_items,
     torrent_filter_to_dict,
@@ -410,6 +409,7 @@ def select_torrents(
             scanned=inspection.selection.scanned,
             matched=tuple(torrent.snapshot for torrent in matched),
             request=SelectionRequest(filters=filters),
+            wasted_unreported=inspection.selection.wasted_unreported,
         ),
         {torrent.snapshot.hash: torrent.tracker_count for torrent in matched},
     )
@@ -574,7 +574,7 @@ def search_torrents(
     all_torrents = list(client.torrents_info())
     selection = select_torrents_from_items(all_torrents, filters)
 
-    return search_snapshots(
+    results = search_snapshots(
         selection.matched,
         query,
         mode=mode,
@@ -582,6 +582,7 @@ def search_torrents(
         limit=limit,
         scanned=selection.scanned,
     )
+    return replace(results, wasted_unreported=selection.wasted_unreported)
 
 
 def list_torrent_snapshots(
@@ -772,6 +773,8 @@ class BulkTorrentActionPlan:
     moves: CategoryMoves | None = None
     # The selection came from a list of hashes.
     from_list: bool = False
+    # See `Selection.wasted_unreported`.
+    wasted_unreported: bool = False
 
 
 class _ListingRecorder:
@@ -964,6 +967,7 @@ def plan_bulk_torrent_action(
         upload_limit=upload_limit,
         delete_shared_files=with_data and delete_shared_files,
         files=files,
+        wasted_unreported=selection.wasted_unreported,
     )
     if recorder is None:
         return plan
@@ -1661,8 +1665,6 @@ def inspect_filtered_torrents(
         for torrent in all_torrents
         if matches_cheap_filters(torrent, filters)
     ]
-    if not candidates:
-        note_unreported_wasted(filters, all_torrents)
     candidates.sort(
         key=lambda item: get_field_as_string(item, "name").casefold()
     )
@@ -1687,11 +1689,15 @@ def inspect_filtered_torrents(
             _build_torrent_details(raw_trackers, torrent, torrent_hash)
         )
 
-    return {
+    report = {
         "filters": torrent_filter_to_dict(filters),
         "summary": {"scanned": len(all_torrents), "matched": len(reports)},
         "torrents": reports,
     }
+    # Only there when it is true: a caller that reports it takes it out.
+    if filters.wasted_unreadable(all_torrents):
+        report["wasted_unreported"] = True
+    return report
 
 
 def _get_tracker_details(trackers: Any) -> list[dict[str, Any]]:

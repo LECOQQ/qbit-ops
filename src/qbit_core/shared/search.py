@@ -129,6 +129,8 @@ class SearchResults:
     matched: int
     hits: tuple[SearchHit, ...]
     truncated: bool
+    # See `Selection.wasted_unreported`.
+    wasted_unreported: bool = False
 
 
 def search_snapshots(
