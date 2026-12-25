@@ -101,17 +101,19 @@ On qBittorrent 5.2 or newer (Web API 2.14.1), an API key replaces the user
 and password: create one in the Web UI options, then set `QBIT_HOST` and
 `QBIT_API_KEY` and nothing else. `init` and the TUI form offer it too, and
 `doctor` says which method is in use. A key from a file never wins over a
-username or password the shell provides. When both are set, the key wins and
-`doctor` says the other is ignored. An older qBittorrent refuses the key and
-the message points back to `QBIT_USER` and `QBIT_PASSWORD`.
+username, password or password command the shell provides. When both are set,
+the key wins and `doctor` says the other is ignored. An older qBittorrent
+refuses the key and the message points back to `QBIT_USER` and
+`QBIT_PASSWORD`.
 
 Pointing at several instances is one variable: `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
 takes precedence over a project-local `.env`, which takes precedence over
 the user file. `QBIT_OPS_ENV_FILE` only counts when the shell sets it. Once
-the shell exports a non-blank `QBIT_HOST`, `QBIT_USER`, `QBIT_PASSWORD` or
-`QBIT_API_KEY`, none of them is read from the project-local `.env`, and
-qbit-ops says so on stderr when the `.env` of the current directory holds
-some: export them all, or use `QBIT_OPS_ENV_FILE`. A project-local
+the shell exports a non-blank `QBIT_HOST`, `QBIT_USER`, `QBIT_PASSWORD`,
+`QBIT_PASSWORD_COMMAND` or `QBIT_API_KEY`, no connection variable is read
+from the project-local `.env`, and qbit-ops says so on stderr when the `.env`
+of the current directory holds some: export them all, or use
+`QBIT_OPS_ENV_FILE`. A project-local
 `.env` whose connection variables are all empty (`QBIT_PASSWORD=`) supplies no
 connection variable, so the user file applies in full; its display setting
 is still used. `qbit-ops doctor` names the file that supplied a value, and

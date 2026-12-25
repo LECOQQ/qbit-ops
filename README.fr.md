@@ -1,4 +1,4 @@
-<!-- translates: README.md ca7b46cbd05f -->
+<!-- translates: README.md 94fb1dd7bacb -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -105,18 +105,20 @@ Avec qBittorrent 5.2 ou plus (Web API 2.14.1), une clé d'API remplace
 l'utilisateur et le mot de passe : créez-en une dans les options de la Web UI,
 puis définissez `QBIT_HOST` et `QBIT_API_KEY`, rien d'autre. `init` et le
 formulaire de la TUI la proposent aussi, et `doctor` dit quelle méthode sert.
-Une clé lue dans un fichier ne l'emporte jamais sur un utilisateur ou un mot
-de passe fournis par le shell. Si les deux sont définis, la clé gagne et
-`doctor` dit que l'autre est ignoré. Un qBittorrent plus ancien refuse la clé
-et le message renvoie à `QBIT_USER` et `QBIT_PASSWORD`.
+Une clé lue dans un fichier ne l'emporte jamais sur un utilisateur, un mot de
+passe ou une commande de mot de passe fournis par le shell. Si les deux sont
+définis, la clé gagne et `doctor` dit que l'autre est ignoré. Un qBittorrent
+plus ancien refuse la clé et le message renvoie à `QBIT_USER` et
+`QBIT_PASSWORD`.
 
 Viser plusieurs instances tient en une variable : `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
 passe avant un `.env` local au projet, qui passe avant le fichier de
 l'utilisateur. `QBIT_OPS_ENV_FILE` ne compte que s'il vient du shell. Dès que
-le shell exporte une `QBIT_HOST`, `QBIT_USER`, `QBIT_PASSWORD` ou
-`QBIT_API_KEY` non blanche, aucune d'elles n'est lue dans le `.env` local au
-projet, et qbit-ops le dit sur stderr quand le `.env` du dossier courant en
-contient : toutes les exporter, ou passer par `QBIT_OPS_ENV_FILE`. Un `.env`
+le shell exporte une `QBIT_HOST`, `QBIT_USER`, `QBIT_PASSWORD`,
+`QBIT_PASSWORD_COMMAND` ou `QBIT_API_KEY` non blanche, aucune variable de
+connexion n'est lue dans le `.env` local au projet, et qbit-ops le dit sur
+stderr quand le `.env` du dossier courant en contient : toutes les exporter, ou
+passer par `QBIT_OPS_ENV_FILE`. Un `.env`
 local au projet dont les variables de connexion sont toutes vides
 (`QBIT_PASSWORD=`) ne fournit aucune variable de connexion, donc le fichier de
 l'utilisateur s'applique en entier ; son réglage d'affichage reste utilisé.
