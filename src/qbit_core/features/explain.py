@@ -375,11 +375,7 @@ def build_torrent_explanation(
 def _wasted_finding(snapshot: TorrentSnapshot) -> ExplanationFinding | None:
     """A signal, never a verdict, from 64 MiB and 1% of the size on."""
     wasted = snapshot.wasted
-    if (
-        wasted is None
-        or wasted < _WASTED_FLOOR
-        or wasted * 100 < snapshot.size
-    ):
+    if wasted is None or wasted < _WASTED_FLOOR or wasted * 100 < snapshot.size:
         return None
     return ExplanationFinding(
         code="TORRENT_WASTED_DATA",

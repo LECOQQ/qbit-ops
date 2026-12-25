@@ -80,7 +80,6 @@ from qbit_ops.cli.selector_options import (
     SeededForOption,
     SeedsMaxOption,
     SeedsMinOption,
-    WastedMinOption,
     SizeMaxOption,
     SizeMinOption,
     StalledOption,
@@ -91,6 +90,7 @@ from qbit_ops.cli.selector_options import (
     UnregisteredOption,
     UploadedMaxOption,
     UploadedMinOption,
+    WastedMinOption,
     build_filter_from_options,
 )
 from qbit_ops.cli.usage_errors import SecretReadingCommand

@@ -709,9 +709,11 @@ def _format_details_metrics(torrent: TorrentSnapshot) -> str:
         ("Size", _format_bytes(torrent.size)),
         (
             "Wasted",
-            "unavailable"
-            if torrent.wasted is None
-            else _format_bytes(torrent.wasted),
+            (
+                "unavailable"
+                if torrent.wasted is None
+                else _format_bytes(torrent.wasted)
+            ),
         ),
     )
     hash_line = (

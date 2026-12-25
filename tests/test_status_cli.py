@@ -254,9 +254,7 @@ def test_status_reads_the_session_wasted_figure(
     payload = json.loads(
         runner.invoke(app, ["status", "--format", "json"]).stdout
     )
-    rows = runner.invoke(
-        app, ["status", "--format", "csv"]
-    ).stdout.splitlines()
+    rows = runner.invoke(app, ["status", "--format", "csv"]).stdout.splitlines()
     table = runner.invoke(app, ["status"]).stdout
 
     assert payload["session"] == {"total_wasted_session": figure}
