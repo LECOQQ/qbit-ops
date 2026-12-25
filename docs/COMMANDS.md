@@ -1310,7 +1310,8 @@ qbit-ops torrents add https://example.com/a.torrent --category linux --stopped
 `backup restore EXPORT_FILE` additively replays category/tags/trackers
 from a previous `backup export` onto torrents **already present** in
 the target instance, matched by hash. It never adds a torrent absent
-locally -- use `torrents import` for that.
+locally -- use `torrents import` for that. It also adds back the
+[RSS auto-download rules](#rss-auto-download-rules).
 
 ```bash
 qbit-ops backup export --output export.json
@@ -1318,8 +1319,9 @@ qbit-ops backup restore export.json                        # dry-run
 qbit-ops backup restore export.json --no-dry-run --yes
 ```
 
-- 🔑 The export holds the raw tracker announce URLs, including your
-  personal tracker keys (passkeys): keep it like a password.
+- 🔑 The export holds the raw tracker announce URLs and RSS feed
+  addresses, including your personal tracker keys (passkeys): keep it
+  like a password.
 - 📝 `--output FILE` writes JSON (or JSONL with `--format jsonl`) to
   `FILE`, created `0600` (not [on Windows](INSTALL.md#-on-windows)) and
   replaced atomically; an existing file or symlink at that path is
@@ -1345,10 +1347,38 @@ qbit-ops backup restore export.json --no-dry-run --yes
   locally is reported as `unmatched`, informational only.
 - 🔑 Restored trackers can carry a passkey; only a count is ever shown
   in `--verbose` output or any format, never the raw URL.
-- Exit code is non-zero if no export entry matches a local torrent, or
-  any restore action (category creation, category/tag/tracker
-  assignment) fails via the API. The summary then reads `INCOMPLETE`, and
-  each failed action is listed below it.
+- Exit code is non-zero if no export entry matches a local torrent and
+  the file holds no RSS rule, or any restore action (category creation,
+  category/tag/tracker assignment, RSS rule) fails via the API. The
+  summary then reads `INCOMPLETE`, and each failed action is listed below
+  it.
+
+### RSS auto-download rules
+
+- 📦 `backup export` keeps every rule as qBittorrent holds it, feed
+  addresses included; its summary shows the count only. Rules that cannot
+  be read do not stop the export: the file records `"rss_rules": null`,
+  the summary shows `unknown`, and a warning goes to stderr.
+- ➕ `backup restore` adds a rule whose name is free. A rule already
+  there is never written: with the same settings it is counted as
+  unchanged, with other settings it is named in a warning and left as it
+  is. Settings are compared where both rules record them; `lastMatch` and
+  `previouslyMatchedEpisodes` are history, not compared, and written back
+  with an added rule.
+- ⚠️ The feeds, categories and folders a rule cites are not checked, and
+  the feeds themselves are not restored: add them in qBittorrent. With RSS
+  auto-downloading on, an enabled rule may start downloading as soon as it
+  is written.
+- 🔑 A feed address often carries a key. It is in the export (the file, or
+  stdout with `--format json`) and nowhere else: the preview,
+  `--verbose`, JSON and errors show rule names only, with an address
+  inside a name hidden.
+- 🕳️ A file without rules restores as before and reads none. One holding
+  `null` reports its rules as unknown and restores none. When a file
+  records rules and the instance's own cannot be read, nothing is changed
+  and the command exits `1`.
+- 🕰️ qbit-ops 0.8.0 accepts a file that holds rules and ignores them
+  without a word: its `restore` and `diff` cover the rest only.
 
 ## 🔀 Comparing two exports
 
@@ -1372,15 +1402,23 @@ qbit-ops backup diff before.json after.json --format json
   is no category) and `tag_changes` (`added`, `removed`), with their
   counts and `category_unknown` / `tags_unknown` under `summary`.
   `changed_torrents` still lists tracker changes only.
+- 📡 RSS auto-download rules are compared by name, on the settings both
+  files record, history left out. JSON and JSONL carry `rss_rules`
+  (`added`, `removed`, and `changed` with the names of the settings that
+  differ, never a value) and their counts under `summary`. When one file
+  does not record the rules, `rss_rules` is `null`,
+  `summary.rss_rules_unknown` is true, and `identical` is `null` if
+  nothing else differs. Two files made without rules compare as before.
 - 📄 It accepts the JSON file of `backup export` or of a tracker export:
   a UTF-8 (no BOM) object with a `torrents` list; per torrent, when
-  present, a `category` string and a `tags` list of strings; and a
-  `tracker_usage` object when present.
+  present, a `category` string and a `tags` list of strings; a
+  `tracker_usage` object when present; and `rss_rules`, when present, an
+  object of rules by name or `null`.
 - 🚦 Exit code `0` when no difference is found, `2` when the exports
   differ, `1` when a file is missing or not a valid export. A file
   without read permission is refused with `4`.
 - 🔑 Tracker identities are shown as `host[:port]` in every format.
-  Inside a torrent, category or tag name, an address with a scheme
+  Inside a torrent, category, tag or rule name, an address with a scheme
   (`https://`, `udp://`) or a key written as `passkey:…` is hidden; an
   address without a scheme is hidden only when it carries a key. A key on
   its own is not recognized. `--reveal-sensitive` shows everything raw,

@@ -471,9 +471,7 @@ class FakeQbitClient:
         # A shallow copy: a malformed rule reaches the caller as it is.
         return dict(self.rules)
 
-    def rss_set_rule(
-        self, rule_name: str, rule_def: Mapping[str, Any]
-    ) -> None:
+    def rss_set_rule(self, rule_name: str, rule_def: Mapping[str, Any]) -> None:
         self._record("rss_set_rule", rule_name)
         if self.set_rule_error is not None:
             raise self.set_rule_error

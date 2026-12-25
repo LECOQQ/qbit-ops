@@ -1161,9 +1161,7 @@ def test_export_says_unreadable_rules_are_unknown_not_none(
     configure_qbit_backend(client=FakeQbitClient(torrents=[], **fake))
     output = tmp_path / "export.json"
 
-    result = runner.invoke(
-        app, ["backup", "export", "--output", str(output)]
-    )
+    result = runner.invoke(app, ["backup", "export", "--output", str(output)])
 
     assert result.exit_code == ExitCode.SUCCESS
     state = json.loads(output.read_text(encoding="utf-8"))
