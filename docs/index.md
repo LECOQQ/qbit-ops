@@ -35,8 +35,9 @@ Nothing has changed yet. The same command with `--no-dry-run` applies it.
 |---|---|
 | change your passkey on every torrent | [`trackers replace-passkey`](recipes/change-passkey.md) |
 | follow a tracker that moved | [`trackers replace`](recipes/tracker-moved.md) |
-| know why torrents are stalled | [`trackers status`](recipes/stalled-torrents.md) |
-| free space, but spare what still has to seed | [`torrents delete`](recipes/free-space.md) with `--seeded-for` |
+| know why torrents are stalled | [`trackers status`, `explain torrent`](recipes/stalled-torrents.md) |
+| free space, sparing what must still seed and cross-seeded files | [`torrents delete`](recipes/free-space.md) with `--seeded-for` |
+| keep the rare torrents, drop the widely seeded ones | [`torrents delete --seeds-min`](recipes/free-space.md#-or-choose-by-the-swarm) |
 | move to another machine, or to Docker | [`torrents import`](recipes/new-machine.md) |
 | rename a category, tag by tracker | [`torrents category set`](recipes/categories-and-tags.md) |
 | slow down a category or a tracker | [`torrents throttle`](recipes/limit-speed.md) |
@@ -44,6 +45,7 @@ Nothing has changed yet. The same command with `--no-dry-run` applies it.
 | remove the torrents a tracker dropped | [`torrents delete --unregistered`](recipes/stalled-torrents.md#-torrents-the-tracker-removed) |
 | add a magnet link from the terminal | [`torrents add`](recipes/add-magnet.md) |
 | pause or start torrents from a launcher | [Raycast, Alfred, rofi, PowerToys Run](recipes/launchers.md) |
+| see the status in the macOS menu bar | [xbar or SwiftBar](recipes/launchers.md#-the-macos-menu-bar-with-xbar-or-swiftbar) |
 | let an agent look, and change only what you approve | [the MCP server](MCP.md) |
 | ask an AI client about your torrents | [Connect an agent over MCP](recipes/connect-an-agent.md) |
 
