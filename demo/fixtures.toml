@@ -25,7 +25,7 @@ extension = "iso"
 payload_size = 3_000_000
 desired_state = "seeding"
 transfer_demo = true
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Debian 12 Netinst ISO"
@@ -33,7 +33,7 @@ category = "linux"
 extension = "iso"
 payload_size = 2_400_000
 desired_state = "seeding"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Fedora Workstation 42"
@@ -41,7 +41,7 @@ category = "linux"
 extension = "iso"
 payload_size = 2_800_000
 desired_state = "seeding"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Arch Linux Monthly Snapshot"
@@ -49,7 +49,7 @@ category = "linux"
 extension = "iso"
 payload_size = 1_200_000
 desired_state = "completed-paused"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Documentary S01E01 -- The First Signal"
@@ -57,7 +57,7 @@ category = "sonarr"
 extension = "mkv"
 payload_size = 900_000
 desired_state = "seeding"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Documentary S01E02 -- Into the Unknown"
@@ -65,7 +65,7 @@ category = "sonarr"
 extension = "mkv"
 payload_size = 900_000
 desired_state = "seeding"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Documentary S01E03 -- The Long Return"
@@ -73,7 +73,7 @@ category = "sonarr"
 extension = "mkv"
 payload_size = 900_000
 desired_state = "completed-paused"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Example Movie (2025) MULTi 2160p HDR"
@@ -81,7 +81,7 @@ category = "radarr"
 extension = "mkv"
 payload_size = 2_000_000
 desired_state = "stalled-download"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Example Movie (2023) Director's Cut 1080p"
@@ -89,7 +89,7 @@ category = "radarr"
 extension = "mkv"
 payload_size = 1_500_000
 desired_state = "incomplete-paused"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]
 
 [[fixture]]
 name = "Open Climate Dataset 2020–2025"
@@ -137,7 +137,7 @@ category = "linux"
 extension = "tar"
 payload_size = 1_800_000
 desired_state = "stalled-download"
-trackers = ["http://tracker-error.example:6969/announce-unregistered"]
+trackers = ["http://tracker-dead.invalid:6969/announce"]
 
 [[fixture]]
 name = "Creative Commons Audio Collection"
@@ -145,4 +145,4 @@ category = "audio"
 extension = "flac"
 payload_size = 1_300_000
 desired_state = "incomplete-paused"
-trackers = ["http://tracker-primary.example:6969/announce"]
+trackers = ["http://tracker-primary.example:6969/announce?passkey=demo-old-passkey"]

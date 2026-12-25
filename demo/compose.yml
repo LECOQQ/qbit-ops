@@ -53,6 +53,7 @@ services:
           - tracker-primary.example
           - tracker-mirror.example
           - tracker-error.example
+          - tracker-new.example
     volumes:
       - ../tests/integration/_tracker_service.py:/harness/_tracker_service.py:ro
       - ../tests/integration/_bencode.py:/harness/_bencode.py:ro
