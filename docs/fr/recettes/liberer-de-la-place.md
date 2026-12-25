@@ -89,3 +89,28 @@ qbit-ops torrents delete --tracker tracker.example \
 La commande demande une confirmation, puis liste ce qu'elle a supprimé. Il
 n'y a pas de retour en arrière. Dans un script, `--yes` répond pour vous :
 gardez-le pour des filtres déjà prévisualisés.
+
+## 🌱 Ou choisir selon l'essaim
+
+Gardez ce que peu d'autres partagent, et retirez ce que beaucoup partagent.
+Regardez d'abord les rares.
+
+```bash
+qbit-ops torrents list --tracker tracker.example --seeds-max 3 --sort seeds
+```
+
+Ajoutez ensuite `--seeds-min` à la suppression, pour qu'elle ne prenne que
+des torrents à 20 seeders ou plus.
+
+```bash
+qbit-ops torrents delete --tracker tracker.example \
+  --seeded-for 14d --ratio-min 1 --exclude-tag garder \
+  --seeds-min 20 --with-data
+```
+
+C'est un aperçu. Ajoutez `--no-dry-run` pour appliquer.
+
+Ce nombre est le dernier que les trackers ont annoncé, et non un compte en
+direct. Un nombre élevé aujourd'hui ne promet pas que les autres continueront
+à partager. Un torrent dont aucun tracker n'a donné de nombre ne répond à
+aucune des deux options. Ces deux commandes ne le prennent donc jamais.

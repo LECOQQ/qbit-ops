@@ -120,6 +120,37 @@ qbit-ops torrents "$action" --hash "$hash" --no-dry-run --yes
 Type `qb ubuntu` and choose a torrent: a stopped one offers to start, any
 other to pause. The last line of the list is the status.
 
+## 🍎 The macOS menu bar, with xbar or SwiftBar
+
+[xbar](https://github.com/matryer/xbar) and
+[SwiftBar](https://github.com/swiftbar/SwiftBar) run a script and put its
+first line in the menu bar. This one only reads.
+
+```sh
+#!/bin/sh
+PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+exec qbit-ops status --format xbar
+```
+
+Save it as `qbit-ops.1m.sh` in the plugin folder and make it executable. The
+`1m` in the name runs it every minute, as both
+[xbar](https://github.com/matryer/xbar-plugins/blob/main/CONTRIBUTING.md)
+and SwiftBar read it. The folder of xbar is
+`~/Library/Application Support/xbar/plugins`; SwiftBar asks you to choose
+one.
+
+The bar shows the rates, the active torrents and the errors:
+
+```text
+↓ 2.0 MiB/s ↑ 340.0 KiB/s, active 3, errors 0
+```
+
+It turns red on an errored torrent, or when qBittorrent gives no answer. The
+menu under it offers `Open qbit-ops`, which needs `qbit-ops` on the `PATH`
+the menu bar app sees. Run `qbit-ops status` in a terminal first: with a
+wrong password the bar only shows `offline`, every refresh signs in again,
+and qBittorrent ends up banning your address.
+
 ## 🪟 PowerToys Run, on Windows
 
 PowerToys Run starts a script through its
@@ -154,6 +185,7 @@ press OK. If Windows refuses to run the script, see its
 
 ## 🚧 What was not tried
 
-None of the four launchers was run for this page. The shell scripts ran
-against a test server, with stand-ins for rofi and the macOS dialog. The
-PowerShell script was not run at all. Check the preview the first time.
+None of the four launchers was run for this page, and neither was xbar or
+SwiftBar. The shell scripts ran against a test server, with stand-ins for
+rofi and the macOS dialog. The PowerShell script was not run at all. Check
+the preview the first time.

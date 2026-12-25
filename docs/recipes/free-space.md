@@ -85,3 +85,28 @@ qbit-ops torrents delete --tracker tracker.example \
 It asks for a confirmation, then lists what it deleted. There is no undo.
 In a script, `--yes` answers for you: keep it for filters you have already
 previewed.
+
+## 🌱 Or choose by the swarm
+
+Keep what few others seed, and drop what many do. Look at the rare ones
+first:
+
+```bash
+qbit-ops torrents list --tracker tracker.example --seeds-max 3 --sort seeds
+```
+
+Then add `--seeds-min` to the deletion, so that it only takes torrents with
+20 seeders or more:
+
+```bash
+qbit-ops torrents delete --tracker tracker.example \
+  --seeded-for 14d --ratio-min 1 --exclude-tag keep \
+  --seeds-min 20 --with-data
+```
+
+This previews. Add `--no-dry-run` to apply.
+
+The count is what the trackers last reported, not a live one, and a high
+count today does not promise that the others will keep seeding. A torrent
+with no tracker report matches neither option, so these two commands never
+take it.

@@ -129,6 +129,39 @@ Tapez `qb ubuntu` et choisissez un torrent : un torrent arrêté propose de le
 relancer, un autre de le mettre en pause. La dernière ligne de la liste donne
 l'état.
 
+## 🍎 La barre de menus de macOS, avec xbar ou SwiftBar
+
+[xbar](https://github.com/matryer/xbar) et
+[SwiftBar](https://github.com/swiftbar/SwiftBar) lancent un script et
+affichent sa première ligne dans la barre de menus. Celui-ci ne fait que
+lire.
+
+```sh
+#!/bin/sh
+PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+exec qbit-ops status --format xbar
+```
+
+Enregistrez-le sous le nom `qbit-ops.1m.sh` dans le dossier des plugins, et
+rendez-le exécutable. Le `1m` du nom le relance toutes les minutes, chez
+[xbar](https://github.com/matryer/xbar-plugins/blob/main/CONTRIBUTING.md)
+comme chez SwiftBar. Le dossier de xbar est
+`~/Library/Application Support/xbar/plugins`, et SwiftBar vous demande d'en
+choisir un.
+
+La barre montre les débits, les torrents actifs et les erreurs, comme ici.
+
+```text
+↓ 2.0 MiB/s ↑ 340.0 KiB/s, active 3, errors 0
+```
+
+Elle passe au rouge quand un torrent est en erreur, ou quand qBittorrent ne
+répond pas. Son menu propose `Open qbit-ops`, qui demande que `qbit-ops`
+soit dans le `PATH` que voit l'application. Lancez d'abord `qbit-ops status`
+dans un terminal. Avec un mauvais mot de passe, la barre affiche seulement
+`offline`, chaque rafraîchissement se reconnecte, et qBittorrent finit par
+bannir votre adresse.
+
 ## 🪟 PowerToys Run, sous Windows
 
 PowerToys Run lance un script par son
@@ -164,7 +197,7 @@ voyez ses
 
 ## 🚧 Ce qui n'a pas été essayé
 
-Aucun des quatre lanceurs n'a été lancé pour cette page. Les scripts shell
-ont tourné contre un serveur de test, avec des doublures pour rofi et la
-boîte de dialogue de macOS. Le script PowerShell n'a pas été exécuté du tout.
-Lisez bien l'aperçu la première fois.
+Aucun des quatre lanceurs n'a été lancé pour cette page, pas plus que xbar
+ou SwiftBar. Les scripts shell ont tourné contre un serveur de test, avec des
+doublures pour rofi et la boîte de dialogue de macOS. Le script PowerShell
+n'a pas été exécuté du tout. Lisez bien l'aperçu la première fois.
