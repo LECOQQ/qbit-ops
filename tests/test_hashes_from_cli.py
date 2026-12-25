@@ -391,6 +391,22 @@ def test_a_list_saved_with_a_byte_order_mark_is_read(
     assert FIRST in _mutations(client)
 
 
+@pytest.mark.parametrize("line_end", ["\r", "\r\n", "\n"])
+def test_every_line_of_a_list_counts_whatever_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line_end: str
+) -> None:
+    client = _client()
+    _use_client(monkeypatch, client)
+    path = tmp_path / "hashes.txt"
+    path.write_bytes(line_end.join([FIRST, SECOND, THIRD]).encode())
+
+    result = _run(["pause"], "--hashes-from", str(path), "--no-dry-run")
+
+    assert result.exit_code == 0, result.output
+    changed = _mutations(client)
+    assert all(value in changed for value in (FIRST, SECOND, THIRD))
+
+
 def test_the_pipe_from_list_to_mutation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
