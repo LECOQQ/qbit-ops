@@ -118,7 +118,7 @@ make demo-beautify  demo/output/*.webp              the stills, framed and tinte
                     demo/output/qbit-ops-hero.gif   the hero, same treatment
 make demo-record-cli  demo/output/cli-<story>.mp4   one video per recipe, from demo/cli-<story>.tape
                       demo/output/cli-<story>.png   its poster
-                      demo/output/cli-passkey.gif   the one the READMEs show
+                      demo/output/cli-passkey.gif   the passkey story again, as a GIF
 ```
 
 The two tapes are split because their constraints are opposite: a still
@@ -126,8 +126,10 @@ is read, so it can be wide and slow; the hero GIF is watched, so every
 frame is paid for.
 
 The command-line tapes share `demo/cli-common.tape`. To publish, copy
-`cli-*.mp4`, `cli-*.png` and `cli-passkey.gif` to `docs/assets/`, under
-the same names.
+`cli-*.mp4` and `cli-*.png` to `docs/assets/`, under the same names. The
+GIF the READMEs show is `cli-passkey.gif` framed apart, outside these
+targets, and copied there under that name. The recipe videos stay without
+a frame: their text keeps the whole width on a phone.
 
 ## Troubleshooting
 
