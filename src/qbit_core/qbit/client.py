@@ -83,6 +83,18 @@ _HOST_CHECK = (
 _BEFORE_A_PAGE = b"\xef\xbb\xbf \t\r\n"
 # How a list of objects starts, empty or not.
 _LIST_OF_OBJECTS = re.compile(rb"(?:\xef\xbb\xbf)?\s*\[\s*[{\]]")
+_AN_OBJECT = re.compile(rb"(?:\xef\xbb\xbf)?\s*\{")
+# What every answer of a status read holds, whatever the version: the cursor
+# of a `sync/maindata` answer, and the two rates of `transfer/info`.
+_ALWAYS_SENT = {
+    "/sync/maindata": (re.compile(rb'"rid"\s*:\s*\d'),),
+    "/transfer/info": (
+        re.compile(rb'"dl_info_speed"\s*:\s*\d'),
+        re.compile(rb'"up_info_speed"\s*:\s*\d'),
+    ),
+}
+# "v5.0.0", "v5.1.0beta1" or "2.11.4".
+_A_VERSION = re.compile(rb"(?:\xef\xbb\xbf)?\s*v?\d+\.\d[\w.+-]*\s*")
 UNREADABLE_ANSWER_MESSAGE = (
     f"The answer from the address in {HOST_VARIABLE} could not be read."
 )
@@ -264,21 +276,32 @@ def _masking_hook(secret: str) -> Any:
 def _refuse_unreadable_answer(response: Any, *_: Any, **__: Any) -> Any:
     """Refuse a 200 answer that cannot be what was asked for.
 
-    The library hands a page, such as a proxy's, over as a version, and
-    reads any JSON value as a list, an empty one included: no torrents,
-    or no trackers.
+    The library hands any text over as a version, a page such as a proxy's
+    included, and reads any JSON value as a list or an object, an empty one
+    included: no torrents, no trackers, or a library at rest.
     """
     if response.status_code != 200:
         return response
     path = urlsplit(response.url).path
     if path.endswith(("/app/version", "/app/webapiVersion")):
-        if response.content.lstrip(_BEFORE_A_PAGE).startswith(b"<"):
+        if not _A_VERSION.fullmatch(response.content):
             # The library's own error for an answer it cannot read.
             raise qbittorrentapi.APIError(UNREADABLE_ANSWER_MESSAGE)
-    elif path.endswith(("/torrents/info", "/torrents/trackers")):
-        if not _LIST_OF_OBJECTS.match(response.content):
-            # Not JSON: the library says it could not read the answer.
-            response._content = b"<"
+        return response
+    if path.endswith(("/torrents/info", "/torrents/trackers")):
+        readable = bool(_LIST_OF_OBJECTS.match(response.content))
+    else:
+        fields = next(
+            (sent for end, sent in _ALWAYS_SENT.items() if path.endswith(end)),
+            None,
+        )
+        readable = fields is None or bool(
+            _AN_OBJECT.match(response.content)
+            and all(field.search(response.content) for field in fields)
+        )
+    if not readable:
+        # Not JSON: the library says it could not read the answer.
+        response._content = b"<"
     return response
 
 

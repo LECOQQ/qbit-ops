@@ -26,7 +26,7 @@ A value that the command checks itself exits `1`: for example `--state zzz`, `--
 
 A text filter given an empty or blank text (`--category ''`, `--name-regex ' '`) exits `4` before any request.
 
-An answer from qBittorrent that cannot be read, such as a proxy's page in place of a list, is a failed read and never an empty library: a command exits `1`, and `status` exits `3`.
+An answer from qBittorrent that cannot be read is a failed read, never an empty library or a zero rate: a proxy's page in place of a list, a text in place of a version, or a status answer without the fields every version sends. A command that needs the answer exits `1` and `status` exits `3`, except that `doctor` fails the matching check and exits `2`, `version` reports the server's version as unavailable and exits `0`, and the bar formats of `status` print `offline` (below).
 
 `explain torrent` exits `1` when every enabled tracker of the torrent answers that it is not registered and the torrent is seeding (`uploading`, `forcedUP`), downloading (`downloading`, `forcedDL`), stalled (`stalledUP`, `stalledDL`) or fetching its metadata (`metaDL`, `forcedMetaDL`). A torrent that is stopped, queued, being checked or moved, or in error keeps the exit code of that state. `--no-tracker` with `--unregistered` exits `1` before any request.
 

@@ -993,7 +993,11 @@ class _FakeQbit:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
-                body = b"Ok." if self.command == "POST" else b"v5.2.0"
+                # `is_logged_in` reads the version with a POST.
+                ok = self.command == "POST" and not self.path.endswith(
+                    "/app/version"
+                )
+                body = b"Ok." if ok else b"v5.2.0"
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 if self.path == _LOGIN:
@@ -1495,7 +1499,8 @@ class _LoginServer:
 @pytest.fixture
 def login_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_LoginServer]:
     """A loopback qBittorrent answering every request with one fixed
-    status and body, and listing the requests it received."""
+    status and body, a version in place of an accepted login's body, and
+    listing the requests it received."""
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.delenv("QBITTORRENTAPI_API_KEY", raising=False)
     answer = _LoginServer(port=0)
@@ -1513,6 +1518,8 @@ def login_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_LoginServer]:
                     answer.expired = False
             elif answer.expired or answer.denied:
                 status, body = 403, b"Forbidden"
+            elif self.path.endswith("/app/version") and body == b"Ok.":
+                body = b"v5.2.0"
             self.send_response(status)
             if answer.location is not None:
                 self.send_header("Location", answer.location)
@@ -1621,7 +1628,7 @@ def test_calls_losing_the_session_together_all_get_it_back(
     client = create_qbit_client(login_server.config, request_timeout=5.0)
     login_server.expired, login_server.login_delay = True, 0.05
 
-    assert _at_once(5, client.app_version) == ["Ok."] * 5
+    assert _at_once(5, client.app_version) == ["v5.2.0"] * 5
 
 
 def test_parallel_mcp_calls_losing_the_session_send_one_refused_login(
@@ -1817,7 +1824,7 @@ def test_a_page_answering_the_login_is_not_a_refusal_and_is_not_kept(
         assert _MARK not in trace
     login_server.body = b"Ok."
 
-    assert client.app_version() == "Ok."
+    assert client.app_version() == "v5.2.0"
     assert login_server.requests.count(("POST", _LOGIN)) == 4
 
 
@@ -3106,7 +3113,9 @@ def reading(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeQbit]:
     monkeypatch.setenv("QBIT_USER", "fake-user")
     monkeypatch.setenv("QBIT_PASSWORD", "fake-password-never-sent")
     _answer_200(fake, "app/webapiVersion", b"2.11.4")
-    _answer_200(fake, "transfer/info", b'{"dl_info_speed": 0}')
+    _answer_200(
+        fake, "transfer/info", b'{"dl_info_speed": 0, "up_info_speed": 0}'
+    )
     _answer_200(fake, "torrents/info", _ONE_TORRENT)
     _answer_200(fake, "torrents/trackers", b"[]")
     try:
@@ -3162,6 +3171,81 @@ def test_an_unreadable_tracker_list_lets_nothing_through_an_exclusion(
     assert UNREADABLE_ANSWER_MESSAGE in result.output
     assert "UNMISTAKABLE" not in result.output
     assert not [p for _, p in reading.requests if p.endswith("/stop")]
+
+
+@pytest.mark.parametrize(
+    "body", [b"{}", b"[]", b'{"a": 1}', b'[{"rid": 1}]', b"null", _PAGE]
+)
+def test_an_answer_that_is_no_library_is_never_an_empty_one_to_watch(
+    reading: _FakeQbit,
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    body: bytes,
+) -> None:
+    def stop(_: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("qbit_ops.cli.commands.status.time.sleep", stop)
+    _answer_200(reading, "app/version", b"v5.0.1")
+    watch = ["status", "--watch", "--format", "jsonl"]
+    _answer_200(reading, "sync/maindata", b'{"rid": 1, "full_update": true}')
+    read = json.loads(runner.invoke(app, watch).stdout)
+    _answer_200(reading, "sync/maindata", body)
+
+    failed = json.loads(runner.invoke(app, watch).stdout)
+
+    assert (read["health"], read["transfers"]["total"]) == ("healthy", 0)
+    assert (failed["health"], failed["transfers"]["total"]) == (
+        "unavailable",
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"{}",
+        b"[]",
+        b'{"a": 1}',
+        b'{"dl_info_speed": 0}',
+        b'{"up_info_speed": 0}',
+        b'{"dl_info_speed": null, "up_info_speed": 0}',
+    ],
+)
+def test_a_rate_that_was_not_answered_is_unknown(
+    reading: _FakeQbit, runner: CliRunner, body: bytes
+) -> None:
+    _answer_200(reading, "transfer/info", body)
+
+    result = runner.invoke(app, ["status", "--format", "json"])
+
+    assert result.exit_code == StatusExitCode.UNAVAILABLE, result.output
+    assert set(json.loads(result.stdout)["rates"].values()) == {None}
+
+
+@pytest.mark.parametrize(
+    ("body", "version"),
+    [
+        (b"v5.0.0", "v5.0.0"),
+        (b"v4.6.0.10", "v4.6.0.10"),
+        (b"v5.1.0beta1\n", "v5.1.0beta1\n"),
+        (b"2.11.4", "2.11.4"),
+        (b"{}", None),
+        (b'{"error": "UNMISTAKABLE"}', None),
+        (b"Bad gateway UNMISTAKABLE", None),
+        (b"", None),
+        (b"5", None),
+    ],
+)
+def test_only_an_answer_shaped_as_a_version_is_shown_as_one(
+    reading: _FakeQbit, runner: CliRunner, body: bytes, version: str | None
+) -> None:
+    _answer_200(reading, "app/version", body)
+
+    result = runner.invoke(app, ["version", "--format", "json"])
+
+    assert json.loads(result.stdout)["qbittorrent"] == version, result.output
+    assert "UNMISTAKABLE" not in result.output
 
 
 @pytest.mark.parametrize(
