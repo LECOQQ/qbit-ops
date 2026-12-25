@@ -1255,6 +1255,36 @@ def test_restore_names_a_rule_it_will_not_overwrite(
     assert "same" not in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("options", "answer"),
+    [(["--no-dry-run"], "n\n"), (["--no-dry-run"], "y\n"), ([], "")],
+    ids=["declined", "confirmed", "preview"],
+)
+def test_restore_says_what_it_leaves_once_and_before_asking(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    options: list[str],
+    answer: str,
+) -> None:
+    exported, client = _rule_set()
+    exported["zz-mine"] = _rule()
+    client.rules["zz-mine"] = _rule(mustContain="hurd")
+    configure_qbit_backend(client=client)
+    make_interactive(monkeypatch)
+    export_file = _write_rules_export(tmp_path / "export.json", exported)
+
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), *options], input=answer
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS
+    assert result.stderr.count("zz-mine") == 1
+    if options:
+        assert result.stderr.index("zz-mine") < result.stderr.index("[y/n]")
+
+
 @pytest.mark.parametrize("output_format", ["table", "json"])
 def test_restore_masks_the_feed_address_a_refused_rule_echoes(
     runner: CliRunner,
