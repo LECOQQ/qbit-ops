@@ -1,4 +1,4 @@
-"""Load qBittorrent connection settings from the environment."""
+"""Load qBittorrent connection settings from the environment and env files."""
 
 import os
 import re

@@ -211,9 +211,7 @@ _ALL_COLUMNS: tuple[str, ...] = (
 # `Progress`, since `DataTable`'s own `cell_padding` is table-wide, not
 # settable per-column-pair. `Rate` fits the common "both directions
 # active" case (e.g. "↓ 18.0 MiB/s  ↑ 2.0 MiB/s", 25 cells); an
-# unusually large simultaneous rate on both directions may clip, the
-# same trade-off the old fixed-10 `Down`/`Up` columns already made for
-# any single rate past "999 MiB/s".
+# unusually large simultaneous rate on both directions may clip.
 _COLUMN_WIDTHS: dict[str, int] = {
     "Sel": 4,
     "State": 11,

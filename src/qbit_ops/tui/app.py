@@ -448,12 +448,11 @@ class QbitOpsTuiApp(App[None]):
     #
     # A second timer, deliberately not `refresh_interval`: the graph
     # window is wall-clock time, so its axis label must stay true
-    # regardless of `--interval`. It used to stop off the Overview page
-    # to save one `transfer_info()` call a second. Against the demo
-    # instance that call costs 214 bytes and, unlike a library read, its
-    # cost does not grow with the library: not worth a hole in the graph
-    # on every return to Overview. It samples for the life of the
-    # session.
+    # regardless of `--interval`. It does not pause off the Overview
+    # page: the `transfer_info()` call it would save costs 214 bytes
+    # against the demo instance and, unlike a library read, does not grow
+    # with the library: not worth a hole in the graph on every return to
+    # Overview. It samples for the life of the session.
 
     def _start_sampling(self) -> None:
         if self._sample_timer is not None:
@@ -1093,11 +1092,11 @@ class QbitOpsTuiApp(App[None]):
         if workspace is Workspace.TORRENTS:
             self.query_one("#torrents", DataTable).focus()
         else:
-            # `#search-input` now lives in the always-mounted
-            # `#footer-row`, not inside `#torrents-workspace` -- it no
-            # longer disappears on its own when that workspace is
-            # hidden, and would otherwise keep eating keystrokes meant
-            # for Overview navigation.
+            # `#search-input` lives in the always-mounted `#footer-row`,
+            # not inside `#torrents-workspace` -- it does not disappear
+            # on its own when that workspace is hidden, and would
+            # otherwise keep eating keystrokes meant for Overview
+            # navigation.
             search_inputs = self.query("#search-input")
             if search_inputs:
                 self._flush_pending_search()
@@ -2336,9 +2335,9 @@ class QbitOpsTuiApp(App[None]):
 
         On `FiltersScreen`, escape means *cancel*: it closes without
         undoing anything already `Apply`-ed (see the class docstring --
-        `esc` no longer reverts to the filter that was in effect when
-        the screen opened, since re-filtering is no longer live and
-        undoing an explicit commit would violate least-surprise).
+        `esc` does not revert to the filter that was in effect when the
+        screen opened: re-filtering is not live, and undoing an explicit
+        commit would violate least-surprise).
         Refuses to close `PreviewScreen` while `applying=True`, so an
         already-dispatched Apply always has something to observe its
         result. On `ResultScreen`, this priority binding pre-empts the

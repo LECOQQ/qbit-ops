@@ -84,7 +84,7 @@ _LOGO_COMPACT: tuple[str, ...] = (
 # the general card-layout breakpoints in `formatting.py` -- reusing those
 # made the compact wordmark disappear far before it needed to.
 #
-# The margins are one column each: the wordmark no longer owns the
+# The margins are one column each: the wordmark does not own the
 # full width, it owns the identity column inside the
 # ᴛʀᴀɴꜱꜰᴇʀ window's border, beside the graph. A wider margin dropped the
 # full wordmark at 140 columns -- the very width the design is drawn at.

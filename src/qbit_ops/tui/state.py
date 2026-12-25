@@ -374,9 +374,7 @@ class RateHistory:
     measured zero. Two things produce it -- the first minute after
     launch, and a second whose reading never came back. The sampler
     itself now runs for the life of the session regardless of which
-    page is on screen, so it no longer manufactures a third source (see
-    the comment above `QbitOpsTuiApp._start_sampling` for the
-    measurement that retired the pause).
+    page is on screen, so changing page adds no third source.
 
     **A slot belongs to the second that asked for it, not to the second
     its answer arrived in.** `open_slot()` advances the window on the
