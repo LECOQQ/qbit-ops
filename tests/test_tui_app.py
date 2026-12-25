@@ -6752,6 +6752,10 @@ async def test_sort_screen_exposes_every_declared_sort_option() -> None:
             assert f"sort-{field.value}-asc" in ids
             assert f"sort-{field.value}-desc" in ids
 
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, SortScreen)
+
 
 async def test_the_torrents_table_shows_and_sorts_on_seeders() -> None:
     client = FakeQbitClient(
