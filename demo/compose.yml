@@ -26,7 +26,12 @@ services:
       - 127.0.0.1:18080:18080
     volumes:
       - ./generated/config:/config/qBittorrent
-      - ./generated/downloads:/downloads
+      - downloads:/downloads
+      - ./generated/downloads:/fixtures:ro
+    # The listed gigabytes are sparse files on a tmpfs: hashing them would
+    # allocate them in memory, so the container is capped, swap included.
+    mem_limit: 1g
+    memswap_limit: 1g
     restart: "no"
 
   qbittorrent-leecher:
@@ -60,3 +65,12 @@ services:
     working_dir: /harness
     command: ["python3", "_tracker_service.py", "0.0.0.0", "6969"]
     restart: "no"
+
+volumes:
+  # A disk of a fixed size, so the free space on screen is the demo's and
+  # not the host's. Sparse files take none of it.
+  downloads:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=412g,uid=${DEMO_UID:-1000},gid=${DEMO_GID:-1000},mode=0755

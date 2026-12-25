@@ -18,7 +18,12 @@ import time
 from pathlib import Path
 
 import qbittorrentapi
-from _demo_support import SeedError, assert_demo_host, wait_for_webui
+from _demo_support import (
+    SEEDER_CONTAINER_NAME,
+    SeedError,
+    assert_demo_host,
+    wait_for_webui,
+)
 from generate_fixtures import (
     LEECHER_WEBUI_PORT,
     WEBUI_PASSWORD,
@@ -28,8 +33,7 @@ from generate_fixtures import (
 
 DEMO_DIR = Path(__file__).parent
 LEECHER_HOST = f"http://127.0.0.1:{LEECHER_WEBUI_PORT}"
-# Must match compose.yml's `qbittorrent` container_name and Session\Port.
-SEEDER_CONTAINER_NAME = "qbit-ops-demo"
+# Must match the seeder's Session\Port.
 SEEDER_BT_PORT = 6881
 READY_TIMEOUT_SECONDS = 90
 PRESENCE_TIMEOUT_SECONDS = 60
