@@ -7,11 +7,16 @@ run of it leaves a line in a trace file.
 import json
 import os
 import shlex
+import signal
+import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from textual.widgets import Input
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
@@ -25,7 +30,15 @@ from qbit_ops.cli.completion_cache import (
 from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.config import ConfigError, load_qbit_config, with_password
-from tests.support import make_interactive
+from qbit_ops.mcp import server
+from qbit_ops.tui.app import QbitOpsTuiApp
+from tests.support import FakeQbitClient, make_interactive
+from tests.test_mcp_server import _ask
+from tests.test_tui_app import (
+    _release_held_calls,  # noqa: F401  (autouse: releases every held call)
+    _wait_for,
+)
+from tests.test_tui_setup import _connection, _form, _press_save, _settle
 
 HOST = "http://127.0.0.1:1"
 OTHER_HOST = "http://127.0.0.2:1"
@@ -541,6 +554,12 @@ def test_a_command_that_is_too_slow_is_stopped(tmp_path, command, monkeypatch):
         (f"'/no/such/program {ARGUMENT}'", "could not be run"),
         (f"./fetch {ARGUMENT}", "give an absolute path"),
         (f"bin/fetch {ARGUMENT}", "give an absolute path"),
+        # A secret set where the program goes is never quoted back.
+        (ARGUMENT, "was not found on PATH"),
+        (f"/{ARGUMENT}", "could not be run"),
+        (f"abc/{ARGUMENT}", "give an absolute path"),
+        (f"MY-VAR={ARGUMENT} fetch", "holds a `=`"),
+        (f"/bin/{ARGUMENT}= fetch", "holds a `=`"),
         (f"TOKEN={ARGUMENT} fetch", "variable assignment"),
         (f"fetch '{ARGUMENT}", "cannot be split"),
         ("''", "names no program"),
@@ -554,6 +573,11 @@ def test_a_command_that_is_too_slow_is_stopped(tmp_path, command, monkeypatch):
         "quoted-absolute",
         "dot",
         "relative",
+        "secret-bare",
+        "secret-absolute",
+        "secret-relative",
+        "secret-assigned",
+        "secret-equals",
         "assignment",
         "quote",
         "nothing",
@@ -813,14 +837,17 @@ def test_doctor_names_the_command_that_failed(tmp_path, command, connections):
 
 
 @pytest.mark.parametrize(
-    ("answered", "kept"), [(HOST, True), (OTHER_HOST, False)]
+    ("named", "answered", "kept"),
+    [(True, HOST, True), (True, OTHER_HOST, False), (False, HOST, False)],
+    ids=["same", "other", "unnamed"],
 )
 def test_init_writes_the_typed_password_and_runs_nothing(
-    tmp_path, command, monkeypatch, answered, kept
+    tmp_path, command, monkeypatch, named, answered, kept
 ):
-    user_file = _user_file(
-        tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line())
-    )
+    lines = _login(QBIT_PASSWORD_COMMAND=command.line())
+    if not named:
+        del lines["QBIT_HOST"]
+    user_file = _user_file(tmp_path, **lines)
     make_interactive(monkeypatch)
     monkeypatch.setattr(
         "qbit_ops.cli.rendering.prompt_line",
@@ -874,3 +901,389 @@ def test_a_saved_password_that_a_command_overrides_is_said(
     for source, part in zip(sources, said, strict=True):
         assert part.format(file=user_file) in source.message
     assert command.runs == []
+
+
+def test_a_saved_key_that_a_shell_command_overrides_is_said(
+    tmp_path, command, monkeypatch
+):
+    user_file = _user_file(tmp_path, QBIT_HOST=HOST, QBIT_USER=USER)
+    monkeypatch.setenv("QBIT_PASSWORD_COMMAND", command.line())
+    make_interactive(monkeypatch)
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.prompt_line", lambda label, **_: HOST
+    )
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.prompt_secret",
+        lambda label: "qbt_" + "a" * 28 if label.startswith("API key") else "",
+    )
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client",
+        lambda config: None,
+    )
+
+    result = CliRunner().invoke(app, ["init", "--force"])
+
+    assert result.exit_code == 0
+    assert command.runs == []
+    assert "QBIT_API_KEY" in user_file.read_text()
+    said = " ".join((result.stdout + result.stderr).split())
+    assert "QBIT_PASSWORD_COMMAND is set in this shell" in said
+    assert "API key saved in this file" in said
+    assert "password saved" not in said
+
+
+def test_the_command_of_another_named_file_is_not_said_of_the_saved_one(
+    tmp_path, command, monkeypatch
+):
+    user_file = _user_file(tmp_path, **_login(QBIT_PASSWORD="typed"))
+    named = _write(
+        tmp_path / "named.env",
+        **_login(QBIT_PASSWORD_COMMAND=command.line()),
+    )
+    monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(named))
+
+    sources = config.collect_masking_sources(user_file)
+
+    assert [source.variable for source in sources] == ["QBIT_OPS_ENV_FILE"]
+    assert command.runs == []
+
+
+def test_an_empty_command_line_of_a_folder_refuses_nothing(tmp_path, command):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line()))
+    _folder_file(tmp_path, QBIT_PASSWORD_COMMAND="")
+
+    assert _password() == SECRET
+
+
+# --- one password per command and per instance ----------------------------
+
+
+def test_a_password_read_for_one_instance_serves_no_other(
+    tmp_path, monkeypatch
+):
+    store = tmp_path / "store"
+    script = tmp_path / "read-store"
+    script.write_text(
+        f"#!{sys.executable}\nprint(open({str(store)!r}).read())\n"
+    )
+    script.chmod(0o755)
+    first, second = (
+        _write(
+            tmp_path / f"{name}.env",
+            QBIT_HOST=host,
+            QBIT_USER=USER,
+            QBIT_PASSWORD_COMMAND=str(script),
+        )
+        for name, host in (("first", HOST), ("second", OTHER_HOST))
+    )
+
+    store.write_text("PASSWORD-OF-FIRST")
+    monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(first))
+    assert _password() == "PASSWORD-OF-FIRST"
+    store.write_text("PASSWORD-OF-SECOND")
+    monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(second))
+
+    assert _password() == "PASSWORD-OF-SECOND"
+
+
+# --- a command that never ends, or never stops printing -------------------
+
+
+def _sleeper(folder: Path) -> tuple[str, Path]:
+    """A command that answers nothing for a while, and the file it writes
+    its process id to. It ends by itself: no test has to kill it."""
+    folder.mkdir(exist_ok=True)
+    script = folder / "wait"
+    pid = folder / "pid"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import os, time\n"
+        f"open({str(pid)!r}, 'w').write(str(os.getpid()) + '\\n')\n"
+        "time.sleep(20)\n"
+    )
+    script.chmod(0o755)
+    return str(script), pid
+
+
+def _started(pid: Path) -> int:
+    deadline = time.monotonic() + 10
+    while not (pid.exists() and pid.read_text().endswith("\n")):
+        assert time.monotonic() < deadline, "the command never started"
+        time.sleep(0.05)
+    return int(pid.read_text())
+
+
+def _alive(number: int) -> bool:
+    try:
+        os.kill(number, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _assert_gone(number: int) -> None:
+    deadline = time.monotonic() + 5
+    while _alive(number):
+        assert time.monotonic() < deadline, "the command is still running"
+        time.sleep(0.05)
+
+
+def _qbit_ops(*arguments: str) -> list[str]:
+    return [str(Path(sys.executable).parent / "qbit-ops"), *arguments]
+
+
+@pytest.mark.parametrize("output_format", ["bar", "waybar", "xbar"])
+def test_a_bar_leaves_no_command_running(tmp_path, output_format):
+    line, pid = _sleeper(tmp_path / "bin")
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=line))
+
+    done = subprocess.run(
+        _qbit_ops("status", "--format", output_format),
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert done.returncode == 0
+    _assert_gone(_started(pid))
+
+
+def test_ctrl_c_leaves_no_command_running(tmp_path):
+    line, pid = _sleeper(tmp_path / "bin")
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=line))
+
+    with subprocess.Popen(
+        _qbit_ops("torrents", "list"),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        # A test run in the background may ignore the signal.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+    ) as process:
+        number = _started(pid)
+        process.send_signal(signal.SIGINT)
+        process.wait(timeout=10)
+
+    _assert_gone(number)
+
+
+@pytest.mark.tui
+async def test_quitting_the_tui_stops_the_command_it_waits_for(tmp_path):
+    line, pid = _sleeper(tmp_path / "bin")
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=line))
+    interface = QbitOpsTuiApp(
+        client_factory=app_services.create_qbit_client,
+        host=HOST,
+        refresh_interval=999.0,
+        needs_setup=False,
+    )
+
+    async with interface.run_test() as pilot:
+        await _wait_for(pilot, lambda: pid.exists() and pid.read_text() != "")
+        number = _started(pid)
+        await pilot.press("q")
+        _assert_gone(number)
+
+
+def _recorded(monkeypatch) -> list[subprocess.Popen]:
+    started: list[subprocess.Popen] = []
+    real = subprocess.Popen
+
+    def recorded(*args, **options):
+        started.append(real(*args, **options))
+        return started[-1]
+
+    monkeypatch.setattr(config.subprocess, "Popen", recorded)
+    return started
+
+
+@pytest.mark.parametrize(
+    "printing",
+    [
+        "os.write(1, b'x' * (64 * 1024 + 1))",
+        "while True:\n    os.write(1, b'x' * 4096)",
+    ],
+    ids=["once", "forever"],
+)
+def test_a_command_that_prints_too_much_is_stopped(
+    tmp_path, monkeypatch, printing
+):
+    monkeypatch.setattr(config, "_COMMAND_TIMEOUT_SECONDS", 3)
+    started = _recorded(monkeypatch)
+    script = tmp_path / "flood"
+    script.write_text(f"#!{sys.executable}\nimport os\n{printing}\n")
+    script.chmod(0o755)
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=str(script)))
+
+    with pytest.raises(ConfigError, match="printed more than 64 KiB") as error:
+        _password()
+
+    assert "xxxx" not in str(error.value)
+    assert started[0].returncode is not None
+
+
+def test_a_password_of_64_kib_is_still_read(tmp_path, command):
+    _user_file(
+        tmp_path,
+        **_login(QBIT_PASSWORD_COMMAND=command.line(b"x" * (64 * 1024))),
+    )
+
+    assert _password() == "x" * (64 * 1024)
+
+
+def test_a_program_found_but_not_executable_is_named(tmp_path):
+    script = tmp_path / "plain-file"
+    script.write_text("")
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=str(script)))
+
+    with pytest.raises(ConfigError, match="could not be run") as error:
+        _password()
+
+    assert str(script) in str(error.value)
+
+
+# --- under Windows, played here by its `os.name` --------------------------
+
+
+def _as_windows(monkeypatch) -> None:
+    monkeypatch.setattr(
+        config, "os", SimpleNamespace(**{**vars(os), "name": "nt"})
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("/bin/sh -c x", "give an absolute path"),
+        ("true", "was not found on PATH"),
+    ],
+    ids=["program", "path-entry"],
+)
+def test_windows_takes_no_folder_without_a_drive(monkeypatch, line, said):
+    _as_windows(monkeypatch)
+    monkeypatch.setenv("PATH", f"/usr/bin{os.pathsep}/bin")
+    for name, value in _login(QBIT_PASSWORD_COMMAND=line).items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigError, match=said):
+        _password()
+
+
+def _windows_run(monkeypatch, program: str, argument: str):
+    """The error of a command whose program is `program`, and what it would
+    have started; nothing is."""
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(config, "_find_program", lambda _: program)
+    started: list[list[str]] = []
+
+    def refused(arguments, **_):
+        started.append(arguments)
+        raise OSError
+
+    monkeypatch.setattr(config.subprocess, "Popen", refused)
+    line = f"bw get '{argument}'"
+    for name, value in _login(QBIT_PASSWORD_COMMAND=line).items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(ConfigError) as error:
+        _password()
+    return str(error.value), started
+
+
+@pytest.mark.parametrize(
+    "program", [r"C:\tools\bw.cmd", r"C:\tools\BW.BAT", "C:\\tools\\bw.cmd. "]
+)
+@pytest.mark.parametrize(
+    "argument",
+    ["a&b", "a|b", "a<b", "a>b", "a^b", "%PATH%", "a!b", 'a"b', "a\nb"],
+    ids=repr,
+)
+def test_windows_gives_a_batch_file_nothing_it_would_read_again(
+    monkeypatch, program, argument
+):
+    said, started = _windows_run(monkeypatch, program, argument)
+
+    assert started == []
+    assert "batch file" in said
+    assert argument not in said
+
+
+@pytest.mark.parametrize(
+    ("program", "argument"),
+    [(r"C:\tools\bw.cmd", "a b"), (r"C:\tools\bw.exe", "a&b")],
+    ids=["batch-plain", "program"],
+)
+def test_windows_starts_every_other_command(monkeypatch, program, argument):
+    _, started = _windows_run(monkeypatch, program, argument)
+
+    assert started == [[program, "get", argument]]
+
+
+# --- a failure that is kept, and the way out of it ------------------------
+
+
+@pytest.mark.tui
+async def test_saving_the_form_runs_a_failed_command_again(
+    tmp_path, command, monkeypatch
+):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line(code=1)))
+    _connection(monkeypatch)
+    sent: list[QbitConfig] = []
+
+    def connect(loaded, **_):
+        sent.append(loaded)
+        return FakeQbitClient()
+
+    monkeypatch.setattr(app_services, "_create_qbit_client", connect)
+    interface = QbitOpsTuiApp(
+        client_factory=app_services.create_qbit_client,
+        host=HOST,
+        refresh_interval=999.0,
+        needs_setup=False,
+    )
+
+    async with interface.run_test() as pilot:
+        await _settle(interface, pilot)
+        command.line()  # the password manager answers now
+        interface.controller.refresh()  # an automatic refresh runs nothing
+        assert len(command.runs) == 1
+
+        await pilot.press("ctrl+o")
+        await _settle(interface, pilot)
+        screen = _form(interface)
+        screen.query_one("#setup-host", Input).value = HOST
+        screen.query_one("#setup-user", Input).value = USER
+        screen.query_one("#setup-password", Input).value = "typed"
+        screen.query_one("#setup-api-key", Input).value = ""
+        await pilot.pause()
+        await _press_save(interface, pilot)
+        await _press_save(interface, pilot)  # the file exists: confirm
+        await _wait_for(pilot, lambda: bool(sent))
+
+    assert len(command.runs) == 2
+    assert sent[0].password == SECRET
+
+
+def test_the_mcp_server_says_to_restart_after_a_failed_command(
+    tmp_path, command, monkeypatch, connections
+):
+    monkeypatch.setattr(server, "_cached_client", None)
+    monkeypatch.setattr(server, "_refused_login", None)
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line(code=1)))
+
+    failed, said, _ = _ask("library_summary", {})
+    command.line()  # the password manager answers now
+    failed_again, said_again, _ = _ask("library_summary", {})
+
+    assert failed and failed_again
+    assert said == said_again
+    assert "QBIT_PASSWORD_COMMAND" in said
+    assert "restart this server" in said
+    assert str(tmp_path) not in said
+    assert ARGUMENT not in said
+    assert len(command.runs) == 1
+    assert connections == []
+
+    config._forget_project_env_history()  # what a restart does
+    _ask("library_summary", {})
+
+    assert len(command.runs) == 2
+    assert connections[0].password == SECRET
