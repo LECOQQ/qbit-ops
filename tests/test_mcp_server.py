@@ -8,18 +8,23 @@ when the `mcp` extra is absent.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import signal
 import socket
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 import qbittorrentapi
 from mcp import Client
 from mcp.types import TextContent
+from typer.testing import CliRunner
 
 pytest.importorskip("mcp")
 
@@ -33,7 +38,9 @@ from qbit_core.errors import (
 )
 from qbit_core.qbit.client import create_qbit_client
 from qbit_core.shared.selection import STATE_FILTER_VALUES
+from qbit_core.shared.sorting import TorrentSortField
 from qbit_ops import __version__
+from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     CONNECTION_VARIABLES,
@@ -338,7 +345,7 @@ def test_the_server_keeps_the_http_library_from_logging_requests(
 _SECRET = "UNMISTAKABLE-mcp-secret"
 
 
-def _ask(name: str, arguments: dict[str, object]) -> tuple[bool, str, object]:
+def _ask(name: str, arguments: dict[str, object]) -> tuple[bool, str, Any]:
     """One call as an MCP client makes it, protocol included."""
 
     async def call():
@@ -421,11 +428,11 @@ def test_a_truncated_hash_and_an_unknown_one_are_told_apart(
 @pytest.mark.parametrize(
     "extra",
     [
-        {"tracker": "/x"},
-        {"tracker": " "},
-        {"tracker": f"http://{_SECRET}@host:abc/announce"},
-        {"tracker": "t.example"},
-        {"tracker": None},
+        {"save_path": "/x"},
+        {"save_path": " "},
+        {"save_path": f"http://{_SECRET}@host:abc/announce"},
+        {"exclude_tag": "t.example"},
+        {"save_path": None},
         {_SECRET: 1},
     ],
 )
@@ -656,3 +663,423 @@ def test_find_torrents_description_derives_its_state_vocabulary() -> None:
 
     listed = {token.strip("` ") for token in match.group(1).split(",")}
     assert listed == set(STATE_FILTER_VALUES)
+
+
+# --- shared filters and sort ------------------------------------------------
+
+
+_PASSES, _FAILS = "a" * 40, "b" * 40
+_NOW = int(time.time())
+_DAY = 86_400
+
+
+def _tracked(message: str, host: str = "t.example") -> list[dict[str, object]]:
+    status = 4 if message else 2
+    return [
+        {"url": f"http://{host}/announce", "status": status, "msg": message}
+    ]
+
+
+@dataclass(frozen=True)
+class _Case:
+    """One filter, a torrent it keeps, one it leaves, and the CLI flags."""
+
+    value: object
+    flags: tuple[str, ...]
+    passes: dict[str, object] = field(default_factory=dict)
+    fails: dict[str, object] = field(default_factory=dict)
+    passes_tracker: str = ""
+    fails_tracker: str = ""
+    passes_host: str = "t.example"
+    fails_host: str = "t.example"
+
+
+_CASES = {
+    "state_group": _Case(
+        "stopped", ("--state", "stopped"), passes={"state": "stoppedUP"}
+    ),
+    "category": _Case(
+        "linux",
+        ("--category", "linux"),
+        passes={"category": "Linux"},
+        fails={"category": "linux-old"},
+    ),
+    "name_contains": _Case("alph", ("--name-contains", "alph")),
+    "tag": _Case(
+        "keep",
+        ("--tag", "keep"),
+        passes={"tags": "x, Keep"},
+        fails={"tags": "keeper"},
+    ),
+    "tracker": _Case(
+        "t.example", ("--tracker", "t.example"), fails_host="other.example"
+    ),
+    "ratio_min": _Case(
+        "1.5", ("--ratio-min", "1.5"), {"ratio": 2.0}, {"ratio": 0.5}
+    ),
+    "ratio_max": _Case(
+        "1", ("--ratio-max", "1"), {"ratio": 0.5}, {"ratio": 2.0}
+    ),
+    "size_min": _Case(
+        "20GB",
+        ("--size-min", "20GB"),
+        {"size": 30_000_000_000},
+        {"size": 1_000_000_000},
+    ),
+    "size_max": _Case(
+        "20GB",
+        ("--size-max", "20GB"),
+        {"size": 1_000_000_000},
+        {"size": 30_000_000_000},
+    ),
+    "older_than": _Case(
+        "30d",
+        ("--older-than", "30d"),
+        {"added_on": _NOW - 90 * _DAY},
+        {"added_on": _NOW - _DAY},
+    ),
+    "seeded_for": _Case(
+        "30d",
+        ("--seeded-for", "30d"),
+        {"seeding_time": 40 * _DAY},
+        {"seeding_time": 60},
+    ),
+    "wasted_min": _Case(
+        "1MB",
+        ("--wasted-min", "1MB"),
+        {"total_wasted": 5_000_000},
+        {"total_wasted": 0},
+    ),
+    "stalled": _Case(True, ("--stalled",), passes={"state": "stalledUP"}),
+    "unregistered": _Case(
+        True,
+        ("--unregistered",),
+        passes_tracker="Torrent not registered with this tracker.",
+    ),
+}
+
+
+def _case_client(case: _Case) -> FakeQbitClient:
+    return FakeQbitClient(
+        torrents=[
+            make_torrent(**{"hash": _PASSES, "name": "Alpha", **case.passes}),
+            make_torrent(**{"hash": _FAILS, "name": "Beta", **case.fails}),
+        ],
+        trackers_by_hash={
+            _PASSES: _tracked(case.passes_tracker, case.passes_host),
+            _FAILS: _tracked(case.fails_tracker, case.fails_host),
+        },
+    )
+
+
+def _schemas() -> dict[str, dict[str, object]]:
+    return {
+        tool.name: tool.input_schema["properties"]
+        for tool in asyncio.run(server.server.list_tools())
+    }
+
+
+def test_both_selecting_tools_take_exactly_the_same_filters() -> None:
+    schemas = _schemas()
+    found = dict(schemas["find_torrents"])
+    for own in ("sort", "descending", "limit", "offset"):
+        found.pop(own)
+
+    assert found == schemas["aggregate_stats"]
+    assert set(found) == set(_CASES), "one selection case per filter"
+
+
+@pytest.mark.parametrize("name", list(_CASES))
+def test_a_filter_selects_what_the_cli_selects(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    configure_qbit_backend,
+    name: str,
+) -> None:
+    case = _CASES[name]
+    client = _case_client(case)
+    _serve(monkeypatch, client)
+    configure_qbit_backend(client=client)
+
+    listed = runner.invoke(
+        cli_app, ["torrents", "list", "--format", "json", *case.flags]
+    )
+    _, text, found = _ask("find_torrents", {name: case.value})
+    _, _, totals = _ask("aggregate_stats", {name: case.value})
+
+    assert [t["hash"] for t in json.loads(listed.stdout)["torrents"]] == [
+        _PASSES
+    ]
+    assert found is not None, text
+    assert [t["hash"] for t in found["torrents"]] == [_PASSES]
+    assert totals["torrents"] == 1
+
+
+def test_every_filter_at_once_reaches_both_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kept = make_torrent(
+        hash=_PASSES,
+        name="Alpha",
+        category="linux",
+        tags="keep",
+        state="stalledUP",
+        ratio=1.0,
+        size=30_000_000_000,
+        added_on=_NOW - 90 * _DAY,
+        seeding_time=40 * _DAY,
+        total_wasted=5_000_000,
+    )
+    _serve(
+        monkeypatch,
+        FakeQbitClient(
+            torrents=[kept, make_torrent(hash=_FAILS, name="Beta")],
+            trackers_by_hash={
+                _PASSES: _tracked("Torrent not registered with this tracker.")
+            },
+        ),
+    )
+    everything = {
+        "state_group": "stalled",
+        "category": "linux",
+        "name_contains": "alpha",
+        "tag": "keep",
+        "tracker": "t.example",
+        "ratio_min": 0.5,
+        "ratio_max": "2",
+        "size_min": "20GB",
+        "size_max": "40GB",
+        "older_than": "30d",
+        "seeded_for": "30d",
+        "wasted_min": "1MB",
+        "stalled": True,
+        "unregistered": True,
+    }
+    assert set(everything) == set(_CASES)
+
+    _, text, found = _ask(
+        "find_torrents", {**everything, "sort": "size", "descending": True}
+    )
+    _, _, totals = _ask("aggregate_stats", everything)
+
+    assert found is not None, text
+    assert [t["hash"] for t in found["torrents"]] == [_PASSES]
+    assert totals["torrents"] == 1
+
+
+@pytest.mark.parametrize("parameter", ["category", "tag"])
+def test_a_text_filter_reading_null_is_taken_as_that_text(
+    monkeypatch: pytest.MonkeyPatch, parameter: str
+) -> None:
+    named = make_torrent(hash=_PASSES, category="null", tags="null")
+    other = make_torrent(hash=_FAILS)
+    _serve(monkeypatch, FakeQbitClient(torrents=[named, other]))
+
+    _, text, found = _ask("find_torrents", {parameter: "null"})
+
+    assert found is not None, text
+    assert [t["hash"] for t in found["torrents"]] == [_PASSES]
+
+
+def test_a_false_flag_and_a_number_ratio_restrict_nothing_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch, _case_client(_CASES["stalled"]))
+
+    _, text, found = _ask(
+        "find_torrents",
+        {"stalled": False, "unregistered": False, "ratio_min": 1e-07},
+    )
+
+    assert found is not None, text
+    assert found["matched"] == 2
+
+
+@pytest.mark.parametrize("name", ["find_torrents", "aggregate_stats"])
+@pytest.mark.parametrize(
+    ("arguments", "said"),
+    [
+        ({"tag": "  "}, "tag parameter"),
+        ({"state_group": ""}, "state"),
+        ({"tracker": ""}, "tracker parameter"),
+        ({"tracker": f"http://{_SECRET}@host:abc/announce"}, "tracker"),
+        ({"size_min": _SECRET}, "size_min"),
+        ({"older_than": "3 months"}, "older_than"),
+        ({"wasted_min": ""}, "wasted_min"),
+        ({"ratio_min": 2, "ratio_max": 1}, "ratio_min is greater"),
+        ({"size_min": "2GB", "size_max": "1GB"}, "size_min is greater"),
+        ({"ratio_min": "nan"}, "ratio_min"),
+        ({"ratio_max": True}, "ratio_max"),
+    ],
+)
+def test_a_filter_that_would_be_lost_is_refused_before_any_call(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    arguments: dict[str, object],
+    said: str,
+) -> None:
+    _serve(monkeypatch, FakeQbitClient(torrents=[make_torrent()]))
+
+    is_error, text, content = _ask(name, arguments)
+
+    assert is_error
+    assert content is None
+    assert said in text
+    assert "--" not in text
+    assert _SECRET not in text
+    assert server._cached_client is None, "refused before any login"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"sort": _SECRET}, {"sort": ""}, {"descending": True}],
+)
+def test_a_sort_that_would_be_lost_is_refused_before_any_call(
+    monkeypatch: pytest.MonkeyPatch, arguments: dict[str, object]
+) -> None:
+    _serve(monkeypatch, FakeQbitClient(torrents=[make_torrent()]))
+
+    is_error, text, _ = _ask("find_torrents", arguments)
+
+    assert is_error
+    assert "sort" in text
+    assert "--" not in text
+    assert _SECRET not in text
+    assert server._cached_client is None, "refused before any login"
+
+
+def test_a_tracker_given_as_an_announce_url_is_reduced_to_its_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch, _case_client(_CASES["tracker"]))
+    url = f"http://t.example/{_SECRET}/announce?passkey={_SECRET}"
+
+    for name in ("find_torrents", "aggregate_stats"):
+        is_error, text, content = _ask(name, {"tracker": url})
+
+        assert not is_error, text
+        assert _SECRET not in text
+        assert _SECRET not in json.dumps(content)
+
+
+@pytest.mark.parametrize("name", ["find_torrents", "aggregate_stats"])
+def test_an_unreadable_tracker_list_refuses_instead_of_narrowing(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    client = _case_client(_CASES["tracker"])
+    client.tracker_error_hashes = {_FAILS}
+    _serve(monkeypatch, client)
+
+    is_error, _, content = _ask(name, {"tracker": "t.example"})
+
+    assert is_error
+    assert content is None
+
+
+@pytest.mark.parametrize(
+    ("bound", "figure", "raw"),
+    [
+        ({"ratio_max": 100}, "ratio", {"ratio": -1}),
+        ({"size_min": "1B"}, "size", {"size": -1}),
+        ({"older_than": "1h"}, "added", {}),
+        ({"seeded_for": "0s"}, "seeding_time", {}),
+        ({"wasted_min": "0B"}, "wasted", {}),
+    ],
+)
+def test_a_torrent_a_bound_cannot_judge_is_counted(
+    monkeypatch: pytest.MonkeyPatch,
+    bound: dict[str, object],
+    figure: str,
+    raw: dict[str, object],
+) -> None:
+    known = make_torrent(
+        hash=_PASSES,
+        added_on=_NOW - _DAY,
+        seeding_time=60,
+        total_wasted=1,
+    )
+    unknown = make_torrent(hash=_FAILS, **raw)
+    # Left out by the name, so not by a missing figure.
+    other = make_torrent(hash="c" * 40, name="Other", **raw)
+    _serve(monkeypatch, FakeQbitClient(torrents=[known, unknown, other]))
+    arguments = {**bound, "name_contains": "fake"}
+
+    for name in ("find_torrents", "aggregate_stats"):
+        _, text, content = _ask(name, arguments)
+
+        assert content is not None, text
+        assert content["unknown_values"] == {figure: 1}
+
+
+def test_an_answer_with_nothing_unknown_says_nothing_about_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch, _case_client(_CASES["ratio_min"]))
+
+    asked: tuple[dict[str, object], ...] = ({}, {"ratio_min": "1.5"})
+    for name in ("find_torrents", "aggregate_stats"):
+        for arguments in asked:
+            _, _, content = _ask(name, arguments)
+
+            assert "unknown_values" not in content
+
+
+_BRIEF_KEYS = {
+    "hash",
+    "name",
+    "category",
+    "state",
+    "state_group",
+    "progress",
+    "ratio",
+}
+_ADDED_COLUMNS = {
+    "down": "download_rate",
+    "up": "upload_rate",
+    "seeds": "swarm_seeds",
+    "size": "size",
+    "added_on": "added_at",
+    "seeding_time": "seeding_time",
+    "wasted": "wasted",
+    "freed": "freed",
+}
+
+
+@pytest.mark.parametrize("sort", [item.value for item in TorrentSortField])
+def test_a_sorted_row_shows_the_sorted_figure(
+    monkeypatch: pytest.MonkeyPatch, sort: str
+) -> None:
+    _serve(monkeypatch, _case_client(_CASES["ratio_min"]))
+
+    _, text, found = _ask("find_torrents", {"sort": sort})
+
+    assert found is not None, text
+    added = {_ADDED_COLUMNS[sort]} if sort in _ADDED_COLUMNS else set()
+    assert set(found["torrents"][0]) == _BRIEF_KEYS | added
+
+
+@pytest.mark.parametrize("descending", [False, True])
+def test_sorted_pages_are_stable_and_keep_unknown_values_last(
+    monkeypatch: pytest.MonkeyPatch, descending: bool
+) -> None:
+    ties = [make_torrent(hash=letter * 40, size=5) for letter in "dcba"]
+    for torrent in ties:
+        torrent["seeding_time"] = 10
+    big = make_torrent(hash="e" * 40, size=9, seeding_time=20)
+    unknown = make_torrent(hash="f" * 40)
+    client = FakeQbitClient(torrents=[unknown, *ties, big])
+    _serve(monkeypatch, client)
+    arguments = {"sort": "seeding_time", "descending": descending}
+
+    paged: list[str] = []
+    for offset in range(0, 6, 2):
+        _, _, page = _ask(
+            "find_torrents", {**arguments, "limit": 2, "offset": offset}
+        )
+        paged += [t["hash"][0] for t in page["torrents"]]
+        # The server lists in another order on the next call.
+        client.torrents.reverse()
+
+    tied = ["a", "b", "c", "d"]
+    ordered = ["e", *tied] if descending else [*tied, "e"]
+    assert paged == [*ordered, "f"]

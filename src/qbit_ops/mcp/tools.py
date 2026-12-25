@@ -11,13 +11,18 @@ state are what a next step is chosen from.
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from qbit_core.features.explain import (
     NextAction,
     NextStep,
     explain_torrent_by_hash,
+)
+from qbit_core.features.shared_files import (
+    FreedEstimate,
+    estimate_freed_bytes,
 )
 from qbit_core.features.stats import collect_torrent_stats
 from qbit_core.features.status import collect_status_snapshot
@@ -26,7 +31,17 @@ from qbit_core.features.torrents import (
     list_torrent_snapshots,
     select_torrents,
 )
-from qbit_core.shared.selection import SelectionRequest
+from qbit_core.shared.selection import (
+    SelectionRequest,
+    TorrentFilter,
+    parse_selector_ranges,
+)
+from qbit_core.shared.sorting import (
+    SortDirection,
+    TorrentSortField,
+    parse_torrent_sort_field,
+    sort_torrent_snapshots,
+)
 from qbit_core.shared.torrent_states import TorrentSnapshot
 
 # A hard server-side cap. `DEFAULT_LIMIT` is what an agent gets when it
@@ -34,6 +49,97 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 # five thousand. Neither is negotiable from the client side.
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
+
+
+@dataclass(frozen=True)
+class Filters:
+    """The filters `find_torrents` and `aggregate_stats` share.
+
+    Each field is a parameter of both tools. `None` does not restrict.
+    """
+
+    state_group: str | None = None
+    category: str | None = None
+    name_contains: str | None = None
+    tag: str | None = None
+    tracker: str | None = None
+    ratio_min: str | float | None = None
+    ratio_max: str | float | None = None
+    size_min: str | None = None
+    size_max: str | None = None
+    older_than: str | None = None
+    seeded_for: str | None = None
+    wasted_min: str | None = None
+    stalled: bool | None = None
+    unregistered: bool | None = None
+
+
+_RATIO_HINT = "a number of 0 or more, such as 1.5"
+_SIZE_HINT = "a size such as '500MB' or '20GiB' (a bare 'G' is ambiguous)"
+_DURATION_HINT = (
+    "a duration such as '12h', '30d' or '47d 7h' (no months or years)"
+)
+# The textual bounds, and what each takes: a refusal never quotes the value.
+_BOUND_HINTS = {
+    "ratio_min": _RATIO_HINT,
+    "ratio_max": _RATIO_HINT,
+    "size_min": _SIZE_HINT,
+    "size_max": _SIZE_HINT,
+    "older_than": _DURATION_HINT,
+    "seeded_for": _DURATION_HINT,
+    "wasted_min": _SIZE_HINT,
+}
+
+
+def torrent_filter(**filters: Any) -> TorrentFilter:
+    """Build the selection the shared filters ask for, or refuse it.
+
+    Raises `ValueError` before any call, and `TypeError` for an unknown
+    name: no filter is ever dropped.
+    """
+    asked = Filters(**filters)
+    bounds: dict[str, str] = {}
+    now = datetime.now(tz=UTC)
+    for name, hint in _BOUND_HINTS.items():
+        value = getattr(asked, name)
+        if value is None:
+            continue
+        bounds[name] = str(value)
+        try:
+            parse_selector_ranges(**{name: bounds[name]}, now=now)
+        except (ValueError, OverflowError):
+            raise ValueError(f"Invalid {name}: give {hint}.") from None
+    return build_torrent_filter(
+        categories=_one(asked.category),
+        tags_any=_one(asked.tag),
+        name_contains=_one(asked.name_contains),
+        states=_one(asked.state_group),
+        trackers=_one(asked.tracker),
+        unregistered=bool(asked.unregistered),
+        stalled=bool(asked.stalled),
+        **parse_selector_ranges(**bounds, now=now),
+    )
+
+
+def _one(value: str | None) -> tuple[str, ...]:
+    # An empty text stays a value, which the builder refuses.
+    return () if value is None else (value,)
+
+
+def sort_field(sort: str | None, descending: bool) -> TorrentSortField | None:
+    """The field `find_torrents` sorts by, or a `ValueError`."""
+    if sort is None:
+        if descending:
+            raise ValueError("descending takes a sort: name the field.")
+        return None
+    return parse_torrent_sort_field(sort)
+
+
+def _unknown_values(
+    unknown: tuple[tuple[str, int], ...],
+) -> dict[str, dict[str, int]]:
+    """The field that says what a bound left out, when it left something."""
+    return {"unknown_values": dict(unknown)} if unknown else {}
 
 
 def _bounded(limit: int | None) -> int:
@@ -53,6 +159,38 @@ def _brief(snapshot: TorrentSnapshot) -> dict[str, Any]:
         "progress": snapshot.progress,
         "ratio": snapshot.ratio,
     }
+
+
+# The sort fields a brief row does not already show.
+_SORT_COLUMNS = {
+    TorrentSortField.DOWN: "download_rate",
+    TorrentSortField.UP: "upload_rate",
+    TorrentSortField.SEEDS: "swarm_seeds",
+    TorrentSortField.SIZE: "size",
+    TorrentSortField.ADDED_ON: "added_at",
+    TorrentSortField.SEEDING_TIME: "seeding_time",
+    TorrentSortField.WASTED: "wasted",
+}
+
+
+def _row(
+    snapshot: TorrentSnapshot,
+    order: TorrentSortField | None,
+    freed: FreedEstimate | None,
+) -> dict[str, Any]:
+    """A brief row, plus the figure it was sorted by."""
+    row = _brief(snapshot)
+    if freed is not None:
+        key = snapshot.hash.lower()
+        row["freed"] = freed.freed.get(key)
+        if key in freed.at_least:
+            row["freed_is_minimum"] = True
+    elif order is not None and (column := _SORT_COLUMNS.get(order)):
+        value = getattr(snapshot, column)
+        row[column] = (
+            _isoformat(value) if order is TorrentSortField.ADDED_ON else value
+        )
+    return row
 
 
 def library_summary(client: Any) -> dict[str, Any]:
@@ -87,19 +225,18 @@ def library_summary(client: Any) -> dict[str, Any]:
 def find_torrents(
     client: Any,
     *,
-    state_group: str | None = None,
-    category: str | None = None,
-    name_contains: str | None = None,
+    sort: str | None = None,
+    descending: bool = False,
     limit: int | None = None,
     offset: int = 0,
+    **filters: Any,
 ) -> dict[str, Any]:
     """Find torrents, bounded, with just enough to pick one.
 
-    Deliberately not every filter `torrents list` offers: each extra
-    parameter is permanent context cost for a tool that may never be
-    called. `category` earns its place because the operator defines it
-    -- it is what separates a release from a cross-seed link to that
-    same release.
+    `filters` are the `Filters` fields. The other CLI filters (exclusions,
+    save path, tracker health, progress and the rest) stay out: a model
+    reads the schema at all times, and these cover what a library holds
+    and what it shares back.
 
     `matched` counts before truncation, so the agent can tell a slice
     from a whole answer -- the same contract `torrents search` has.
@@ -110,18 +247,25 @@ def find_torrents(
     stays bounded. The doctrine holds -- depth is paid in calls, never
     in context.
 
-    Filters go through `build_torrent_filter` and `select_torrents`,
-    the same engine `aggregate_stats` and every CLI selector use, so
-    this tool's answer can never diverge from theirs on the same
-    arguments.
+    Filters go through `torrent_filter` and `select_torrents`, the same
+    engine `aggregate_stats` and every CLI selector use, so this tool's
+    answer can never diverge from theirs on the same arguments.
     """
-    filters = build_torrent_filter(
-        categories=() if category is None else [category],
-        states=[state_group] if state_group else (),
-        name_contains=() if name_contains is None else [name_contains],
-    )
-    selection, _ = select_torrents(client, filters)
+    selector = torrent_filter(**filters)
+    order = sort_field(sort, descending)
+    selection, _ = select_torrents(client, selector)
     snapshots = selection.matched
+
+    freed = None
+    if order is TorrentSortField.FREED:
+        freed = estimate_freed_bytes(client)
+    if order is not None:
+        snapshots = sort_torrent_snapshots(
+            snapshots,
+            order,
+            SortDirection.DESCENDING if descending else SortDirection.ASCENDING,
+            freed=None if freed is None else freed.freed,
+        )
 
     bound = _bounded(limit)
     start = max(0, offset)
@@ -135,16 +279,12 @@ def find_torrents(
         # has seen everything rather than guessing from a count.
         "next_offset": next_offset if next_offset < len(snapshots) else None,
         "limit": bound,
-        "torrents": [_brief(snapshot) for snapshot in shown],
+        **_unknown_values(selection.unknown_figures),
+        "torrents": [_row(snapshot, order, freed) for snapshot in shown],
     }
 
 
-def aggregate_stats(
-    client: Any,
-    *,
-    state_group: str | None = None,
-    category: str | None = None,
-) -> dict[str, Any]:
+def aggregate_stats(client: Any, **filters: Any) -> dict[str, Any]:
     """Totals over a selection: sizes, transfer, ratio, seeding time.
 
     Exists so a model never adds bytes by hand. Arithmetic across four
@@ -154,19 +294,16 @@ def aggregate_stats(
     Reuses `collect_torrent_stats`, which is already bounded and already
     computes the aggregate ratio the CLI reports -- so this surface and
     `torrents stats` can never disagree. Fixed size whatever the
-    selection.
+    selection. `filters` are the `Filters` fields.
     """
-    filters = build_torrent_filter(
-        categories=() if category is None else [category],
-        states=[state_group] if state_group else (),
-    )
+    selector = torrent_filter(**filters)
     # `select_all` means "no filter at all" in the domain, and refuses to
     # combine with one -- so the request carries either the filter or the
     # flag, never both.
     request = (
-        SelectionRequest(filters=filters)
-        if not filters.is_empty
-        else SelectionRequest(select_all=True, filters=filters)
+        SelectionRequest(filters=selector)
+        if not selector.is_empty
+        else SelectionRequest(select_all=True, filters=selector)
     )
     report = collect_torrent_stats(client, request)
     library = report.library
@@ -179,6 +316,7 @@ def aggregate_stats(
         "aggregate_ratio": library.aggregate_ratio,
         "seeding_time_total_seconds": library.seeding_time_total_seconds,
         "seeding_time_median_seconds": library.seeding_time_median_seconds,
+        **_unknown_values(report.unknown_figures),
     }
 
 

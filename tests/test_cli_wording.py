@@ -365,7 +365,7 @@ def test_explain_prints_command_lines(
 
 def test_mcp_names_its_own_parameter() -> None:
     with pytest.raises(ToolError) as error:
-        server._check_filters("x", None)
+        server._check_arguments({"state_group": "x"})
 
     assert str(error.value) == (
         f"Unknown state_group value 'x'. Supported values: {_STATES}."

@@ -14,7 +14,7 @@ directly.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from statistics import median
 from typing import Any
@@ -132,6 +132,8 @@ class TorrentStatsReport:
     instance: InstanceStats | None
     # See `Selection.wasted_unreported`.
     wasted_unreported: bool = False
+    # See `Selection.unknown_figures`.
+    unknown_figures: tuple[tuple[str, int], ...] = ()
 
 
 def aggregate_library_stats(
@@ -189,6 +191,7 @@ def build_stats_report(
         ),
         instance=instance,
         wasted_unreported=selection.wasted_unreported,
+        unknown_figures=selection.unknown_figures,
     )
 
 
@@ -275,12 +278,7 @@ def _resolve_selection(
     selection, _ = select_torrents(client, filters, on_progress=on_progress)
     # `select_torrents` only ever knows about filters; the report must
     # echo the request the operator actually made, `--all` included.
-    return Selection(
-        scanned=selection.scanned,
-        matched=selection.matched,
-        request=request,
-        wasted_unreported=selection.wasted_unreported,
-    )
+    return replace(selection, request=request)
 
 
 def stats_report_to_dict(report: TorrentStatsReport) -> dict[str, Any]:
