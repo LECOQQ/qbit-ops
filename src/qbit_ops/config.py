@@ -1,7 +1,6 @@
 """Load qBittorrent connection settings from the environment and env files."""
 
 import atexit
-import ntpath
 import os
 import re
 import shlex
@@ -449,10 +448,13 @@ def _read_output(
 
 
 def _is_batch_file(executable: str) -> bool:
-    """Whether Windows runs `executable` with `cmd.exe`: it resolves `.` and
-    `..`, and drops the dots and spaces a file name ends with."""
-    path = ntpath.normpath(ntpath.normpath(executable).rstrip(". "))
-    return path.rstrip(". ").lower().endswith((".cmd", ".bat"))
+    """Whether Windows may run `executable` with `cmd.exe`: one part of the
+    path named like a batch file is enough, as Windows resolves `..` and drops
+    the dots and spaces a name ends with."""
+    return any(
+        part.rstrip(". ").lower().endswith((".cmd", ".bat"))
+        for part in PureWindowsPath(executable).parts
+    )
 
 
 def _run_password_command(command: str) -> str:

@@ -1467,6 +1467,8 @@ def _windows_run(monkeypatch, program: str, argument: str):
         "C:\\tools\\bw.cmd\\. ",
         "C:/tools/bw.cmd/.",
         r"C:\tools\bw.cmd\x\..",
+        "C:\\tools\\bw.cmd\\x\\.. ",
+        r"C:\tools\bw.cmd\x\...\..",
     ],
 )
 @pytest.mark.parametrize(
