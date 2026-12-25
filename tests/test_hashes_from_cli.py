@@ -8,7 +8,7 @@ import pytest
 from typer.testing import CliRunner, Result
 
 from qbit_ops.cli.app import app
-from tests.support import FakeQbitClient
+from tests.support import FakeQbitClient, make_torrent
 
 runner = CliRunner()
 
@@ -434,6 +434,44 @@ def test_the_pipe_from_list_to_mutation(
     changed = _mutations(client)
     assert SECOND in changed and THIRD in changed
     assert FIRST not in changed
+
+
+def test_a_listed_torrent_keeps_the_files_an_unlisted_one_uses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=torrent_hash,
+                save_path="/data",
+                content_path=path,
+                completed=1000,
+            )
+            for torrent_hash, path in (
+                (FIRST, "/data/film"),
+                (SECOND, "/data/film"),
+                (THIRD, "/data/own"),
+            )
+        ],
+    )
+    _use_client(monkeypatch, client)
+    listed = _list_file(tmp_path, f"{FIRST}\n{THIRD}\n")
+
+    result = _run(
+        ["delete"],
+        "--with-data",
+        "--hashes-from",
+        listed,
+        "--no-dry-run",
+        "--yes",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert {
+        torrent_hash: with_data
+        for hashes, with_data in client.deleted_hashes
+        for torrent_hash in hashes
+    } == {FIRST: False, THIRD: True}
 
 
 @pytest.mark.parametrize("options", [[], ["--no-dry-run", "--yes"]])
