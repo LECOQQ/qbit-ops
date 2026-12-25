@@ -146,7 +146,7 @@ same names.
 - **Stale state after edits to `fixtures.toml`**: run `make demo-reset`.
 - **After a reboot**: run `make demo-reset`, not `make demo-up`. The
   seeder's downloads live in a tmpfs, which a reboot empties, while its
-  state in `demo/generated` stays.
+  generated state stays on disk.
 - **The Overview graph is flat**: `make demo-tui` and `make demo-record` both
   restart the transfer before launching anything, but if the leecher container
   isn't running (`make demo-up` was never called, or crashed) `demo-transfer`
