@@ -3302,6 +3302,72 @@ def test_a_page_in_place_of_a_version_is_a_failed_read_for_the_tui(
     assert "UNMISTAKABLE" not in _chain(raised.value)
 
 
+def _tui_client(fake: _FakeQbit) -> Any:
+    _answer_200(fake, "app/version", b"v5.0.1")
+    _answer_200(fake, "sync/maindata", b'{"rid": 1, "full_update": true}')
+    return create_qbit_client(
+        QbitConfig(
+            host=f"http://127.0.0.1:{fake.port}",
+            username="fake-user",
+            password="fake-password-never-sent",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "text", [b"v5.0.0 (git)", b"Ok.", b""], ids=["suffixed", "ok", "empty"]
+)
+@pytest.mark.parametrize(
+    ("endpoint", "read"),
+    [
+        ("app/version", (None, "2.11.4")),
+        ("app/webapiVersion", ("v5.0.1", None)),
+    ],
+    ids=["version", "web-api"],
+)
+def test_an_unexpected_version_text_is_an_unknown_version_for_the_tui(
+    reading: _FakeQbit,
+    endpoint: str,
+    read: tuple[str | None, str | None],
+    text: bytes,
+) -> None:
+    client = _tui_client(reading)
+    _answer_200(reading, endpoint, text)
+
+    status = collect_tui_refresh(client).status
+
+    assert (status.qbittorrent_version, status.api_version) == read
+
+
+@pytest.mark.parametrize("code", [403, 500])
+def test_a_refused_version_read_still_fails_the_tui_refresh(
+    reading: _FakeQbit, code: int
+) -> None:
+    client = _tui_client(reading)
+    for method in ("GET", "POST"):
+        reading.answers[(method, "/api/v2/app/version")] = (code, b"")
+
+    with pytest.raises(qbittorrentapi.APIError):
+        collect_tui_refresh(client)
+
+
+def test_an_unknown_web_api_version_lets_no_action_through(
+    reading: _FakeQbit,
+) -> None:
+    client = _tui_client(reading)
+    _answer_200(reading, "app/webapiVersion", b"Ok.")
+    collect_tui_refresh(client)
+
+    with pytest.raises(qbittorrentapi.APIError):
+        client.torrents_pause(torrent_hashes="a" * 40)
+
+    assert not [
+        path
+        for _, path in reading.requests
+        if path.endswith(("/torrents/stop", "/torrents/pause"))
+    ]
+
+
 def test_an_unreadable_answer_is_not_retried_by_the_mcp_server(
     reading: _FakeQbit, monkeypatch: pytest.MonkeyPatch
 ) -> None:

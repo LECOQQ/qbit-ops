@@ -10047,6 +10047,27 @@ async def test_a_page_in_place_of_the_listing_keeps_the_screen_and_recovers(
         assert not state.stale
 
 
+async def test_a_version_written_another_way_leaves_the_library_on_screen(
+    web_api: _FakeWebApi,
+) -> None:
+    web_api.ANSWERS = {
+        **web_api.ANSWERS,
+        "app/version": "v5.0.0 (git)",
+        "app/webapiVersion": "Ok.",
+    }
+    app = _web_app(web_api)
+    async with app.run_test(size=WIDE_SIZE) as pilot:
+        await _settle(app, pilot)
+        await _goto_torrents(app, pilot)
+
+        state = app.controller.state
+        assert state.connection is ConnectionState.CONNECTED
+        assert app.query_one("#torrents", DataTable).row_count == 1
+        assert state.status is not None
+        read = (state.status.qbittorrent_version, state.status.api_version)
+        assert read == (None, None)
+
+
 async def _settle_refresh(app: QbitOpsTuiApp, pilot: Pilot) -> None:
     """The refresh alone: a rate sample that fails is not an incident, but
     waiting for every worker would raise it."""

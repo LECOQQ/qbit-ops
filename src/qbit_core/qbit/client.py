@@ -273,6 +273,10 @@ def _masking_hook(secret: str) -> Any:
     return hook
 
 
+def _is_a_page(content: bytes) -> bool:
+    return content.lstrip(_BEFORE_A_PAGE).startswith(b"<")
+
+
 def _refuse_unreadable_answer(response: Any, *_: Any, **__: Any) -> Any:
     """Refuse a 200 answer that cannot be what was asked for.
 
@@ -286,7 +290,12 @@ def _refuse_unreadable_answer(response: Any, *_: Any, **__: Any) -> Any:
     if path.endswith(("/app/version", "/app/webapiVersion")):
         if not _A_VERSION.fullmatch(response.content):
             # The library's own error for an answer it cannot read.
-            raise qbittorrentapi.APIError(UNREADABLE_ANSWER_MESSAGE)
+            refused = qbittorrentapi.APIError(UNREADABLE_ANSWER_MESSAGE)
+            # A text in another form, or a page put in place of the answer.
+            vars(refused)["unexpected_version"] = not _is_a_page(
+                response.content
+            )
+            raise refused
         return response
     if path.endswith(("/torrents/info", "/torrents/trackers")):
         readable = bool(_LIST_OF_OBJECTS.match(response.content))
@@ -319,9 +328,9 @@ def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
     login to another path, so every answer given during a login is looked at
     and emptied when it is an error.
     """
-    _login_watch.page = response.status_code < 300 and response.content.lstrip(
-        _BEFORE_A_PAGE
-    ).startswith(b"<")
+    _login_watch.page = response.status_code < 300 and _is_a_page(
+        response.content
+    )
     _login_watch.unauthorized = response.status_code == 401
     if response.status_code >= 400 and (
         getattr(_login_watch, "running", False)
