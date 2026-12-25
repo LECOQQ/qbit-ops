@@ -612,6 +612,30 @@ def test_list_buffer_is_signed_and_unknown_when_a_total_is_missing(
         t["identity"]: t["buffer_bytes"] for t in payload["trackers"]
     } == expected
 
+    # A total one torrent lacks is unknown, never the sum of the others.
+    other_total = {"uploaded": "downloaded", "downloaded": "uploaded"}
+    known = {"uploaded": 9_005, "downloaded": 6}[other_total[unknown_total]]
+    partial = next(
+        t for t in payload["trackers"] if t["identity"] == "partial.example"
+    )
+    assert partial[f"{unknown_total}_bytes"] is None
+    assert partial[f"{other_total[unknown_total]}_bytes"] == known
+    assert partial["aggregate_ratio"] is None
+    row = next(
+        row
+        for row in csv.DictReader(io.StringIO(run("--format", "csv")))
+        if row["tracker"] == "partial.example"
+    )
+    assert row[f"{unknown_total}_bytes"] == row["ratio"] == ""
+    shown = next(
+        line.split("│")
+        for line in run("--verbose").splitlines()
+        if "partial.example" in line
+    )
+    column = {"downloaded": 6, "uploaded": 7}[unknown_total]
+    assert shown[column].strip() == rendering.UNKNOWN_METRIC_LABEL
+    assert shown[9].strip() == rendering.UNKNOWN_METRIC_LABEL
+
     rows = csv.DictReader(io.StringIO(run("--format", "csv")))
     assert {row["tracker"]: row["buffer_bytes"] for row in rows} == {
         "credit.example": "2000",
@@ -656,6 +680,48 @@ def test_list_sort_buffer_keeps_an_unknown_one_last(
         for line in result.stdout.splitlines()
         if ".example" in line
     ] == expected
+
+
+def test_list_verbose_at_80_columns_never_cuts_a_byte_value(
+    runner: CliRunner, configure_qbit_backend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rendering.console, "width", 80)
+    uploaded, downloaded = 1_010 * 1024**3, 1_522 * 1024**3
+    torrent = make_torrent(
+        hash="0" * 40,
+        size=uploaded,
+        uploaded=uploaded,
+        downloaded=downloaded,
+    )
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[torrent],
+            trackers_by_hash={
+                "0" * 40: [{"url": "https://one.example/announce", "status": 2}]
+            },
+        )
+    )
+
+    result = runner.invoke(app, ["trackers", "list", "--verbose"])
+
+    assert result.exit_code == 0
+    # Data rows only, under the header rule: on a Windows console the
+    # header is drawn with the same "│" as the data.
+    lines = result.stdout.splitlines()
+    rule = next(
+        i for i, line in enumerate(lines) if line.startswith(("┡", "├"))
+    )
+    cells = [line.split("│") for line in lines[rule + 1 :] if "│" in line]
+    # Size, Downloaded, Uploaded and Buffer, each joined across its lines.
+    assert [
+        "".join(row[column].strip() for row in cells).replace(" ", "")
+        for column in (5, 6, 7, 8)
+    ] == [
+        rendering.format_bytes(uploaded).replace(" ", ""),
+        rendering.format_bytes(downloaded).replace(" ", ""),
+        rendering.format_bytes(uploaded).replace(" ", ""),
+        f"-{rendering.format_bytes(downloaded - uploaded)}".replace(" ", ""),
+    ]
 
 
 def test_list_machine_formats_are_unaffected_by_verbose(

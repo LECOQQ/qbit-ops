@@ -555,11 +555,11 @@ def _healthy(url: str) -> dict[str, object]:
     return {"url": url, "status": 2}
 
 
-def test_an_unknown_measure_is_left_out_of_its_tracker_aggregate() -> None:
+def test_an_unknown_total_makes_its_tracker_total_unknown() -> None:
     """`-1` is qBittorrent's "never set" marker, written literally here
     rather than imported, so this assertion cannot drift along with the
-    code it checks. Read as a value it would take bytes *away* from the
-    total, which is why the marker must never reach the sum.
+    code it checks. A transfer total one torrent lacks is unknown, as the
+    buffer is; the marker never reaches a sum.
     """
     client = FakeQbitClient(
         torrents=[
@@ -589,8 +589,10 @@ def test_an_unknown_measure_is_left_out_of_its_tracker_aggregate() -> None:
     ]
 
     assert aggregate.torrent_count == 2
-    assert aggregate.downloaded_bytes == 1_000
-    assert aggregate.uploaded_bytes == 2_000
+    assert aggregate.downloaded_bytes is None
+    assert aggregate.uploaded_bytes is None
+    assert aggregate.aggregate_ratio is None
+    assert aggregate.buffer_bytes is None
     assert aggregate.seeding_time_total_seconds == 3_600
 
 

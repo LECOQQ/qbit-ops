@@ -79,8 +79,8 @@ class TrackerAggregate:
     another identity since it was disabled, not removed.
 
     The measures come from `aggregate_measure_totals`, the same
-    arithmetic `torrents stats` uses, so the two reports can never sum
-    the same bytes differently.
+    arithmetic `torrents stats` uses. A transfer total one of the
+    identity's torrents lacks is `None` here, never a partial sum.
     """
 
     identity: str
@@ -95,12 +95,11 @@ class TrackerAggregate:
     unknown_count: int
     representative_message: str | None
     total_size_bytes: int
-    downloaded_bytes: int
-    uploaded_bytes: int
+    downloaded_bytes: int | None
+    uploaded_bytes: int | None
     aggregate_ratio: float | None
     seeding_time_total_seconds: int
-    #: Uploaded minus downloaded, signed. `None` when one of the
-    #: identity's torrents is missing either total.
+    #: Uploaded minus downloaded, signed. `None` when either total is.
     buffer_bytes: int | None = None
     #: Torrents this identity no longer registers, judged on its own
     #: endpoints: one of them may still work on another tracker.
@@ -236,11 +235,23 @@ class _AggregateBuilder:
             + self.unknown
         )
         totals = aggregate_measure_totals(self.torrents)
-        # A difference over partial totals could have either sign.
-        every_total_is_known = all(
-            torrent.uploaded is not None and torrent.downloaded is not None
-            for torrent in self.torrents
+        # A partial total would read as the whole one: it is unknown, and
+        # so is whatever is computed from it.
+        uploaded = (
+            totals.uploaded_bytes
+            if all(t.uploaded is not None for t in self.torrents)
+            else None
         )
+        downloaded = (
+            totals.downloaded_bytes
+            if all(t.downloaded is not None for t in self.torrents)
+            else None
+        )
+        ratio = None
+        buffer = None
+        if uploaded is not None and downloaded is not None:
+            ratio = totals.aggregate_ratio
+            buffer = uploaded - downloaded
 
         return TrackerAggregate(
             identity=self.identity,
@@ -255,15 +266,11 @@ class _AggregateBuilder:
             unknown_count=self.unknown,
             representative_message=representative,
             total_size_bytes=totals.total_size_bytes,
-            downloaded_bytes=totals.downloaded_bytes,
-            uploaded_bytes=totals.uploaded_bytes,
-            aggregate_ratio=totals.aggregate_ratio,
+            downloaded_bytes=downloaded,
+            uploaded_bytes=uploaded,
+            aggregate_ratio=ratio,
             seeding_time_total_seconds=totals.seeding_time_total_seconds,
-            buffer_bytes=(
-                totals.uploaded_bytes - totals.downloaded_bytes
-                if every_total_is_known
-                else None
-            ),
+            buffer_bytes=buffer,
             unregistered_count=self.unregistered,
             unregistered_message=self.unregistered_message,
         )
@@ -550,10 +557,10 @@ def sort_tracker_aggregates(
 
     Deterministic tie-break: casefolded identity, via a stable sort so
     ties resolve the same way regardless of `direction` (mirrors
-    `qbit_core.shared.sorting.sort_torrent_snapshots`). `ratio` and
-    `buffer` can be `None`: such an aggregate is never folded into the
-    comparison, and is grouped after every aggregate with a real value,
-    regardless of `direction`.
+    `qbit_core.shared.sorting.sort_torrent_snapshots`). `uploaded`,
+    `ratio` and `buffer` can be `None`: such an aggregate is never folded
+    into the comparison, and is grouped after every aggregate with a real
+    value, regardless of `direction`.
     """
     key_func = _TRACKER_SORT_KEY_FUNCS[field.value]
     tie_broken = sorted(aggregates, key=lambda a: a.identity.casefold())
