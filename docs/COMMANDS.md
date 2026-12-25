@@ -714,6 +714,9 @@ exactly like `replace-passkey`'s own `--tracker` -- see "Mutation
 rules" below for the same `--yes`-before-stdin-reads-twice rule.
 `--match` on these two commands governs only whether `--target` is
 already present on a torrent, never how `--source` is identified.
+`replace` says how many torrents would lose the key of their old address
+when the address left in place has none. It can miss a short or unusual
+key, so no warning proves nothing.
 
 ### What counts as a tracker
 

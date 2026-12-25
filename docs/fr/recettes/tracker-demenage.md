@@ -39,7 +39,8 @@ qbit-ops trackers replace \
 - `--target` est la nouvelle URL d'annonce, entière. Sur un tracker privé,
   écrivez `{passkey}` à la place de votre clé : la commande la demande sans
   l'afficher, vous ne la tapez jamais dans la ligne. Sur un tracker public,
-  donnez l'URL telle quelle.
+  donnez l'URL telle quelle. Si qbit-ops voit qu'une clé allait être perdue,
+  l'aperçu et la confirmation disent sur combien de torrents.
 
 C'est un aperçu :
 
