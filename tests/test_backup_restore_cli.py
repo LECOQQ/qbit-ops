@@ -17,6 +17,9 @@ from qbit_core.features.backup import (
     load_export_file,
     write_export_file,
 )
+from qbit_core.qbit.client import (
+    UNENCODABLE_VALUE_MESSAGE,
+)
 from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
@@ -907,9 +910,8 @@ def test_diff_shows_a_character_no_output_can_encode(
     if "--format" not in options:
         assert _SHOWN in result.stdout
         return
-    shown = _strings(json.loads(result.stdout))
-    assert _SHOWN in shown
-    assert not any("\udcff" in text for text in shown)
+    # Escaped on the wire, the exact value once read.
+    assert _UNPRINTABLE in _strings(json.loads(result.stdout))
 
 
 @pytest.mark.parametrize(
@@ -938,13 +940,19 @@ def test_restore_shows_a_character_no_output_can_encode(
         app, ["backup", "restore", str(export_file), *options]
     )
 
-    assert result.exit_code == ExitCode.SUCCESS, result.output
     if "json" not in options:
+        assert result.exit_code == ExitCode.SUCCESS, result.output
         assert _SHOWN in result.stdout
         return
-    assert _SHOWN in _strings(json.loads(result.stdout))
-    # Shown differently, sent as the export holds it.
-    assert client.created_categories == [_UNPRINTABLE]
+    # No request can carry it: each action fails and says why.
+    assert result.exit_code == ExitCode.ERROR, result.output
+    failures = json.loads(result.stdout)["result"]["failures"]
+    assert [(f["action"], f["message"]) for f in failures] == [
+        (action, UNENCODABLE_VALUE_MESSAGE)
+        for action in ("create_category", "set_category", "add_tags")
+    ]
+    assert failures[0]["name"] == _UNPRINTABLE
+    assert client.created_categories == []
 
 
 @pytest.mark.parametrize("verbose", [[], ["--verbose"]], ids=["plain", "v"])

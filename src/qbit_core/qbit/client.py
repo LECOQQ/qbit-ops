@@ -47,6 +47,7 @@ from qbit_core.errors import (
 from qbit_core.qbit.address import split_host
 
 __all__ = [
+    "UNENCODABLE_VALUE_MESSAGE",
     "UNREADABLE_ANSWER_MESSAGE",
     "RecoverableFailure",
     "classify_recoverable_qbit_failure",
@@ -84,6 +85,10 @@ _BEFORE_A_PAGE = b"\xef\xbb\xbf \t\r\n"
 _LIST_OF_OBJECTS = re.compile(rb"(?:\xef\xbb\xbf)?\s*\[\s*[{\]]")
 UNREADABLE_ANSWER_MESSAGE = (
     f"The answer from the address in {HOST_VARIABLE} could not be read."
+)
+UNENCODABLE_VALUE_MESSAGE = (
+    "A value holds a character that cannot be encoded, so the request was "
+    "not sent."
 )
 # What a network can do to a request: `requests` errors are `OSError`s, a
 # malformed address is a `ValueError`. Anything else is a defect.
@@ -446,6 +451,9 @@ def failure_text(error: BaseException) -> str:
         error, qbittorrentapi.APIConnectionError
     ):
         return str(error)
+    # Raised before anything was sent: the server was never asked.
+    if isinstance(error.__context__, UnicodeEncodeError):
+        return UNENCODABLE_VALUE_MESSAGE
     # A redirect may have sent the request to another address than the
     # configured one: the setting is named instead.
     return _unreachable_text(
