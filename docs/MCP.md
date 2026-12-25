@@ -1,6 +1,6 @@
 ---
-title: "A read-only MCP server for qBittorrent"
-description: "Let an AI agent look at your qBittorrent library and change nothing: a small, read-only MCP server with bounded answers. Experimental."
+title: "An MCP server for qBittorrent, read-only by default"
+description: "Let an AI agent look at your qBittorrent library, and change it only with your approval: a small MCP server with bounded answers. Experimental."
 ---
 
 # MCP (experimental)
@@ -8,8 +8,10 @@ description: "Let an AI agent look at your qBittorrent library and change nothin
 > **Experimental.** Its tools and their answers may still change from one
 > release to the next.
 
-An MCP server exposing a **read-only, bounded** view of a qBittorrent
-library, for talking to it through an agent.
+An MCP server exposing a **bounded** view of a qBittorrent library, for
+talking to it through an agent. It is **read-only by default**. Started
+with [`--allow-changes`](#-changes-off-by-default), it can also apply a few
+bulk actions, each one on your approval.
 
 ## 🚫 What it is not
 
@@ -37,37 +39,64 @@ Each step returns enough to choose the next one.
 | `aggregate_stats` | totals over the same filters, so nobody adds bytes by hand |
 | `inspect_torrent` | the fields of one torrent, by full infohash |
 | `explain_torrent` | why it is in that state, with its evidence and limitations |
+| `prepare_tracker_change` | the command for a new passkey, or for a tracker that moved |
+
+None of these changes anything. With `--allow-changes`, two more are
+offered: `preview_action` and `apply_action`.
+
+## 🔑 A new passkey, a tracker that moved
+
+Tell the agent that your passkey changed, or that a tracker moved.
+`prepare_tracker_change` answers how many torrents announce to that host,
+names a few of them, and gives the `qbit-ops` command to **run in your own
+terminal**. That command previews, `--no-dry-run` applies it, and the new
+passkey is typed there at a hidden prompt.
+
+| You say | The call | The command you get |
+|---|---|---|
+| "My passkey on tracker.example.org changed" | `{"tracker": "tracker.example.org"}` | `qbit-ops trackers replace-passkey --tracker 'https://tracker.example.org/announce/{passkey}'` |
+| "old.example.org moved to new.example.org" | `{"tracker": "old.example.org", "new_host": "new.example.org"}` | `qbit-ops trackers replace --source old.example.org --target 'https://new.example.org/announce/{passkey}'` |
+
+The address of a moved tracker is a guess: replace it with the one the
+tracker gives, keeping `{passkey}` where the key goes. When the current
+addresses have no single shape, the passkey command asks for the old and
+the new key instead.
+
+The tool has no input for a passkey: it takes bare hosts, refuses anything
+else without repeating it, and puts no announce address in its answer.
+Never paste a passkey or an announce address in the conversation: the agent
+does not need it.
 
 ## 🔎 Selecting
 
 `find_torrents` and `aggregate_stats` take the same filters, and every
 filter given must match:
 
-- `state_group`, `category`, `tag`, `name_contains`, `tracker` (`host[:port]`);
+- `state_group`, `category`, `tag`, `name_contains`, `tracker` (`host[:port]`:
+  the port counts when the announce address writes one);
 - `ratio_min`, `ratio_max`, `size_min`, `size_max`, `wasted_min`;
 - `older_than` (added longer ago), `seeded_for`;
 - `stalled` and `unregistered`, which restrict only when `true`.
 
 Sizes and durations are written as on the command line (`"20GB"`, `"30d"`),
-and each filter means what the CLI option of the same name means.
+and each filter means what the CLI option of the same name means. An empty
+text is refused, never read as no filter.
 `tracker` and `unregistered` read the trackers of each torrent the other
 filters keep, so combine them with one of those on a large library.
 `find_torrents` also takes `sort` and `descending`, and a sorted row shows
 the figure it was sorted by.
 
 When a bound cannot judge a torrent because the server reports no figure,
-the torrent is left out and the answer counts it in `unknown_values`.
+the torrent is left out and the answer counts it in `unknown_values`. Each
+bound counts on its own, before `tracker` and `unregistered`: the figure
+can be more than what they would have kept, and it does not say which
+torrents.
 
 | You ask | The calls |
 |---|---|
 | "Which torrents over 20 GB, shared for more than 30 days, have a ratio under 1? And how much is that?" | `find_torrents` with `{"size_min": "20GB", "seeded_for": "30d", "ratio_max": 1}`, then `aggregate_stats` with the same arguments |
 | "What takes the most space in my films category?" | `find_torrents` with `{"category": "films", "sort": "size", "descending": true}` |
 | "Which torrents of this tracker are no longer registered?" | `find_torrents` with `{"tracker": "tracker.example.org", "unregistered": true}` |
-
-**No tool mutates**, and none is planned here. `pause`, `delete`,
-tracker edits and imports are absent by construction rather than
-guarded: what a mutation means without a human at the keyboard is a
-design question this spike deliberately does not answer.
 
 The cap is applied server-side and is not negotiable from the client: a
 request for five thousand torrents comes back as one bounded page, and
@@ -81,6 +110,53 @@ no torrent has, a refused login, a configuration or a connection that does not
 work. An unexpected failure is answered with the tool name only.
 A configuration error carries no local path: `qbit-ops doctor`, on the machine
 that runs the server, says what is wrong.
+
+## ✋ Changes, off by default
+
+Without `--allow-changes`, the tools that change something do not exist.
+The argument is the only way to turn them on, and any other argument stops
+the server.
+
+```json
+{
+  "mcpServers": {
+    "qbit-ops": {
+      "command": "qbit-ops-mcp",
+      "args": ["--allow-changes"]
+    }
+  }
+}
+```
+
+**Enable it only in a client that shows you the question**: the client is
+what asks, and it could answer on its own.
+
+1. `preview_action` takes an `action` and the filters of `find_torrents`,
+   at least one: there is no "all". Nothing changes. It counts and names
+   some of the torrents concerned, and gives a `plan_id`.
+2. `apply_action` takes that `plan_id` alone. The server asks you to
+   confirm, with the action, the number of torrents and some of their
+   names. Only a yes applies it, to the torrents of the preview.
+
+| `action` | Also takes |
+|---|---|
+| `pause`, `start`, `reannounce` | nothing |
+| `tag_add`, `tag_remove` | `tags`, up to ten |
+| `throttle` | `download_limit`, `upload_limit` or both (`"500KB"`, `"unlimited"`) |
+
+Nothing else is offered: no delete, no tracker, category or location
+change, no instance setting.
+
+A plan is used once, whatever you answer, and waits ten minutes in the
+server process. Only the last few are kept.
+
+A client that cannot ask gets `not_applied` and the equivalent `qbit-ops`
+command. That command previews, `--no-dry-run` applies it, and it selects
+the torrents again.
+
+After your yes, the answer says `sent`, which means qBittorrent took the
+request and does not confirm the change, or `unknown`, when the request
+failed after it may have been sent. A change is never sent twice.
 
 ## 🚀 Install and run
 

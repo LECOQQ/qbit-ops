@@ -44,7 +44,7 @@ Nothing has changed yet. The same command with `--no-dry-run` applies it.
 | remove the torrents a tracker dropped | [`torrents delete --unregistered`](recipes/stalled-torrents.md#-torrents-the-tracker-removed) |
 | add a magnet link from the terminal | [`torrents add`](recipes/add-magnet.md) |
 | pause or start torrents from a launcher | [Raycast, Alfred, rofi, PowerToys Run](recipes/launchers.md) |
-| let an agent look, and change nothing | [the MCP server](MCP.md) |
+| let an agent look, and change only what you approve | [the MCP server](MCP.md) |
 
 ## Install
 
@@ -72,5 +72,5 @@ Docker, pipx, Windows and the install script are in
 - [Commands](COMMANDS.md): every command, filter and output format.
 - [Errors and exit codes](ERRORS_AND_EXIT_CODES.md), for scripts.
 - [qBittorrent compatibility](COMPATIBILITY.md): the versions tested.
-- [MCP server](MCP.md): read-only, for an agent.
+- [MCP server](MCP.md): for an agent, read-only by default.
 - [Source code and issues](https://github.com/LECOQQ/qbit-ops) on GitHub.
