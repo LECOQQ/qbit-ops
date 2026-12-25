@@ -157,7 +157,14 @@ def collect_doctor_report(
     """
     checks: list[DoctorCheck] = []
 
-    checks.extend(_configuration_checks(config, config_error, config_source))
+    checks.extend(
+        _configuration_checks(
+            config,
+            config_error,
+            config_source,
+            connected=connection_outcome == ConnectionOutcome.OK,
+        )
+    )
     checks.append(_authentication_check(config, ignored_credentials))
     checks.append(_small_caps_coverage_check())
     config_ok = config is not None
@@ -330,6 +337,7 @@ def _configuration_checks(
     config: QbitConfig | None,
     config_error: Exception | None,
     config_source: Path | None = None,
+    connected: bool = False,
 ) -> list[DoctorCheck]:
     """Build the local configuration checks (no remote calls)."""
     checks: list[DoctorCheck] = []
@@ -392,6 +400,19 @@ def _configuration_checks(
                 section="configuration",
                 status=CheckStatus.PASS,
                 message="QBIT_HOST is a well-formed http/https URL.",
+            )
+        )
+    elif connected and "://" not in config.host:
+        checks.append(
+            DoctorCheck(
+                code="CFG002",
+                section="configuration",
+                status=CheckStatus.WARNING,
+                message="QBIT_HOST names no http or https scheme; the "
+                "client found one that answers.",
+                remediation=(
+                    "Set QBIT_HOST to a full URL, e.g. http://localhost:8080."
+                ),
             )
         )
     else:

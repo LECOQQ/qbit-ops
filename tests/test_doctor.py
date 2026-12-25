@@ -198,6 +198,28 @@ def test_malformed_host_fails_cfg002_but_still_checks_cfg003() -> None:
     assert checks["CFG003"].status == CheckStatus.PASS
 
 
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        (ConnectionOutcome.OK, CheckStatus.WARNING),
+        (ConnectionOutcome.CONNECTION_FAILED, CheckStatus.FAIL),
+    ],
+)
+def test_a_host_without_a_scheme_fails_cfg002_only_if_it_did_not_connect(
+    outcome: ConnectionOutcome, expected: CheckStatus
+) -> None:
+    connected = outcome is ConnectionOutcome.OK
+    report = collect_doctor_report(
+        config=make_config(host="localhost:8080"),
+        config_error=None,
+        connection_outcome=outcome,
+        connection_error=None if connected else RuntimeError("boom"),
+        client=_healthy_client() if connected else None,
+    )
+
+    assert _checks_by_code(report)["CFG002"].status == expected
+
+
 def test_embedded_credentials_in_host_warn() -> None:
     report = collect_doctor_report(
         config=EMBEDDED_CREDENTIALS_CONFIG,
