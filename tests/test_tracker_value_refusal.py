@@ -159,6 +159,32 @@ def test_an_unusable_source_template_is_a_usage_error(
 
 
 @pytest.mark.parametrize(
+    "value",
+    ["tracker.example", f"https://tracker.example/announce/{SECRET}"],
+)
+def test_a_passkey_template_without_placeholder_is_refused_before_any_request(
+    runner: CliRunner, configure_qbit_backend, value: str
+) -> None:
+    calls = configure_qbit_backend(client=FakeQbitClient())
+
+    result = runner.invoke(
+        app,
+        [
+            "trackers",
+            "replace-passkey",
+            "--passkey-stdin",
+            "--tracker",
+            value,
+        ],
+        input=f"{SECRET}\n",
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert SECRET.lower() not in result.output.lower()
+    assert calls == []
+
+
+@pytest.mark.parametrize(
     "value", [value for value in MALFORMED_VALUES if value.strip()]
 )
 def test_the_core_refusal_never_quotes_the_value(value: str) -> None:
