@@ -14,6 +14,7 @@ __all__ = [
     "API_KEY_VARIABLE",
     "CONNECTION_VARIABLES",
     "HOST_VARIABLE",
+    "PASSWORD_COMMAND_VARIABLE",
     "PASSWORD_VARIABLE",
     "QbitConfig",
     "USER_VARIABLE",
@@ -26,6 +27,8 @@ HOST_VARIABLE = "QBIT_HOST"
 USER_VARIABLE = "QBIT_USER"
 PASSWORD_VARIABLE = "QBIT_PASSWORD"
 API_KEY_VARIABLE = "QBIT_API_KEY"
+# A command that prints the password, for the reader of the settings to run.
+PASSWORD_COMMAND_VARIABLE = "QBIT_PASSWORD_COMMAND"
 CONNECTION_VARIABLES: tuple[str, str, str, str] = (
     HOST_VARIABLE,
     USER_VARIABLE,

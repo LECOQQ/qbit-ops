@@ -43,6 +43,7 @@ __all__ = [
     "DEFAULT_USERNAME",
     "ENV_FILE_MODE",
     "EnvFileExistsError",
+    "MaskingKind",
     "MaskingSource",
     "build_connection_config",
     "detect_masking_sources",
@@ -247,6 +248,7 @@ class MaskingKind(StrEnum):
     ENVIRONMENT = "environment"
     PROJECT_ENV_FILE = "project_env_file"
     EXPLICIT_ENV_FILE = "explicit_env_file"
+    PASSWORD_COMMAND = "password_command"
 
 
 @dataclass(frozen=True)
@@ -265,6 +267,11 @@ class MaskingSource:
                 f"{self.variable} is exported in this shell and takes "
                 "precedence. This file will not be used for it until you "
                 "unset it."
+            )
+        if self.kind is MaskingKind.PASSWORD_COMMAND:
+            return (
+                f"{self.variable} is set in {self.origin} and wins over the "
+                "password saved in this file. Remove it to use that password."
             )
         if self.kind is MaskingKind.PROJECT_ENV_FILE:
             return (

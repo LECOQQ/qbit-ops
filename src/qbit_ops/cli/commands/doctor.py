@@ -21,7 +21,9 @@ from qbit_ops.config import (
     MissingVariablesError,
     QbitConfig,
     describe_connection_config_source,
+    describe_password_source,
     unused_credential_variables,
+    with_password,
 )
 
 
@@ -30,10 +32,14 @@ def _collect_doctor_report() -> DoctorReport:
     config_error: Exception | None = None
     ignored_credentials: tuple[str, ...] = ()
     config_source: Path | None = None
+    password_source: str | None = None
     try:
-        config = error_boundary.load_qbit_config()
+        loaded = error_boundary.load_qbit_config()
         ignored_credentials = unused_credential_variables()
         config_source = describe_connection_config_source()
+        password_source = describe_password_source()
+        # `doctor` connects, so it runs the password command.
+        config = with_password(loaded)
     except ConfigError as error:
         config_error = error
 
@@ -72,6 +78,7 @@ def _collect_doctor_report() -> DoctorReport:
             client=client,
             config_source=config_source,
             ignored_credentials=ignored_credentials,
+            password_source=password_source,
         ),
         explained=explained,
     )

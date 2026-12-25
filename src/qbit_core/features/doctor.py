@@ -137,6 +137,7 @@ def collect_doctor_report(
     client: Any | None,
     config_source: Path | None = None,
     ignored_credentials: tuple[str, ...] = (),
+    password_source: str | None = None,
 ) -> DoctorReport:
     """Build a full diagnostic report from already-attempted collection.
 
@@ -146,8 +147,9 @@ def collect_doctor_report(
     downstream rather than raising, so unrelated checks still run.
     `config_source` names the file `config` was read from, if any --
     purely informational, never used to re-derive `config` itself.
-    `ignored_credentials` names the user and password variables that are
-    set next to an API key, which wins over them.
+    `ignored_credentials` names the login variables that are set next to an
+    API key, which wins over them. `password_source` says where the password
+    comes from, never what it is.
     """
     checks: list[DoctorCheck] = []
 
@@ -159,7 +161,9 @@ def collect_doctor_report(
             connected=connection_outcome == ConnectionOutcome.OK,
         )
     )
-    checks.append(_authentication_check(config, ignored_credentials))
+    checks.append(
+        _authentication_check(config, ignored_credentials, password_source)
+    )
     checks.append(_small_caps_coverage_check())
     config_ok = config is not None
 
@@ -302,7 +306,9 @@ def _small_caps_coverage_check() -> DoctorCheck:
 
 
 def _authentication_check(
-    config: QbitConfig | None, ignored: tuple[str, ...]
+    config: QbitConfig | None,
+    ignored: tuple[str, ...],
+    password_source: str | None,
 ) -> DoctorCheck:
     """Say which way the connection authenticates; never a value."""
     if config is None:
@@ -318,6 +324,8 @@ def _authentication_check(
     if ignored and config.api_key:
         verb = "is" if len(ignored) == 1 else "are"
         message += f" {' and '.join(ignored)} {verb} set and ignored."
+    if password_source and not config.api_key:
+        message += f" The password comes from {password_source}."
     return DoctorCheck(
         code="CFG004",
         section="configuration",

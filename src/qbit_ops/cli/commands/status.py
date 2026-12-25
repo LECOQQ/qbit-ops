@@ -31,6 +31,7 @@ from qbit_ops.config import (
     ConfigError,
     describe_config_error,
     take_ignored_connection_warning,
+    with_password,
 )
 
 DEFAULT_STATUS_WATCH_INTERVAL_SECONDS = 5.0
@@ -56,7 +57,8 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
     docs/ERRORS_AND_EXIT_CODES.md).
     """
     try:
-        config = error_boundary.load_qbit_config()
+        # A password command that fails reads as any configuration fault.
+        config = with_password(error_boundary.load_qbit_config())
     except ConfigError as error:
         message = describe_config_error(error)
         rendering.print_error(message)

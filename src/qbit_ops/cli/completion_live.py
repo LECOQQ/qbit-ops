@@ -15,6 +15,7 @@ What this module *does* still guarantee, mechanically:
 
 - a cache hit never touches the network, at all;
 - `tracker_hosts` never probes the network, ever -- see `_values_for`;
+- a password command is never run: without a password, nothing is probed;
 - `categories`/`tags` probe the network at most once per otherwise-empty
   cache, budgeted to `COLD_START_PROBE_BUDGET_SECONDS`, and never again
   once that probe has failed (`completion_cache`'s witness);
@@ -40,6 +41,7 @@ from qbit_ops.cli.completion_cache import (
     read_instance_vocabulary,
     record_cold_start_probe,
 )
+from qbit_ops.config import awaits_password_command
 
 __all__ = ["complete_live_choices"]
 
@@ -85,6 +87,9 @@ def _values_for(vocabulary: Vocabulary) -> tuple[str, ...]:
     if cached or entry.cold_start_probe_succeeded:
         return cached
     if vocabulary not in _PROBED_VOCABULARIES or entry.cold_start_probe_failed:
+        return ()
+    if awaits_password_command(config):
+        # A Tab runs no program; the cache alone answers.
         return ()
 
     probed = _cold_start_probe(config)
