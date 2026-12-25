@@ -62,7 +62,7 @@ list.
 - **Hard links.** If Sonarr or Radarr linked the files into your library,
   the space comes back only once the copy in the library is gone too.
 
-![Torrents A and B are selected, torrent C is not. The files that only A uses are deleted. The files that B and C share stay on disk: A and B leave qBittorrent, and C goes on seeding.](../assets/shared-files.svg)
+![Torrents A and B are selected, torrent C is not. The files that only A uses are deleted. The files that B and C share stay on disk: A and B leave qBittorrent, and C goes on seeding. Links between folders are not detected. The command shows a preview first.](../assets/shared-files.svg)
 
 ## ✅ Apply
 

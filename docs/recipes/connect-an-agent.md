@@ -32,9 +32,10 @@ qbit-ops status
 
 The server reads the same settings as these commands, so do not put your
 password or your API key in the client's config. `init` saves the connection
-to your user settings, which the server reads wherever the client starts it. A
-variable exported in your shell, or a `.env` in another folder, may not reach
-it.
+to your user settings, which the server finds wherever the client starts it.
+A `.env` with connection settings in the folder the client starts it from
+takes precedence over them. A variable exported in your shell, or a `.env` in
+another folder, may not reach the server.
 
 ## 📍 When a client does not find the command
 
@@ -89,7 +90,9 @@ If the file already lists other servers, add only the `qbit-ops` entry next to
 them. Quit Claude Desktop completely and open it again. To check, use the
 **Add files, connectors, and more** button of the message box, then
 **Connectors** > **Manage connectors**: select `qbit-ops` to see its tools.
-If it is not there, read `mcp-server-qbit-ops.log` in Claude's `logs` folder.
+If it is not there, read `mcp-server-qbit-ops.log` in Claude's log folder:
+`~/Library/Logs/Claude` on macOS, `%APPDATA%\Claude\logs` on Windows,
+`~/.config/Claude/logs` on Linux.
 [MCP documentation](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
 ## 🧠 Codex
@@ -154,7 +157,8 @@ give `qbit-ops-mcp`, and choose **Global** > **Copilot Global**. Or edit
 Many guides use `.vscode/mcp.json` with a `servers` key: VS Code now points new
 Copilot setups to the file above instead. To check, run **MCP: List Servers**,
 then ask a question and expand the tool call in the conversation.
-[VS Code documentation](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+[VS Code documentation](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+and [its page on adding a server](https://code.visualstudio.com/docs/agent-customization/mcp-servers).
 
 ## 🚀 Antigravity CLI
 
@@ -181,7 +185,9 @@ Since 18 June 2026, it no longer serves Google AI Pro, Ultra or free individual
 accounts. Gemini Code Assist Standard or Enterprise licences and paid API keys
 (Gemini or Gemini Enterprise Agent Platform) keep it
 ([announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)).
-The same block goes in `~/.gemini/settings.json`
+The same block goes in `~/.gemini/settings.json`. To check, run `/mcp` in a
+session: `qbit-ops` shows as `CONNECTED`. `gemini mcp list` lists it too, but
+as disconnected in a folder you have not trusted with `gemini trust`
 ([documentation](https://geminicli.com/docs/tools/mcp-server/)).
 
 ## ❓ Ask it
