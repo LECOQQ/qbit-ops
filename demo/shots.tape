@@ -19,7 +19,7 @@ Set Framerate 6
 Set TypingSpeed 80ms
 
 Hide
-Type "PS1='$ ' QBIT_OPS_ENV_FILE=demo/qbit-ops.env poetry run qbit-ops tui"
+Type "PS1='$ ' TZ=UTC QBIT_OPS_ENV_FILE=demo/qbit-ops.env poetry run qbit-ops tui"
 Enter
 # Hidden, because the rate graph plots a 60s window and starts empty:
 # twenty-five seconds of the capped transfer buys roughly half of it.
@@ -63,9 +63,9 @@ Type "f"
 Sleep 2s
 Type "linux"
 Sleep 1500ms
-Screenshot demo/output/filters.png
 Enter
 Sleep 1200ms
+Screenshot demo/output/filters.png
 Escape
 Sleep 1s
 
