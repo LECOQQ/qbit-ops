@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -41,6 +41,7 @@ from qbit_core.shared.torrent_states import (
     build_torrent_snapshot,
     classify_torrent_state,
     is_stalled_up_without_network_load,
+    listed_seed_count,
 )
 
 __all__ = [
@@ -335,7 +336,12 @@ def build_torrent_explanation(
     endpoints. Only the stalled findings attach a limitation for `None`;
     the other findings do not say that the trackers were unread.
     """
-    snapshot = build_torrent_snapshot(torrent_item)
+    # A diagnosis hears peers too: a torrent without a tracker keeps the
+    # count the snapshot reads as unknown.
+    snapshot = replace(
+        build_torrent_snapshot(torrent_item),
+        swarm_seeds=listed_seed_count(torrent_item),
+    )
     resolved = ResolvedTorrent(hash=snapshot.hash, name=snapshot.name)
 
     finding = _build_torrent_finding(
