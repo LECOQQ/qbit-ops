@@ -167,8 +167,8 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
   directory, and the API key of a file is left out.
 - **One instance.** A command kept for a host does not serve another:
   [one file per instance](#-one-file-per-instance).
-- **When it runs.** Before connecting, once per qbit-ops process and per
-  instance. A status bar therefore runs it at each refresh, while `tui` and
+- **When it runs.** Before connecting, once per qbit-ops process, instance
+  and user. A status bar therefore runs it at each refresh, while `tui` and
   the MCP server run it once. After a failure, saving the TUI form runs it
   again; the MCP server must be restarted. `doctor` runs it, as it connects.
   `--help`, shell completion and `init` do not.
