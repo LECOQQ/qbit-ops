@@ -132,11 +132,9 @@ The two tapes are split because their constraints are opposite: a still
 is read, so it can be wide and slow; the hero GIF is watched, so every
 frame is paid for.
 
-The command-line tapes share `demo/cli-common.tape`. To publish, copy
-`cli-*.mp4` and `cli-*.png` to `docs/assets/`, under the same names. The
-GIF the READMEs show is `cli-passkey.gif` framed apart, outside these
-targets, and copied there under that name. The recipe videos stay without
-a frame: their text keeps the whole width on a phone.
+The command-line tapes share `demo/cli-common.tape`. The published
+videos, posters and README GIF are these captures framed apart, outside
+these targets, and copied to `docs/assets/` under the same names.
 
 ## Troubleshooting
 
