@@ -233,6 +233,30 @@ def _key_words(part: str) -> list[str]:
     ]
 
 
+_UUID_PATTERN = re.compile(
+    r"(?<![0-9a-z])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-z])",
+    re.IGNORECASE,
+)
+
+
+def _url_holds_a_key(url: str) -> bool:
+    """Say whether a tracker URL holds a key in its path or its query.
+
+    A parameter named after a key, a UUID, or a long word mixing letters and
+    digits; the last one also takes a long fixed word of that kind for a key.
+    Missed: any other unnamed key that is shorter than 16, cut by `-` or `_`,
+    or all letters or digits, and a key in the host name or the userinfo.
+    """
+    address = url.strip().partition("#")[0]
+    address = address.partition("://")[2] or address
+    after_host = address[len(re.split(r"[/?]", address, maxsplit=1)[0]) :]
+    return bool(
+        _KEY_PARAMETER_PATTERN.search(after_host)
+        or _UUID_PATTERN.search(after_host)
+        or _key_words(after_host)
+    )
+
+
 def _url_values(url: str) -> list[str]:
     """The parts of a tracker URL that may hold a credential.
 
@@ -547,6 +571,8 @@ class TrackerReplacementChange:
     replace_url: str | None = field(repr=False)
     remove_urls: tuple[str, ...] = field(repr=False)
     already_had_target: bool
+    # A source URL holds a key and no address left in place holds one.
+    loses_key: bool = False
 
 
 @dataclass(frozen=True)
@@ -578,6 +604,11 @@ class TrackerReplacementPlan:
     def removed_url_count(self) -> int:
         """Total duplicate/source tracker URLs removed across all torrents."""
         return sum(len(change.remove_urls) for change in self.changes)
+
+    @property
+    def key_lost_count(self) -> int:
+        """Torrents left without the tracker key they had."""
+        return sum(1 for change in self.changes if change.loses_key)
 
 
 @dataclass(frozen=True)
@@ -1166,6 +1197,7 @@ def plan_tracker_replacement(
     target_tracker: str,
     match_mode: TrackerMatchMode = "exact",
     source_index: int | None = None,
+    target_templated: bool = False,
 ) -> TrackerReplacementPlan:
     """Plan replacing a source tracker with a target on matching torrents.
 
@@ -1179,13 +1211,15 @@ def plan_tracker_replacement(
     `_resolve_disambiguated_source_matcher`. `target_tracker` is always
     written verbatim and must already be a real, resolved URL -- a
     caller wanting a templated target resolves it with
-    `fill_passkey_template` first.
+    `fill_passkey_template` first, and says so with `target_templated`:
+    it then holds a key, whatever its shape.
     """
     matching_source_urls_fn = _resolve_disambiguated_source_matcher(
         inspection, source_tracker, source_index
     )
     _ensure_distinct_tracker_identity(matching_source_urls_fn, target_tracker)
 
+    written_target = normalize_tracker_url(target_tracker)
     changes: list[TrackerReplacementChange] = []
 
     for inspected in inspection.torrents:
@@ -1202,6 +1236,22 @@ def plan_tracker_replacement(
             target_tracker,
             match_mode,
         )
+        # A target already there is not written again: what stays counts.
+        left_in_place = (
+            _get_matching_tracker_urls(trackers, target_tracker, match_mode)
+            if target_already_present
+            else [target_tracker]
+        )
+        loses_key = any(map(_url_holds_a_key, matching_source_urls)) and not (
+            any(
+                _url_holds_a_key(url)
+                or (
+                    target_templated
+                    and normalize_tracker_url(url) == written_target
+                )
+                for url in left_in_place
+            )
+        )
 
         if target_already_present:
             changes.append(
@@ -1211,6 +1261,7 @@ def plan_tracker_replacement(
                     replace_url=None,
                     remove_urls=tuple(matching_source_urls),
                     already_had_target=True,
+                    loses_key=loses_key,
                 )
             )
         else:
@@ -1221,6 +1272,7 @@ def plan_tracker_replacement(
                     replace_url=matching_source_urls[0],
                     remove_urls=tuple(matching_source_urls[1:]),
                     already_had_target=False,
+                    loses_key=loses_key,
                 )
             )
 

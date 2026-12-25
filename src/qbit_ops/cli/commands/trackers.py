@@ -17,6 +17,7 @@ from qbit_core.features.tracker_status import (
     tracker_status_exit_code,
 )
 from qbit_core.features.trackers import (
+    PASSKEY_PLACEHOLDER,
     AmbiguousSourceError,
     apply_tracker_addition,
     apply_tracker_passkey_replacement,
@@ -972,6 +973,7 @@ def replace(
     'https://new.example/announce/{passkey}' or
     'https://new.example/announce?passkey={passkey}'.
     """
+    target_templated = PASSKEY_PLACEHOLDER in target
     # Read before the target's passkey: standard input may carry either.
     listed = read_hash_list(
         hashes_from,
@@ -1050,6 +1052,7 @@ def replace(
                     target_tracker=target,
                     match_mode=match.value,
                     source_index=source_index,
+                    target_templated=target_templated,
                 )
             except AmbiguousSourceError as error:
                 error_boundary.fail(cli_message(error), keep_layout=True)
@@ -1057,6 +1060,9 @@ def replace(
                 error_boundary.fail(cli_message(error))
 
     def _apply() -> None:
+        if assume_yes:
+            # No preview ran: say it before a change that may fail halfway.
+            rendering.print_replacement_key_warning(plan, applied=False)
         try:
             apply_tracker_replacement(client, plan)
         except RuntimeError as error:
@@ -1073,6 +1079,9 @@ def replace(
             plan, status=status
         ),
         confirmation_message=rendering.replacement_confirmation_message(plan),
+        details=lambda applied: rendering.print_replacement_key_warning(
+            plan, applied=applied
+        ),
     )
 
     if verbose:
