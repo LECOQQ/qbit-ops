@@ -6,6 +6,8 @@ import os
 import re
 import ssl
 import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from http.client import responses
 from typing import Any
@@ -57,6 +59,7 @@ __all__ = [
     "is_refused_login",
     "is_request_refused",
     "is_unreadable_answer",
+    "send_once",
 ]
 
 _BANNED_MESSAGE = (
@@ -107,6 +110,47 @@ UNENCODABLE_VALUE_MESSAGE = (
 # What a network can do to a request: `requests` errors are `OSError`s, a
 # malformed address is a `ValueError`. Anything else is a defect.
 _LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
+
+_sending_once = threading.local()
+
+
+@contextmanager
+def send_once(client: Any) -> Iterator[None]:
+    """Within the block, this thread's requests to `client` are sent once.
+
+    The library sends a request again after a cut connection or an HTTP
+    5xx, which a mutation must not. A refused session is still renewed:
+    that request did nothing.
+    """
+    request = getattr(client, "_request", None)
+    if request is not None and not getattr(request, "_sends_once", False):
+        client._request = _never_resent(request)
+    outer = getattr(_sending_once, "active", False)
+    _sending_once.active = True
+    try:
+        yield
+    finally:
+        _sending_once.active = outer
+
+
+def _never_resent(request: Callable[..., Any]) -> Callable[..., Any]:
+    def send(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return request(*args, **kwargs)
+        except Exception as error:
+            # Any other `APIError` is already one the library does not resend.
+            answered = isinstance(error, qbittorrentapi.APIError)
+            resent = not answered or isinstance(
+                error, qbittorrentapi.HTTP5XXError
+            )
+            if resent and getattr(_sending_once, "active", False):
+                raise qbittorrentapi.APIError(
+                    "The request failed, and is not sent again."
+                ) from error
+            raise
+
+    send._sends_once = True  # type: ignore[attr-defined]
+    return send
 
 
 def create_qbit_client(
