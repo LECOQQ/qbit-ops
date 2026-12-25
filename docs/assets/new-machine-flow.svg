@@ -48,7 +48,7 @@
   <rect class="box" x="28.5" y="304.5" width="303" height="76" rx="10"/>
   <text class="title" x="40" y="327">1. Import, stopped</text>
   <text class="cmd" x="40" y="347">torrents import … --save-path …</text>
-  <text class="note" x="40" y="366">BT_backup finds your files again</text>
+  <text class="note" x="40" y="366">BT_backup, guided to your files</text>
 
   <path class="arrow" d="M180 384V396M175 391l5 5 5-5"/>
 
