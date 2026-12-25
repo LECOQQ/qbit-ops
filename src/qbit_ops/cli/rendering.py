@@ -3200,10 +3200,38 @@ def backup_restore_confirmation_message(plan: BackupRestorePlan) -> str:
     )
 
 
+def print_backup_restore_failures(result: BackupRestoreResult | None) -> None:
+    """List the actions that failed, below the summary that reads
+    `INCOMPLETE`."""
+    if result is None or not result.failures:
+        return
+    err_console.print(
+        literal(
+            f"Restore incomplete: {len(result.failures)} action(s) failed.",
+            "bold red",
+        )
+    )
+    for failure in result.failures[:MAX_DISPLAYED_IMPORT_FAILURES]:
+        err_console.print(
+            literal(
+                f"  {failure.action} {failure.name} {failure.hash}".rstrip()
+                + f": {failure.message}"
+            )
+        )
+    hidden = len(result.failures) - MAX_DISPLAYED_IMPORT_FAILURES
+    if hidden > 0:
+        err_console.print(
+            _highlighted(
+                literal(f"  ... and {hidden} more (--format json lists all).")
+            )
+        )
+
+
 def print_backup_restore_details(
     plan: BackupRestorePlan,
     *,
     applied: bool,
+    result: BackupRestoreResult | None = None,
 ) -> None:
     """Print per-torrent restore details.
 
@@ -3213,16 +3241,29 @@ def print_backup_restore_details(
     if not plan.has_changes:
         return
 
-    label = "restored" if applied else "would_restore"
+    failures = () if result is None else result.failures
+    failed = {(failure.action, failure.hash) for failure in failures}
+
+    def label(action: str, torrent_hash: str) -> str:
+        if (action, torrent_hash) in failed:
+            return "failed"
+        return "restored" if applied else "would_restore"
+
     rows: list[list[str]] = []
     for change in plan.category_changes:
         rows.append(
-            [label, "category", change.name, change.hash, change.category]
+            [
+                label("set_category", change.hash),
+                "category",
+                change.name,
+                change.hash,
+                change.category,
+            ]
         )
     for change in plan.tag_changes:
         rows.append(
             [
-                label,
+                label("add_tags", change.hash),
                 "tags",
                 change.name,
                 change.hash,
@@ -3232,7 +3273,7 @@ def print_backup_restore_details(
     for change in plan.tracker_changes:
         rows.append(
             [
-                label,
+                label("add_trackers", change.hash),
                 "trackers",
                 change.name,
                 change.hash,
