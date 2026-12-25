@@ -8,6 +8,7 @@ from qbit_core.features.version import VersionReport, collect_version_report
 from qbit_ops import __version__, app_services
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 from qbit_ops.config import ConfigError
@@ -35,7 +36,9 @@ def _collect_version_report() -> VersionReport:
 
 
 def register(app: typer.Typer) -> None:
-    @app.command()
+    @app.command(
+        **with_examples("qbit-ops version", "qbit-ops version --format json")
+    )
     @error_boundary.catch_internal_errors
     def version(
         output_format: Annotated[

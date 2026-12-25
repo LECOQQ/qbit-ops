@@ -56,6 +56,7 @@ from qbit_ops.cli.commands._shared import (
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_cache import merge_instance_vocabulary
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
 from qbit_ops.cli.rendering import ListFormat, OutputFormat
 from qbit_ops.cli.selector_options import (
     ActiveOption,
@@ -148,10 +149,29 @@ _TABLE_JSON = format_metavar("torrents_pause")
 
 torrents_app = typer.Typer(
     help="Inspect torrents; change their run state, category, tags and "
-    "rate limits; add, import or delete them."
+    "rate limits; add, import or delete them.",
+    cls=ShortHelpGroup,
+    epilog=start_with(
+        "qbit-ops torrents list --limit 20",
+        "qbit-ops torrents search debian",
+    ),
 )
-category_app = typer.Typer(help="Bulk category assignment.")
-tag_app = typer.Typer(help="Bulk tag assignment.")
+category_app = typer.Typer(
+    help="Bulk category assignment.",
+    cls=ShortHelpGroup,
+    epilog=start_with(
+        "qbit-ops torrents categories",
+        "qbit-ops torrents category set linux --name-contains debian",
+    ),
+)
+tag_app = typer.Typer(
+    help="Bulk tag assignment.",
+    cls=ShortHelpGroup,
+    epilog=start_with(
+        "qbit-ops torrents tag add keep --ratio-min 2",
+        "qbit-ops torrents tag remove keep --category linux",
+    ),
+)
 torrents_app.add_typer(category_app, name="category")
 torrents_app.add_typer(tag_app, name="tag")
 
@@ -438,7 +458,13 @@ def _print_partial_delete(error: PartialDeleteError) -> None:
     rendering.print_json_output(payload)
 
 
-@torrents_app.command(name="list")
+@torrents_app.command(
+    name="list",
+    **with_examples(
+        "qbit-ops torrents list --category linux --sort size --desc",
+        "qbit-ops torrents list --tracker tracker.example --format json",
+    ),
+)
 @error_boundary.catch_internal_errors
 def list_qbit_torrents(
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -647,7 +673,13 @@ def list_qbit_torrents(
         exit_if_no_targeted_matches(len(selection.matched))
 
 
-@torrents_app.command(name="stats")
+@torrents_app.command(
+    name="stats",
+    **with_examples(
+        "qbit-ops torrents stats --all",
+        "qbit-ops torrents stats --category linux --format json",
+    ),
+)
 @error_boundary.catch_internal_errors
 def show_torrent_stats(
     torrent_hash: StatsHashOption = None,
@@ -795,7 +827,13 @@ def show_torrent_stats(
     rendering.print_unreported_wasted(report.wasted_unreported)
 
 
-@torrents_app.command(name="categories")
+@torrents_app.command(
+    name="categories",
+    **with_examples(
+        "qbit-ops torrents categories",
+        "qbit-ops torrents categories --format json",
+    ),
+)
 @error_boundary.catch_internal_errors
 def list_qbit_categories(
     output_format: Annotated[
@@ -857,7 +895,14 @@ def list_qbit_categories(
     rendering.print_summary({"categories": len(category_usage)})
 
 
-@torrents_app.command(name="inspect")
+@torrents_app.command(
+    name="inspect",
+    **with_examples(
+        "qbit-ops torrents inspect --hash"
+        " 0123456789abcdef0123456789abcdef01234567",
+        "qbit-ops torrents inspect --name-contains debian",
+    ),
+)
 @error_boundary.catch_internal_errors
 def inspect_qbit_torrent(
     torrent_hash: Annotated[
@@ -1051,7 +1096,13 @@ def inspect_qbit_torrent(
     rendering.print_torrent_details(report)
 
 
-@torrents_app.command(name="search")
+@torrents_app.command(
+    name="search",
+    **with_examples(
+        "qbit-ops torrents search debian",
+        "qbit-ops torrents search debian --limit 5 --verbose",
+    ),
+)
 @error_boundary.catch_internal_errors
 def search_qbit_torrents(
     query: Annotated[
@@ -1225,7 +1276,12 @@ def search_qbit_torrents(
     exit_if_no_targeted_matches(results.matched)
 
 
-@torrents_app.command()
+@torrents_app.command(
+    **with_examples(
+        "qbit-ops torrents pause --category linux",
+        "qbit-ops torrents pause --category linux --no-dry-run",
+    )
+)
 @error_boundary.catch_internal_errors
 def pause(
     torrent_hash: PauseHashOption = None,
@@ -1341,7 +1397,12 @@ def pause(
     )
 
 
-@torrents_app.command()
+@torrents_app.command(
+    **with_examples(
+        "qbit-ops torrents resume --errored",
+        "qbit-ops torrents resume --errored --no-dry-run",
+    )
+)
 @error_boundary.catch_internal_errors
 def resume(
     torrent_hash: ResumeHashOption = None,
@@ -1457,7 +1518,12 @@ def resume(
     )
 
 
-@torrents_app.command()
+@torrents_app.command(
+    **with_examples(
+        "qbit-ops torrents start --category linux",
+        "qbit-ops torrents start --category linux --no-dry-run",
+    )
+)
 @error_boundary.catch_internal_errors
 def start(
     torrent_hash: StartHashOption = None,
@@ -1573,7 +1639,12 @@ def start(
     )
 
 
-@torrents_app.command()
+@torrents_app.command(
+    **with_examples(
+        "qbit-ops torrents reannounce --tracker tracker.example",
+        "qbit-ops torrents reannounce --tracker tracker.example --no-dry-run",
+    )
+)
 @error_boundary.catch_internal_errors
 def reannounce(
     torrent_hash: ReannounceHashOption = None,
@@ -1689,7 +1760,13 @@ def reannounce(
     )
 
 
-@torrents_app.command()
+@torrents_app.command(
+    **with_examples(
+        "qbit-ops torrents delete --category linux --older-than 30d",
+        "qbit-ops torrents delete --category linux --older-than 30d"
+        " --no-dry-run",
+    )
+)
 @error_boundary.catch_internal_errors
 def delete(
     torrent_hash: DeleteHashOption = None,
@@ -1840,7 +1917,14 @@ def delete(
     )
 
 
-@category_app.command(name="set")
+@category_app.command(
+    name="set",
+    **with_examples(
+        "qbit-ops torrents category set linux --name-contains debian",
+        "qbit-ops torrents category set linux --name-contains debian"
+        " --no-dry-run",
+    ),
+)
 @error_boundary.catch_internal_errors
 def category_set(
     category_name: Annotated[
@@ -1975,7 +2059,13 @@ def category_set(
     )
 
 
-@category_app.command(name="clear")
+@category_app.command(
+    name="clear",
+    **with_examples(
+        "qbit-ops torrents category clear --category linux",
+        "qbit-ops torrents category clear --category linux --no-dry-run",
+    ),
+)
 @error_boundary.catch_internal_errors
 def category_clear(
     torrent_hash: CategoryClearHashOption = None,
@@ -2092,7 +2182,13 @@ def category_clear(
     )
 
 
-@tag_app.command(name="add")
+@tag_app.command(
+    name="add",
+    **with_examples(
+        "qbit-ops torrents tag add keep --ratio-min 2",
+        "qbit-ops torrents tag add keep --ratio-min 2 --no-dry-run",
+    ),
+)
 @error_boundary.catch_internal_errors
 def tag_add(
     tag_names: Annotated[
@@ -2220,7 +2316,13 @@ def tag_add(
     )
 
 
-@tag_app.command(name="remove")
+@tag_app.command(
+    name="remove",
+    **with_examples(
+        "qbit-ops torrents tag remove keep --category linux",
+        "qbit-ops torrents tag remove keep --category linux --no-dry-run",
+    ),
+)
 @error_boundary.catch_internal_errors
 def tag_remove(
     tag_names: Annotated[
@@ -2349,7 +2451,12 @@ def tag_remove(
     )
 
 
-@torrents_app.command()
+@torrents_app.command(
+    **with_examples(
+        "qbit-ops torrents throttle --up 1MiB --category linux",
+        "qbit-ops torrents throttle --up 1MiB --category linux --no-dry-run",
+    )
+)
 @error_boundary.catch_internal_errors
 def throttle(
     down: DownloadLimitOption = None,
@@ -2481,7 +2588,13 @@ def throttle(
     )
 
 
-@torrents_app.command(name="import")
+@torrents_app.command(
+    name="import",
+    **with_examples(
+        "qbit-ops torrents import ./torrents --category linux",
+        "qbit-ops torrents import ./torrents --category linux --no-dry-run",
+    ),
+)
 @error_boundary.catch_internal_errors
 def import_torrents(
     source: Annotated[

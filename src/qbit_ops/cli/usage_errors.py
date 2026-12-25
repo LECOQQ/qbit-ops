@@ -6,9 +6,9 @@ from contextlib import contextmanager
 from typing import Any, cast
 
 import typer
-from typer.core import TyperCommand, TyperGroup
 
 from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_ops.cli.help_text import ExamplesCommand, ShortHelpGroup
 
 # Typer raises its own copy of Click's errors.
 UsageError = cast(Any, typer.BadParameter.__bases__[0])
@@ -56,7 +56,7 @@ def _without_addresses() -> Iterator[None]:
         raise
 
 
-class RootGroup(TyperGroup):
+class RootGroup(ShortHelpGroup):
     """The root command: every usage error of the application crosses it."""
 
     def make_context(self, *args: Any, **kwargs: Any) -> Any:
@@ -68,7 +68,7 @@ class RootGroup(TyperGroup):
             return super().invoke(ctx)
 
 
-class SecretReadingCommand(TyperCommand):
+class SecretReadingCommand(ExamplesCommand):
     """A command that reads a secret, on stdin or at a prompt.
 
     An argument in excess may well be that secret, typed in the wrong

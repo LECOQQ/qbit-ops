@@ -13,10 +13,22 @@ runner = CliRunner()
 
 
 def test_main_prints_project_identity() -> None:
-    result = runner.invoke(app)
+    result = runner.invoke(app, prog_name="qbit-ops")
 
     assert result.exit_code == ExitCode.SUCCESS
-    assert result.stdout == f"qbit-ops {__version__}\n"
+    assert result.stdout == (
+        f"qbit-ops {__version__}\n"
+        "Administer qBittorrent.\n"
+        "\n"
+        "Start with:\n"
+        "  qbit-ops init\n"
+        "  qbit-ops doctor\n"
+        "  qbit-ops status\n"
+        "  qbit-ops torrents list --limit 20\n"
+        "\n"
+        "All commands and options: qbit-ops --help\n"
+    )
+    assert result.stderr == ""
 
 
 def test_exit_if_no_targeted_matches_exits_with_no_match_code() -> None:

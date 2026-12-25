@@ -45,6 +45,7 @@ from qbit_ops.cli.commands._shared import (
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_cache import merge_instance_vocabulary
 from qbit_ops.cli.exit_codes import TrackerStatusExitCode
+from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import (
     REPORT_TRACKER_FILTER_HELP,
@@ -105,7 +106,14 @@ from qbit_ops.cli.validation import (
 )
 from qbit_ops.cli.wording import cli_message
 
-trackers_app = typer.Typer(help="Manage qBittorrent trackers.")
+trackers_app = typer.Typer(
+    help="Manage qBittorrent trackers.",
+    cls=ShortHelpGroup,
+    epilog=start_with(
+        "qbit-ops trackers list",
+        "qbit-ops trackers status",
+    ),
+)
 
 # `collect_tracker_status`'s own fallback for a host that failed to
 # parse (`qbit_core.features.tracker_status`) -- not a real tracker
@@ -142,7 +150,15 @@ class TrackerMatchModeOption(StrEnum):
     without_query = "without-query"
 
 
-@trackers_app.command(cls=SecretReadingCommand)
+@trackers_app.command(
+    **with_examples(
+        "qbit-ops trackers add-if-present --source old.example"
+        " --target https://new.example/announce",
+        "qbit-ops trackers add-if-present --source old.example"
+        " --target https://new.example/announce --no-dry-run",
+        cls=SecretReadingCommand,
+    )
+)
 @error_boundary.catch_internal_errors
 def add_if_present(
     source: Annotated[
@@ -373,7 +389,13 @@ def add_if_present(
     exit_if_no_targeted_matches(plan.matched_source)
 
 
-@trackers_app.command(name="list")
+@trackers_app.command(
+    name="list",
+    **with_examples(
+        "qbit-ops trackers list",
+        "qbit-ops trackers list --verbose --format json",
+    ),
+)
 @error_boundary.catch_internal_errors
 def list_trackers(
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -563,7 +585,13 @@ def list_trackers(
     rendering.print_unreported_wasted(report.wasted_unreported)
 
 
-@trackers_app.command(name="status")
+@trackers_app.command(
+    name="status",
+    **with_examples(
+        "qbit-ops trackers status",
+        "qbit-ops trackers status --tracker tracker.example --verbose",
+    ),
+)
 @error_boundary.catch_internal_errors
 def trackers_status_command(
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -701,7 +729,10 @@ def trackers_status_command(
     raise typer.Exit(code=tracker_status_exit_code(report.overall_health))
 
 
-@trackers_app.command(name="inspect")
+@trackers_app.command(
+    name="inspect",
+    **with_examples("qbit-ops trackers inspect --tracker tracker.example"),
+)
 @error_boundary.catch_internal_errors
 def inspect_tracker_usage(
     tracker: Annotated[
@@ -814,7 +845,15 @@ def inspect_tracker_usage(
     exit_if_no_targeted_matches(report["matched_tracker"])
 
 
-@trackers_app.command(cls=SecretReadingCommand)
+@trackers_app.command(
+    **with_examples(
+        "qbit-ops trackers replace --source old.example"
+        ' --target "https://new.example/announce/{passkey}"',
+        "qbit-ops trackers replace --source old.example"
+        ' --target "https://new.example/announce/{passkey}" --no-dry-run',
+        cls=SecretReadingCommand,
+    )
+)
 @error_boundary.catch_internal_errors
 def replace(
     source: Annotated[
@@ -1123,7 +1162,14 @@ def _read_new_passkey(*, passkey_stdin: bool) -> str:
     return new_passkey
 
 
-@trackers_app.command(name="replace-passkey", cls=SecretReadingCommand)
+@trackers_app.command(
+    name="replace-passkey",
+    **with_examples(
+        "qbit-ops trackers replace-passkey",
+        "qbit-ops trackers replace-passkey --no-dry-run",
+        cls=SecretReadingCommand,
+    ),
+)
 @error_boundary.catch_internal_errors
 def replace_tracker_passkey_command(
     tracker: Annotated[
@@ -1349,7 +1395,13 @@ def replace_tracker_passkey_command(
     exit_if_no_targeted_matches(plan.matched_source)
 
 
-@trackers_app.command(name="export")
+@trackers_app.command(
+    name="export",
+    **with_examples(
+        "qbit-ops trackers export",
+        "qbit-ops trackers export --format json",
+    ),
+)
 @error_boundary.catch_internal_errors
 def export_trackers(
     output_format: Annotated[
@@ -1392,7 +1444,12 @@ def export_trackers(
     typer.echo("Use --format json for the full export payload.")
 
 
-@trackers_app.command()
+@trackers_app.command(
+    **with_examples(
+        "qbit-ops trackers remove --tracker old.example",
+        "qbit-ops trackers remove --tracker old.example --no-dry-run",
+    )
+)
 @error_boundary.catch_internal_errors
 def remove(
     tracker: Annotated[

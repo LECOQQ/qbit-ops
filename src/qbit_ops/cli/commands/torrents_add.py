@@ -20,6 +20,7 @@ from qbit_ops.cli.commands._shared import (
     run_mutation,
 )
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import DryRunOption
 from qbit_ops.cli.validation import (
@@ -203,4 +204,11 @@ def add_torrents(
 
 
 def register(torrents_app: typer.Typer) -> None:
-    torrents_app.command(name="add")(add_torrents)
+    torrents_app.command(
+        name="add",
+        **with_examples(
+            "qbit-ops torrents add linux.torrent --category linux",
+            "qbit-ops torrents add linux.torrent --category linux"
+            " --no-dry-run",
+        ),
+    )(add_torrents)

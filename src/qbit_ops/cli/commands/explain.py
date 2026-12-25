@@ -14,6 +14,7 @@ from qbit_core.features.trackers import normalize_tracker_host
 from qbit_core.shared.selection import AmbiguousTorrentHashError
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExplainExitCode
+from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import REPORT_TRACKER_FILTER_HELP
 from qbit_ops.cli.validation import (
@@ -23,12 +24,19 @@ from qbit_ops.cli.validation import (
 )
 from qbit_ops.cli.wording import with_cli_commands
 
+_TORRENT_EXAMPLE = (
+    "qbit-ops explain torrent --hash 0123456789abcdef0123456789abcdef01234567"
+)
+_TRACKER_EXAMPLE = "qbit-ops explain tracker --tracker tracker.example"
+
 explain_app = typer.Typer(
-    help="Explain torrent or tracker state using deterministic evidence."
+    help="Explain torrent or tracker state using deterministic evidence.",
+    cls=ShortHelpGroup,
+    epilog=start_with(_TORRENT_EXAMPLE, _TRACKER_EXAMPLE),
 )
 
 
-@explain_app.command(name="torrent")
+@explain_app.command(name="torrent", **with_examples(_TORRENT_EXAMPLE))
 @error_boundary.catch_internal_errors
 def explain_torrent_command(
     torrent_hash: Annotated[
@@ -99,7 +107,7 @@ def explain_torrent_command(
     raise typer.Exit(code=explanation_exit_code(report.overall_severity))
 
 
-@explain_app.command(name="tracker")
+@explain_app.command(name="tracker", **with_examples(_TRACKER_EXAMPLE))
 @error_boundary.catch_internal_errors
 def explain_tracker_command(
     tracker: Annotated[

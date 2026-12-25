@@ -31,12 +31,18 @@ from qbit_ops.cli.commands._shared import (
 )
 from qbit_ops.cli.commands.trackers import TrackerMatchModeOption
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 
 backup_app = typer.Typer(
     help="Export and compare qBittorrent state; restore categories, tags, "
-    "trackers and RSS rules."
+    "trackers and RSS rules.",
+    cls=ShortHelpGroup,
+    epilog=start_with(
+        "qbit-ops backup export --output backup.json",
+        "qbit-ops backup diff before.json after.json",
+    ),
 )
 
 
@@ -66,7 +72,10 @@ def _check_export_destination(path: Path) -> None:
         error_boundary.fail(f"Unable to write export file {path}: {problem}")
 
 
-@backup_app.command(name="export")
+@backup_app.command(
+    name="export",
+    **with_examples("qbit-ops backup export --output backup.json"),
+)
 @error_boundary.catch_internal_errors
 def export_backup(
     output_format: Annotated[
@@ -194,7 +203,10 @@ def export_backup(
     typer.echo("Use --format json for the full backup payload.")
 
 
-@backup_app.command(name="diff")
+@backup_app.command(
+    name="diff",
+    **with_examples("qbit-ops backup diff before.json after.json"),
+)
 @error_boundary.catch_internal_errors
 def diff_backup(
     baseline: Annotated[
@@ -266,7 +278,13 @@ def diff_backup(
     _exit_if_backup_diff(report)
 
 
-@backup_app.command(name="restore")
+@backup_app.command(
+    name="restore",
+    **with_examples(
+        "qbit-ops backup restore backup.json",
+        "qbit-ops backup restore backup.json --no-dry-run",
+    ),
+)
 @error_boundary.catch_internal_errors
 def restore_backup(
     export_file: Annotated[

@@ -26,6 +26,7 @@ from qbit_core.features.status import (
 from qbit_core.qbit.client import failure_text, is_qbit_error
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
+from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat, StatusFormat
 from qbit_ops.config import (
     ConfigError,
@@ -268,7 +269,11 @@ def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
 
 
 def register(app: typer.Typer) -> None:
-    @app.command()
+    @app.command(
+        **with_examples(
+            "qbit-ops status", "qbit-ops status --watch --interval 10"
+        )
+    )
     @error_boundary.catch_internal_errors
     def status(
         output_format: Annotated[
