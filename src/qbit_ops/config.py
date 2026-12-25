@@ -156,6 +156,8 @@ __all__ = [
     "shell_host_contradicts",
     "awaits_password_command",
     "with_password",
+    "PasswordCommandError",
+    "forget_failed_password_commands",
     "stop_password_commands",
     "describe_password_source",
     "take_ignored_connection_variables",
@@ -175,6 +177,10 @@ class WithheldCredentialsError(ConfigError):
 
 class MissingVariablesError(ConfigError):
     """Every file was read; a variable the connection takes is not set."""
+
+
+class PasswordCommandError(ConfigError):
+    """The password command gave no password; it is not run again."""
 
 
 def describe_config_error(error: ConfigError) -> str:
@@ -332,8 +338,17 @@ def _password_from_command(command: str, origin: Path | None, host: str) -> str:
                 _command_runs[key] = ("", str(error))
         password, failure = _command_runs[key]
     if failure:
-        raise ConfigError(f"{named}: {failure}")
+        raise PasswordCommandError(f"{named}: {failure}")
     return password
+
+
+def forget_failed_password_commands() -> None:
+    """Let the next connection run again a command that failed: for a gesture
+    of the user, never for an automatic retry."""
+    # No lock: a command under way must not hold the caller back.
+    for key, (_, failure) in list(_command_runs.items()):
+        if failure:
+            _command_runs.pop(key, None)
 
 
 def stop_password_commands() -> None:
