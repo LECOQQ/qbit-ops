@@ -1183,9 +1183,7 @@ def apply_bulk_torrent_action(
     except PartialDeleteError:
         raise
     except Exception as error:
-        raise RuntimeError(
-            f"Failed to {plan.action} selected torrents: {failure_text(error)}"
-        ) from error
+        raise RuntimeError(_failed_action(plan.action, error)) from error
     return plan
 
 
@@ -1423,9 +1421,7 @@ def _apply_bulk_action_to_hashes(
         try:
             _call_bulk_torrent_action(client, action, to_apply)
         except Exception as error:
-            error_message = (
-                f"Failed to {action} selected torrents: {failure_text(error)}"
-            )
+            error_message = _failed_action(action, error)
             for torrent_hash in to_apply:
                 previous = outcomes[torrent_hash]
                 outcomes[torrent_hash] = HashActionOutcome(
@@ -1463,6 +1459,20 @@ def resume_torrents_by_hash(
     """Resume exactly `hashes`. Pass a prior pause's `changed_hashes`,
     never `successful_hashes`."""
     return _apply_bulk_action_to_hashes(client, "resume", hashes)
+
+
+_ACTION_WORDS: dict[str, str] = {
+    "category_set": "set the category of",
+    "category_clear": "clear the category of",
+    "tag_add": "add tags to",
+    "tag_remove": "remove tags from",
+}
+
+
+def _failed_action(action: TorrentBulkAction, error: Exception) -> str:
+    """The message of a bulk action the client refused."""
+    words = _ACTION_WORDS.get(action, action)
+    return f"Failed to {words} selected torrents: {failure_text(error)}"
 
 
 def _call_bulk_torrent_action(
