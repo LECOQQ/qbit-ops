@@ -966,6 +966,8 @@ def test_the_command_previews_the_same_change(
     words = shlex.split(previewed["command"])
 
     assert words[0] == "qbit-ops" and "--no-dry-run" not in words
+    # cmd.exe keeps single quotes as part of the value.
+    assert "'" not in previewed["command"]
     assert _SECRET not in previewed["command"]
     cli_fake = FakeQbitClient(torrents=torrents, trackers_by_hash=trackers)
     configure_qbit_backend(client=cli_fake)
@@ -996,6 +998,8 @@ def test_the_command_previews_the_same_change(
         *("a & b", "a|b", "a;b", "a<b", "a>b", "$x", "50%", "a^b", "a\\"),
         *('a"b', "it's", "a`b", "a,b", "@x", "x\u2019y", "x\u201dy"),
         "a --yes",
+        # Read inside double quotes by bash, and by cmd with expansion on.
+        "a!b",
     ],
 )
 def test_a_value_a_command_cannot_carry_gives_none(
