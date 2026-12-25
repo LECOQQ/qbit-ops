@@ -23,6 +23,7 @@ from qbit_core.shared.private_file import private_mode_note
 from qbit_ops import REPOSITORY_NOTICE
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.usage_errors import SecretReadingCommand
 from qbit_ops.config import (
     collect_masking_sources,
     get_user_env_file,
@@ -33,7 +34,7 @@ from qbit_ops.config import (
 
 
 def register(app: typer.Typer) -> None:
-    @app.command()
+    @app.command(cls=SecretReadingCommand)
     @error_boundary.catch_internal_errors
     def init(
         force: Annotated[

@@ -128,6 +128,7 @@ from qbit_ops.cli.selector_options import (
     VerboseOption,
     build_filter_from_options,
 )
+from qbit_ops.cli.usage_errors import names_an_address
 from qbit_ops.cli.validation import (
     format_metavar,
     read_hash_list,
@@ -2451,6 +2452,11 @@ def import_torrents(
             ):
                 plan = plan_torrent_import(client, source, recursive=recursive)
         except TorrentImportError as error:
+            if names_an_address(str(source)):
+                error_boundary.fail(
+                    "The source is an address, not a file: 'torrents add' "
+                    "takes an address."
+                )
             error_boundary.fail(cli_message(error))
 
     result: TorrentImportResult | None = None
