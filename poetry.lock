@@ -2162,14 +2162,14 @@ files = [
 
 [[package]]
 name = "qbittorrent-api"
-version = "2026.11.0"
+version = "2026.12.0"
 description = "Python client for qBittorrent v4.1+ Web API."
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "qbittorrent_api-2026.11.0-py3-none-any.whl", hash = "sha256:c4ba7e5f24ebbe0a7232f8a11d77e3cb5dcddd38e8dc5a7b8defe8d986ea0199"},
-    {file = "qbittorrent_api-2026.11.0.tar.gz", hash = "sha256:dca07273d40b8cab139320ce03f06c7c879f81359e2578f89eb91a736dbf14d8"},
+    {file = "qbittorrent_api-2026.12.0-py3-none-any.whl", hash = "sha256:8df9a60d847a12e238ebe9a7123ddde5497790601636e143f8e029c537c0f8ac"},
+    {file = "qbittorrent_api-2026.12.0.tar.gz", hash = "sha256:d638019c62bb13c5068d68e6a667d217589830b5d5c80d0cd0b579848585cb01"},
 ]
 
 [package.dependencies]
