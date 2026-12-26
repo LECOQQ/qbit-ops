@@ -357,7 +357,7 @@ image-multiarch: lock ## qa: Build the image for amd64 and arm64 without pushing
 HADOLINT_VERSION := v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569
 HADOLINT_IMAGE := hadolint/hadolint:$(HADOLINT_VERSION)
 # renovate: datasource=docker depName=aquasec/trivy
-TRIVY_VERSION := 0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+TRIVY_VERSION := 0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 TRIVY_IMAGE := aquasec/trivy:$(TRIVY_VERSION)
 
 # Trivy never fails the scan: the base image moves with Renovate. The archive
