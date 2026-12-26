@@ -137,7 +137,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * never name a host the server chose in a failure ([#134](https://github.com/LECOQQ/qbit-ops/issues/134)) ([829a1f7](https://github.com/LECOQQ/qbit-ops/commit/829a1f77e9db3911dd3e107cca8791da6c9533b2))
 * never save or index the text shown for an address ([#137](https://github.com/LECOQQ/qbit-ops/issues/137)) ([a0dcc0b](https://github.com/LECOQQ/qbit-ops/commit/a0dcc0b7c9742807ff8a6273c637b0ce4fa00fa2))
 * offer only plain names to shell completion ([#237](https://github.com/LECOQQ/qbit-ops/issues/237)) ([12ad379](https://github.com/LECOQQ/qbit-ops/commit/12ad3791bd4a249d19a5d82e822172e1cea30c2d))
-* pass the Windows type check in the demo seeder ([#100](https://github.com/LECOQQ/qbit-ops/issues/100)) ([b58f271](https://github.com/LECOQQ/qbit-ops/commit/b58f271ed739d9e19ba898d4965c43242131e0af))
 * print third-party text literally at every terminal write ([#237](https://github.com/LECOQQ/qbit-ops/issues/237)) ([0dcb2a9](https://github.com/LECOQQ/qbit-ops/commit/0dcb2a9d3b0308b3f526b8480345f9d72afb55c9))
 * read a bare IPv6 tracker address as it is written ([#237](https://github.com/LECOQQ/qbit-ops/issues/237)) ([28af527](https://github.com/LECOQQ/qbit-ops/commit/28af52728e2c72c5dfc6586e3a4d13255a8e34e6))
 * read a double slash after a tracker host as a path ([#237](https://github.com/LECOQQ/qbit-ops/issues/237)) ([d0f6172](https://github.com/LECOQQ/qbit-ops/commit/d0f61728060bceab7bee6a39b73296d71f643598))
