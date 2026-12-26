@@ -9,6 +9,7 @@ session.
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from packaging.version import Version
@@ -215,7 +216,7 @@ def test_command_result_is_truthful_about_matched_and_modified_counts(
     assert "matched" in result.output and "1" in result.output
     # The tracked torrent was seeded already-stopped, so a dry-run
     # pause is correctly a no-op: matched, but not modified.
-    assert "modified" in result.output
+    assert re.search(r"\bwould modify\s+0\b", result.output), result.output
     assert (
         "NO_CHANGES" in result.output.upper().replace(" ", "_")
         or "no_changes" in result.output.lower()
