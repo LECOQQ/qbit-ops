@@ -146,6 +146,10 @@ other instance needs, or give it a file of its own. A `QBIT_HOST` line that
 is empty or cannot be read counts the same way. See
 [Getting connected](COMMANDS.md#-getting-connected).
 
+One file can also hold [several instances](COMMANDS.md#several-instances),
+each with its own host and credentials; `qbit-ops init --instance NAME` adds
+one. The rule then holds for each: `QBIT_SEEDBOX_HOST` for `seedbox`.
+
 ## 🔑 A password from a command
 
 `QBIT_PASSWORD_COMMAND` holds a command that prints the password, so no file

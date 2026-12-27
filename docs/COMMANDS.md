@@ -22,7 +22,12 @@ qbit-ops
 ├── doctor
 ├── version
 ├── tui
-├── connection check
+├── connection
+│   ├── check
+│   ├── list
+│   ├── rename
+│   ├── remove
+│   └── default
 ├── backup
 │   ├── export
 │   ├── diff
@@ -179,7 +184,7 @@ QBIT_SEEDBOX_HOST=https://seedbox.example:8080
 QBIT_SEEDBOX_API_KEY=...
 ```
 
-Every command takes `--instance NAME`, written after the command:
+Every command that reads an instance takes `--instance NAME`, written after it:
 `qbit-ops torrents list --instance seedbox`. Without it, a command reads the
 default instance: the one `QBIT_DEFAULT_INSTANCE` names, else the first one
 listed. The TUI, the MCP server and shell completion read the default one too.
@@ -198,6 +203,28 @@ is sent. `all`, or several names at once, is refused.
   whole file aside.
 - A `.env` in the current directory neither lists instances nor sets a
   prefixed variable.
+
+The file can be written by hand, or by these commands:
+
+```bash
+qbit-ops init --instance seedbox                        # add one; --force replaces it
+qbit-ops connection list                                # names, default, hosts
+qbit-ops connection rename seedbox nas                  # preview
+qbit-ops connection rename seedbox nas --no-dry-run
+qbit-ops connection default seedbox --no-dry-run
+qbit-ops connection remove seedbox --no-dry-run
+```
+
+- Adding an instance to a file that holds one connection keeps it, as the
+  instance `default`.
+- `rename`, `default` and `remove` preview the change unless `--no-dry-run` is
+  given. Lines, comments and settings they do not name stay as they are.
+- The default instance is removed last: choose another default first.
+- A change is refused, and nothing is written, when a line of the file cannot
+  be read, when the shell exports `QBIT_INSTANCES` or
+  `QBIT_DEFAULT_INSTANCE`, or when another line takes its value from a setting
+  that would move or go.
+- The file is replaced at once and is readable by its owner only.
 
 ## 🩺 Status and the TUI
 
@@ -297,6 +324,7 @@ Machine-readable output contains only serialized data on stdout and no ANSI deco
 |---|---|---|---|---|
 | `status` | ✅ | ✅ | ✅ | ✅ |
 | `connection check` | ✅ | ✅ | ✅ | ✅ |
+| `connection list` | ✅ | ✅ | ✅ | ✅ |
 | `doctor` | ✅ | ✅ | ✅ | ✅ |
 | `version` | ✅ | ✅ | ✅ | -- |
 | `torrents list` | ✅ | ✅ | ✅ | ✅ |

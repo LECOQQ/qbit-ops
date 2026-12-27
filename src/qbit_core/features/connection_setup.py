@@ -47,6 +47,7 @@ __all__ = [
     "MaskingSource",
     "build_connection_config",
     "detect_masking_sources",
+    "render_env_file",
     "try_connection",
     "write_connection_env_file",
 ]

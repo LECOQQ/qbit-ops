@@ -32,7 +32,8 @@ qbit_ops/
 ├── mcp/        # bounded tools for an agent, read-only by default
 ├── tui/        # Textual app, widgets, modals, theme, stylesheet
 ├── tui_preferences.py  # what the TUI remembers, never a connection value
-├── config.py   # .env/environment loading -> qbit_core.config.QbitConfig
+├── config.py   # .env/environment loading -> qbit_core.config.QbitConfig,
+│               # and the changes to the instances of the user file
 └── app_services.py  # create_qbit_client() env wrapper + TUI refresh glue
 ```
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import stat
 import sys
 from collections.abc import Iterator
 from dataclasses import replace
@@ -26,13 +28,16 @@ from qbit_ops.config import (
     MissingVariablesError,
     UnknownInstanceError,
     _forget_project_env_history,
+    describe_instances,
     keep_other_lines,
     listed_instances,
     load_qbit_config,
+    plan_instance_rename,
     select_instance,
     shell_host_contradicts,
     with_password,
 )
+from tests.support import make_interactive
 
 _SECRET = "s3cret-value-never-in-messages"
 _FIELD = {"HOST": "host", "USER": "username", "PASSWORD": "password"}
@@ -191,16 +196,17 @@ def test_invalid_names_raise(name: str) -> None:
 # The application reads one instance at a time, from the file and the shell.
 
 _DEFAULT_LINES = (
-    "QBIT_HOST=http://main:1\nQBIT_USER=main-user\nQBIT_PASSWORD=main-pass\n"
+    "QBIT_HOST=http://main:1\nQBIT_USER=main-user\n"
+    "QBIT_PASSWORD=UNMISTAKABLE-MAIN-PASS\n"
 )
 _TWO = (
     'QBIT_INSTANCES="default,box"\n'
     + _DEFAULT_LINES
     + "QBIT_BOX_HOST=http://box:2\nQBIT_BOX_USER=box-user\n"
-    "QBIT_BOX_PASSWORD=box-pass\n"
+    "QBIT_BOX_PASSWORD=UNMISTAKABLE-BOX-PASS\n"
 )
-_MAIN = QbitConfig("http://main:1", "main-user", "main-pass")
-_BOX = QbitConfig("http://box:2", "box-user", "box-pass")
+_MAIN = QbitConfig("http://main:1", "main-user", "UNMISTAKABLE-MAIN-PASS")
+_BOX = QbitConfig("http://box:2", "box-user", "UNMISTAKABLE-BOX-PASS")
 
 
 @pytest.fixture
@@ -307,7 +313,7 @@ def test_another_exported_host_rules_the_file_out_for_its_instance(
     if expected is None:
         with pytest.raises(ConfigError, match=variable) as error:
             load_qbit_config()
-        assert "-pass" not in str(error.value)
+        assert "UNMISTAKABLE" not in str(error.value)
     else:
         assert load_qbit_config() == expected
 
@@ -315,7 +321,7 @@ def test_another_exported_host_rules_the_file_out_for_its_instance(
 def test_each_instance_runs_its_own_password_command(user_file: Path) -> None:
     program = Path(sys.executable).as_posix()
     user_file.write_text(
-        _TWO.replace("QBIT_BOX_PASSWORD=box-pass\n", "")
+        _TWO.replace("QBIT_BOX_PASSWORD=UNMISTAKABLE-BOX-PASS\n", "")
         + "QBIT_PASSWORD_COMMAND=never-run\n"
         + f"QBIT_BOX_PASSWORD_COMMAND='{program} -c \"print(12)\"'\n"
     )
@@ -334,7 +340,7 @@ def test_an_unknown_instance_is_refused_with_the_names(
     with pytest.raises(UnknownInstanceError, match="default, box") as error:
         load_qbit_config()
 
-    assert "-pass" not in str(error.value)
+    assert "UNMISTAKABLE" not in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -355,7 +361,7 @@ def test_a_list_that_cannot_be_read_is_refused(
     with pytest.raises(ConfigError) as error:
         load_qbit_config()
 
-    assert "main-pass" not in str(error.value)
+    assert "UNMISTAKABLE-MAIN-PASS" not in str(error.value)
 
 
 @pytest.mark.parametrize("new_host", ["http://main:1", "http://moved:7"])
@@ -364,7 +370,7 @@ def test_saving_the_default_instance_keeps_the_others(
 ) -> None:
     kept = (
         "# my notes\nQBIT_BOX_HOST=http://box:2\nQBIT_BOX_USER=box-user\n"
-        "UNKNOWN=1\nQBIT_BOX_PASSWORD=box-pass\nBROKEN='\n"
+        "UNKNOWN=1\nQBIT_BOX_PASSWORD=UNMISTAKABLE-BOX-PASS\nBROKEN='\n"
     )
     existing = "QBIT_INSTANCES=default,box\n" + _DEFAULT_LINES + kept
     connection = f'QBIT_HOST="{new_host}"\nQBIT_API_KEY="qbt_new"\n'
@@ -428,7 +434,7 @@ def test_nothing_is_saved_over_a_list_that_cannot_be_read(
     assert len(warnings) == 1
 
 
-# `--instance`, on every command.
+# `--instance`, on every command that reads an instance.
 
 
 def _commands(group: Any, path: tuple[str, ...] = ()) -> Iterator[tuple]:
@@ -440,6 +446,22 @@ def _commands(group: Any, path: tuple[str, ...] = ()) -> Iterator[tuple]:
 
 
 _COMMANDS = dict(_commands(typer.main.get_command(app)))
+# They name their instance by argument, and read none.
+_ON_THE_LIST = {
+    ("connection", verb) for verb in ("list", "rename", "remove", "default")
+}
+# `init --instance` names the instance to set up, which may be a new one.
+_READING = sorted(set(_COMMANDS) - _ON_THE_LIST - {("init",)})
+
+
+def test_only_the_commands_on_the_list_of_instances_take_no_option() -> None:
+    without = {
+        path
+        for path, command in _COMMANDS.items()
+        if not any(param.name == "instance" for param in command.params)
+    }
+
+    assert without == _ON_THE_LIST
 
 
 @pytest.fixture
@@ -460,7 +482,7 @@ def _said(output: str) -> str:
     return " ".join(output.replace("│", " ").split())
 
 
-@pytest.mark.parametrize("path", sorted(_COMMANDS), ids=" ".join)
+@pytest.mark.parametrize("path", _READING, ids=" ".join)
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -483,7 +505,10 @@ def test_every_command_refuses_an_instance_it_cannot_read(
 
     assert result.exit_code == ExitCode.INVALID_USAGE
     assert expected in _said(result.output)
-    assert "main-pass" not in result.output and "box-pass" not in result.output
+    assert (
+        "UNMISTAKABLE-MAIN-PASS" not in result.output
+        and "UNMISTAKABLE-BOX-PASS" not in result.output
+    )
     assert clients == []
 
 
@@ -521,3 +546,309 @@ def test_the_exported_host_is_compared_with_that_of_the_instance(
     assert not shell_host_contradicts(_BOX.host)
     monkeypatch.setenv("QBIT_BOX_HOST", "http://elsewhere:9")
     assert shell_host_contradicts(_BOX.host)
+
+
+# The changes to the list of instances: `init --instance` and `connection`.
+
+_ONE = (
+    "# my notes\n"
+    "\n"
+    "QBIT_HOST=http://main:1\n"
+    "QBIT_USER=main-user\n"
+    "QBIT_PASSWORD=UNMISTAKABLE-MAIN-PASS  # the house one\n"
+    "UNKNOWN=kept\n"
+)
+_COMMENTED = (
+    "# my notes\n"
+    "QBIT_INSTANCES=default,box  # both\n" + _DEFAULT_LINES + "\n# the box\n"
+    "QBIT_BOX_HOST=http://box:2\n"
+    "QBIT_BOX_USER=box-user\n"
+    "QBIT_BOX_PASSWORD=UNMISTAKABLE-BOX-PASS\n"
+    "UNKNOWN=kept\n"
+)
+
+
+@pytest.fixture
+def wizard(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A person answering `init` with an API key; the labels asked."""
+    asked: list[str] = []
+
+    def line(label: str, default: str | None = None) -> str:
+        asked.append(label)
+        return "http://box:2"
+
+    def secret(label: str) -> str:
+        asked.append(label)
+        return "UNMISTAKABLE-NEW-KEY"
+
+    make_interactive(monkeypatch)
+    monkeypatch.setattr("qbit_ops.cli.rendering.prompt_line", line)
+    monkeypatch.setattr("qbit_ops.cli.rendering.prompt_secret", secret)
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client",
+        lambda config: object(),
+    )
+    return asked
+
+
+def _init(runner: CliRunner, *arguments: str) -> Any:
+    result = runner.invoke(app, ["init", *arguments])
+    assert "UNMISTAKABLE" not in result.output
+    select_instance(None)  # as in the next process
+    return result
+
+
+def test_init_adds_an_instance_beside_the_connection_of_the_file(
+    runner: CliRunner, user_file: Path, wizard: list[str]
+) -> None:
+    user_file.write_text(_ONE)
+
+    result = _init(runner, "--instance", "box")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    # Every line already there stays, in its order.
+    assert user_file.read_text().startswith(_ONE)
+    if os.name != "nt":
+        assert stat.S_IMODE(user_file.stat().st_mode) == 0o600
+    assert load_qbit_config() == _MAIN
+    select_instance("box")
+    added = load_qbit_config()
+    assert (added.host, added.api_key, added.password) == (
+        "http://box:2",
+        "UNMISTAKABLE-NEW-KEY",
+        "",
+    )
+
+
+def test_init_replaces_an_instance_only_when_forced(
+    runner: CliRunner, user_file: Path, wizard: list[str]
+) -> None:
+    user_file.write_text(_COMMENTED)
+
+    refused = _init(runner, "--instance", "box")
+
+    assert refused.exit_code == ExitCode.ERROR
+    assert "--force" in refused.output
+    assert wizard == []  # nothing was asked
+    assert user_file.read_text() == _COMMENTED
+
+    forced = _init(runner, "--instance", "box", "--force")
+
+    assert forced.exit_code == ExitCode.SUCCESS, forced.output
+    assert load_qbit_config() == _MAIN
+    select_instance("box")
+    assert load_qbit_config().api_key == "UNMISTAKABLE-NEW-KEY"
+    assert "UNKNOWN=kept" in user_file.read_text()
+
+
+def test_a_write_that_fails_leaves_the_file_as_it_was(
+    runner: CliRunner,
+    user_file: Path,
+    wizard: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_file.write_text(_ONE)
+
+    def fail(*args: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("os.replace", fail)
+
+    result = _init(runner, "--instance", "box")
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert "No space left on device" in result.output
+    assert user_file.read_text() == _ONE
+    assert list(user_file.parent.iterdir()) == [user_file]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need a privilege")
+def test_a_linked_file_stays_a_link(
+    runner: CliRunner, user_file: Path, tmp_path: Path
+) -> None:
+    target = tmp_path / "dotfiles.env"
+    target.write_text(_COMMENTED)
+    user_file.symlink_to(target)
+
+    result = runner.invoke(
+        app, ["connection", "default", "box", "--no-dry-run"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert user_file.is_symlink()
+    assert target.read_text() == _COMMENTED + 'QBIT_DEFAULT_INSTANCE="box"\n'
+
+
+def _previewed_then_applied(
+    runner: CliRunner, user_file: Path, *arguments: str
+) -> str:
+    """The file once `connection` `arguments` is applied; the preview that
+    comes first changes nothing."""
+    before = user_file.read_text()
+    for apply in ([], ["--no-dry-run"]):
+        assert user_file.read_text() == before
+        result = runner.invoke(app, ["connection", *arguments, *apply])
+        assert result.exit_code == ExitCode.SUCCESS, result.output
+        assert "UNMISTAKABLE" not in result.output
+    return user_file.read_text()
+
+
+def test_rename_moves_the_settings_of_one_instance_only(
+    runner: CliRunner, user_file: Path
+) -> None:
+    user_file.write_text(_COMMENTED)
+
+    result = _previewed_then_applied(runner, user_file, "rename", "box", "nas")
+
+    assert result == _COMMENTED.replace(
+        "QBIT_INSTANCES=default,box", 'QBIT_INSTANCES="default,nas"'
+    ).replace("QBIT_BOX_", "QBIT_NAS_")
+
+
+def test_the_default_instance_is_chosen_then_the_other_removed(
+    runner: CliRunner, user_file: Path
+) -> None:
+    user_file.write_text(_COMMENTED)
+
+    chosen = _previewed_then_applied(runner, user_file, "default", "box")
+    removed = _previewed_then_applied(runner, user_file, "remove", "default")
+
+    assert chosen == _COMMENTED + 'QBIT_DEFAULT_INSTANCE="box"\n'
+    assert removed == chosen.replace(_DEFAULT_LINES, "").replace(
+        "QBIT_INSTANCES=default,box", 'QBIT_INSTANCES="box"'
+    )
+    assert load_qbit_config() == _BOX
+
+
+def test_removing_the_last_instance_drops_the_list(
+    runner: CliRunner, user_file: Path
+) -> None:
+    user_file.write_text(
+        "# kept\nQBIT_INSTANCES=box\nQBIT_DEFAULT_INSTANCE=box\n"
+        "QBIT_BOX_HOST=http://box:2\nUNKNOWN=kept\n"
+    )
+
+    result = _previewed_then_applied(runner, user_file, "remove", "box")
+
+    assert result == "# kept\nUNKNOWN=kept\n"
+
+
+_UNREADABLE = "BROKEN='UNMISTAKABLE-LOST\n"
+
+
+@pytest.mark.parametrize(
+    ("content", "arguments", "expected"),
+    [
+        (_TWO, ["remove", "default"], "choose another default first"),
+        (_TWO, ["remove", "nope"], "the instances are: default, box"),
+        (_TWO, ["default", "nope"], "the instances are: default, box"),
+        (_TWO, ["rename", "nope", "nas"], "the instances are: default, box"),
+        (_TWO, ["rename", "box", "default"], "already an instance"),
+        (
+            _TWO + "QBIT_NAS_HOST=http://nas:3\n",
+            ["rename", "box", "nas"],
+            "already holds QBIT_NAS_HOST",
+        ),
+        (_TWO + _UNREADABLE, ["remove", "box"], "Line 8 of"),
+        (
+            _TWO + "OTHER=${QBIT_BOX_PASSWORD}\n",
+            ["remove", "box"],
+            "Line 8 takes its value",
+        ),
+        (
+            "QBIT_INSTANCES=default,a-b\nQBIT_A_B_HOST=http://a:1\n"
+            + _DEFAULT_LINES,
+            ["rename", "default", "a_b"],
+            "a_b",
+        ),
+        (_TWO, ["rename", "box", "all"], "kept for every instance"),
+        (_TWO, ["rename", "box", "a=b"], "Invalid instance name"),
+        (_TWO, ["rename", "box", "é"], "Invalid instance name"),
+        (_TWO, ["rename", "box", "x\nQBIT_HOST=y"], "Invalid instance name"),
+        (_TWO, ["rename", "box", ""], "Invalid instance name"),
+    ],
+)
+def test_a_change_that_is_refused_writes_nothing(
+    runner: CliRunner,
+    user_file: Path,
+    content: str,
+    arguments: list[str],
+    expected: str,
+) -> None:
+    user_file.write_text(content, encoding="utf-8")
+
+    result = runner.invoke(app, ["connection", *arguments, "--no-dry-run"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert expected in _said(result.output)
+    assert "UNMISTAKABLE" not in result.output
+    assert user_file.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.parametrize(
+    "name", ["all", "a,b", "a=b", "é", "Box", "x\nQBIT_HOST=y", "", "x" * 33]
+)
+def test_init_refuses_a_name_before_it_asks(
+    runner: CliRunner, user_file: Path, wizard: list[str], name: str
+) -> None:
+    user_file.write_text(_ONE)
+
+    result = _init(runner, "--instance", name)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert wizard == []
+    assert user_file.read_text() == _ONE
+
+
+@pytest.mark.parametrize(
+    "variable", ["QBIT_INSTANCES", "QBIT_DEFAULT_INSTANCE"]
+)
+def test_a_list_the_shell_exports_is_not_changed_in_the_file(
+    runner: CliRunner,
+    user_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+) -> None:
+    user_file.write_text(_TWO)
+    monkeypatch.setenv(
+        variable, "default,box" if variable == "QBIT_INSTANCES" else "box"
+    )
+
+    result = runner.invoke(app, ["connection", "remove", "box", "--no-dry-run"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert f"{variable} is exported" in _said(result.output)
+    assert user_file.read_text() == _TWO
+
+
+def test_the_list_shows_no_secret(runner: CliRunner, user_file: Path) -> None:
+    user_file.write_text(
+        "QBIT_INSTANCES=default,box,key,cmd,half\n"
+        + _DEFAULT_LINES
+        + "QBIT_BOX_HOST=http://admin:UNMISTAKABLE-URL-PASS@box:2\n"
+        "QBIT_BOX_USER=box-user\n"
+        "QBIT_BOX_PASSWORD=UNMISTAKABLE-BOX-PASS\n"
+        "QBIT_KEY_HOST=http://key:3\n"
+        "QBIT_KEY_API_KEY=UNMISTAKABLE-KEY\n"
+        "QBIT_CMD_HOST=http://cmd:4\nQBIT_CMD_USER=u\n"
+        "QBIT_CMD_PASSWORD_COMMAND=UNMISTAKABLE-never-run\n"
+        "QBIT_HALF_HOST=http://half:5\nQBIT_HALF_USER=u\n"
+    )
+
+    listed = runner.invoke(app, ["connection", "list", "--format", "json"])
+    table = runner.invoke(app, ["connection", "list"])
+
+    assert listed.exit_code == table.exit_code == ExitCode.SUCCESS
+    assert [
+        (e["name"], e["default"], e["host"], e["credentials"])
+        for e in json.loads(listed.stdout)["instances"]
+    ] == [
+        ("default", True, "http://main:1", "user and password"),
+        ("box", False, "http://box:2", "user and password"),
+        ("key", False, "http://key:3", "API key"),
+        ("cmd", False, "http://cmd:4", "password command"),
+        ("half", False, "http://half:5", "incomplete"),
+    ]
+    assert "UNMISTAKABLE" not in listed.output + table.output
+    assert "UNMISTAKABLE" not in repr(describe_instances())
+    assert "UNMISTAKABLE" not in repr(plan_instance_rename("box", "nas"))

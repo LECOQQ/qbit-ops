@@ -1,4 +1,4 @@
-<!-- translates: README.md 63ecd314901d -->
+<!-- translates: README.md 01331ed60c56 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -118,7 +118,12 @@ définis, la clé gagne et `doctor` dit que l'autre est ignoré. Un qBittorrent
 plus ancien refuse la clé et le message renvoie à `QBIT_USER` et
 `QBIT_PASSWORD`.
 
-Viser plusieurs instances tient en une variable : `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
+Pour piloter plusieurs instances qBittorrent, ajoutez chacune avec
+`qbit-ops init --instance seedbox`, puis passez `--instance seedbox` à une
+commande ; `qbit-ops connection list` les nomme
+([plusieurs instances](https://lecoqq.github.io/qbit-ops/COMMANDS/#several-instances)).
+
+On peut aussi changer de fichier entier : `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
 passe avant un `.env` local au projet, qui passe avant le fichier de
 l'utilisateur. `QBIT_OPS_ENV_FILE` ne compte que s'il vient du shell. Dès que
 le shell exporte une `QBIT_HOST`, `QBIT_USER`, `QBIT_PASSWORD`,

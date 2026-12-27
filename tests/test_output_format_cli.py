@@ -35,6 +35,7 @@ TRACKER_URL = "https://tracker.example/announce"
 COMMAND_ARGV: dict[str, list[str]] = {
     "status": ["status"],
     "connection_check": ["connection", "check"],
+    "connection_list": ["connection", "list"],
     "doctor": ["doctor"],
     "version": ["version"],
     "torrents_list": ["torrents", "list"],
@@ -66,6 +67,7 @@ COMMAND_PATH: dict[str, list[str]] = {
     "torrents_throttle": ["torrents", "throttle"],
     "status": ["status"],
     "connection_check": ["connection", "check"],
+    "connection_list": ["connection", "list"],
     "doctor": ["doctor"],
     "version": ["version"],
     "torrents_list": ["torrents", "list"],
@@ -155,6 +157,8 @@ def _make_client() -> FakeQbitClient:
 # `backup export` owns a file `--output`, unrelated to the removed
 # format-selecting option; `tests/test_backup_restore_cli.py` covers it.
 _WRITES_AN_OUTPUT_FILE = {"backup_export"}
+# Reads the configuration only: no request, so no client.
+_SENDS_NO_REQUEST = {"connection_list"}
 
 
 @pytest.mark.parametrize(
@@ -319,7 +323,9 @@ def test_table_success_also_has_no_connection_message(
     assert "Connected to qBittorrent" not in result.stderr
 
 
-@pytest.mark.parametrize("command_id", sorted(COMMAND_ARGV))
+@pytest.mark.parametrize(
+    "command_id", sorted(set(COMMAND_ARGV) - _SENDS_NO_REQUEST)
+)
 def test_command_creates_client_exactly_once(
     runner: CliRunner,
     configure_qbit_backend,
@@ -354,7 +360,8 @@ def test_command_creates_client_exactly_once(
 
 
 @pytest.mark.parametrize(
-    "command_id", sorted(set(COMMAND_ARGV) - {"doctor", "version"})
+    "command_id",
+    sorted(set(COMMAND_ARGV) - {"doctor", "version"} - _SENDS_NO_REQUEST),
 )
 def test_command_error_remains_visible_on_stderr(
     runner: CliRunner,
