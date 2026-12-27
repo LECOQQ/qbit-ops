@@ -187,6 +187,15 @@ class QbitTorrentMutator(Protocol):
 
 
 @runtime_checkable
+class QbitForceStartMutator(Protocol):
+    """Only an undo restores the forced state."""
+
+    def torrents_set_force_start(
+        self, torrent_hashes: str | list[str], enable: bool
+    ) -> None: ...
+
+
+@runtime_checkable
 class QbitTorrentContentReader(Protocol):
     """What judging the files of a delete reads: the library listing and
     one torrent's file list, a per-torrent read."""
@@ -276,6 +285,7 @@ class QbitClient(
     QbitTransferSettingsMutator,
     QbitAppInfoReader,
     QbitTorrentMutator,
+    QbitForceStartMutator,
     QbitDestructiveMutator,
     QbitTorrentImportMutator,
     QbitTrackerMutator,
