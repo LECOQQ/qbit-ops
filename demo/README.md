@@ -135,9 +135,9 @@ frame is paid for.
 The command-line tapes share `demo/cli-common.tape`. The published videos
 are filmed from the same tapes at a larger size, then placed in a window on a
 desktop, with a camera that follows the typing and pulls back for the result.
-The posters, the two README GIFs and the Overview still show the same desktop,
-without the camera; the other stills are framed. All of this is done outside
-these targets, and the files are copied to `docs/assets/`.
+The posters, the two README GIFs, the Overview screenshot and the social card
+show the same desktop, without the camera; the other stills are framed. All of
+this is done outside these targets, and the files are copied to `docs/assets/`.
 
 Record the TUI with `COLORTERM=truecolor`: without it, the terminal falls back
 to 256 colours and the orange of the interface turns coral.
