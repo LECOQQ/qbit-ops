@@ -24,6 +24,7 @@ from qbit_core.shared.torrent_states import build_torrent_snapshot
 __all__ = [
     "MIDNIGHT_SLACK_SECONDS",
     "Counter",
+    "HistoryEvent",
     "LibraryReading",
     "RecorderState",
     "Step",
@@ -86,6 +87,9 @@ class RecorderState:
     seen_at: int
     counted_at: int | None = None
     counters: Mapping[str, Counter] = field(default_factory=dict)
+    silent_trackers: Mapping[str, int] = field(default_factory=dict)
+    unregistered: frozenset[str] = frozenset()
+    silent_since: int | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +101,23 @@ class Transfer:
     torrent: TorrentReading
     sent: int
     received: int
+
+
+@dataclass(frozen=True)
+class HistoryEvent:
+    """One dated fact.
+
+    `kind` is `arrived`, `unregistered`, `tracker_silent`, `tracker_back`,
+    `instance_silent` or `instance_back`. `seconds` is how long a silence
+    lasted; `observed` is `False` when nothing was read for part of it.
+    """
+
+    at: int
+    kind: str
+    subject: str = ""
+    torrents: int = 0
+    seconds: int | None = None
+    observed: bool = True
 
 
 @dataclass(frozen=True)
@@ -114,6 +135,7 @@ class Step:
     since: date | None = None
     until: date | None = None
     transfers: tuple[Transfer, ...] = ()
+    events: tuple[HistoryEvent, ...] = ()
 
 
 def local_day(moment: float, zone: tzinfo | None = None) -> date:
@@ -190,12 +212,33 @@ def advance(
     """Apply `reading` to what the previous ones left in `state`."""
     at = int(reading.at.timestamp())
     previous = state or RecorderState(seen_at=at)
+    silent_trackers = dict(previous.silent_trackers)
+    events = _tracker_events(previous, reading, at, silent_trackers)
+
     if reading.torrents is None:
+        since_silent = previous.silent_since
+        if since_silent is None:
+            events.append(HistoryEvent(at=at, kind="instance_silent"))
+            since_silent = at
         return Step(
             state=RecorderState(
                 seen_at=at,
                 counted_at=previous.counted_at,
                 counters=previous.counters,
+                silent_trackers=silent_trackers,
+                unregistered=previous.unregistered,
+                silent_since=since_silent,
+            ),
+            events=tuple(events),
+        )
+
+    if previous.silent_since is not None:
+        events.append(
+            HistoryEvent(
+                at=at,
+                kind="instance_back",
+                seconds=at - previous.silent_since,
+                observed=_close(previous.seen_at, at),
             )
         )
 
@@ -206,7 +249,16 @@ def advance(
         before = previous.counters.get(torrent.hash)
         if _arrived(before, torrent, counted_at):
             # Added since the last reading: its counters started at zero.
-            before = Counter(0, 0, torrent.added_at)
+            added_at = torrent.added_at
+            events.append(
+                HistoryEvent(
+                    at=at if added_at is None else min(at, added_at),
+                    kind="arrived",
+                    subject=torrent.name,
+                    torrents=1,
+                )
+            )
+            before = Counter(0, 0, added_at)
         counters[torrent.hash] = Counter(
             _known(torrent.uploaded, before.uploaded if before else None),
             _known(torrent.downloaded, before.downloaded if before else None),
@@ -219,9 +271,27 @@ def advance(
         if sent or received:
             transfers.append(Transfer(torrent, sent, received))
 
-    after = RecorderState(seen_at=at, counted_at=at, counters=counters)
+    unregistered = previous.unregistered
+    if reading.unregistered is not None:
+        unregistered = reading.unregistered
+        new = unregistered - previous.unregistered
+        events.extend(
+            HistoryEvent(
+                at=at, kind="unregistered", subject=torrent.name, torrents=1
+            )
+            for torrent in reading.torrents
+            if torrent.hash in new
+        )
+
+    after = RecorderState(
+        seen_at=at,
+        counted_at=at,
+        counters=counters,
+        silent_trackers=silent_trackers,
+        unregistered=unregistered,
+    )
     if counted_at is None:
-        return Step(state=after)
+        return Step(state=after, events=tuple(events))
     since = local_day(counted_at, zone)
     until = local_day(at, zone)
     return Step(
@@ -231,6 +301,7 @@ def advance(
         since=since,
         until=until,
         transfers=tuple(transfers),
+        events=tuple(events),
     )
 
 
@@ -247,6 +318,47 @@ def _arrived(
     if before is None:
         return torrent.added_at > counted_at
     return before.added_at is not None and torrent.added_at > before.added_at
+
+
+def _tracker_events(
+    previous: RecorderState,
+    reading: LibraryReading,
+    at: int,
+    silent: dict[str, int],
+) -> list[HistoryEvent]:
+    """Name the trackers that stopped or resumed, updating `silent`."""
+    if not reading.tracker_answers:
+        return []
+    carried: dict[str, int] = {}
+    for torrent in reading.torrents or ():
+        for host in torrent.trackers:
+            carried[host] = carried.get(host, 0) + 1
+    events: list[HistoryEvent] = []
+    for host, answers in sorted(reading.tracker_answers.items()):
+        since = silent.get(host)
+        if answers is False and since is None:
+            silent[host] = at
+            events.append(
+                HistoryEvent(
+                    at=at,
+                    kind="tracker_silent",
+                    subject=host,
+                    torrents=carried.get(host, 0),
+                )
+            )
+        elif answers is True and since is not None:
+            del silent[host]
+            events.append(
+                HistoryEvent(
+                    at=at,
+                    kind="tracker_back",
+                    subject=host,
+                    torrents=carried.get(host, 0),
+                    seconds=at - since,
+                    observed=_close(previous.seen_at, at),
+                )
+            )
+    return events
 
 
 def _close(earlier: int, later: int) -> bool:
