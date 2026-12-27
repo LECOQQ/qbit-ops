@@ -1030,3 +1030,39 @@ def test_both_read_paths_give_the_same_figures() -> None:
     assert asked.trackers == embedded.trackers
     assert asked.overall_health is embedded.overall_health
     assert asked.matched_torrents == embedded.matched_torrents
+
+
+@pytest.mark.parametrize(
+    ("endpoints", "answering"),
+    [
+        ([{"status": 2}], True),
+        ([{"status": 3}], True),
+        ([{"status": 4, "msg": "Operation timed out"}], False),
+        ([{"status": 6}], False),
+        ([{"status": 5, "msg": "Invalid passkey"}], True),
+        ([{"status": "5", "msg": "Invalid passkey"}], True),
+        ([{"status": 4, "msg": "Unregistered torrent"}], True),
+        ([{"status": 4}, {"status": 2}], True),
+        ([{"status": 4}, {"status": 1}], False),
+        ([{"status": 1}], None),
+        ([{"status": 0}], None),
+        ([{"status": 99}], None),
+        ([{}], None),
+    ],
+)
+def test_a_tracker_says_whether_it_answers(
+    endpoints: list[dict[str, object]], answering: bool | None
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=HASH_A)],
+        trackers_by_hash={
+            HASH_A: [{"url": TRACKER_ONE, **extra} for extra in endpoints]
+        },
+    )
+
+    report = collect_tracker_status(client, build_torrent_filter())
+
+    assert report.trackers[0].answering is answering
+    payload = tracker_status_report_to_dict(report)["trackers"][0]
+    assert payload["answering"] is answering
+    assert payload["not_answering_since"] is None
