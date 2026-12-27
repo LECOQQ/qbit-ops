@@ -183,9 +183,9 @@ def _assert_clean_help(result) -> None:
     assert "Usage:" in result.output
 
 
-def test_exit_code_table_covers_exactly_thirty_six_commands() -> None:
+def test_exit_code_table_covers_exactly_thirty_seven_commands() -> None:
     """Lock the current command-tree size so a silent drop is visible."""
-    assert len(EXIT_CODE_TABLE) == 36
+    assert len(EXIT_CODE_TABLE) == 37
 
 
 def test_docs_command_tree_lists_every_registered_command() -> None:

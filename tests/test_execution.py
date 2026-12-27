@@ -113,6 +113,8 @@ def test_every_mutation_operation_is_registered_as_a_cli_command() -> None:
         )
         assert group is not None
         _collect_commands(group, group_name, registered)
+    # `undo` is a command of its own, under no group.
+    registered.update(c.name for c in app.registered_commands if c.name)
 
     for operation in MutationOperation:
         assert CLI_COMMAND_PATH[operation] in registered, operation

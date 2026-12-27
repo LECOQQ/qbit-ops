@@ -343,6 +343,14 @@ def test_no_passkey_nor_password_reaches_the_journal(
         "{change}tier=-1",
         "{change}tier=100000000",
         "{change}key=null",
+        "{entry}action=files_shred",
+        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
+        '"tracker", "before": true, "after": false, "key": '
+        '"https://t.example/announce?passkey=x", "tier": 0, "into": ""}]}]',
+        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
+        '"tracker", "before": true, "after": false, "key": '
+        '"https://t.example/announce", "tier": 0, "into": '
+        '"https://t.example/abc/announce"}]}]',
     ],
 )
 def test_a_damaged_or_later_entry_is_listed_as_unreadable(
@@ -483,6 +491,420 @@ def test_an_oversized_change_is_recorded_without_its_torrents(
     assert entry.record.torrents == ()
     assert entry.record.count == 20
     assert TOO_LARGE in entry.record.kept
+
+
+THIRD_TRACKER = "https://third.example.com/announce"
+MUTATORS = {
+    "torrents_pause",
+    "torrents_resume",
+    "torrents_start",
+    "torrents_set_force_start",
+    "torrents_set_category",
+    "torrents_add_tags",
+    "torrents_remove_tags",
+    "torrents_set_download_limit",
+    "torrents_set_upload_limit",
+    "torrents_add_trackers",
+    "torrents_remove_trackers",
+    "torrents_edit_tracker",
+    "torrents_delete",
+}
+
+
+def library() -> LiveClient:
+    client = live(
+        torrent("a", category="old", tags="keep", dl_limit=10, up_limit=20),
+        torrent("b", state="stoppedUP"),
+        torrent("c", state="forcedUP", category="new"),
+        trackers_by_hash={
+            name: [tracker(PUBLIC_TRACKER), tracker(OTHER_TRACKER, 1)]
+            for name in ("a", "b", "c")
+        },
+    )
+    client.categories.update({name: {"name": name} for name in ("old", "new")})
+    return client
+
+
+def values(client: LiveClient) -> Any:
+    return (
+        [dict(item) for item in client.torrents],
+        {
+            name: sorted((e["url"], e["tier"]) for e in entries)
+            for name, entries in client.trackers_by_hash.items()
+        },
+    )
+
+
+def mutations(client: LiveClient) -> list[str]:
+    return [name for name, _, _ in client.calls if name in MUTATORS]
+
+
+def run(runner: CliRunner, *argv: str) -> Any:
+    result = runner.invoke(app, list(argv))
+    assert result.exit_code == 0, result.output
+    return result
+
+
+def said(result: Any) -> str:
+    return " ".join((result.stdout + " " + result.stderr).split())
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "pause"],
+        ["torrents", "resume"],
+        ["torrents", "start"],
+        ["torrents", "category", "set", "new"],
+        ["torrents", "category", "clear"],
+        ["torrents", "tag", "add", "seen"],
+        ["torrents", "tag", "remove", "keep"],
+        ["torrents", "throttle", "--down", "1MiB", "--up", "2MiB"],
+        [
+            "trackers",
+            "add-if-present",
+            "--source",
+            PUBLIC_TRACKER,
+            "--target",
+            THIRD_TRACKER,
+        ],
+        ["trackers", "remove", "--tracker", PUBLIC_TRACKER],
+        [
+            "trackers",
+            "replace",
+            "--source",
+            PUBLIC_TRACKER,
+            "--target",
+            THIRD_TRACKER,
+        ],
+    ],
+    ids=lambda command: " ".join(command[:3]),
+)
+def test_undo_puts_back_every_kind_of_change(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    command: list[str],
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    before = values(client)
+    everything = [] if command[0] == "trackers" else ["--all"]
+    run(runner, *command, *everything, *APPLY)
+    assert values(client) != before
+
+    run(runner, "undo", *APPLY)
+
+    assert values(client) == before
+    latest, original = read_journal()
+    assert latest.record is not None
+    assert latest.record.action == "undo"
+    assert original.undone_at is not None
+
+
+def test_undo_puts_back_what_a_restore_added(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    tmp_path: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    export = tmp_path / "export.json"
+    run(runner, "backup", "export", "--output", str(export))
+    client.torrents[0].update(category="", tags="")
+    client.trackers_by_hash["a"].pop()
+    before = values(client)
+    run(runner, "backup", "restore", str(export), *APPLY)
+    assert values(client) != before
+
+    run(runner, "undo", *APPLY)
+
+    assert values(client) == before
+
+
+def test_the_preview_changes_nothing_and_names_what_stays(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "category", "set", "new", "--all", *APPLY)
+    client.torrents[0]["category"] = ""
+    del client.torrents[1]
+    before, done = values(client), mutations(client)
+
+    result = run(runner, "undo")
+
+    assert values(client) == before
+    assert mutations(client) == done
+    text = said(result)
+    assert "name-a" in text and "category changed since" in text
+    assert "name-b" in text and "no longer there" in text
+    assert "Automatic Torrent Management" not in text
+    assert len(read_journal()) == 1
+
+    run(runner, "undo", *APPLY)
+
+    assert client.torrents[0]["category"] == ""
+
+
+def test_the_preview_as_json_carries_what_stays(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "pause", "--all", *APPLY)
+    client.torrents[0]["state"] = "forcedUP"
+
+    result = run(runner, "undo", "--format", "json")
+
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "preview"
+    assert payload["dry_run"] is True
+    assert [item["name"] for item in payload["left"]] == ["name-a"]
+    assert [item["hash"] for item in payload["restores"]] == ["c"]
+    assert payload["restores"][0]["changes"] == ["run: stopped -> forced"]
+
+
+def test_a_category_restore_warns_that_files_may_move(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    configure_qbit_backend(client=library())
+    run(runner, "torrents", "category", "clear", "--all", *APPLY)
+
+    result = run(runner, "undo")
+
+    assert "Automatic Torrent Management" in said(result)
+
+
+def test_an_unrecorded_tracker_is_said_before_undoing(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = live(
+        torrent("a"),
+        trackers_by_hash={"a": [tracker(OLD_KEYED), tracker(PUBLIC_TRACKER)]},
+    )
+    configure_qbit_backend(client=client)
+    run(runner, "trackers", "remove", "--tracker", OLD_KEYED, *APPLY)
+
+    result = runner.invoke(app, ["undo"])
+
+    assert "undo will not restore that change" in said(result)
+    assert "UNMISTAKABLE" not in said(result)
+
+
+def test_an_undo_is_applied_once(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "pause", "--all", *APPLY)
+    (entry,) = read_journal()
+    run(runner, "undo", *APPLY)
+    run(runner, "torrents", "pause", "--all", *APPLY)
+    run(runner, "undo", *APPLY)
+    done = mutations(client)
+
+    named = run(runner, "undo", entry.id, *APPLY)
+    bare = runner.invoke(app, ["undo", *APPLY])
+
+    assert "already undone" in said(named)
+    assert bare.exit_code == 2, bare.output
+    assert mutations(client) == done
+
+
+def test_the_latest_change_is_the_one_undone(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "tag", "add", "first", "--all", *APPLY)
+    run(runner, "torrents", "tag", "add", "second", "--all", *APPLY)
+
+    run(runner, "undo", *APPLY)
+
+    assert client.torrents[1]["tags"] == "first"
+    run(runner, "undo", *APPLY)
+    assert client.torrents[1]["tags"] == ""
+
+
+def test_an_undo_without_confirmation_is_refused(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "pause", "--all", *APPLY)
+    done = mutations(client)
+
+    result = runner.invoke(app, ["undo", "--no-dry-run"])
+
+    assert result.exit_code == 1, result.output
+    assert "--yes" in said(result)
+    assert mutations(client) == done
+    assert len(read_journal()) == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("delete", "A deletion can't be undone."),
+        ("passkey", "A passkey rotation can't be undone."),
+        ("add", "Adding torrents can't be undone."),
+        ("instance", "applied to another instance"),
+        ("unreadable", "cannot be read"),
+    ],
+)
+def test_what_cannot_be_undone_is_refused_and_nothing_older_is_undone(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    change: str,
+    reason: str,
+) -> None:
+    client = library()
+    client.trackers_by_hash["a"].append(tracker(OLD_KEYED))
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "tag", "add", "older", "--all", *APPLY)
+    if change == "delete":
+        run(runner, "torrents", "delete", "--all", *APPLY)
+    elif change == "passkey":
+        result = runner.invoke(
+            app,
+            ["trackers", "replace-passkey", "--passkey-stdin", *APPLY],
+            input="UNMISTAKABLE-OLD-KEY\nUNMISTAKABLE-NEW-KEY\n",
+        )
+        assert result.exit_code == 0, result.output
+    elif change == "add":
+        magnet = f"magnet:?xt=urn:btih:{'d' * 40}"
+        run(runner, "torrents", "add", magnet, *APPLY)
+    elif change == "instance":
+        client.host = "http://elsewhere.example:8080"  # type: ignore[attr-defined]
+        run(runner, "torrents", "tag", "add", "there", "--all", *APPLY)
+        client.host = HOST  # type: ignore[attr-defined]
+    else:
+        (journal / f"{10**18 * 9:019d}-{'f' * 8}.json").write_text("{")
+    done = mutations(client)
+    newest = read_journal()[0].id
+
+    bare = runner.invoke(app, ["undo", *APPLY])
+    named = runner.invoke(app, ["undo", newest, *APPLY])
+    listed = run(runner, "undo", "--list", "--format", "json")
+
+    if change == "instance":
+        # The latest change of this instance is the one undone.
+        assert bare.exit_code == 0, bare.output
+    else:
+        assert bare.exit_code == 1, bare.output
+        assert reason in said(bare)
+        assert mutations(client) == done
+    assert named.exit_code == 1, named.output
+    assert reason in said(named)
+    notes = {e["id"]: e["note"] for e in json.loads(listed.stdout)["changes"]}
+    assert reason in notes[newest]
+
+
+@pytest.mark.parametrize("argv", [["undo"], ["undo", "0" * 8]])
+def test_there_may_be_nothing_to_undo(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    argv: list[str],
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, argv)
+
+    assert result.exit_code == 2, result.output
+    assert mutations(client) == []
+
+
+@pytest.mark.parametrize(
+    "extra", [["0" * 8], ["--no-dry-run"]], ids=["id", "apply"]
+)
+def test_the_list_takes_nothing_else(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    extra: list[str],
+) -> None:
+    configure_qbit_backend(client=library())
+
+    result = runner.invoke(app, ["undo", "--list", *extra])
+
+    assert result.exit_code == 1, result.output
+
+
+def test_the_list_says_what_was_undone(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    configure_qbit_backend(client=library())
+    assert "No change recorded" in said(run(runner, "undo", "--list"))
+    run(runner, "torrents", "pause", "--all", *APPLY)
+    run(runner, "undo", *APPLY)
+
+    result = run(runner, "undo", "--list", "--format", "json")
+
+    latest, original = json.loads(result.stdout)["changes"]
+    assert (latest["action"], latest["note"]) == (
+        "undo",
+        "An undo can't be undone.",
+    )
+    assert original["action"] == "torrents pause"
+    assert original["torrents"] == 2
+    assert original["note"] == "Undone since."
+    assert "Undone since." in said(run(runner, "undo", "--list"))
+
+
+def test_an_undo_that_fails_halfway_can_be_run_again(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    before = values(client)
+    run(runner, "torrents", "throttle", "--down", "1MiB", "--all", *APPLY)
+    run(
+        runner,
+        "torrents",
+        "throttle",
+        "--down",
+        "2MiB",
+        "--up",
+        "2MiB",
+        "--all",
+        *APPLY,
+    )
+    client.set_limit_error = RuntimeError("http://user:UNMISTAKABLE-PASS@qbit/")
+
+    failed = runner.invoke(app, ["undo", *APPLY])
+
+    assert failed.exit_code == 1, failed.output
+    assert "UNMISTAKABLE" not in said(failed)
+    assert all(e.undone_at is None for e in read_journal())
+
+    client.set_limit_error = None
+    run(runner, "undo", *APPLY)
+    run(runner, "undo", *APPLY)
+
+    assert values(client) == before
 
 
 def test_the_instance_key_keeps_no_address() -> None:

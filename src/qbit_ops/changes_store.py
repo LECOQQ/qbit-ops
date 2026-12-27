@@ -25,6 +25,8 @@ from qbit_core.features.undo import (
     RecordedTorrent,
     ValueChange,
     describe_change,
+    irreversible_reason,
+    is_recordable_tracker,
     keep_applied,
 )
 from qbit_core.shared.execution import MutationOperation
@@ -40,6 +42,7 @@ __all__ = [
     "mark_undone",
     "read_journal",
     "record_and_apply",
+    "refusal",
 ]
 
 FORMAT_VERSION = 1
@@ -174,6 +177,16 @@ def _close_entry(entry: JournalEntry, warn: Callable[[str], None]) -> None:
         warn(NOT_UPDATED)
 
 
+def refusal(entry: JournalEntry, instance: str) -> str | None:
+    """Why `entry` cannot be undone from `instance`, `None` if it can be
+    planned."""
+    if entry.record is None:
+        return "This entry cannot be read."
+    if not instance or entry.instance != instance:
+        return "This change was applied to another instance."
+    return irreversible_reason(MutationOperation(entry.record.action))
+
+
 def mark_undone(entry: JournalEntry, warn: Callable[[str], None]) -> None:
     _close_entry(replace(entry, undone_at=_utc(time.time_ns())), warn)
 
@@ -267,7 +280,8 @@ def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
     count = found["count"]
     _expect(type(count) is int and count >= 0)
     record = ChangeRecord(
-        action=_text(found["action"]),
+        # An action this version does not know is not guessed at.
+        action=MutationOperation(found["action"]).value,
         torrents=tuple(_torrent(item) for item in _list(found["torrents"])),
         count=count,
         kept=tuple(_text(note) for note in _list(found["kept"])),
@@ -308,13 +322,18 @@ def _change(found: Any) -> ValueChange:
                 _expect(type(value) is bool)
     tier = found["tier"]
     _expect(type(tier) is int and 0 <= tier < 1000)
+    key, into = _text(found["key"]), _text(found["into"])
+    # Only a URL qbit-ops would have written is ever sent back.
+    if kind == "tracker":
+        _expect(is_recordable_tracker(key))
+        _expect(not into or is_recordable_tracker(into))
     return ValueChange(
         kind=kind,
         before=before,
         after=after,
-        key=_text(found["key"]),
+        key=key,
         tier=tier,
-        into=_text(found["into"]),
+        into=into,
     )
 
 

@@ -197,6 +197,19 @@ def test_shown_command_runs_as_written(
         client = _library(*broken)
         if words[:2] == ["backup", "restore"]:
             client = _instance_without_labels()
+        if words[0] == "undo":
+            # Something recorded to put back: a category cleared, then an
+            # instance where it still is.
+            configure_qbit_backend(client=client, config=config)
+            runner.invoke(
+                app,
+                shlex.split(
+                    f"torrents category clear --hash {_HASH} "
+                    "--no-dry-run --yes"
+                ),
+            )
+            client = _instance_without_labels()
+            client.categories = _library().categories
         configure_qbit_backend(client=client, config=config)
         answers = "y\n"
         if words[:2] == ["trackers", "replace"]:

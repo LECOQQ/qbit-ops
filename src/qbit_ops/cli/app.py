@@ -9,6 +9,7 @@ from qbit_ops import __version__
 from qbit_ops.cli.commands import doctor as doctor_commands
 from qbit_ops.cli.commands import init as init_commands
 from qbit_ops.cli.commands import tui as tui_commands
+from qbit_ops.cli.commands import undo as undo_commands
 from qbit_ops.cli.commands import version as version_commands
 from qbit_ops.cli.commands.backup import backup_app
 from qbit_ops.cli.commands.connection import connection_app
@@ -72,6 +73,7 @@ register_status(app)
 doctor_commands.register(app)
 init_commands.register(app)
 tui_commands.register(app)
+undo_commands.register(app)
 version_commands.register(app)
 
 
