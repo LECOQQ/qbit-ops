@@ -350,9 +350,14 @@ _RICH_IMPORTS = {
     "rich.table": {"Table"},
     "rich.text": {"Text"},
 }
-# The two bases `usage_errors.py` subclasses: importing them writes nothing,
-# and a call on them is read like any other.
-_TYPER_IMPORTS = {"typer.core": {"TyperCommand", "TyperGroup"}}
+# The two bases `usage_errors.py` subclasses, and what builds the one
+# option every command takes without a second application: importing them
+# writes nothing, and a call on them is read like any other.
+_TYPER_IMPORTS = {
+    "typer.core": {"TyperCommand", "TyperGroup"},
+    "typer.main": {"get_command_from_info"},
+    "typer.models": {"CommandInfo"},
+}
 # What `cli/` reads on a library imported whole.
 _LIBRARY_ATTRIBUTES: dict[str, set[str]] = {
     "typer": {

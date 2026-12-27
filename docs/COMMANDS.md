@@ -164,6 +164,41 @@ Apply and `ctrl+o` are withdrawn, and restarting is the way out.
 which variables are set but ignored). The setup form has a masked key field
 too; it never shows or prefills a saved key.
 
+### Several instances
+
+The user file, or the one `QBIT_OPS_ENV_FILE` names, can describe more than
+one qBittorrent. `QBIT_INSTANCES` lists their names, and each name has its own
+settings, under the name uppercased with `-` as `_`:
+
+```text
+QBIT_INSTANCES=default,seedbox
+QBIT_HOST=http://localhost:8080
+QBIT_USER=admin
+QBIT_PASSWORD=...
+QBIT_SEEDBOX_HOST=https://seedbox.example:8080
+QBIT_SEEDBOX_API_KEY=...
+```
+
+Every command takes `--instance NAME`, written after the command:
+`qbit-ops torrents list --instance seedbox`. Without it, a command reads the
+default instance: the one `QBIT_DEFAULT_INSTANCE` names, else the first one
+listed. The TUI, the MCP server and shell completion read the default one too.
+An unknown name is a usage error (exit `2`) that lists the names, and nothing
+is sent. `all`, or several names at once, is refused.
+
+- `HOST`, `USER`, `PASSWORD`, `API_KEY` and `PASSWORD_COMMAND` belong to one
+  instance. An instance never takes them from another, so a missing one is
+  reported under its own variable name.
+- The instance listed as `default` reads `QBIT_HOST` and its neighbours,
+  unless a `QBIT_DEFAULT_HOST`, or another setting under that prefix, is set.
+- Every other setting, such as a proxy, a certificate authority or the
+  certificate check opt-out, applies to all of them.
+- The [host rule](#-getting-connected) holds for each instance: an exported
+  `QBIT_SEEDBOX_HOST` that names another host than the file's leaves that
+  whole file aside.
+- A `.env` in the current directory neither lists instances nor sets a
+  prefixed variable.
+
 ## 🩺 Status and the TUI
 
 ```bash
