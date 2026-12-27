@@ -8,13 +8,19 @@ disk. Nor does it report a total size.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
 from qbit_core.features.shared_files import bytes_on_disk, bytes_selected
+from qbit_core.qbit.client import (
+    classify_recoverable_qbit_failure,
+    is_error_answer,
+    is_unreadable_answer,
+)
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitDiskSpaceReader
 from qbit_core.shared.torrent_states import (
@@ -140,6 +146,21 @@ def _free_bytes(answer: object) -> int | None:
     return answer if isinstance(answer, int) and answer >= 0 else None
 
 
+def _ask[Answer](
+    read: Callable[[], Answer],
+) -> tuple[Answer | None, bool]:
+    """`(answer, go_on)`. A request qBittorrent answered with an error, or
+    unreadably, has no answer; one it did not answer also ends the reads.
+    A refused credential and a defect are raised."""
+    try:
+        return read(), True
+    except Exception as error:
+        failure = classify_recoverable_qbit_failure(error)
+        if failure is None or failure.code != "qbittorrent_unavailable":
+            raise
+        return None, is_error_answer(error) or is_unreadable_answer(error)
+
+
 def read_free_space(
     client: QbitDiskSpaceReader,
     torrents: Iterable[Any],
@@ -155,8 +176,13 @@ def read_free_space(
     `MAX_FREE_SPACE_READS` only. Before it, qBittorrent reports the default
     path's alone: `default_path_free`, the `free_space_on_disk` of the sync
     data.
+
+    A failed read leaves its figure unknown, and without the default path
+    the others are still listed. Once a request gets no answer, no other is
+    sent. A refused credential is raised.
     """
-    default = _trimmed(client.app_default_save_path())
+    answer, answering = _ask(client.app_default_save_path)
+    default = _trimmed(answer or "")
     used = {disk_path(torrent) for torrent in torrents}
     others = sorted(path for path in used if path and path != default)
     paths = [default, *others] if default else others
@@ -168,12 +194,14 @@ def read_free_space(
             for path in paths
         )
 
-    disks = [
-        DiskFreeSpace(
-            path, _free_bytes(client.app_get_free_space_at_path(path))
-        )
-        for path in paths[:MAX_FREE_SPACE_READS]
-    ]
+    disks = []
+    for path in paths[:MAX_FREE_SPACE_READS]:
+        free = None
+        if answering:
+            free, answering = _ask(
+                partial(client.app_get_free_space_at_path, path)
+            )
+        disks.append(DiskFreeSpace(path, _free_bytes(free)))
     disks += [
         DiskFreeSpace(path, None) for path in paths[MAX_FREE_SPACE_READS:]
     ]

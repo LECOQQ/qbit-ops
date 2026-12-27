@@ -20,6 +20,7 @@ from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_core.features.connection_setup import try_connection
+from qbit_core.features.space import read_free_space
 from qbit_core.features.torrent_import import _error_message
 from qbit_core.qbit.client import (
     classify_recoverable_qbit_failure,
@@ -252,6 +253,25 @@ def test_an_answer_that_does_not_come_in_time_is_said_so(
     assert failure_text(error) == (
         "No answer in time from qBittorrent at the address in QBIT_HOST."
     )
+
+
+def test_a_page_given_for_the_default_save_path_is_not_listed_as_one(
+    server: _Server,
+) -> None:
+    """The library hands the text of any answer over as the save path."""
+    server.answer = (200, f"<html>{MARKER}</html>")
+    client = create_qbit_client(
+        QbitConfig(host=_address(server), username="o", password="p")
+    )
+
+    disks = read_free_space(
+        client,
+        [{"save_path": "/a"}],
+        api_version="2.11.0",
+        default_path_free=1,
+    )
+
+    assert [(disk.path, disk.free_bytes) for disk in disks] == [("/a", None)]
 
 
 @pytest.mark.parametrize("answer", _ANSWERS.values(), ids=_ANSWERS)
