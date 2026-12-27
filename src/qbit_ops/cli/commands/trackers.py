@@ -562,8 +562,10 @@ def list_trackers(
         with rendering.transient_progress(
             "Scanning torrent trackers...", enabled=enabled
         ) as advance:
+            # An inventory says nothing about what it did not read, so
+            # it reads every torrent.
             report = collect_tracker_status(
-                client, filters, on_progress=advance
+                client, filters, on_progress=advance, max_lookups=None
             )
 
     _fill_completion_cache_from_report(config.host, report)

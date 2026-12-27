@@ -47,6 +47,7 @@ from qbit_core.shared.torrent_states import (
 )
 
 __all__ = [
+    "MAX_TRACKER_LOOKUPS",
     "TRACKER_STATUS_CSV_FIELDNAMES",
     "TrackerSortField",
     "TrackerStatusReport",
@@ -59,6 +60,10 @@ __all__ = [
 ]
 
 SCHEMA_VERSION = "1"
+
+#: Per-torrent tracker lookups one report may make, on a server that
+#: embeds no tracker list (Web API < 2.11.4).
+MAX_TRACKER_LOOKUPS = 500
 
 
 @dataclass(frozen=True)
@@ -119,7 +124,7 @@ class TrackerAggregate:
     torrent_hashes: frozenset[str] = field(default=frozenset(), repr=False)
     unregistered_hashes: frozenset[str] = field(default=frozenset(), repr=False)
     #: `False` when announces fail and none got an answer, `None` when no
-    #: announce has ended yet. Before qBittorrent 5, a refusal qbit-ops
+    #: announce has ended yet. Before qBittorrent 5.2, a refusal qbit-ops
     #: does not know reads as no answer: the status does not tell them apart.
     answering: bool | None = None
     #: qBittorrent reports no date for a failure, so always `None` here.
@@ -140,6 +145,11 @@ class TrackerStatusReport:
     overall_health: TrackerHealth
     # See `Selection.wasted_unreported`.
     wasted_unreported: bool = False
+    #: Matched torrents whose trackers were not read, so that no figure
+    #: of this report counts them.
+    unread_torrents: int = 0
+    #: The bound on per-torrent tracker lookups, `None` for none.
+    lookup_limit: int | None = None
 
 
 _EXIT_CODE_BY_OVERALL_HEALTH: dict[TrackerHealth, int] = {
@@ -183,8 +193,8 @@ _MESSAGE_FALLBACK_ORDER = (
 )
 
 
-#: qBittorrent 5's status for a tracker that answered with a failure;
-#: 4 and 6 are announces that got no answer.
+#: The status for a tracker that answered with a failure, sent by the Web
+#: API from qBittorrent 5.2. Older releases send 4 for it too.
 _TRACKER_ERROR = 5
 
 
@@ -338,20 +348,22 @@ class _AggregateBuilder:
 def _compute_overall_health(
     trackers: tuple[TrackerAggregate, ...],
     *,
-    matched_torrents: int,
+    attempted_torrents: int,
     collection_errors: int,
+    unread_torrents: int,
 ) -> TrackerHealth:
     """Compute the report-level overall health.
 
-    UNAVAILABLE only when every matched torrent's tracker lookup failed
-    -- distinct from a partial failure (WARNING) or an empty selection
-    (HEALTHY: a narrow filter matching nothing is not itself a problem).
+    UNAVAILABLE only when every attempted tracker lookup failed --
+    distinct from a partial failure or a partial read (WARNING) and from
+    an empty selection (HEALTHY: a narrow filter matching nothing is not
+    itself a problem).
     """
-    if matched_torrents > 0 and collection_errors == matched_torrents:
+    if attempted_torrents > 0 and collection_errors == attempted_torrents:
         return TrackerHealth.UNAVAILABLE
     if any(tracker.health is TrackerHealth.CRITICAL for tracker in trackers):
         return TrackerHealth.CRITICAL
-    if collection_errors > 0:
+    if collection_errors > 0 or unread_torrents > 0:
         return TrackerHealth.WARNING
     if any(
         tracker.health in (TrackerHealth.WARNING, TrackerHealth.UNKNOWN)
@@ -366,6 +378,7 @@ def collect_tracker_status(
     filters: TorrentFilter,
     *,
     on_progress: Callable[[int, int], None] | None = None,
+    max_lookups: int | None = MAX_TRACKER_LOOKUPS,
 ) -> TrackerStatusReport:
     """Collect a filter-aware tracker status report.
 
@@ -385,6 +398,10 @@ def collect_tracker_status(
     `filters.tracker_health` narrows the torrents the report covers, and
     costs nothing extra: the verdict is read off the tracker data this
     single pass already collected.
+
+    On a server that embeds no tracker list, at most `max_lookups`
+    torrents are asked; the others are counted in `unread_torrents` and
+    the report never reads healthy. `None` asks for every one.
     """
     if filters.trackers_excluded:
         raise InvalidInputError(
@@ -403,6 +420,7 @@ def collect_tracker_status(
         SelectionRequest(filters=cheap_filters),
         on_progress=on_progress,
         tolerate_lookup_errors=True,
+        max_lookups=max_lookups,
     )
 
     aggregates: dict[str, _AggregateBuilder] = {}
@@ -492,8 +510,9 @@ def collect_tracker_status(
     # list`, which has no health-driven exit code.
     overall_health = _compute_overall_health(
         trackers,
-        matched_torrents=len(inspection.selection.matched),
+        attempted_torrents=len(inspection.torrents),
         collection_errors=collection_errors,
+        unread_torrents=inspection.unread_torrents,
     )
 
     return TrackerStatusReport(
@@ -506,6 +525,8 @@ def collect_tracker_status(
         collection_errors=collection_errors,
         overall_health=overall_health,
         wasted_unreported=inspection.selection.wasted_unreported,
+        unread_torrents=inspection.unread_torrents,
+        lookup_limit=max_lookups,
     )
 
 
@@ -547,6 +568,8 @@ def tracker_status_report_to_dict(
         "scanned_torrents": report.scanned_torrents,
         "matched_torrents": report.matched_torrents,
         "collection_errors": report.collection_errors,
+        "unread_torrents": report.unread_torrents,
+        "lookup_limit": report.lookup_limit,
         "overall_health": report.overall_health.value,
         "trackers": [
             tracker_aggregate_to_dict(aggregate)

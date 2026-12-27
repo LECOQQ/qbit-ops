@@ -1147,7 +1147,9 @@ def explain_tracker(
     `trackers status --tracker`'s empty-selection-is-healthy convention.
     """
     filters = build_torrent_filter(trackers=(tracker,))
-    report = collect_tracker_status(client, filters, on_progress=on_progress)
+    report = collect_tracker_status(
+        client, filters, on_progress=on_progress, max_lookups=None
+    )
 
     if not report.trackers:
         return None

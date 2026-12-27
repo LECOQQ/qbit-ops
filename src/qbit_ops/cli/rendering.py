@@ -1957,6 +1957,14 @@ def render_tracker_status(
     verbose: bool,
 ) -> None:
     """Render a tracker status report in the requested format."""
+    if report.unread_torrents:
+        # On stderr in every format: the CSV rows cannot say it.
+        print_warning(
+            f"Partial report: the trackers of {report.unread_torrents} "
+            "torrents were not read. This server needs one request per "
+            f"torrent, and a report makes {report.lookup_limit} at most."
+        )
+
     if output_format == OutputFormat.json:
         print_json_output(tracker_status_report_to_dict(report))
         return
@@ -1990,6 +1998,7 @@ def render_tracker_status(
                 "Crit",
                 "Disab",
                 "Unk",
+                "Unreg",
             ],
             [
                 [
@@ -2002,6 +2011,7 @@ def render_tracker_status(
                     str(aggregate.critical_count),
                     str(aggregate.disabled_count),
                     str(aggregate.unknown_count),
+                    str(aggregate.unregistered_count),
                 ]
                 for aggregate in report.trackers
             ],
@@ -2025,6 +2035,11 @@ def render_tracker_status(
             "matched_torrents": report.matched_torrents,
             "trackers": len(report.trackers),
             "collection_errors": report.collection_errors,
+            **(
+                {"unread_torrents": report.unread_torrents}
+                if report.unread_torrents
+                else {}
+            ),
             "overall_health": report.overall_health.value,
         }
     )
