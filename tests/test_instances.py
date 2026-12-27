@@ -30,6 +30,7 @@ from qbit_ops.config import (
     listed_instances,
     load_qbit_config,
     select_instance,
+    shell_host_contradicts,
     with_password,
 )
 
@@ -504,3 +505,19 @@ def test_completion_follows_the_default_instance(user_file: Path) -> None:
     command.make_context("check", ["--instance", "box"], resilient_parsing=True)
 
     assert load_qbit_config() == _MAIN
+
+
+@pytest.mark.parametrize("chosen_by", ["the file", "the option"])
+def test_the_exported_host_is_compared_with_that_of_the_instance(
+    user_file: Path, monkeypatch: pytest.MonkeyPatch, chosen_by: str
+) -> None:
+    if chosen_by == "the file":
+        user_file.write_text(_TWO + "QBIT_DEFAULT_INSTANCE=box\n")
+    else:
+        user_file.write_text(_TWO)
+        select_instance("box")
+
+    monkeypatch.setenv("QBIT_HOST", "http://main:1")
+    assert not shell_host_contradicts(_BOX.host)
+    monkeypatch.setenv("QBIT_BOX_HOST", "http://elsewhere:9")
+    assert shell_host_contradicts(_BOX.host)

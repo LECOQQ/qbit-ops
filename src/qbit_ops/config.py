@@ -573,15 +573,24 @@ def _printed_line(program: str, code: int, output: bytearray) -> str:
     return printed
 
 
-def shell_host_contradicts(host: str, variable: str = HOST_VARIABLE) -> bool:
-    """Whether an exported `variable`, the host of the instance being set up,
-    names another server than `host`.
+def shell_host_contradicts(host: str) -> bool:
+    """Whether the exported host of the instance read or being set up names
+    another server than `host`.
 
     The shell wins over every file, so a connection to `host` could not be
     kept. An empty export names nothing.
     """
-    exported = normalize_value(os.environ.get(variable, ""))
+    exported = normalize_value(os.environ.get(instance_host_variable(), ""))
     return bool(exported) and _instance(exported) != _instance(host)
+
+
+def instance_host_variable() -> str:
+    """The host variable of the instance read or being set up; `QBIT_HOST`
+    when the instances cannot be told."""
+    with suppress(ConfigError, OSError):
+        if not trusted_env_file().is_fifo():
+            return _chosen(_trusted_listing())[1].host
+    return HOST_VARIABLE
 
 
 def select_instance(name: str | None, *, new: bool = False) -> None:
@@ -631,16 +640,21 @@ def _chosen(listing: dict[str, str | None]) -> tuple[str, InstanceVariables]:
     return name, instance_variables(name, listing)
 
 
-@_one_pass()
-def listed_instances() -> tuple[tuple[str, ...], str]:
-    """The names of the instances and that of the default one."""
+def _trusted_listing() -> dict[str, str | None]:
+    """What the trusted file and the shell say of the instances."""
     path = trusted_env_file()
     # A named file that `dotenv` is told to skip lists nothing.
     skipped = os.environ.get(APP_ENV_FILE_VARIABLE) and _dotenv_off()
     with _readable(path):
         there = not skipped and _file_mode(path)
         written = _read_env_file(path)[0] if there else {}
-    listing = _listing(written)
+    return _listing(written)
+
+
+@_one_pass()
+def listed_instances() -> tuple[tuple[str, ...], str]:
+    """The names of the instances and that of the default one."""
+    listing = _trusted_listing()
     try:
         names = declared_instances(listing) or (DEFAULT_INSTANCE_NAME,)
         return names, default_instance(listing)

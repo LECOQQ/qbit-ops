@@ -183,7 +183,7 @@ Every command takes `--instance NAME`, written after the command:
 `qbit-ops torrents list --instance seedbox`. Without it, a command reads the
 default instance: the one `QBIT_DEFAULT_INSTANCE` names, else the first one
 listed. The TUI, the MCP server and shell completion read the default one too.
-An unknown name is a usage error (exit `2`) that lists the names, and nothing
+An unknown name is a usage error (exit `4`) that lists the names, and nothing
 is sent. `all`, or several names at once, is refused.
 
 - `HOST`, `USER`, `PASSWORD`, `API_KEY` and `PASSWORD_COMMAND` belong to one
