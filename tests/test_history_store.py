@@ -215,6 +215,11 @@ def test_off_writes_nothing_and_leaves_what_was_there() -> None:
         b'{"version": 1, "days": []}',
         b'{"version": 1, "days": {"nope": []}}',
         b"[" * 100_000,
+        b'{"version": 1, "labels": [], "days": {}, "away": [], "state": null,'
+        b' "names": {}, "events": [], "months": {"soon": {}}}',
+        b'{"version": 1, "labels": [], "days": {}, "away": [], "state": null,'
+        b' "names": {}, "months": {},'
+        b' "events": [[99999999999999, "arrived", "x", 1, null, true]]}',
     ],
 )
 def test_a_damaged_file_is_set_aside_never_written_over(
@@ -299,6 +304,9 @@ def test_only_the_days_kept_stay() -> None:
     last = (NOON + timedelta(days=99)).date()
     assert min(history.days) == last - timedelta(days=91)
     assert all(until >= min(history.days) for _, until in history.away)
+    # A month cannot be cut: one that began before the first day is gone.
+    assert history.months
+    assert all(f"{key}-01" >= str(min(history.days)) for key in history.months)
 
 
 def test_per_torrent_detail_folds_by_month_and_day_totals_stay() -> None:

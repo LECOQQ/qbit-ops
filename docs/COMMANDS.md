@@ -21,6 +21,7 @@ qbit-ops
 ├── status [--watch]
 ├── doctor
 ├── version
+├── report
 ├── tui
 ├── connection check
 ├── backup
@@ -264,6 +265,7 @@ Machine-readable output contains only serialized data on stdout and no ANSI deco
 | `connection check` | ✅ | ✅ | ✅ | ✅ |
 | `doctor` | ✅ | ✅ | ✅ | ✅ |
 | `version` | ✅ | ✅ | ✅ | -- |
+| `report` | ✅ | ✅ | ✅ | ✅ |
 | `torrents list` | ✅ | ✅ | ✅ | ✅ |
 | `torrents stats` | ✅ | ✅ | ✅ | ✅ |
 | `torrents categories` | ✅ | ✅ | ✅ | ✅ |
@@ -1040,6 +1042,40 @@ rule removes the possibility instead of documenting the trap.
 `csv` uses the long `section,key,value` shape `status` already uses, so
 an absent `instance` block is simply absent instead of leaving empty
 columns; `jsonl` emits exactly one compact document.
+
+## 📅 What was sent and received
+
+```bash
+qbit-ops report                                        # everything kept, per torrent
+qbit-ops report --since 2026-01-01 --by tracker        # or category, tag, torrent
+qbit-ops report --calendar --format csv                # one line per day
+```
+
+`report` reads the history file of the configured instance and contacts
+nothing. The history is a local file, one per instance, under
+`$XDG_STATE_HOME/qbit-ops/history/` (`~/.local/state` by default).
+
+- ❔ An amount is what a counter gained between two readings. A day with no
+  reading is **unknown** (`unknown`, `null` in JSON, an empty CSV cell),
+  never zero.
+- 🕳️ What was sent while nothing was read belongs to no day. It counts in
+  the totals and is shown apart as "while not recording". With `--since`,
+  it is left out when part of it may be older than that day. A day touched
+  by such a gap is shown `at least` (`partial` in JSON and CSV).
+- 🌙 Two readings at most 5 minutes apart that straddle midnight count on
+  the later day.
+- 🪄 Daily detail per torrent is kept for 31 days, then by month. A month
+  that `--since` cuts in two cannot be split by torrent: its amount is
+  listed as "not broken down". Tracker, category and tag amounts stay daily.
+- ➕ A torrent on two trackers, or with two tags, counts under each, so the
+  rows can add up to more than the total.
+- ⚙️ `keep_history` (`off`, `3months`, `1year` by default, `3years`) and
+  `history_max_megabytes` (20 by default) live in `tui.json`, next to the
+  other preferences. `off` records nothing more; what was recorded stays.
+  At the size limit the oldest detail goes first, daily totals last.
+- 🧯 With nothing recorded yet, `report` says what to do on stderr and
+  exits `0`. A damaged file, or one written by a later version, exits `1`
+  and is not changed by `report`.
 
 ## 🔑 Rotating a passkey
 

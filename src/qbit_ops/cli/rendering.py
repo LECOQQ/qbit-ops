@@ -50,6 +50,13 @@ from qbit_core.features.explain import (
     explanation_report_to_dict,
     format_evidence_value,
 )
+from qbit_core.features.history import (
+    HistoryEvent,
+    HistoryGrouping,
+    HistoryReport,
+    history_report_to_csv,
+    history_report_to_dict,
+)
 from qbit_core.features.shared_files import (
     MAX_FILE_LIST_READS,
     FreedEstimate,
@@ -1742,6 +1749,134 @@ def build_torrent_stats_renderable(
         parts.append(group)
 
     return Group(*parts)
+
+
+#: Facts a history report prints on screen, the latest ones.
+_SHOWN_HISTORY_EVENTS = 20
+
+
+def render_history_report(
+    report: HistoryReport,
+    output_format: OutputFormat,
+) -> None:
+    """Render a `report` answer in the requested format."""
+    if output_format == OutputFormat.json:
+        print_json_output(history_report_to_dict(report))
+        return
+
+    if output_format == OutputFormat.jsonl:
+        print_jsonl_output(history_report_to_dict(report))
+        return
+
+    if output_format == OutputFormat.csv:
+        print_csv_rows(*history_report_to_csv(report))
+        return
+
+    print_line(
+        f"Recorded days: {report.days_known} of {len(report.days)} "
+        f"({report.since} to {report.until})"
+    )
+    print_line(f"Sent: {_history_bytes(report.sent)}")
+    print_line(f"Received: {_history_bytes(report.received)}")
+    if report.away_sent or report.away_received:
+        print_line(
+            "Of which while nothing was recorded: "
+            f"{format_bytes(report.away_sent)} sent, "
+            f"{format_bytes(report.away_received)} received"
+        )
+    if report.by is None:
+        print_table(
+            "Calendar",
+            ["Day", "Sent", "Received"],
+            [
+                [
+                    day.day.isoformat(),
+                    _history_bytes(day.sent, day.partial),
+                    _history_bytes(day.received, day.partial),
+                ]
+                for day in report.days
+            ],
+        )
+    else:
+        _print_history_rows(report, report.by)
+    _print_history_events(report.events)
+
+
+def _history_bytes(byte_count: int | None, partial: bool = False) -> str:
+    if byte_count is None:
+        return "unknown"
+    amount = format_bytes(byte_count)
+    return f"at least {amount}" if partial else amount
+
+
+def _print_history_rows(report: HistoryReport, by: HistoryGrouping) -> None:
+    if report.unlisted_sent or report.unlisted_received:
+        print_line(
+            f"Not broken down by {by.value} (detail no longer kept): "
+            f"{format_bytes(report.unlisted_sent)} sent, "
+            f"{format_bytes(report.unlisted_received)} received"
+        )
+    if not report.rows:
+        return
+    torrent = by is HistoryGrouping.torrent
+    print_table(
+        f"By {by.value}",
+        [
+            *(["Name", "Hash"] if torrent else [by.value.title()]),
+            "Sent",
+            "Received",
+        ],
+        [
+            [
+                *([row.name, row.key] if torrent else [row.name or "(none)"]),
+                format_bytes(row.sent),
+                format_bytes(row.received),
+            ]
+            for row in report.rows
+        ],
+    )
+
+
+def _describe_history_event(event: HistoryEvent) -> str:
+    lasted = (
+        ""
+        if event.seconds is None
+        else f" after {format_duration(event.seconds)}"
+    )
+    if not event.observed:
+        lasted += " (not watched all along)"
+    texts = {
+        "arrived": f"{event.subject} arrived",
+        "unregistered": f"{event.subject} is no longer registered",
+        "tracker_silent": (
+            f"{event.subject} stopped answering ({event.torrents} torrents)"
+        ),
+        "tracker_back": f"{event.subject} answers again{lasted}",
+        "instance_silent": "qBittorrent stopped answering",
+        "instance_back": f"qBittorrent answers again{lasted}",
+    }
+    return texts.get(event.kind, f"{event.kind} {event.subject}")
+
+
+def _print_history_events(events: Sequence[HistoryEvent]) -> None:
+    if not events:
+        return
+    shown = events[-_SHOWN_HISTORY_EVENTS:]
+    title = "Facts"
+    if len(shown) < len(events):
+        title += f" (latest {len(shown)} of {len(events)}, all in JSON)"
+    print_table(
+        title,
+        ["When", "What"],
+        [
+            [
+                f"{datetime.fromtimestamp(event.at):%Y-%m-%d %H:%M}",
+                _describe_history_event(event),
+            ]
+            for event in shown
+        ],
+        fold_columns={"What"},
+    )
 
 
 def render_torrent_stats(
