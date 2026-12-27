@@ -56,6 +56,15 @@ class QbitTransferReader(Protocol):
 
 
 @runtime_checkable
+class QbitPeerReader(Protocol):
+    """Read-only introspection of the peers of one torrent."""
+
+    def sync_torrent_peers(self, torrent_hash: str) -> Mapping[str, Any]:
+        """Return the connected peers of one torrent, under `peers`."""
+        ...
+
+
+@runtime_checkable
 class QbitTransferSettingsReader(Protocol):
     """Read-only speed-limit settings: the alternative-mode flag and the
     global/alternative limits held in the application preferences."""
@@ -262,6 +271,7 @@ class QbitClient(
     QbitTorrentReader,
     QbitTorrentContentReader,
     QbitTransferReader,
+    QbitPeerReader,
     QbitTransferSettingsReader,
     QbitTransferSettingsMutator,
     QbitAppInfoReader,

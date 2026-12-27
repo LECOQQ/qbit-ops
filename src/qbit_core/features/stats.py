@@ -38,6 +38,7 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 __all__ = [
     "LibraryStats",
     "TorrentStatsReport",
+    "aggregate_library_stats",
     "collect_torrent_stats",
     "stats_report_to_csv_rows",
     "stats_report_to_dict",

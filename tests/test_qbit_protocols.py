@@ -22,6 +22,7 @@ from qbit_core.qbit.protocols import (
     QbitBulkTorrentMutator,
     QbitClient,
     QbitDestructiveMutator,
+    QbitPeerReader,
     QbitTorrentImportMutator,
     QbitTorrentMutator,
     QbitTorrentReader,
@@ -46,6 +47,7 @@ _CLIENT_ADAPTER = Path("qbit_core") / "qbit" / "client.py"
 # complementary guarantee to the runtime `isinstance` checks below,
 # which only run under pytest.
 _typed_as_torrent_reader: QbitTorrentReader = FakeQbitClient()
+_typed_as_peer_reader: QbitPeerReader = FakeQbitClient()
 _typed_as_transfer_reader: QbitTransferReader = FakeQbitClient()
 _typed_as_transfer_settings_reader: QbitTransferSettingsReader = (
     FakeQbitClient()
@@ -67,6 +69,7 @@ def test_fake_qbit_client_conforms_to_every_focused_protocol() -> None:
     fake = FakeQbitClient()
 
     assert isinstance(fake, QbitTorrentReader)
+    assert isinstance(fake, QbitPeerReader)
     assert isinstance(fake, QbitTransferReader)
     assert isinstance(fake, QbitTransferSettingsReader)
     assert isinstance(fake, QbitTransferSettingsMutator)
