@@ -12,6 +12,8 @@ from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import Window, highlight
 
 _SAMPLE = 10
+#: The dark ones first.
+_NAMES = sorted(PALETTES, key=lambda name: PALETTES[name].is_light)
 
 
 class ThemeWindow(Window):
@@ -21,7 +23,6 @@ class ThemeWindow(Window):
     def __init__(self, stage: Stage) -> None:
         super().__init__(stage)
         self._before = stage.palette
-        self._names = sorted(PALETTES, key=lambda name: PALETTES[name].is_light)
 
     def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
         """Above the key that opened it, at the end of the footer."""
@@ -31,7 +32,7 @@ class ThemeWindow(Window):
         palette = frame.palette
         frame.write(x + 3, y, "Theme", palette.faint)
         light = None
-        for name in self._names:
+        for name in _NAMES:
             if PALETTES[name].is_light != light:
                 light = PALETTES[name].is_light
                 y += 1
@@ -68,8 +69,8 @@ class ThemeWindow(Window):
     def press_key(self, key: str) -> bool:
         if key in ("up", "down", "tab", "shift+tab"):
             step = 1 if key in ("down", "tab") else -1
-            here = self._names.index(self.stage.palette.name)
-            name = self._names[(here + step) % len(self._names)]
+            here = _NAMES.index(self.stage.palette.name)
+            name = _NAMES[(here + step) % len(_NAMES)]
             self.stage.palette = PALETTES[name]
         elif key in ("enter", "t"):
             self._keep(self.stage.palette.name)
