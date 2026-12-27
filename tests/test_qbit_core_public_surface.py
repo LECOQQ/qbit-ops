@@ -83,6 +83,10 @@ _FROZEN_SURFACE: dict[str, str] = {
         SharedFiles SharedReason TorrentRef UnknownFreed estimate_freed_bytes
         judge_delete_files
     """,
+    "qbit_core.features.history": """
+        Counter LibraryReading MIDNIGHT_SLACK_SECONDS RecorderState Step
+        TorrentReading Transfer advance library_reading local_day
+    """,
     "qbit_core.features.peers": """
         CountryTraffic PeerTraffic TorrentTraffic merge_peer_traffic
         read_torrent_traffic torrents_worth_reading
