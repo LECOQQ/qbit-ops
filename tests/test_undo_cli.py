@@ -907,6 +907,36 @@ def test_an_undo_that_fails_halfway_can_be_run_again(
     assert values(client) == before
 
 
+@pytest.mark.parametrize("extra", [[], ["--format", "json"], APPLY])
+def test_a_deletion_is_announced_as_final(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    extra: list[str],
+) -> None:
+    configure_qbit_backend(client=library())
+
+    result = run(runner, "torrents", "delete", "--all", *extra)
+
+    assert "A deletion can't be undone." in " ".join(result.stderr.split())
+    if "json" in extra:
+        assert json.loads(result.stdout)["dry_run"] is True
+
+
+@pytest.mark.parametrize("extra", [[], APPLY])
+def test_another_change_is_not_announced_as_final(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    extra: list[str],
+) -> None:
+    configure_qbit_backend(client=library())
+
+    result = run(runner, "torrents", "pause", "--all", *extra)
+
+    assert "undone" not in said(result)
+
+
 def test_the_instance_key_keeps_no_address() -> None:
     client = live()
 
