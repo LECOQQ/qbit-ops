@@ -129,7 +129,7 @@ def explain_tracker_command(
 ) -> None:
     """Explain one tracker's aggregate health using deterministic evidence.
 
-    Read-only: reuses the same bounded `trackers status` collection
+    Read-only: reuses the `trackers status` collection without its bound
     (`torrents_info()` once, at most one `torrents_trackers()` call per
     surviving torrent), restricted to the requested identity afterward
     -- no second collection pass.
