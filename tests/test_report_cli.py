@@ -1,0 +1,377 @@
+"""`qbit-ops report`: the recorded history, read back."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from qbit_core.features.history import library_reading
+from qbit_ops.cli import error_boundary
+from qbit_ops.cli.app import app
+from qbit_ops.cli.commands import report as report_commands
+from qbit_ops.history_store import HistoryRecorder, history_path
+from qbit_ops.tui_preferences import TuiPreferences, save_tui_preferences
+from tests.support import make_config, make_torrent
+
+runner = CliRunner()
+
+TODAY = date(2026, 6, 20)
+ONE = "https://one.example/announce?passkey=UNMISTAKABLE-PASSKEY"
+TWO = "https://two.example/announce"
+
+
+@pytest.fixture(autouse=True)
+def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(error_boundary, "load_qbit_config", make_config)
+    monkeypatch.setattr(error_boundary, "create_qbit_client", _no_client)
+    monkeypatch.setattr(report_commands, "_today", lambda: TODAY)
+
+
+def _no_client(*_: Any, **__: Any) -> Any:
+    raise AssertionError("report contacts nothing")
+
+
+def _path() -> Path:
+    return history_path(make_config().host)
+
+
+def _at(day: date, hour: int = 12, minute: int = 0) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, minute).astimezone()
+
+
+def _torrent(number: int = 1, sent: int = 0, **fields: Any) -> dict[str, Any]:
+    return make_torrent(
+        hash=f"{number:040x}",
+        name=f"Torrent {number}",
+        uploaded=sent,
+        downloaded=0,
+        added_on=1_500_000_000,
+        **{"tracker": ONE, "category": "linux", "tags": "iso", **fields},
+    )
+
+
+def _record(*readings: tuple[datetime, list[dict[str, Any]]]) -> None:
+    recorder = HistoryRecorder(_path(), keep="3years")
+    for at, items in readings:
+        recorder.observe(library_reading(items, at=at))
+        recorder.close()
+
+
+def _session(
+    day: date, before: dict[int, int], after: dict[int, int], **fields: Any
+) -> list[tuple[datetime, list[dict[str, Any]]]]:
+    """Two readings a minute apart: torrent numbers to bytes sent."""
+    return [
+        (
+            _at(day, 12, minute),
+            [
+                _torrent(number, sent, **fields)
+                for number, sent in sent_by.items()
+            ],
+        )
+        for minute, sent_by in enumerate((before, after))
+    ]
+
+
+def _days_before(count: int) -> date:
+    return TODAY - timedelta(days=count)
+
+
+def _run(*arguments: str) -> Any:
+    return runner.invoke(app, ["report", *arguments])
+
+
+def _json(*arguments: str) -> dict[str, Any]:
+    result = _run(*arguments, "--format", "json")
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)
+
+
+def _rows(payload: dict[str, Any]) -> dict[str, int]:
+    return {row["name"]: row["sent_bytes"] for row in payload["rows"]}
+
+
+def test_each_torrent_has_what_it_sent_and_unknown_days_are_counted() -> None:
+    _record(
+        *_session(_days_before(9), {1: 0, 2: 0}, {1: 100, 2: 5}),
+        *_session(TODAY, {1: 100, 2: 5}, {1: 130, 2: 5}),
+    )
+
+    payload = _json()
+
+    assert _rows(payload) == {"Torrent 1": 130, "Torrent 2": 5}
+    assert (payload["days_known"], payload["days_total"]) == (2, 10)
+    assert payload["sent_bytes"] == 135
+    assert payload["not_broken_down"]["sent_bytes"] == 0
+
+
+@pytest.mark.parametrize(
+    ("by", "expected"),
+    [
+        ("tracker", {"one.example": 40, "two.example": 40}),
+        ("category", {"linux": 40}),
+        ("tag", {"iso": 40, "live": 40}),
+    ],
+)
+def test_amounts_are_broken_down_by_label(
+    by: str, expected: dict[str, int]
+) -> None:
+    both = {
+        "tags": "iso, live",
+        "trackers": [{"url": ONE}, {"url": TWO}],
+    }
+    _record(*_session(TODAY, {1: 0}, {1: 40}, **both))
+
+    payload = _json("--by", by)
+
+    assert _rows(payload) == expected
+    assert payload["sent_bytes"] == 40
+    assert payload["by"] == by
+
+
+def test_a_day_with_nothing_recorded_is_unknown_never_zero() -> None:
+    _record(
+        *_session(_days_before(2), {1: 0}, {1: 7}),
+        *_session(TODAY, {1: 7}, {1: 7}),
+    )
+
+    days = _json("--calendar")["days"]
+    table = _run("--calendar")
+    written = _run("--calendar", "--format", "csv")
+
+    assert [day["sent_bytes"] for day in days] == [7, None, 0]
+    assert "unknown" in table.stdout
+    cells = [row[1] for row in csv.reader(io.StringIO(written.stdout))]
+    assert cells == ["sent_bytes", "7", "", "0"]
+
+
+def test_what_was_sent_while_nothing_was_read_is_shown_apart() -> None:
+    _record(
+        *_session(_days_before(4), {1: 0}, {1: 10}),
+        *_session(TODAY, {1: 1000}, {1: 1001}),
+    )
+
+    payload = _json()
+    calendar = _json("--calendar")["days"]
+
+    assert payload["sent_bytes"] == 1001
+    assert payload["while_not_recording"]["sent_bytes"] == 990
+    assert _rows(payload) == {"Torrent 1": 1001}
+    assert [day["sent_bytes"] for day in calendar] == [10, None, None, None, 1]
+    assert [day["partial"] for day in calendar] == [
+        True,
+        False,
+        False,
+        False,
+        True,
+    ]
+
+
+def test_since_keeps_only_what_is_known_to_be_after_it() -> None:
+    _record(
+        *_session(_days_before(6), {1: 0}, {1: 10}),
+        *_session(_days_before(2), {1: 100}, {1: 101}),
+        *_session(TODAY, {1: 201}, {1: 202}),
+    )
+
+    # The first gap may hold amounts from before; the second cannot.
+    payload = _json("--since", _days_before(3).isoformat())
+
+    assert payload["since"] == _days_before(3).isoformat()
+    assert payload["sent_bytes"] == 1 + 100 + 1
+    assert payload["while_not_recording"]["sent_bytes"] == 100
+    # From the next day on, the second gap may hold earlier amounts too.
+    late = _json("--since", _days_before(1).isoformat())
+    assert late["sent_bytes"] == 1
+    assert late["while_not_recording"]["sent_bytes"] == 0
+
+
+def test_a_period_before_the_history_is_unknown() -> None:
+    _record(*_session(TODAY, {1: 0}, {1: 7}))
+
+    payload = _json("--since", _days_before(30).isoformat())
+
+    assert (payload["days_known"], payload["days_total"]) == (1, 31)
+    assert payload["sent_bytes"] == 7
+
+
+def test_a_period_with_nothing_known_has_no_amount() -> None:
+    _record(*_session(_days_before(30), {1: 0}, {1: 7}))
+
+    payload = _json("--since", _days_before(5).isoformat())
+
+    assert payload["days_known"] == 0
+    assert payload["sent_bytes"] is None
+    assert payload["received_bytes"] is None
+    assert payload["rows"] == []
+
+
+def test_a_month_folded_by_torrent_counts_only_when_it_is_whole() -> None:
+    _record(
+        *_session(date(2026, 3, 1), {1: 0}, {1: 1}),
+        *_session(date(2026, 3, 20), {1: 1}, {1: 3}),
+        *_session(TODAY, {1: 3}, {1: 7}),
+    )
+
+    everything = _json()
+    whole = _json("--since", "2026-03-01")
+    cut = _json("--since", "2026-03-10")
+
+    assert _rows(everything) == {"Torrent 1": 7}
+    assert _rows(whole) == {"Torrent 1": 7}
+    # March is kept as one amount per torrent: the 20th cannot be told apart.
+    assert _rows(cut) == {"Torrent 1": 4}
+    assert cut["sent_bytes"] == 4 + 2 + 0
+    assert cut["not_broken_down"]["sent_bytes"] == 2
+    by_tracker = _json("--since", "2026-03-10", "--by", "tracker")
+    assert _rows(by_tracker) == {"one.example": 6}
+
+
+def test_facts_are_listed_with_their_dates() -> None:
+    recorder = HistoryRecorder(_path())
+    answers = ({"one.example": True}, {"one.example": False})
+    for minute, answered in enumerate(answers):
+        recorder.observe(
+            library_reading(
+                [_torrent()],
+                at=_at(TODAY, 12, minute),
+                tracker_answers=answered,
+            )
+        )
+    recorder.close()
+
+    payload = _json()
+    table = _run()
+
+    assert [(e["kind"], e["subject"]) for e in payload["events"]] == [
+        ("tracker_silent", "one.example")
+    ]
+    assert datetime.fromisoformat(payload["events"][0]["at"]) == _at(
+        TODAY, 12, 1
+    )
+    assert "one.example" in table.stdout
+
+
+@pytest.mark.parametrize("output_format", ["table", "json", "jsonl", "csv"])
+@pytest.mark.parametrize("view", [[], ["--calendar"], ["--by", "tracker"]])
+def test_every_format_of_every_view_shows_no_secret(
+    view: list[str], output_format: str
+) -> None:
+    _record(*_session(TODAY, {1: 0}, {1: 7}))
+
+    result = _run(*view, "--format", output_format)
+
+    assert result.exit_code == 0, result.output
+    for secret in ("UNMISTAKABLE", "announce", "secret-password"):
+        assert secret not in result.output
+
+
+def test_a_name_from_a_torrent_cannot_drive_the_terminal() -> None:
+    name = "a\x1b]0;owned\x07[red]b"
+    _record(
+        (_at(TODAY, 12, 0), [_torrent() | {"name": name}]),
+        (_at(TODAY, 12, 1), [_torrent(sent=3) | {"name": name}]),
+    )
+
+    result = _run()
+
+    assert result.exit_code == 0
+    assert "\x1b]0;" not in result.stdout
+    assert "[red]" in result.stdout
+
+
+def _code() -> str:
+    assert error_boundary.last_app_error is not None
+    return error_boundary.last_app_error.code
+
+
+def _nothing_yet() -> str:
+    """Run on an empty history; return what it says to do, unwrapped."""
+    result = _run("--format", "json")
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert (payload["days_known"], payload["rows"]) == (0, [])
+    assert payload["sent_bytes"] is None
+    return "".join(result.stderr.split())
+
+
+def test_without_any_history_it_says_what_to_do() -> None:
+    assert "qbit-opstui" in _nothing_yet()
+    assert not _path().parent.exists()
+
+
+def test_one_reading_measures_nothing_yet() -> None:
+    _record((_at(TODAY), [_torrent()]))
+
+    assert "tworeadings" in _nothing_yet()
+
+
+def test_off_without_history_says_how_to_turn_it_on() -> None:
+    save_tui_preferences(TuiPreferences(keep_history="off"))
+
+    assert "tui.json" in _nothing_yet()
+
+
+def test_off_still_shows_what_was_recorded_and_says_it() -> None:
+    _record(*_session(TODAY, {1: 0}, {1: 7}))
+    save_tui_preferences(TuiPreferences(keep_history="off"))
+
+    result = _run("--format", "json")
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["sent_bytes"] == 7
+    assert result.stderr
+
+
+@pytest.mark.parametrize(
+    ("content", "code"),
+    [
+        (b"not json", "history_damaged"),
+        (b'{"version": 99}', "history_newer"),
+    ],
+)
+def test_a_file_it_cannot_use_is_left_as_it_is(
+    content: bytes, code: str
+) -> None:
+    _path().parent.mkdir(parents=True)
+    _path().write_bytes(content)
+
+    result = _run()
+
+    assert (result.exit_code, _code()) == (1, code)
+    assert _path().read_bytes() == content
+    assert list(_path().parent.iterdir()) == [_path()]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--since", "2026/01/01"],
+        ["--since", "20260101"],
+        ["--since", "2026-W01-1"],
+        ["--since", "2026-02-30"],
+        ["--since", "yesterday"],
+        ["--since", ""],
+        ["--since", "0001-01-01"],
+        ["--since", "2026-06-21"],
+        ["--calendar", "--by", "tag"],
+    ],
+)
+def test_a_value_it_cannot_follow_is_refused(arguments: list[str]) -> None:
+    result = _run(*arguments)
+
+    assert (result.exit_code, _code()) == (1, "invalid_input")
+
+
+def test_an_unknown_breakdown_is_a_usage_error() -> None:
+    assert _run("--by", "size").exit_code == 4

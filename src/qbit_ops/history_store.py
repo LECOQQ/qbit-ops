@@ -316,9 +316,12 @@ def _forget(history: RecordedHistory, first: date, zone: tzinfo | None) -> None:
         for span, bucket in history.away.items()
         if span[1] >= first
     }
+    # A month holding a day that is gone goes too: it cannot be cut.
     month = f"{first:%Y-%m}"
     history.months = {
-        key: amounts for key, amounts in history.months.items() if key >= month
+        key: amounts
+        for key, amounts in history.months.items()
+        if key > month or (key == month and first.day == 1)
     }
     start = datetime(first.year, first.month, first.day, tzinfo=zone)
     oldest = start.timestamp()
@@ -507,8 +510,12 @@ def _decode(found: Any) -> RecordedHistory:
     state = None
     if saved is not None:
         state = RecorderState(
-            seen_at=_number(saved["seen_at"]),
-            counted_at=_optional(saved["counted_at"]),
+            seen_at=_moment(saved["seen_at"]),
+            counted_at=(
+                None
+                if saved["counted_at"] is None
+                else _moment(saved["counted_at"])
+            ),
             counters={
                 key: Counter(_optional(up), _optional(down), _optional(added))
                 for key, (up, down, added) in saved["counters"].items()
@@ -534,13 +541,13 @@ def _decode(found: Any) -> RecordedHistory:
             for since, until, *values in found["away"]
         },
         months={
-            _text(key): _amounts(amounts)
+            _month(key): _amounts(amounts)
             for key, amounts in found["months"].items()
         },
         names={key: _text(name) for key, name in found["names"].items()},
         events=[
             HistoryEvent(
-                at=_number(at),
+                at=_moment(at),
                 kind=_text(kind),
                 subject=_text(subject),
                 torrents=_number(torrents),
@@ -569,6 +576,19 @@ def _number(value: Any) -> int:
 
 def _optional(value: Any) -> int | None:
     return None if value is None else _number(value)
+
+
+def _moment(value: Any) -> int:
+    """A time a calendar can name: up to the year 3000."""
+    if not 0 <= _number(value) <= 32_503_680_000:
+        raise ValueError("not a time")
+    return value
+
+
+def _month(value: Any) -> str:
+    text = _text(value)
+    date.fromisoformat(f"{text}-01")
+    return text
 
 
 def _text(value: Any) -> str:
