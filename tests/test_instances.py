@@ -841,6 +841,26 @@ def test_init_refuses_a_name_before_it_asks(
 
 
 @pytest.mark.parametrize(
+    "content",
+    [
+        "QBIT_INSTANCES=default,a b\nQBIT_HOST=http://main:1\n",
+        "QBIT_INSTANCES=box\nQBIT_DEFAULT_INSTANCE=nope\n",
+    ],
+    ids=["bad-name", "default-not-listed"],
+)
+def test_a_forced_init_says_nothing_was_written_over_a_broken_list(
+    runner: CliRunner, user_file: Path, wizard: list[str], content: str
+) -> None:
+    user_file.write_text(content)
+
+    result = _init(runner, "--force")
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert "Wrote" not in result.output
+    assert user_file.read_text() == content
+
+
+@pytest.mark.parametrize(
     "variable", ["QBIT_INSTANCES", "QBIT_DEFAULT_INSTANCE"]
 )
 def test_a_list_the_shell_exports_is_not_changed_in_the_file(

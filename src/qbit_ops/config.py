@@ -191,6 +191,7 @@ __all__ = [
     "plan_instance_rename",
     "plan_instance_removal",
     "plan_default_instance",
+    "check_instance_list",
 ]
 
 
@@ -1540,6 +1541,30 @@ def settings_for_a_try(host: str) -> Iterator[None]:
             _files_host, _ignored_from_project, _left_out, _key_note = records
 
 
+def _instance_read(
+    values: dict[str, str | None],
+) -> tuple[InstanceVariables, bool]:
+    """The variables of the instance a file with `values` is read as, and
+    whether it holds several. Raises when its list cannot be read."""
+    listing = _listing(values)
+    _, names = _chosen(listing)
+    several = names.host != HOST_VARIABLE or bool(declared_instances(listing))
+    return names, several
+
+
+def check_instance_list(path: Path, text: str) -> None:
+    """Raise `ConfigError` when the instances listed by `text`, the content
+    of `path`, cannot be read: `keep_other_lines` would leave it as it is."""
+    bindings = parse_stream(StringIO(text))
+    values = _resolved(
+        ((b.key, b.value) for b in bindings if b.key is not None), True
+    )
+    try:
+        _instance_read(values)
+    except (ConfigError, InvalidInputError) as error:
+        raise ConfigError(f"{error} Fix {path} first.") from None
+
+
 def keep_other_lines(
     host: str,
     existing: str,
@@ -1560,12 +1585,8 @@ def keep_other_lines(
     values = _resolved(
         ((b.key, b.value) for b in bindings if b.key is not None), True
     )
-    listing = _listing(values)
     try:
-        _, names = _chosen(listing)
-        several = names.host != HOST_VARIABLE or bool(
-            declared_instances(listing)
-        )
+        names, several = _instance_read(values)
     except (ConfigError, InvalidInputError) as error:
         if warnings is not None:
             warnings.append(f"Nothing was saved. {error}")
