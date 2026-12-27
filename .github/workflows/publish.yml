@@ -271,7 +271,9 @@ jobs:
           brew update-python-resources --install-dependencies \
             --ignore-main-package-cooldown lecoqq/qbit-ops/qbit-ops
           formula=tap/Formula/qbit-ops.rb
-          if ! grep -Fqx '  pypi_packages package_name: "qbit-ops[tui]"' \
+          # The `tui` extra, alone on the line or with packages left out after
+          # it, as `brew style` aligns them.
+          if ! grep -Eq '^  pypi_packages package_name: +"qbit-ops\[tui\]",?$' \
               "$formula" ||
             ! grep -Fqx '  resource "textual" do' "$formula"; then
             echo "::error::The refreshed formula lost the tui extra."

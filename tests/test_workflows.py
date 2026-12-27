@@ -929,6 +929,10 @@ def test_the_resources_are_refreshed_only_for_a_formula_that_moved(
 
 
 TUI_EXTRA = '  pypi_packages package_name: "qbit-ops[tui]"\n'
+TUI_EXTRA_WITH_EXCLUSIONS = (
+    '  pypi_packages package_name:     "qbit-ops[tui]",\n'
+    '                exclude_packages: "pydantic"\n'
+)
 TEXTUAL = '  resource "textual" do\n'
 
 
@@ -936,9 +940,16 @@ TEXTUAL = '  resource "textual" do\n'
     ("refreshed", "brew_status", "passes"),
     [
         (TUI_EXTRA + TEXTUAL, "0", True),
+        (TUI_EXTRA_WITH_EXCLUSIONS + TEXTUAL, "0", True),
         (TUI_EXTRA, "0", False),
+        (TUI_EXTRA_WITH_EXCLUSIONS, "0", False),
         (TEXTUAL, "0", False),
         (TUI_EXTRA.replace("[tui]", "") + TEXTUAL, "0", False),
+        (
+            TUI_EXTRA_WITH_EXCLUSIONS.replace("[tui]", "") + TEXTUAL,
+            "0",
+            False,
+        ),
         (TUI_EXTRA + TEXTUAL, "1", False),
     ],
 )
