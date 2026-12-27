@@ -9,6 +9,7 @@ from typer.core import TyperCommand, TyperGroup
 
 from qbit_core.features.trackers import make_control_characters_visible
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.instance_option import instance_option
 
 # "--help" first: usage errors name the first one.
 HELP_OPTIONS = {"help_option_names": ["--help", "-h"]}
@@ -55,7 +56,13 @@ def _help_then_epilog(
 
 
 class ExamplesCommand(TyperCommand):
-    """A command whose help ends on examples that can be copied."""
+    """A command of the application: its help ends on examples that can be
+    copied, and it takes ``--instance``, unless it declares its own."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if not any(param.name == "instance" for param in self.params):
+            self.params.append(instance_option())
 
     def format_help(self, ctx: Any, formatter: Any) -> None:
         _help_then_epilog(self, super().format_help, ctx, formatter)

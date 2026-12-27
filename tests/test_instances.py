@@ -5,8 +5,11 @@ import sys
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
+import typer
+from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import InvalidInputError
@@ -15,6 +18,9 @@ from qbit_core.instances import (
     instances_from_environment,
     validate_instance_name,
 )
+from qbit_ops import app_services
+from qbit_ops.cli.app import app
+from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.config import (
     ConfigError,
     MissingVariablesError,
@@ -419,3 +425,82 @@ def test_nothing_is_saved_over_a_list_that_cannot_be_read(
 
     assert keep_other_lines("h", existing, "x", warnings=warnings) == existing
     assert len(warnings) == 1
+
+
+# `--instance`, on every command.
+
+
+def _commands(group: Any, path: tuple[str, ...] = ()) -> Iterator[tuple]:
+    for name, command in group.commands.items():
+        if hasattr(command, "commands"):
+            yield from _commands(command, (*path, name))
+        else:
+            yield (*path, name), command
+
+
+_COMMANDS = dict(_commands(typer.main.get_command(app)))
+
+
+@pytest.fixture
+def clients(monkeypatch: pytest.MonkeyPatch) -> list[QbitConfig]:
+    """The configuration of each client a command asked for; none is made."""
+    asked: list[QbitConfig] = []
+
+    def refuse(config: QbitConfig, **_: object) -> None:
+        asked.append(config)
+        raise RuntimeError("no client in this test")
+
+    monkeypatch.setattr(app_services, "_create_qbit_client", refuse)
+    return asked
+
+
+def _said(output: str) -> str:
+    """`output` without the frame and the wrapping of a usage error."""
+    return " ".join(output.replace("│", " ").split())
+
+
+@pytest.mark.parametrize("path", sorted(_COMMANDS), ids=" ".join)
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("nope", "Unknown instance 'nope'; the instances are: default, box."),
+        ("all", "one instance at a time"),
+        ("default,box", "one instance at a time"),
+    ],
+)
+def test_every_command_refuses_an_instance_it_cannot_read(
+    runner: CliRunner,
+    user_file: Path,
+    clients: list[QbitConfig],
+    path: tuple[str, ...],
+    value: str,
+    expected: str,
+) -> None:
+    user_file.write_text(_TWO)
+
+    result = runner.invoke(app, [*path, "--instance", value])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert expected in _said(result.output)
+    assert "main-pass" not in result.output and "box-pass" not in result.output
+    assert clients == []
+
+
+def test_a_command_reads_the_instance_named_then_the_default_one(
+    runner: CliRunner, user_file: Path, clients: list[QbitConfig]
+) -> None:
+    user_file.write_text(_TWO)
+
+    runner.invoke(app, ["connection", "check", "--instance", "box"])
+    runner.invoke(app, ["connection", "check"])
+
+    assert clients == [_BOX, _MAIN]
+
+
+def test_completion_follows_the_default_instance(user_file: Path) -> None:
+    user_file.write_text(_TWO)
+    command = _COMMANDS["connection", "check"]
+
+    command.make_context("check", ["--instance", "box"], resilient_parsing=True)
+
+    assert load_qbit_config() == _MAIN
