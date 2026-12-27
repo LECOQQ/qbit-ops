@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 import pytest
+import qbittorrentapi
 from typer.testing import CliRunner
 
 import qbit_ops.cli.commands.status as status_module
@@ -611,6 +612,41 @@ def test_watch_reconnects_once_after_a_dropped_session(
         if name == "sync_maindata"
     ]
     assert rids == [0, 0], "the kept library is dropped too"
+
+
+@pytest.mark.parametrize("interval", [5.0, LIBRARY_REREAD_SECONDS])
+def test_watch_keeps_its_session_over_a_failed_free_space_read(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    interval: float,
+) -> None:
+    client = _make_client()
+    client.api_version = "2.15.2"
+    client.free_space_at = {"/data": qbittorrentapi.Conflict409Error()}
+    monkeypatch.setattr(
+        error_boundary, "load_qbit_config", lambda: make_config()
+    )
+    build_calls = 0
+
+    def _factory(config: Any) -> FakeQbitClient:
+        nonlocal build_calls
+        build_calls += 1
+        return client
+
+    monkeypatch.setattr(error_boundary, "create_qbit_client", _factory)
+    _stop_after_n_sleeps(monkeypatch, 3)
+
+    result = runner.invoke(
+        app,
+        ["status", "--watch", "--format", "jsonl", "--interval", str(interval)],
+    )
+
+    seen = [
+        (line["connection"]["connected"], line["transfers"]["total"])
+        for line in map(json.loads, result.stdout.splitlines())
+    ]
+    assert seen == [(True, 1)] * 3
+    assert build_calls == 1
 
 
 @pytest.mark.parametrize("second_login_fails", [False, True])

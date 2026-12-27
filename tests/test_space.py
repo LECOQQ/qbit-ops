@@ -8,8 +8,10 @@ import json
 from typing import Any
 
 import pytest
+import qbittorrentapi
 from typer.testing import CliRunner
 
+from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.space import (
     MAX_FREE_SPACE_READS,
     build_space_usage,
@@ -192,6 +194,152 @@ def test_paths_past_the_bound_are_listed_as_unknown() -> None:
 
     assert len(disks) == MAX_FREE_SPACE_READS + 3
     assert [disk.free_bytes for disk in disks[-4:]] == [1, None, None, None]
+
+
+_PATHS = ["/data", "/a", "/b", "/c"]
+_WHERE = {
+    "default": ["default"],
+    "first": ["/a"],
+    "last": ["/c"],
+    "all": ["default", *_PATHS],
+}
+# qBittorrent answered, with an error or with something unreadable.
+_ANSWERED = [
+    qbittorrentapi.InvalidRequest400Error(),
+    qbittorrentapi.NotFound404Error(),
+    qbittorrentapi.Conflict409Error(),
+    qbittorrentapi.InternalServerError500Error(),
+    qbittorrentapi.APIError("Exception during response parsing."),
+]
+_UNANSWERED = [
+    qbittorrentapi.APIConnectionError("Connection Error: reset"),
+    qbittorrentapi.APIConnectionError("Timeout Error: read timed out"),
+    QbitConnectionError("No readable answer to the login."),
+]
+_REFUSED = [
+    qbittorrentapi.Unauthorized401Error(),
+    qbittorrentapi.Forbidden403Error(),
+    QbitAuthenticationError("Authentication to qBittorrent failed."),
+]
+
+
+def _named(error: Exception) -> str:
+    return type(error).__name__
+
+
+def _failing(where: str, error: Exception) -> FakeQbitClient:
+    client = FakeQbitClient(
+        torrents=[
+            _torrent(path[1:], path, "", state="error") for path in _PATHS[1:]
+        ],
+        api_version="2.15.2",
+    )
+    client.free_space_at = dict.fromkeys(_PATHS, 7)
+    for name in _WHERE[where]:
+        if name == "default":
+            client.default_save_path = error
+        else:
+            client.free_space_at[name] = error
+    return client
+
+
+def _status(configure_qbit_backend, client: FakeQbitClient) -> tuple:
+    configure_qbit_backend(client=client)
+    result = CliRunner().invoke(app, ["status", "--format", "json"])
+    payload = json.loads(result.stdout)
+    del payload["generated_at"]
+    disks = {d["save_path"]: d["free_bytes"] for d in payload.pop("disks")}
+    return result.exit_code, payload, disks
+
+
+def _asked_paths(client: FakeQbitClient) -> list[str]:
+    return [
+        kwargs["path"]
+        for name, _, kwargs in client.calls
+        if name == "app_get_free_space_at_path"
+    ]
+
+
+@pytest.mark.parametrize("where", _WHERE)
+@pytest.mark.parametrize("error", _ANSWERED, ids=_named)
+def test_an_error_answer_costs_only_its_own_disk_line(
+    configure_qbit_backend, where: str, error: Exception
+) -> None:
+    healthy = FakeQbitClient(
+        torrents=_failing(where, error).torrents, api_version="2.15.2"
+    )
+    healthy.free_space_at = dict.fromkeys(_PATHS, 7)
+    code, payload, _ = _status(configure_qbit_backend, healthy)
+
+    client = _failing(where, error)
+    failed_code, failed_payload, disks = _status(configure_qbit_backend, client)
+
+    assert (failed_code, failed_payload) == (code, payload)
+    assert (code, payload["transfers"]["total"]) == (2, 3)
+    default = "default" in _WHERE[where]
+    listed = _PATHS[1:] if default else _PATHS
+    assert disks == {
+        path: None if path in _WHERE[where] else 7 for path in listed
+    }
+    assert _asked_paths(client) == listed
+
+
+@pytest.mark.parametrize("where", _WHERE)
+@pytest.mark.parametrize(
+    "error", _UNANSWERED, ids=["connection", "timeout", "login"]
+)
+def test_no_answer_ends_the_reads_and_keeps_the_report(
+    configure_qbit_backend, where: str, error: Exception
+) -> None:
+    client = _failing(where, error)
+
+    code, payload, disks = _status(configure_qbit_backend, client)
+
+    assert (code, payload["transfers"]["total"]) == (2, 3)
+    assert payload["connection"]["connected"] is True
+    asked = {"default": [], "first": _PATHS[:2], "last": _PATHS, "all": []}
+    assert _asked_paths(client) == asked[where]
+    read = asked[where][:-1]
+    listed = _PATHS[1:] if where in ("default", "all") else _PATHS
+    assert disks == {path: 7 if path in read else None for path in listed}
+
+
+@pytest.mark.parametrize("where", _WHERE)
+@pytest.mark.parametrize("error", _REFUSED, ids=_named)
+def test_a_refused_credential_is_never_swallowed(
+    configure_qbit_backend, where: str, error: Exception
+) -> None:
+    client = _failing(where, error)
+
+    code, payload, disks = _status(configure_qbit_backend, client)
+
+    assert (code, disks) == (3, {})
+    assert [a["code"] for a in payload["alerts"]] == ["authentication_failed"]
+
+
+@pytest.mark.parametrize("where", ["default", "first"])
+def test_a_defect_while_reading_free_space_is_raised(where: str) -> None:
+    client = _failing(where, TypeError("a defect"))
+
+    with pytest.raises(TypeError):
+        read_free_space(
+            client,
+            client.torrents,
+            api_version="2.15.2",
+            default_path_free=None,
+        )
+
+
+@pytest.mark.parametrize("error", [*_ANSWERED, *_UNANSWERED], ids=_named)
+def test_an_older_web_api_goes_on_without_its_default_path(
+    error: Exception,
+) -> None:
+    client = FakeQbitClient()
+    client.default_save_path = error
+
+    free = _free(client, "2.11.0")
+
+    assert free == [("/archive", None), ("/data", None), ("/ssd", None)]
 
 
 @pytest.mark.parametrize(

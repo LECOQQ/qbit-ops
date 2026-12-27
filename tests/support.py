@@ -111,8 +111,9 @@ class FakeQbitClient:
         self.free_space = free_space
         # `server_state` keys of Web API 2.16.0, absent until a test sets them.
         self.engine_load: dict[str, Any] = {}
-        self.default_save_path = "/data"
-        self.free_space_at: dict[str, int] = {}
+        # An exception in either of these is raised by the call that reads it.
+        self.default_save_path: str | Exception = "/data"
+        self.free_space_at: Mapping[str, int | Exception] = {}
         self.queueing = queueing
         self.connection_status = connection_status
         self.torrents_add_error = torrents_add_error
@@ -226,11 +227,16 @@ class FakeQbitClient:
 
     def app_default_save_path(self) -> str:
         self._record("app_default_save_path")
+        if isinstance(self.default_save_path, Exception):
+            raise self.default_save_path
         return self.default_save_path
 
     def app_get_free_space_at_path(self, path: str) -> int:
         self._record("app_get_free_space_at_path", path=path)
-        return self.free_space_at.get(path, -1)
+        answer = self.free_space_at.get(path, -1)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     def app_preferences(self) -> dict[str, Any]:
         self._record("app_preferences")

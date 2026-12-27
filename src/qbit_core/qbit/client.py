@@ -55,6 +55,7 @@ __all__ = [
     "classify_recoverable_qbit_failure",
     "create_qbit_client",
     "failure_text",
+    "is_error_answer",
     "is_qbit_error",
     "is_refused_login",
     "is_request_refused",
@@ -326,13 +327,15 @@ def _is_a_page(content: bytes) -> bool:
 def _refuse_unreadable_answer(response: Any, *_: Any, **__: Any) -> Any:
     """Refuse a 200 answer that cannot be what was asked for.
 
-    The library hands any text over as a version, a page such as a proxy's
-    included, and reads any JSON value as a list or an object, an empty one
-    included: no torrents, no trackers, or a library at rest.
+    The library hands any text over as a version or a save path, a page such
+    as a proxy's included, and reads any JSON value as a list or an object,
+    an empty one included: no torrents, no trackers, or a library at rest.
     """
     if response.status_code != 200:
         return response
     path = urlsplit(response.url).path
+    if path.endswith("/app/defaultSavePath") and _is_a_page(response.content):
+        raise qbittorrentapi.APIError(UNREADABLE_ANSWER_MESSAGE)
     if path.endswith(("/app/version", "/app/webapiVersion")):
         if not _A_VERSION.fullmatch(response.content):
             # The library's own error for an answer it cannot read.
@@ -732,6 +735,12 @@ def is_refused_login(error: Exception) -> bool:
     towards a ban.
     """
     return getattr(error, "refused_login", False)
+
+
+def is_error_answer(error: Exception) -> bool:
+    """Return whether qBittorrent answered a request with an HTTP error, as
+    opposed to giving no answer."""
+    return isinstance(error, qbittorrentapi.HTTPError)
 
 
 def is_missing_torrent(error: Exception) -> bool:
