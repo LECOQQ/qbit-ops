@@ -2565,6 +2565,9 @@ def _delete_files_to_dict(plan: BulkTorrentActionPlan) -> dict[str, Any]:
         "selected_bytes": plan.files.selected_bytes,
         "freed_bytes": plan.files.freed_bytes,
         "freed_bytes_is_minimum": plan.files.freed_is_minimum,
+        "kept_bytes": plan.files.kept_bytes,
+        "not_downloaded_bytes": plan.files.not_downloaded_bytes,
+        "counted_once_bytes": plan.files.counted_once_bytes,
         "delete_shared_files": plan.delete_shared_files,
         "shared_files": [
             {
@@ -2649,6 +2652,17 @@ def _print_freed_space(plan: BulkTorrentActionPlan) -> None:
     selected = _format_optional_bytes(files.selected_bytes)
     # The figure the delete is run for stands out; unknown, it does not.
     style = "" if files.freed_bytes is None else "bold cyan"
+    gap = [
+        f"{format_bytes(byte_count)} {reason}"
+        for byte_count, reason in (
+            (files.kept_bytes, "in torrents that keep their files"),
+            (files.not_downloaded_bytes, "not downloaded"),
+            (files.counted_once_bytes, "counted once in shared files"),
+        )
+        if byte_count
+    ]
+    if gap:
+        console.print(literal(f"Not freed: {', '.join(gap)}."))
     console.print(
         Text.assemble(
             "Frees ",

@@ -192,6 +192,7 @@ qbit-ops torrents delete --ratio-min 2 --seeded-for 90d --exclude-tag keep \
 ```
 
 ```text
+Not freed: 4.0 GiB in torrents that keep their files.
 Frees 4.0 GiB of 8.0 GiB selected.
 Hardlinks are not detected: a file linked elsewhere frees no space.
 ```

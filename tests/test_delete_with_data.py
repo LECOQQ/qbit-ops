@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import ast
+import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from qbit_core.features import shared_files
 from qbit_core.features.shared_files import SharedReason
@@ -17,6 +20,7 @@ from qbit_core.features.torrents import (
     plan_bulk_torrent_action,
 )
 from qbit_core.shared.selection import TorrentFilter
+from qbit_ops.cli.app import app
 from tests.support import (
     FakeQbitClient,
     make_torrent,
@@ -958,6 +962,97 @@ def test_an_unknown_selected_size_is_not_added_up() -> None:
     torrents = [_torrent(A, "/data/a", size=None), _torrent(B, "/data/b")]
 
     assert _freed(torrents, A, B)[0] is None
+
+
+def _gap(
+    torrents: list[dict], *selected: str, override: bool = False
+) -> tuple[int | None, int | None, int | None]:
+    """`(kept, not downloaded, counted once)` of a preview."""
+    report = _plan(_client(torrents), *selected, override=override).files
+    assert report is not None
+    return (
+        report.kept_bytes,
+        report.not_downloaded_bytes,
+        report.counted_once_bytes,
+    )
+
+
+def _with_every_gap() -> list[dict]:
+    """A and B are one unfinished download, C seeds the files of D."""
+    return [
+        _torrent(A, "/data/film", size=1000, completed=600),
+        _torrent(B, "/data/film", size=1000, completed=600),
+        _torrent(C, "/data/other", size=3000, completed=3000),
+        _torrent("d" * 40, "/data/other", size=3000, completed=3000),
+    ]
+
+
+def test_the_gap_between_selected_and_freed_is_accounted_for() -> None:
+    torrents = _with_every_gap()
+
+    assert _freed(torrents, A, B, C) == (5000, 600, False)
+    assert _gap(torrents, A, B, C) == (3000, 800, 600)
+    assert _gap(torrents, A, B, C, override=True) == (0, 800, 600)
+
+
+@pytest.mark.parametrize(
+    "unknown",
+    [
+        pytest.param({"completed": None}, id="nothing-counted"),
+        pytest.param({"total_size": 5000}, id="at-least"),
+    ],
+)
+def test_an_uncertain_total_is_explained_by_the_kept_files_alone(
+    unknown: dict,
+) -> None:
+    torrents = [
+        _torrent(A, "/data/film", size=1000, **unknown),
+        _torrent(B, "/data/other", size=3000),
+        _torrent(C, "/data/other", size=3000),
+    ]
+
+    assert _gap(torrents, A, B) == (3000, None, None)
+
+
+def test_a_kept_torrent_of_unknown_size_leaves_the_gap_unknown() -> None:
+    torrents = [
+        _torrent(A, "/data/a", size=1000),
+        _torrent(B, "/data/other", size=None),
+        _torrent(C, "/data/other", size=3000),
+    ]
+
+    assert _gap(torrents, A, B) == (None, None, 0)
+
+
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_the_preview_explains_what_is_not_freed(
+    configure_qbit_backend, output: str
+) -> None:
+    torrents = _with_every_gap()
+    for torrent in torrents[:3]:
+        torrent["category"] = "go"
+    configure_qbit_backend(client=_client(torrents))
+    arguments = ["torrents", "delete", "--category", "go", "--with-data"]
+
+    result = CliRunner().invoke(app, [*arguments, "--format", output])
+
+    assert result.exit_code == 0, result.output
+    if output == "json":
+        payload = json.loads(result.stdout)
+        assert (
+            payload["kept_bytes"],
+            payload["not_downloaded_bytes"],
+            payload["counted_once_bytes"],
+        ) == (3000, 800, 600)
+    else:
+        said = " ".join(result.stdout.split())
+        figures = re.search(r"Not freed: (.+?)\. Frees ", said)
+        assert figures is not None
+        assert re.findall(r"[\d.]+ (?:KiB|B)\b", figures.group(1)) == [
+            "2.9 KiB",
+            "800 B",
+            "600 B",
+        ]
 
 
 def test_each_torrent_alone_frees_its_files_or_nothing() -> None:

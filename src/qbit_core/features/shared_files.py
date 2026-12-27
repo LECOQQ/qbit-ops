@@ -90,6 +90,9 @@ class DeleteFilesReport:
     `pathless` lists the outside torrents without a path when they are
     why files are kept; `read_limit_reached` says files are kept while
     more than `MAX_FILE_LIST_READS` lists were needed.
+
+    `selected_bytes` less `freed_bytes` is `kept_bytes`,
+    `not_downloaded_bytes` and `counted_once_bytes` together.
     """
 
     shared: tuple[SharedFiles, ...] = ()
@@ -98,6 +101,29 @@ class DeleteFilesReport:
     freed_is_minimum: bool = False
     pathless: tuple[TorrentRef, ...] = ()
     read_limit_reached: bool = False
+    # The size of the selected torrents that keep their files.
+    kept_bytes: int | None = 0
+    # What the others hold on disk, each counted whole.
+    deleted_on_disk_bytes: int | None = 0
+
+    @property
+    def counted_once_bytes(self) -> int | None:
+        """What several deleted torrents each hold and is freed once."""
+        on_disk, freed = self.deleted_on_disk_bytes, self.freed_bytes
+        if self.freed_is_minimum or on_disk is None or freed is None:
+            return None
+        return on_disk - freed
+
+    @property
+    def not_downloaded_bytes(self) -> int | None:
+        """What the deleted torrents have yet to download."""
+        selected, kept = self.selected_bytes, self.kept_bytes
+        on_disk = self.deleted_on_disk_bytes
+        if self.freed_is_minimum or self.freed_bytes is None:
+            return None
+        if selected is None or kept is None or on_disk is None:
+            return None
+        return max(selected - kept - on_disk, 0)
 
 
 class UnknownFreed(StrEnum):
@@ -519,6 +545,16 @@ def _freed(
     return total, minimum and total is not None
 
 
+def _sum_all(values: Iterable[int | None]) -> int | None:
+    """The sum, `None` when one of the values is unknown."""
+    total = 0
+    for value in values:
+        if value is None:
+            return None
+        total += value
+    return total
+
+
 def _others(found: Iterable[set[str]], key: str) -> bool:
     return any(len(keys) > 1 or (keys and key not in keys) for keys in found)
 
@@ -637,14 +673,21 @@ def judge_delete_files(
     freed, minimum = _freed(deleted, claims)
     if indistinct and deleted:
         freed, minimum = None, False
-    sizes = [entry.size for entry in selected]
+    kept = (
+        []
+        if delete_shared_files
+        else [entry for entry in selected if entry.key in shared]
+    )
+    all_listed = len(selected) == len(wanted)
     return DeleteFilesReport(
         shared=tuple(shared[key] for key in wanted if key in shared),
         selected_bytes=(
-            None
-            if None in sizes or len(selected) < len(wanted)
-            else sum(size for size in sizes if size is not None)
+            _sum_all(entry.size for entry in selected) if all_listed else None
         ),
+        kept_bytes=(
+            _sum_all(entry.size for entry in kept) if all_listed else None
+        ),
+        deleted_on_disk_bytes=_sum_all(entry.on_disk for entry in deleted),
         freed_bytes=freed,
         freed_is_minimum=minimum,
         pathless=(
