@@ -300,7 +300,7 @@ check-translation: ## qa: Verify README.fr.md names the README.md it translates
 # Zensical runs on its own, like Copier above: nothing in src/ or in the tests
 # imports it, so it stays out of poetry.lock and of the contributor install.
 # renovate: datasource=pypi depName=zensical
-ZENSICAL_VERSION := 0.1.7
+ZENSICAL_VERSION := 0.1.8
 ZENSICAL ?= uvx --from zensical==$(ZENSICAL_VERSION) zensical
 
 site: ## qa: Build the project site from docs/ into site/, failing on a broken link (needs uv and the network once)
