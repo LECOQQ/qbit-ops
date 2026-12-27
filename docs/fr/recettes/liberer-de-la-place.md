@@ -48,6 +48,7 @@ Files kept on disk for 1 torrent(s):
 ubuntu-24.04.3-desktop-amd64.iso
 Those torrents are still removed; only their files stay. Use --delete-shared-files to delete their
 files anyway.
+Not freed: 4.0 GiB in torrents that keep their files.
 Frees 4.0 GiB of 8.0 GiB selected.
 Hardlinks are not detected: a file linked elsewhere frees no space.
 ```

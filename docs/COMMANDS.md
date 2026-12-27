@@ -1177,6 +1177,12 @@ qbit-ops torrents delete --hash abc123 --with-data --no-dry-run --yes
   still being checked. Hardlinks are not detected, and qBittorrent set to
   move deleted files to the trash frees nothing until it is emptied. `--format json` adds `selected_bytes`,
   `freed_bytes` (`null` when unknown) and `freed_bytes_is_minimum`.
+- 🧮 **The gap is explained** on the line before, "Not freed: …": the size
+  of the torrents that keep their files, what the deleted ones have not
+  downloaded, and what they share and is counted once. With "at least" or
+  "an unknown amount", only the kept part is given. `--format json` adds
+  `kept_bytes`, `not_downloaded_bytes` and `counted_once_bytes`, `null`
+  when unknown.
 - ❓ Interactive confirmation states plainly whether data will be kept
   or deleted, so the two outcomes are never confused at the prompt.
 - 📋 The torrents are named before the question and again once they
