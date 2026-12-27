@@ -1,0 +1,593 @@
+"""The first tab: where the library sends and receives, and what waits."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import NamedTuple
+
+from qbit_core.features.status import StatusSnapshot
+from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_ops import __version__
+from qbit_ops.tui.canvas.atlas import load_atlas
+from qbit_ops.tui.canvas.camera import Camera
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
+from qbit_ops.tui.canvas.colours import Colour, eased, mix
+from qbit_ops.tui.canvas.figures import (
+    counted,
+    plural,
+    ratio,
+    short_rate,
+    time_left,
+)
+from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
+from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.globe import STEP, Sphere
+from qbit_ops.tui.canvas.pages.overview_data import (
+    Disk,
+    OverviewData,
+    Severity,
+    read_overview,
+)
+from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL, Page, Stage
+from qbit_ops.tui.canvas.strokes import bar, draw_name, figure, wave
+from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
+from qbit_ops.tui.formatting import visible
+
+#: The rate that fills the graph of a quiet library.
+_QUIET_RATE = 256 * 1024
+#: Seconds without a measure after which the last rates are not current.
+_RATES_HOLD = 5
+_LOW_SPACE = 0.9
+_FADE = 0.6
+
+_NEEDS, _ARRIVING, _LIBRARY, _DISKS = 3, 13, 20, 27
+
+
+class _Entry(NamedTuple):
+    """One thing the right column opens, and the lines it takes."""
+
+    section: str
+    top: int
+    lines: int
+    press: Callable[[], object]
+
+
+@dataclass(frozen=True)
+class _Layout:
+    """Where everything goes: the globe takes the room the columns leave.
+
+    `left` and `right` are the widths of the two columns, `wave` the
+    lines of each half of the graph, `listed` the countries in view.
+    """
+
+    width: int
+    height: int
+    left: int
+    right: int
+    wave: int
+    listed: int
+
+    @classmethod
+    def of(cls, width: int, height: int) -> _Layout:
+        more = max(0, width - 120)
+        wave_rows = 2 + (height >= 44) + (height >= 54)
+        return cls(
+            width=width,
+            height=height,
+            left=24 + min(16, more // 5),
+            right=26 + min(14, more // 6),
+            wave=wave_rows,
+            listed=max(8, height - 24 - 2 * wave_rows),
+        )
+
+    @property
+    def countries_top(self) -> int:
+        return 13 + 2 * self.wave
+
+    @property
+    def right_start(self) -> int:
+        return self.width - 2 - self.right
+
+    def sphere(self) -> Sphere:
+        start, end = self.left + 5, self.width - 3 - self.right
+        inside = 2 * (self.height - 4)
+        radius = min(end - start - 1.5, inside - 6.5, 112)
+        return Sphere(radius, start + end, inside + 8, load_atlas())
+
+
+class OverviewPage(Page):
+    title = "Overview"
+    shows_peers = True
+    keys = (
+        ("Choose a Country", "↑ ↓"),
+        ("Turn the Globe", "← →"),
+        ("Next Section", "tab"),
+        ("Previous Section", "shift tab"),
+        ("Open", "enter"),
+        ("Back to the Traffic", "esc"),
+    )
+
+    def __init__(self, stage: Stage) -> None:
+        super().__init__(stage)
+        self._world = load_atlas()
+        self._camera = Camera(self._world, calm=stage.calm)
+        self._flow = Flow(calm=stage.calm)
+        self._layout = _Layout.of(120, 36)
+        self._sphere = self._layout.sphere()
+        self._age = 0.0
+        self._told_at: float | None = None
+        self._chosen_at = 0.0
+        self._status: StatusSnapshot | None = None
+        self._data = OverviewData()
+        self._order: list[str] = []
+        self._line: int | None = None
+        self._grabbed: tuple[int, int] | None = None
+        self._dragged = False
+        self._moved_at = 0.0
+
+    # -- time --------------------------------------------------------------
+
+    def advance(self, dt: float) -> None:
+        self._age += dt
+        state = self.stage.state
+        if state.status is not None and state.status is not self._status:
+            self._status = state.status
+            self._data = read_overview(state, self.stage.controller.library)
+            if self._told_at is None:
+                self._told_at = self._age
+        self._flow.advance(dt, state.peer_traffic)
+        self._camera.advance(dt, self._flow.traffic())
+        self._rank_countries()
+
+    def _rank_countries(self) -> None:
+        countries, chosen = self._flow.countries, self._camera.country
+        if chosen is not None and chosen not in countries:
+            self._camera.choose(chosen := None)
+        ranked = sorted(
+            countries,
+            key=lambda code: (-self._camera.share_of(code), code),
+        )
+        if chosen is not None:
+            # The list holds still under the cursor: newcomers go last.
+            kept = [code for code in self._order if code in countries]
+            ranked = kept + [code for code in ranked if code not in kept]
+        self._order = ranked
+
+    def pace(self) -> float:
+        told = self._told_at
+        if (
+            self._age < 2
+            or self._flow.appearing
+            or self._camera.busy
+            or (told is not None and self._age - told < 2.5)
+            or self._age - self._chosen_at < 0.5
+        ):
+            return MOVING
+        if self._flow.moving:
+            return DRIFTING
+        if self._camera.calm:
+            return STILL
+        return max(MOVING, min(STILL, self._camera.seconds_to_next(STEP)))
+
+    def _since(self, moment: float | None, delay: float = 0.0) -> float:
+        """How far something has appeared, `delay` seconds after `moment`."""
+        if moment is None:
+            return 0.0
+        if self.stage.calm:
+            return 1.0
+        return (self._age - moment - delay) / _FADE
+
+    # -- the image -----------------------------------------------------------
+
+    def draw(self, frame: Frame) -> list[Zone]:
+        layout = _Layout.of(frame.width, frame.height)
+        if layout != self._layout:
+            self._layout, self._sphere = layout, layout.sphere()
+        age = 60.0 if self.stage.calm else self._age
+        camera = self._camera
+        self._sphere.draw(
+            frame,
+            camera.latitude,
+            camera.longitude,
+            self._flow.glows(camera.country),
+            daylight=round(12 * eased((age - 0.1) / 1.6)) / 12,
+        )
+        draw_name(frame, 2, 3, age)
+        version = __version__
+        frame.write_right(30, 6, version, frame.palette.faint)
+        frame.appear(30 - len(version), 6, len(version), 1, (age - 1.2) / _FADE)
+        self._draw_rates(frame)
+        self._draw_countries(frame)
+        if self._camera.country:
+            self._draw_country(frame, self._camera.country)
+            return []
+        return self._draw_right(frame)
+
+    def _draw_rates(self, frame: Frame) -> None:
+        history = self.stage.state.rate_history
+        rates = [
+            None if up is None or down is None else (float(up), float(down))
+            for up, down in zip(history.uploads, history.downloads, strict=True)
+        ]
+        if rates and rates[-1] is None:
+            rates.pop()  # asked this very second
+        if not any(rates):
+            return
+        palette = frame.palette
+        now = next(filter(None, reversed(rates[-_RATES_HOLD:])), None)
+        for y, sign, way, label, ramp in (
+            (8, "↑", 0, "upload", palette.upload),
+            (9, "↓", 1, "download", palette.download),
+        ):
+            frame.write(2, y, sign, ramp[1])
+            frame.write(16, y, label, palette.faint)
+            if now is None:
+                frame.write(4, y, "unknown", palette.faint)
+                continue
+            number, _, unit = format_byte_rate(int(now[way])).partition(" ")
+            end = frame.write(4, y, f"{number:>5}", ramp[1], bold=True)
+            frame.write(end + 1, y, unit, palette.faint)
+        if self._data.limited:
+            said = "Alternative limits are on"
+            frame.write(
+                2, 10, clipped(said, self._layout.left), palette.warning
+            )
+        wave(
+            frame,
+            2,
+            11,
+            self._layout.left,
+            rates,
+            rows=self._layout.wave,
+            floor=_QUIET_RATE,
+        )
+
+    def _draw_countries(self, frame: Frame) -> None:
+        layout, palette = self._layout, frame.palette
+        top, end = layout.countries_top, 2 + layout.left
+        flows = [
+            self._flow.countries[code]
+            for code in self._order
+            if code in self._flow.countries
+        ]
+        state = self.stage.state
+        traffic = state.peer_traffic
+        if traffic is None:
+            if state.peers_unread:
+                said = "Peers could not be read"
+                frame.write(2, top, said, palette.faint)
+            return
+        if not flows:
+            self._draw_no_country(frame, top, traffic.unplaced_peers)
+            return
+        after = frame.write(2, top, counted(len(flows)))
+        word = "country" if len(flows) == 1 else "countries"
+        frame.write(after + 1, top, word, palette.faint)
+        peers = plural(sum(flow.peers for flow in flows), "peer")
+        figure(frame, end, top, peers, palette.text)
+
+        chosen = self._camera.country
+        first = 0
+        if chosen in self._order:
+            first = max(0, self._order.index(chosen) - layout.listed + 1)
+        peak = max(_QUIET_RATE, max(flow.total for flow in flows))
+        shown = flows[first : first + layout.listed]
+        for y, flow in enumerate(shown, start=top + 2):
+            self._draw_country_row(frame, y, flow, flow.code == chosen, peak)
+        rest = len(flows) - first - len(shown)
+        if rest > 0:
+            said = f"+{rest} more"
+            frame.write(2, top + 2 + len(shown), said, palette.faint)
+
+    def _draw_no_country(self, frame: Frame, top: int, unplaced: int) -> None:
+        palette = frame.palette
+        if unplaced:
+            frame.write(2, top, plural(unplaced, "peer"), palette.soft)
+            said = "from no known country"
+            frame.write(2, top + 1, said, palette.faint)
+        else:
+            frame.write(2, top, "No peer connected", palette.faint)
+
+    def _draw_country_row(
+        self, frame: Frame, y: int, flow: CountryFlow, chosen: bool, peak: float
+    ) -> None:
+        palette, end = frame.palette, 2 + self._layout.left
+        if chosen:
+            frame.write(0, y, "▎")
+        name = clipped(self._world.name(flow.code), end - 12)
+        ink = palette.text if chosen else palette.soft
+        frame.write(2, y, name, ink, bold=chosen)
+        for column, rate, ramp in (
+            (end - 5, flow.sent, palette.upload),
+            (end, flow.received, palette.download),
+        ):
+            glow = 0.35 + 0.65 * strength(rate, peak)
+            ink = ramp[1] if chosen else mix(palette.faint, ramp[1], glow)
+            frame.write_right(column, y, short_rate(rate), ink, bold=chosen)
+        frame.appear(2, y, self._layout.left, 1, flow.reveal)
+
+    # -- the right column ------------------------------------------------
+
+    def _entries(self) -> list[_Entry]:
+        data, stage = self._data, self.stage
+        torrents = lambda: stage.go_to("Torrents")  # noqa: E731
+        found = [
+            _Entry("Needs you", _NEEDS + 2 + 2 * k, 2, torrents)
+            for k in range(len(data.attention))
+        ]
+        found += [
+            _Entry("Arriving", _ARRIVING + 2 + 2 * k, 2, torrents)
+            for k in range(len(data.arrivals))
+        ]
+        found.append(_Entry("Library", _LIBRARY, 6, self._open_statistics))
+        if data.disks:
+            found.append(
+                _Entry("Disks", _DISKS, 6, lambda: stage.go_to("Space"))
+            )
+        return found
+
+    def _cursor(self, entries: Sequence[_Entry]) -> int | None:
+        """The entry under the cursor, which is a line of the screen: what
+        was there may be gone, and the nearest one takes its place."""
+        line = self._line
+        if line is None:
+            return None
+        return min(
+            range(len(entries)), key=lambda k: abs(entries[k].top - line)
+        )
+
+    def _open_statistics(self) -> None:
+        self.stage.show(StatisticsWindow(self.stage))
+
+    def _draw_right(self, frame: Frame) -> list[Zone]:
+        told = self._told_at
+        if told is None:
+            return []
+        layout, entries = self._layout, self._entries()
+        cursor = self._cursor(entries)
+        here = entries[cursor] if cursor is not None else None
+        x = layout.right_start
+        for number, (top, draw) in enumerate(
+            (
+                (_NEEDS, self._draw_attention),
+                (_ARRIVING, self._draw_arrivals),
+                (_LIBRARY, self._draw_library),
+                (_DISKS, self._draw_disks),
+            )
+        ):
+            draw(frame, x, top, here.top if here else None)
+            part = self._since(told, 0.3 * number)
+            frame.appear(x, top, layout.right, 10 if top == _NEEDS else 7, part)
+        if here is not None:
+            frame.write(x - 2, here.top, "▎")
+        return [
+            Zone(x - 2, one.top, frame.width, one.top + one.lines, one.press)
+            for one in entries
+        ]
+
+    def _draw_attention(
+        self, frame: Frame, x: int, top: int, here: int | None
+    ) -> None:
+        palette = frame.palette
+        frame.write(x, top, "Needs you", palette.faint)
+        if not self._data.attention:
+            frame.write(x, top + 2, "nothing", palette.soft)
+        for number, one in enumerate(self._data.attention):
+            y = top + 2 + 2 * number
+            ink = palette.warning
+            if one.severity is Severity.ERROR:
+                ink = palette.error
+            frame.write(x, y, one.severity.value, ink, bold=True)
+            frame.write(x + 2, y, one.title, bold=y == here)
+            frame.write(x + 2, y + 1, one.detail, palette.faint)
+
+    def _draw_arrivals(
+        self, frame: Frame, x: int, top: int, here: int | None
+    ) -> None:
+        palette, width = frame.palette, self._layout.right
+        frame.write(x, top, "Arriving", palette.faint)
+        if not self._data.arrivals:
+            frame.write(x, top + 2, "nothing", palette.soft)
+        for number, one in enumerate(self._data.arrivals):
+            y = top + 2 + 2 * number
+            start = figure(
+                frame, x + width, y, time_left(one.seconds_left), palette.text
+            )
+            ink = palette.text if y == here else palette.soft
+            name = clipped(one.name, start - x - 1)
+            frame.write(x, y, name, ink, bold=y == here)
+            bar(frame, x, y + 1, width, one.progress, palette.download)
+
+    def _draw_library(
+        self, frame: Frame, x: int, top: int, here: int | None
+    ) -> None:
+        palette, data = frame.palette, self._data
+        end = x + self._layout.right
+        self._draw_title(frame, x, top, "Library", here)
+        said = f"{counted(data.seeding)} of {counted(data.torrents)}"
+        frame.write(x, top + 2, "Seeding", palette.soft)
+        frame.write_right(end, top + 2, said)
+        for y, label, amount, ink in (
+            (top + 3, "Sent", data.sent_bytes, palette.upload[1]),
+            (top + 4, "Received", data.received_bytes, palette.download[1]),
+        ):
+            frame.write(x, y, label, palette.soft)
+            figure(frame, end, y, format_bytes(amount), ink)
+        frame.write(x, top + 5, "Ratio", palette.soft)
+        frame.write_right(end, top + 5, ratio(data.ratio))
+
+    def _draw_disks(
+        self, frame: Frame, x: int, top: int, here: int | None
+    ) -> None:
+        if not self._data.disks:
+            return
+        self._draw_title(frame, x, top, "Disks", here)
+        for number, disk in enumerate(self._data.disks[:2]):
+            self._draw_disk(frame, x, top + 2 + 2 * number, disk)
+
+    def _draw_disk(self, frame: Frame, x: int, y: int, disk: Disk) -> None:
+        palette, width = frame.palette, self._layout.right
+        low = disk.used is not None and disk.used > _LOW_SPACE
+        ink = palette.warning if low else palette.text
+        frame.write(x, y, disk.label, palette.soft)
+        figure(
+            frame, x + width, y, f"{format_bytes(disk.free_bytes)} free", ink
+        )
+        if disk.used is not None:
+            ramp = (palette.faint, palette.soft, palette.text)
+            if low:
+                dim = mix(palette.background, palette.warning, 0.5)
+                ramp = (dim, palette.warning, palette.warning)
+            bar(frame, x, y + 1, width, disk.used, ramp)
+
+    def _draw_title(
+        self, frame: Frame, x: int, y: int, text: str, here: int | None
+    ) -> None:
+        ink: Colour = frame.palette.text if y == here else frame.palette.faint
+        frame.write(x, y, text, ink, bold=y == here)
+
+    def _draw_country(self, frame: Frame, code: str) -> None:
+        """The chosen country, in place of the right column."""
+        layout, palette = self._layout, frame.palette
+        flow = self._flow.countries[code]
+        traffic = self.stage.state.peer_traffic
+        read = {one.code: one for one in traffic.countries} if traffic else {}
+        torrents = read[code].torrents if code in read else ()
+        x, end = layout.right_start, layout.width - 2
+        frame.write(
+            x, 3, clipped(self._world.name(code), layout.right), bold=True
+        )
+        peers, count = plural(flow.peers, "peer"), len(torrents)
+        said = f"{peers}, {plural(count, 'torrent')}"
+        frame.write(x, 4, said, palette.faint)
+        y = 6
+        for sign, rate, ramp in (
+            ("↑", flow.sent, palette.upload),
+            ("↓", flow.received, palette.download),
+        ):
+            if rate >= 1:
+                number, _, unit = format_byte_rate(int(rate)).partition(" ")
+                after = frame.write(x, y, sign, ramp[1]) + 1
+                after = frame.write(after, y, number, ramp[1], bold=True) + 1
+                frame.write(after, y, unit, palette.faint)
+                y += 1
+        if y == 6:
+            frame.write(x, y, "Nothing moving", palette.faint)
+        frame.write(x, 9, "Torrents", palette.faint)
+        names = {
+            torrent.hash: torrent.name
+            for torrent in self.stage.controller.library
+        }
+        for line, one in enumerate(torrents[: layout.height - 15], start=11):
+            sends = one.upload_rate >= one.download_rate
+            rate = one.upload_rate if sends else one.download_rate
+            ramp = palette.upload if sends else palette.download
+            said = short_rate(rate)
+            frame.write_right(end, line, said, ramp[1])
+            name = visible(names.get(one.torrent_hash, "unknown"))
+            room = layout.right - len(said) - 1
+            ink = palette.soft if rate else palette.faint
+            frame.write(x, line, clipped(name, room), ink)
+        part = 1.0 if self.stage.calm else (self._age - self._chosen_at) / 0.35
+        frame.appear(x, 3, layout.right, layout.height - 6, part)
+
+    # -- keys and pointer --------------------------------------------------
+
+    def hints(self) -> Sequence[Hint | None]:
+        camera = self._camera
+        inside = self._line is not None
+        away = camera.country or camera.by_hand or inside
+        return (
+            Hint("↑↓", "Move" if inside else "Country"),
+            Hint("←→", "Turn"),
+            Hint(BOTH_TABS, "Section"),
+            *([Hint("enter", "Open")] if inside else ()),
+            *([Hint("esc", "Back")] if away else ()),
+            None,
+            Hint("?", "Help"),
+            Hint("q", "Quit"),
+        )
+
+    def press_key(self, key: str) -> bool:
+        if key in ("left", "right"):
+            self._camera.turn(1 if key == "right" else -1)
+        elif key in ("up", "down"):
+            self._move(1 if key == "down" else -1)
+        elif key in ("tab", "shift+tab"):
+            self._change_section(1 if key == "tab" else -1)
+        elif key == "enter" and self._line is not None:
+            entries = self._entries()
+            entries[self._cursor(entries) or 0].press()
+        elif key == "escape":
+            self._line = None
+            self._camera.follow_traffic()
+        else:
+            return False
+        return True
+
+    def _move(self, step: int) -> None:
+        entries = self._entries()
+        cursor = self._cursor(entries)
+        if cursor is not None:
+            cursor = max(0, min(len(entries) - 1, cursor + step))
+            self._line = entries[cursor].top
+            return
+        if not self._order:
+            return
+        chosen = self._camera.country
+        if chosen in self._order:
+            number = (self._order.index(chosen) + step) % len(self._order)
+        else:
+            number = 0 if step > 0 else len(self._order) - 1
+        self._choose(self._order[number])
+
+    def _choose(self, code: str | None) -> None:
+        if code != self._camera.country:
+            self._chosen_at = self._age
+        self._camera.choose(code)
+
+    def _change_section(self, step: int) -> None:
+        """From the countries to each section of the right column, around."""
+        if self._told_at is None:
+            return
+        entries = self._entries()
+        names = ["", *dict.fromkeys(entry.section for entry in entries)]
+        cursor = self._cursor(entries)
+        here = entries[cursor].section if cursor is not None else ""
+        name = names[(names.index(here) + step) % len(names)]
+        self._line = next(
+            (entry.top for entry in entries if entry.section == name), None
+        )
+        self._camera.follow_traffic()
+
+    def grab(self, x: int, y: int) -> bool:
+        if not self._sphere.holds(x):
+            return False
+        self._grabbed, self._dragged = (x, y), False
+        self._moved_at = self.stage.now
+        self._camera.grab()
+        return True
+
+    def drag(self, x: int, y: int) -> None:
+        if self._grabbed is None or (x, y) == self._grabbed:
+            return
+        dx, dy = x - self._grabbed[0], y - self._grabbed[1]
+        elapsed = self.stage.now - self._moved_at
+        self._camera.drag(2 * dx, 4 * dy, self._sphere.radius, elapsed)
+        self._grabbed, self._dragged = (x, y), True
+        self._moved_at = self.stage.now
+
+    def release(self, x: int, y: int) -> None:
+        if self._grabbed is None:
+            return
+        self._grabbed = None
+        if self._dragged:
+            self._camera.release(still=self.stage.now - self._moved_at > 0.12)
+            return
+        here = self._sphere.countries_at(
+            x, y, self._camera.latitude, self._camera.longitude
+        )
+        self._line = None
+        active = (code for code in here if code in self._flow.countries)
+        self._choose(next(active, None))

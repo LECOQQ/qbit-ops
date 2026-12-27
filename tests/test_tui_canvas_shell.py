@@ -1,0 +1,672 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import pytest
+
+from qbit_core.features.status import TransferRates
+from qbit_ops.tui.canvas.frame import Frame, width_of
+from qbit_ops.tui.canvas.pages.overview_data import Severity, read_overview
+from qbit_ops.tui.canvas.palettes import PALETTES
+from qbit_ops.tui.canvas.shell import MIN_HEIGHT, MIN_WIDTH, Shell
+from qbit_ops.tui.canvas.stage import STILL
+from qbit_ops.tui.canvas.windows.star import StarWindow, has_browser
+from qbit_ops.tui.formatting import visible
+from tests.canvas_library import (
+    TRAFFIC,
+    library_client,
+    read_again,
+    screen,
+    shell_on,
+    torrent,
+    wait,
+)
+
+pytestmark = pytest.mark.tui
+
+SIZES = [(120, 36), (140, 40), (190, 52), (260, 80)]
+WINDOWS = {"statistics": "i", "theme": "t", "star": "*", "help": "?"}
+
+
+@pytest.fixture
+def shell() -> Shell:
+    return shell_on(library_client())
+
+
+def _find(shell: Shell, text: str) -> tuple[int, int]:
+    """Where `text` is on screen, to click it."""
+    for row, line in enumerate(screen(shell).split("\n")):
+        if text in line:
+            return line.index(text), row
+    raise AssertionError(f"{text!r} is not on screen")
+
+
+def _click(shell: Shell, text: str) -> None:
+    x, y = _find(shell, text)
+    shell.press(x, y)
+    shell.release(x, y)
+
+
+def _colours(frame: Frame) -> list[tuple[object, ...]]:
+    return [tuple(cell) for row in frame.rows for cell in row]
+
+
+# -- the image ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("keys", ["", *"2345", *WINDOWS.values()])
+def test_every_image_keeps_its_shape(
+    shell: Shell, size: tuple[int, int], keys: str
+) -> None:
+    for key in keys:
+        shell.press_key(key)
+    wait(shell, 1)
+
+    frame = shell.draw(*size)
+
+    assert (len(frame.rows), {len(row) for row in frame.rows}) == (
+        size[1],
+        {size[0]},
+    )
+    for line in frame.text().split("\n"):
+        assert width_of(line) <= size[0]
+
+
+def test_the_overview_says_what_the_library_does(shell: Shell) -> None:
+    said = screen(shell)
+
+    for expected in (
+        "seedbox.example",
+        "4 countries",
+        "United States",
+        "1 download stalled",
+        "example-1.iso",
+        "2 of 5",
+        "3.00",
+    ):
+        assert expected in said
+    assert said.index("example-1.iso") < said.index("example-2.iso")
+
+
+@pytest.mark.parametrize("size", [(119, 60), (200, 35), (20, 5), (1, 1)])
+def test_a_window_too_small_says_the_size_it_needs(
+    shell: Shell, size: tuple[int, int]
+) -> None:
+    said = screen(shell, *size)
+
+    assert said.strip()
+    if size[0] > 60:
+        assert f"{MIN_WIDTH} x {MIN_HEIGHT}" in said
+
+
+def test_the_servers_text_brings_no_control_character() -> None:
+    hostile = "\x1b[2J\x1b]52;c;ZXZpbA==\x07\r\n\x9b31m\u202eevil"
+    client = library_client(
+        torrents=[
+            {
+                **torrent(k, state="downloading", progress=0.5, dlspeed=9),
+                "name": hostile,
+                "category": hostile,
+            }
+            for k in (1, 2, 4)
+        ]
+    )
+    shell = shell_on(client)
+
+    shown = visible(hostile)[:6]
+    assert shown.isprintable()
+    for key in ("", "i"):
+        shell.press_key(key)
+        wait(shell, 1)
+        frame = shell.draw(120, 36)
+        assert shown in frame.text()
+        for cell in (cell for row in frame.rows for cell in row):
+            assert cell.glyph == "" or cell.glyph.isprintable()
+
+
+# -- keys --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("key", "title"),
+    [
+        ("2", "Torrents"),
+        ("é", "Torrents"),
+        ("5", "History"),
+        ("(", "History"),
+        ("shift+left", "History"),
+        ("shift+right", "Torrents"),
+    ],
+)
+def test_a_tab_opens_from_any_keyboard(
+    shell: Shell, key: str, title: str
+) -> None:
+    shell.press_key(key)
+
+    assert shell.page.title == title
+
+
+@pytest.mark.parametrize("window", ["", "?"])
+@pytest.mark.parametrize("key", ["²", "½", "0", "6", "9", "f2", "ß"])
+def test_a_key_without_a_meaning_changes_nothing(
+    shell: Shell, window: str, key: str
+) -> None:
+    for opened in window:
+        shell.press_key(opened)
+    before = shell.stage.window
+
+    shell.press_key(key)
+
+    assert shell.page.title == "Overview"
+    assert shell.stage.window is before
+
+
+def _announced(shell: Shell) -> list[str]:
+    window = shell.stage.window
+    hints = window.hints() if window else shell.page.hints()
+    return [hint.key for hint in hints if hint]
+
+
+_SPELLED = {
+    "↑↓": ("up", "down"),
+    "←→": ("left", "right"),
+    "tab/shift tab": ("tab", "shift+tab"),
+    "esc": ("escape",),
+}
+
+
+@pytest.mark.parametrize("opened", ["", *"2345", *WINDOWS.values()])
+def test_every_key_the_footer_announces_does_something(opened: str) -> None:
+    def fresh() -> Shell:
+        shell = shell_on(library_client())
+        if opened:
+            shell.press_key(opened)
+            wait(shell, 1)
+        return shell
+
+    announced = _announced(fresh())
+    assert announced
+    for hint in announced:
+        for key in _SPELLED.get(hint, (hint,)):
+            shell = fresh()
+            before = _colours(shell.draw(120, 36))
+            shell.press_key(key)
+            after = _colours(shell.draw(120, 36))
+            assert shell.finished or before != after, (opened, key)
+
+
+@pytest.mark.parametrize("key", WINDOWS.values())
+@pytest.mark.parametrize("way_out", ["escape", "enter"])
+def test_a_window_closes(shell: Shell, key: str, way_out: str) -> None:
+    shell.press_key(key)
+    assert shell.stage.window is not None
+    if isinstance(shell.stage.window, StarWindow) and way_out == "enter":
+        return
+
+    shell.press_key(way_out)
+
+    assert shell.stage.window is None
+
+
+def test_choosing_a_country_shows_its_torrents(shell: Shell) -> None:
+    shell.press_key("down")
+    wait(shell, 3)
+    said = screen(shell)
+    assert "1 peer, 1 torrent" in said
+    assert "example-4.iso" in said
+
+    shell.press_key("escape")
+    wait(shell, 1)
+    assert "Needs you" in screen(shell)
+
+
+def test_every_country_can_be_reached(shell: Shell) -> None:
+    seen = set()
+    for _ in TRAFFIC:
+        shell.press_key("down")
+        wait(shell, 1)
+        seen.add(screen(shell).split("\n")[3][-28:].strip())
+
+    assert seen == {"United States", "France", "Netherlands", "Japan"}
+
+
+@pytest.mark.parametrize(
+    ("code", "said"), [("RE", "Réunion"), ("GP", "Guadeloupe"), ("EU", "EU")]
+)
+def test_a_place_the_map_does_not_draw_can_be_chosen(
+    code: str, said: str
+) -> None:
+    client = library_client()
+    client.peers_by_hash = {
+        f"{4:040x}": [{"country_code": code, "up_speed": 9000, "dl_speed": 0}]
+    }
+    shell = shell_on(client)
+
+    shell.press_key("down")
+    wait(shell, 1)
+
+    assert said in screen(shell).split("\n")[3]
+    assert "1 country" in screen(shell)
+    assert "1 peer," in screen(shell)
+
+
+def test_a_country_that_arrives_joins_the_list_under_the_cursor() -> None:
+    client = library_client()
+    shell = shell_on(client)
+    shell.press_key("down")
+    client.peers_by_hash[f"{4:040x}"].append(
+        {"country_code": "de", "up_speed": 9_000_000, "dl_speed": 0}
+    )
+    read_again(shell)
+    wait(shell, 2)
+
+    said = screen(shell)
+    assert said.index("United States") < said.index("Germany")
+
+    shell.press_key("up")
+    wait(shell, 1)
+    assert "Germany" in screen(shell).split("\n")[3]
+
+
+def test_the_cursor_survives_the_end_of_what_it_was_on() -> None:
+    client = library_client()
+    shell = shell_on(client)
+    shell.press_key("shift+tab")
+    client.torrents, client.free_space = [torrent(9)], -1
+    read_again(shell)
+    shell.advance(shell.stage.now + 0.05)
+
+    shell.press_key("enter")
+    assert "Statistics" in screen(shell)
+
+    shell.press_key("enter")
+    shell.press_key("tab")
+    assert "Needs you" in screen(shell)
+
+
+def test_a_section_opens_what_it_is_about(shell: Shell) -> None:
+    for _ in range(3):
+        shell.press_key("tab")
+    shell.press_key("enter")
+
+    assert "Statistics" in screen(shell)
+
+
+# -- themes ------------------------------------------------------------------
+
+
+def test_a_theme_is_tried_then_kept_or_given_back() -> None:
+    kept: list[str] = []
+    shell = shell_on(
+        library_client(),
+        theme="Dusk",
+        keep_theme=lambda name: kept.append(name) is None,
+    )
+
+    shell.press_key("t")
+    shell.press_key("down")
+    tried = shell.stage.palette.name
+    assert tried != "Dusk"
+    shell.press_key("escape")
+    assert shell.stage.palette.name == "Dusk"
+    assert kept == []
+
+    shell.press_key("t")
+    shell.press_key("down")
+    shell.press_key("enter")
+    assert shell.stage.palette.name == tried
+    assert kept == [tried]
+
+
+def test_a_theme_that_cannot_be_kept_is_said_for_a_moment() -> None:
+    shell = shell_on(library_client(), keep_theme=lambda name: False)
+
+    for key in ("t", "down", "enter"):
+        shell.press_key(key)
+
+    assert "could not be saved" in screen(shell)
+    wait(shell, 7)
+    assert "could not be saved" not in screen(shell)
+
+
+def test_a_theme_that_no_longer_exists_is_no_obstacle() -> None:
+    shell = shell_on(library_client(), theme="Gone")
+
+    assert shell.stage.palette.name in PALETTES
+
+
+# -- the pointer -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "reached"),
+    [
+        ("Trackers", lambda shell: shell.page.title == "Trackers"),
+        ("Theme", lambda shell: shell.stage.window is not None),
+        ("Library", lambda shell: shell.stage.window is not None),
+        ("Quit", lambda shell: shell.finished),
+    ],
+)
+def test_what_is_written_can_be_clicked(
+    shell: Shell, text: str, reached: Callable[[Shell], bool]
+) -> None:
+    screen(shell)
+
+    _click(shell, text)
+
+    assert reached(shell)
+
+
+def test_a_window_keeps_the_click_from_the_page(shell: Shell) -> None:
+    shell.press_key("i")
+    wait(shell, 1)
+    _click(shell, "Trackers")
+    assert shell.page.title == "Overview"
+
+    _click(shell, "Done")
+    assert shell.stage.window is None
+
+
+def test_the_globe_turns_under_the_pointer(shell: Shell) -> None:
+    before = screen(shell)
+    shell.press(60, 18)
+    shell.drag(75, 18)
+    shell.release(75, 18)
+
+    assert screen(shell) != before
+    assert "Needs you" in screen(shell)
+
+
+def test_a_globe_let_go_from_another_tab_goes_back_to_the_traffic(
+    shell: Shell,
+) -> None:
+    shell.press(60, 18)
+    shell.drag(75, 18)
+    shell.press_key("2")
+    shell.release(75, 18)
+    shell.press_key("1")
+    assert "esc" in _announced(shell)
+
+    wait(shell, 8)
+
+    assert "esc" not in _announced(shell)
+
+
+def test_the_country_in_the_middle_can_be_clicked(shell: Shell) -> None:
+    shell.press_key("down")
+    wait(shell, 8)
+    chosen = screen(shell).split("\n")[3][-28:].strip()
+    shell.press_key("escape")
+
+    shell.press(60, 18)
+    shell.release(60, 18)
+    wait(shell, 1)
+
+    assert screen(shell).split("\n")[3][-28:].strip() == chosen
+
+
+# -- what needs someone ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({"torrents": [torrent(1)]}, []),
+        ({"torrents": [torrent(1, state="error")]}, [Severity.ERROR]),
+        ({"torrents": [torrent(1, state="missingFiles")]}, [Severity.ERROR]),
+        ({"torrents": [torrent(1, state="stalledDL")]}, [Severity.WARNING]),
+        (
+            {"torrents": [torrent(1)], "connection_status": "firewalled"},
+            [Severity.WARNING],
+        ),
+        (
+            {"torrents": [torrent(1)], "connection_status": "disconnected"},
+            [Severity.ERROR],
+        ),
+        (
+            {
+                "torrents": [
+                    torrent(1, state="stalledDL"),
+                    torrent(2, state="error"),
+                ]
+            },
+            [Severity.ERROR, Severity.WARNING],
+        ),
+    ],
+)
+def test_only_what_is_wrong_needs_someone(
+    settings: dict[str, object], expected: list[Severity]
+) -> None:
+    controller = shell_on(library_client(**settings)).stage.controller
+
+    data = read_overview(controller.state, controller.library)
+
+    assert [one.severity for one in data.attention] == expected
+
+
+@pytest.mark.parametrize(
+    ("seeds", "alone"),
+    [
+        ([0], "nobody seeds it"),
+        ([0, 0], "nobody seeds them"),
+        ([0, 4], "nobody seeds 1 of them"),
+        ([4], "seeds do not answer"),
+        ([None], "nothing arrives"),
+    ],
+)
+def test_nobody_seeds_is_said_only_when_it_is_known(
+    seeds: list[int | None], alone: str
+) -> None:
+    client = library_client(
+        torrents=[
+            torrent(
+                k,
+                state="stalledDL",
+                num_seeds=count,
+                num_complete=-1 if count is None else count,
+            )
+            for k, count in enumerate(seeds)
+        ]
+    )
+
+    assert alone in screen(shell_on(client))
+
+
+def test_the_ratio_is_that_of_the_two_figures_above_it() -> None:
+    controller = shell_on(library_client()).stage.controller
+
+    data = read_overview(controller.state, controller.library)
+
+    assert data.ratio == data.sent_bytes / data.received_bytes == 3
+
+
+def test_an_empty_library_is_not_one_nobody_read() -> None:
+    def said(**fields: bool) -> str:
+        shell = shell_on(library_client(torrents=[]), **fields)
+        shell.press_key("i")
+        wait(shell, 1)
+        return screen(shell)
+
+    assert "Nothing read" in said(read=False)
+    assert "Nothing read" not in said()
+
+
+def test_an_instance_nobody_can_reach_is_not_shown_as_healthy() -> None:
+    def colour(status: str) -> object:
+        shell = shell_on(library_client(connection_status=status))
+        row = shell.draw(120, 36).rows[0]
+        return next(cell.ink for cell in row if cell.glyph == "●")
+
+    assert colour("connected") != colour("firewalled")
+
+
+def test_a_free_space_the_server_does_not_know_is_not_shown() -> None:
+    assert "Main disk" in screen(shell_on(library_client()))
+    assert "Main disk" not in screen(shell_on(library_client(free_space=-1)))
+
+
+# -- when qBittorrent does not answer ----------------------------------------
+
+
+def test_a_lost_instance_is_said_and_the_last_page_stays(
+    shell: Shell, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = shell.stage.controller._client
+    assert client is not None
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(client, "sync_maindata", fail)
+    shell.stage.controller.refresh()
+    wait(shell, 1)
+    lost = screen(shell)
+    assert "×" in lost.split("\n")[0]
+    assert "example-1.iso" in lost
+
+    monkeypatch.undo()
+    shell.stage.controller.refresh()
+    wait(shell, 1)
+    assert "×" not in screen(shell).split("\n")[0]
+
+
+def test_nothing_is_said_before_the_first_answer() -> None:
+    said = screen(shell_on(library_client(), read=False))
+
+    assert "Needs you" not in said
+    assert "country" not in said
+
+
+def test_a_library_without_peers_says_so() -> None:
+    client = library_client()
+    client.peers_by_hash.clear()
+
+    assert "No peer connected" in screen(shell_on(client))
+
+
+def test_peers_without_a_country_are_explained() -> None:
+    client = library_client()
+    client.peers_by_hash = {
+        f"{4:040x}": [{"country_code": "", "up_speed": 5, "dl_speed": 0}]
+    }
+
+    said = screen(shell_on(client))
+    assert "1 peer" in said
+    assert "no known country" in said
+
+
+# -- rest --------------------------------------------------------------------
+
+
+def test_without_animation_two_images_are_the_same() -> None:
+    shell = shell_on(library_client(), calm=True)
+    before = _colours(shell.draw(120, 36))
+
+    wait(shell, 5)
+
+    assert _colours(shell.draw(120, 36)) == before
+    assert shell.pace() >= 1
+
+
+def test_a_reading_changes_only_what_it_brings() -> None:
+    def right_column() -> list[str]:
+        return [line[92:] for line in screen(shell).split("\n")[2:34]]
+
+    client = library_client()
+    shell = shell_on(client)
+    before = right_column()
+
+    read_again(shell)
+    wait(shell, 1)
+    assert right_column() == before
+
+    client.torrents = client.torrents[:-1]
+    read_again(shell)
+    wait(shell, 1)
+    changed = [
+        line
+        for line, was in zip(right_column(), before, strict=True)
+        if line != was
+    ]
+    assert len(changed) == 1 and "1 of 4" in changed[0]
+
+
+def test_a_page_at_rest_is_given_all_the_time_that_went_by(
+    shell: Shell, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[float] = []
+    monkeypatch.setattr(shell.page, "advance", given.append)
+
+    shell.advance(shell.stage.now + STILL)
+    shell.advance(shell.stage.now + 3600)
+
+    assert given[0] == pytest.approx(STILL)
+    assert given[1] < 5
+
+
+def test_a_rate_no_longer_measured_is_not_shown_as_the_current_one(
+    shell: Shell,
+) -> None:
+    controller = shell.stage.controller
+
+    def second(rate: int | None) -> str:
+        tick = controller.open_rate_slot()
+        if rate is not None:
+            controller.settle_rate_sample(tick, TransferRates(0, rate))
+        return "\n".join(line[:26] for line in screen(shell).split("\n"))
+
+    assert "7.0 MiB/s" in second(7 * 1024**2)
+    assert "7.0 MiB/s" in second(None)
+    for _ in range(6):
+        said = second(None)
+    assert "7.0 MiB/s" not in said
+    assert "unknown" in said
+
+
+# -- the star ----------------------------------------------------------------
+
+
+def _star(shell: Shell, *, local: bool, opens: bool = True) -> list[str]:
+    opened: list[str] = []
+
+    def browse(address: str) -> bool:
+        opened.append(address)
+        return opens
+
+    window = StarWindow(shell.stage, local=local, browse=browse)
+    shell.stage.show(window)
+    shell.press_key("enter")
+    wait(shell, 1)
+    return opened
+
+
+def test_the_star_opens_the_repository(shell: Shell) -> None:
+    assert _star(shell, local=True) == ["https://github.com/LECOQQ/qbit-ops"]
+    assert shell.stage.window is None
+
+
+def test_a_browser_that_does_not_open_is_said(shell: Shell) -> None:
+    _star(shell, local=True, opens=False)
+
+    assert "copy the address" in screen(shell)
+
+
+def test_no_browser_opens_on_a_distant_machine(shell: Shell) -> None:
+    assert _star(shell, local=False) == []
+    assert "copy the address" in screen(shell)
+
+
+@pytest.mark.parametrize(
+    ("environ", "platform", "expected"),
+    [
+        ({"SSH_CONNECTION": "1"}, "darwin", False),
+        ({}, "darwin", True),
+        ({}, "linux", False),
+        ({"DISPLAY": ":0"}, "linux", True),
+    ],
+)
+def test_where_a_browser_would_show(
+    environ: dict[str, str], platform: str, expected: bool
+) -> None:
+    assert has_browser(environ, platform) is expected

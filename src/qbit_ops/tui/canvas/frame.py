@@ -1,0 +1,204 @@
+"""One image of the TUI: a grid of cells, and what changed between two."""
+
+from __future__ import annotations
+
+from typing import NamedTuple
+
+from rich.cells import get_character_cell_size
+
+from qbit_ops.tui.canvas.colours import Colour, mix, stepped
+from qbit_ops.tui.canvas.palettes import Palette
+
+#: Two changed cells this close are sent together: naming a second region
+#: costs the terminal more than repeating the few cells between them.
+_GAP = 6
+
+
+class Cell(NamedTuple):
+    """`glyph` is empty in the second cell of a wide character."""
+
+    glyph: str
+    ink: Colour
+    bold: bool
+    paper: Colour
+
+
+class Span(NamedTuple):
+    row: int
+    start: int
+    end: int
+
+
+def width_of(text: str) -> int:
+    return sum(map(get_character_cell_size, text))
+
+
+def clipped(text: str, width: int) -> str:
+    """`text` within `width` cells, an ellipsis saying it was cut."""
+    if width_of(text) <= width:
+        return text
+    kept, used = "", 1
+    for character in text:
+        used += get_character_cell_size(character)
+        if used > width:
+            break
+        kept += character
+    return f"{kept.rstrip()}…" if width > 0 else ""
+
+
+class Frame:
+    """A grid to draw into. What falls outside of it is dropped."""
+
+    def __init__(self, width: int, height: int, palette: Palette) -> None:
+        self.width = width
+        self.height = height
+        self.palette = palette
+        self.blank = Cell(" ", palette.text, False, palette.background)
+        self.rows = [[self.blank] * width for _ in range(height)]
+        self._wide_rows: set[int] = set()
+
+    def write(
+        self,
+        x: int,
+        y: int,
+        text: str,
+        ink: Colour | None = None,
+        *,
+        bold: bool = False,
+    ) -> int:
+        """Write `text` over the paper already there. Returns the column
+        that follows it.
+
+        `text` holds no control character: a page passes what the server
+        sent through `formatting.visible` first.
+        """
+        ink = ink or self.palette.text
+        row = self.rows[y] if 0 <= y < self.height else None
+        for character in text:
+            size = get_character_cell_size(character)
+            if row is not None and size and 0 <= x <= self.width - size:
+                row[x] = Cell(character, ink, bold, row[x].paper)
+                if size == 2:
+                    row[x + 1] = Cell("", ink, bold, row[x + 1].paper)
+                    self._wide_rows.add(y)
+            x += size
+        return x
+
+    def write_right(
+        self,
+        end: int,
+        y: int,
+        text: str,
+        ink: Colour | None = None,
+        *,
+        bold: bool = False,
+    ) -> int:
+        """Write `text` so that it stops before column `end`. Returns the
+        column where it starts."""
+        start = end - width_of(text)
+        self.write(start, y, text, ink, bold=bold)
+        return start
+
+    def write_centred(
+        self,
+        x: int,
+        y: int,
+        width: int,
+        text: str,
+        ink: Colour | None = None,
+        *,
+        bold: bool = False,
+    ) -> int:
+        start = x + (width - width_of(text)) // 2
+        self.write(start, y, text, ink, bold=bold)
+        return start
+
+    def put(self, x: int, y: int, glyph: str, ink: Colour) -> None:
+        """One narrow character, the fast way."""
+        if 0 <= y < self.height and 0 <= x < self.width:
+            row = self.rows[y]
+            row[x] = Cell(glyph, ink, False, row[x].paper)
+
+    def paint(self, x: int, y: int, width: int, paper: Colour) -> None:
+        """Change the paper of a run of cells, and keep what they say."""
+        row = self.rows[y]
+        for column in range(max(0, x), min(self.width, x + width)):
+            row[column] = row[column]._replace(paper=paper)
+
+    def clear(self, x: int, y: int, width: int, height: int) -> None:
+        for row in self.rows[max(0, y) : y + height]:
+            for column in range(max(0, x), min(self.width, x + width)):
+                row[column] = self.blank
+
+    def appear(
+        self, x: int, y: int, width: int, height: int, part: float
+    ) -> None:
+        """Let a block come out of the background: hidden at 0, whole at 1."""
+        strength = stepped(part)
+        if strength < 1:
+            self.recede(x, y, width, height, 1 - strength)
+
+    def recede(
+        self, x: int, y: int, width: int, height: int, part: float
+    ) -> None:
+        """Push a block back by `part`, its paper left as it is."""
+        for row in self.rows[max(0, y) : y + height]:
+            for column in range(max(0, x), min(self.width, x + width)):
+                cell = row[column]
+                if cell.glyph != " ":
+                    row[column] = cell._replace(
+                        ink=mix(cell.ink, self.palette.background, part)
+                    )
+
+    def close(self) -> None:
+        """Blank the halves of wide characters that something drawn over
+        left alone: a row would no longer be as wide as the others."""
+        for number in self._wide_rows:
+            row = self.rows[number]
+            for column, cell in enumerate(row):
+                before = row[column - 1].glyph if column else ""
+                after = row[column + 1].glyph if column + 1 < len(row) else " "
+                orphan = not cell.glyph and width_of(before) != 2
+                cut = width_of(cell.glyph) == 2 and after
+                if orphan or cut:
+                    row[column] = cell._replace(glyph=" ")
+
+    def text(self) -> str:
+        """What the image says, colours aside."""
+        return "\n".join(
+            "".join(cell.glyph for cell in row).rstrip() for row in self.rows
+        )
+
+
+def changes(before: Frame | None, after: Frame) -> list[Span]:
+    """The runs of cells to send again, `before` being on screen."""
+    if before is None or (before.width, before.height) != (
+        after.width,
+        after.height,
+    ):
+        return [Span(row, 0, after.width) for row in range(after.height)]
+    spans: list[Span] = []
+    for number, (old, new) in enumerate(
+        zip(before.rows, after.rows, strict=True)
+    ):
+        if old != new:
+            spans.extend(_row_changes(number, old, new))
+    return spans
+
+
+def _row_changes(number: int, old: list[Cell], new: list[Cell]) -> list[Span]:
+    spans: list[Span] = []
+    for column, (was, now) in enumerate(zip(old, new, strict=True)):
+        if was == now:
+            continue
+        # A wide character is sent whole, the one it replaces included.
+        start, end = column, column + 1
+        if not (was.glyph and now.glyph):
+            start -= 1
+        if end < len(new) and not (old[end].glyph and new[end].glyph):
+            end += 1
+        if spans and start - spans[-1].end <= _GAP:
+            spans[-1] = spans[-1]._replace(end=max(end, spans[-1].end))
+        else:
+            spans.append(Span(number, start, end))
+    return spans

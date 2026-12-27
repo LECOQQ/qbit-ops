@@ -31,6 +31,7 @@ qbit_ops/
 ├── cli/        # Typer commands, Rich rendering, exit handling
 ├── mcp/        # bounded tools for an agent, read-only by default
 ├── tui/        # Textual app, widgets, modals, theme, stylesheet
+├── tui_preferences.py  # what the TUI remembers, never a connection value
 ├── config.py   # .env/environment loading -> qbit_core.config.QbitConfig
 └── app_services.py  # create_qbit_client() env wrapper + TUI refresh glue
 ```
@@ -182,6 +183,35 @@ in `theme.py`.
 
 `scripts/tui_wireframe.py --inventory` measures the result -- see
 [Development](DEVELOPMENT.md).
+
+### 🌍 The next TUI
+
+`qbit_ops/tui/canvas/` replaces the current TUI once it does everything
+that one does. Until then `qbit-ops tui --canvas` opens it, an option the
+help does not list.
+
+```text
+canvas/app.py      # the Textual application: timers and workers
+canvas/screen.py   # its only widget: sends the cells that changed
+canvas/shell.py    # tabs, footer, windows, a lost connection
+canvas/pages/      # one module per tab
+canvas/windows/    # what opens above a page
+canvas/globe.py    # the globe; camera.py turns it, flow.py lights it
+canvas/frame.py    # the grid of cells everything draws into
+```
+
+- Only `app.py` and `screen.py` know Textual. A page draws into a `Frame`
+  from the state, so a test reads an image without a terminal.
+- A page tells how long its image holds (`pace()`), and nothing is drawn
+  before.
+- Text from the server goes through `formatting.visible` before it is
+  drawn.
+- After each refresh, and only if the page on screen shows them, the peers
+  of the 24 busiest torrents are read, one call each; no call starts after
+  1.5 seconds. A peer is reduced to its country and its rates as it is
+  read: `qbit_core.features.peers` keeps no address.
+- `canvas/data/` is the map, built by `scripts/build_world_map.py` from
+  Natural Earth, which is in the public domain.
 
 ### 🧵 TUI workers
 

@@ -1,0 +1,111 @@
+"""Every key: those of the tab one is on, then those of everywhere."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from qbit_ops import __version__
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
+from qbit_ops.tui.canvas.colours import across
+from qbit_ops.tui.canvas.frame import Frame
+from qbit_ops.tui.canvas.stage import Page, Stage
+from qbit_ops.tui.canvas.window import Window
+from qbit_ops.tui.canvas.windows.star import REPOSITORY
+
+EVERYWHERE: tuple[tuple[str, str] | None, ...] = (
+    ("Switch Tabs", "1 to 5"),
+    ("Tab Before, After", "shift ← →"),
+    None,
+    ("Statistics", "i"),
+    ("Theme", "t"),
+    ("Star on GitHub", "*"),
+    ("Help", "?"),
+    ("Quit", "q"),
+)
+_GUTTER = 8
+
+
+class HelpWindow(Window):
+    """As tall for one tab as for another, so that nothing jumps."""
+
+    width = 74
+
+    def __init__(
+        self, stage: Stage, pages: Sequence[Page], current: int
+    ) -> None:
+        super().__init__(stage)
+        self._pages = pages
+        self._shown = current
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        palette = frame.palette
+        self.title(frame, x, y, width, "Keyboard Shortcuts")
+        left, half = x + 5, (width - 10 - _GUTTER) // 2
+        right = left + half + _GUTTER
+        self._draw_tabs(frame, left, y + 2)
+        frame.write(left, y + 5, "On This Tab", palette.faint)
+        frame.write(right, y + 5, "Everywhere", palette.faint)
+        self._draw_keys(frame, left, y + 7, half, self._pages[self._shown].keys)
+        self._draw_keys(frame, right, y + 7, half, EVERYWHERE)
+        lists = [EVERYWHERE, *(page.keys for page in self._pages)]
+        bottom = y + 8 + max(map(len, lists))
+        end = frame.write(left, bottom + 1, "qbit-ops ", palette.faint)
+        end = frame.write(end, bottom + 1, __version__, palette.faint)
+        frame.write(end + 3, bottom + 1, REPOSITORY, palette.faint)
+        return self.buttons(
+            frame, x + 2, bottom, width - 4, ("Done", self.stage.close)
+        )
+
+    def _draw_tabs(self, frame: Frame, x: int, y: int) -> None:
+        palette = frame.palette
+        for number, page in enumerate(self._pages):
+            chosen = number == self._shown
+            ink = palette.text if chosen else palette.faint
+            end = frame.write(x, y, page.title, ink, bold=chosen)
+            if chosen:
+                for column in range(x, end):
+                    part = (column - x) / (end - x)
+                    frame.put(column, y + 1, "━", across(palette.brand, part))
+            self.zones.append(
+                Zone(
+                    x - 1,
+                    y,
+                    end + 1,
+                    y + 2,
+                    lambda number=number: self._show(number),
+                )
+            )
+            x = end + 3
+
+    def _draw_keys(
+        self,
+        frame: Frame,
+        x: int,
+        y: int,
+        width: int,
+        keys: Sequence[tuple[str, str] | None],
+    ) -> None:
+        for row, entry in enumerate(keys, start=y):
+            if entry:
+                does, key = entry
+                frame.write(x, row, does, frame.palette.soft)
+                frame.write_right(x + width, row, key, bold=True)
+
+    def _show(self, number: int) -> None:
+        self._shown = number % len(self._pages)
+
+    def hints(self) -> Sequence[Hint | None]:
+        return (Hint(BOTH_TABS, "Other Tabs"), Hint("enter", "Done"))
+
+    def press_key(self, key: str) -> bool:
+        if key in ("right", "tab"):
+            self._show(self._shown + 1)
+        elif key in ("left", "shift+tab"):
+            self._show(self._shown - 1)
+        elif key.isdecimal() and 1 <= int(key) <= len(self._pages):
+            self._show(int(key) - 1)
+        elif key in ("enter", "escape", "?"):
+            self.stage.close()
+        else:
+            return False
+        return True
