@@ -889,6 +889,18 @@ def build_status_renderable(
         rate_rows["Disk read latency"] = f"{latency / 1000:.1f} ms"
     parts.append(_build_summary_table(transfer_rows, title="Transfers"))
     parts.append(_build_summary_table(rate_rows, title="Rates"))
+
+    # Above the disks: their list can be taller than a watched screen.
+    # Without a connection, `status` has already written the failure to
+    # stderr; a watch writes nothing there.
+    if snapshot.alerts and (snapshot.connected or watch is not None):
+        parts.append("")
+        parts.append("[bold]Alerts[/bold]")
+        for alert in snapshot.alerts:
+            parts.append(Text.assemble("  ", literal(alert.message)))
+        if snapshot.disks:
+            parts.append("")
+
     if snapshot.disks:
         disk_rows = {
             disk.path: (
@@ -901,14 +913,6 @@ def build_status_renderable(
         parts.append(
             _build_summary_table(disk_rows, title="Disks", path_labels=True)
         )
-
-    # Without a connection, `status` has already written the failure to
-    # stderr; a watch writes nothing there.
-    if snapshot.alerts and (snapshot.connected or watch is not None):
-        parts.append("")
-        parts.append("[bold]Alerts[/bold]")
-        for alert in snapshot.alerts:
-            parts.append(Text.assemble("  ", literal(alert.message)))
 
     return Group(*parts)
 
