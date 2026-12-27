@@ -1,4 +1,4 @@
-<!-- translates: README.md 63ecd314901d -->
+<!-- translates: README.md 1137fdc71383 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -203,6 +203,7 @@ exemples dans le [README anglais](https://github.com/LECOQQ/qbit-ops/blob/main/R
 - ❔ **L'inconnu ne correspond jamais.** Une valeur que qBittorrent n'a pas remontée n'élargit jamais une sélection.
 - 🔒 **Des sorties masquées.** Les URL d'annonce des trackers restent masquées dans la sortie normale ; l'hôte du tracker s'affiche tel quel.
 - ✅ **Des résultats honnêtes.** qbit-ops rapporte ce qui a été soumis ou observé, pas ce qu'il ne peut pas prouver.
+- ↩️ **Annulation.** `qbit-ops undo` remet ce qu'un changement de la CLI ou de la TUI a modifié. Une suppression ne s'annule pas, et son aperçu le dit.
 
 ## 🧭 En quoi `qbit-ops` est-il différent ?
 

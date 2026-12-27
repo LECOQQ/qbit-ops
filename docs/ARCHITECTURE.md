@@ -32,6 +32,7 @@ qbit_ops/
 ├── mcp/        # bounded tools for an agent, read-only by default
 ├── tui/        # Textual app, widgets, modals, theme, stylesheet
 ├── tui_preferences.py  # what the TUI remembers, never a connection value
+├── changes_store.py    # the journal of applied changes, read by `undo`
 ├── config.py   # .env/environment loading -> qbit_core.config.QbitConfig
 └── app_services.py  # create_qbit_client() env wrapper + TUI refresh glue
 ```
@@ -123,6 +124,13 @@ preview, log, or summary.
 Around this, `shared/execution.py` decides whether a plan previews,
 prompts, applies, or is refused (dry-run by default), and the TUI adds
 a refresh after APPLY.
+
+APPLY goes through `changes_store.record_and_apply`, from `run_mutation`
+in the CLI and `apply_bulk_plan` in the TUI; the MCP server does not. It
+reads the values the plan alters (`features/undo.py`) and writes them
+before the first mutation call, so a killed process leaves them. A
+change that fails or is interrupted keeps only what it did alter. A
+journal that cannot be written never stops the change.
 
 A TUI preview runs SELECT again: its plan is built from a complete
 `torrents_info()` read taken for it, never from the listing the screen

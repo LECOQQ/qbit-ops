@@ -22,6 +22,7 @@ qbit-ops
 ├── doctor
 ├── version
 ├── tui
+├── undo
 ├── connection check
 ├── backup
 │   ├── export
@@ -288,6 +289,7 @@ Machine-readable output contains only serialized data on stdout and no ANSI deco
 | `backup export` | ✅ | ✅ | ✅ | -- |
 | `backup diff` | ✅ | ✅ | ✅ | -- |
 | `backup restore` | ✅ | ✅ | -- | -- |
+| `undo` | ✅ | ✅ | -- | -- |
 | `explain torrent` | ✅ | ✅ | ✅ | -- |
 | `explain tracker` | ✅ | ✅ | ✅ | -- |
 
@@ -1077,6 +1079,27 @@ run without `--tracker` to replace the old key in all of them.
 - 🔌 `init` is not one of them: it writes qbit-ops' own configuration
   file, never the instance. No selector, nothing to preview, and
   `--force` already guards the single file it touches.
+
+## ↩️ Undoing a change
+
+```bash
+qbit-ops undo --list              # the recorded changes, latest first
+qbit-ops undo                     # preview: what the latest change would get back
+qbit-ops undo --no-dry-run        # put it back, after a confirmation
+qbit-ops undo 3f9c1a2b            # preview the change with this ID
+```
+
+Every change that the CLI or the TUI applies is recorded. A change made through the MCP server or another client is not, and neither is a reannounce, which alters no value.
+
+- ↩️ **What comes back:** paused, started or forced, category, tags, per-torrent speed limits, and trackers added, removed or replaced, including what `backup restore` added.
+- ⛔ **What does not:** a deletion, added or imported torrents, a passkey rotation and an undo. Categories and download rules that a restore creates stay.
+- 🔑 A tracker URL is recorded only as a bare announce address (`https://host/announce`, `udp://host:port`). Any other may hold a passkey: it is not written, the preview of the change says so, and `undo` does not restore it.
+- 🧷 A value changed since the change is left as it is and named, as is a torrent that is no longer there. Tracker tiers come back; the order within one tier may not, as qBittorrent does not keep it.
+- 🎯 Without an ID, `undo` takes the latest change of this instance that was not undone yet. When that one cannot be undone, it says why and stops: it never takes an older one in its place.
+- 🔁 A change is undone once. When an undo fails part way, run it again to restore the rest.
+- ⚠️ Restoring a category may move files under Automatic Torrent Management.
+- 🗂️ The record is one owner-only file per change in `$XDG_STATE_HOME/qbit-ops/changes/` (`~/.local/state` by default), the latest 200 changes and 4 MiB at most. It holds torrent names, category, tag and limit values and keyless tracker addresses; no password and not the address of the instance. In a name, category or tag, what reads as an address or a `passkey:` key is left out; a key on its own is not recognized. A record that cannot be written is said, and the change is applied anyway.
+- 🚦 Exit code `0` for a preview, an undo, nothing left to restore or a change already undone; `1` for a change that cannot be undone or read, one of another instance, or a failure; `2` when there is no change to undo, no change with this ID, or no recorded value to restore.
 
 ## 🗑️ Deleting torrents
 
