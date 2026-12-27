@@ -40,6 +40,7 @@ from qbit_core.shared.torrent_states import (
 )
 
 __all__ = [
+    "EngineLoad",
     "Health",
     "InstanceStats",
     "LIBRARY_REREAD_SECONDS",
@@ -56,6 +57,7 @@ __all__ = [
     "collect_library_delta",
     "collect_status_snapshot",
     "collect_watched_status",
+    "read_engine_load",
     "read_server_versions",
     "read_status_glance",
     "read_transfer_rates",
@@ -141,7 +143,7 @@ class InstanceStats:
 
 
 # The only keys a kept `server_state` holds, whatever else a server sends:
-# the instance stats' and the status's session figure.
+# the instance stats' and the status's session and load figures.
 _SERVER_STATE_KEYS = (
     "alltime_dl",
     "alltime_ul",
@@ -151,13 +153,45 @@ _SERVER_STATE_KEYS = (
     "dl_rate_limit",
     "free_space_on_disk",
     "global_ratio",
+    "queued_tracker_announces",
     "queueing",
+    "request_latency",
     "total_peer_connections",
     "total_wasted_session",
     "up_info_data",
     "up_rate_limit",
     "use_alt_speed_limits",
 )
+
+
+@dataclass(frozen=True)
+class EngineLoad:
+    """What waits on qBittorrent's trackers and disks, from Web API 2.16.0.
+
+    `None` when unreported.
+    - `queued_tracker_announces`: HTTP tracker announces waiting for a
+      connection slot.
+    - `request_latency_microseconds`: libtorrent's moving average of the
+      time to read from disk a block a peer asked for.
+    """
+
+    queued_tracker_announces: int | None = None
+    request_latency_microseconds: int | None = None
+
+
+def read_engine_load(server_state: Any) -> EngineLoad:
+    """`EngineLoad` from `sync_maindata()`'s `server_state`, zero API calls
+    itself. A negative value is unknown."""
+    queued = get_optional_int(server_state, "queued_tracker_announces")
+    latency = get_optional_int(server_state, "request_latency")
+    return EngineLoad(
+        queued_tracker_announces=(
+            None if queued is None or queued < 0 else queued
+        ),
+        request_latency_microseconds=(
+            None if latency is None or latency < 0 else latency
+        ),
+    )
 
 
 def build_instance_stats_from_server_state(
@@ -428,6 +462,8 @@ class StatusSnapshot:
     total_wasted_session: int | None = None
     # Empty where the collector does not read free space.
     disks: tuple[DiskFreeSpace, ...] = ()
+    # Only the synced library's `server_state` carries it.
+    load: EngineLoad = EngineLoad()
 
 
 def collect_status_snapshot(
@@ -564,7 +600,8 @@ def collect_watched_status(
             library.server.server_state, "free_space_on_disk"
         ),
     )
-    return replace(snapshot, disks=disks), library
+    load = read_engine_load(library.server.server_state)
+    return replace(snapshot, disks=disks, load=load), library
 
 
 def build_status_snapshot_from_data(
@@ -704,6 +741,7 @@ def snapshot_to_json_dict(snapshot: StatusSnapshot) -> dict[str, Any]:
         "transfers": _measured_values(snapshot, snapshot.counts),
         "rates": _measured_values(snapshot, snapshot.rates),
         "session": {"total_wasted_session": snapshot.total_wasted_session},
+        "load": asdict(snapshot.load),
         "disks": [
             {"save_path": disk.path, "free_bytes": disk.free_bytes}
             for disk in snapshot.disks
@@ -751,6 +789,9 @@ def snapshot_to_csv_rows(
             "" if wasted is None else str(wasted),
         )
     )
+
+    for name, value in asdict(snapshot.load).items():
+        rows.append(("load", name, "" if value is None else str(value)))
 
     for disk in snapshot.disks:
         free = "" if disk.free_bytes is None else str(disk.free_bytes)

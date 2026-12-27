@@ -109,6 +109,8 @@ class FakeQbitClient:
         self.upload_rate_limit = upload_rate_limit
         self.alt_speed_limits = alt_speed_limits
         self.free_space = free_space
+        # `server_state` keys of Web API 2.16.0, absent until a test sets them.
+        self.engine_load: dict[str, Any] = {}
         self.default_save_path = "/data"
         self.free_space_at: dict[str, int] = {}
         self.queueing = queueing
@@ -288,6 +290,7 @@ class FakeQbitClient:
             "connection_status": self.connection_status,
             "dl_info_speed": self.download_speed,
             "up_info_speed": self.upload_speed,
+            **self.engine_load,
         }
         if self.session_wasted is None:
             del full_state["total_wasted_session"]

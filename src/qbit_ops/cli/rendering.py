@@ -880,6 +880,13 @@ def build_status_renderable(
         # Nothing was read: the zeros of the model are not measures.
         transfer_rows = dict.fromkeys(transfer_rows, "unavailable")
         rate_rows = dict.fromkeys(rate_rows, "unavailable")
+    # Shown only when reported: before Web API 2.16.0 there is nothing to show.
+    queued = snapshot.load.queued_tracker_announces
+    if queued is not None:
+        rate_rows["Tracker announces queued"] = str(queued)
+    latency = snapshot.load.request_latency_microseconds
+    if latency is not None:
+        rate_rows["Disk read latency"] = f"{latency / 1000:.1f} ms"
     parts.append(_build_summary_table(transfer_rows, title="Transfers"))
     parts.append(_build_summary_table(rate_rows, title="Rates"))
     if snapshot.disks:

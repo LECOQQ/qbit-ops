@@ -106,6 +106,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         LIBRARY_REREAD_SECONDS LibraryCache collect_library_delta
         collect_watched_status read_server_versions read_transfer_rates
         StatusGlance UnreadableStatusError read_status_glance
+        EngineLoad read_engine_load
     """,
     "qbit_core.features.torrent_import": """
         AddOutcome AddSource TorrentAddPlan TorrentImportError

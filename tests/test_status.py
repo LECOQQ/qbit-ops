@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from qbit_core.features.status import (
     LIBRARY_REREAD_SECONDS,
+    EngineLoad,
     Health,
     ServerStateCache,
     StatusAlert,
@@ -531,6 +532,21 @@ def test_collect_instance_stats_delta_merges_a_partial_update() -> None:
     assert second_stats.all_time_downloaded_bytes == 10
     assert second_stats.all_time_uploaded_bytes == 20
     assert second_stats.all_time_ratio == pytest.approx(2.00)
+
+
+def test_the_engine_load_outlives_a_delta_that_omits_it() -> None:
+    client = FakeQbitClient()
+    client.engine_load = {
+        "queued_tracker_announces": 3,
+        "request_latency": 12500,
+    }
+    first, cache = collect_watched_status(client)
+
+    client.engine_load = {**client.engine_load, "request_latency": 900}
+    second, _ = collect_watched_status(client, cache=cache)
+
+    assert first.load == EngineLoad(3, 12500)
+    assert second.load == EngineLoad(3, 900)
 
 
 def test_collect_instance_stats_delta_reuses_a_stale_cache() -> None:

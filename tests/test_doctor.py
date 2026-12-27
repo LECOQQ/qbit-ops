@@ -604,6 +604,77 @@ def test_client_creation_and_bounded_calls() -> None:
     assert client.torrents_trackers_calls == 0
 
 
+def _engine_load_report(client: FakeQbitClient) -> Any:
+    return collect_doctor_report(
+        config=EMBEDDED_CREDENTIALS_CONFIG,
+        config_error=None,
+        connection_outcome=ConnectionOutcome.OK,
+        connection_error=None,
+        client=client,
+    )
+
+
+@pytest.mark.parametrize(
+    ("api_version", "served", "status", "reads"),
+    [
+        ("2.15.2", {"request_latency": 12500}, None, 0),
+        ("unreadable", {"request_latency": 12500}, None, 0),
+        ("2.16.0", {"request_latency": 12500}, CheckStatus.PASS, 1),
+        ("2.16.2", {"queued_tracker_announces": 0}, CheckStatus.PASS, 1),
+        ("2.16.0", {}, CheckStatus.SKIPPED, 1),
+    ],
+    ids=["before", "no-version", "latency", "queue", "unreported"],
+)
+def test_the_engine_load_is_read_from_web_api_2_16(
+    api_version: str,
+    served: dict[str, Any],
+    status: CheckStatus | None,
+    reads: int,
+) -> None:
+    client = FakeQbitClient(api_version=api_version)
+    client.engine_load = served
+
+    check = _checks_by_code(_engine_load_report(client)).get("RUNTIME004")
+
+    assert (check.status if check else None) == status
+    assert client.sync_maindata_calls == reads
+
+
+def test_the_engine_load_check_shows_both_values() -> None:
+    client = FakeQbitClient(api_version="2.16.0")
+    client.engine_load = {
+        "queued_tracker_announces": 37,
+        "request_latency": 12500,
+    }
+
+    message = _checks_by_code(_engine_load_report(client))["RUNTIME004"].message
+
+    assert "37" in message and "12.5 ms" in message
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [RuntimeError("refused for secret-password"), "<html>proxy</html>", {}],
+    ids=["refused", "not-json", "no-server-state"],
+)
+def test_an_unread_engine_load_fails_the_check(answer: Any) -> None:
+    client = FakeQbitClient(api_version="2.16.0")
+
+    def _sync(rid: str | int = 0) -> Any:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client.sync_maindata = _sync
+
+    report = _engine_load_report(client)
+    check = _checks_by_code(report)["RUNTIME004"]
+
+    assert check.status == CheckStatus.FAIL
+    assert "secret-password" not in (check.detail or "")
+    assert doctor_exit_code(report.overall_status) == 2
+
+
 def test_connection_error_detail_redacts_embedded_password() -> None:
     report = collect_doctor_report(
         config=EMBEDDED_CREDENTIALS_CONFIG,

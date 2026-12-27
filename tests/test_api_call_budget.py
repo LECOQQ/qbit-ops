@@ -1052,6 +1052,33 @@ def test_status_reads_free_space_once_per_path_and_bounded(
 
 
 @pytest.mark.parametrize("torrents", [3, 60])
+@pytest.mark.parametrize(
+    ("api_version", "load_reads"), [("2.15.2", 0), ("2.16.0", 1)]
+)
+def test_doctor_reads_the_engine_load_once_from_web_api_2_16(
+    configure_qbit_backend,
+    api_version: str,
+    load_reads: int,
+    torrents: int,
+) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+    client.api_version = api_version
+    configure_qbit_backend(client=client)
+
+    calls = _calls_of(client, lambda: CliRunner().invoke(app, ["doctor"]))
+
+    assert sorted(calls) == sorted(
+        [
+            "app_version",
+            "app_web_api_version",
+            "torrents_info",
+            "transfer_info",
+        ]
+        + ["sync_maindata"] * load_reads
+    )
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
 def test_an_add_reads_three_times_and_sends_one_call_per_source(
     configure_qbit_backend, torrents: int
 ) -> None:

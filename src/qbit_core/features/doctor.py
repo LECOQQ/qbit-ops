@@ -1,14 +1,16 @@
 """Collect and represent a qbit-ops diagnostic report.
 
 Callable without Typer or Rich. Performs a bounded, documented number of
-remote calls: the caller's connection attempt plus up to four read calls
+remote calls: the caller's connection attempt plus up to five read calls
 (`app_version`, `app_web_api_version`, `transfer_info`,
-`torrents_info`) -- never a per-torrent call.
+`torrents_info`, and `sync_maindata` from Web API 2.16.0) -- never a
+per-torrent call.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -26,7 +28,7 @@ from qbit_core.config import (
     QbitConfig,
     credential_names,
 )
-from qbit_core.features.status import shown_host
+from qbit_core.features.status import read_engine_load, shown_host
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.compatibility import (
     CompatibilityEvidence,
@@ -34,7 +36,7 @@ from qbit_core.qbit.compatibility import (
     QbitMatrixEntry,
     load_compatibility_evidence,
 )
-from qbit_core.qbit.fields import get_field_as_string
+from qbit_core.qbit.fields import get_field, get_field_as_string
 from qbit_core.shared.small_caps import (
     BLOCK_ORDER,
     blocks_used,
@@ -205,6 +207,11 @@ def collect_doctor_report(
         _transfer_info_check(client=client, client_ok=client_ok, config=config)
     )
     checks.append(_torrent_states_check(torrents))
+    engine_load_check = _engine_load_check(
+        client=client, config=config, web_api_version=web_api_version
+    )
+    if engine_load_check is not None:
+        checks.append(engine_load_check)
 
     return DoctorReport(
         schema_version=SCHEMA_VERSION,
@@ -1068,6 +1075,61 @@ def _torrent_states_check(torrents: list[Any] | None) -> DoctorCheck:
         status=CheckStatus.PASS,
         message="All torrent states are recognized.",
     )
+
+
+def _engine_load_check(
+    *,
+    client: Any | None,
+    config: QbitConfig | None,
+    web_api_version: str | None,
+) -> DoctorCheck | None:
+    """Report what `read_engine_load` reads, without judging it: no
+    threshold is known.
+
+    One `sync_maindata()` call. `None`, without a call, before Web API
+    2.16.0 or without a readable version: there is nothing to check.
+    """
+    if client is None:
+        return None
+    try:
+        if Version(web_api_version or "") < Version("2.16.0"):
+            return None
+    except InvalidVersion:
+        return None
+
+    def _check(
+        status: CheckStatus, message: str, detail: str | None = None
+    ) -> DoctorCheck:
+        return DoctorCheck(
+            code="RUNTIME004",
+            section="runtime",
+            status=status,
+            message=message,
+            detail=detail,
+        )
+
+    failed = "Failed to read the engine load."
+    try:
+        server_state = get_field(client.sync_maindata(), "server_state", None)
+    except Exception as error:
+        return _check(CheckStatus.FAIL, failed, _redact(error, config))
+    if not isinstance(server_state, Mapping):
+        return _check(CheckStatus.FAIL, failed)
+
+    load = read_engine_load(server_state)
+    values = []
+    if load.queued_tracker_announces is not None:
+        values.append(
+            f"Tracker announces queued: {load.queued_tracker_announces}."
+        )
+    if load.request_latency_microseconds is not None:
+        latency = load.request_latency_microseconds / 1000
+        values.append(f"Disk read latency: {latency:.1f} ms.")
+    if not values:
+        return _check(
+            CheckStatus.SKIPPED, "qBittorrent reported no engine load."
+        )
+    return _check(CheckStatus.PASS, " ".join(values))
 
 
 def _redact(error: Exception | None, config: QbitConfig | None) -> str | None:
