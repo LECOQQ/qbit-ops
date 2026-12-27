@@ -126,12 +126,16 @@ class SpaceUsage:
 
 def disk_path(torrent: Any) -> str | None:
     """The save path a listed torrent counts under, without a trailing
-    separator, or `None` when it reports none."""
+    separator unless it is a root, or `None` when it reports none."""
     return _trimmed(get_field_as_string(torrent, "save_path"))
 
 
 def _trimmed(path: str) -> str | None:
-    return path.rstrip("/\\") or path[:1] or None
+    trimmed = path.rstrip("/\\")
+    # `C:` alone would be the current folder of the drive, not its root.
+    if len(trimmed) == 2 and trimmed[0].isalpha() and trimmed[1] == ":":
+        return path[:3]
+    return trimmed or path[:1] or None
 
 
 def _reads_any_path(api_version: str | None) -> bool:

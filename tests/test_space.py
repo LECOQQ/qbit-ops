@@ -343,6 +343,38 @@ def test_an_older_web_api_goes_on_without_its_default_path(
 
 
 @pytest.mark.parametrize(
+    ("reported", "expected"),
+    [
+        ("C:\\", "C:\\"),
+        ("D:/", "D:/"),
+        ("D:\\\\", "D:\\"),
+        ("d:", "d:"),
+        ("D:\\media\\", "D:\\media"),
+        ("/data/", "/data"),
+        ("/", "/"),
+        ("/:/", "/:"),
+    ],
+)
+def test_a_drive_root_keeps_its_separator(reported: str, expected: str) -> None:
+    client = FakeQbitClient()
+    client.default_save_path = reported
+    client.free_space_at = {expected: 7}
+
+    disks = read_free_space(
+        client,
+        [_torrent("one", reported, "")],
+        api_version="2.15.2",
+        default_path_free=None,
+    )
+
+    assert [(disk.path, disk.free_bytes) for disk in disks] == [(expected, 7)]
+    assert _asked_paths(client) == [expected]
+    assert build_space_usage([_torrent("one", reported, "")]).disks[0].path == (
+        expected
+    )
+
+
+@pytest.mark.parametrize(
     "arguments", [[], ["--format", "json"], ["--format", "csv"]]
 )
 def test_status_shows_one_line_per_disk(
