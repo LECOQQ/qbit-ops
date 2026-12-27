@@ -89,9 +89,10 @@ _FROZEN_SURFACE: dict[str, str] = {
         build_space_usage disk_path read_free_space split_smallest
     """,
     "qbit_core.features.history": """
-        Counter HistoryEvent LibraryReading MIDNIGHT_SLACK_SECONDS
-        RecorderState Step TorrentReading Transfer advance library_reading
-        local_day
+        Bucket Counter HistoryEvent Label LibraryReading
+        MIDNIGHT_SLACK_SECONDS RecordedHistory RecorderState Step
+        TorrentReading Transfer add_amount advance library_reading local_day
+        record
     """,
     "qbit_core.features.peers": """
         CountryTraffic PeerTraffic TorrentTraffic merge_peer_traffic

@@ -14,6 +14,7 @@ from qbit_core.features.history import (
     advance,
     library_reading,
 )
+from qbit_core.shared.torrent_states import build_torrent_snapshot
 from tests.support import make_torrent
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -179,6 +180,15 @@ def test_no_passkey_survives_the_reduction_of_a_listing() -> None:
     )
 
     assert PASSKEY not in repr(reading)
+
+
+def test_snapshots_already_built_give_the_same_reading() -> None:
+    items = [_torrent(1, uploaded=5), _torrent(2, category="a")]
+    snapshots = [build_torrent_snapshot(item) for item in items]
+
+    assert library_reading(items, at=NOON, snapshots=snapshots) == _read(
+        NOON, *items
+    )
 
 
 def test_two_readings_either_side_of_midnight_count_on_the_later_day() -> None:

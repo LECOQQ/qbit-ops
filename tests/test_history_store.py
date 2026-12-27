@@ -1,0 +1,363 @@
+"""The history file of each instance, and the recorder that fills it."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from qbit_core.features.history import LibraryReading, library_reading
+from qbit_ops import history_store
+from qbit_ops.history_store import (
+    HistoryFileError,
+    HistoryRecorder,
+    HistoryWrite,
+    history_path,
+    load_history,
+    recorder_for,
+)
+from qbit_ops.tui_preferences import (
+    TuiPreferences,
+    load_tui_preferences,
+    save_tui_preferences,
+)
+from tests.support import make_torrent
+
+PARIS = ZoneInfo("Europe/Paris")
+NOON = datetime(2026, 3, 10, 12, 0, tzinfo=PARIS)
+ADDED = int(datetime(2020, 1, 1, tzinfo=PARIS).timestamp())
+HOST = "http://UNMISTAKABLE-USER:UNMISTAKABLE-PASSWORD@box.example:8080"
+PASSKEY = "UNMISTAKABLE-PASSKEY"
+PEER = "203.0.113.77"
+
+
+@pytest.fixture(autouse=True)
+def _homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+
+def _torrent(number: int = 1, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "hash": f"{number:040x}",
+        "name": f"Torrent {number}",
+        "uploaded": 0,
+        "downloaded": 0,
+        "added_on": ADDED,
+        "tracker": f"https://one.example/{PASSKEY}/announce",
+    }
+    values.update(fields)
+    return make_torrent(**values)
+
+
+def _read(at: datetime, *items: dict[str, Any]) -> LibraryReading:
+    return library_reading(items, at=at)
+
+
+def _recorder(**options: Any) -> HistoryRecorder:
+    return HistoryRecorder(history_path(HOST), zone=PARIS, **options)
+
+
+def _sent_per_day(path: Path) -> dict[date, int]:
+    history = load_history(path)
+    return {day: bucket.sent for day, bucket in history.days.items()}
+
+
+def _minutes(recorder: HistoryRecorder, start: datetime, count: int) -> None:
+    for minute in range(count):
+        recorder.observe(
+            _read(
+                start + timedelta(minutes=minute),
+                _torrent(uploaded=10 * minute),
+            )
+        )
+
+
+def test_the_file_is_private_and_named_without_a_credential() -> None:
+    path = history_path(HOST)
+
+    _minutes(_recorder(), NOON, 3)
+
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path == history_path("http://box.example:8080/")
+    assert path != history_path("http://box.example:8081")
+    assert "box" not in path.name
+    assert _sent_per_day(path) == {date(2026, 3, 10): 20}
+
+
+def test_no_secret_is_anywhere_in_the_whole_directory() -> None:
+    link = f"https://one.example/announce?passkey={PASSKEY}"
+    recorder = _recorder()
+    for minute in range(3):
+        item = _torrent(
+            uploaded=minute,
+            name=link,
+            category=link,
+            tags=link,
+            magnet_uri=f"magnet:?tr={link}",
+            trackers=[{"url": link, "status": 4, "msg": f"see {link}"}],
+        )
+        item["peer_ip"] = PEER
+        recorder.observe(
+            library_reading(
+                [item],
+                at=NOON + timedelta(minutes=minute),
+                tracker_answers={"one.example": False},
+            )
+        )
+
+    written = b"".join(
+        found.read_bytes() for found in history_path(HOST).parent.iterdir()
+    )
+
+    assert b"one.example" in written
+    for secret in (PASSKEY, "UNMISTAKABLE", "announce", PEER, "://"):
+        assert secret.encode() not in written
+
+
+def test_a_reading_is_not_written_more_than_once_a_minute() -> None:
+    recorder = _recorder()
+    path = history_path(HOST)
+    recorder.observe(_read(NOON, _torrent()))
+    recorder.observe(_read(NOON + timedelta(seconds=5), _torrent(uploaded=5)))
+    early = _sent_per_day(path)
+
+    recorder.close()
+
+    assert early == {}
+    assert _sent_per_day(path) == {date(2026, 3, 10): 5}
+
+
+def test_two_recorders_of_one_instance_count_an_amount_once() -> None:
+    first, second = _recorder(), _recorder()
+
+    for minute in range(10):
+        reading = _read(
+            NOON + timedelta(minutes=minute), _torrent(uploaded=10 * minute)
+        )
+        first.observe(reading)
+        second.observe(reading)
+    # One of them is late: its old counters must not become the baseline.
+    second.observe(_read(NOON + timedelta(minutes=3), _torrent(uploaded=30)))
+    second.close()
+    first.observe(_read(NOON + timedelta(minutes=10), _torrent(uploaded=100)))
+
+    assert _sent_per_day(history_path(HOST)) == {date(2026, 3, 10): 100}
+
+
+def test_a_locked_file_is_left_to_its_writer() -> None:
+    recorder = _recorder()
+    path = history_path(HOST)
+    recorder.observe(_read(NOON, _torrent()))
+    with history_store._locked(path.with_suffix(".lock")) as held:
+        assert held
+        recorder.observe(
+            _read(NOON + timedelta(minutes=2), _torrent(uploaded=7))
+        )
+        busy = recorder.outcome
+
+    recorder.close()
+
+    assert busy is HistoryWrite.BUSY
+    assert _sent_per_day(path) == {date(2026, 3, 10): 7}
+
+
+def test_the_last_reading_of_a_day_is_written_before_the_next_one() -> None:
+    late = datetime(2026, 3, 10, 23, 59, tzinfo=PARIS)
+    recorder = _recorder()
+    recorder.observe(_read(late, _torrent()))
+    recorder.observe(_read(late + timedelta(seconds=55), _torrent(uploaded=8)))
+    recorder.observe(_read(late + timedelta(seconds=65), _torrent(uploaded=9)))
+    recorder.close()
+
+    assert _sent_per_day(history_path(HOST)) == {
+        date(2026, 3, 10): 8,
+        date(2026, 3, 11): 1,
+    }
+
+
+def test_a_day_with_nothing_read_is_not_in_the_file() -> None:
+    recorder = _recorder()
+    _minutes(recorder, NOON, 2)
+    _minutes(recorder, NOON + timedelta(days=2), 3)
+    history = load_history(history_path(HOST))
+
+    assert sorted(history.days) == [date(2026, 3, 10), date(2026, 3, 12)]
+    assert history.days[date(2026, 3, 12)].sent == 20
+
+
+def test_off_writes_nothing_and_leaves_what_was_there() -> None:
+    path = history_path(HOST)
+    _minutes(_recorder(keep="off"), NOON, 3)
+    nothing = path.parent.exists()
+    _minutes(_recorder(), NOON, 3)
+    before = path.read_bytes()
+
+    _minutes(_recorder(keep="off"), NOON + timedelta(days=900), 3)
+
+    assert not nothing
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"not json",
+        b"\xff\xfe",
+        b"[]",
+        b"{}",
+        b'{"version": "1"}',
+        b'{"version": 1, "days": []}',
+        b'{"version": 1, "days": {"nope": []}}',
+        b"[" * 100_000,
+    ],
+)
+def test_a_damaged_file_is_set_aside_never_written_over(
+    content: bytes,
+) -> None:
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(content)
+
+    with pytest.raises(HistoryFileError) as raised:
+        load_history(path)
+    recorder = _recorder()
+    recorder.observe(_read(NOON, _torrent()))
+
+    assert raised.value.reason == "damaged"
+    assert recorder.outcome is HistoryWrite.RESTARTED
+    assert path.with_suffix(".damaged").read_bytes() == content
+    assert load_history(path).state is not None
+
+    path.write_bytes(b"again")
+    recorder.observe(_read(NOON + timedelta(minutes=2), _torrent()))
+
+    assert recorder.outcome is HistoryWrite.DAMAGED
+    assert path.read_bytes() == b"again"
+
+
+def test_a_file_from_a_later_version_is_left_as_it_is() -> None:
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"version": 2, "days": "new shape"}))
+    before = path.read_bytes()
+
+    with pytest.raises(HistoryFileError) as raised:
+        load_history(path)
+    recorder = _recorder()
+    _minutes(recorder, NOON, 3)
+
+    assert raised.value.reason == "newer"
+    assert recorder.outcome is HistoryWrite.NEWER
+    assert path.read_bytes() == before
+
+
+def test_a_place_that_cannot_be_written_stops_nothing(tmp_path: Path) -> None:
+    (tmp_path / "state").write_text("a file where the directory should be")
+    recorder = _recorder()
+
+    _minutes(recorder, NOON, 3)
+
+    assert recorder.outcome is HistoryWrite.UNWRITABLE
+
+
+def test_a_clock_once_ahead_does_not_stop_recording_for_good() -> None:
+    _minutes(_recorder(), NOON + timedelta(days=30), 2)
+
+    _minutes(_recorder(), NOON, 3)
+
+    assert _sent_per_day(history_path(HOST))[date(2026, 3, 10)] == 20
+
+
+def _every_day(recorder: HistoryRecorder, days: int, items: int) -> None:
+    """One short session a day, everything sending."""
+    for day in range(days):
+        start = NOON + timedelta(days=day)
+        for minute in (0, 1):
+            recorder.observe(
+                _read(
+                    start + timedelta(minutes=minute),
+                    *(
+                        _torrent(number, uploaded=day * 100 + minute)
+                        for number in range(items)
+                    ),
+                )
+            )
+
+
+def test_only_the_days_kept_stay() -> None:
+    recorder = _recorder(keep="3months")
+
+    _every_day(recorder, 100, 1)
+
+    history = load_history(history_path(HOST))
+    last = (NOON + timedelta(days=99)).date()
+    assert min(history.days) == last - timedelta(days=91)
+    assert all(until >= min(history.days) for _, until in history.away)
+
+
+def test_per_torrent_detail_folds_by_month_and_day_totals_stay() -> None:
+    _every_day(_recorder(), 70, 3)
+
+    history = load_history(history_path(HOST))
+
+    detailed = [day for day, bucket in history.days.items() if bucket.torrents]
+    assert len(detailed) == history_store.DETAIL_DAYS
+    assert all(bucket.sent for bucket in history.days.values())
+    assert len(history.days) == 70
+    by_torrent = [
+        *(b.torrents for b in history.days.values()),
+        *(b.torrents for b in history.away.values()),
+        *history.months.values(),
+    ]
+    by_day = [*history.days.values(), *history.away.values()]
+    assert sum(a[0] for part in by_torrent for a in part.values()) == sum(
+        bucket.sent for bucket in by_day
+    )
+
+
+def test_a_size_limit_lets_detail_go_before_day_totals() -> None:
+    limit = 12_000
+
+    _every_day(_recorder(max_bytes=limit), 60, 20)
+
+    path = history_path(HOST)
+    history = load_history(path)
+    assert path.stat().st_size <= limit
+    assert len(history.days) == 60
+    assert all(bucket.sent for bucket in history.days.values())
+
+
+def test_the_choices_are_kept_beside_the_theme() -> None:
+    save_tui_preferences(
+        TuiPreferences(keep_history="off", history_max_megabytes=5)
+    )
+    save_tui_preferences(TuiPreferences("Dusk"))
+
+    assert load_tui_preferences() == TuiPreferences("Dusk", "off", 5)
+    recorder = recorder_for(HOST)
+    assert (recorder.keep_days, recorder.max_bytes) == (0, 5_000_000)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"keep_history": "2years"}',
+        '{"keep_history": null, "history_max_megabytes": true}',
+        '{"keep_history": ["off"], "history_max_megabytes": -1}',
+        '{"history_max_megabytes": 100000}',
+        "broken",
+    ],
+)
+def test_an_odd_choice_reads_as_the_default(text: str, tmp_path: Path) -> None:
+    (tmp_path / "config" / "qbit-ops").mkdir(parents=True)
+    (tmp_path / "config" / "qbit-ops" / "tui.json").write_text(text)
+
+    recorder = recorder_for(HOST)
+
+    assert (recorder.keep_days, recorder.max_bytes) == (366, 20_000_000)
