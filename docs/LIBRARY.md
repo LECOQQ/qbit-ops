@@ -142,3 +142,10 @@ instance. A non-blank `QBIT_<NAME>_API_KEY` (`QBIT_API_KEY` for `default`)
 replaces the user and password of that instance, and needs qBittorrent 5.2
 or newer. `instances_from_environment` takes the mapping as an argument
 and reads nothing itself; errors name variables, never their values.
+
+`declared_instances` gives the listed names, `default_instance` the one to
+use when none is named (`QBIT_DEFAULT_INSTANCE`, else the first listed), and
+`instance_variables` the variables a name is read from. A listed `default`
+reads `QBIT_HOST` and its neighbours unless a `QBIT_DEFAULT_*` setting is
+there. `is_instance_variable` tells the settings of an instance from the
+shared ones.
