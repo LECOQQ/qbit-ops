@@ -24,11 +24,17 @@ from qbit_ops import REPOSITORY_NOTICE
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
+from qbit_ops.cli.instance_option import new_instance_name
 from qbit_ops.cli.usage_errors import SecretReadingCommand
 from qbit_ops.config import (
+    InstanceExistsError,
+    check_instance_save,
     collect_masking_sources,
     get_user_env_file,
+    instance_host_variable,
     keep_other_lines,
+    plan_instance_save,
+    select_instance,
     settings_for_a_try,
     shell_host_contradicts,
 )
@@ -38,7 +44,7 @@ def register(app: typer.Typer) -> None:
     @app.command(
         **with_examples(
             "qbit-ops init",
-            "qbit-ops init --force",
+            "qbit-ops init --instance seedbox",
             cls=SecretReadingCommand,
         )
     )
@@ -48,16 +54,26 @@ def register(app: typer.Typer) -> None:
             bool,
             typer.Option(
                 "--force",
-                help="Overwrite an existing configuration file.",
+                help="Replace an existing configuration.",
             ),
         ] = False,
+        instance: Annotated[
+            str | None,
+            typer.Option(
+                "--instance",
+                metavar="NAME",
+                callback=new_instance_name,
+                help="Set up this instance beside the others.",
+            ),
+        ] = None,
     ) -> None:
         """Set up the qBittorrent connection, interactively.
 
         Asks for the host and an API key, or a user and password, tests
-        them, and saves them. Needs a terminal; for scripts, set
-        QBIT_HOST with QBIT_API_KEY (or QBIT_USER and QBIT_PASSWORD) in
-        the environment instead.
+        them, and saves them. With --instance, the other instances stay,
+        and --force is needed only to replace the one named. Needs a
+        terminal; for scripts, set QBIT_HOST with QBIT_API_KEY (or
+        QBIT_USER and QBIT_PASSWORD) in the environment instead.
         """
         target = get_user_env_file()
 
@@ -68,7 +84,10 @@ def register(app: typer.Typer) -> None:
                 ErrorCategory.CONFIGURATION,
             )
 
-        if os.path.exists(target) and not force:
+        if instance is not None:
+            select_instance(instance, new=True)
+            _check_instance(instance, force=force)
+        elif os.path.exists(target) and not force:
             _fail_already_exists(target)
 
         config = _prompt_for_config()
@@ -79,7 +98,10 @@ def register(app: typer.Typer) -> None:
             rendering.print_cancelled()
             raise typer.Exit(code=ExitCode.SUCCESS)
 
-        _write(target, config, force=force)
+        if instance is None:
+            _write(target, config, force=force)
+        else:
+            _write_instance(instance, config, force=force)
 
 
 def _fail_already_exists(path: Path) -> NoReturn:
@@ -94,11 +116,25 @@ def _refuse_contradicted_host(host: str) -> None:
     another instance: the saved file would not be the one in use."""
     if shell_host_contradicts(host):
         error_boundary.fail(
-            f"{HOST_VARIABLE} is exported by this shell and names another "
-            "instance, so nothing was tested or written. Unset it, then run "
-            "'init' again.",
+            f"{instance_host_variable()} is exported by this shell and names "
+            "another instance, so nothing was tested or written. Unset it, "
+            "then run 'init' again.",
             ErrorCategory.CONFIGURATION,
         )
+
+
+def _check_instance(name: str, *, force: bool) -> None:
+    """Stop before anything is asked when `name` cannot be saved."""
+    try:
+        check_instance_save(name, replacing=force)
+    except InstanceExistsError as error:
+        _fail_instance_exists(error)
+
+
+def _fail_instance_exists(error: InstanceExistsError) -> NoReturn:
+    error_boundary.fail(
+        f"{error} Use --force to replace it.", ErrorCategory.CONFIGURATION
+    )
 
 
 def _prompt_for_config() -> QbitConfig:
@@ -155,6 +191,18 @@ def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
             ErrorCategory.CONFIGURATION,
         )
 
+    _report_written(written, warnings)
+
+
+def _write_instance(name: str, config: QbitConfig, *, force: bool) -> None:
+    try:
+        edit = plan_instance_save(name, config, replacing=force)
+    except InstanceExistsError as error:
+        _fail_instance_exists(error)
+    _report_written(edit.apply(), list(edit.warnings))
+
+
+def _report_written(written: Path, warnings: list[str]) -> None:
     rendering.print_notice(f"Wrote {written}{private_mode_note()}")
     for source in collect_masking_sources(written):
         warnings.append(source.message)

@@ -53,6 +53,7 @@ FORMAT_SUPPORT: dict[
 ] = {
     "status": frozenset(StatusFormat),
     "connection_check": frozenset(OutputFormat),
+    "connection_list": frozenset(OutputFormat),
     "doctor": frozenset(OutputFormat),
     "version": frozenset(
         {OutputFormat.table, OutputFormat.json, OutputFormat.jsonl}

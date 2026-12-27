@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.config import APP_ENV_FILE_VARIABLE
 from tests.support import (
     FakeQbitClient,
     make_config,
@@ -20,6 +21,10 @@ from tests.support import (
     mutating_client_methods,
 )
 
+# Commands that write the configuration file, not the instance.
+_INSTANCE_CHANGES = tuple(
+    ["connection", verb] for verb in ("rename", "remove", "default")
+)
 # The fake hash the examples show.
 _HASH = "0123456789abcdef0123456789abcdef01234567"
 _TORRENT_FILE = (
@@ -184,6 +189,14 @@ def test_shown_command_runs_as_written(
     configure_qbit_backend(client=_library(), config=config)
     for name in ("backup.json", "before.json", "after.json"):
         runner.invoke(app, ["backup", "export", "--output", name])
+    # What `connection` examples name.
+    instances = tmp_path / "instances.env"
+    instances.write_text(
+        "QBIT_HOST=http://localhost:8080\nQBIT_INSTANCES=default,seedbox\n"
+        "QBIT_SEEDBOX_HOST=http://localhost:8081\n"
+    )
+    if path[0] == "connection":
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(instances))
 
     for command in _shown_commands(path):
         words = shlex.split(command)[1:]
@@ -203,11 +216,16 @@ def test_shown_command_runs_as_written(
             answers = "new-passkey\ny\n"
         if words[:2] == ["trackers", "replace-passkey"]:
             answers = "old-passkey\nnew-passkey\ny\n"
+        before = instances.read_text()
         result = runner.invoke(app, words, input=answers)
 
         assert (
             result.exit_code == ExitCode.SUCCESS
         ), f"{command}\n{result.output}"
+        if words[:2] in _INSTANCE_CHANGES:
+            changed = instances.read_text() != before
+            assert changed == ("--no-dry-run" in words), command
+            continue
         written = mutating_client_methods() & {c[0] for c in client.calls}
         assert bool(written) == ("--no-dry-run" in words), command
         if words[:2] == ["trackers", "replace"] and "--no-dry-run" in words:
