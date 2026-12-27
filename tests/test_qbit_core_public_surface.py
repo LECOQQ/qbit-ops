@@ -84,8 +84,9 @@ _FROZEN_SURFACE: dict[str, str] = {
         judge_delete_files bytes_on_disk bytes_selected
     """,
     "qbit_core.features.space": """
+        MAX_FREE_SPACE_READS DiskFreeSpace
         SpaceDisk SpaceFolder SpaceRest SpaceTorrent SpaceUsage
-        build_space_usage disk_path split_smallest
+        build_space_usage disk_path read_free_space split_smallest
     """,
     "qbit_core.features.peers": """
         CountryTraffic PeerTraffic TorrentTraffic merge_peer_traffic

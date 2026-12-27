@@ -1,8 +1,9 @@
-"""What fills the disks: by save path, then category folder, then torrent.
+"""What fills the disks: by save path, then category folder, then torrent,
+and the free space left under each path.
 
 qBittorrent reports no mount point, so a disk here is one distinct save
 path as reported: two paths are never merged, even when they may share a
-disk. Every figure comes from an already-read library, with no API call.
+disk. Nor does it report a total size.
 """
 
 from __future__ import annotations
@@ -11,14 +12,19 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from packaging.version import InvalidVersion, Version
+
 from qbit_core.features.shared_files import bytes_on_disk, bytes_selected
 from qbit_core.qbit.fields import get_field_as_string
+from qbit_core.qbit.protocols import QbitDiskSpaceReader
 from qbit_core.shared.torrent_states import (
     TorrentStateGroup,
     build_torrent_snapshot,
 )
 
 __all__ = [
+    "MAX_FREE_SPACE_READS",
+    "DiskFreeSpace",
     "SpaceDisk",
     "SpaceFolder",
     "SpaceRest",
@@ -26,8 +32,22 @@ __all__ = [
     "SpaceUsage",
     "build_space_usage",
     "disk_path",
+    "read_free_space",
     "split_smallest",
 ]
+
+_FREE_SPACE_AT_PATH_VERSION = Version("2.15.2")
+# A save path per torrent would otherwise mean a call per torrent.
+MAX_FREE_SPACE_READS = 32
+
+
+@dataclass(frozen=True)
+class DiskFreeSpace:
+    """The free space under one save path, `None` when qBittorrent does not
+    say."""
+
+    path: str
+    free_bytes: int | None
 
 
 @dataclass(frozen=True)
@@ -101,8 +121,63 @@ class SpaceUsage:
 def disk_path(torrent: Any) -> str | None:
     """The save path a listed torrent counts under, without a trailing
     separator, or `None` when it reports none."""
-    path = get_field_as_string(torrent, "save_path")
+    return _trimmed(get_field_as_string(torrent, "save_path"))
+
+
+def _trimmed(path: str) -> str | None:
     return path.rstrip("/\\") or path[:1] or None
+
+
+def _reads_any_path(api_version: str | None) -> bool:
+    try:
+        return Version(api_version or "") >= _FREE_SPACE_AT_PATH_VERSION
+    except InvalidVersion:
+        return False
+
+
+def _free_bytes(answer: object) -> int | None:
+    """`None` for no answer and for the negative one meaning unknown."""
+    return answer if isinstance(answer, int) and answer >= 0 else None
+
+
+def read_free_space(
+    client: QbitDiskSpaceReader,
+    torrents: Iterable[Any],
+    *,
+    api_version: str | None,
+    default_path_free: int | None,
+) -> tuple[DiskFreeSpace, ...]:
+    """The free space of the default save path, first, then of each other
+    path `torrents` use, in path order.
+
+    One `app_default_save_path()`. From Web API 2.15.2, one
+    `app_get_free_space_at_path()` per path, for the first
+    `MAX_FREE_SPACE_READS` only. Before it, qBittorrent reports the default
+    path's alone: `default_path_free`, the `free_space_on_disk` of the sync
+    data.
+    """
+    default = _trimmed(client.app_default_save_path())
+    used = {disk_path(torrent) for torrent in torrents}
+    others = sorted(path for path in used if path and path != default)
+    paths = [default, *others] if default else others
+
+    if not _reads_any_path(api_version):
+        known = _free_bytes(default_path_free)
+        return tuple(
+            DiskFreeSpace(path, known if path == default else None)
+            for path in paths
+        )
+
+    disks = [
+        DiskFreeSpace(
+            path, _free_bytes(client.app_get_free_space_at_path(path))
+        )
+        for path in paths[:MAX_FREE_SPACE_READS]
+    ]
+    disks += [
+        DiskFreeSpace(path, None) for path in paths[MAX_FREE_SPACE_READS:]
+    ]
+    return tuple(disks)
 
 
 def _total(values: Iterable[int | None]) -> tuple[int | None, int]:
