@@ -14,7 +14,9 @@ class Palette:
 
     name: str
     background: Colour
+    panel: Colour
     hover: Colour
+    cursor: Colour
     line: Colour
     text: Colour
     soft: Colour
@@ -58,7 +60,9 @@ _PALETTES = (
     Palette(
         name="Midnight",
         background=(14, 19, 27),
+        panel=(23, 28, 38),
         hover=(56, 64, 78),
+        cursor=(35, 41, 52),
         line=(46, 51, 60),
         text=(240, 236, 228),
         soft=(173, 180, 193),
@@ -77,7 +81,9 @@ _PALETTES = (
     Palette(
         name="Dusk",
         background=(24, 17, 25),
+        panel=(35, 26, 36),
         hover=(73, 60, 75),
+        cursor=(48, 38, 49),
         line=(57, 49, 58),
         text=(243, 235, 229),
         soft=(188, 177, 190),
@@ -96,7 +102,9 @@ _PALETTES = (
     Palette(
         name="Aurora",
         background=(9, 20, 19),
+        panel=(16, 30, 29),
         hover=(48, 67, 65),
+        cursor=(29, 43, 42),
         line=(40, 52, 51),
         text=(231, 239, 233),
         soft=(166, 182, 181),
@@ -115,7 +123,9 @@ _PALETTES = (
     Palette(
         name="Catppuccin",
         background=(30, 30, 46),
+        panel=(38, 38, 55),
         hover=(88, 91, 112),
+        cursor=(58, 59, 80),
         line=(69, 71, 90),
         text=(205, 214, 244),
         soft=(200, 201, 225),
@@ -134,7 +144,9 @@ _PALETTES = (
     Palette(
         name="Ember",
         background=(20, 16, 12),
+        panel=(30, 25, 20),
         hover=(67, 60, 53),
+        cursor=(43, 37, 32),
         line=(52, 47, 43),
         text=(243, 235, 229),
         soft=(181, 175, 169),
@@ -153,7 +165,9 @@ _PALETTES = (
     Palette(
         name="Graphite",
         background=(16, 15, 14),
+        panel=(26, 25, 23),
         hover=(61, 60, 57),
+        cursor=(38, 37, 35),
         line=(48, 47, 45),
         text=(241, 236, 228),
         soft=(176, 175, 173),
@@ -172,7 +186,9 @@ _PALETTES = (
     Palette(
         name="Paper",
         background=(249, 245, 238),
+        panel=(242, 236, 227),
         hover=(224, 216, 204),
+        cursor=(229, 221, 209),
         line=(209, 201, 191),
         text=(39, 34, 29),
         soft=(89, 81, 72),

@@ -30,7 +30,8 @@ class Stage:
     now: float = 0.0
     palette: Palette = field(default_factory=lambda: PALETTES[DEFAULT_PALETTE])
     window: Window | None = None
-    go_to: Callable[[str], None] = lambda title: None
+    go_to: Callable[..., None] = lambda title, key="": None
+    """Open the tab `title`, on the line `key` when one is given."""
     keep_theme: Callable[[str], bool] = lambda name: True
     """`False` when the theme could not be written."""
     _said: tuple[str, float] = ("", 0.0)
@@ -64,12 +65,20 @@ class Page:
     keys: ClassVar[Sequence[tuple[str, str] | None]] = ()
     #: Whether it shows the peers, which cost one call per torrent.
     shows_peers: ClassVar[bool] = False
+    #: While true, every key is a character for the page.
+    typing: bool = False
 
     def __init__(self, stage: Stage) -> None:
         self.stage = stage
 
     def advance(self, dt: float) -> None:
         """Move what moves by itself."""
+
+    def open_on(self, key: str) -> None:
+        """The tab opens to show the line `key`."""
+
+    def leave(self) -> None:
+        """Another tab opens."""
 
     def pace(self) -> float:
         """Seconds until this page may look different with nothing done."""
@@ -84,6 +93,9 @@ class Page:
     def press_key(self, key: str) -> bool:
         """Answer a key. `False` when it means nothing here."""
         return False
+
+    def paste(self, text: str) -> None:
+        """Text arrived from the clipboard."""
 
     def grab(self, x: int, y: int) -> bool:
         """A button went down here. `True` starts a drag."""

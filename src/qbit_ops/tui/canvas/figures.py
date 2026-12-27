@@ -29,6 +29,14 @@ def short_rate(rate: float) -> str:
     return f"{rate / _MIB:.0f}M"
 
 
+def rounded(text: str) -> str:
+    """The same measure, without decimals from a hundred up: `864 KiB`."""
+    number, space, unit = text.partition(" ")
+    if number.replace(".", "", 1).isdecimal() and float(number) >= 99.95:
+        number = f"{float(number):.0f}"
+    return f"{number}{space}{unit}"
+
+
 def time_left(seconds: float) -> str:
     if seconds < 59.5:
         return f"{seconds:.0f} s"

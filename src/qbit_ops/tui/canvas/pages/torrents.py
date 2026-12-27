@@ -1,0 +1,502 @@
+"""The second tab: every torrent, the busiest first."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+from qbit_core.features.status import StatusSnapshot
+from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
+from qbit_ops.tui.canvas.colours import Colour, mix
+from qbit_ops.tui.canvas.figures import counted, rounded, time_left
+from qbit_ops.tui.canvas.flow import strength
+from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.listing import (
+    Listing,
+    View,
+    draw_cursor,
+    draw_position,
+    draw_views,
+    fade_end,
+)
+from qbit_ops.tui.canvas.pages.torrents_data import (
+    ORDERS,
+    VIEWS,
+    Condition,
+    Mood,
+    Order,
+    Trails,
+    arranged,
+    condition,
+    hidden_measure,
+    percent,
+    seconds_left,
+    since,
+    views_of,
+)
+from qbit_ops.tui.canvas.stage import Page, Stage
+from qbit_ops.tui.canvas.strokes import bar, figure, wave
+from qbit_ops.tui.canvas.windows.sort import SortWindow
+from qbit_ops.tui.formatting import visible
+
+_TOP = 5
+#: The rate that fills the wave of a torrent hardly moving.
+_QUIET_RATE = 128 * 1024
+_SEARCH_WIDTH = 42
+
+#: The orders a column shows, from left to right.
+_COLUMNS = ("name", "size", "activity", "ratio", "seeds", "category")
+#: Those the same column as the activity shows.
+_STATES = ("activity", "state", "progress")
+#: Those shown in the place of the waves.
+_HIDDEN = ("added_on", "seeding_time", "wasted")
+
+
+@dataclass(frozen=True)
+class _Columns:
+    """Where each column starts, or ends when it holds figures. A wider
+    window goes to the names first, then to the waves."""
+
+    name: int
+    wave: int
+    width: int
+
+    @classmethod
+    def of(cls, width: int) -> _Columns:
+        more = max(0, width - 120)
+        waves = 10 + min(36, more * 9 // 20)
+        return cls(name=47 + more - waves, wave=waves, width=width)
+
+    @property
+    def size_end(self) -> int:
+        return self.name + 14
+
+    @property
+    def state(self) -> int:
+        return self.name + 17
+
+    @property
+    def flow(self) -> int:
+        return self.name + 40
+
+    @property
+    def rate_end(self) -> int:
+        return self.width - 24
+
+    @property
+    def ratio_end(self) -> int:
+        return self.width - 17
+
+    @property
+    def seeds_end(self) -> int:
+        return self.width - 11
+
+    @property
+    def category(self) -> int:
+        return self.width - 10
+
+
+class TorrentsPage(Page):
+    title = "Torrents"
+    keys = (
+        ("Move", "↑ ↓"),
+        ("Sort by the Next Column", "← →"),
+        ("Every Order", "s"),
+        ("Next View", "tab"),
+        ("Previous View", "shift tab"),
+        ("Search", "/"),
+        ("Show Them All Again", "esc"),
+    )
+
+    def __init__(self, stage: Stage) -> None:
+        super().__init__(stage)
+        self.typing = False
+        self.order, self.reverse = ORDERS[0], False
+        self._view = 0
+        self._status: StatusSnapshot | None = None
+        self._listing = Listing()
+        self._torrents: dict[str, TorrentSnapshot] = {}
+        self._views: dict[str, tuple[bool, ...]] = {}
+        self._counts = [0] * len(VIEWS)
+        self._trails = Trails()
+
+    # -- the list ------------------------------------------------------------
+
+    def advance(self, dt: float) -> None:
+        status = self.stage.state.status
+        if status is not None and status is not self._status:
+            self._status = status
+            library = self.stage.controller.library
+            self._trails.record(library)
+            self._views = {one.hash: views_of(one) for one in library}
+            self._counts = [
+                sum(shown[view] for shown in self._views.values())
+                for view in range(len(VIEWS))
+            ]
+            self._arrange()
+
+    def _arrange(self) -> None:
+        found = self.stage.state.visible
+        torrents = arranged(
+            [
+                torrent
+                for torrent in (found.matched if found else ())
+                if self._views[torrent.hash][self._view]
+            ],
+            self.order,
+            reverse=self.reverse,
+        )
+        self._torrents = {torrent.hash: torrent for torrent in torrents}
+        self._listing.show(tuple(self._torrents))
+
+    def sort_by(self, order: Order, *, reverse: bool = False) -> None:
+        self.order, self.reverse = order, reverse
+        self._listing.reset()
+        self._arrange()
+
+    def open_on(self, key: str) -> None:
+        self._view = 0
+        self._search("")
+        if self._views.get(key, (False,))[-1]:
+            self._show_view(VIEWS.index("Needs you"))
+        if key in self._torrents:
+            self._listing.go_to(self._listing.keys.index(key))
+
+    def _show_view(self, number: int) -> None:
+        self._view = number % len(VIEWS)
+        self._listing.reset()
+        self._arrange()
+
+    def _search(self, text: str) -> None:
+        # The controller searches its last refresh: be there first.
+        self.advance(0)
+        self.stage.controller.set_search(text)
+        self._listing.reset()
+        self._arrange()
+
+    # -- the image -----------------------------------------------------------
+
+    def draw(self, frame: Frame) -> list[Zone]:
+        if self._status is None:
+            return []
+        columns, listing = _Columns.of(frame.width), self._listing
+        listing.fit(frame.height - 14)
+        views = [
+            View(title, count, alarms=title == "Needs you")
+            for title, count in zip(VIEWS, self._counts, strict=True)
+        ]
+        zones = draw_views(frame, 2, views, self._view, self._show_view)
+        zones += self._draw_search(frame)
+        zones += self._draw_titles(frame, columns)
+        words = self.stage.state.search.casefold().split()
+        for y, line in enumerate(listing.shown, start=_TOP):
+            torrent = self._torrents[listing.keys[line]]
+            here = line == listing.cursor
+            if here:
+                draw_cursor(frame, y, frame.width)
+            self._draw_torrent(frame, columns, y, torrent, here, words)
+            zones.append(
+                Zone(
+                    0,
+                    y,
+                    frame.width,
+                    y + 1,
+                    lambda line=line: listing.go_to(line),
+                )
+            )
+        fade_end(frame, listing, _TOP, frame.width)
+        draw_position(frame, listing, frame.height - 8, frame.width)
+        if listing.current is None:
+            self._draw_nothing(frame)
+        else:
+            self._draw_details(frame, self._torrents[listing.current])
+        return zones
+
+    def _draw_nothing(self, frame: Frame) -> None:
+        palette = frame.palette
+        if not self._counts[0]:
+            frame.write(3, _TOP + 2, "No torrent yet", palette.soft)
+            return
+        frame.write(3, _TOP + 2, "Nothing matches", palette.soft)
+
+    def _draw_titles(self, frame: Frame, columns: _Columns) -> list[Zone]:
+        palette, zones = frame.palette, []
+        order = self.order.field
+        order = "activity" if order in _STATES else order
+        flow = "Flow" if order in _COLUMNS else self.order.label
+        # The last columns touch: the arrow of one needs room on its left.
+        last = 2 if order == "category" else 0
+        ratio_end = columns.ratio_end - (2 if order == "seeds" else last)
+        for title, x, ends, field in (
+            ("Name", 3, False, "name"),
+            ("Size", columns.size_end, True, "size"),
+            ("State", columns.state, False, "activity"),
+            (flow, columns.flow, False, ""),
+            ("Ratio", ratio_end, True, "ratio"),
+            ("Seeds", columns.seeds_end - last, True, "seeds"),
+            ("Category", columns.category - last, False, "category"),
+        ):
+            sorts = field == order or title == flow != "Flow"
+            said = f"{title} {'↑' if self.reverse else '↓'}" if sorts else title
+            x -= width_of(said) if ends else 0
+            ink = palette.soft if sorts else palette.faint
+            end = frame.write(x, 4, said, ink)
+            if field:
+                zones.append(
+                    Zone(
+                        x,
+                        4,
+                        end,
+                        5,
+                        lambda field=field: self._press_title(field),
+                    )
+                )
+        return zones
+
+    def _press_title(self, field: str) -> None:
+        """Pressing the title of the order in force turns it around."""
+        order = next(one for one in ORDERS if one.field == field)
+        self.sort_by(order, reverse=order is self.order and not self.reverse)
+
+    def _draw_torrent(
+        self,
+        frame: Frame,
+        columns: _Columns,
+        y: int,
+        torrent: TorrentSnapshot,
+        here: bool,
+        words: Sequence[str],
+    ) -> None:
+        palette, state = frame.palette, condition(torrent)
+        faint = palette.soft if here else palette.faint
+        lively = state.mood is not Mood.QUIET
+        ink = palette.text if lively or here else palette.soft
+        if words:
+            ink = palette.soft
+        name = clipped(visible(torrent.name), columns.name)
+        frame.write(3, y, name, ink, bold=here)
+        for word in words:
+            at = name.casefold().find(word)
+            if at >= 0:
+                start = 3 + width_of(name[:at])
+                found = name[at : at + len(word)]
+                frame.write(start, y, found, palette.text, bold=True)
+        size = format_bytes(torrent.size) if torrent.size > 0 else "unknown"
+        figure(frame, columns.size_end, y, rounded(size), palette.soft)
+        self._draw_state(frame, columns, y, torrent, state, faint)
+        self._draw_flow(frame, columns, y, torrent, faint)
+        ink = palette.soft if lively else faint
+        frame.write_right(columns.ratio_end, y, f"{torrent.ratio:.2f}", ink)
+        seeds = torrent.swarm_seeds
+        said = "?" if seeds is None else counted(seeds)
+        ink = palette.warning if state.word == "No seeds" else faint
+        frame.write_right(columns.seeds_end, y, said, ink)
+        room = columns.width - columns.category
+        category = clipped(visible(torrent.category), room)
+        frame.write(columns.category, y, category, faint)
+
+    def _draw_state(
+        self,
+        frame: Frame,
+        columns: _Columns,
+        y: int,
+        torrent: TorrentSnapshot,
+        state: Condition,
+        faint: Colour,
+    ) -> None:
+        palette, x = frame.palette, columns.state
+        if state.word == "Downloading":
+            bar(frame, x, y, 9, torrent.progress, palette.download)
+            frame.write_right(x + 14, y, percent(torrent.progress))
+            left = seconds_left(torrent)
+            if left is not None:
+                figure(frame, x + 21, y, time_left(left), palette.soft)
+            return
+        if state.mood in (Mood.WARNING, Mood.ERROR):
+            ink = palette.warning
+            if state.mood is Mood.ERROR:
+                ink = palette.error
+            x = frame.write(x, y, state.mood.value, ink, bold=True) + 1
+        quiet = state.mood is Mood.QUIET
+        frame.write(x, y, state.word, faint if quiet else palette.soft)
+
+    def _draw_flow(
+        self,
+        frame: Frame,
+        columns: _Columns,
+        y: int,
+        torrent: TorrentSnapshot,
+        faint: Colour,
+    ) -> None:
+        if self.order.field in _HIDDEN:
+            said = hidden_measure(
+                torrent, self.order.field, datetime.now().astimezone()
+            )
+            frame.write(columns.flow, y, said, frame.palette.soft)
+            return
+        receives = torrent.download_rate > 0
+        rate = torrent.download_rate if receives else torrent.upload_rate
+        if rate <= 0:
+            return
+        wave(
+            frame,
+            columns.flow,
+            y,
+            columns.wave,
+            self._trails.of(torrent.hash),
+            above=0 if receives else 1,
+            below=1 if receives else 0,
+            floor=_QUIET_RATE,
+        )
+        palette = frame.palette
+        ramp = palette.download if receives else palette.upload
+        x = columns.flow + columns.wave + 1
+        frame.write(x, y, "↓" if receives else "↑", mix(faint, ramp[1], 0.7))
+        glow = min(1.0, 0.45 + 0.8 * strength(rate, 9 * 1024**2))
+        said = rounded(format_byte_rate(rate).replace("iB/s", ""))
+        figure(frame, columns.rate_end, y, said, mix(faint, ramp[1], glow))
+
+    def _draw_details(self, frame: Frame, torrent: TorrentSnapshot) -> None:
+        """The torrent under the cursor, and why it is where it is."""
+        palette, state = frame.palette, condition(torrent)
+        y, room = frame.height - 7, frame.width * 3 // 5
+        frame.write(2, y, clipped(visible(torrent.name), room), bold=True)
+        ink = {Mood.WARNING: palette.warning, Mood.ERROR: palette.error}.get(
+            state.mood, palette.soft
+        )
+        frame.write(2, y + 1, clipped(state.why, room), ink)
+        added = since(torrent.added_at, datetime.now().astimezone())
+        facts = [
+            visible(torrent.save_path or ""),
+            f"added {added}" if torrent.added_at else "",
+            *map(visible, sorted(torrent.tags)),
+        ]
+        said = clipped("   ".join(filter(None, facts)), room)
+        frame.write(2, y + 2, said, palette.faint)
+        trail = self._trails.of(torrent.hash)
+        if trail:
+            width = 40 + min(40, (frame.width - 120) // 2)
+            above = 1 if torrent.progress < 1 else 4
+            wave(
+                frame,
+                frame.width - 2 - width,
+                y,
+                width,
+                trail,
+                above=above,
+                below=4 - above,
+                floor=_QUIET_RATE,
+            )
+
+    # -- search ----------------------------------------------------------------
+
+    def _draw_search(self, frame: Frame) -> list[Zone]:
+        palette, text = frame.palette, self.stage.state.search
+        x, y = frame.width - 2 - _SEARCH_WIDTH, 2
+        active = self.typing or bool(text)
+        frame.paint(
+            x,
+            y,
+            _SEARCH_WIDTH,
+            palette.cursor if self.typing else palette.panel,
+        )
+        ink = palette.text if active else palette.faint
+        frame.write(x + 1, y, "/", ink, bold=active)
+        zones = [Zone(x, y, x + _SEARCH_WIDTH, y + 1, self._start_typing)]
+        if not active:
+            end = frame.write(x + 3, y, "Search", palette.faint)
+            start = end + 5
+            frame.write(start, y, "s", bold=True)
+            end = frame.write(start + 2, y, "Sort", palette.faint)
+            zones.append(Zone(start, y, end, y + 1, self._open_orders))
+            return zones
+        found = counted(len(self._listing.keys))
+        room = _SEARCH_WIDTH - 6 - width_of(found)
+        while width_of(text) > room:
+            text = text[1:]
+        end = frame.write(x + 3, y, text)
+        if self.typing:
+            frame.write(end, y, "▏")
+        ink = palette.soft if self.typing else palette.faint
+        frame.write_right(x + _SEARCH_WIDTH - 1, y, found, ink)
+        return zones
+
+    def _start_typing(self) -> None:
+        self.typing = True
+
+    def leave(self) -> None:
+        self.typing = False
+
+    def _type(self, key: str) -> None:
+        text = self.stage.state.search
+        if key == "enter":
+            self.typing = False
+        elif key == "escape":
+            self.typing = False
+            self._search("")
+        elif key == "backspace":
+            self._search(text[:-1])
+        elif key == "space":
+            self._search(f"{text} ")
+        elif len(key) == 1:
+            self._search(text + key)
+        else:
+            self._listing.press_key(key)
+
+    def paste(self, text: str) -> None:
+        if self.typing:
+            line = text.strip().partition("\n")[0]
+            self._search(self.stage.state.search + visible(line))
+
+    # -- keys ----------------------------------------------------------------
+
+    def _open_orders(self) -> None:
+        self.stage.show(SortWindow(self.stage, self))
+
+    def hints(self) -> Sequence[Hint | None]:
+        if self.typing:
+            return (
+                Hint("↑↓", "Move"),
+                Hint("enter", "Keep"),
+                Hint("esc", "Clear"),
+            )
+        away = self.stage.state.search or self._view
+        return (
+            Hint("↑↓", "Move"),
+            Hint("←→", "Sort"),
+            Hint(BOTH_TABS, "View"),
+            *([Hint("esc", "Back")] if away else ()),
+            None,
+            Hint("/", "Search"),
+            Hint("s", "Every Order"),
+            None,
+            Hint("?", "Help"),
+            Hint("q", "Quit"),
+        )
+
+    def press_key(self, key: str) -> bool:
+        if self.typing:
+            self._type(key)
+        elif key in ("left", "right"):
+            self._sort_by_neighbour(1 if key == "right" else -1)
+        elif key in ("tab", "shift+tab"):
+            self._show_view(self._view + (1 if key == "tab" else -1))
+        elif key == "/":
+            self._start_typing()
+        elif key == "s":
+            self._open_orders()
+        elif key == "escape":
+            self._view = 0
+            self._search("")
+        else:
+            return self._listing.press_key(key)
+        return True
+
+    def _sort_by_neighbour(self, step: int) -> None:
+        field = self.order.field
+        here = _COLUMNS.index(field) if field in _COLUMNS else 2
+        field = _COLUMNS[(here + step) % len(_COLUMNS)]
+        self.sort_by(next(one for one in ORDERS if one.field == field))

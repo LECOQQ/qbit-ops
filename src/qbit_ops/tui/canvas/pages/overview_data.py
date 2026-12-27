@@ -27,11 +27,13 @@ class Severity(Enum):
 
 @dataclass(frozen=True)
 class Attention:
-    """Something that waits for someone, and why."""
+    """Something that waits for someone, and why. `torrent_hash` is the
+    first torrent concerned, none when it is the instance itself."""
 
     severity: Severity
     title: str
     detail: str
+    torrent_hash: str = ""
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,8 @@ def _attention(
         if missing == len(failed):
             detail = "files are missing"
         title = f"{plural(len(failed), 'torrent')} failed"
-        found.append(Attention(Severity.ERROR, title, detail))
+        first = failed[0].hash
+        found.append(Attention(Severity.ERROR, title, detail, first))
     # Offline, every tracker fails: that is already said.
     if trackers is not None and not offline:
         found += _silent_trackers(trackers)
@@ -120,7 +123,8 @@ def _attention(
     if stalled:
         title = f"{plural(len(stalled), 'download')} stalled"
         detail = _why_stalled([_seeds(torrent) for torrent in stalled])
-        found.append(Attention(Severity.WARNING, title, detail))
+        first = stalled[0].hash
+        found.append(Attention(Severity.WARNING, title, detail, first))
     if instance.connection_status == "firewalled":
         title, detail = "Nobody can reach you", "the port looks closed"
         found.append(Attention(Severity.WARNING, title, detail))
@@ -150,16 +154,16 @@ def _unregistered(
     library: Sequence[TorrentSnapshot], trackers: TrackerReading
 ) -> list[Attention]:
     """The torrents still there that no tracker registers any more."""
-    count = sum(
-        1 for torrent in library if torrent.hash in trackers.unregistered
-    )
+    lost = [one.hash for one in library if one.hash in trackers.unregistered]
+    count = len(lost)
     if not count:
         return []
     # With torrents left unread, there may be more.
     more = "+" if trackers.partial else ""
     title = f"{counted(count)}{more} unregistered"
     them = "it" if count == 1 and not more else "them"
-    return [Attention(Severity.WARNING, title, f"no tracker knows {them}")]
+    detail = f"no tracker knows {them}"
+    return [Attention(Severity.WARNING, title, detail, lost[0])]
 
 
 def _why_stalled(seeds: Sequence[int | None]) -> str:
