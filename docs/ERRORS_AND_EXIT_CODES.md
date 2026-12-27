@@ -20,7 +20,7 @@ The health-style commands give these codes their own meanings. Read the structur
 
 - `status`: `0` healthy, `1` warning, `2` critical, `3` unreachable instance, refused login or unreadable answer, `4` configuration error or rejected option. `--watch` does not report health: it exits `0` on `Ctrl+C`.
 - `doctor`: `0` no warning or failed check, `1` a warning, `2` a failed check, a configuration or connection failure included.
-- `trackers status`: `0` healthy, `1` warning or failed command, `2` critical, `3` torrents matched but none of their tracker lists could be read, `4` rejected filter or option, or configuration error.
+- `trackers status`: `0` healthy, `1` warning (a partial read included) or failed command, `2` critical, `3` torrents matched but none of their tracker lists could be read, `4` rejected filter or option, or configuration error.
 - `explain`: `0` info, `1` warning, unknown or failed command, `2` critical, `3` nothing to explain (no such torrent, or no observation for the tracker), `4` configuration error.
 
 A command line that does not parse (unknown option or subcommand, missing argument or value, a value the parser rejects such as `--limit abc` or a `--format` name that does not exist) exits `4` on every command, so it never reads as a `2`. A duration, size or rate too large to represent exits `4` too. So does a `--tracker`, `--exclude-tracker`, `--source` or `--target` value that names no readable host (blank, `/x`, `host:abc`, an unclosed IPv6 bracket), before any request and without repeating it; `trackers replace-passkey` still exits `1` on a `{passkey}` template it cannot read. `qbit-ops-mcp`, the MCP server, takes `--allow-changes` alone and exits `4` on any other argument.
