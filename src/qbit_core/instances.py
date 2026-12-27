@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from qbit_core.config import (
     CONNECTION_VARIABLES,
+    PASSWORD_COMMAND_VARIABLE,
     QbitConfig,
     normalize_value,
 )
@@ -19,17 +20,27 @@ from qbit_core.errors import InvalidInputError
 
 __all__ = [
     "DEFAULT_INSTANCE_NAME",
+    "DEFAULT_INSTANCE_VARIABLE",
     "INSTANCES_VARIABLE",
+    "InstanceVariables",
     "QbitInstance",
+    "declared_instances",
+    "default_instance",
+    "instance_variables",
     "instances_from_environment",
+    "is_instance_variable",
     "validate_instance_name",
 ]
 
 INSTANCES_VARIABLE = "QBIT_INSTANCES"
+DEFAULT_INSTANCE_VARIABLE = "QBIT_DEFAULT_INSTANCE"
 DEFAULT_INSTANCE_NAME = "default"
 
 _NAME_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
 _FIELDS = ("HOST", "USER", "PASSWORD", "API_KEY")
+_INSTANCE_VARIABLE = re.compile(
+    r"QBIT_(?:[A-Z0-9_]+_)?(?:HOST|USER|PASSWORD|API_KEY|PASSWORD_COMMAND)"
+)
 
 
 @dataclass(frozen=True)
@@ -38,6 +49,95 @@ class QbitInstance:
 
     name: str
     config: QbitConfig
+
+
+@dataclass(frozen=True)
+class InstanceVariables:
+    """The variable names one instance is read from."""
+
+    host: str
+    user: str
+    password: str
+    api_key: str
+    password_command: str
+
+    @property
+    def connection(self) -> tuple[str, str, str, str]:
+        """In the order of `qbit_core.config.CONNECTION_VARIABLES`."""
+        return (self.host, self.user, self.password, self.api_key)
+
+    @property
+    def every(self) -> tuple[str, str, str, str, str]:
+        return (*self.connection, self.password_command)
+
+
+_UNPREFIXED = InstanceVariables(
+    *CONNECTION_VARIABLES, PASSWORD_COMMAND_VARIABLE
+)
+
+
+def _prefixed(name: str) -> InstanceVariables:
+    return InstanceVariables(
+        *(
+            f"QBIT_{_env_token(name)}_{field}"
+            for field in (*_FIELDS, "PASSWORD_COMMAND")
+        )
+    )
+
+
+def instance_variables(
+    name: str, environ: Mapping[str, str | None]
+) -> InstanceVariables:
+    """The variables `name` is read from. `default` is `QBIT_HOST` and its
+    neighbours, unless `environ` sets one of the `QBIT_DEFAULT_*` ones; any
+    other name has its own prefix and never falls back."""
+    if name != DEFAULT_INSTANCE_NAME:
+        return _prefixed(name)
+    if not (environ.get(INSTANCES_VARIABLE) or "").strip():
+        return _UNPREFIXED
+    own = _prefixed(name)
+    if any((environ.get(variable) or "").strip() for variable in own.every):
+        return own
+    return _UNPREFIXED
+
+
+def is_instance_variable(variable: str) -> bool:
+    """Whether `variable` belongs to the connection of one instance, or says
+    which instances there are."""
+    return variable in (INSTANCES_VARIABLE, DEFAULT_INSTANCE_VARIABLE) or (
+        _INSTANCE_VARIABLE.fullmatch(variable) is not None
+    )
+
+
+def declared_instances(
+    environ: Mapping[str, str | None],
+) -> tuple[str, ...]:
+    """The names `QBIT_INSTANCES` lists, in order; none when it is blank or
+    absent. Raises `InvalidInputError` for a bad or duplicate name."""
+    declared = environ.get(INSTANCES_VARIABLE) or ""
+    if declared.strip() == "":
+        return ()
+    names = [
+        validate_instance_name(part.strip()) for part in declared.split(",")
+    ]
+    _reject_duplicates(names)
+    return tuple(names)
+
+
+def default_instance(environ: Mapping[str, str | None]) -> str:
+    """The instance used when none is named: `QBIT_DEFAULT_INSTANCE`, else
+    the first one listed, else `default`. Raises `InvalidInputError` for a
+    default that is not listed."""
+    names = declared_instances(environ) or (DEFAULT_INSTANCE_NAME,)
+    chosen = (environ.get(DEFAULT_INSTANCE_VARIABLE) or "").strip()
+    if not chosen:
+        return names[0]
+    if chosen not in names:
+        raise InvalidInputError(
+            f"{DEFAULT_INSTANCE_VARIABLE} names no listed instance; the "
+            f"instances are: {', '.join(names)}."
+        )
+    return chosen
 
 
 def validate_instance_name(name: str) -> str:
@@ -58,28 +158,18 @@ def instances_from_environment(
     `QBIT_INSTANCES="main,second"` reads `QBIT_MAIN_HOST/USER/PASSWORD`
     and `QBIT_SECOND_*` (name uppercased, `-` becomes `_`). A blank or
     absent `QBIT_INSTANCES` yields one `default` instance read from
-    `QBIT_HOST/QBIT_USER/QBIT_PASSWORD`. A non-blank `API_KEY` replaces
-    `USER` and `PASSWORD`. Raises `InvalidInputError` for a bad or
-    duplicate name, or a required variable missing or blank; messages
-    quote instance names and name variables, never a connection value.
+    `QBIT_HOST/QBIT_USER/QBIT_PASSWORD`, which a listed `default` reads too
+    (`instance_variables`). A non-blank `API_KEY` replaces
+    `USER` and `PASSWORD`. A password command is not run here, so an
+    instance that has only that one is missing its password. Raises
+    `InvalidInputError` for a bad or duplicate name, or a required variable
+    missing or blank; messages quote instance names and name variables,
+    never a connection value.
     """
-    declared = environ.get(INSTANCES_VARIABLE, "")
-    if declared.strip() == "":
-        return (
-            _build_instance(
-                DEFAULT_INSTANCE_NAME, CONNECTION_VARIABLES, environ
-            ),
-        )
-
-    names = [
-        validate_instance_name(part.strip()) for part in declared.split(",")
-    ]
-    _reject_duplicates(names)
+    names = declared_instances(environ) or (DEFAULT_INSTANCE_NAME,)
     return tuple(
         _build_instance(
-            name,
-            tuple(f"QBIT_{_env_token(name)}_{field}" for field in _FIELDS),
-            environ,
+            name, instance_variables(name, environ).connection, environ
         )
         for name in names
     )

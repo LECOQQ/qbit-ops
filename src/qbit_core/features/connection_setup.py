@@ -298,6 +298,7 @@ def detect_masking_sources(
     explicit_env_file_variable: str,
     project_env_file: Path | None = None,
     project_env_variables: Sequence[str] = (),
+    variables: Sequence[str] = CONNECTION_VARIABLES,
 ) -> tuple[MaskingSource, ...]:
     """Report every source that outranks `target`, most decisive first.
 
@@ -318,7 +319,7 @@ def detect_masking_sources(
             )
         )
 
-    for variable in CONNECTION_VARIABLES:
+    for variable in variables:
         if variable in environment:
             sources.append(
                 MaskingSource(
@@ -329,7 +330,7 @@ def detect_masking_sources(
             )
 
     if project_env_file is not None and project_env_file != target:
-        for variable in CONNECTION_VARIABLES:
+        for variable in variables:
             if variable in project_env_variables:
                 sources.append(
                     MaskingSource(

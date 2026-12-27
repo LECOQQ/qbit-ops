@@ -12,6 +12,7 @@ import time
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from functools import lru_cache
 from io import StringIO
 from pathlib import Path, PureWindowsPath
 from typing import IO
@@ -27,8 +28,6 @@ from qbit_core.config import (
     CONNECTION_VARIABLES,
     HOST_VARIABLE,
     PASSWORD_COMMAND_VARIABLE,
-    PASSWORD_VARIABLE,
-    USER_VARIABLE,
     QbitConfig,
     normalize_value,
     validate_api_key,
@@ -39,7 +38,18 @@ from qbit_core.features.connection_setup import (
     MaskingSource,
     detect_masking_sources,
 )
+from qbit_core.instances import (
+    DEFAULT_INSTANCE_NAME,
+    INSTANCES_VARIABLE,
+    InstanceVariables,
+    declared_instances,
+    default_instance,
+    instance_variables,
+    is_instance_variable,
+)
 
+# Kept for what will read every instance at once: no instance takes this name.
+RESERVED_INSTANCE_NAME = "all"
 PROJECT_ENV_FILE = ".env"
 SMALL_CAPS_TITLES_VARIABLE = "QBIT_OPS_SMALL_CAPS_TITLES"
 APP_ENV_FILE_VARIABLE = "QBIT_OPS_ENV_FILE"
@@ -55,12 +65,10 @@ COMMAND_REMOVED_WARNING = (
 _CMD_CHARACTERS = frozenset('&|<>^%!"\r\n')
 # The only names a working-directory `.env` may set.
 PROJECT_ENV_VARIABLES = (*CONNECTION_VARIABLES, SMALL_CAPS_TITLES_VARIABLE)
-# What a file supplies under the rule of one instance. The password command
-# is never set by a working-directory `.env`: entering a folder would then
-# run a stranger's program.
-_CONNECTION_NAMES = (*CONNECTION_VARIABLES, PASSWORD_COMMAND_VARIABLE)
-# Read from the files, never written to `os.environ`.
-_NEVER_EXPORTED = (*PROJECT_ENV_VARIABLES, PASSWORD_COMMAND_VARIABLE)
+# What a working-directory `.env` is read for; the password command comes
+# through to be refused: entering a folder would otherwise run a stranger's
+# program.
+_PROJECT_READ = (*PROJECT_ENV_VARIABLES, PASSWORD_COMMAND_VARIABLE)
 # The names that decide which file is read, or whether: no file may set
 # them, or what is read would change from one pass to the next.
 _FILE_CHOOSERS = (
@@ -70,25 +78,13 @@ _FILE_CHOOSERS = (
     "PYTHON_DOTENV_DISABLED",
 )
 _DOTENV_OFF = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED
-# What makes a line one of `QBIT_HOST`, comments aside and in any case,
-# whatever comes before the name (`set`, `$env:`, an invisible character):
-# the name before any `=`, or an `=` or `:` right after it.
-# A `${NAME}` reference, its default included, assigns nothing.
-_HOST_ASSIGNED = rf"""[^#\n]*(?<!\w)(?<!\$\{{){HOST_VARIABLE}["'`\s]*[=:]"""
-_HOST_LINE = re.compile(
-    rf"[^#=\n]*(?<!\w){HOST_VARIABLE}(?![\w.-])|{_HOST_ASSIGNED}",
-    re.IGNORECASE,
-)
-# The continuation lines of a quoted value may quote the name in passing:
-# only an assignment there is judged.
-_HOST_CONTINUATION = re.compile(
-    rf"^{_HOST_ASSIGNED}", re.MULTILINE | re.IGNORECASE
-)
+# The connection settings of an installation with one instance.
+_CONNECTION_NAMES = (*CONNECTION_VARIABLES, PASSWORD_COMMAND_VARIABLE)
 # The only names a warning spells out; any other is counted. What reads as a
 # name in a badly written file can be half of a secret.
 _SHOWN_NAMES = frozenset(
     {
-        *_NEVER_EXPORTED,
+        *_PROJECT_READ,
         "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
         "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
         "REQUESTS_CA_BUNDLE",
@@ -110,9 +106,14 @@ _SHOWN_NAMES = frozenset(
 # `take_ignored_connection_variables` said so already.
 _ignored_from_project: tuple[str, ...] = ()
 _ignored_reported = False
-# Per file whose QBIT_HOST does not name the exported instance, the names the
-# last pass left aside; whether `take_ignored_connection_warning` said so.
-_left_out: tuple[tuple[Path, tuple[str, ...]], ...] = ()
+# Per file whose host does not name the exported instance, the names the last
+# pass left aside and the variables of the instance read; whether
+# `take_ignored_connection_warning` said so.
+_left_out: tuple[tuple[Path, tuple[str, ...], InstanceVariables], ...] = ()
+# The instance this process was asked for, `None` for the default one, and
+# whether it is one about to be set up.
+_selected: str | None = None
+_selected_is_new = False
 _left_out_reported = False
 # The key half a login of the shell left out, in words; whether
 # `take_ignored_connection_warning` said it.
@@ -168,11 +169,21 @@ __all__ = [
     "take_ignored_connection_variables",
     "take_ignored_connection_warning",
     "unused_credential_variables",
+    "RESERVED_INSTANCE_NAME",
+    "UnknownInstanceError",
+    "select_instance",
+    "check_selected_instance",
+    "trusted_env_file",
+    "listed_instances",
 ]
 
 
 class ConfigError(RuntimeError):
     """Report invalid or missing application configuration."""
+
+
+class UnknownInstanceError(ConfigError):
+    """The instance asked for is not one of the configuration."""
 
 
 class WithheldCredentialsError(ConfigError):
@@ -216,23 +227,26 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
         else _connection_values(resolution)
     )
 
+    names = resolution.names
     missing_variables: list[str] = []
-    host = _read_required_env(values, HOST_VARIABLE, missing_variables)
-    api_key = normalize_value(values.get(API_KEY_VARIABLE, ""))
+    host = _read_required_env(values, names.host, missing_variables)
+    api_key = normalize_value(values.get(names.api_key, ""))
     if api_key:
         try:
             validate_api_key(api_key)
         except InvalidInputError as error:
             # A configuration fault, found before anything is sent. The
             # message never quotes the key.
-            raise ConfigError(str(error)) from None
+            raise ConfigError(
+                str(error).replace(API_KEY_VARIABLE, names.api_key)
+            ) from None
     username = password = command = ""
     if not api_key:
-        username = _read_required_env(values, USER_VARIABLE, missing_variables)
+        username = _read_required_env(values, names.user, missing_variables)
         command = _password_command(resolution, values)
         if not command:
             password = _read_required_env(
-                values, PASSWORD_VARIABLE, missing_variables
+                values, names.password, missing_variables
             )
 
     if missing_variables:
@@ -240,22 +254,25 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
         stand_in = (
             ""
             if api_key
-            else f" {API_KEY_VARIABLE} can stand in for {USER_VARIABLE} "
-            f"and {PASSWORD_VARIABLE}."
+            else f" {names.api_key} can stand in for {names.user} "
+            f"and {names.password}."
         )
         withheld = resolution.withheld
         if withheld is not None:
             raise WithheldCredentialsError(
                 f"Missing required environment variable(s): {variables}. "
-                f"The {HOST_VARIABLE} line of {withheld} does not name the "
+                f"The {names.host} line of {withheld} does not name the "
                 "exported instance, so the credentials of that file are not "
                 "used. "
-                f"Export them with {HOST_VARIABLE}, fix or remove that line, "
-                f"or unset {HOST_VARIABLE} to go back to the files." + stand_in
+                f"Export them with {names.host}, fix or remove that line, "
+                f"or unset {names.host} to go back to the files." + stand_in
             )
+        init = "qbit-ops init"
+        if names.host != HOST_VARIABLE:
+            init += f" --instance {resolution.name}"
         raise MissingVariablesError(
             "Missing required environment variable(s): "
-            f"{variables}. Run 'qbit-ops init' to create "
+            f"{variables}. Run '{init}' to create "
             f"{get_user_env_file()}, or set them in the environment."
             + stand_in
             + (f" {resolution.key_note}" if resolution.key_note else "")
@@ -266,7 +283,8 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
             host=host,
             username=username,
             command=command,
-            origin=resolution.origin.get(PASSWORD_COMMAND_VARIABLE),
+            variable=names.password_command,
+            origin=resolution.origin.get(names.password_command),
         )
     return QbitConfig(
         host=host, username=username, password=password, api_key=api_key
@@ -279,15 +297,17 @@ class _CommandConfig(QbitConfig):
 
     command: str = field(default="", repr=False)
     origin: Path | None = None  # the file the command comes from
+    variable: str = PASSWORD_COMMAND_VARIABLE
 
 
 def _password_command(resolution: "_Resolution", values: dict[str, str]) -> str:
-    """The command to take the password from; "" when `QBIT_PASSWORD` of the
+    """The command to take the password from; "" when the password of the
     shell wins over it, or none is set."""
-    exported = PASSWORD_VARIABLE not in resolution.added
-    if exported and normalize_value(values.get(PASSWORD_VARIABLE, "")):
+    names = resolution.names
+    exported = names.password not in resolution.added
+    if exported and normalize_value(values.get(names.password, "")):
         return ""
-    return normalize_value(values.get(PASSWORD_COMMAND_VARIABLE, ""))
+    return normalize_value(values.get(names.password_command, ""))
 
 
 def describe_password_source() -> str | None:
@@ -295,11 +315,11 @@ def describe_password_source() -> str | None:
     `None` when a key is used or none is set."""
     resolution = _resolve()
     values = _connection_values(resolution)
-    if normalize_value(values.get(API_KEY_VARIABLE, "")):
+    if normalize_value(values.get(resolution.names.api_key, "")):
         return None
-    name = PASSWORD_COMMAND_VARIABLE
+    name = resolution.names.password_command
     if not _password_command(resolution, values):
-        name = PASSWORD_VARIABLE
+        name = resolution.names.password
         if not normalize_value(values.get(name, "")):
             return None
     return f"{name} in {resolution.origin.get(name, 'the environment')}"
@@ -326,7 +346,7 @@ def _password_from_command(config: _CommandConfig) -> str:
     """What the command of `config` gives for its login, running it on the
     first call only."""
     command, origin = config.command, config.origin
-    named = f"{PASSWORD_COMMAND_VARIABLE} in {origin or 'the environment'}"
+    named = f"{config.variable} in {origin or 'the environment'}"
     # A relative file is a file of the current directory.
     if origin is not None and not origin.is_absolute():
         raise ConfigError(
@@ -553,14 +573,96 @@ def _printed_line(program: str, code: int, output: bytearray) -> str:
     return printed
 
 
-def shell_host_contradicts(host: str) -> bool:
-    """Whether an exported `QBIT_HOST` names another instance than `host`.
+def shell_host_contradicts(host: str, variable: str = HOST_VARIABLE) -> bool:
+    """Whether an exported `variable`, the host of the instance being set up,
+    names another server than `host`.
 
     The shell wins over every file, so a connection to `host` could not be
     kept. An empty export names nothing.
     """
-    exported = normalize_value(os.environ.get(HOST_VARIABLE, ""))
+    exported = normalize_value(os.environ.get(variable, ""))
     return bool(exported) and _instance(exported) != _instance(host)
+
+
+def select_instance(name: str | None, *, new: bool = False) -> None:
+    """Read the settings of `name` from now on, `None` for the default one.
+
+    `new` accepts a name the configuration does not list yet, for a caller
+    about to set it up.
+    """
+    global _selected, _selected_is_new
+    _selected, _selected_is_new = name, new
+
+
+def trusted_env_file() -> Path:
+    """The file that may list instances: `QBIT_OPS_ENV_FILE`, else the user
+    one. Never the `.env` of the current directory."""
+    named = os.environ.get(APP_ENV_FILE_VARIABLE)
+    return Path(named).expanduser() if named else get_user_env_file()
+
+
+def _listing(written: dict[str, str | None]) -> dict[str, str | None]:
+    """What says which instances there are: a trusted file, under the shell."""
+    shell = {n: v for n, v in os.environ.items() if _set_by_the_shell(n)}
+    return {**written, **shell}
+
+
+def _chosen(listing: dict[str, str | None]) -> tuple[str, InstanceVariables]:
+    """The instance to read and its variables."""
+    try:
+        declared = declared_instances(listing)
+        if RESERVED_INSTANCE_NAME in declared:
+            raise ConfigError(
+                f"{INSTANCES_VARIABLE} lists {RESERVED_INSTANCE_NAME!r}, a "
+                "name kept for every instance at once: rename that instance."
+            )
+        if _selected is None:
+            name = default_instance(listing)
+        else:
+            name = _selected
+            known = declared or (DEFAULT_INSTANCE_NAME,)
+            if name not in known and not _selected_is_new:
+                raise UnknownInstanceError(
+                    f"Unknown instance {name!r}; the instances are: "
+                    f"{', '.join(known)}."
+                )
+    except InvalidInputError as error:
+        raise ConfigError(str(error)) from None
+    return name, instance_variables(name, listing)
+
+
+@_one_pass()
+def listed_instances() -> tuple[tuple[str, ...], str]:
+    """The names of the instances and that of the default one."""
+    path = trusted_env_file()
+    # A named file that `dotenv` is told to skip lists nothing.
+    skipped = os.environ.get(APP_ENV_FILE_VARIABLE) and _dotenv_off()
+    with _readable(path):
+        there = not skipped and _file_mode(path)
+        written = _read_env_file(path)[0] if there else {}
+    listing = _listing(written)
+    try:
+        names = declared_instances(listing) or (DEFAULT_INSTANCE_NAME,)
+        return names, default_instance(listing)
+    except InvalidInputError as error:
+        raise ConfigError(str(error)) from None
+
+
+def check_selected_instance() -> None:
+    """Raise `UnknownInstanceError` for a selection the configuration does
+    not list, before anything else is read or sent.
+
+    A pipe gives its content once: it is left to the load, which raises the
+    same.
+    """
+    if _selected is None or trusted_env_file().is_fifo():
+        return
+    names, _ = listed_instances()
+    if _selected not in names:
+        raise UnknownInstanceError(
+            f"Unknown instance {_selected!r}; the instances are: "
+            f"{', '.join(names)}."
+        )
 
 
 def _instance(host: str) -> tuple[str, ...]:
@@ -588,16 +690,14 @@ def unused_credential_variables() -> tuple[str, ...]:
 
     The key wins over them; names only, never a value.
     """
-    values = _load_env_files()
-    if not normalize_value(values.get(API_KEY_VARIABLE, "")):
+    resolution = _resolve()
+    values = _load_env_files(resolution)
+    names = resolution.names
+    if not normalize_value(values.get(names.api_key, "")):
         return ()
     return tuple(
         name
-        for name in (
-            USER_VARIABLE,
-            PASSWORD_VARIABLE,
-            PASSWORD_COMMAND_VARIABLE,
-        )
+        for name in (names.user, names.password, names.password_command)
         if normalize_value(values.get(name, ""))
     )
 
@@ -628,37 +728,96 @@ class _Resolution:
     ignored: tuple[str, ...]  # connection names it carried, left unread
     # The file whose credentials were left out, `_leaves_aside` saying so.
     withheld: Path | None
-    # Every name each such file would have supplied.
-    left_out: tuple[tuple[Path, tuple[str, ...]], ...]
+    # Every name each such file would have supplied, and the variables of
+    # the instance read.
+    left_out: tuple[tuple[Path, tuple[str, ...], InstanceVariables], ...]
     # What to say of a file's key half a login of the shell leaves out.
     key_note: str
     refused: Path | None  # a folder's `.env` that sets a password command
+    name: str  # the instance read
+    names: InstanceVariables  # the variables it is read from
 
 
 def _for_another_instance(
-    values: dict[str, str | None], unread_host_line: bool, host: str
+    values: dict[str, str | None],
+    unread_host_line: bool,
+    host: str,
+    variable: str = HOST_VARIABLE,
 ) -> bool:
-    """Whether a file is not one for `host`. One with no `QBIT_HOST` line
-    names no instance; an empty or unread line does not show that the file
+    """Whether a file is not one for `host`. One with no `variable` line
+    names no server; an empty or unread line does not show that the file
     is for `host`."""
     if unread_host_line:
         return True
-    if HOST_VARIABLE not in values:
+    if variable not in values:
         return False
-    return _instance(values[HOST_VARIABLE] or "") != _instance(host)
+    return _instance(values[variable] or "") != _instance(host)
 
 
 def _leaves_aside(
-    values: dict[str, str | None], unread_host_line: bool, tried: str
+    values: dict[str, str | None], text: str, tried: str, variable: str
 ) -> bool:
-    """Whether the exported host, or the one being tried, rules a file
-    out."""
-    exported = normalize_value(os.environ.get(HOST_VARIABLE, ""))
+    """Whether the exported host of the instance read, or the one being
+    tried, rules a file out."""
+    exported = normalize_value(os.environ.get(variable, ""))
+    unread = _has_unread_host_line(text, variable)
     return any(
-        _for_another_instance(values, unread_host_line, host)
+        _for_another_instance(values, unread, host, variable)
         for host in (exported, tried)
         if host
     )
+
+
+@dataclass(frozen=True)
+class _Files:
+    """The env files read, each once, as a pipe gives its content once, and
+    before the instance is chosen: a trusted one may list the instances."""
+
+    reads: list[tuple[Path, dict[str, str | None], str]]  # values and text
+    trusted: dict[str, str | None]  # what the trusted one gives
+    trusted_read: bool
+    project_file: Path | None
+    refused: Path | None
+    named: bool  # `QBIT_OPS_ENV_FILE` chose the file
+
+
+def _read_files() -> _Files:
+    explicit_env_file = os.environ.get(APP_ENV_FILE_VARIABLE)
+    if explicit_env_file:
+        # As `load_dotenv(override=False)` reads it: the shell wins in
+        # interpolation, and `PYTHON_DOTENV_DISABLED` turns it off.
+        env_file = Path(explicit_env_file).expanduser()
+        values, text = (
+            ({}, "")
+            if _dotenv_off()
+            else _read_env_file(env_file, override=False)
+        )
+        there = _file_mode(env_file) != 0
+        return _Files(
+            [(env_file, values, text)], values, there, None, None, True
+        )
+    reads: list[tuple[Path, dict[str, str | None], str]] = []
+    trusted: dict[str, str | None] = {}
+    trusted_read = False
+    project_file = refused = None
+    user_env_file = get_user_env_file()
+    for env_file in _default_files_to_read():
+        with _readable(env_file):
+            present = stat.S_ISREG(_file_mode(env_file))
+        if not present:
+            continue
+        if env_file == user_env_file:
+            trusted_read = True
+            values, text = _read_env_file(env_file)
+            trusted = values
+        else:
+            project_file = env_file
+            values, text = _read_project_env(env_file)
+            command = values.pop(PASSWORD_COMMAND_VARIABLE, None)
+            if (command or "").strip():
+                refused = env_file
+        reads.append((env_file, values, text))
+    return _Files(reads, trusted, trusted_read, project_file, refused, False)
 
 
 @_one_pass()
@@ -687,27 +846,38 @@ def _resolve(tried: str = "") -> _Resolution:
     certificate and proxy settings may belong to another instance. A file
     with no QBIT_HOST line names none. `tried`, a host about to be tried,
     rules files out in the same way.
+
+    Only the variables of one instance are taken, the selected one
+    (`select_instance`) else the default one, and every rule above holds
+    for them: `QBIT_HOST` stands for its host variable. The settings of the
+    others are neither taken nor exported.
     """
     added: dict[str, str] = {}
     origin: dict[str, Path] = {}
-    project_file: Path | None = None
     ignored: list[str] = []
     withheld: Path | None = None
-    left_out: list[tuple[Path, tuple[str, ...]]] = []
-    refused: Path | None = None
+    left_out: list[tuple[Path, tuple[str, ...], InstanceVariables]] = []
+    key_file: Path | None = None  # the file whose key this leaves out
 
+    files = _read_files()
+    project_file = files.project_file
+    listing = _listing(files.trusted)
+    name, names = _chosen(listing)
+    several = names.host != HOST_VARIABLE or bool(declared_instances(listing))
     # A key from a file never wins over a login the shell provides: the
     # shell outranks every file.
     shell_login = [
-        name
-        for name in (
-            USER_VARIABLE,
-            PASSWORD_VARIABLE,
-            PASSWORD_COMMAND_VARIABLE,
-        )
-        if (os.environ.get(name) or "").strip()
+        variable
+        for variable in (names.user, names.password, names.password_command)
+        if (os.environ.get(variable) or "").strip()
     ]
-    key_file: Path | None = None  # the file whose key this leaves out
+
+    def of_another_instance(variable: str) -> bool:
+        """A connection setting the instance read does not take."""
+        key = _environment_name(variable)
+        return key not in names.every and (
+            key in _CONNECTION_NAMES or (several and is_instance_variable(key))
+        )
 
     def take(
         env_file: Path,
@@ -717,103 +887,87 @@ def _resolve(tried: str = "") -> _Resolution:
     ):
         nonlocal withheld, key_file
         if elsewhere:
-            names = tuple(
-                name
-                for name, value in values.items()
+            unused = tuple(
+                variable
+                for variable, value in values.items()
                 if (value or "").strip()
-                and not _set_by_the_shell(name)
-                and _environment_name(name) not in _FILE_CHOOSERS
+                and not _set_by_the_shell(variable)
+                and _environment_name(variable) not in _FILE_CHOOSERS
+                and not of_another_instance(variable)
             )
-            if connection and any(n in _CONNECTION_NAMES for n in names):
+            if connection and any(v in names.every for v in unused):
                 withheld = env_file
-            left_out.append((env_file, names))
+            left_out.append((env_file, unused, names))
             return
-        for name, value in values.items():
+        for variable, value in values.items():
             if (
                 value is None
-                or _set_by_the_shell(name)
-                or name in added
-                or _environment_name(name) in _FILE_CHOOSERS
-                or (name in _CONNECTION_NAMES and not connection)
+                or _set_by_the_shell(variable)
+                or variable in added
+                or _environment_name(variable) in _FILE_CHOOSERS
+                or of_another_instance(variable)
+                or (variable in names.every and not connection)
             ):
                 continue
-            if name == API_KEY_VARIABLE and shell_login:
+            if variable == names.api_key and shell_login:
                 # Half a login is no credential of its own: say what it cost.
-                whole = USER_VARIABLE in shell_login and len(shell_login) > 1
+                whole = names.user in shell_login and len(shell_login) > 1
                 if not whole and value.strip():
                     key_file = env_file
                 continue
-            added[name], origin[name] = value, env_file
+            added[variable], origin[variable] = value, env_file
 
-    explicit_env_file = os.environ.get(APP_ENV_FILE_VARIABLE)
-    if explicit_env_file:
-        # As `load_dotenv(override=False)` reads it: the shell wins in
-        # interpolation, and `PYTHON_DOTENV_DISABLED` turns it off.
-        env_file = Path(explicit_env_file).expanduser()
-        off = os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold()
-        values, unread_host_line = (
-            ({}, False)
-            if off in _DOTENV_OFF
-            else _read_env_file(env_file, override=False)
+    claimed = False
+    shell_provides_connection = any(
+        (os.environ.get(variable) or "").strip() for variable in names.every
+    )
+    for env_file, values, text in files.reads:
+        # Before the project file's connection names are dropped, the host
+        # with them.
+        elsewhere = _leaves_aside(values, text, tried, names.host)
+        if (
+            env_file == project_file
+            and shell_provides_connection
+            and names.host == HOST_VARIABLE
+        ):
+            # A line without `=` carries nothing; `QBIT_USER=` does.
+            ignored += [
+                variable
+                for variable in CONNECTION_VARIABLES
+                if values.pop(variable, None) is not None
+            ]
+        claims = not claimed and any(
+            (values.get(variable) or "").strip() for variable in names.every
         )
-        elsewhere = _leaves_aside(values, unread_host_line, tried)
-        take(env_file, values, True, elsewhere)
-        trusted_read = _file_mode(env_file) != 0
-    else:
-        trusted_read = False
-        claimed = False
-        user_env_file = get_user_env_file()
-        shell_provides_connection = any(
-            (os.environ.get(name) or "").strip() for name in _CONNECTION_NAMES
-        )
-        for env_file in _default_files_to_read():
-            with _readable(env_file):
-                present = stat.S_ISREG(_file_mode(env_file))
-            if not present:
-                continue
-            if env_file == user_env_file:
-                trusted_read = True
-                values, unread_host_line = _read_env_file(env_file)
-                elsewhere = _leaves_aside(values, unread_host_line, tried)
-            else:
-                project_file = env_file
-                values, unread_host_line = _read_project_env(env_file)
-                command = values.pop(PASSWORD_COMMAND_VARIABLE, None)
-                if (command or "").strip():
-                    refused = env_file
-                # Before its connection names are dropped, the host with them.
-                elsewhere = _leaves_aside(values, unread_host_line, tried)
-                if shell_provides_connection:
-                    # A line without `=` carries nothing; `QBIT_USER=` does.
-                    ignored += [
-                        name
-                        for name in CONNECTION_VARIABLES
-                        if values.pop(name, None) is not None
-                    ]
-            claims = not claimed and any(
-                (values.get(name) or "").strip() for name in _CONNECTION_NAMES
-            )
-            claimed = claimed or claims
-            take(env_file, values, claims, elsewhere)
-    supplied = [name for name in _CONNECTION_NAMES if name in added]
+        claimed = claimed or claims
+        take(env_file, values, claims or files.named, elsewhere)
+    supplied = [variable for variable in names.every if variable in added]
     return _Resolution(
         added=added,
         origin=origin,
         source=next((origin[n] for n in supplied if added[n].strip()), None),
-        trusted_read=trusted_read,
+        trusted_read=files.trusted_read,
         project_file=project_file,
         project_names=tuple(n for n in supplied if origin[n] == project_file),
         ignored=tuple(ignored),
         withheld=withheld,
         left_out=tuple(left_out),
-        refused=refused,
+        refused=files.refused,
         key_note=(
             ""
             if key_file is None
-            else f"{API_KEY_VARIABLE} of {key_file} is not used: the "
+            else f"{names.api_key} of {key_file} is not used: the "
             f"environment provides {shell_login[0]}, and what the shell sets "
             f"wins over a file. Unset {shell_login[0]} to use the key."
         ),
+        name=name,
+        names=names,
+    )
+
+
+def _dotenv_off() -> bool:
+    return os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold() in (
+        _DOTENV_OFF
     )
 
 
@@ -830,30 +984,31 @@ def _set_by_the_shell(name: str) -> bool:
 
 
 def _connection_values(resolution: _Resolution) -> dict[str, str]:
-    """The values of `_NEVER_EXPORTED`, once every name and value a file
-    gives has been found to be one an environment takes."""
+    """The settings of the instance read and the display preference, once
+    every name and value a file gives has been found to be one an
+    environment takes."""
     for name, value in resolution.added.items():
         origin = resolution.origin[name]
         if "=" in name or "\0" in name:
             raise ConfigError(f"A variable name in {origin} cannot be set.")
         if "\0" in value:
             # An unknown name may be part of a secret split over two lines.
-            shown = name if name in _SHOWN_NAMES else "A variable"
+            known = name in _SHOWN_NAMES or name in resolution.names.every
+            shown = name if known else "A variable"
             raise ConfigError(f"{shown} in {origin} holds a NUL byte.")
-    values = {
-        name: os.environ[name] for name in _NEVER_EXPORTED if name in os.environ
-    }
+    kept = (*resolution.names.every, SMALL_CAPS_TITLES_VARIABLE)
+    values = {name: os.environ[name] for name in kept if name in os.environ}
     values.update(
         (name, value)
         for name, value in resolution.added.items()
-        if name in _NEVER_EXPORTED
+        if name in kept
     )
     return values
 
 
 @_one_pass()
 def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
-    """Resolve the configuration; return the values of `_NEVER_EXPORTED`.
+    """Resolve the configuration; return what `_connection_values` returns.
 
     Those names are never written to `os.environ`, so for them it is always
     the shell's. The other variables of the trusted files (a proxy,
@@ -873,7 +1028,7 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     given: dict[str, tuple[str, str]] = {}
     for name, value in resolution.added.items():
         key = _environment_name(name)
-        if key not in _NEVER_EXPORTED:
+        if key not in (*resolution.names.every, SMALL_CAPS_TITLES_VARIABLE):
             given.setdefault(key, (name, value))
     for name, value in _from_files.items():
         if name not in given and os.environ.get(name) == value:
@@ -886,7 +1041,7 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
             os.environ[key] = value
         if not piped:
             _from_files[key] = value
-    _files_host = normalize_value(values.get(HOST_VARIABLE, ""))
+    _files_host = normalize_value(values.get(resolution.names.host, ""))
     return values
 
 
@@ -939,14 +1094,14 @@ def settings_for_a_try(host: str) -> Iterator[None]:
             if not (named and Path(named).expanduser().is_fifo()):
                 resolution = _resolve()
                 files_name = _connection_values(resolution).get(
-                    HOST_VARIABLE, ""
+                    resolution.names.host, ""
                 )
                 # Under an exported host, a file for another one is left out;
                 # a folder's `.env` could set no proxy or certificate anyway.
                 another = (
                     any(
                         path != resolution.project_file
-                        for path, _ in resolution.left_out
+                        for path, _, _ in resolution.left_out
                     )
                     or not resolution.trusted_read
                     or _instance(files_name) != _instance(host)
@@ -980,11 +1135,28 @@ def keep_other_lines(
     than `host`, or has a host line that was not read: then `connection`
     alone. A line `dotenv` cannot read is dropped, and so is the password
     command of a file that names no instance, which `warnings` is told.
+
+    A file that holds several instances loses nothing else: only the
+    connection lines of the instance read change, `_replace_instance`.
     """
     bindings = list(parse_stream(StringIO(existing)))
     values = _resolved(
         ((b.key, b.value) for b in bindings if b.key is not None), True
     )
+    listing = _listing(values)
+    try:
+        _, names = _chosen(listing)
+        several = names.host != HOST_VARIABLE or bool(
+            declared_instances(listing)
+        )
+    except (ConfigError, InvalidInputError) as error:
+        if warnings is not None:
+            warnings.append(f"Nothing was saved. {error}")
+        return existing
+    if several:
+        return _replace_instance(
+            host, existing, connection, values, names, warnings
+        )
     if _for_another_instance(values, _has_unread_host_line(existing), host):
         return connection
     # Nothing ties that command to `host`: its password would be sent there.
@@ -1009,33 +1181,101 @@ def keep_other_lines(
     return kept + pending
 
 
+def _replace_instance(
+    host: str,
+    existing: str,
+    connection: str,
+    values: dict[str, str | None],
+    names: InstanceVariables,
+    warnings: list[str] | None,
+) -> str:
+    """`existing` with the connection lines of the instance `names` reads
+    replaced by those of `connection`; every other line stays, one `dotenv`
+    cannot read with them."""
+    keys = dict(zip(CONNECTION_VARIABLES, names.connection, strict=True))
+    block = "".join(
+        b.original.string.replace(b.key, keys.get(b.key, b.key), 1)
+        for b in parse_stream(StringIO(connection))
+        if b.key is not None
+    )
+    replaced = names.connection
+    unread = _has_unread_host_line(existing, names.host)
+    # Nothing ties that command to `host`: its password would be sent there.
+    if names.host not in values or _for_another_instance(
+        values, unread, host, names.host
+    ):
+        replaced += (names.password_command,)
+        if warnings is not None and names.password_command in values:
+            warnings.append(
+                f"The {names.password_command} line was removed from the "
+                f"file: its {names.host} did not name this server."
+            )
+    parts: list[str] = []
+    at = None  # where the new lines go
+    broken = False  # an unread line above could swallow what follows it
+    for binding in parse_stream(StringIO(existing)):
+        text = binding.original.string
+        if binding.key in replaced:
+            parts.append(text[: len(text) - len(text.lstrip())])
+            if at is None and not broken:
+                at = len(parts)
+        else:
+            broken = broken or binding.error
+            parts.append(text)
+    if at is None:
+        at = 0 if broken else len(parts)
+    before = "".join(parts[:at])
+    if before and not before.endswith("\n"):
+        before += "\n"
+    return before + block + "".join(parts[at:])
+
+
 def _read_env_file(
     env_file: Path, *, interpolate: bool = True, override: bool = True
-) -> tuple[dict[str, str | None], bool]:
-    """The values of `env_file`, and whether one of its lines starts as a
-    `QBIT_HOST` one without having been read as one: an open quote, stray
-    text, or a quote opened above it. Read once, as a pipe gives it once."""
+) -> tuple[dict[str, str | None], str]:
+    """The values of `env_file` and its text. Read once, as a pipe gives it
+    once."""
     with _readable(env_file):
         text = _file_text(env_file)
     written = DotEnv(None, stream=StringIO(text), interpolate=False).parse()
     values = _resolved(written, override) if interpolate else dict(written)
-    return values, _has_unread_host_line(text)
+    return values, text
 
 
-def _has_unread_host_line(text: str) -> bool:
+def _has_unread_host_line(text: str, variable: str = HOST_VARIABLE) -> bool:
+    """Whether a line of `text` starts as a `variable` one without having
+    been read as one: an open quote, stray text, or a quote opened above
+    it."""
     return any(
-        binding.key != HOST_VARIABLE
-        and _names_the_host(binding.original.string)
+        binding.key != variable
+        and _names_the_host(binding.original.string, variable)
         for binding in parse_stream(StringIO(text))
     )
 
 
-def _names_the_host(lines: str) -> bool:
-    """Whether what `dotenv` read as one binding holds a `QBIT_HOST` line."""
-    first, _, continuation = lines.lstrip().partition("\n")
-    return bool(
-        _HOST_LINE.match(first) or _HOST_CONTINUATION.search(continuation)
+@lru_cache
+def _host_patterns(variable: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """What makes a line one of `variable`, a host one, comments aside and
+    in any case, whatever comes before the name (`set`, `$env:`, an
+    invisible character): the name before any `=`, or an `=` or `:` right
+    after it. A `${NAME}` reference, its default included, assigns nothing.
+    The second pattern is for the continuation lines of a quoted value,
+    which may quote the name in passing: only an assignment there counts.
+    """
+    assigned = rf"""[^#\n]*(?<!\w)(?<!\$\{{){variable}["'`\s]*[=:]"""
+    return (
+        re.compile(
+            rf"[^#=\n]*(?<!\w){variable}(?![\w.-])|{assigned}", re.IGNORECASE
+        ),
+        re.compile(rf"^{assigned}", re.MULTILINE | re.IGNORECASE),
     )
+
+
+def _names_the_host(lines: str, variable: str) -> bool:
+    """Whether what `dotenv` read as one binding holds a `variable` line."""
+    line, continued = _host_patterns(variable)
+    first, _, continuation = lines.lstrip().partition("\n")
+    return bool(line.match(first) or continued.search(continuation))
 
 
 def _resolved(
@@ -1079,7 +1319,7 @@ def _file_text(env_file: Path) -> str:
     return env_file.read_text(encoding="utf-8")
 
 
-def _read_project_env(env_file: Path) -> tuple[dict[str, str | None], bool]:
+def _read_project_env(env_file: Path) -> tuple[dict[str, str | None], str]:
     """`_read_env_file`, cut to what a working-directory `.env` may set.
 
     A working-directory `.env` belongs to whatever project the shell
@@ -1089,13 +1329,13 @@ def _read_project_env(env_file: Path) -> tuple[dict[str, str | None], bool]:
     variables into a value this process then sends credentials to, so it
     stays literal. Loading, `doctor` and `init` all read it through here.
     """
-    values, unread_host_line = _read_env_file(env_file, interpolate=False)
+    values, text = _read_env_file(env_file, interpolate=False)
     return {
         variable: value
         for variable, value in values.items()
         # The password command comes through to be refused.
-        if variable in _NEVER_EXPORTED
-    }, unread_host_line
+        if variable in _PROJECT_READ
+    }, text
 
 
 @contextmanager
@@ -1144,21 +1384,24 @@ def take_ignored_connection_warning() -> str | None:
         )
     if not _left_out_reported:
         parts: list[str] = []
-        for env_file, left_out in _left_out:
-            listed = ", ".join(n for n in left_out if n in _SHOWN_NAMES)
-            others = sum(n not in _SHOWN_NAMES for n in left_out)
+        host = HOST_VARIABLE
+        for env_file, left_out, instance in _left_out:
+            shown = _SHOWN_NAMES | set(instance.every)
+            listed = ", ".join(n for n in left_out if n in shown)
+            others = sum(n not in shown for n in left_out)
             if others:
                 counted = f"{others} other{'s' if others > 1 else ''}"
                 listed = f"{listed} and {counted}" if listed else counted
             if listed:
+                host = instance.host
                 parts.append(f"{listed} in {env_file}")
         _left_out_reported = bool(parts)
         if parts:
             sentences.append(
-                f"Not used, the file's {HOST_VARIABLE} not naming the "
+                f"Not used, the file's {host} not naming the "
                 f"exported instance: {'; '.join(parts)}. Export what this "
                 "instance needs, fix or remove that line, or unset "
-                f"{HOST_VARIABLE}."
+                f"{host}."
             )
     if _key_note and not _key_note_reported:
         _key_note_reported = True
@@ -1170,7 +1413,8 @@ def _forget_project_env_history() -> None:
     """Reset what earlier passes recorded; for tests."""
     global _ignored_from_project, _ignored_reported
     global _left_out, _left_out_reported, _key_note, _key_note_reported
-    global _files_host, _leaving
+    global _files_host, _leaving, _selected, _selected_is_new
+    _selected, _selected_is_new = None, False
     _key_note, _key_note_reported = "", False
     _command_runs.clear()
     _leaving = False
@@ -1250,14 +1494,17 @@ def collect_masking_sources(target: Path) -> tuple[MaskingSource, ...]:
             resolution.project_names,
         )
         over_password = _command_over_saved_password(resolution, target)
+        variables = resolution.names.connection
     except ConfigError:
         project_file, project_names, over_password = None, (), ()
+        variables = CONNECTION_VARIABLES
     return over_password + detect_masking_sources(
         target,
         environment=os.environ,
         explicit_env_file_variable=APP_ENV_FILE_VARIABLE,
         project_env_file=project_file,
         project_env_variables=project_names,
+        variables=variables,
     )
 
 
@@ -1266,22 +1513,23 @@ def _command_over_saved_password(
 ) -> tuple[MaskingSource, ...]:
     """The password command that takes the place of what was just saved in
     `target`, a password or an API key, if one is set."""
+    names = resolution.names
     values = _connection_values(resolution)
-    if normalize_value(values.get(API_KEY_VARIABLE, "")):
+    if normalize_value(values.get(names.api_key, "")):
         return ()
     if not _password_command(resolution, values):
         return ()
-    origin = resolution.origin.get(PASSWORD_COMMAND_VARIABLE)
+    origin = resolution.origin.get(names.password_command)
     if origin not in (None, target):
         return ()
     saved, _ = _read_env_file(target)
     kind = MaskingKind.PASSWORD_COMMAND
-    if normalize_value(saved.get(API_KEY_VARIABLE) or ""):
+    if normalize_value(saved.get(names.api_key) or ""):
         kind = MaskingKind.PASSWORD_COMMAND_OVER_KEY
     return (
         MaskingSource(
             kind=kind,
-            variable=PASSWORD_COMMAND_VARIABLE,
+            variable=names.password_command,
             origin="this shell" if origin is None else str(origin),
         ),
     )

@@ -161,6 +161,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.instances": """
         DEFAULT_INSTANCE_NAME INSTANCES_VARIABLE QbitInstance
         instances_from_environment validate_instance_name
+        DEFAULT_INSTANCE_VARIABLE InstanceVariables declared_instances
+        default_instance instance_variables is_instance_variable
     """,
     "qbit_core.qbit.client": """
         RecoverableFailure classify_recoverable_qbit_failure
