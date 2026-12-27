@@ -28,6 +28,8 @@ __all__ = [
     "SharedReason",
     "TorrentRef",
     "UnknownFreed",
+    "bytes_on_disk",
+    "bytes_selected",
     "estimate_freed_bytes",
     "judge_delete_files",
 ]
@@ -161,6 +163,24 @@ def _count(item: Any, field_name: str) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
+def bytes_selected(item: Any) -> int | None:
+    """The size of one listed torrent's selected files, `None` when unknown."""
+    return _count(item, "size")
+
+
+def bytes_on_disk(item: Any) -> int | None:
+    """The downloaded bytes of one listed torrent that are on disk, `None`
+    when its files are missing or a check has not seen them all yet."""
+    state = _text(item, "state")
+    on_disk = None if state == "missingFiles" else _count(item, "completed")
+    # A check counts `completed` up from nothing until it has seen every piece.
+    if on_disk is not None and state and is_checking_state(state):
+        size = _count(item, "size")
+        if size is None or on_disk < size:
+            return None
+    return on_disk
+
+
 def _entry(item: Any) -> _Entry:
     torrent_hash = get_field_as_string(item, "hash")
     state = _text(item, "state")
@@ -172,13 +192,9 @@ def _entry(item: Any) -> _Entry:
     reported = None if content is None else _segments(content)
     path = None if state is None or state == "moving" else reported
     folders = (_text(item, "save_path"), _text(item, "download_path"))
-    size = _count(item, "size")
+    size = bytes_selected(item)
     total_size = _count(item, "total_size")
-    on_disk = None if state == "missingFiles" else _count(item, "completed")
-    # A check counts `completed` up from nothing until it has seen every piece.
-    if on_disk is not None and state and is_checking_state(state):
-        if size is None or on_disk < size:
-            on_disk = None
+    on_disk = bytes_on_disk(item)
     return _Entry(
         key=torrent_hash.lower(),
         ref=TorrentRef(torrent_hash, get_field_as_string(item, "name")),
