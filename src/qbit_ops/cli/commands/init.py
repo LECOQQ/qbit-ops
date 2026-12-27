@@ -1,7 +1,6 @@
 """Register the root-level `init` command: guided connection setup."""
 
 import os
-from functools import partial
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -28,6 +27,7 @@ from qbit_ops.cli.instance_option import new_instance_name
 from qbit_ops.cli.usage_errors import SecretReadingCommand
 from qbit_ops.config import (
     InstanceExistsError,
+    check_instance_list,
     check_instance_save,
     collect_masking_sources,
     get_user_env_file,
@@ -176,12 +176,16 @@ def _test_connection(config: QbitConfig) -> ConnectionAttempt:
 
 def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
     warnings: list[str] = []
+
+    def merge(existing: str, connection: str) -> str:
+        check_instance_list(target, existing)
+        return keep_other_lines(
+            config.host, existing, connection, warnings=warnings
+        )
+
     try:
         written = write_connection_env_file(
-            target,
-            config,
-            force=force,
-            merge=partial(keep_other_lines, config.host, warnings=warnings),
+            target, config, force=force, merge=merge
         )
     except EnvFileExistsError as error:
         _fail_already_exists(error.path)
