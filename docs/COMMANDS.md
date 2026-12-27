@@ -942,6 +942,33 @@ answer differently:
 - 💸 Cost: one listing call, plus one tracker lookup per surviving
   torrent on a server that does not send trackers with it.
 
+## 🩺 What `trackers status` reports
+
+`trackers status` answers *which trackers are in trouble?* In `json`, each
+tracker carries, besides its health and endpoint counts:
+
+| Field | Meaning |
+| --- | --- |
+| `torrent_count` | Retained torrents announcing to it |
+| `unregistered_count`, `unregistered_size_bytes` | Those this tracker says it no longer has, and their size |
+| `state_counts` | Its torrents by state |
+| `download_rate_bytes`, `upload_rate_bytes` | Their current rates, summed |
+| `answering` | `true` when the tracker replied, even with a refusal; `false` when it did not; `null` when no announce says |
+| `not_answering_since` | Always `null`: qBittorrent gives no date |
+
+The table shows `unregistered_count` as `Unreg`. The `csv` columns are
+unchanged.
+
+Before qBittorrent 5.2, a tracker that refuses with a message `qbit-ops` does
+not recognize reads as `answering: false`.
+
+A server that sends trackers with the listing (Web API 2.11.4 or later)
+answers in one call. An older one needs one request per torrent, and a
+report makes 500 at most. Past that, it says what it left out: a warning on
+stderr, `unread_torrents` and `lookup_limit` in `json`, and an overall health
+that is never `healthy` (exit `1`, or `2` when a tracker read is critical).
+Every figure then covers the torrents read, not the whole selection.
+
 ## 📊 Library statistics
 
 `torrents stats` answers, in one command, *what does my library weigh,
