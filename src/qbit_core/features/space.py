@@ -118,7 +118,12 @@ class SpaceDisk:
 
 @dataclass(frozen=True)
 class SpaceUsage:
-    """The whole library, its disks largest first."""
+    """The whole library, its disks largest first.
+
+    Totals read as `SpaceFolder`'s: files shared by several torrents, as
+    cross-seeds are, count once per torrent, so a total can exceed what the
+    disks hold.
+    """
 
     size: int | None
     on_disk: int | None
