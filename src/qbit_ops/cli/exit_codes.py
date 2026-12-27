@@ -92,6 +92,7 @@ EXIT_CODE_TABLE: dict[str, type[IntEnum]] = {
     "report": ExitCode,
     "init": ExitCode,
     "tui": ExitCode,
+    "undo": ExitCode,
     "connection check": ExitCode,
     "connection list": ExitCode,
     "connection rename": ExitCode,
