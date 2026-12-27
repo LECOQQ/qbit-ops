@@ -75,7 +75,7 @@ TOP_LEVEL_COMMAND_NAMES = {
 }
 
 GROUP_SUBCOMMAND_NAMES = {
-    "connection": {"check"},
+    "connection": {"check", "list", "rename", "remove", "default"},
     "backup": {"export", "diff", "restore"},
     "torrents": {
         "list",
@@ -185,9 +185,9 @@ def _assert_clean_help(result) -> None:
     assert "Usage:" in result.output
 
 
-def test_exit_code_table_covers_exactly_thirty_seven_commands() -> None:
+def test_exit_code_table_covers_exactly_forty_one_commands() -> None:
     """Lock the current command-tree size so a silent drop is visible."""
-    assert len(EXIT_CODE_TABLE) == 37
+    assert len(EXIT_CODE_TABLE) == 41
 
 
 def test_docs_command_tree_lists_every_registered_command() -> None:

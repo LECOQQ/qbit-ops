@@ -145,11 +145,19 @@ def test_only_classified_mutations_offer_the_dry_run_control() -> None:
     A command that can preview before applying is a mutation and must
     carry a risk tier; `init` offers no `--dry-run` because it changes
     nothing on the instance, and is therefore absent from both sides.
+    The commands that change the list of instances preview too, but they
+    write a local file and never reach an instance: they carry no tier.
     """
     offering = _dry_run_capable_commands()
+    local_file_changes = {
+        "connection default",
+        "connection remove",
+        "connection rename",
+    }
 
     assert offering, "expected at least one command offering --dry-run"
-    assert offering == set(CLI_COMMAND_PATH.values())
+    assert local_file_changes <= offering
+    assert offering - local_file_changes == set(CLI_COMMAND_PATH.values())
     assert "init" not in offering
 
 

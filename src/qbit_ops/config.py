@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from dotenv.main import DotEnv
 from dotenv.parser import parse_stream
-from dotenv.variables import parse_variables
+from dotenv.variables import Variable, parse_variables
 
 from qbit_core.config import (
     ANY_CREDENTIALS,
@@ -37,16 +37,21 @@ from qbit_core.features.connection_setup import (
     MaskingKind,
     MaskingSource,
     detect_masking_sources,
+    render_env_file,
 )
+from qbit_core.features.status import shown_host
 from qbit_core.instances import (
     DEFAULT_INSTANCE_NAME,
+    DEFAULT_INSTANCE_VARIABLE,
     INSTANCES_VARIABLE,
     InstanceVariables,
     declared_instances,
     default_instance,
     instance_variables,
     is_instance_variable,
+    validate_instance_name,
 )
+from qbit_core.shared.private_file import write_private_text
 
 # Kept for what will read every instance at once: no instance takes this name.
 RESERVED_INSTANCE_NAME = "all"
@@ -175,6 +180,17 @@ __all__ = [
     "check_selected_instance",
     "trusted_env_file",
     "listed_instances",
+    "instance_host_variable",
+    "InstanceSummary",
+    "describe_instances",
+    "InstanceEdit",
+    "InstanceExistsError",
+    "validate_new_instance_name",
+    "check_instance_save",
+    "plan_instance_save",
+    "plan_instance_rename",
+    "plan_instance_removal",
+    "plan_default_instance",
 ]
 
 
@@ -672,11 +688,398 @@ def check_selected_instance() -> None:
     if _selected is None or trusted_env_file().is_fifo():
         return
     names, _ = listed_instances()
-    if _selected not in names:
+    _require_listed(_selected, names)
+
+
+def _require_listed(name: str, names: tuple[str, ...]) -> None:
+    if name not in names:
         raise UnknownInstanceError(
-            f"Unknown instance {_selected!r}; the instances are: "
+            f"Unknown instance {name!r}; the instances are: "
             f"{', '.join(names)}."
         )
+
+
+@dataclass(frozen=True)
+class InstanceSummary:
+    """One instance as it may be shown."""
+
+    name: str
+    default: bool
+    host: str  # empty when none is set
+    credentials: str  # which kind it authenticates with
+
+
+@_one_pass()
+def describe_instances() -> tuple[InstanceSummary, ...]:
+    """Every instance, with what a command reading it would use."""
+    global _selected, _selected_is_new
+    if trusted_env_file().is_fifo():
+        raise ConfigError(
+            f"{trusted_env_file()} is a pipe, which gives its content once: "
+            "its instances cannot be listed."
+        )
+    names, default = listed_instances()
+    previous = (_selected, _selected_is_new)
+    summaries = []
+    try:
+        for name in names:
+            _selected, _selected_is_new = name, False
+            resolution = _resolve()
+            variables = resolution.names
+            values = _connection_values(resolution)
+            host, user, password, api_key, command = (
+                normalize_value(values.get(variable) or "")
+                for variable in variables.every
+            )
+            shown = shown_host(host) if host else ""
+            if api_key:
+                credentials = "API key"
+            elif user and password:
+                credentials = "user and password"
+            elif user and command:
+                credentials = "password command"
+            else:
+                credentials = "incomplete"
+            summaries.append(
+                InstanceSummary(
+                    name,
+                    name == default,
+                    "(not shown)" if shown is None else shown,
+                    credentials,
+                )
+            )
+    finally:
+        _selected, _selected_is_new = previous
+    return tuple(summaries)
+
+
+class InstanceExistsError(ConfigError):
+    """The instance to save already has settings in the file."""
+
+
+@dataclass(frozen=True)
+class InstanceEdit:
+    """A change to the file that holds the instances, not yet written."""
+
+    path: Path
+    changes: tuple[str, ...] = ()  # names only, never a value
+    warnings: tuple[str, ...] = ()
+    text: str | None = field(default=None, repr=False)  # None: no change
+
+    def apply(self) -> Path:
+        """Replace the file at once, readable by its owner only; a failure
+        leaves it as it was."""
+        if self.text is None:
+            return self.path
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # A link stays one: the file it names is written.
+            destination = self.path.resolve()
+            if destination.is_symlink():
+                raise ConfigError(f"{self.path} is a loop of symbolic links.")
+            write_private_text(
+                destination, self.text, temp_prefix=".qbit-ops-env-"
+            )
+        except (OSError, RuntimeError) as error:
+            reason = getattr(error, "strerror", None) or "the write failed"
+            raise ConfigError(
+                f"Could not write {self.path}: {reason}."
+            ) from None
+        return self.path
+
+
+@dataclass(frozen=True)
+class _Editable:
+    """The file that holds the instances, read whole."""
+
+    path: Path
+    text: str = field(repr=False)
+    values: dict[str, str | None] = field(repr=False)
+    names: tuple[str, ...]
+    default: str
+
+    def has_settings(self, name: str) -> bool:
+        return any(
+            variable in self.values
+            for variable in instance_variables(name, self.values).every
+        )
+
+
+def _editable() -> _Editable:
+    """The file to change. Refused when a change to it would have no effect,
+    or when a line of it cannot be read: that line could belong to anyone."""
+    path = trusted_env_file()
+    for variable in (INSTANCES_VARIABLE, DEFAULT_INSTANCE_VARIABLE):
+        if variable in os.environ and _set_by_the_shell(variable):
+            raise ConfigError(
+                f"{variable} is exported by this shell, which wins over "
+                f"{path}: change it there, or unset it."
+            )
+    if os.environ.get(APP_ENV_FILE_VARIABLE) and _dotenv_off():
+        raise ConfigError(f"PYTHON_DOTENV_DISABLED is set: {path} is not read.")
+    with _readable(path):
+        mode = _file_mode(path)
+        if mode and not stat.S_ISREG(mode):
+            raise ConfigError(f"{path} is not a regular file.")
+        text = path.read_text(encoding="utf-8") if mode else ""
+    bindings = list(parse_stream(StringIO(text)))
+    for binding in bindings:
+        if binding.error:
+            written = binding.original.string
+            blank = written[: len(written) - len(written.lstrip())]
+            line = binding.original.line + blank.count("\n")
+            raise ConfigError(
+                f"Line {line} of {path} cannot be read: fix or remove it "
+                "first."
+            )
+    values = _resolved(
+        ((b.key, b.value) for b in bindings if b.key is not None), True
+    )
+    try:
+        names = declared_instances(values) or (DEFAULT_INSTANCE_NAME,)
+        default = default_instance(values)
+    except InvalidInputError as error:
+        raise ConfigError(f"{error} Fix {path} first.") from None
+    if RESERVED_INSTANCE_NAME in names:
+        raise ConfigError(
+            f"{INSTANCES_VARIABLE} lists {RESERVED_INSTANCE_NAME!r}, a name "
+            f"kept for every instance at once: rename it in {path}."
+        )
+    return _Editable(path, text, values, names, default)
+
+
+def validate_new_instance_name(name: str) -> str:
+    """Return `name` when an instance can take it, else raise."""
+    validate_instance_name(name)
+    if name == RESERVED_INSTANCE_NAME:
+        raise InvalidInputError(
+            f"{name!r} is kept for every instance at once: choose another "
+            "name."
+        )
+    return name
+
+
+def _check_together(names: tuple[str, ...]) -> None:
+    """Refuse two names that would be read from the same variables."""
+    try:
+        declared_instances({INSTANCES_VARIABLE: ",".join(names)})
+    except InvalidInputError as error:
+        raise ConfigError(str(error)) from None
+
+
+def _rewrite(text: str, keys: dict[str, str | None]) -> str:
+    """`text` with the lines of each name in `keys` removed for `None`, else
+    given that other name. Every other line, comment and blank stays."""
+    parts = []
+    for binding in parse_stream(StringIO(text)):
+        written = binding.original.string
+        key = binding.key
+        if key is None or _environment_name(key) not in keys:
+            parts.append(written)
+            continue
+        new = keys[_environment_name(key)]
+        if new is None:
+            blank = len(written) - len(written.lstrip())
+            parts.append(written[: written.rfind("\n", 0, blank) + 1])
+        else:
+            parts.append(written.replace(key, new, 1))
+    return "".join(parts)
+
+
+def _set_line(text: str, variable: str, value: str) -> str:
+    """`text` with each `variable` line giving `value`, its comment kept, or
+    a new line at the end. `value` holds instance names only."""
+    parts = []
+    found = False
+    for binding in parse_stream(StringIO(text)):
+        written = binding.original.string
+        if binding.key is None or _environment_name(binding.key) != variable:
+            parts.append(written)
+            continue
+        found = True
+        blank = written[: len(written) - len(written.lstrip())]
+        comment = re.search(r"[ \t]+#[^\n]*", written.partition("=")[2])
+        parts.append(
+            f'{blank}{variable}="{value}"'
+            f"{comment.group() if comment else ''}\n"
+        )
+    new = "".join(parts)
+    if not found:
+        if new and not new.endswith("\n"):
+            new += "\n"
+        new += f'{variable}="{value}"\n'
+    return new
+
+
+def _refuse_references(text: str, moved: dict[str, str | None]) -> None:
+    """Refuse to move or remove a setting that another line takes its value
+    from: that line would then read something else."""
+    for binding in parse_stream(StringIO(text)):
+        if binding.key is None or binding.value is None:
+            continue
+        key = _environment_name(binding.key)
+        if key in moved and moved[key] is None:
+            continue
+        if any(
+            isinstance(atom, Variable) and atom.name in moved
+            for atom in parse_variables(binding.value)
+        ):
+            written = binding.original.string
+            blank = written[: len(written) - len(written.lstrip())]
+            line = binding.original.line + blank.count("\n")
+            raise ConfigError(
+                f"Line {line} takes its value from a setting of this "
+                "instance: write that value out first."
+            )
+
+
+def _instance_to_save(name: str, replacing: bool) -> _Editable:
+    validate_new_instance_name(name)
+    file = _editable()
+    if not replacing and file.has_settings(name):
+        raise InstanceExistsError(
+            f"{file.path} already holds the instance {name!r}."
+        )
+    if name not in file.names:
+        _check_together((*file.names, name))
+    return file
+
+
+@_one_pass()
+def check_instance_save(name: str, *, replacing: bool) -> None:
+    """Raise, before anything is asked, when `name` cannot be saved;
+    `replacing` allows one that has settings already."""
+    _instance_to_save(name, replacing)
+
+
+@_one_pass()
+def plan_instance_save(
+    name: str, config: QbitConfig, *, replacing: bool
+) -> InstanceEdit:
+    """The file with `config` as the connection of `name`, added to the
+    instances if it is a new one; nothing of another instance changes."""
+    global _selected, _selected_is_new
+    file = _instance_to_save(name, replacing)
+    declared = declared_instances(file.values)
+    listed = declared
+    if declared and name not in declared:
+        listed = (*declared, name)
+    elif not declared and name != DEFAULT_INSTANCE_NAME:
+        # A connection already there stays, as the instance `default`.
+        host = _listing(file.values).get(HOST_VARIABLE) or ""
+        listed = (DEFAULT_INSTANCE_NAME, name) if host.strip() else (name,)
+    existing = file.text
+    if listed != declared:
+        existing = _set_line(existing, INSTANCES_VARIABLE, ",".join(listed))
+    warnings: list[str] = []
+    previous = (_selected, _selected_is_new)
+    _selected, _selected_is_new = name, True
+    try:
+        text = keep_other_lines(
+            config.host,
+            existing,
+            render_env_file(config),
+            warnings=warnings,
+        )
+    finally:
+        _selected, _selected_is_new = previous
+    return InstanceEdit(file.path, warnings=tuple(warnings), text=text)
+
+
+@_one_pass()
+def plan_instance_rename(old: str, new: str) -> InstanceEdit:
+    """The file with the settings of `old` under the name `new`."""
+    validate_new_instance_name(new)
+    file = _editable()
+    _require_listed(old, file.names)
+    if new in file.names:
+        raise ConfigError(f"There is already an instance {new!r}.")
+    names = tuple(new if name == old else name for name in file.names)
+    _check_together(names)
+    source = instance_variables(old, file.values).every
+    target = instance_variables(new, {INSTANCES_VARIABLE: new}).every
+    taken = (*target, *instance_variables(new, file.values).every)
+    if new == DEFAULT_INSTANCE_NAME:
+        taken += tuple(f"QBIT_DEFAULT_{v[len('QBIT_'):]}" for v in target)
+    held = [variable for variable in taken if variable in file.values]
+    if held:
+        raise ConfigError(
+            f"{file.path} already holds {', '.join(dict.fromkeys(held))}: "
+            "remove these lines first."
+        )
+    moved: dict[str, str | None] = {
+        a: b for a, b in zip(source, target, strict=True) if a in file.values
+    }
+    if not moved and old not in declared_instances(file.values):
+        raise ConfigError(f"{file.path} holds no setting of {old!r}.")
+    _refuse_references(file.text, moved)
+    text = _set_line(
+        _rewrite(file.text, moved), INSTANCES_VARIABLE, ",".join(names)
+    )
+    if (file.values.get(DEFAULT_INSTANCE_VARIABLE) or "").strip() == old:
+        text = _set_line(text, DEFAULT_INSTANCE_VARIABLE, new)
+    return InstanceEdit(
+        file.path,
+        changes=(
+            f"instance {old} becomes {new}",
+            *(f"{a} becomes {b}" for a, b in moved.items()),
+        ),
+        warnings=tuple(
+            f"{a} is exported by this shell: export it as {b} from now on."
+            for a, b in zip(source, target, strict=True)
+            if a in os.environ and _set_by_the_shell(a)
+        ),
+        text=text,
+    )
+
+
+@_one_pass()
+def plan_instance_removal(name: str) -> InstanceEdit:
+    """The file without the instance `name` and its settings."""
+    file = _editable()
+    _require_listed(name, file.names)
+    others = tuple(other for other in file.names if other != name)
+    if name == file.default and others:
+        raise ConfigError(
+            f"{name!r} is the default instance: choose another default first."
+        )
+    removed: dict[str, str | None] = {
+        variable: None
+        for variable in instance_variables(name, file.values).every
+        if variable in file.values
+    }
+    declared = declared_instances(file.values)
+    if not removed and not declared:
+        raise ConfigError(f"{file.path} holds no setting of {name!r}.")
+    _refuse_references(file.text, removed)
+    keys = dict(removed)
+    if not others:
+        keys[INSTANCES_VARIABLE] = keys[DEFAULT_INSTANCE_VARIABLE] = None
+    text = _rewrite(file.text, keys)
+    if declared and others:
+        text = _set_line(text, INSTANCES_VARIABLE, ",".join(others))
+    return InstanceEdit(
+        file.path,
+        changes=(
+            f"instance {name} is removed",
+            *(f"{variable} is removed" for variable in removed),
+        ),
+        text=text,
+    )
+
+
+@_one_pass()
+def plan_default_instance(name: str) -> InstanceEdit:
+    """The file with `name` as the instance read when none is named."""
+    file = _editable()
+    _require_listed(name, file.names)
+    if name == file.default:
+        return InstanceEdit(file.path)
+    return InstanceEdit(
+        file.path,
+        changes=(f"the default instance becomes {name}",),
+        text=_set_line(file.text, DEFAULT_INSTANCE_VARIABLE, name),
+    )
 
 
 def _instance(host: str) -> tuple[str, ...]:

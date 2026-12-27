@@ -59,13 +59,24 @@ class ExamplesCommand(TyperCommand):
     """A command of the application: its help ends on examples that can be
     copied, and it takes ``--instance``, unless it declares its own."""
 
+    reads_an_instance = True
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        if not any(param.name == "instance" for param in self.params):
+        if self.reads_an_instance and not any(
+            param.name == "instance" for param in self.params
+        ):
             self.params.append(instance_option())
 
     def format_help(self, ctx: Any, formatter: Any) -> None:
         _help_then_epilog(self, super().format_help, ctx, formatter)
+
+
+class ConfigurationCommand(ExamplesCommand):
+    """A command on the list of instances: it reads no instance, so it takes
+    no ``--instance``."""
+
+    reads_an_instance = False
 
 
 class ShortHelpGroup(TyperGroup):
