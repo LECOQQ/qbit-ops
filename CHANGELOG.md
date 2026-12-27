@@ -218,6 +218,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * **tui:** count edited fields in the filters footer ([#237](https://github.com/LECOQQ/qbit-ops/issues/237)) ([39ae047](https://github.com/LECOQQ/qbit-ops/commit/39ae047e467784580ecdbb10665e1e1238b47a3a))
 * **tui:** drop the old instance's tracker details on ctrl+o ([#135](https://github.com/LECOQQ/qbit-ops/issues/135)) ([851e29a](https://github.com/LECOQQ/qbit-ops/commit/851e29a11bfc79385d4dfe92a3be2a6c9aa1a89a))
 * **tui:** keep a reopened date filter on its bounds ([#140](https://github.com/LECOQQ/qbit-ops/issues/140)) ([fc134bf](https://github.com/LECOQQ/qbit-ops/commit/fc134bfe906d93a1f5ac9dbf9e71bf4624c0d52e))
+* **tui:** keep each connection's client, label and login apart ([#135](https://github.com/LECOQQ/qbit-ops/issues/135)) ([fc4bbe2](https://github.com/LECOQQ/qbit-ops/commit/fc4bbe2e4839b4446bcea50009840682da629630))
 * **tui:** keep the apply result when the help covers its preview ([#104](https://github.com/LECOQQ/qbit-ops/issues/104)) ([3075026](https://github.com/LECOQQ/qbit-ops/commit/307502607ed160f5d938252088b70160ff7667c7))
 * **tui:** keep the category suggestion after typed-ahead enter ([#237](https://github.com/LECOQQ/qbit-ops/issues/237)) ([322a4c3](https://github.com/LECOQQ/qbit-ops/commit/322a4c3e75e471f0b73b269b4a48f394c98b50ab))
 * **tui:** keep the screen when an answer cannot be read ([#237](https://github.com/LECOQQ/qbit-ops/issues/237)) ([c030dc5](https://github.com/LECOQQ/qbit-ops/commit/c030dc562f97ec39e9b6e259c24f3ab516d1a79b))
