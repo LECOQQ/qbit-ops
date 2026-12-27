@@ -1,0 +1,252 @@
+code,name,latitude,longitude
+,,0,0
+FJ,Fiji,-17.8,178.0
+TZ,Tanzania,-6.1,35.0
+EH,Western Sahara,24.0,-12.6
+CA,Canada,60.3,-101.9
+US,United States,39.5,-97.5
+KZ,Kazakhstan,49.1,68.7
+UZ,Uzbekistan,41.7,64.0
+PG,Papua New Guinea,-5.7,143.9
+ID,Indonesia,-1.0,101.9
+AR,Argentina,-33.5,-64.2
+CL,Chile,-38.2,-72.3
+CD,DR Congo,-1.9,23.5
+SO,Somalia,3.6,45.2
+KE,Kenya,0.5,37.9
+SD,Sudan,16.3,29.3
+TD,Chad,15.1,18.6
+HT,Haiti,19.3,-72.2
+DO,Dominican Republic,19.1,-70.7
+RU,Russia,58.2,44.7
+BS,Bahamas,26.4,-77.1
+FK,Falkland Islands,-51.6,-58.7
+NO,Norway,61.4,9.7
+GL,Greenland,74.3,-39.3
+TF,French Southern Lands,-49.3,69.1
+TL,Timor-Leste,-8.8,125.9
+ZA,South Africa,-29.7,23.7
+LS,Lesotho,-29.5,28.2
+MX,Mexico,23.9,-102.3
+UY,Uruguay,-33.0,-56.0
+BR,Brazil,-12.1,-49.6
+BO,Bolivia,-16.7,-64.6
+PE,Peru,-13.0,-72.9
+CO,Colombia,3.4,-73.2
+PA,Panama,8.7,-80.4
+CR,Costa Rica,10.1,-84.1
+NI,Nicaragua,12.7,-85.1
+HN,Honduras,14.8,-86.9
+SV,El Salvador,13.7,-88.9
+GT,Guatemala,15.0,-90.5
+BZ,Belize,17.2,-88.7
+VE,Venezuela,7.2,-64.6
+GY,Guyana,5.1,-58.9
+SR,Suriname,4.1,-55.9
+FR,France,46.7,2.6
+EC,Ecuador,-1.3,-78.2
+PR,Puerto Rico,18.2,-66.5
+JM,Jamaica,18.1,-77.3
+CU,Cuba,21.3,-78.0
+ZW,Zimbabwe,-18.9,29.9
+BW,Botswana,-22.1,24.2
+NA,Namibia,-20.6,17.1
+SN,Senegal,15.1,-14.8
+ML,Mali,18.7,-2.0
+MR,Mauritania,19.6,-9.7
+BJ,Benin,10.3,2.4
+NE,Niger,17.4,9.5
+NG,Nigeria,9.4,7.5
+CM,Cameroon,4.6,12.5
+TG,Togo,8.8,1.1
+GH,Ghana,7.7,-1.0
+CI,Côte d'Ivoire,7.5,-5.6
+GN,Guinea,10.6,-10.0
+GW,Guinea-Bissau,12.2,-14.5
+LR,Liberia,6.4,-9.5
+SL,Sierra Leone,8.6,-11.8
+BF,Burkina Faso,12.7,-1.4
+CF,Central African Republic,7.0,20.9
+CG,Congo,0.1,15.9
+GA,Gabon,-0.4,11.8
+GQ,Equatorial Guinea,2.3,9.0
+ZM,Zambia,-14.7,26.4
+MW,Malawi,-13.4,33.6
+MZ,Mozambique,-13.9,37.8
+SZ,eSwatini,-26.5,31.5
+AO,Angola,-12.2,18.0
+BI,Burundi,-3.3,29.9
+IL,Israel,30.9,34.8
+LB,Lebanon,34.1,36.0
+MG,Madagascar,-18.6,46.7
+PS,Palestine,32.0,35.3
+GM,Gambia,13.6,-15.0
+TN,Tunisia,33.7,9.0
+DZ,Algeria,27.4,2.8
+JO,Jordan,30.8,36.4
+AE,United Arab Emirates,23.5,54.5
+QA,Qatar,25.2,51.1
+KW,Kuwait,29.4,47.3
+IQ,Iraq,33.1,43.3
+OM,Oman,22.1,57.3
+VU,Vanuatu,-15.4,166.9
+KH,Cambodia,12.6,104.5
+TH,Thailand,15.5,101.1
+LA,Laos,19.4,102.5
+MM,Myanmar,21.6,95.8
+VN,Vietnam,21.7,105.4
+KP,North Korea,39.9,126.4
+KR,South Korea,36.4,128.1
+MN,Mongolia,46.0,104.2
+IN,India,22.7,79.4
+BD,Bangladesh,24.2,89.7
+BT,Bhutan,27.5,90.0
+NP,Nepal,28.3,83.6
+PK,Pakistan,29.3,68.5
+AF,Afghanistan,34.2,66.5
+TJ,Tajikistan,38.2,72.6
+KG,Kyrgyzstan,41.7,74.5
+TM,Turkmenistan,39.9,58.7
+IR,Iran,32.2,54.9
+SY,Syria,35.0,38.3
+AM,Armenia,40.5,44.8
+SE,Sweden,65.9,19.0
+BY,Belarus,53.8,28.4
+UA,Ukraine,49.7,32.1
+PL,Poland,52.0,19.5
+AT,Austria,47.5,14.1
+HU,Hungary,47.1,19.4
+MD,Moldova,47.4,28.5
+RO,Romania,45.7,25.0
+LT,Lithuania,55.1,24.1
+LV,Latvia,57.1,25.5
+EE,Estonia,58.7,25.9
+DE,Germany,51.0,9.7
+BG,Bulgaria,42.5,25.2
+GR,Greece,39.5,21.7
+TR,Turkey,39.3,34.5
+AL,Albania,40.7,20.1
+HR,Croatia,45.8,16.4
+CH,Switzerland,46.7,7.5
+LU,Luxembourg,49.7,6.1
+BE,Belgium,50.8,4.8
+NL,Netherlands,52.4,5.6
+PT,Portugal,39.6,-8.3
+ES,Spain,40.1,-3.5
+IE,Ireland,53.1,-7.8
+NC,New Caledonia,-21.1,165.1
+SB,Solomon Islands,-8.0,159.2
+NZ,New Zealand,-39.8,172.8
+AU,Australia,-24.1,134.0
+LK,Sri Lanka,7.6,80.7
+CN,China,32.5,106.3
+TW,Taiwan,23.7,120.9
+IT,Italy,44.7,11.1
+DK,Denmark,56.0,9.0
+GB,United Kingdom,54.4,-2.1
+IS,Iceland,64.8,-18.7
+AZ,Azerbaijan,40.4,47.2
+GE,Georgia,41.9,43.7
+PH,Philippines,11.2,122.5
+MY,Malaysia,2.5,113.8
+BN,Brunei,4.4,114.6
+SI,Slovenia,46.1,14.9
+FI,Finland,63.3,27.3
+SK,Slovakia,48.7,19.0
+CZ,Czechia,49.9,15.4
+ER,Eritrea,15.8,38.3
+JP,Japan,36.1,138.4
+PY,Paraguay,-21.7,-60.1
+YE,Yemen,15.3,45.9
+SA,Saudi Arabia,23.8,44.7
+CY,Cyprus,34.9,33.1
+MA,Morocco,31.7,-7.2
+EG,Egypt,26.2,29.4
+LY,Libya,26.6,18.0
+ET,Ethiopia,8.0,39.1
+DJ,Djibouti,12.0,42.5
+UG,Uganda,2.0,32.9
+RW,Rwanda,-1.9,30.1
+BA,Bosnia and Herzegovina,44.1,18.1
+MK,North Macedonia,41.6,21.6
+RS,Serbia,44.2,20.8
+ME,Montenegro,42.8,19.1
+XK,Kosovo,42.6,20.9
+TT,Trinidad and Tobago,11.0,-60.9
+SS,South Sudan,7.2,30.4
+AD,Andorra,42.5,1.5
+AG,Antigua and Barbuda,17.4,-61.8
+AI,Anguilla,18.2,-63.0
+AQ,Antarctica,-79.8,35.9
+AS,American Samoa,-14.3,-170.7
+AW,Aruba,12.5,-70.0
+AX,Åland,60.2,19.9
+BB,Barbados,13.2,-59.6
+BH,Bahrain,26.1,50.6
+BL,Saint Barthélemy,17.9,-62.8
+BM,Bermuda,32.3,-64.8
+BQ,Caribbean Netherlands,12.2,-68.3
+BV,Bouvet Island,-54.4,3.4
+CC,Cocos Islands,-12.2,96.8
+CK,Cook Islands,-21.2,-159.8
+CV,Cabo Verde,15.1,-23.6
+CW,Curaçao,12.1,-68.9
+CX,Christmas Island,-10.5,105.6
+DM,Dominica,15.5,-61.3
+FM,Micronesia,6.9,158.2
+FO,Faroe Islands,62.2,-7.1
+GD,Grenada,12.1,-61.7
+GF,French Guiana,4.0,-53.0
+GG,Guernsey,49.5,-2.6
+GI,Gibraltar,36.1,-5.3
+GP,Guadeloupe,16.2,-61.6
+GS,South Georgia,-55.7,-31.1
+GU,Guam,13.4,144.7
+HK,Hong Kong,22.4,114.1
+HM,Heard Island,-53.1,73.5
+IM,Isle of Man,54.2,-4.5
+IO,British Indian Ocean Territory,-6.2,71.3
+JE,Jersey,49.2,-2.1
+KI,Kiribati,1.8,-157.4
+KM,Comoros,-11.7,43.3
+KN,Saint Kitts and Nevis,17.3,-62.8
+KY,Cayman Islands,19.3,-81.2
+LC,Saint Lucia,13.9,-61.0
+LI,Liechtenstein,47.1,9.6
+MC,Monaco,43.7,7.4
+MF,Saint Martin,18.1,-63.0
+MH,Marshall Islands,7.1,171.2
+MO,Macao,22.1,113.6
+MP,Northern Mariana Islands,15.2,145.7
+MQ,Martinique,14.7,-61.0
+MS,Montserrat,16.7,-62.2
+MT,Malta,35.9,14.4
+MU,Mauritius,-20.3,57.6
+MV,Maldives,4.2,73.5
+NF,Norfolk Island,-29.0,168.0
+NR,Nauru,-0.5,166.9
+NU,Niue,-19.0,-169.9
+PF,French Polynesia,-17.6,-149.5
+PM,Saint Pierre and Miquelon,47.0,-56.3
+PN,Pitcairn Islands,-24.4,-128.3
+PW,Palau,7.5,134.6
+RE,Réunion,-21.1,55.5
+SC,Seychelles,-4.7,55.5
+SG,Singapore,1.4,103.8
+SH,Saint Helena,-16.0,-5.7
+SJ,Svalbard and Jan Mayen,78.2,15.6
+SM,San Marino,43.9,12.4
+ST,São Tomé and Príncipe,1.0,7.0
+SX,Sint Maarten,18.0,-63.1
+TC,Turks and Caicos Islands,21.8,-71.8
+TK,Tokelau,-9.2,-171.8
+TO,Tonga,-21.2,-175.2
+TV,Tuvalu,-8.5,179.2
+UM,US Outlying Islands,19.3,166.6
+VA,Vatican,41.9,12.5
+VC,Saint Vincent,13.1,-61.3
+VG,British Virgin Islands,18.4,-64.6
+VI,US Virgin Islands,17.7,-64.8
+WF,Wallis and Futuna,-14.3,-178.1
+WS,Samoa,-13.6,-172.4
+YT,Mayotte,-12.8,45.2

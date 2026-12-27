@@ -223,3 +223,39 @@ def test_status_doctor_and_torrents_list_never_import_textual() -> None:
         timeout=30,
     )
     assert result.stdout.strip() == "False", result.stderr
+
+
+def test_the_preview_is_not_announced(runner: CliRunner) -> None:
+    result = runner.invoke(app, ["tui", "--help"])
+
+    assert result.exit_code == 0
+    assert "--canvas" not in result.stdout
+
+
+def test_the_preview_opens_on_the_configured_instance(
+    monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    opened: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **settings: opened.append(settings),
+    )
+
+    result = runner.invoke(app, ["tui", "--canvas", "--interval", "7"])
+
+    assert result.exit_code == 0, result.output
+    (settings,) = opened
+    assert settings["refresh_interval"] == 7
+    assert settings["host"]
+
+
+def test_the_preview_needs_a_connection(
+    monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    for name in CONNECTION_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+    result = runner.invoke(app, ["tui", "--canvas"])
+
+    assert result.exit_code == ExitCode.ERROR
+    assert "qbit-ops init" in result.stderr

@@ -139,7 +139,7 @@ def _run_worker_call_sites() -> list[Path]:
     return sites
 
 
-def test_only_app_py_dispatches_workers() -> None:
+def test_only_the_applications_dispatch_workers() -> None:
     """Refresh/detail/mutation worker ownership stays unambiguous: no
     extracted widget or modal was given its own `run_worker` call --
     see `qbit_ops.tui.app`'s worker-hardening docstring. A smaller
@@ -147,7 +147,10 @@ def test_only_app_py_dispatches_workers() -> None:
     """
     sites = _run_worker_call_sites()
     assert sites, "expected at least one run_worker call site under tui/"
-    assert sites == [TUI_PACKAGE_DIR / "app.py"]
+    assert sites == [
+        TUI_PACKAGE_DIR / "app.py",
+        TUI_PACKAGE_DIR / "canvas" / "app.py",
+    ]
 
 
 def _bound_action_names(source: str) -> set[str]:

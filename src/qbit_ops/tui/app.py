@@ -26,12 +26,9 @@ from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
-import rich
 from rich.console import RenderableType
-from rich.segment import Segments
-from rich.traceback import Traceback
 from textual import events
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
@@ -124,6 +121,7 @@ from qbit_ops.tui.modals.value import (
     ThrottleScreen,
     ValueActionScreen,
 )
+from qbit_ops.tui.safe_trace import SafeTraceApp
 from qbit_ops.tui.state import (
     DEFAULT_REFRESH_INTERVAL_SECONDS,
     GRAPH_SAMPLE_INTERVAL_SECONDS,
@@ -209,7 +207,7 @@ def _host_is_from_folder() -> bool:
     return source is not None and folder / source == folder / PROJECT_ENV_FILE
 
 
-class QbitOpsTuiApp(App[None]):
+class QbitOpsTuiApp(SafeTraceApp):
     """The Overview-first operator dashboard."""
 
     # No qbit-ops commands live in the command palette yet.
@@ -699,20 +697,6 @@ class QbitOpsTuiApp(App[None]):
         generation, categories, tags = event.worker.result
         if generation == self.controller.connection_generation:
             self.controller.apply_instance_lists_success(categories, tags)
-
-    def _fatal_error(self) -> None:
-        """Textual's crash trace, without the local variables: they may
-        hold a password or an announce URL.
-
-        Replaces a private method of Textual, so a test crashes the app
-        and reads what is printed.
-        """
-        self.bell()
-        trace = Traceback(show_locals=False, width=None, suppress=[rich])
-        self._exit_renderables.append(
-            Segments(self.console.render(trace, self.console.options))
-        )
-        self._close_messages_no_wait()
 
     def _show_fatal(self, error: Exception) -> None:
         self.controller.mark_halted(

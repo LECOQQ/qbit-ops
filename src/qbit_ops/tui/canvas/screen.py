@@ -1,0 +1,142 @@
+"""The one Textual widget of the canvas: it shows a `Frame`, and sends only
+the cells that changed."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import lru_cache
+
+from rich.color import Color
+from rich.segment import Segment
+from rich.style import Style
+from textual import events
+from textual.geometry import Region
+from textual.strip import Strip
+from textual.widget import Widget
+
+from qbit_ops.tui.canvas.colours import Colour
+from qbit_ops.tui.canvas.frame import Cell, Frame, changes
+from qbit_ops.tui.canvas.shell import Shell
+
+
+@lru_cache(8192)
+def _style(ink: Colour, bold: bool, paper: Colour) -> Style:
+    return Style(
+        color=Color.from_rgb(*ink), bgcolor=Color.from_rgb(*paper), bold=bold
+    )
+
+
+def strip_of(row: list[Cell]) -> Strip:
+    """One line of a frame. A blank has no ink of its own: it joins its
+    neighbours, and fewer styles reach the terminal."""
+    segments: list[Segment] = []
+    text, style = "", None
+    for glyph, ink, bold, paper in row:
+        if glyph == " " and style is not None and style[2] == paper:
+            text += glyph
+            continue
+        wanted = (ink, bold, paper)
+        if wanted != style:
+            if style is not None:
+                segments.append(Segment(text, _style(*style)))
+            text, style = "", wanted
+        text += glyph
+    if style is not None:
+        segments.append(Segment(text, _style(*style)))
+    return Strip(segments, len(row))
+
+
+class CanvasScreen(Widget, can_focus=True):
+    """Draw the shell, and give it the keys and the pointer."""
+
+    DEFAULT_CSS = "CanvasScreen { width: 100%; height: 100%; }"
+    #: Dragging turns the globe: Textual would also select its dots, and
+    #: `ctrl+c` would put them in the clipboard.
+    ALLOW_SELECT = False
+
+    def __init__(self, shell: Shell, clock: Callable[[], float]) -> None:
+        super().__init__()
+        self.shell = shell
+        self._clock = clock
+        self._frame: Frame | None = None
+        self._strips: dict[int, Strip] = {}
+        self._due = 0.0
+
+    def tick(self) -> None:
+        """Draw again if something may have moved since the last image."""
+        if self._clock() >= self._due:
+            self.paint()
+
+    def paint(self) -> None:
+        width, height = self.size
+        if not width or not height:
+            return
+        now = self._clock()
+        self.shell.advance(now)
+        frame = self.shell.draw(width, height)
+        spans = changes(self._frame, frame)
+        self._frame = frame
+        self._due = now + self.shell.pace()
+        for span in spans:
+            self._strips.pop(span.row, None)
+        if spans:
+            self.refresh(
+                *(
+                    Region(start, row, end - start, 1)
+                    for row, start, end in spans
+                )
+            )
+        if self.shell.finished:
+            self.app.exit()
+
+    def render_line(self, y: int) -> Strip:
+        if self._frame is None or y >= self._frame.height:
+            return Strip.blank(self.size.width)
+        strip = self._strips.get(y)
+        if strip is None:
+            strip = self._strips[y] = strip_of(self._frame.rows[y])
+        return strip
+
+    def on_resize(self) -> None:
+        self._frame = None
+        self._strips.clear()
+        self.paint()
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key in ("ctrl+q", "ctrl+c"):
+            return
+        event.stop()
+        event.prevent_default()
+        character = event.character
+        key = event.key
+        if character and character.isprintable() and character != " ":
+            key = character
+        self.shell.press_key(key)
+        self.paint()
+
+    def on_mouse_down(self, event: events.MouseDown) -> None:
+        if event.button == 1:
+            self.capture_mouse()
+            self.shell.press(event.x, event.y)
+            self.paint()
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        if event.button == 1:
+            self.shell.advance(self._clock())
+            self.shell.drag(event.x, event.y)
+            self._due = 0.0
+
+    def on_mouse_up(self, event: events.MouseUp) -> None:
+        self.release_mouse()
+        self.shell.release(event.x, event.y)
+        self.paint()
+
+    def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
+        event.stop()
+        self.shell.scroll(1)
+        self.paint()
+
+    def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
+        event.stop()
+        self.shell.scroll(-1)
+        self.paint()

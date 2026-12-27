@@ -19,6 +19,11 @@ from qbit_ops.config import (
     WithheldCredentialsError,
     load_small_caps_titles_preference,
 )
+from qbit_ops.tui_preferences import (
+    TuiPreferences,
+    load_tui_preferences,
+    save_tui_preferences,
+)
 
 
 def register(app: typer.Typer) -> None:
@@ -46,6 +51,14 @@ def register(app: typer.Typer) -> None:
                     "'qbit-ops doctor' to see which. Also settable as "
                     "QBIT_OPS_SMALL_CAPS_TITLES."
                 ),
+            ),
+        ] = False,
+        canvas: Annotated[
+            bool,
+            typer.Option(
+                "--canvas",
+                hidden=True,
+                help="Preview the next TUI. Unfinished: only the overview.",
             ),
         ] = False,
     ) -> None:
@@ -118,6 +131,10 @@ def register(app: typer.Typer) -> None:
                 config=unused.pop() if unused else None
             )
 
+        if canvas:
+            _run_canvas(client_factory, host, interval)
+            return
+
         run_tui(
             client_factory=client_factory,
             host=host,
@@ -130,3 +147,21 @@ def register(app: typer.Typer) -> None:
                 small_caps_titles or load_small_caps_titles_preference()
             ),
         )
+
+
+def _run_canvas(client_factory: Any, host: str | None, interval: float) -> None:
+    from qbit_ops.tui.canvas.app import run_canvas
+
+    if host is None:
+        error_boundary.fail(
+            "The preview reads a connection already set up: run "
+            '"qbit-ops init" first.',
+            ErrorCategory.CONFIGURATION,
+        )
+    run_canvas(
+        client_factory=client_factory,
+        host=host,
+        refresh_interval=interval,
+        theme=load_tui_preferences().theme,
+        keep_theme=lambda name: save_tui_preferences(TuiPreferences(name)),
+    )

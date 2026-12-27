@@ -148,6 +148,16 @@ def test_the_wheel_ships_the_tui_stylesheet(
         assert "qbit_ops/tui/qbit_ops.tcss" in archive.namelist()
 
 
+def test_the_wheel_ships_the_map_of_the_globe(
+    built: tuple[Path, Path],
+) -> None:
+    wheel, _ = built
+    with zipfile.ZipFile(wheel) as archive:
+        names = set(archive.namelist())
+    data = "qbit_ops/tui/canvas/data"
+    assert {f"{data}/world.bin", f"{data}/countries.csv"} <= names
+
+
 def test_the_wheel_declares_the_console_script(
     built: tuple[Path, Path],
 ) -> None:

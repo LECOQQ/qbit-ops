@@ -1,0 +1,182 @@
+"""What opens above a page: a menu, or a sheet.
+
+`enter` always confirms and `escape` always cancels.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import ClassVar, NamedTuple
+
+from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.colours import Colour, along, stepped
+from qbit_ops.tui.canvas.frame import Cell, Frame, clipped
+from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.canvas.strokes import bar, figure
+
+_BUTTON_WIDTH = 18
+
+
+class Window:
+    """Base of everything that opens above a page."""
+
+    width: ClassVar[int] = 54
+    #: How far the page behind steps back.
+    veil: ClassVar[float] = 0.65
+
+    def __init__(self, stage: Stage) -> None:
+        self.stage = stage
+        self.opened_at = stage.now
+        self.zones: list[Zone] = []
+
+    @property
+    def age(self) -> float:
+        return self.stage.now - self.opened_at
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        """Draw from line `y` down. Returns the line after the last."""
+        raise NotImplementedError
+
+    def hints(self) -> Sequence[Hint | None]:
+        return (Hint("enter", "Done"),)
+
+    def press_key(self, key: str) -> bool:
+        if key in ("enter", "escape"):
+            self.stage.close()
+            return True
+        return False
+
+    def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
+        """Where the content starts, given its size."""
+        top = max(2, (frame.height - 2 - height) // 2)
+        return (
+            (frame.width - width) // 2,
+            max(1, min(top, frame.height - 3 - height)),
+        )
+
+    def draw(self, frame: Frame) -> None:
+        width = min(self.width, frame.width - 4)
+        blank = Frame(frame.width, frame.height, frame.palette)
+        height = self.body(blank, 2, 0, width)
+        self.zones.clear()
+        part = self.veil * stepped(self.age / 0.3)
+        frame.recede(0, 0, frame.width, frame.height - 2, part)
+        x, y = self.place(frame, width, height)
+        draw_box(frame, x, y - 1, width, height, frame.palette.border)
+        self.body(frame, x, y, width)
+
+    # -- the parts of a sheet ----------------------------------------------
+
+    def title(self, frame: Frame, x: int, y: int, width: int, text: str) -> int:
+        frame.write_centred(x, y, width, text, bold=True)
+        return y + 1
+
+    def buttons(
+        self,
+        frame: Frame,
+        x: int,
+        y: int,
+        width: int,
+        confirm: tuple[str, Callable[[], object]],
+        cancel: tuple[str, Callable[[], object]] | None = None,
+    ) -> int:
+        """The action on the right, the way out on its left, one size."""
+        palette = frame.palette
+        left = x + width - _BUTTON_WIDTH
+        for (label, press), ink, edge in (
+            (confirm, palette.text, palette.text),
+            *([(cancel, palette.soft, palette.border)] if cancel else ()),
+        ):
+            draw_box(frame, left, y, _BUTTON_WIDTH, 1, edge)
+            frame.write_centred(
+                left, y + 1, _BUTTON_WIDTH, label, ink, bold=press is confirm[1]
+            )
+            self.zones.append(Zone(left, y, left + _BUTTON_WIDTH, y + 3, press))
+            left -= _BUTTON_WIDTH + 1
+        return y + 3
+
+
+class Value(NamedTuple):
+    """A name on the left, what it is worth on the right."""
+
+    label: str
+    text: str
+    ink: Colour | None = None
+
+    def draw(self, frame: Frame, x: int, y: int, width: int) -> None:
+        frame.write(x, y, self.label, frame.palette.soft)
+        room = width - len(self.label) - 2
+        text, ink = clipped(self.text, room), self.ink or frame.palette.text
+        if text[:1].isdigit() and len(text) < 12:
+            figure(frame, x + width, y, text, ink)
+        else:
+            frame.write_right(x + width, y, text, ink)
+
+
+class Share(NamedTuple):
+    """A name, the part it takes, and what it is worth."""
+
+    label: str
+    part: float
+    text: str
+
+    def draw(self, frame: Frame, x: int, y: int, width: int) -> None:
+        palette = frame.palette
+        frame.write(x, y, clipped(self.label, 11), palette.soft)
+        ramp = (palette.faint, palette.soft, palette.text)
+        bar(frame, x + 12, y, width - 23, self.part, ramp)
+        figure(frame, x + width, y, self.text, palette.text)
+
+
+class Balance(NamedTuple):
+    """What was sent and received, on one line."""
+
+    sent: float
+
+    def draw(self, frame: Frame, x: int, y: int, width: int) -> None:
+        cut = max(1, min(width - 1, round(self.sent * width)))
+        for column in range(width):
+            if column < cut:
+                strength = 0.35 + 0.28 * column / cut
+                ink = along(frame.palette.upload, strength)
+            else:
+                strength = 0.63 - 0.28 * (column - cut) / (width - cut)
+                ink = along(frame.palette.download, strength)
+            frame.put(x + column, y, "━", ink)
+
+
+type Row = Value | Share | Balance
+
+
+def draw_box(
+    frame: Frame, x: int, y: int, width: int, lines: int, edge: Colour
+) -> None:
+    """`lines` empty lines in a rounded frame, `y` being its top edge."""
+    paper = frame.palette.background
+    rows = [
+        "╭" + "─" * (width - 2) + "╮",
+        *["│" + " " * (width - 2) + "│"] * lines,
+        "╰" + "─" * (width - 2) + "╯",
+    ]
+    for number, text in enumerate(rows, start=y):
+        if 0 <= number < frame.height:
+            frame.rows[number][x : x + width] = [
+                Cell(glyph, edge, False, paper) for glyph in text
+            ]
+
+
+def draw_group(
+    frame: Frame, x: int, y: int, width: int, title: str, rows: Sequence[Row]
+) -> int:
+    """Rows under their title, in one box. Returns the line after it."""
+    frame.write(x + 1, y, title, frame.palette.faint)
+    draw_box(frame, x, y + 1, width, len(rows), frame.palette.line)
+    for number, row in enumerate(rows, start=y + 2):
+        row.draw(frame, x + 3, number, width - 6)
+    return y + len(rows) + 3
+
+
+def highlight(frame: Frame, x: int, y: int, width: int) -> None:
+    """The line under the cursor of a menu."""
+    frame.clear(x, y, width, 1)
+    frame.paint(x, y, width, frame.palette.hover)
