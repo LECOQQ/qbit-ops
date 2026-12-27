@@ -554,6 +554,13 @@ release is rebuilt, the older ones are closed, and a bump older than the
 formula or than an open one opens nothing. An open bump to a release `main`
 already has is closed. Branches of forks are ignored.
 
+Homebrew builds every resource from source, with no compiler for Rust or C.
+`tests/test_homebrew_closure.py` reads `poetry.lock` and fails when a
+dependency of the CLI or of the TUI has no pure Python wheel, so the pull
+request that brings it in turns red, not the release. Make the formula depend
+on Homebrew's own package first, as it does for `pydantic`, then name it in
+that test.
+
 Look at the run after each release. A failure in `formula`, such as a
 file on PyPI that is not the one built or a resource refresh that fails,
 opens no pull request: the tap keeps the previous release. Re-run the
