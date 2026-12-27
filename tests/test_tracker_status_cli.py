@@ -204,6 +204,8 @@ def test_status_json_is_valid_and_matches_documented_schema(
             "state_counts",
             "download_rate_bytes",
             "upload_rate_bytes",
+            "answering",
+            "not_answering_since",
         }
 
 

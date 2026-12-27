@@ -28,7 +28,10 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
     tracker_message_sanitizer,
 )
-from qbit_core.features.unregistered import are_unregistered
+from qbit_core.features.unregistered import (
+    are_unregistered,
+    is_unregistered_message,
+)
 from qbit_core.qbit.fields import get_field_as_string, get_raw_tracker_status
 from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import (
@@ -115,6 +118,12 @@ class TrackerAggregate:
     state_counts: Mapping[str, int] = field(default_factory=dict, hash=False)
     torrent_hashes: frozenset[str] = field(default=frozenset(), repr=False)
     unregistered_hashes: frozenset[str] = field(default=frozenset(), repr=False)
+    #: `False` when announces fail and none got an answer, `None` when no
+    #: announce has ended yet. Before qBittorrent 5, a refusal qbit-ops
+    #: does not know reads as no answer: the status does not tell them apart.
+    answering: bool | None = None
+    #: qBittorrent reports no date for a failure, so always `None` here.
+    not_answering_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +183,11 @@ _MESSAGE_FALLBACK_ORDER = (
 )
 
 
+#: qBittorrent 5's status for a tracker that answered with a failure;
+#: 4 and 6 are announces that got no answer.
+_TRACKER_ERROR = 5
+
+
 def _count_state_groups(
     torrents: Sequence[TorrentSnapshot],
 ) -> dict[str, int]:
@@ -200,6 +214,8 @@ class _AggregateBuilder:
     messages_by_health: dict[TrackerHealth, str] = field(default_factory=dict)
     unregistered: list[TorrentSnapshot] = field(default_factory=list)
     unregistered_message: str | None = None
+    answered: bool = False
+    unanswered: bool = False
 
     def judge(
         self, torrent: TorrentSnapshot, endpoints: list[dict[str, Any]]
@@ -231,6 +247,16 @@ class _AggregateBuilder:
             self.unknown += 1
 
         message = observation.message
+        if health is TrackerHealth.HEALTHY:
+            self.answered = True
+        elif health is TrackerHealth.CRITICAL:
+            # A critical health comes from a numeric status only.
+            code = int(observation.raw_status)  # type: ignore[arg-type]
+            if code == _TRACKER_ERROR or is_unregistered_message(message):
+                self.answered = True
+            else:
+                self.unanswered = True
+
         if message and health not in self.messages_by_health:
             self.messages_by_health[health] = message
 
@@ -303,6 +329,9 @@ class _AggregateBuilder:
             state_counts=_count_state_groups(self.torrents),
             torrent_hashes=frozenset(self.torrent_hashes),
             unregistered_hashes=frozenset(t.hash for t in self.unregistered),
+            answering=(
+                True if self.answered else False if self.unanswered else None
+            ),
         )
 
 
@@ -498,6 +527,12 @@ def tracker_aggregate_to_dict(aggregate: TrackerAggregate) -> dict[str, Any]:
         "state_counts": dict(aggregate.state_counts),
         "download_rate_bytes": aggregate.download_rate_bytes,
         "upload_rate_bytes": aggregate.upload_rate_bytes,
+        "answering": aggregate.answering,
+        "not_answering_since": (
+            None
+            if aggregate.not_answering_since is None
+            else aggregate.not_answering_since.isoformat()
+        ),
     }
 
 
