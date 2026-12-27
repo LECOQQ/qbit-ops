@@ -23,6 +23,7 @@ from qbit_core.features.trackers import (
     inspect_tracker,
     normalize_tracker_host,
 )
+from qbit_core.shared.selection import Range
 from qbit_core.shared.sorting import SortDirection
 from qbit_ops.cli.wording import cli_message
 from tests.support import FakeQbitClient, make_torrent
@@ -1066,3 +1067,98 @@ def test_a_tracker_says_whether_it_answers(
     payload = tracker_status_report_to_dict(report)["trackers"][0]
     assert payload["answering"] is answering
     assert payload["not_answering_since"] is None
+
+
+# --- A server that embeds no tracker list -----------------------------------
+
+
+def _four_torrents(
+    status: int = 2, **client_options: object
+) -> FakeQbitClient:
+    hashes = [f"{index:040x}" for index in range(4)]
+    return FakeQbitClient(
+        torrents=[make_torrent(hash=value, size=10) for value in hashes],
+        trackers_by_hash={
+            value: [{"url": TRACKER_ONE, "status": status}] for value in hashes
+        },
+        **client_options,  # type: ignore[arg-type]
+    )
+
+
+def test_a_bounded_read_says_what_it_did_not_read() -> None:
+    client = _four_torrents()
+    progress: list[tuple[int, int]] = []
+
+    report = collect_tracker_status(
+        client,
+        build_torrent_filter(),
+        on_progress=lambda done, total: progress.append((done, total)),
+        max_lookups=3,
+    )
+
+    assert client.torrents_trackers_calls == 3
+    assert (report.unread_torrents, report.lookup_limit) == (1, 3)
+    assert report.matched_torrents == 3
+    assert report.trackers[0].torrent_count == 3
+    assert report.trackers[0].total_size_bytes == 30
+    # Every tracker read is healthy: the report still is not.
+    assert report.overall_health is TrackerHealth.WARNING
+    assert progress[-1] == (4, 4)
+    payload = tracker_status_report_to_dict(report)
+    assert (payload["unread_torrents"], payload["lookup_limit"]) == (1, 3)
+
+
+@pytest.mark.parametrize(
+    ("limit", "embeds"), [(4, False), (None, False), (0, True)]
+)
+def test_a_complete_read_counts_nothing_unread(
+    limit: int | None, embeds: bool
+) -> None:
+    client = _four_torrents(include_trackers_supported=embeds)
+
+    report = collect_tracker_status(
+        client, build_torrent_filter(), max_lookups=limit
+    )
+
+    assert report.unread_torrents == 0
+    assert report.trackers[0].torrent_count == 4
+    assert report.overall_health is TrackerHealth.HEALTHY
+
+
+def test_a_partial_read_keeps_a_critical_verdict() -> None:
+    report = collect_tracker_status(
+        _four_torrents(status=4), build_torrent_filter(), max_lookups=1
+    )
+
+    assert report.overall_health is TrackerHealth.CRITICAL
+
+
+def test_a_bounded_read_whose_every_lookup_fails_is_unavailable() -> None:
+    client = _four_torrents(
+        tracker_error_hashes={f"{index:040x}" for index in range(4)}
+    )
+
+    report = collect_tracker_status(
+        client, build_torrent_filter(), max_lookups=2
+    )
+
+    assert (report.collection_errors, report.unread_torrents) == (2, 2)
+    assert report.overall_health is TrackerHealth.UNAVAILABLE
+
+
+def test_an_unread_torrent_passes_no_seeder_bound() -> None:
+    client = _four_torrents()
+    for torrent in client.torrents:
+        torrent["num_complete"] = 1
+        torrent["trackers_count"] = 1
+    for trackers in client.trackers_by_hash.values():
+        trackers[0]["num_seeds"] = 1
+
+    report = collect_tracker_status(
+        client,
+        build_torrent_filter(swarm_seeds=Range(max=3)),
+        max_lookups=3,
+    )
+
+    assert report.unread_torrents == 1
+    assert report.matched_torrents == 3

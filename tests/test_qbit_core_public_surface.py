@@ -124,6 +124,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         with_category_moves
     """,
     "qbit_core.features.tracker_status": """
+        MAX_TRACKER_LOOKUPS
         TRACKER_STATUS_CSV_FIELDNAMES TrackerSortField TrackerStatusReport
         collect_tracker_status parse_tracker_sort_field
         sort_tracker_aggregates tracker_status_exit_code

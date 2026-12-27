@@ -107,6 +107,9 @@ class Inspection:
 
     selection: Selection
     torrents: tuple[InspectedTorrent, ...]
+    #: Matched torrents left out of `torrents`: the caller bounded the
+    #: per-torrent lookups and the server embedded no tracker list.
+    unread_torrents: int = 0
 
     @property
     def lookup_failures(self) -> int:
@@ -139,7 +142,8 @@ def _drop_unreported(inspection: Inspection) -> Inspection:
         for torrent in inspection.torrents
         if torrent.lookup_failed or has_seed_report(torrent.raw_trackers)
     )
-    return Inspection(
+    return replace(
+        inspection,
         selection=replace(
             inspection.selection,
             matched=tuple(torrent.snapshot for torrent in kept),
@@ -265,15 +269,24 @@ def _build_inspection(
     *,
     on_progress: Callable[[int, int], None] | None,
     tolerate_lookup_errors: bool,
+    max_lookups: int | None = None,
 ) -> Inspection:
     """Assemble an `Inspection`, using `bulk_trackers` where it has a hash
     and falling back to `torrents_trackers()` per torrent otherwise."""
     inspected: list[InspectedTorrent] = []
     total = len(selection.matched)
+    lookups = 0
+    unread = 0
 
     for index, snapshot in enumerate(selection.matched, start=1):
         raw_trackers = bulk_trackers.get(snapshot.hash)
         if raw_trackers is None:
+            if max_lookups is not None and lookups >= max_lookups:
+                unread += 1
+                if on_progress is not None:
+                    on_progress(index, total)
+                continue
+            lookups += 1
             try:
                 raw_trackers = tuple(reader.torrents_trackers(snapshot.hash))
             except Exception:
@@ -294,7 +307,11 @@ def _build_inspection(
         if on_progress is not None:
             on_progress(index, total)
 
-    return Inspection(selection=selection, torrents=tuple(inspected))
+    return Inspection(
+        selection=selection,
+        torrents=tuple(inspected),
+        unread_torrents=unread,
+    )
 
 
 def inspect_trackers(
@@ -337,6 +354,7 @@ def select_and_inspect(
     *,
     on_progress: Callable[[int, int], None] | None = None,
     tolerate_lookup_errors: bool = False,
+    max_lookups: int | None = None,
 ) -> Inspection:
     """Run SELECT then INSPECT from a single `torrents_info()` call.
 
@@ -352,6 +370,10 @@ def select_and_inspect(
     interpretation of the inspection result, so it belongs to the
     caller, after this returns. Seeder bounds are applied here: the
     listing first, then the report their trackers must hold.
+
+    `max_lookups` bounds the `torrents_trackers()` calls of a server that
+    embeds no tracker list. The torrents past it are not in `torrents`,
+    only counted in `unread_torrents`: never read as having no tracker.
     """
     if without_inspection_criteria(request.filters) != request.filters:
         raise ValueError(
@@ -368,6 +390,7 @@ def select_and_inspect(
         bulk_trackers,
         on_progress=on_progress,
         tolerate_lookup_errors=tolerate_lookup_errors,
+        max_lookups=max_lookups,
     )
     if request.filters.swarm_seeds.is_unset:
         return inspection

@@ -483,6 +483,27 @@ def test_a_server_embedding_no_tracker_is_asked_once_per_torrent(
     assert _preference_reads(client) == 0
 
 
+def test_the_tracker_report_of_a_large_library_is_one_call() -> None:
+    client = _library(torrents=1000, embeds_trackers=True)
+
+    report = collect_tracker_status(client, TorrentFilter())
+
+    assert [name for name, _, _ in client.calls] == ["torrents_info"]
+    assert client.torrents_info_calls == 1
+    assert client.torrents_trackers_calls == 0
+    assert (report.matched_torrents, report.unread_torrents) == (1000, 0)
+
+
+def test_the_tracker_report_bounds_the_per_torrent_reads() -> None:
+    client = _library(torrents=1000, embeds_trackers=False)
+
+    report = collect_tracker_status(client, TorrentFilter())
+
+    assert client.torrents_info_calls == 1
+    assert client.torrents_trackers_calls == 500
+    assert (report.matched_torrents, report.unread_torrents) == (500, 500)
+
+
 _RARE = TorrentFilter(swarm_seeds=Range(max=3))
 
 SEEDER_BOUND_READS: dict[str, Callable[[FakeQbitClient], Any]] = {

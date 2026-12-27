@@ -30,6 +30,53 @@ TORRENT_B = "b" * 40
 PASSKEY_TRACKER_URL = "https://tracker.example/announce/SUPER-SECRET-PASSKEY"
 
 
+@pytest.mark.parametrize("output_format", ["table", "json", "csv"])
+def test_status_of_a_partial_read_is_a_warning_that_says_so(
+    runner: CliRunner, configure_qbit_backend, output_format: str
+) -> None:
+    hashes = [f"{index:040x}" for index in range(501)]
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=value) for value in hashes],
+        trackers_by_hash={
+            value: [{"url": "https://tracker.example/announce", "status": 2}]
+            for value in hashes
+        },
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["trackers", "status", "--format", output_format]
+    )
+
+    assert client.torrents_trackers_calls == 500
+    assert result.exit_code == TrackerStatusExitCode.WARNING
+    assert "500" in result.stderr
+    if output_format == "json":
+        payload = json.loads(result.stdout)
+        assert payload["unread_torrents"] == 1
+        assert payload["overall_health"] == "warning"
+
+
+def test_list_reads_every_torrent_of_such_a_server(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    hashes = [f"{index:040x}" for index in range(501)]
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=value) for value in hashes],
+        trackers_by_hash={
+            value: [{"url": "https://tracker.example/announce", "status": 2}]
+            for value in hashes
+        },
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["trackers", "list", "--format", "json"])
+
+    assert client.torrents_trackers_calls == 501
+    assert result.exit_code == 0
+    assert result.stderr == ""
+
+
 def _client_with_mixed_health() -> FakeQbitClient:
     return FakeQbitClient(
         torrents=[
@@ -184,6 +231,8 @@ def test_status_json_is_valid_and_matches_documented_schema(
         "scanned_torrents",
         "matched_torrents",
         "collection_errors",
+        "unread_torrents",
+        "lookup_limit",
         "overall_health",
         "trackers",
     }
