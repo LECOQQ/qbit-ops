@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from rich.console import Console
+from textual import events
 from textual.pilot import Pilot
 
 from qbit_ops.history_store import HistoryWrite, history_path, load_history
@@ -61,6 +62,22 @@ async def test_the_library_shows_and_the_keys_answer() -> None:
         await _until(pilot, lambda: app.shell.page.title == "Torrents")
 
         await pilot.press("q")
+    assert app.return_code == 0
+
+
+async def test_a_search_is_typed_and_pasted() -> None:
+    app = _app(library_client())
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "United States" in _screen(app))
+        await pilot.press("slash", *"q-4", "backspace", "backspace")
+        await pilot.press("backspace", *"Iso", "space")
+        assert app.controller.state.search == "Iso "
+
+        app.canvas.post_message(events.Paste("example-3"))
+        await _until(pilot, lambda: "example-1.iso" not in _screen(app))
+
+        assert "example-3.iso" in _screen(app)
+        await pilot.press("enter", "q")
     assert app.return_code == 0
 
 
@@ -213,8 +230,8 @@ async def test_only_reading_calls_reach_the_instance() -> None:
     app = _app(client, refresh_interval=0.05)
     async with app.run_test(size=SIZE) as pilot:
         await _until(pilot, lambda: "United States" in _screen(app))
-        for key in ("2", "3", "4", "5", "1", "down", "i", "enter", "?"):
-            await pilot.press(key)
+        keys = "2 down right s down enter slash e enter 3 4 5 1 down i enter ?"
+        await pilot.press(*keys.split())
 
     assert {name for name, *_ in client.calls} <= {
         "app_version",

@@ -121,7 +121,7 @@ def _inked(frame: Frame, row: int) -> int:
 
 def _wave(rates: Sequence[tuple[float, float] | None]) -> Frame:
     frame = _frame(10, 4)
-    wave(frame, 0, 0, 10, rates, rows=2, floor=1000)
+    wave(frame, 0, 0, 10, rates, above=2, below=2, floor=1000)
     return frame
 
 
@@ -144,6 +144,15 @@ def test_the_smallest_traffic_shows() -> None:
     receiving = _wave([(0, 1)] * 20)
     assert {cell.ink for cell in receiving.rows[1]} == {PALETTE.line}
     assert _inked(receiving, 2) == 10
+
+
+def test_a_wave_on_one_side_has_no_room_for_the_other() -> None:
+    for above, rates in ((1, (9, 0)), (0, (0, 9))):
+        frame = _frame(10, 3)
+        wave(
+            frame, 0, 1, 10, [rates] * 20, above=above, below=1 - above, floor=1
+        )
+        assert [_inked(frame, row) for row in range(3)] == [0, 10, 0]
 
 
 def test_a_quiet_graph_is_not_blown_up_to_full_height() -> None:
@@ -183,6 +192,20 @@ def test_a_bar_grows_with_its_part() -> None:
 def test_a_short_rate_fits_its_column(rate: float, said: str) -> None:
     assert figures.short_rate(rate) == said
     assert len(said) <= 4
+
+
+@pytest.mark.parametrize(
+    ("measure", "said"),
+    [
+        ("863.9 KiB", "864 KiB"),
+        ("99.9 MiB", "99.9 MiB"),
+        ("1.5 GiB", "1.5 GiB"),
+        ("512 B", "512 B"),
+        ("unknown", "unknown"),
+    ],
+)
+def test_a_long_measure_loses_its_decimals(measure: str, said: str) -> None:
+    assert figures.rounded(measure) == said
 
 
 @pytest.mark.parametrize(

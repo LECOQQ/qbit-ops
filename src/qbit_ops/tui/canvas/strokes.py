@@ -72,11 +72,13 @@ def wave(
     width: int,
     rates: Sequence[tuple[float, float] | None],
     *,
-    rows: int,
+    above: int,
+    below: int,
     floor: float,
 ) -> None:
-    """The latest rates, two per cell: sent above the axis, received below
-    it, `rows` lines each. `floor` is the rate that fills a quiet graph.
+    """The latest rates, two per cell: sent on `above` lines over the axis,
+    received on `below` lines under it. `floor` is the rate that fills a
+    quiet graph.
 
     A second when nothing moved is a dot of the axis; one that was not
     measured, `None`, is a gap.
@@ -89,13 +91,16 @@ def wave(
         age = 0.3 + 0.7 * column / width
         pair = recent[2 * column : 2 * column + 2]
         axis = sum(
-            DOT_BITS[side, 3]
+            DOT_BITS[side, 3 if above else 0]
             for side, rate in enumerate(pair)
             if rate is not None
         )
         if axis:
-            frame.put(x + column, y + rows - 1, dots(axis), frame.palette.line)
-        for way, ramp in enumerate(ramps):
+            row = y + max(0, above - 1)
+            frame.put(x + column, row, dots(axis), frame.palette.line)
+        for way, (ramp, rows) in enumerate(
+            zip(ramps, (above, below), strict=True)
+        ):
             heights = [
                 0 if rate is None else _dots_high(rate[way], top, rows)
                 for rate in pair
@@ -104,18 +109,20 @@ def wave(
                 bits = _wave_bits(heights, row, down=bool(way))
                 if not bits:
                     break
-                strength = 0.42 + 0.3 * row / max(1, rows - 1)
+                strength = 0.42 + 0.3 * row / (rows - 1) if rows > 1 else 0.62
                 frame.put(
                     x + column,
-                    y + rows + row if way else y + rows - 1 - row,
+                    y + above + row if way else y + above - 1 - row,
                     dots(bits),
                     mix(frame.palette.background, along(ramp, strength), age),
                 )
 
 
 def _dots_high(rate: float, top: float, rows: int) -> int:
-    """How many dots a rate stands for. Anything moving shows one."""
-    return max(1, round(4 * rows * rate / top)) if rate >= 1 else 0
+    """How many dots a rate stands for. Anything moving shows one, and a
+    single line stops short of the one above it."""
+    full = 4 * rows if rows > 1 else 3
+    return max(1, round(full * rate / top)) if rate >= 1 else 0
 
 
 def _wave_bits(heights: list[int], row: int, *, down: bool) -> int:

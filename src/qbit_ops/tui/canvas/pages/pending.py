@@ -22,10 +22,6 @@ class _PendingPage(Page):
         return (Hint("?", "Help"), Hint("q", "Quit"))
 
 
-class TorrentsPage(_PendingPage):
-    title = "Torrents"
-
-
 class TrackersPage(_PendingPage):
     title = "Trackers"
 

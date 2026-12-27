@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import NamedTuple
 
 from qbit_core.features.status import StatusSnapshot
@@ -243,7 +244,8 @@ class OverviewPage(Page):
             11,
             self._layout.left,
             rates,
-            rows=self._layout.wave,
+            above=self._layout.wave,
+            below=self._layout.wave,
             floor=_QUIET_RATE,
         )
 
@@ -314,22 +316,35 @@ class OverviewPage(Page):
     # -- the right column ------------------------------------------------
 
     def _entries(self) -> list[_Entry]:
-        data, stage = self._data, self.stage
-        torrents = lambda: stage.go_to("Torrents")  # noqa: E731
-        found = [
-            _Entry("Needs you", _NEEDS + 2 + 2 * k, 2, torrents)
-            for k in range(len(data.attention))
-        ]
-        found += [
-            _Entry("Arriving", _ARRIVING + 2 + 2 * k, 2, torrents)
-            for k in range(len(data.arrivals))
-        ]
+        data, found = self._data, []
+        for section, top, torrents in (
+            ("Needs you", _NEEDS, [one.torrent_hash for one in data.attention]),
+            (
+                "Arriving",
+                _ARRIVING,
+                [one.torrent_hash for one in data.arrivals],
+            ),
+        ):
+            for number, torrent_hash in enumerate(torrents):
+                found.append(
+                    _Entry(
+                        section,
+                        top + 2 + 2 * number,
+                        2,
+                        partial(self._open_torrent, torrent_hash),
+                    )
+                )
         found.append(_Entry("Library", _LIBRARY, 6, self._open_statistics))
         if data.disks:
-            found.append(
-                _Entry("Disks", _DISKS, 6, lambda: stage.go_to("Space"))
-            )
+            space = partial(self.stage.go_to, "Space")
+            found.append(_Entry("Disks", _DISKS, 6, space))
         return found
+
+    def _open_torrent(self, torrent_hash: str) -> None:
+        if torrent_hash:
+            self.stage.go_to("Torrents", torrent_hash)
+        else:
+            self._open_statistics()
 
     def _cursor(self, entries: Sequence[_Entry]) -> int | None:
         """The entry under the cursor, which is a line of the screen: what

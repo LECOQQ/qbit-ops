@@ -22,9 +22,9 @@ from qbit_ops.tui.canvas.pages.overview import OverviewPage
 from qbit_ops.tui.canvas.pages.pending import (
     HistoryPage,
     SpacePage,
-    TorrentsPage,
     TrackersPage,
 )
+from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from qbit_ops.tui.canvas.stage import MOVING, Page, Stage
 from qbit_ops.tui.canvas.window import Window
@@ -147,7 +147,8 @@ class Shell:
             frame, [page.title for page in self.pages], self.current
         )
         draw_corner(frame, self._corner(), starts[-1])
-        always = () if window is not None else ALWAYS
+        busy = window is not None or self.page.typing
+        always = () if busy else ALWAYS
         for start, end, key in draw_footer(frame, hints, always):
             if len(key) == 1 or key in ("enter", "esc"):
                 name = "escape" if key == "esc" else key
@@ -230,6 +231,9 @@ class Shell:
     # -- keys and pointer ------------------------------------------------------
 
     def press_key(self, key: str) -> None:
+        if self.stage.window is None and self.page.typing:
+            self.page.press_key(key)
+            return
         key = _AZERTY_DIGITS.get(key, key)
         key = key.lower() if len(key) == 1 else key
         window = self.stage.window
@@ -246,8 +250,15 @@ class Shell:
         elif key in ("shift+left", "shift+right"):
             step = 1 if key == "shift+right" else -1
             self._show((self.current + step) % len(self.pages))
+        elif key == "/":
+            self.go_to("Torrents")
+            self.page.press_key(key)
         else:
             self._open(key)
+
+    def paste(self, text: str) -> None:
+        if self.stage.window is None:
+            self.page.paste(text)
 
     def _open(self, key: str) -> None:
         stage = self.stage
@@ -261,11 +272,14 @@ class Shell:
         if key in windows:
             stage.show(windows[key]())
 
-    def go_to(self, title: str) -> None:
+    def go_to(self, title: str, key: str = "") -> None:
         self._show([page.title for page in self.pages].index(title))
+        if key:
+            self.page.open_on(key)
 
     def _show(self, number: int) -> None:
         self.stage.close()
+        self.page.leave()
         self.current = number
 
     def press(self, x: int, y: int) -> None:

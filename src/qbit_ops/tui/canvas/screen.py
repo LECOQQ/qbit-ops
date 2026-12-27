@@ -114,6 +114,11 @@ class CanvasScreen(Widget, can_focus=True):
         self.shell.press_key(key)
         self.paint()
 
+    def on_paste(self, event: events.Paste) -> None:
+        event.stop()
+        self.shell.paste(event.text)
+        self.paint()
+
     def on_mouse_down(self, event: events.MouseDown) -> None:
         if event.button == 1:
             self.capture_mouse()
