@@ -1072,9 +1072,7 @@ def test_a_tracker_says_whether_it_answers(
 # --- A server that embeds no tracker list -----------------------------------
 
 
-def _four_torrents(
-    status: int = 2, **client_options: object
-) -> FakeQbitClient:
+def _four_torrents(status: int = 2, **client_options: object) -> FakeQbitClient:
     hashes = [f"{index:040x}" for index in range(4)]
     return FakeQbitClient(
         torrents=[make_torrent(hash=value, size=10) for value in hashes],
