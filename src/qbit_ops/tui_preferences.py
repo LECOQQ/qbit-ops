@@ -17,6 +17,7 @@ from qbit_core.shared.private_file import write_private_text
 from qbit_ops.config import xdg_base_directory
 
 __all__ = [
+    "KEEP_HISTORY_CHOICES",
     "TuiPreferences",
     "load_tui_preferences",
     "save_tui_preferences",
@@ -24,11 +25,23 @@ __all__ = [
 ]
 
 
+#: The choices of "Keep History".
+KEEP_HISTORY_CHOICES = ("off", "3months", "1year", "3years")
+#: A limit above this is read as none chosen.
+_MAX_HISTORY_MEGABYTES = 1024
+
+
 @dataclass(frozen=True)
 class TuiPreferences:
-    """`theme` is empty until one is chosen."""
+    """A field is empty, or `0`, until one is chosen.
+
+    `keep_history` is one of `KEEP_HISTORY_CHOICES`, `history_max_megabytes`
+    the size the history file of one instance stays under.
+    """
 
     theme: str = ""
+    keep_history: str = ""
+    history_max_megabytes: int = 0
 
 
 def tui_preferences_path() -> Path:
@@ -39,7 +52,17 @@ def tui_preferences_path() -> Path:
 def load_tui_preferences() -> TuiPreferences:
     found = _read_file()
     theme = found.get("theme")
-    return TuiPreferences(theme=theme if isinstance(theme, str) else "")
+    keep = found.get("keep_history")
+    limit = found.get("history_max_megabytes")
+    return TuiPreferences(
+        theme=theme if isinstance(theme, str) else "",
+        keep_history=keep if keep in KEEP_HISTORY_CHOICES else "",
+        history_max_megabytes=(
+            limit
+            if type(limit) is int and 0 < limit <= _MAX_HISTORY_MEGABYTES
+            else 0
+        ),
+    )
 
 
 def save_tui_preferences(preferences: TuiPreferences) -> bool:
@@ -49,7 +72,13 @@ def save_tui_preferences(preferences: TuiPreferences) -> bool:
     no reason to stop.
     """
     path = tui_preferences_path()
-    text = json.dumps({**_read_file(), **asdict(preferences)}, indent=2)
+    # A caller that only chose a theme must not undo the history choices.
+    chosen = {
+        name: value
+        for name, value in asdict(preferences).items()
+        if name == "theme" or value
+    }
+    text = json.dumps({**_read_file(), **chosen}, indent=2)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         write_private_text(path, f"{text}\n", temp_prefix=".tui-")

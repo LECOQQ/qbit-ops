@@ -19,20 +19,28 @@ from typing import Any
 from qbit_core.features.torrents import get_safe_tracker_details
 from qbit_core.features.trackers import tracker_host_or_none
 from qbit_core.features.unregistered import are_unregistered
-from qbit_core.shared.torrent_states import build_torrent_snapshot
+from qbit_core.shared.torrent_states import (
+    TorrentSnapshot,
+    build_torrent_snapshot,
+)
 
 __all__ = [
     "MIDNIGHT_SLACK_SECONDS",
+    "Bucket",
     "Counter",
     "HistoryEvent",
+    "Label",
     "LibraryReading",
+    "RecordedHistory",
     "RecorderState",
     "Step",
     "TorrentReading",
     "Transfer",
+    "add_amount",
     "advance",
     "library_reading",
     "local_day",
+    "record",
 ]
 
 MIDNIGHT_SLACK_SECONDS = 300
@@ -138,6 +146,75 @@ class Step:
     events: tuple[HistoryEvent, ...] = ()
 
 
+#: The trackers, category and tags an amount was sent or received under.
+Label = tuple[tuple[str, ...], str, tuple[str, ...]]
+
+
+@dataclass
+class Bucket:
+    """The amounts of one day, or of one stretch with nothing read.
+
+    Each amount is `[sent, received]`. `groups` breaks the totals down by
+    label and `torrents` by hash; either may have been let go with age.
+    """
+
+    sent: int = 0
+    received: int = 0
+    groups: dict[Label, list[int]] = field(default_factory=dict)
+    torrents: dict[str, list[int]] = field(default_factory=dict)
+
+
+@dataclass
+class RecordedHistory:
+    """What the readings of one instance added up to.
+
+    `days` holds the days something was measured on: a day absent from it
+    is unknown, never zero. `away` holds what happened between two days
+    with nothing read. `months` holds the per-torrent amounts of days old
+    enough to have lost theirs, keyed `YYYY-MM`.
+    """
+
+    state: RecorderState | None = None
+    days: dict[date, Bucket] = field(default_factory=dict)
+    away: dict[tuple[date, date], Bucket] = field(default_factory=dict)
+    months: dict[str, dict[str, list[int]]] = field(default_factory=dict)
+    names: dict[str, str] = field(default_factory=dict)
+    events: list[HistoryEvent] = field(default_factory=list)
+
+
+def add_amount(
+    amounts: dict[Any, list[int]], key: Any, sent: int, received: int
+) -> None:
+    """Add `[sent, received]` to what `amounts` holds under `key`."""
+    total = amounts.setdefault(key, [0, 0])
+    total[0] += sent
+    total[1] += received
+
+
+def record(history: RecordedHistory, step: Step) -> None:
+    """Add what one reading showed to `history`, in place."""
+    history.state = step.state
+    history.events.extend(step.events)
+    if not step.measured or step.since is None or step.until is None:
+        return
+    if step.day is not None:
+        bucket = history.days.setdefault(step.day, Bucket())
+    elif step.transfers:
+        bucket = history.away.setdefault((step.since, step.until), Bucket())
+    else:
+        return
+    for transfer in step.transfers:
+        torrent = transfer.torrent
+        label = (torrent.trackers, torrent.category, torrent.tags)
+        bucket.sent += transfer.sent
+        bucket.received += transfer.received
+        history.names[torrent.hash] = torrent.name
+        add_amount(bucket.groups, label, transfer.sent, transfer.received)
+        add_amount(
+            bucket.torrents, torrent.hash, transfer.sent, transfer.received
+        )
+
+
 def local_day(moment: float, zone: tzinfo | None = None) -> date:
     """The calendar day of `moment` in `zone`, the machine's when `None`."""
     return datetime.fromtimestamp(moment, zone).date()
@@ -148,12 +225,15 @@ def library_reading(
     *,
     at: datetime,
     tracker_answers: Mapping[str, bool] | None = None,
+    snapshots: Iterable[TorrentSnapshot] | None = None,
 ) -> LibraryReading:
     """Reduce a `torrents/info` listing to what history keeps. No call.
 
     An announce URL is reduced to its host here, before anything holds
     it. A listing asked with `include_trackers` also says which torrents
-    a tracker no longer registers.
+    a tracker no longer registers. A caller that already built the
+    snapshots of `items`, in the same order, passes them: building them
+    is most of the cost.
     """
     answers = dict(tracker_answers or {})
     if items is None:
@@ -161,8 +241,11 @@ def library_reading(
     torrents: list[TorrentReading] = []
     unregistered: set[str] = set()
     detailed = False
-    for item in items:
-        snapshot = build_torrent_snapshot(item)
+    listed = list(items)
+    built = (
+        map(build_torrent_snapshot, listed) if snapshots is None else snapshots
+    )
+    for item, snapshot in zip(listed, built, strict=True):
         endpoints = item.get("trackers")
         if endpoints is None:
             urls = [item.get("tracker") or ""]
