@@ -1,0 +1,235 @@
+"""What two readings of a library say happened between them."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from qbit_core.features.history import (
+    LibraryReading,
+    RecorderState,
+    Step,
+    advance,
+    library_reading,
+)
+from tests.support import make_torrent
+
+PARIS = ZoneInfo("Europe/Paris")
+NOON = datetime(2026, 3, 10, 12, 0, tzinfo=PARIS)
+PASSKEY = "UNMISTAKABLE-PASSKEY"
+
+
+def _hash(number: int) -> str:
+    return f"{number:040x}"
+
+
+def _torrent(number: int = 1, **fields: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "hash": _hash(number),
+        "name": f"Torrent {number}",
+        "uploaded": 0,
+        "downloaded": 0,
+        "added_on": int(datetime(2026, 1, 1, tzinfo=UTC).timestamp()),
+        "tracker": f"https://one.example/{PASSKEY}/announce",
+    }
+    values.update(fields)
+    return make_torrent(**values)
+
+
+def _read(
+    at: datetime,
+    *items: dict[str, Any],
+    answers: Mapping[str, bool] | None = None,
+) -> LibraryReading:
+    return library_reading(items, at=at, tracker_answers=answers)
+
+
+def _run(*readings: LibraryReading) -> list[Step]:
+    steps: list[Step] = []
+    state: RecorderState | None = None
+    for reading in readings:
+        step = advance(state, reading, zone=PARIS)
+        state = step.state
+        steps.append(step)
+    return steps
+
+
+def _amounts(step: Step) -> list[tuple[int, int]]:
+    return [(transfer.sent, transfer.received) for transfer in step.transfers]
+
+
+def _after(step_at: datetime, later: timedelta) -> datetime:
+    """`later` past `step_at` in elapsed time, across a clock change too."""
+    return (step_at.astimezone(UTC) + later).astimezone(PARIS)
+
+
+def test_an_amount_is_the_difference_between_two_readings() -> None:
+    first, second = _run(
+        _read(NOON, _torrent(uploaded=100, downloaded=10)),
+        _read(NOON + timedelta(hours=1), _torrent(uploaded=150, downloaded=12)),
+    )
+
+    assert not first.measured
+    assert first.transfers == ()
+    assert second.day == date(2026, 3, 10)
+    assert _amounts(second) == [(50, 2)]
+
+
+def test_a_counter_that_went_back_never_gives_a_negative_amount() -> None:
+    steps = _run(
+        _read(NOON, _torrent(uploaded=500, downloaded=500)),
+        _read(NOON + timedelta(minutes=1), _torrent(uploaded=0, downloaded=0)),
+        _read(NOON + timedelta(minutes=2), _torrent(uploaded=7, downloaded=1)),
+    )
+
+    assert _amounts(steps[1]) == []
+    assert _amounts(steps[2]) == [(7, 1)]
+
+
+def test_a_torrent_removed_then_added_again_counts_what_it_sent_since() -> None:
+    back = NOON + timedelta(minutes=2)
+    again = _torrent(uploaded=30, added_on=int(back.timestamp()) - 10)
+
+    steps = _run(
+        _read(NOON, _torrent(uploaded=500)),
+        _read(NOON + timedelta(minutes=1)),
+        _read(back, again),
+    )
+    at_once = _run(_read(NOON, _torrent(uploaded=500)), _read(back, again))
+
+    assert _amounts(steps[1]) == []
+    assert _amounts(steps[2]) == [(30, 0)]
+    assert _amounts(at_once[1]) == [(30, 0)]
+
+
+def test_a_torrent_seen_for_the_first_time_but_added_long_ago() -> None:
+    _, second = _run(
+        _read(NOON),
+        _read(NOON + timedelta(minutes=1), _torrent(uploaded=900)),
+    )
+
+    assert second.transfers == ()
+
+
+def test_an_unknown_counter_counts_nothing_and_keeps_the_last_one() -> None:
+    steps = _run(
+        _read(NOON, _torrent(uploaded=100)),
+        _read(NOON + timedelta(minutes=1), _torrent(uploaded=-1)),
+        _read(NOON + timedelta(minutes=2), _torrent(uploaded=130)),
+    )
+
+    assert _amounts(steps[1]) == []
+    assert _amounts(steps[2]) == [(30, 0)]
+
+
+def test_two_trackers_are_one_torrent_and_one_amount() -> None:
+    trackers = [
+        {"url": f"https://one.example/{PASSKEY}/announce"},
+        {"url": f"udp://two.example:80/announce?passkey={PASSKEY}"},
+        {"url": "** [DHT] **"},
+    ]
+
+    _, second = _run(
+        _read(NOON, _torrent(trackers=trackers)),
+        _read(
+            NOON + timedelta(minutes=1),
+            _torrent(uploaded=40, trackers=trackers),
+        ),
+    )
+
+    (transfer,) = second.transfers
+    assert transfer.sent == 40
+    assert transfer.torrent.trackers == ("one.example", "two.example:80")
+
+
+def test_an_amount_goes_to_the_tracker_and_category_of_the_later_reading() -> (
+    None
+):
+    _, second = _run(
+        _read(NOON, _torrent(category="old", tags="a")),
+        _read(
+            NOON + timedelta(minutes=1),
+            _torrent(
+                uploaded=5,
+                category="new",
+                tags="b, c",
+                tracker=f"https://two.example/announce?key={PASSKEY}",
+            ),
+        ),
+    )
+
+    (transfer,) = second.transfers
+    assert transfer.torrent.trackers == ("two.example",)
+    assert transfer.torrent.category == "new"
+    assert transfer.torrent.tags == ("b", "c")
+
+
+def test_no_passkey_survives_the_reduction_of_a_listing() -> None:
+    link = f"https://one.example/announce/{PASSKEY}"
+    reading = _read(
+        NOON,
+        _torrent(
+            name=f"magnet:?tr=https%3A%2F%2Fone.example%2F{PASSKEY}",
+            category=link,
+            tags=f"ok, {link}",
+            magnet_uri=f"magnet:?tr={link}",
+        ),
+    )
+
+    assert PASSKEY not in repr(reading)
+
+
+def test_two_readings_either_side_of_midnight_count_on_the_later_day() -> None:
+    before = datetime(2026, 3, 10, 23, 59, tzinfo=PARIS)
+
+    _, second = _run(
+        _read(before, _torrent()),
+        _read(before + timedelta(minutes=2), _torrent(uploaded=9)),
+    )
+
+    assert second.day == date(2026, 3, 11)
+
+
+def test_what_was_sent_while_nothing_was_read_belongs_to_no_day() -> None:
+    _, second = _run(
+        _read(NOON, _torrent()),
+        _read(NOON + timedelta(days=3), _torrent(uploaded=9)),
+    )
+
+    assert second.day is None
+    assert (second.since, second.until) == (
+        date(2026, 3, 10),
+        date(2026, 3, 13),
+    )
+    assert _amounts(second) == [(9, 0)]
+
+
+def test_a_long_gap_inside_one_day_stays_on_that_day() -> None:
+    _, second = _run(
+        _read(NOON, _torrent()),
+        _read(NOON + timedelta(hours=8), _torrent(uploaded=9)),
+    )
+
+    assert second.day == date(2026, 3, 10)
+
+
+def test_a_clock_change_neither_loses_nor_doubles_an_amount() -> None:
+    for start in (
+        datetime(2026, 3, 29, 1, 59, tzinfo=PARIS),
+        datetime(2026, 10, 25, 2, 59, tzinfo=PARIS),
+        datetime(2026, 10, 24, 23, 59, tzinfo=PARIS),
+    ):
+        readings = [
+            _read(
+                _after(start, timedelta(minutes=step)),
+                _torrent(uploaded=step),
+            )
+            for step in range(5)
+        ]
+
+        steps = _run(*readings)
+
+        assert sum(sum(sent for sent, _ in _amounts(s)) for s in steps) == 4
+        assert all(step.day is not None for step in steps[1:])
