@@ -7,18 +7,18 @@
     "url": "https://github.com/LECOQQ/qbit-ops",
     "source": "github"
   },
-  "version": "0.8.0",
+  "version": "0.9.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "qbit-ops",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "runtimeHint": "uvx",
       "runtimeArguments": [
         {
           "type": "named",
           "name": "--from",
-          "value": "qbit-ops[mcp]==0.8.0"
+          "value": "qbit-ops[mcp]==0.9.0"
         },
         {
           "type": "positional",
