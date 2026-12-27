@@ -50,10 +50,12 @@ MAX_FREE_SPACE_READS = 32
 @dataclass(frozen=True)
 class DiskFreeSpace:
     """The free space under one save path, `None` when qBittorrent does not
-    say."""
+    say. `over_limit`: it was not asked, the path being past
+    `MAX_FREE_SPACE_READS`."""
 
     path: str
     free_bytes: int | None
+    over_limit: bool = False
 
 
 @dataclass(frozen=True)
@@ -207,7 +209,8 @@ def read_free_space(
             )
         disks.append(DiskFreeSpace(path, _free_bytes(free)))
     disks += [
-        DiskFreeSpace(path, None) for path in paths[MAX_FREE_SPACE_READS:]
+        DiskFreeSpace(path, None, over_limit=True)
+        for path in paths[MAX_FREE_SPACE_READS:]
     ]
     return tuple(disks)
 

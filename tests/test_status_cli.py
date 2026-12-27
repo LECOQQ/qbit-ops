@@ -229,7 +229,9 @@ def test_status_keeps_a_measured_zero(
 
     assert set(payload["transfers"].values()) == {0}
     assert set(payload["rates"].values()) == {0}
-    assert payload["disks"] == [{"save_path": "/data", "free_bytes": 0}]
+    assert payload["disks"] == [
+        {"save_path": "/data", "free_bytes": 0, "over_limit": False}
+    ]
     assert "unavailable" not in table
 
 

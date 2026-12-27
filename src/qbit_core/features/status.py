@@ -743,7 +743,11 @@ def snapshot_to_json_dict(snapshot: StatusSnapshot) -> dict[str, Any]:
         "session": {"total_wasted_session": snapshot.total_wasted_session},
         "load": asdict(snapshot.load),
         "disks": [
-            {"save_path": disk.path, "free_bytes": disk.free_bytes}
+            {
+                "save_path": disk.path,
+                "free_bytes": disk.free_bytes,
+                "over_limit": disk.over_limit,
+            }
             for disk in snapshot.disks
         ],
         "alerts": [
