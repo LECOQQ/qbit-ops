@@ -366,6 +366,7 @@ def restore_backup(
         matched=plan.matched + plan.rules_matched,
         has_changes=plan.has_changes,
         apply_fn=_apply,
+        record=(client, plan),
         summary_rows=lambda status: rendering.backup_restore_summary_rows(
             plan, status=status, result=result
         ),

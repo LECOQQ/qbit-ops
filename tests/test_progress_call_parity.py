@@ -325,8 +325,9 @@ def test_bulk_pause_exact_call_count_and_argument_shape(
 ) -> None:
     """`torrents pause --all --no-dry-run` performs exactly one
     `torrents_pause` call with the full list of matched hashes as its
-    sole positional argument -- no extra reads beyond `torrents_info()`,
-    no per-torrent call."""
+    sole positional argument -- no extra reads beyond `torrents_info()`
+    (one selects, one records the values the change journal restores), no
+    per-torrent call."""
     client = FakeQbitClient(
         torrents=[
             make_torrent(hash=TORRENT_HASH, category="movies"),
@@ -337,7 +338,7 @@ def test_bulk_pause_exact_call_count_and_argument_shape(
 
     runner.invoke(app, ["torrents", "pause", "--all", "--no-dry-run"])
 
-    assert client.torrents_info_calls == 1
+    assert client.torrents_info_calls == 2
     assert client.torrents_trackers_calls == 0
     pause_calls = [c for c in client.calls if c[0] == "torrents_pause"]
     assert len(pause_calls) == 1

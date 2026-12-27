@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable
+from functools import partial
 from typing import Any, NoReturn
 
 import typer
@@ -11,6 +12,7 @@ from qbit_core.features.trackers import (
     PASSKEY_PLACEHOLDER,
     fill_passkey_template,
 )
+from qbit_core.features.undo import foretold_notes
 from qbit_core.shared.execution import (
     MUTATION_RISK,
     ExecutionDecision,
@@ -27,6 +29,7 @@ from qbit_core.shared.selection import (
     UnknownListedHashError,
     validate_selection_request,
 )
+from qbit_ops.changes_store import record_and_apply
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.wording import CONFIRM_REMEDY, cli_message
@@ -55,6 +58,7 @@ CLI_COMMAND_PATH: dict[MutationOperation, str] = {
     MutationOperation.TRACKERS_REMOVE: "trackers remove",
     MutationOperation.TRACKERS_REPLACE: "trackers replace",
     MutationOperation.TRACKERS_REPLACE_PASSKEY: "trackers replace-passkey",
+    MutationOperation.UNDO: "undo",
 }
 
 
@@ -66,6 +70,28 @@ def _status_after_apply(
     return MutationStatus.APPLIED
 
 
+def _warned_and_journaled(
+    operation: MutationOperation,
+    record: tuple[Any, Any],
+    apply_fn: Callable[[], None],
+    incomplete: Callable[[], bool] | None,
+) -> Callable[[], None]:
+    """Warn of what cannot be undone, and return `apply_fn` as recorded in
+    the change journal."""
+    client, plan = record
+    for note in foretold_notes(operation, plan):
+        rendering.print_warning(note)
+    return partial(
+        record_and_apply,
+        client,
+        operation,
+        plan,
+        apply_fn,
+        warn=rendering.print_warning,
+        incomplete=incomplete,
+    )
+
+
 def run_mutation(
     *,
     operation: MutationOperation,
@@ -74,6 +100,7 @@ def run_mutation(
     matched: int,
     has_changes: bool,
     apply_fn: Callable[[], None],
+    record: tuple[Any, Any],
     summary_rows: Callable[[MutationStatus], dict[str, Any]],
     confirmation_message: str | None = None,
     quiet: bool = False,
@@ -94,7 +121,8 @@ def run_mutation(
     it is on screen before any question, and again after the changes
     were made. `incomplete()`, asked once the changes were made, says
     that the server did not take them all: the summary then reads
-    `INCOMPLETE` and nothing says "Applied.".
+    `INCOMPLETE` and nothing says "Applied.". `record` is the client and
+    the plan the change journal reads before `apply_fn` runs.
     """
     policy = ExecutionPolicy(
         dry_run=dry_run,
@@ -129,8 +157,10 @@ def run_mutation(
             )
         )
 
+    apply = _warned_and_journaled(operation, record, apply_fn, incomplete)
+
     if decision is ExecutionDecision.APPLY_WITHOUT_PROMPT:
-        apply_fn()
+        apply()
         _print(_status_after_apply(incomplete))
         if details is not None and not quiet:
             details(True)
@@ -149,7 +179,7 @@ def run_mutation(
             rendering.print_cancelled()
         raise typer.Exit(code=ExitCode.SUCCESS)
 
-    apply_fn()
+    apply()
     status = _status_after_apply(incomplete)
     if not quiet:
         _print(status)

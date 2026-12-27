@@ -379,6 +379,7 @@ def add_if_present(
         matched=plan.matched_source,
         has_changes=bool(plan.changes),
         apply_fn=_apply,
+        record=(client, plan),
         summary_rows=lambda status: rendering.addition_summary_rows(
             plan, status=status
         ),
@@ -1077,6 +1078,7 @@ def replace(
         matched=plan.matched_source,
         has_changes=bool(plan.changes),
         apply_fn=_apply,
+        record=(client, plan),
         summary_rows=lambda status: rendering.replacement_summary_rows(
             plan, status=status
         ),
@@ -1395,6 +1397,7 @@ def replace_tracker_passkey_command(
         matched=plan.matched_source,
         has_changes=bool(plan.changes),
         apply_fn=_apply,
+        record=(client, plan),
         summary_rows=lambda status: rendering.passkey_summary_rows(
             plan, status=status
         ),
@@ -1606,6 +1609,7 @@ def remove(
         matched=plan.matched_tracker,
         has_changes=bool(plan.changes),
         apply_fn=_apply,
+        record=(client, plan),
         summary_rows=lambda status: rendering.removal_summary_rows(
             plan, status=status
         ),
