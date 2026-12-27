@@ -909,10 +909,15 @@ def build_status_renderable(
                 else f"{format_bytes(disk.free_bytes)} free"
             )
             for disk in snapshot.disks
+            if not disk.over_limit
         }
         parts.append(
             _build_summary_table(disk_rows, title="Disks", path_labels=True)
         )
+        unread = sum(disk.over_limit for disk in snapshot.disks)
+        if unread:
+            paths = "path" if unread == 1 else "paths"
+            parts.append(literal(f"{unread} more save {paths} not read"))
 
     return Group(*parts)
 

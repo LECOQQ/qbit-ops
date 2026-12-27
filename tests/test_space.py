@@ -194,6 +194,56 @@ def test_paths_past_the_bound_are_listed_as_unknown() -> None:
 
     assert len(disks) == MAX_FREE_SPACE_READS + 3
     assert [disk.free_bytes for disk in disks[-4:]] == [1, None, None, None]
+    assert [disk.over_limit for disk in disks[-4:]] == [False, True, True, True]
+    assert not any(disk.over_limit for disk in disks[:-3])
+
+
+def test_no_path_is_past_the_bound_when_none_is_read() -> None:
+    library = [
+        _torrent(str(index), f"/d/{index:03}", "")
+        for index in range(MAX_FREE_SPACE_READS + 2)
+    ]
+
+    disks = read_free_space(
+        FakeQbitClient(), library, api_version="2.11.0", default_path_free=1
+    )
+
+    assert not any(disk.over_limit for disk in disks)
+
+
+@pytest.mark.parametrize(
+    ("extra", "said"),
+    [
+        (0, None),
+        (1, "1 more save path not read"),
+        (3, "3 more save paths not read"),
+    ],
+)
+def test_status_says_how_many_paths_it_did_not_read(
+    configure_qbit_backend, extra: int, said: str | None
+) -> None:
+    # With the default path, `extra` paths past the bound.
+    library = [
+        _torrent(str(index), f"/d/{index:03}", "")
+        for index in range(MAX_FREE_SPACE_READS - 1 + extra)
+    ]
+    client = FakeQbitClient(torrents=library, api_version="2.15.2")
+    configure_qbit_backend(client=client)
+
+    table = CliRunner().invoke(app, ["status"]).stdout
+    payload = json.loads(
+        CliRunner().invoke(app, ["status", "--format", "json"]).stdout
+    )
+
+    listed = [line for line in table.splitlines() if line.startswith("/d/")]
+    assert len(listed) == MAX_FREE_SPACE_READS - 1
+    notices = [
+        line.strip() for line in table.splitlines() if "not read" in line
+    ]
+    assert notices == ([said] if said else [])
+    assert [disk["over_limit"] for disk in payload["disks"]] == (
+        [False] * MAX_FREE_SPACE_READS + [True] * extra
+    )
 
 
 _PATHS = ["/data", "/a", "/b", "/c"]
@@ -389,8 +439,12 @@ def test_status_shows_one_line_per_disk(
 
     if arguments == ["--format", "json"]:
         assert json.loads(output)["disks"] == [
-            {"save_path": "/data", "free_bytes": 2048},
-            {"save_path": "/mnt/tv_[shows]", "free_bytes": None},
+            {"save_path": "/data", "free_bytes": 2048, "over_limit": False},
+            {
+                "save_path": "/mnt/tv_[shows]",
+                "free_bytes": None,
+                "over_limit": False,
+            },
         ]
     elif arguments:
         rows = list(csv.reader(io.StringIO(output)))
