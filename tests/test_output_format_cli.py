@@ -83,12 +83,15 @@ COMMAND_PATH: dict[str, list[str]] = {
     "explain_tracker": ["explain", "tracker"],
     "torrents_import": ["torrents", "import"],
     "backup_restore": ["backup", "restore"],
+    "report": ["report"],
 }
 
 _EXCLUDED_FROM_ARGV = {
     "backup_diff",
     "torrents_import",
     "backup_restore",
+    # Needs a history file: its formats are in `tests/test_report_cli.py`.
+    "report",
     # Bulk actions are mutations: their `--format json` coverage is
     # in `tests/test_torrents_cli.py`, where a fake backend can
     # prove a preview never applies anything.

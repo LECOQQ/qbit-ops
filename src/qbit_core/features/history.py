@@ -12,8 +12,9 @@ Otherwise it happened while nothing was read and belongs to no day.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
-from datetime import date, datetime, tzinfo
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta, tzinfo
+from enum import StrEnum
 from typing import Any
 
 from qbit_core.features.torrents import get_safe_tracker_details
@@ -28,7 +29,11 @@ __all__ = [
     "MIDNIGHT_SLACK_SECONDS",
     "Bucket",
     "Counter",
+    "HistoryDay",
     "HistoryEvent",
+    "HistoryGrouping",
+    "HistoryReport",
+    "HistoryRow",
     "Label",
     "LibraryReading",
     "RecordedHistory",
@@ -38,9 +43,12 @@ __all__ = [
     "Transfer",
     "add_amount",
     "advance",
+    "history_report_to_csv",
+    "history_report_to_dict",
     "library_reading",
     "local_day",
     "record",
+    "report_history",
 ]
 
 MIDNIGHT_SLACK_SECONDS = 300
@@ -218,6 +226,291 @@ def record(history: RecordedHistory, step: Step) -> None:
 def local_day(moment: float, zone: tzinfo | None = None) -> date:
     """The calendar day of `moment` in `zone`, the machine's when `None`."""
     return datetime.fromtimestamp(moment, zone).date()
+
+
+class HistoryGrouping(StrEnum):
+    """What the amounts of a report are broken down by."""
+
+    torrent = "torrent"
+    tracker = "tracker"
+    category = "category"
+    tag = "tag"
+
+
+@dataclass(frozen=True)
+class HistoryRow:
+    """One torrent, tracker, category or tag. `key` is the hash of a
+    torrent, the name of the others, `""` for none.
+    """
+
+    key: str
+    name: str
+    sent: int
+    received: int
+
+
+@dataclass(frozen=True)
+class HistoryDay:
+    """One day. The amounts are `None` when unknown, never zero; `partial`
+    says more was sent or received while nothing was read.
+    """
+
+    day: date
+    sent: int | None = None
+    received: int | None = None
+    partial: bool = False
+
+
+@dataclass(frozen=True)
+class HistoryReport:
+    """What the history says from `since` to `until`.
+
+    `sent` and `received` are `None` when nothing is known of the period.
+    `away_*` is the part of them that belongs to no day; `unlisted_*` the
+    part the rows do not break down, its detail having been let go.
+    """
+
+    since: date
+    until: date
+    days: tuple[HistoryDay, ...]
+    sent: int | None
+    received: int | None
+    away_sent: int
+    away_received: int
+    by: HistoryGrouping | None = None
+    rows: tuple[HistoryRow, ...] = ()
+    unlisted_sent: int = 0
+    unlisted_received: int = 0
+    events: tuple[HistoryEvent, ...] = ()
+
+    @property
+    def days_known(self) -> int:
+        return sum(1 for day in self.days if day.sent is not None)
+
+
+def report_history(
+    history: RecordedHistory,
+    *,
+    until: date,
+    since: date | None = None,
+    by: HistoryGrouping | None = None,
+    zone: tzinfo | None = None,
+) -> HistoryReport:
+    """Sum `history` from `since`, everything kept when `None`, to `until`.
+
+    `by=None` breaks nothing down. With nothing recorded at all, the
+    period is `until` alone, unknown.
+    """
+    starts = [*history.days, *(first for first, _ in history.away)]
+    earliest = min(starts, default=None)
+    if since is None:
+        dated = (local_day(event.at, zone) for event in history.events)
+        since = min(min((*starts, *dated), default=until), until)
+    known = {
+        day: bucket
+        for day, bucket in history.days.items()
+        if since <= day <= until
+    }
+    away = [
+        bucket
+        for (first, last), bucket in history.away.items()
+        if since <= first and last <= until
+    ]
+    buckets = [*known.values(), *away]
+    sent = sum(bucket.sent for bucket in buckets) if buckets else None
+    received = sum(bucket.received for bucket in buckets) if buckets else None
+    rows: tuple[HistoryRow, ...] = ()
+    unlisted = (0, 0)
+    if by is not None:
+        amounts, covered = _break_down(history, buckets, by, since, earliest)
+        rows = tuple(
+            sorted(
+                (
+                    HistoryRow(
+                        key,
+                        (
+                            history.names.get(key, key)
+                            if by is HistoryGrouping.torrent
+                            else key
+                        ),
+                        up,
+                        down,
+                    )
+                    for key, (up, down) in amounts.items()
+                ),
+                key=lambda row: (-row.sent, -row.received, row.name, row.key),
+            )
+        )
+        unlisted = (
+            max(0, (sent or 0) - covered[0]),
+            max(0, (received or 0) - covered[1]),
+        )
+    events = sorted(
+        (
+            event
+            for event in history.events
+            if since <= local_day(event.at, zone) <= until
+        ),
+        key=lambda event: event.at,
+    )
+    return HistoryReport(
+        since=since,
+        until=until,
+        days=_days(history, known, since, until),
+        sent=sent,
+        received=received,
+        away_sent=sum(bucket.sent for bucket in away),
+        away_received=sum(bucket.received for bucket in away),
+        by=by,
+        rows=rows,
+        unlisted_sent=unlisted[0],
+        unlisted_received=unlisted[1],
+        events=tuple(events),
+    )
+
+
+def _break_down(
+    history: RecordedHistory,
+    buckets: list[Bucket],
+    by: HistoryGrouping,
+    since: date,
+    earliest: date | None,
+) -> tuple[dict[str, list[int]], list[int]]:
+    """The amounts per key, and how much of the total they account for.
+
+    A torrent on two trackers, or with two tags, counts under both.
+    """
+    amounts: dict[str, list[int]] = {}
+    covered = [0, 0]
+
+    def count(keys: Iterable[str], sent: int, received: int) -> None:
+        for key in keys:
+            add_amount(amounts, key, sent, received)
+        covered[0] += sent
+        covered[1] += received
+
+    if by is not HistoryGrouping.torrent:
+        for bucket in buckets:
+            for (trackers, category, tags), total in bucket.groups.items():
+                if by is HistoryGrouping.tracker:
+                    count(trackers or ("",), *total)
+                elif by is HistoryGrouping.tag:
+                    count(tags or ("",), *total)
+                else:
+                    count((category,), *total)
+        return amounts, covered
+    for bucket in buckets:
+        for torrent_hash, total in bucket.torrents.items():
+            count((torrent_hash,), *total)
+    # A month cannot be cut: it counts when nothing in it is before `since`.
+    everything = earliest is not None and since <= earliest
+    for month, per_torrent in history.months.items():
+        if everything or date.fromisoformat(f"{month}-01") >= since:
+            for torrent_hash, total in per_torrent.items():
+                count((torrent_hash,), *total)
+    return amounts, covered
+
+
+def _days(
+    history: RecordedHistory,
+    known: Mapping[date, Bucket],
+    since: date,
+    until: date,
+) -> tuple[HistoryDay, ...]:
+    """Every day of the period, the unknown ones included."""
+    spans = sorted(history.away)
+    reached = date.min
+    started = 0
+    days: list[HistoryDay] = []
+    for offset in range((until - since).days + 1):
+        day = since + timedelta(days=offset)
+        while started < len(spans) and spans[started][0] <= day:
+            reached = max(reached, spans[started][1])
+            started += 1
+        bucket = known.get(day)
+        days.append(
+            HistoryDay(day)
+            if bucket is None
+            else HistoryDay(day, bucket.sent, bucket.received, day <= reached)
+        )
+    return tuple(days)
+
+
+def history_report_to_dict(
+    report: HistoryReport, *, zone: tzinfo | None = None
+) -> dict[str, Any]:
+    """The JSON shape of a report: its rows when it has a breakdown, its
+    days otherwise. An unknown amount is `null`.
+    """
+    payload: dict[str, Any] = {
+        "since": report.since.isoformat(),
+        "until": report.until.isoformat(),
+        "days_known": report.days_known,
+        "days_total": len(report.days),
+        "sent_bytes": report.sent,
+        "received_bytes": report.received,
+        "while_not_recording": {
+            "sent_bytes": report.away_sent,
+            "received_bytes": report.away_received,
+        },
+        "events": [
+            asdict(event)
+            | {
+                "at": datetime.fromtimestamp(event.at, zone)
+                .astimezone(zone)
+                .isoformat()
+            }
+            for event in report.events
+        ],
+    }
+    if report.by is None:
+        payload["days"] = [
+            {
+                "day": day.day.isoformat(),
+                "sent_bytes": day.sent,
+                "received_bytes": day.received,
+                "partial": day.partial,
+            }
+            for day in report.days
+        ]
+        return payload
+    payload["by"] = report.by.value
+    payload["rows"] = [
+        {
+            "key": row.key,
+            "name": row.name,
+            "sent_bytes": row.sent,
+            "received_bytes": row.received,
+        }
+        for row in report.rows
+    ]
+    payload["not_broken_down"] = {
+        "sent_bytes": report.unlisted_sent,
+        "received_bytes": report.unlisted_received,
+    }
+    return payload
+
+
+def history_report_to_csv(
+    report: HistoryReport,
+) -> tuple[list[str], list[tuple[str, ...]]]:
+    """The header and rows of the one table a CSV holds: the breakdown, or
+    the days, where an unknown amount is an empty cell.
+    """
+    if report.by is not None:
+        return ["key", "name", "sent_bytes", "received_bytes"], [
+            (row.key, row.name, str(row.sent), str(row.received))
+            for row in report.rows
+        ]
+    return ["day", "sent_bytes", "received_bytes", "partial"], [
+        (
+            day.day.isoformat(),
+            "" if day.sent is None else str(day.sent),
+            "" if day.received is None else str(day.received),
+            "true" if day.partial else "false",
+        )
+        for day in report.days
+    ]
 
 
 def library_reading(
