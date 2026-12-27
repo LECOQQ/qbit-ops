@@ -111,6 +111,7 @@ class CanvasScreen(Widget, can_focus=True):
         key = event.key
         if character and character.isprintable() and character != " ":
             key = character
+        self.shell.advance(self._clock())
         self.shell.press_key(key)
         self.paint()
 

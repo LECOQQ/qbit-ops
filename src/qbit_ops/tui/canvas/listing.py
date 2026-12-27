@@ -30,7 +30,7 @@ class Listing:
         self.keys: Sequence[str] = ()
         self.cursor = self.first = 0
         self.rows = 1
-        self._followed: str | None = None
+        self.followed: str | None = None
 
     @property
     def current(self) -> str | None:
@@ -48,23 +48,26 @@ class Listing:
     def show(self, keys: Sequence[str]) -> None:
         """The list is now `keys`, one per line."""
         self.keys = keys
-        if self._followed in keys:
-            self.cursor = keys.index(self._followed)
+        if self.followed in keys:
+            self.cursor = keys.index(self.followed)
         self._settle()
+        if self.followed is not None:
+            self.followed = self.current
 
     def fit(self, rows: int) -> None:
         """`rows` lines are on screen."""
         self.rows = max(1, rows)
         self._settle()
 
-    def reset(self) -> None:
+    def reset(self, follow: str | None = None) -> None:
+        """Back to the top, or to the line `follow` of the next list."""
         self.cursor = self.first = 0
-        self._followed = None
+        self.followed = follow
 
     def go_to(self, line: int) -> None:
         self.cursor = line
         self._settle()
-        self._followed = self.current
+        self.followed = self.current
 
     def press_key(self, key: str) -> bool:
         page, last = self.rows - 1, len(self.keys) - 1

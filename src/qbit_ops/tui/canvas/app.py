@@ -142,6 +142,7 @@ class CanvasApp(SafeTraceApp):
         self._due: dict[tuple[TuiController, str], float] = {}
         self._sample_ticks: dict[TuiController, int] = {}
         self._peers_owed: set[TuiController] = set()
+        self._work_done: Callable[[Any, Exception | None], None] | None = None
         self._leaving = False
 
     def _new_shell(self) -> Shell:
@@ -150,6 +151,9 @@ class CanvasApp(SafeTraceApp):
             theme=self._theme_name,
             calm=self.animation_level == "none",
             keep_theme=self._keep_theme,
+            run=self._run_work,
+            refresh=self._refresh_library,
+            leaving=lambda: self._leaving,
         )
 
     def compose(self) -> ComposeResult:
@@ -194,6 +198,8 @@ class CanvasApp(SafeTraceApp):
             controller = TuiController(client_factory=factory, host=host)
             self._controllers[name] = controller
         self.instance, self.controller = name, controller
+        # What its window has not started must not be, once out of sight.
+        self.shell.stage.close()
         shell = self._new_shell()
         shell.current = self.shell.current
         shell.stage.palette = self.shell.stage.palette
@@ -249,13 +255,16 @@ class CanvasApp(SafeTraceApp):
         if controller is None:
             self._apply_instances(result, error)
             return
-        if generation != controller.connection_generation:
+        # Whoever asked for some work waits for its end, whatever happened
+        # to the connection since.
+        if name != "work" and generation != controller.connection_generation:
             return
         apply = {
             "refresh": self._apply_refresh,
             "peers": self._apply_peers,
             "rates": self._apply_rates,
             "record": self._apply_recorded,
+            "work": self._end_work,
         }.get(name)
         try:
             if apply is None:
@@ -265,6 +274,26 @@ class CanvasApp(SafeTraceApp):
         except Exception as defect:
             self._halt(controller, defect)
         self.canvas.paint()
+
+    def _run_work(
+        self,
+        work: Callable[[], Any],
+        done: Callable[[Any, Exception | None], None],
+    ) -> bool:
+        """What a window asks for, one at a time."""
+        if self._work_done is not None or not self._start(
+            "work", work, self.controller
+        ):
+            return False
+        self._work_done = done
+        return True
+
+    def _end_work(
+        self, controller: TuiController, result: Any, error: Exception | None
+    ) -> None:
+        done, self._work_done = self._work_done, None
+        if done is not None:
+            done(result, error)
 
     def _halt(self, controller: TuiController, defect: Exception) -> None:
         text = sanitize_tracker_text(failure_text(defect))

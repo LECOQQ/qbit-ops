@@ -57,6 +57,13 @@ from qbit_core.features.status import (
     read_engine_load,
     read_transfer_rates,
 )
+from qbit_core.features.torrent_import import (
+    AddOutcome,
+    TorrentAddPlan,
+    apply_torrent_add,
+    parse_add_source,
+    plan_torrent_add,
+)
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
     TorrentBulkAction,
@@ -736,6 +743,14 @@ class FreshTorrentRead:
 
     torrents: Sequence[Any]
     taken_at: datetime
+    client_identity: int
+
+
+@dataclass(frozen=True)
+class FreshAddPlan:
+    """What adding one torrent would do, and the client it was read from."""
+
+    plan: TorrentAddPlan
     client_identity: int
 
 
@@ -1696,6 +1711,60 @@ class TuiController:
     def journal_failure(self) -> str | None:
         """`state.journal_failure`."""
         return self.state.journal_failure
+
+    # -- adding a torrent -----------------------------------------------------
+
+    def collect_add_plan(
+        self, source: str, category: str | None, save_path: str | None
+    ) -> FreshAddPlan:
+        """What `source` would add, and where. Blocking, no mutation.
+
+        Raises `TorrentImportError` on a bad source, before any request.
+        """
+        checked = parse_add_source(source)
+        with self._remote_operation() as client:
+            plan = plan_torrent_add(
+                client, (checked,), category=category, save_path=save_path
+            )
+            return FreshAddPlan(plan, self._client_identity)
+
+    def apply_add_plan(
+        self,
+        fresh: FreshAddPlan,
+        *,
+        category: str | None,
+        save_path: str | None,
+        tags: Sequence[str],
+        stopped: bool,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> AddOutcome | None:
+        """Send the one torrent of `fresh`. Blocking, worker threads only.
+
+        `None`, and nothing sent, once `still_wanted` says no, or when the
+        plan, the listing on screen and this call do not share one client.
+        """
+        try:
+            with self._remote_operation(still_wanted) as client:
+                if (
+                    self._client_identity != fresh.client_identity
+                    or not self.lists_client_of(fresh)
+                ):
+                    return None
+                (outcome,) = apply_torrent_add(
+                    client,
+                    fresh.plan,
+                    category=category,
+                    save_path=save_path,
+                    tags=tags,
+                    stopped=stopped,
+                )
+                return outcome
+        except _AbandonedReadError:
+            return None
+
+    def lists_client_of(self, fresh: FreshAddPlan) -> bool:
+        """Whether the listing on screen and `fresh` share one client."""
+        return fresh.client_identity == self._listed_client_identity
 
     # -- focused torrent / tracker details ----------------------------------
 

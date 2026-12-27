@@ -11,9 +11,9 @@ from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, mix
-from qbit_ops.tui.canvas.figures import counted, rounded, time_left
+from qbit_ops.tui.canvas.figures import counted, rounded, short_time_left
 from qbit_ops.tui.canvas.flow import strength
-from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
 from qbit_ops.tui.canvas.listing import (
     Listing,
     View,
@@ -37,8 +37,9 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     since,
     views_of,
 )
-from qbit_ops.tui.canvas.stage import Page, Stage
+from qbit_ops.tui.canvas.stage import MOVING, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure, wave
+from qbit_ops.tui.canvas.typed import typed
 from qbit_ops.tui.canvas.windows.sort import SortWindow
 from qbit_ops.tui.formatting import visible
 
@@ -46,6 +47,10 @@ _TOP = 5
 #: The rate that fills the wave of a torrent hardly moving.
 _QUIET_RATE = 128 * 1024
 _SEARCH_WIDTH = 42
+#: As long as the name of a file can be.
+_LONGEST_SEARCH = 255
+#: From so many torrents, a search waits until the typing pauses.
+_LARGE, _PAUSE = 2_000, 0.15
 
 #: The orders a column shows, from left to right.
 _COLUMNS = ("name", "size", "activity", "ratio", "seeds", "category")
@@ -103,6 +108,8 @@ class TorrentsPage(Page):
     title = "Torrents"
     keys = (
         ("Move", "↑ ↓"),
+        ("Page by Page", "pgup pgdn"),
+        ("First, Last", "home end"),
         ("Sort by the Next Column", "← →"),
         ("Every Order", "s"),
         ("Next View", "tab"),
@@ -122,6 +129,8 @@ class TorrentsPage(Page):
         self._views: dict[str, tuple[bool, ...]] = {}
         self._counts = [0] * len(VIEWS)
         self._trails = Trails()
+        self._text = ""
+        self._search_at = float("inf")
 
     # -- the list ------------------------------------------------------------
 
@@ -137,6 +146,15 @@ class TorrentsPage(Page):
                 for view in range(len(VIEWS))
             ]
             self._arrange()
+        if self.stage.now >= self._search_at:
+            self._search_at = float("inf")
+            self.stage.controller.set_search(self._text.strip())
+            self._listing.reset()
+            self._arrange()
+
+    def pace(self) -> float:
+        waits = self._search_at < float("inf")
+        return MOVING if waits else super().pace()
 
     def _arrange(self) -> None:
         found = self.stage.state.visible
@@ -152,9 +170,15 @@ class TorrentsPage(Page):
         self._torrents = {torrent.hash: torrent for torrent in torrents}
         self._listing.show(tuple(self._torrents))
 
-    def sort_by(self, order: Order, *, reverse: bool = False) -> None:
+    @property
+    def followed(self) -> str | None:
+        return self._listing.followed
+
+    def sort_by(
+        self, order: Order, *, reverse: bool = False, follow: str | None = None
+    ) -> None:
         self.order, self.reverse = order, reverse
-        self._listing.reset()
+        self._listing.reset(follow)
         self._arrange()
 
     def open_on(self, key: str) -> None:
@@ -170,12 +194,10 @@ class TorrentsPage(Page):
         self._listing.reset()
         self._arrange()
 
-    def _search(self, text: str) -> None:
-        # The controller searches its last refresh: be there first.
+    def _search(self, text: str, *, pause: float = 0.0) -> None:
+        self._text = text[:_LONGEST_SEARCH]
+        self._search_at = self.stage.now + pause
         self.advance(0)
-        self.stage.controller.set_search(text)
-        self._listing.reset()
-        self._arrange()
 
     # -- the image -----------------------------------------------------------
 
@@ -313,7 +335,7 @@ class TorrentsPage(Page):
             frame.write_right(x + 14, y, percent(torrent.progress))
             left = seconds_left(torrent)
             if left is not None:
-                figure(frame, x + 21, y, time_left(left), palette.soft)
+                figure(frame, x + 21, y, short_time_left(left), palette.soft)
             return
         if state.mood in (Mood.WARNING, Mood.ERROR):
             ink = palette.warning
@@ -394,7 +416,7 @@ class TorrentsPage(Page):
     # -- search ----------------------------------------------------------------
 
     def _draw_search(self, frame: Frame) -> list[Zone]:
-        palette, text = frame.palette, self.stage.state.search
+        palette, text = frame.palette, self._text
         x, y = frame.width - 2 - _SEARCH_WIDTH, 2
         active = self.typing or bool(text)
         frame.paint(
@@ -415,9 +437,7 @@ class TorrentsPage(Page):
             return zones
         found = counted(len(self._listing.keys))
         room = _SEARCH_WIDTH - 6 - width_of(found)
-        while width_of(text) > room:
-            text = text[1:]
-        end = frame.write(x + 3, y, text)
+        end = frame.write(x + 3, y, tail_of(typed(text), room))
         if self.typing:
             frame.write(end, y, "▏")
         ink = palette.soft if self.typing else palette.faint
@@ -431,25 +451,24 @@ class TorrentsPage(Page):
         self.typing = False
 
     def _type(self, key: str) -> None:
-        text = self.stage.state.search
+        pause = _PAUSE if len(self._views) >= _LARGE else 0.0
         if key == "enter":
             self.typing = False
         elif key == "escape":
             self.typing = False
             self._search("")
         elif key == "backspace":
-            self._search(text[:-1])
+            self._search(self._text[:-1], pause=pause)
         elif key == "space":
-            self._search(f"{text} ")
+            self._search(f"{self._text} ", pause=pause)
         elif len(key) == 1:
-            self._search(text + key)
+            self._search(self._text + key, pause=pause)
         else:
             self._listing.press_key(key)
 
     def paste(self, text: str) -> None:
-        if self.typing:
-            line = text.strip().partition("\n")[0]
-            self._search(self.stage.state.search + visible(line))
+        line = text.strip().partition("\n")[0]
+        self._search(self._text + line)
 
     # -- keys ----------------------------------------------------------------
 
@@ -463,7 +482,7 @@ class TorrentsPage(Page):
                 Hint("enter", "Keep"),
                 Hint("esc", "Clear"),
             )
-        away = self.stage.state.search or self._view
+        away = self._text or self._view
         return (
             Hint("↑↓", "Move"),
             Hint("←→", "Sort"),
@@ -472,6 +491,7 @@ class TorrentsPage(Page):
             None,
             Hint("/", "Search"),
             Hint("s", "Every Order"),
+            Hint("+", "Add"),
             None,
             Hint("?", "Help"),
             Hint("q", "Quit"),

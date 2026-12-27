@@ -71,7 +71,7 @@ async def test_a_search_is_typed_and_pasted() -> None:
         await _until(pilot, lambda: "United States" in _screen(app))
         await pilot.press("slash", *"q-4", "backspace", "backspace")
         await pilot.press("backspace", *"Iso", "space")
-        assert app.controller.state.search == "Iso "
+        assert "/ Iso ▏" in _screen(app)
 
         app.canvas.post_message(events.Paste("example-3"))
         await _until(pilot, lambda: "example-1.iso" not in _screen(app))
@@ -79,6 +79,121 @@ async def test_a_search_is_typed_and_pasted() -> None:
         assert "example-3.iso" in _screen(app)
         await pilot.press("enter", "q")
     assert app.return_code == 0
+
+
+async def test_the_pause_of_a_search_starts_with_the_last_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = library_client(torrents=[torrent(k) for k in range(2_000)])
+    ticks, searches = [100.0], []
+    app = _app(client, clock=lambda: ticks[0])
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "seedbox" in _screen(app))
+        await pilot.press("slash")
+        monkeypatch.setattr(app.controller, "set_search", searches.append)
+        for key, gap in (("a", 5.0), ("b", 0.1), ("c", 0.1)):
+            ticks[0] += gap
+            app.canvas.on_key(events.Key(key, key))
+        assert searches == []
+
+        ticks[0] += 0.2
+        await _until(pilot, lambda: searches == ["abc"])
+
+
+async def test_a_torrent_is_added_away_from_the_image() -> None:
+    client = library_client()
+    answer, add = threading.Event(), client.torrents_add
+
+    def slow(**kwargs: Any) -> Any:
+        answer.wait(5)
+        return add(**kwargs)
+
+    client.torrents_add = slow  # type: ignore[method-assign]
+    app = _app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "United States" in _screen(app))
+        magnet = f"magnet:?xt=urn:btih:{'ab' * 20}&dn=Demo"
+        app.canvas.post_message(events.Paste(magnet))
+        await _until(pilot, lambda: "Demo" in _screen(app))
+        reads = client.sync_maindata_calls
+
+        await pilot.press("enter", "enter")
+        await _until(pilot, lambda: "Adding" in _screen(app))
+        answer.set()
+        await _until(pilot, lambda: "Added Demo" in _screen(app))
+        await _until(pilot, lambda: client.sync_maindata_calls > reads)
+
+    assert [name for name, *_ in client.calls].count("torrents_add") == 1
+
+
+async def test_an_addition_that_waits_ends_with_the_tui() -> None:
+    client = library_client()
+    answer, maindata = threading.Event(), client.sync_maindata
+
+    def slow(rid: str | int = 0) -> dict[str, Any]:
+        answer.wait(5)
+        return maindata(rid)
+
+    app = _app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "United States" in _screen(app))
+        magnet = f"magnet:?xt=urn:btih:{'ab' * 20}&dn=Demo"
+        app.canvas.post_message(events.Paste(magnet))
+        await _until(pilot, lambda: "Demo" in _screen(app))
+        client.sync_maindata = slow  # type: ignore[method-assign]
+        app.shell.stage.refresh()
+        await pilot.press("enter")
+        await _until(pilot, lambda: "Adding" in _screen(app))
+        app.exit()
+        answer.set()
+
+    assert "torrents_add" not in [name for name, *_ in client.calls]
+
+
+async def test_another_instance_opens_without_the_sheet_of_the_first() -> None:
+    first, second = library_client(), library_client()
+    app = _app(first, connect=lambda name: (lambda: second, HOST))
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "United States" in _screen(app))
+        await pilot.press("+")
+        former = app.shell.stage
+        assert former.window is not None
+        app.show_instance("other")
+
+        # Its work asks whether it is still open before it sends anything.
+        assert former.window is app.shell.stage.window is None
+
+
+async def test_the_end_of_some_work_goes_to_who_asked() -> None:
+    ended: list[tuple[Any, ...]] = []
+    app = _app(library_client())
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "United States" in _screen(app))
+        run = app.shell.stage.run
+        assert run(lambda: 1, lambda *end: ended.append(("first", *end)))
+        (worker,) = [work for work in app.workers if work.name == "work"]
+        while not worker.is_finished:
+            await asyncio.sleep(0)
+        # Its thread is over, and nobody was told yet.
+        assert not run(lambda: 2, lambda *end: ended.append(("second", *end)))
+        await _until(pilot, lambda: bool(ended))
+
+    assert ended[0] == ("first", 1, None)
+
+
+async def test_some_work_ends_whatever_the_connection_became() -> None:
+    ended: list[tuple[Any, ...]] = []
+    answer = threading.Event()
+    app = _app(library_client())
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "United States" in _screen(app))
+        run = app.shell.stage.run
+        assert run(lambda: answer.wait(5), lambda *end: ended.append(end))
+        app.controller.reset_connection(HOST)
+        answer.set()
+        await _until(pilot, lambda: bool(ended))
+
+        assert run(lambda: 2, lambda *end: None)
 
 
 async def test_the_image_follows_the_size_of_the_terminal() -> None:

@@ -47,6 +47,17 @@ def time_left(seconds: float) -> str:
     return days(seconds)
 
 
+def short_time_left(seconds: float) -> str:
+    """The same in at most six cells, for a column."""
+    if seconds < 48 * 3600:
+        return time_left(seconds)
+    number = round(seconds / 86400)
+    if number < 1000:
+        return f"{number} d"
+    years = number // 365
+    return f"{years} y" if years < 100 else "> 99 y"
+
+
 def days(seconds: float) -> str:
     number = round(seconds / 86400)
     return f"{number} day" if number == 1 else f"{counted(number)} days"

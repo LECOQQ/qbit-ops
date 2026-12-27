@@ -10,6 +10,7 @@ from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import clipped
+from qbit_ops.tui.canvas.pages.torrents_data import seconds_left, seeds_of
 from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiState
@@ -122,7 +123,7 @@ def _attention(
     stalled = [torrent for torrent in library if torrent.state == "stalledDL"]
     if stalled:
         title = f"{plural(len(stalled), 'download')} stalled"
-        detail = _why_stalled([_seeds(torrent) for torrent in stalled])
+        detail = _why_stalled([seeds_of(torrent) for torrent in stalled])
         first = stalled[0].hash
         found.append(Attention(Severity.WARNING, title, detail, first))
     if instance.connection_status == "firewalled":
@@ -175,12 +176,6 @@ def _why_stalled(seeds: Sequence[int | None]) -> str:
     return "nothing arrives" if None in seeds else "seeds do not answer"
 
 
-def _seeds(torrent: TorrentSnapshot) -> int | None:
-    """The seeds of the whole swarm, `None` when nothing tells."""
-    known = (torrent.connected_seeds, torrent.swarm_seeds)
-    return max((n for n in known if n is not None), default=None)
-
-
 def _arrivals(library: Sequence[TorrentSnapshot]) -> tuple[Arrival, ...]:
     """The downloads closest to their end at the rate they have now."""
     coming = [
@@ -188,14 +183,11 @@ def _arrivals(library: Sequence[TorrentSnapshot]) -> tuple[Arrival, ...]:
             torrent_hash=torrent.hash,
             name=visible(torrent.name),
             progress=torrent.progress,
-            seconds_left=torrent.size
-            * (1 - torrent.progress)
-            / torrent.download_rate,
+            seconds_left=left,
         )
         for torrent in library
         if torrent.is_downloading
-        and torrent.download_rate > 0
-        and torrent.progress < 1
+        and (left := seconds_left(torrent)) is not None
     ]
     coming.sort(key=lambda one: (one.seconds_left, one.torrent_hash))
     return tuple(coming[:ARRIVALS_SHOWN])
