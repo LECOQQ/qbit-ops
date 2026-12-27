@@ -1959,9 +1959,10 @@ def render_tracker_status(
     """Render a tracker status report in the requested format."""
     if report.unread_torrents:
         # On stderr in every format: the CSV rows cannot say it.
+        torrents = "torrent" if report.unread_torrents == 1 else "torrents"
         print_warning(
             f"Partial report: the trackers of {report.unread_torrents} "
-            "torrents were not read. This server needs one request per "
+            f"{torrents} were not read. This server needs one request per "
             f"torrent, and a report makes {report.lookup_limit} at most."
         )
 

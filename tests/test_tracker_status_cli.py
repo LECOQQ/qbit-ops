@@ -77,6 +77,60 @@ def test_list_reads_every_torrent_of_such_a_server(
     assert result.stderr == ""
 
 
+def test_explain_tracker_reads_every_torrent_of_such_a_server(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    hashes = [f"{index:040x}" for index in range(501)]
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=value) for value in hashes],
+        trackers_by_hash={
+            value: [{"url": "https://tracker.example/announce", "status": 2}]
+            for value in hashes
+        },
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        ["explain", "tracker", "--tracker", "tracker.example"]
+        + ["--format", "json"],
+    )
+
+    assert client.torrents_trackers_calls == 501
+    assert result.exit_code == 0
+
+
+def test_status_table_shows_the_unregistered_and_unread_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hashes = [f"{index:040x}" for index in range(4)]
+    refused = {"status": 4, "msg": "Unregistered torrent"}
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=value) for value in hashes],
+        trackers_by_hash={
+            value: [
+                {"url": "https://tracker.example/announce"}
+                | (refused if index < 2 else {"status": 2})
+            ]
+            for index, value in enumerate(hashes)
+        },
+    )
+    report = collect_tracker_status(
+        client, build_torrent_filter(), max_lookups=3
+    )
+    buffer = io.StringIO()
+    monkeypatch.setattr(rendering, "console", Console(file=buffer, width=200))
+
+    rendering.render_tracker_status(report, OutputFormat.table, verbose=False)
+
+    lines = buffer.getvalue().splitlines()
+    header = next(line for line in lines if "Health" in line)
+    row = next(line for line in lines if "tracker.example" in line)
+    assert header.split()[-2] == "Unreg"
+    assert row.split()[-2] == "2"
+    assert ["unread", "torrents", "1"] in [line.split() for line in lines]
+
+
 def _client_with_mixed_health() -> FakeQbitClient:
     return FakeQbitClient(
         torrents=[
