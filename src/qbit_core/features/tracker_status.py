@@ -124,8 +124,9 @@ class TrackerAggregate:
     torrent_hashes: frozenset[str] = field(default=frozenset(), repr=False)
     unregistered_hashes: frozenset[str] = field(default=frozenset(), repr=False)
     #: `False` when announces fail and none got an answer, `None` when no
-    #: announce has ended yet. Before qBittorrent 5.2, a refusal qbit-ops
-    #: does not know reads as no answer: the status does not tell them apart.
+    #: announce says either (never contacted, disabled, in flight, unknown
+    #: status). Before qBittorrent 5.2, a refusal qbit-ops does not know
+    #: reads as no answer: the status does not tell them apart.
     answering: bool | None = None
     #: qBittorrent reports no date for a failure, so always `None` here.
     not_answering_since: datetime | None = None
@@ -193,9 +194,10 @@ _MESSAGE_FALLBACK_ORDER = (
 )
 
 
-#: The status for a tracker that answered with a failure, sent by the Web
-#: API from qBittorrent 5.2. Older releases send 4 for it too.
-_TRACKER_ERROR = 5
+#: The statuses that prove a reply: working, and failed with one. The
+#: latter is sent by the Web API from qBittorrent 5.2; older releases send
+#: 4 for it too. 3, an announce in flight, has no result to prove anything.
+_REPLY_STATUSES = frozenset({2, 5})
 
 
 def _count_state_groups(
@@ -257,14 +259,15 @@ class _AggregateBuilder:
             self.unknown += 1
 
         message = observation.message
-        if health is TrackerHealth.HEALTHY:
-            self.answered = True
-        elif health is TrackerHealth.CRITICAL:
-            # A critical health comes from a numeric status only.
+        if health in (TrackerHealth.HEALTHY, TrackerHealth.CRITICAL):
+            # Both come from a numeric status only.
             code = int(observation.raw_status)  # type: ignore[arg-type]
-            if code == _TRACKER_ERROR or is_unregistered_message(message):
+            failed = health is TrackerHealth.CRITICAL
+            if code in _REPLY_STATUSES or (
+                failed and is_unregistered_message(message)
+            ):
                 self.answered = True
-            else:
+            elif failed:
                 self.unanswered = True
 
         if message and health not in self.messages_by_health:

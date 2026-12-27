@@ -1037,7 +1037,14 @@ def test_both_read_paths_give_the_same_figures() -> None:
     ("endpoints", "answering"),
     [
         ([{"status": 2}], True),
-        ([{"status": 3}], True),
+        ([{"status": 3}], None),
+        ([{"status": "3"}], None),
+        ([{"status": 3, "msg": "Unregistered torrent"}], None),
+        ([{"status": 2}, {"status": 3}], True),
+        ([{"status": 5}, {"status": 3}], True),
+        ([{"status": 4}, {"status": 3}], False),
+        ([{"status": 6}, {"status": 3}], False),
+        ([{"status": 1}, {"status": 3}], None),
         ([{"status": 4, "msg": "Operation timed out"}], False),
         ([{"status": 6}], False),
         ([{"status": 5, "msg": "Invalid passkey"}], True),
@@ -1067,6 +1074,22 @@ def test_a_tracker_says_whether_it_answers(
     payload = tracker_status_report_to_dict(report)["trackers"][0]
     assert payload["answering"] is answering
     assert payload["not_answering_since"] is None
+
+
+def test_one_announce_in_flight_does_not_make_a_silent_tracker_answer() -> None:
+    hashes = [f"{index:040x}" for index in range(100)]
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=value) for value in hashes],
+        trackers_by_hash={
+            value: [{"url": TRACKER_ONE, "status": 4 if index else 3}]
+            for index, value in enumerate(hashes)
+        },
+    )
+
+    report = collect_tracker_status(client, build_torrent_filter())
+
+    assert report.trackers[0].critical_count == 99
+    assert report.trackers[0].answering is False
 
 
 # --- A server that embeds no tracker list -----------------------------------
