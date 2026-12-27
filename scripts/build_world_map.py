@@ -170,6 +170,8 @@ def main() -> None:
     with (DATA_DIR / "countries.csv").open(
         "w", encoding="utf-8", newline=""
     ) as handle:
+        # Country names, read by this program: no spreadsheet opens them.
+        # nosemgrep: use-defusedcsv
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(("code", "name", "latitude", "longitude"))
         writer.writerows(countries)
