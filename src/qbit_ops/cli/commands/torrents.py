@@ -414,6 +414,7 @@ def _run_bulk_torrent_action(
         matched=plan.matched,
         has_changes=bool(plan.changes),
         apply_fn=_apply,
+        record=(client, plan),
         summary_rows=_summary_rows,
         quiet=machine_readable,
         confirmation_message=(
@@ -2694,6 +2695,7 @@ def import_torrents(
         matched=len(plan.ready),
         has_changes=len(plan.ready) > 0,
         apply_fn=_apply,
+        record=(client, plan),
         summary_rows=lambda status: rendering.import_summary_rows(
             plan,
             status=status,

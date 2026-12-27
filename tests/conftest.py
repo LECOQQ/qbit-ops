@@ -60,9 +60,10 @@ def _isolate_qbit_configuration() -> Any:
       (`config._load_env_files` returns right after loading it), so
       pointing it at a path that cannot exist neutralizes both default
       locations at once;
-    - `HOME`, `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` (where the
-      completion cache is written) are redirected anyway, so anything
-      resolving a user path outside that short-circuit lands nowhere;
+    - `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` (where the completion
+      cache is written) and `XDG_STATE_HOME` (where the change journal is
+      written) are redirected anyway, so anything resolving a user path
+      outside that short-circuit lands nowhere;
     - `QBIT_HOST`/`QBIT_USER`/`QBIT_PASSWORD` are set to fakes, and
       `load_dotenv(override=False)` means a real `.env` can never
       overwrite them.
@@ -78,6 +79,9 @@ def _isolate_qbit_configuration() -> Any:
     monkeypatch.setenv("HOME", str(isolated_home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(isolated_home / ".config"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(isolated_home / ".cache"))
+    monkeypatch.setenv(
+        "XDG_STATE_HOME", str(isolated_home / ".local" / "state")
+    )
     monkeypatch.setenv(
         APP_ENV_FILE_VARIABLE, str(isolated_home / "absent" / ".env")
     )

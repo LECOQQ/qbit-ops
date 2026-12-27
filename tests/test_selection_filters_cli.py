@@ -805,7 +805,10 @@ def test_remove_scopes_its_scan_and_its_mutation(
 
     assert result.exit_code == ExitCode.SUCCESS
     assert [call[0] for call in client.removed_trackers] == [TORRENT_A]
-    assert client.torrents_trackers_calls == 1
+    # The scan, then the change journal's read of the one torrent changed.
+    assert [
+        args for name, args, _ in client.calls if name == "torrents_trackers"
+    ] == [(TORRENT_A,), (TORRENT_A,)]
 
 
 def test_replace_scopes_its_scan(

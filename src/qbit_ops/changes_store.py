@@ -1,0 +1,333 @@
+"""The journal of applied changes, in `$XDG_STATE_HOME/qbit-ops/changes/`.
+
+One owner-only file per change, so that two qbit-ops writing at once lose
+nothing. Bounded in number and size. A file that is damaged or from a
+later version is listed as unreadable, never guessed at.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from qbit_core.features.status import shown_host
+from qbit_core.features.undo import (
+    VALUE_KINDS,
+    ChangeRecord,
+    RecordedTorrent,
+    ValueChange,
+    describe_change,
+    keep_applied,
+)
+from qbit_core.shared.execution import MutationOperation
+from qbit_core.shared.private_file import write_private_text
+from qbit_ops.config import xdg_base_directory
+
+__all__ = [
+    "NOT_RECORDED",
+    "NOT_UPDATED",
+    "JournalEntry",
+    "changes_directory",
+    "instance_key",
+    "mark_undone",
+    "read_journal",
+    "record_and_apply",
+]
+
+FORMAT_VERSION = 1
+MAX_ENTRIES = 200
+MAX_JOURNAL_BYTES = 4 * 1024 * 1024
+MAX_ENTRY_BYTES = 1024 * 1024
+
+NOT_RECORDED = "This change was not recorded: undo will not know it."
+NOT_UPDATED = (
+    "The change journal could not be updated: undo may list this change "
+    "as interrupted."
+)
+TOO_LARGE = "Too many torrents to record: undo will not restore this change."
+
+_FILE_NAME = re.compile(r"(?P<at>[0-9]{19})-(?P<id>[0-9a-f]{8})\.json")
+_STATES = ("applying", "applied", "partial", "unconfirmed")
+
+
+@dataclass(frozen=True)
+class JournalEntry:
+    """One change. `record` is `None` when the file cannot be read."""
+
+    id: str
+    at: str
+    path: Path
+    instance: str = ""
+    state: str = ""
+    record: ChangeRecord | None = None
+    undone_at: str | None = None
+
+
+def changes_directory() -> Path:
+    base = xdg_base_directory("XDG_STATE_HOME", ".local/state")
+    return base / "qbit-ops" / "changes"
+
+
+def instance_key(client: Any) -> str:
+    """Name the instance a client talks to, without keeping its address.
+
+    Empty when the address cannot be read safely.
+    """
+    shown = shown_host(str(getattr(client, "host", "")))
+    if shown is None:
+        return ""
+    return hashlib.sha256(shown.rstrip("/").encode()).hexdigest()[:16]
+
+
+def record_and_apply(
+    client: Any,
+    operation: MutationOperation,
+    plan: Any,
+    apply_fn: Callable[[], object],
+    *,
+    warn: Callable[[str], None],
+    incomplete: Callable[[], bool] | None = None,
+) -> None:
+    """Apply a change and keep what it altered.
+
+    The values are read and written down before `apply_fn` runs, so that
+    a killed process leaves them. A failed or interrupted change keeps
+    only what it did alter. A journal that cannot be written is said
+    through `warn`, and never stops the change.
+    """
+    entry = _open_entry(client, operation, plan, warn)
+    try:
+        apply_fn()
+    except BaseException:
+        if entry is not None:
+            _settle(client, entry, warn)
+        raise
+    if entry is None:
+        return
+    if incomplete is not None and incomplete():
+        _settle(client, entry, warn)
+    else:
+        _close_entry(replace(entry, state="applied"), warn)
+
+
+def _open_entry(
+    client: Any,
+    operation: MutationOperation,
+    plan: Any,
+    warn: Callable[[str], None],
+) -> JournalEntry | None:
+    try:
+        record = describe_change(client, operation, plan)
+        if record is None:
+            return None
+        stamp = time.time_ns()
+        identifier = secrets.token_hex(4)
+        entry = JournalEntry(
+            id=identifier,
+            at=_utc(stamp),
+            path=changes_directory() / f"{stamp:019d}-{identifier}.json",
+            instance=instance_key(client),
+            state="applying",
+            record=record,
+        )
+        _write(entry)
+        _prune(keep=entry.path)
+    except Exception:
+        # The error can quote an address: only the fact is said.
+        warn(NOT_RECORDED)
+        return None
+    return entry
+
+
+def _settle(
+    client: Any, entry: JournalEntry, warn: Callable[[str], None]
+) -> None:
+    """Keep what a change that did not finish altered."""
+    assert entry.record is not None
+    try:
+        record = keep_applied(client, entry.record)
+    except Exception:
+        _close_entry(replace(entry, state="unconfirmed"), warn)
+        return
+    if record is None:
+        try:
+            entry.path.unlink(missing_ok=True)
+        except OSError:
+            warn(NOT_UPDATED)
+        return
+    state = "partial" if record.torrents else "unconfirmed"
+    _close_entry(replace(entry, state=state, record=record), warn)
+
+
+def _close_entry(entry: JournalEntry, warn: Callable[[str], None]) -> None:
+    try:
+        _write(entry)
+    except Exception:
+        warn(NOT_UPDATED)
+
+
+def mark_undone(entry: JournalEntry, warn: Callable[[str], None]) -> None:
+    _close_entry(replace(entry, undone_at=_utc(time.time_ns())), warn)
+
+
+def _utc(stamp: int) -> str:
+    moment = datetime.fromtimestamp(stamp // 1_000_000_000, UTC)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _write(entry: JournalEntry) -> None:
+    assert entry.record is not None
+    text = _dumps(entry, entry.record)
+    if len(text) > MAX_ENTRY_BYTES:
+        record = entry.record
+        text = _dumps(
+            entry,
+            replace(record, torrents=(), kept=(*record.kept, TOO_LARGE)),
+        )
+    entry.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_private_text(entry.path, text, temp_prefix=".change-")
+
+
+def _dumps(entry: JournalEntry, record: ChangeRecord) -> str:
+    payload = {
+        "version": FORMAT_VERSION,
+        "id": entry.id,
+        "at": entry.at,
+        "instance": entry.instance,
+        "state": entry.state,
+        "undone_at": entry.undone_at,
+        "action": record.action,
+        "count": record.count,
+        "kept": list(record.kept),
+        "torrents": [asdict(torrent) for torrent in record.torrents],
+    }
+    return json.dumps(payload, separators=(",", ":")) + "\n"
+
+
+def _files() -> list[tuple[Path, re.Match[str]]]:
+    """The entry files, newest first."""
+    try:
+        found = list(changes_directory().iterdir())
+    except OSError:
+        return []
+    named = [(path, _FILE_NAME.fullmatch(path.name)) for path in found]
+    return sorted(
+        ((path, match) for path, match in named if match is not None),
+        key=lambda item: item[0].name,
+        reverse=True,
+    )
+
+
+def _prune(*, keep: Path) -> None:
+    total = 0
+    for index, (path, _) in enumerate(_files()):
+        try:
+            total += path.stat().st_size
+            over = index >= MAX_ENTRIES or total > MAX_JOURNAL_BYTES
+            if over and path != keep:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+
+
+def read_journal() -> list[JournalEntry]:
+    """Every entry, newest first. Never raises for what a file holds."""
+    return [
+        _read_entry(path, match["id"], _utc(int(match["at"])))
+        for path, match in _files()
+    ]
+
+
+def _read_entry(path: Path, identifier: str, at: str) -> JournalEntry:
+    unreadable = JournalEntry(id=identifier, at=at, path=path)
+    try:
+        if path.stat().st_size > 2 * MAX_ENTRY_BYTES:
+            return unreadable
+        found = json.loads(path.read_text(encoding="utf-8"))
+        return _parse(found, unreadable)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return unreadable
+
+
+def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
+    """Raise `ValueError`, `TypeError` or `KeyError` for another shape."""
+    _expect(isinstance(found, Mapping))
+    _expect(found["version"] == FORMAT_VERSION)
+    _expect(found["state"] in _STATES)
+    undone_at = found["undone_at"]
+    _expect(undone_at is None or isinstance(undone_at, str))
+    count = found["count"]
+    _expect(type(count) is int and count >= 0)
+    record = ChangeRecord(
+        action=_text(found["action"]),
+        torrents=tuple(_torrent(item) for item in _list(found["torrents"])),
+        count=count,
+        kept=tuple(_text(note) for note in _list(found["kept"])),
+    )
+    return replace(
+        unreadable,
+        instance=_text(found["instance"]),
+        state=found["state"],
+        record=record,
+        undone_at=undone_at,
+    )
+
+
+def _torrent(found: Any) -> RecordedTorrent:
+    torrent_hash = _text(found["hash"])
+    # qBittorrent reads "all" and a "|" as more than one torrent.
+    _expect(torrent_hash not in ("", "all") and "|" not in torrent_hash)
+    return RecordedTorrent(
+        hash=torrent_hash,
+        name=_text(found["name"]),
+        changes=tuple(_change(item) for item in _list(found["changes"])),
+    )
+
+
+def _change(found: Any) -> ValueChange:
+    kind = found["kind"]
+    _expect(kind in VALUE_KINDS)
+    before, after = found["before"], found["after"]
+    for value in (before, after):
+        match kind:
+            case "run":
+                _expect(value in ("stopped", "forced", "running"))
+            case "category":
+                _expect(isinstance(value, str))
+            case "download_limit" | "upload_limit":
+                _expect(type(value) is int and value >= 0)
+            case _:
+                _expect(type(value) is bool)
+    tier = found["tier"]
+    _expect(type(tier) is int and 0 <= tier < 1000)
+    return ValueChange(
+        kind=kind,
+        before=before,
+        after=after,
+        key=_text(found["key"]),
+        tier=tier,
+        into=_text(found["into"]),
+    )
+
+
+def _text(value: Any) -> str:
+    _expect(isinstance(value, str))
+    return value
+
+
+def _list(value: Any) -> list[Any]:
+    _expect(isinstance(value, list))
+    return value
+
+
+def _expect(condition: bool) -> None:
+    if not condition:
+        raise ValueError("not a journal entry")
