@@ -109,6 +109,8 @@ def test_the_servers_text_brings_no_control_character() -> None:
                 **torrent(k, state="downloading", progress=0.5, dlspeed=9),
                 "name": hostile,
                 "category": hostile,
+                "save_path": "/\x1b[2J",
+                "tags": "\x1b[2J",
             }
             for k in (1, 2, 4)
         ]
@@ -122,7 +124,7 @@ def test_the_servers_text_brings_no_control_character() -> None:
         wait(shell, 1)
         frame = shell.draw(120, 36)
         assert shown in frame.text()
-        assert key != "2" or frame.text().count(shown) == 7
+        assert key != "2" or frame.text().count(shown) == 9
         for cell in (cell for row in frame.rows for cell in row):
             assert cell.glyph == "" or cell.glyph.isprintable()
 
@@ -180,7 +182,7 @@ _SPELLED = {
 
 @pytest.mark.parametrize(
     "opened",
-    ["", "2 down", "2 s", "2 / e down", *"345", *WINDOWS.values()],
+    ["", "2 down", "2 s", "2 / e down", "+", *"345", *WINDOWS.values()],
 )
 def test_every_key_the_footer_announces_does_something(opened: str) -> None:
     def fresh() -> Shell:

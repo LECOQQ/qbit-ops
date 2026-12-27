@@ -77,8 +77,7 @@ def condition(torrent: TorrentSnapshot) -> Condition:
 
 
 def _downloading(torrent: TorrentSnapshot) -> Condition:
-    known = (torrent.connected_seeds, torrent.swarm_seeds)
-    seeds = max((n for n in known if n is not None), default=None)
+    seeds = seeds_of(torrent)
     if torrent.state == "stalledDL":
         at = f"Stuck at {percent(torrent.progress)}"
         if seeds == 0:
@@ -104,6 +103,12 @@ def _seeding(torrent: TorrentSnapshot) -> str:
 def percent(part: float) -> str:
     """Never `100%` for a download that is not over."""
     return f"{int(100 * part)}%"
+
+
+def seeds_of(torrent: TorrentSnapshot) -> int | None:
+    """The seeds of the whole swarm, `None` when nothing tells."""
+    known = (torrent.connected_seeds, torrent.swarm_seeds)
+    return max((n for n in known if n is not None), default=None)
 
 
 def seconds_left(torrent: TorrentSnapshot) -> float | None:

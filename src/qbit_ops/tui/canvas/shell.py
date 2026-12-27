@@ -26,8 +26,9 @@ from qbit_ops.tui.canvas.pages.pending import (
 )
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
-from qbit_ops.tui.canvas.stage import MOVING, Page, Stage
+from qbit_ops.tui.canvas.stage import MOVING, Page, Stage, run_now
 from qbit_ops.tui.canvas.window import Window
+from qbit_ops.tui.canvas.windows.add import AddWindow, as_source
 from qbit_ops.tui.canvas.windows.help import HelpWindow
 from qbit_ops.tui.canvas.windows.star import StarWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
@@ -74,6 +75,9 @@ class Shell:
         theme: str = DEFAULT_PALETTE,
         calm: bool = False,
         keep_theme: Callable[[str], bool] = lambda name: True,
+        run: Callable[..., bool] = run_now,
+        refresh: Callable[[], None] = lambda: None,
+        leaving: Callable[[], bool] = lambda: False,
     ) -> None:
         self.stage = Stage(
             controller=controller,
@@ -81,6 +85,9 @@ class Shell:
             palette=PALETTES.get(theme, PALETTES[DEFAULT_PALETTE]),
             go_to=self.go_to,
             keep_theme=keep_theme,
+            run=run,
+            refresh=refresh,
+            leaving=leaving,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),
@@ -91,6 +98,8 @@ class Shell:
         )
         self.current = 0
         self.finished = False
+        #: Whether the last image was drawn. Nothing acts unseen.
+        self._fits = True
         self._zones: list[Zone] = []
         self._held: Page | None = None
         self._lost_at: float | None = None
@@ -108,6 +117,10 @@ class Shell:
         self.stage.now = now
         for page in self.pages:
             page.advance(dt)
+        if self.stage.window is not None:
+            self.stage.window.advance()
+        if not self._fits:
+            self.stage.hold_notice()
         lost = self.stage.state.connection in _LOST
         if lost != (self._lost_at is not None):
             self._lost_at = now if lost else None
@@ -118,16 +131,16 @@ class Shell:
         if self._held or self.stage.now - self._changed_at < _FADE:
             return MOVING
         window = self.stage.window
-        if window is not None and window.age < 1.0:
-            return MOVING
-        return self.page.pace()
+        pace = self.page.pace()
+        return pace if window is None else min(pace, window.pace())
 
     # -- the image -------------------------------------------------------------
 
     def draw(self, width: int, height: int) -> Frame:
         frame = Frame(width, height, self.stage.palette)
         self._zones = []
-        if width < MIN_WIDTH or height < MIN_HEIGHT:
+        self._fits = width >= MIN_WIDTH and height >= MIN_HEIGHT
+        if not self._fits:
             said = (
                 f"qbit-ops needs {MIN_WIDTH} x {MIN_HEIGHT}, "
                 f"this window is {width} x {height}"
@@ -220,23 +233,31 @@ class Shell:
             frame.write(x, row, why, palette.faint)
 
     def _draw_notice(self, frame: Frame) -> None:
-        said, lost = self.stage.notice, self.stage.state.connection in _LOST
-        if not said or lost:
+        """What was just done comes before a lost connection, which the
+        corner tells too."""
+        said = self.stage.notice
+        if said is None:
             return
         row, palette = frame.height - 3, frame.palette
         frame.clear(0, row, frame.width, 1)
-        x = frame.write(2, row, "!", palette.warning, bold=True) + 1
-        frame.write(x, row, clipped(said, frame.width - x - 2))
+        sign, ink = ("✓", palette.ok) if said.good else ("!", palette.warning)
+        x = frame.write(2, row, sign, ink, bold=True) + 1
+        frame.write(x, row, clipped(said.text, frame.width - x - 2))
 
     # -- keys and pointer ------------------------------------------------------
 
     def press_key(self, key: str) -> None:
-        if self.stage.window is None and self.page.typing:
-            self.page.press_key(key)
+        window = self.stage.window
+        front = window or self.page
+        if not self._fits:
+            idle = window is None and not front.typing
+            self.finished = self.finished or (idle and key == "q")
+            return
+        if front.typing:
+            front.press_key(key)
             return
         key = _AZERTY_DIGITS.get(key, key)
         key = key.lower() if len(key) == 1 else key
-        window = self.stage.window
         if window is not None:
             if not window.press_key(key) and key == "q":
                 self.finished = True
@@ -257,12 +278,18 @@ class Shell:
             self._open(key)
 
     def paste(self, text: str) -> None:
-        if self.stage.window is None:
-            self.page.paste(text)
+        window = self.stage.window
+        if not self._fits:
+            return
+        if window is not None or self.page.typing:
+            (window or self.page).paste(text)
+        elif as_source(text):
+            self.stage.show(AddWindow(self.stage, text))
 
     def _open(self, key: str) -> None:
         stage = self.stage
         windows: Mapping[str, Callable[[], Window]] = {
+            "+": lambda: AddWindow(stage),
             "i": lambda: StatisticsWindow(stage),
             "t": lambda: ThemeWindow(stage),
             "*": lambda: StarWindow(stage),
@@ -288,7 +315,9 @@ class Shell:
             if zone.holds(x, y):
                 zone.press()
                 return
-        if self.stage.window is None and y >= 2 and self.page.grab(x, y):
+        if not self._fits or self.stage.window is not None:
+            return
+        if y >= 2 and self.page.grab(x, y):
             self._held = self.page
 
     def drag(self, x: int, y: int) -> None:

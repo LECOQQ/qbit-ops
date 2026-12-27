@@ -46,6 +46,20 @@ def clipped(text: str, width: int) -> str:
     return f"{kept.rstrip()}…" if width > 0 else ""
 
 
+def tail_of(text: str, width: int) -> str:
+    """The end of `text` within `width` cells, an ellipsis saying it was
+    cut."""
+    if width_of(text) <= width:
+        return text
+    kept, used = "", 1
+    for character in reversed(text):
+        used += get_character_cell_size(character)
+        if used > width:
+            break
+        kept = character + kept
+    return f"…{kept}" if width > 0 else ""
+
+
 class Frame:
     """A grid to draw into. What falls outside of it is dropped."""
 

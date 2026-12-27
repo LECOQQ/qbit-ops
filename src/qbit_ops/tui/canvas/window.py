@@ -11,7 +11,7 @@ from typing import ClassVar, NamedTuple
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, stepped
 from qbit_ops.tui.canvas.frame import Cell, Frame, clipped
-from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure
 
 _BUTTON_WIDTH = 18
@@ -33,6 +33,18 @@ class Window:
     def age(self) -> float:
         return self.stage.now - self.opened_at
 
+    @property
+    def typing(self) -> bool:
+        """While true, every key is a character for the window."""
+        return False
+
+    def advance(self) -> None:
+        """Move what moves by itself."""
+
+    def pace(self) -> float:
+        """Seconds until the window may look different by itself."""
+        return MOVING if self.age < 1.0 else STILL
+
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         """Draw from line `y` down. Returns the line after the last."""
         raise NotImplementedError
@@ -45,6 +57,9 @@ class Window:
             self.stage.close()
             return True
         return False
+
+    def paste(self, text: str) -> None:
+        """Text arrived from the clipboard."""
 
     def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
         """Where the content starts, given its size."""
@@ -79,17 +94,22 @@ class Window:
         width: int,
         confirm: tuple[str, Callable[[], object]],
         cancel: tuple[str, Callable[[], object]] | None = None,
+        *,
+        ready: bool = True,
     ) -> int:
-        """The action on the right, the way out on its left, one size."""
+        """The action on the right, the way out on its left, one size. The
+        action is dim until it is `ready`."""
         palette = frame.palette
         left = x + width - _BUTTON_WIDTH
+        lit = palette.text if ready else palette.faint
         for (label, press), ink, edge in (
-            (confirm, palette.text, palette.text),
+            (confirm, lit, palette.text if ready else palette.line),
             *([(cancel, palette.soft, palette.border)] if cancel else ()),
         ):
             draw_box(frame, left, y, _BUTTON_WIDTH, 1, edge)
+            bold = ready and press is confirm[1]
             frame.write_centred(
-                left, y + 1, _BUTTON_WIDTH, label, ink, bold=press is confirm[1]
+                left, y + 1, _BUTTON_WIDTH, label, ink, bold=bold
             )
             self.zones.append(Zone(left, y, left + _BUTTON_WIDTH, y + 3, press))
             left -= _BUTTON_WIDTH + 1

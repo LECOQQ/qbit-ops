@@ -16,7 +16,12 @@ class Sortable(Protocol):
     order: Order
     reverse: bool
 
-    def sort_by(self, order: Order, *, reverse: bool = False) -> None: ...
+    @property
+    def followed(self) -> str | None: ...
+
+    def sort_by(
+        self, order: Order, *, reverse: bool = False, follow: str | None = None
+    ) -> None: ...
 
 
 class SortWindow(Window):
@@ -26,7 +31,7 @@ class SortWindow(Window):
     def __init__(self, stage: Stage, page: Sortable) -> None:
         super().__init__(stage)
         self._page = page
-        self._before = page.order, page.reverse
+        self._before = page.order, page.reverse, page.followed
 
     def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
         """Under the key that opened it."""
@@ -79,8 +84,8 @@ class SortWindow(Window):
         elif key in ("enter", "s"):
             self.stage.close()
         elif key == "escape":
-            order, reverse = self._before
-            self._page.sort_by(order, reverse=reverse)
+            order, reverse, follow = self._before
+            self._page.sort_by(order, reverse=reverse, follow=follow)
             self.stage.close()
         else:
             return False

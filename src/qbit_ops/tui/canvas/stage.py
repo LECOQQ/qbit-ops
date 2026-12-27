@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
+from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_core.qbit.client import failure_text
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES, Palette
+from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiController, TuiState
 
 if TYPE_CHECKING:
@@ -19,6 +22,31 @@ if TYPE_CHECKING:
 MOVING, DRIFTING, STILL = 1 / 20, 1 / 10, 1.0
 
 _NOTICE_SECONDS = 6.0
+
+
+def run_now[T](
+    work: Callable[[], T], done: Callable[[T | None, Exception | None], None]
+) -> bool:
+    """Do the work here and now, for want of a thread."""
+    try:
+        result = work()
+    except Exception as error:
+        done(None, error)
+    else:
+        done(result, None)
+    return True
+
+
+def reason(error: Exception) -> str:
+    """Why something failed, without what the server may have quoted."""
+    said = visible(sanitize_tracker_text(failure_text(error)))
+    return said or type(error).__name__
+
+
+class Notice(NamedTuple):
+    text: str
+    since: float
+    good: bool
 
 
 @dataclass
@@ -34,7 +62,14 @@ class Stage:
     """Open the tab `title`, on the line `key` when one is given."""
     keep_theme: Callable[[str], bool] = lambda name: True
     """`False` when the theme could not be written."""
-    _said: tuple[str, float] = ("", 0.0)
+    run: Callable[..., bool] = run_now
+    """`run(work, done)` does what may take time, away from the image, then
+    calls `done(result, error)`. `False`: busy with another, nothing done."""
+    refresh: Callable[[], None] = lambda: None
+    """Read the library again, without waiting for the next time."""
+    leaving: Callable[[], bool] = lambda: False
+    """Whether the TUI is closing: what has not started must not."""
+    _said: Notice = Notice("", 0.0, good=True)
 
     @property
     def state(self) -> TuiState:
@@ -42,12 +77,22 @@ class Stage:
 
     def warn(self, text: str) -> None:
         """Say above the footer, for a moment, that something failed."""
-        self._said = text, self.now
+        self._said = Notice(text, self.now, good=False)
+
+    def tell(self, text: str) -> None:
+        """Say above the footer, for a moment, what was done."""
+        self._said = Notice(text, self.now, good=True)
+
+    def hold_notice(self) -> None:
+        """Its moment has not come: nothing shows it yet."""
+        if self.notice is not None:
+            self._said = self._said._replace(since=self.now)
 
     @property
-    def notice(self) -> str:
-        text, since = self._said
-        return text if self.now - since < _NOTICE_SECONDS else ""
+    def notice(self) -> Notice | None:
+        said = self._said
+        shows = said.text and self.now - said.since < _NOTICE_SECONDS
+        return said if shows else None
 
     def show(self, window: Window) -> None:
         self.window = window

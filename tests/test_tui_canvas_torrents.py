@@ -135,11 +135,19 @@ def test_the_cursor_survives_the_torrent_it_was_on(
     shell: Shell, client: FakeQbitClient
 ) -> None:
     shell.press_key("end")
-    del client.torrents[0]
+    gone = client.torrents.pop(0)
     read_again(shell)
     wait(shell, 1)
-
     assert _under_cursor(shell) == 2
+
+    client.torrents.append(gone)
+    read_again(shell)
+    wait(shell, 1)
+    assert _under_cursor(shell) == 2
+    client.torrents[0].update(state="downloading", progress=0.99, dlspeed=9**9)
+    read_again(shell)
+    wait(shell, 1)
+    assert (_listed(shell)[0], _under_cursor(shell)) == (2, 2)
 
 
 @pytest.mark.parametrize(
@@ -234,11 +242,14 @@ def test_every_order_of_the_command_line_is_there() -> None:
 def test_an_order_can_be_turned_around(shell: Shell, order: Any) -> None:
     page = _page(shell)
     page.sort_by(order)
-    before = screen(shell).split("\n")[4]
+    before, listed = screen(shell).split("\n")[4], _listed(shell)
     page.sort_by(order, reverse=True)
     after = screen(shell).split("\n")[4]
 
     assert ("↓" in before, "↑" in after) == (True, True)
+    # The other orders have ties here, which stay in one order.
+    if order.field in ("activity", "name"):
+        assert _listed(shell) == listed[::-1]
 
 
 def test_a_title_sorts_then_turns_around(shell: Shell) -> None:
@@ -265,13 +276,15 @@ def test_the_arrows_go_from_column_to_column(shell: Shell) -> None:
 
 
 def test_an_order_is_tried_then_kept_or_given_back(shell: Shell) -> None:
+    _page(shell).sort_by(ORDERS[0], reverse=True)
     before = _listed(shell)
-    for key in ("s", "down", "right"):
+    for key in ("down", "down", "s", "down", "right"):
         shell.press_key(key)
     assert _listed(shell) == [7, 6, 5, 4, 3, 2, 1]
 
     shell.press_key("escape")
     assert _listed(shell) == before
+    assert _under_cursor(shell) == before[2]
     assert shell.stage.window is None
 
     for key in ("s", "down", "enter"):
@@ -327,6 +340,47 @@ def test_a_search_narrows_the_list_as_it_is_typed(shell: Shell) -> None:
     assert len(_listed(shell)) == 7
 
 
+def test_a_space_alone_hides_nothing(shell: Shell) -> None:
+    _type(shell, "/ ")
+    assert len(_listed(shell)) == 7
+    _type(shell, "3")
+    assert _listed(shell) == [3]
+
+
+def test_a_large_library_is_searched_once_the_typing_pauses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = library_client(torrents=[torrent(k) for k in range(2_000)])
+    shell = shell_on(client)
+    searches: list[str] = []
+    search = shell.stage.controller.set_search
+
+    def counted_search(text: str) -> int:
+        searches.append(text)
+        return search(text)
+
+    monkeypatch.setattr(shell.stage.controller, "set_search", counted_search)
+    _type(shell, "/example-1999")
+    assert searches == []
+    assert "example-1999" in screen(shell).split("\n")[2]
+    assert shell.pace() < 0.1
+
+    wait(shell, 0.3)
+    assert searches == ["example-1999"]
+    assert _listed(shell) == [1999]
+    _type(shell, "0")
+    shell.press_key("escape")
+    assert (searches[-1], len(_listed(shell))) == ("", 22)
+
+
+def test_a_long_text_pasted_by_mistake_is_cut(shell: Shell) -> None:
+    shell.press_key("/")
+    shell.paste("word " * 5_000)
+
+    assert len(shell.stage.state.search) <= 255
+    assert "Nothing matches" in screen(shell)
+
+
 def test_a_search_opens_from_any_tab_and_ends_with_the_page(
     shell: Shell,
 ) -> None:
@@ -348,10 +402,12 @@ def test_text_is_pasted_in_the_search_only(shell: Shell) -> None:
     assert len(_listed(shell)) == 7
 
     shell.press_key("/")
-    shell.paste("  example-3.iso\nsecond line\x1b[2J")
-
+    shell.paste("  example-3.iso\nsecond line")
     assert _listed(shell) == [3]
     assert "second" not in screen(shell)
+
+    shell.paste("\x1b[2J")
+    assert "\x1b" not in screen(shell)
 
 
 def test_a_torrent_that_arrives_is_searched_too(
@@ -416,6 +472,16 @@ def test_a_state_in_a_word(
 
 def test_a_download_is_never_said_to_be_over_too_early() -> None:
     assert percent(0.9999) == "99%"
+
+
+@pytest.mark.parametrize("rate", [9**11, 9**9, 9**7, 9**6, 9**5, 9**4, 9, 1])
+def test_the_time_left_leaves_the_percentage_alone(rate: int) -> None:
+    slow = torrent(1, state="downloading", size=8 * 10**12, progress=0.45)
+    shell = shell_on(library_client(torrents=[{**slow, "dlspeed": rate}]))
+    shell.press_key("2")
+
+    line = screen(shell).split("\n")[5]
+    assert re.search(r" 45% +(> )?\d+ (s|min|h|d|y) ", line)
 
 
 def test_how_long_ago_counts_the_nights() -> None:

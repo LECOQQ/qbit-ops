@@ -37,6 +37,7 @@ __all__ = [
     "apply_torrent_add",
     "apply_torrent_import",
     "is_absolute_path",
+    "parse_add_source",
     "parse_add_sources",
     "plan_torrent_add",
     "plan_torrent_import",
@@ -796,6 +797,17 @@ def _add_source(position: int, value: str) -> AddSource:
     if "://" in value:
         return _url_source(position, value)
     return _file_source(position, value)
+
+
+def parse_add_source(value: str) -> AddSource:
+    """Check one source alone, as `parse_add_sources` does for several.
+
+    Raises `TorrentImportError` saying what is wrong, never quoting it.
+    """
+    try:
+        return _add_source(1, value)
+    except _BadSource as error:
+        raise TorrentImportError(f"It {error}") from None
 
 
 def parse_add_sources(values: Sequence[str]) -> tuple[AddSource, ...]:
