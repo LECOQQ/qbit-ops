@@ -953,21 +953,22 @@ tracker carries, besides its health and endpoint counts:
 | `unregistered_count`, `unregistered_size_bytes` | Those this tracker says it no longer has, and their size |
 | `state_counts` | Its torrents by state |
 | `download_rate_bytes`, `upload_rate_bytes` | Their current rates, summed |
-| `answering` | `true` when the tracker replied, even with a refusal; `false` when it did not; `null` when no announce says |
+| `answering` | `true` when an announce got a reply, even a refusal; `false` when announces failed and none got one; `null` when no announce says. An announce still in flight says nothing |
 | `not_answering_since` | Always `null`: qBittorrent gives no date |
 
 The table shows `unregistered_count` as `Unreg`. The `csv` columns are
 unchanged.
 
-Before qBittorrent 5.2, a tracker that refuses with a message `qbit-ops` does
-not recognize reads as `answering: false`.
+Before qBittorrent 5.2, a refusal with a message `qbit-ops` does not
+recognize does not count as a reply.
 
 A server that sends trackers with the listing (Web API 2.11.4 or later)
 answers in one call. An older one needs one request per torrent, and a
 report makes 500 at most. Past that, it says what it left out: a warning on
 stderr, `unread_torrents` and `lookup_limit` in `json`, and an overall health
 that is never `healthy` (exit `1`, or `2` when a tracker read is critical).
-Every figure then covers the torrents read, not the whole selection.
+`matched_torrents` and every figure of a tracker then cover the torrents read,
+not the whole selection.
 
 ## 📊 Library statistics
 
