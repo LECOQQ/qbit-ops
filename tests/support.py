@@ -442,6 +442,11 @@ class FakeQbitClient:
         self.started_hashes.append(torrent_hashes)
         self._record("torrents_start", torrent_hashes)
 
+    def torrents_set_force_start(
+        self, torrent_hashes: str | list[str], enable: bool
+    ) -> None:
+        self._record("torrents_set_force_start", torrent_hashes, enable)
+
     def torrents_reannounce(self, torrent_hashes: str | list[str]) -> None:
         self.reannounced_hashes.append(torrent_hashes)
         self._record("torrents_reannounce", torrent_hashes)

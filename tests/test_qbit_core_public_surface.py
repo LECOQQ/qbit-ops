@@ -165,6 +165,11 @@ _FROZEN_SURFACE: dict[str, str] = {
         set_global_limits RestoreOutcome TransferChanges
         TransferRestoreResult restore_transfer_settings
     """,
+    "qbit_core.features.undo": """
+        VALUE_KINDS ChangeRecord LeftUnchanged RecordedTorrent UndoPlan
+        ValueChange apply_undo describe_change describe_undo foretold_notes
+        irreversible_reason is_recordable_tracker keep_applied plan_undo
+    """,
     "qbit_core.features.unregistered": """
         KNOWN_UNREGISTERED_MESSAGES UnregisteredMessage are_unregistered
         is_unregistered_message
