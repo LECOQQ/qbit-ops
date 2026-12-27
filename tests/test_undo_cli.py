@@ -815,6 +815,7 @@ def test_what_cannot_be_undone_is_refused_and_nothing_older_is_undone(
     assert reason in said(named)
     notes = {e["id"]: e["note"] for e in json.loads(listed.stdout)["changes"]}
     assert reason in notes[newest]
+    run(runner, "undo", "--list")
 
 
 @pytest.mark.parametrize("argv", [["undo"], ["undo", "0" * 8]])
@@ -866,10 +867,12 @@ def test_the_list_says_what_was_undone(
         "undo",
         "An undo can't be undone.",
     )
-    assert original["action"] == "torrents pause"
+    assert original["action"] == "torrents_pause"
     assert original["torrents"] == 2
     assert original["note"] == "Undone since."
-    assert "Undone since." in said(run(runner, "undo", "--list"))
+    table = said(run(runner, "undo", "--list"))
+    assert "Undone since." in table
+    assert "torrents pause" in table
 
 
 def test_an_undo_that_fails_halfway_can_be_run_again(

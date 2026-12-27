@@ -59,7 +59,7 @@ def _list_changes(
         {
             "id": entry.id,
             "at": entry.at,
-            "action": _label(entry.record.action) if entry.record else "",
+            "action": entry.record.action if entry.record else None,
             "torrents": entry.record.count if entry.record else None,
             "note": _note(entry, instance),
         }
@@ -78,7 +78,7 @@ def _list_changes(
             [
                 str(row["id"]),
                 str(row["at"]),
-                str(row["action"]),
+                "-" if row["action"] is None else _label(str(row["action"])),
                 "-" if row["torrents"] is None else str(row["torrents"]),
                 str(row["note"]),
             ]
