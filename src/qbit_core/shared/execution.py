@@ -60,6 +60,7 @@ class MutationOperation(StrEnum):
     TRACKERS_REMOVE = "trackers_remove"
     TRACKERS_REPLACE = "trackers_replace"
     TRACKERS_REPLACE_PASSKEY = "trackers_replace_passkey"
+    UNDO = "undo"
 
 
 # The single source of truth for risk classification. Tests tie this dict
@@ -83,6 +84,7 @@ MUTATION_RISK: dict[MutationOperation, MutationRisk] = {
     MutationOperation.TRACKERS_REMOVE: MutationRisk.HIGH,
     MutationOperation.TRACKERS_REPLACE: MutationRisk.HIGH,
     MutationOperation.TRACKERS_REPLACE_PASSKEY: MutationRisk.HIGH,
+    MutationOperation.UNDO: MutationRisk.MEDIUM,
 }
 
 
