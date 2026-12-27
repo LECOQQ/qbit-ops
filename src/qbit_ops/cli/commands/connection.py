@@ -16,6 +16,7 @@ from qbit_ops.cli.help_text import (
 )
 from qbit_ops.cli.instance_option import new_instance_name
 from qbit_ops.cli.rendering import OutputFormat
+from qbit_ops.cli.selector_options import DryRunOption
 from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.config import (
     InstanceEdit,
@@ -30,14 +31,6 @@ connection_app = typer.Typer(
     cls=ShortHelpGroup,
     epilog=start_with("qbit-ops connection check", "qbit-ops connection list"),
 )
-
-_DryRun = Annotated[
-    bool,
-    typer.Option(
-        "--dry-run/--no-dry-run",
-        help="Preview the change only; --no-dry-run writes it.",
-    ),
-]
 
 
 @connection_app.command(
@@ -178,7 +171,7 @@ def rename(
             help="Its new name.",
         ),
     ],
-    dry_run: _DryRun = True,
+    dry_run: DryRunOption = True,
 ) -> None:
     """Rename an instance in the configuration file."""
     _preview_or_apply(lambda: plan_instance_rename(old, new), dry_run)
@@ -197,7 +190,7 @@ def remove(
         str,
         typer.Argument(metavar="NAME", help="The instance to remove."),
     ],
-    dry_run: _DryRun = True,
+    dry_run: DryRunOption = True,
 ) -> None:
     """Remove an instance and its settings from the configuration file.
 
@@ -221,7 +214,7 @@ def default(
             metavar="NAME", help="The instance to read when none is named."
         ),
     ],
-    dry_run: _DryRun = True,
+    dry_run: DryRunOption = True,
 ) -> None:
     """Choose the instance read when none is named."""
     _preview_or_apply(lambda: plan_default_instance(name), dry_run)
