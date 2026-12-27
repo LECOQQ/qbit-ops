@@ -400,3 +400,16 @@ def test_status_shows_one_line_per_disk(
         lines = [line.split() for line in output.splitlines()]
         assert ["/data", "2.0", "KiB", "free"] in lines
         assert ["/mnt/tv_[shows]", "unavailable"] in lines
+
+
+def test_status_shows_its_alerts_above_the_disks(
+    configure_qbit_backend,
+) -> None:
+    """A long disk list must not push them off a watched screen."""
+    library = [_torrent("a", "/data", "", state="error")]
+    configure_qbit_backend(client=FakeQbitClient(torrents=library))
+
+    output = CliRunner().invoke(app, ["status"]).stdout
+
+    lines = [line.strip() for line in output.splitlines()]
+    assert lines.index("Alerts") < lines.index("Disks")
