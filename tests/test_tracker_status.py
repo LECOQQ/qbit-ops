@@ -29,6 +29,7 @@ from tests.support import FakeQbitClient, make_torrent
 
 HASH_A = "a" * 40
 HASH_B = "b" * 40
+HASH_C = "c" * 40
 PASSKEY_URL = "https://tracker.example/announce/SUPERSECRETPASSKEY"
 
 
@@ -963,3 +964,69 @@ def test_a_message_keeps_the_words_no_url_hides(url: object, kept: int) -> None:
     assert [detail["message"] for detail in details] == (
         ["announce.php: compact"] * kept
     )
+
+
+# --- What a tracker carries, from the same read ------------------------------
+
+
+def _mixed_library(*, embeds_trackers: bool = False) -> FakeQbitClient:
+    """Three torrents on one tracker: two unregistered, one working."""
+    gone = {"url": TRACKER_ONE, "status": 4, "msg": "Unregistered torrent"}
+    return FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=HASH_A, size=100, state="uploading", upspeed=7, dlspeed=1
+            ),
+            make_torrent(
+                hash=HASH_B, size=30, state="stalledUP", upspeed=0, dlspeed=0
+            ),
+            make_torrent(
+                hash=HASH_C, size=4, state="stoppedDL", upspeed=2, dlspeed=5
+            ),
+        ],
+        trackers_by_hash={
+            HASH_A: [_healthy(TRACKER_ONE), _healthy(TRACKER_TWO)],
+            HASH_B: [gone],
+            HASH_C: [gone],
+        },
+        include_trackers_supported=embeds_trackers,
+    )
+
+
+def test_a_tracker_carries_sizes_states_and_rates() -> None:
+    report = collect_tracker_status(_mixed_library(), build_torrent_filter())
+    one, two = report.trackers
+
+    assert one.unregistered_count == 2
+    assert one.unregistered_size_bytes == 34
+    assert one.unregistered_hashes == {HASH_B, HASH_C}
+    assert one.torrent_hashes == {HASH_A, HASH_B, HASH_C}
+    assert (one.upload_rate_bytes, one.download_rate_bytes) == (9, 6)
+    assert one.state_counts["seeding"] == 1
+    assert one.state_counts["stalled"] == 1
+    assert one.state_counts["stopped"] == 1
+    assert sum(one.state_counts.values()) == one.torrent_count
+    assert two.unregistered_count == 0
+    assert two.unregistered_size_bytes == 0
+    assert two.torrent_hashes == {HASH_A}
+
+    payload = tracker_status_report_to_dict(report)["trackers"][0]
+    assert payload["unregistered_count"] == 2
+    assert payload["unregistered_size_bytes"] == 34
+    assert payload["state_counts"] == dict(one.state_counts)
+    assert payload["upload_rate_bytes"] == 9
+    assert payload["download_rate_bytes"] == 6
+
+
+def test_both_read_paths_give_the_same_figures() -> None:
+    listing = _mixed_library(embeds_trackers=True)
+    per_torrent = _mixed_library(embeds_trackers=False)
+
+    embedded = collect_tracker_status(listing, build_torrent_filter())
+    asked = collect_tracker_status(per_torrent, build_torrent_filter())
+
+    assert listing.torrents_trackers_calls == 0
+    assert per_torrent.torrents_trackers_calls == 3
+    assert asked.trackers == embedded.trackers
+    assert asked.overall_health is embedded.overall_health
+    assert asked.matched_torrents == embedded.matched_torrents

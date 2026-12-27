@@ -12,11 +12,11 @@ aborting collection, mirroring `describe_tracker_url`'s own fallback.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, get_args
 
 from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.features.stats import aggregate_measure_totals
@@ -38,7 +38,10 @@ from qbit_core.shared.selection import (
     without_inspection_criteria,
 )
 from qbit_core.shared.sorting import SortDirection
-from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_core.shared.torrent_states import (
+    TorrentSnapshot,
+    TorrentStateGroup,
+)
 
 __all__ = [
     "TRACKER_STATUS_CSV_FIELDNAMES",
@@ -105,6 +108,13 @@ class TrackerAggregate:
     #: endpoints: one of them may still work on another tracker.
     unregistered_count: int = 0
     unregistered_message: str | None = None
+    unregistered_size_bytes: int = 0
+    download_rate_bytes: int = 0
+    upload_rate_bytes: int = 0
+    #: Torrents per state group, every group present.
+    state_counts: Mapping[str, int] = field(default_factory=dict, hash=False)
+    torrent_hashes: frozenset[str] = field(default=frozenset(), repr=False)
+    unregistered_hashes: frozenset[str] = field(default=frozenset(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -164,6 +174,16 @@ _MESSAGE_FALLBACK_ORDER = (
 )
 
 
+def _count_state_groups(
+    torrents: Sequence[TorrentSnapshot],
+) -> dict[str, int]:
+    """Count `torrents` per state group, empty groups included."""
+    counts = dict.fromkeys(get_args(TorrentStateGroup), 0)
+    for torrent in torrents:
+        counts[torrent.state_group] += 1
+    return counts
+
+
 @dataclass
 class _AggregateBuilder:
     """Mutable accumulator for one tracker identity's observations."""
@@ -178,15 +198,17 @@ class _AggregateBuilder:
     disabled: int = 0
     unknown: int = 0
     messages_by_health: dict[TrackerHealth, str] = field(default_factory=dict)
-    unregistered: int = 0
+    unregistered: list[TorrentSnapshot] = field(default_factory=list)
     unregistered_message: str | None = None
 
-    def judge(self, endpoints: list[dict[str, Any]]) -> None:
+    def judge(
+        self, torrent: TorrentSnapshot, endpoints: list[dict[str, Any]]
+    ) -> None:
         """Count one torrent, from its endpoints on this identity."""
         # No selection can name the "unknown" bucket, so nothing is counted.
         if self.identity == "unknown" or not are_unregistered(endpoints):
             return
-        self.unregistered += 1
+        self.unregistered.append(torrent)
         if self.unregistered_message is None:
             self.unregistered_message = next(
                 endpoint["message"]
@@ -273,8 +295,14 @@ class _AggregateBuilder:
             aggregate_ratio=ratio,
             seeding_time_total_seconds=totals.seeding_time_total_seconds,
             buffer_bytes=buffer,
-            unregistered_count=self.unregistered,
+            unregistered_count=len(self.unregistered),
             unregistered_message=self.unregistered_message,
+            unregistered_size_bytes=sum(t.size for t in self.unregistered),
+            download_rate_bytes=sum(t.download_rate for t in self.torrents),
+            upload_rate_bytes=sum(t.upload_rate for t in self.torrents),
+            state_counts=_count_state_groups(self.torrents),
+            torrent_hashes=frozenset(self.torrent_hashes),
+            unregistered_hashes=frozenset(t.hash for t in self.unregistered),
         )
 
 
@@ -408,7 +436,7 @@ def collect_tracker_status(
         # exclusive to neither.
         for identity, endpoints in identities_for_torrent.items():
             builder = aggregates[identity]
-            builder.judge(endpoints)
+            builder.judge(torrent, endpoints)
             builder.torrent_hashes.add(torrent.hash)
             builder.torrents.append(torrent)
             if len(identities_for_torrent) == 1:
@@ -465,6 +493,11 @@ def tracker_aggregate_to_dict(aggregate: TrackerAggregate) -> dict[str, Any]:
         "disabled_count": aggregate.disabled_count,
         "unknown_count": aggregate.unknown_count,
         "representative_message": aggregate.representative_message,
+        "unregistered_count": aggregate.unregistered_count,
+        "unregistered_size_bytes": aggregate.unregistered_size_bytes,
+        "state_counts": dict(aggregate.state_counts),
+        "download_rate_bytes": aggregate.download_rate_bytes,
+        "upload_rate_bytes": aggregate.upload_rate_bytes,
     }
 
 
