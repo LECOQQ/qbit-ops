@@ -14,6 +14,7 @@ makes `"delete"` inexpressible at runtime, since the import scan in
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -32,6 +33,13 @@ from qbit_core.features.explain import (
     ExplanationReport,
     build_torrent_explanation,
     read_queue_preferences,
+)
+from qbit_core.features.peers import (
+    PeerTraffic,
+    TorrentTraffic,
+    merge_peer_traffic,
+    read_torrent_traffic,
+    torrents_worth_reading,
 )
 from qbit_core.features.status import (
     InstanceStats,
@@ -113,6 +121,10 @@ _TUI_BULK_ACTIONS: frozenset[TorrentBulkAction] = frozenset(
 )
 
 DEFAULT_REFRESH_INTERVAL_SECONDS = 5.0
+
+# Peers cost one call per torrent: on a slow link, the quietest torrents
+# are left out rather than the next refresh delayed.
+PEER_READ_SECONDS = 1.5
 
 # The rate graph keeps a clock of its own, deliberately not
 # `--interval`. Sampling on the refresh tick would make the window
@@ -605,6 +617,11 @@ class TuiState:
     stopped_count: int = 0
     tracker_breakdown: TrackerBreakdown | None = None
     library_breakdown: LibraryBreakdown | None = None
+    peer_traffic: PeerTraffic | None = None
+    """Where the library sends and receives, country by country; `None`
+    until it has been read on this connection, and after a failed read."""
+    peers_unread: bool = False
+    """Whether the last read of the peers failed."""
     rate_history: RateHistory = field(default_factory=RateHistory)
     """The graph's rolling 60 s window, filled by its own timer rather
     than by the refresh -- see `GRAPH_SAMPLE_INTERVAL_SECONDS`."""
@@ -770,6 +787,8 @@ class TuiController:
         self.state.focused_tracker_details = None
         self.state.focused_details_fetched_at = None
         self.state.focused_tracker_fetch_failed = False
+        self.state.peer_traffic = None
+        self.state.peers_unread = False
         if self.state.connection is not ConnectionState.HALTED:
             self.state.connection = ConnectionState.CONNECTING
             self.state.stale = self.state.status is not None
@@ -1015,6 +1034,48 @@ class TuiController:
         except _AbandonedReadError:
             return None
 
+    def collect_peer_traffic(
+        self, still_wanted: Callable[[], bool] = lambda: True
+    ) -> PeerTraffic:
+        """Read the peers of the torrents listed last. Worker threads only.
+
+        One `sync_torrent_peers()` call per torrent worth reading, the
+        fastest first, each on its own so that a refresh or a sample goes
+        out between two. It opens no session, and starts no call after
+        `PEER_READ_SECONDS` or once `still_wanted` says no. A torrent that
+        cannot be read is left out; it raises when none could.
+        """
+        readings: list[TorrentTraffic] = []
+        failure: Exception | None = None
+        answered = False
+        deadline = time.monotonic() + PEER_READ_SECONDS
+        for torrent_hash in torrents_worth_reading(self._snapshots):
+            if time.monotonic() >= deadline:
+                break
+            try:
+                with self._remote_operation(
+                    lambda: self.has_client() and still_wanted()
+                ) as client:
+                    readings += read_torrent_traffic(client, torrent_hash)
+            except _AbandonedReadError:
+                break
+            except Exception as error:
+                failure = error
+            else:
+                answered = True
+        if failure is not None and not answered:
+            raise failure
+        return merge_peer_traffic(readings)
+
+    def apply_peer_traffic(self, traffic: PeerTraffic) -> None:
+        """Apply a successful `collect_peer_traffic()`. UI thread only."""
+        self.state.peer_traffic, self.state.peers_unread = traffic, False
+
+    def apply_peer_failure(self) -> None:
+        """Forget the last countries: their rates are not the current ones.
+        UI thread only."""
+        self.state.peer_traffic, self.state.peers_unread = None, True
+
     def open_rate_slot(self) -> int:
         """Advance the graph one second. UI-thread only, zero API calls.
 
@@ -1182,6 +1243,11 @@ class TuiController:
         self._recompute_visible()
         self._reconcile_focus()
         return self.reconcile_selection()
+
+    @property
+    def library(self) -> tuple[TorrentSnapshot, ...]:
+        """Every torrent of the last refresh, no filter applied."""
+        return self._snapshots
 
     # -- multi-selection (always local, no I/O) -----------------------------
 

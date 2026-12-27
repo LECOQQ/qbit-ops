@@ -734,6 +734,11 @@ def is_refused_login(error: Exception) -> bool:
     return getattr(error, "refused_login", False)
 
 
+def is_missing_torrent(error: Exception) -> bool:
+    """Return whether qBittorrent answered that it holds no such torrent."""
+    return isinstance(error, qbittorrentapi.NotFound404Error)
+
+
 def is_unreadable_answer(error: BaseException) -> bool:
     """Return whether an answer arrived that the library could not read.
 

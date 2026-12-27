@@ -83,9 +83,14 @@ _FROZEN_SURFACE: dict[str, str] = {
         SharedFiles SharedReason TorrentRef UnknownFreed estimate_freed_bytes
         judge_delete_files
     """,
+    "qbit_core.features.peers": """
+        CountryTraffic PeerTraffic TorrentTraffic merge_peer_traffic
+        read_torrent_traffic torrents_worth_reading
+    """,
     "qbit_core.features.stats": """
-        LibraryStats TorrentStatsReport collect_torrent_stats
-        stats_report_to_csv_rows stats_report_to_dict validate_stats_request
+        LibraryStats TorrentStatsReport aggregate_library_stats
+        collect_torrent_stats stats_report_to_csv_rows stats_report_to_dict
+        validate_stats_request
     """,
     "qbit_core.features.status": """
         Health InstanceStats ServerStateCache StatusSnapshot TransferRates

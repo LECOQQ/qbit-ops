@@ -159,6 +159,9 @@ class FakeQbitClient:
         self.started_hashes: list[str | list[str]] = []
         self.reannounced_hashes: list[str | list[str]] = []
         self.deleted_hashes: list[tuple[str | list[str], bool]] = []
+        # Peers per hash, as qBittorrent describes one.
+        self.peers_by_hash: dict[str, list[dict[str, Any]]] = {}
+        self.peers_error: Exception | None = None
         # File names per hash; a hash absent here lists no file.
         self.files_by_hash: dict[str, list[str]] = {}
         self.added_trackers: list[tuple[str, str | list[str]]] = []
@@ -392,6 +395,15 @@ class FakeQbitClient:
         if torrent_hash in self.tracker_error_hashes:
             raise RuntimeError(f"tracker lookup failed for {torrent_hash}")
         return self.trackers_by_hash.get(torrent_hash, [])
+
+    def sync_torrent_peers(
+        self, torrent_hash: str, rid: str | int = 0
+    ) -> dict[str, Any]:
+        self._record("sync_torrent_peers", torrent_hash=torrent_hash)
+        if self.peers_error is not None:
+            raise self.peers_error
+        peers = self.peers_by_hash.get(torrent_hash, [])
+        return {"peers": {f"{k}": peer for k, peer in enumerate(peers)}}
 
     def torrents_files(self, torrent_hash: str) -> list[dict[str, Any]]:
         self._record("torrents_files", torrent_hash)
