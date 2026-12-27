@@ -199,6 +199,11 @@ def test_status_json_is_valid_and_matches_documented_schema(
             "disabled_count",
             "unknown_count",
             "representative_message",
+            "unregistered_count",
+            "unregistered_size_bytes",
+            "state_counts",
+            "download_rate_bytes",
+            "upload_rate_bytes",
         }
 
 
