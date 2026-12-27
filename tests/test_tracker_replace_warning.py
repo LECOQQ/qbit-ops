@@ -294,7 +294,9 @@ def test_a_short_key_typed_into_the_placeholder_loses_none(
 
     assert result.exit_code == 0, result.output
     assert len(client.edited_trackers) == 1
-    assert result.stderr == ""
+    # One warning only: what `undo` cannot put back, and no lost key.
+    assert result.stderr.count("⚠") == 1
+    assert "tracker key" not in result.stderr
 
 
 def test_a_public_tracker_reads_exactly_as_before(

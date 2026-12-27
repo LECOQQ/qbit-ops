@@ -1028,6 +1028,8 @@ FIELDS_SHOWN_IN_REPR = {
         "matched_source",
         "changes",
     },
+    "UndoPlan": {"changes", "left", "gone", "already", "scanned"},
+    "ValueChange": {"kind", "before", "after", "tier"},
 }
 
 

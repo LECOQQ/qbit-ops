@@ -166,6 +166,7 @@ def add_torrents(
         matched=len(plan.ready),
         has_changes=bool(plan.ready),
         apply_fn=_apply,
+        record=(client, plan),
         summary_rows=lambda status: rendering.torrent_add_summary_rows(
             plan,
             status=status,

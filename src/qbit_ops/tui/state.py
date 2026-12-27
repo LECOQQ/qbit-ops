@@ -74,7 +74,7 @@ from qbit_core.qbit.fields import (
     get_field_as_string,
 )
 from qbit_core.qbit.protocols import QbitClient
-from qbit_core.shared.execution import MutationStatus
+from qbit_core.shared.execution import MutationOperation, MutationStatus
 from qbit_core.shared.search import search_snapshots
 from qbit_core.shared.selection import (
     Selection,
@@ -94,6 +94,7 @@ from qbit_ops.app_services import (
     collect_tui_refresh,
     create_qbit_client,
 )
+from qbit_ops.changes_store import record_and_apply
 from qbit_ops.config import ConfigError, describe_config_error
 from qbit_ops.tui.state_colours import CAUTION, FAILURE
 
@@ -744,6 +745,8 @@ class TuiController:
         # Set by a mutation, under `_remote_lock`: a limit change reaches
         # no delta at once, so the next refresh reads the library again.
         self._reread_library = False
+        # Why the last change is not in the undo journal, if it is not.
+        self.journal_failure: str | None = None
         self.state = TuiState()
 
     def reset_connection(self, host: str | None) -> None:
@@ -1440,8 +1443,18 @@ class TuiController:
                 return False
             # Set first: a call failing halfway has still changed things.
             self._reread_library = True
-            apply_bulk_torrent_action(client, plan)
+            self.journal_failure = None
+            record_and_apply(
+                client,
+                MutationOperation(f"torrents_{plan.action}"),
+                plan,
+                lambda: apply_bulk_torrent_action(client, plan),
+                warn=self._keep_journal_failure,
+            )
             return True
+
+    def _keep_journal_failure(self, message: str) -> None:
+        self.journal_failure = message
 
     # -- focused torrent / tracker details ----------------------------------
 
