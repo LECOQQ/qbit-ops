@@ -189,11 +189,18 @@ qbit-ops tui --small-caps-titles
 - 🗑️ `status` shows the data discarded since qBittorrent started, as
   `Wasted this session` (`session.total_wasted_session` in JSON).
 - 💽 `status` shows the free space of the default save path, then of each
-  other save path in use, one line each (`disks` in JSON and CSV).
-  qBittorrent reports no mount point and no total size: two paths of one
-  disk are two lines. From Web API `2.15.2`, one call per path, for the
-  first 32 paths; before it, only the default path's free space is known.
-  The rest is `unavailable` (`null` in JSON, empty in CSV).
+  other save path in use, one line each (`disks` in JSON and CSV), read
+  again at every `--watch` cycle. qBittorrent reports no mount point and no
+  total size: two paths of one disk are two lines. From Web API `2.15.2`,
+  one call per path, for the first 32 paths only: the table counts the
+  others on one line, and JSON marks them `"over_limit": true`. Before it,
+  only the default path's free space is known.
+- 💽 A free space that was not read is `unavailable` (`null` in JSON, empty
+  in CSV) and changes neither the health nor the exit code. An error or
+  unreadable answer costs that figure alone, and the paths in use are
+  listed even without the default one. After a request with no answer
+  (connection lost, timeout), no other is sent in that run or cycle. A
+  refused credential makes the whole report unavailable.
 - 🚚 From Web API `2.16.0`, `status` shows the HTTP tracker announces
   waiting for a connection slot and the average time to read from disk a
   block a peer asked for (`load.queued_tracker_announces` and
