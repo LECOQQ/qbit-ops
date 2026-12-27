@@ -265,6 +265,63 @@ def test_status_reads_the_session_wasted_figure(
     assert row.strip(" │").split("session", 1)[1].strip(" │") == cell
 
 
+@pytest.mark.parametrize(
+    ("served", "queued", "latency", "cells"),
+    [
+        (
+            {"queued_tracker_announces": 3, "request_latency": 12500},
+            3,
+            12500,
+            ["3", "12.5 ms"],
+        ),
+        (
+            {"queued_tracker_announces": 0, "request_latency": 0},
+            0,
+            0,
+            ["0", "0.0 ms"],
+        ),
+        (
+            {"queued_tracker_announces": -1, "request_latency": "x"},
+            None,
+            None,
+            [],
+        ),
+        ({}, None, None, []),
+    ],
+    ids=["measured", "zero", "unreadable", "older-server"],
+)
+def test_status_reports_the_engine_load(
+    runner: CliRunner,
+    configure_qbit_backend,
+    served: dict[str, Any],
+    queued: int | None,
+    latency: int | None,
+    cells: list[str],
+) -> None:
+    client = FakeQbitClient()
+    client.engine_load = served
+    configure_qbit_backend(client=client)
+
+    payload = json.loads(
+        runner.invoke(app, ["status", "--format", "json"]).stdout
+    )
+    rows = runner.invoke(app, ["status", "--format", "csv"]).stdout.splitlines()
+    table = runner.invoke(app, ["status"]).stdout
+
+    assert payload["load"] == {
+        "queued_tracker_announces": queued,
+        "request_latency_microseconds": latency,
+    }
+    for name, value in payload["load"].items():
+        assert f"load,{name},{'' if value is None else value}" in rows
+    shown = [
+        found[1].strip(" │")
+        for line in table.splitlines()
+        if (found := re.search(r"(?:announces queued|read latency)(.*)", line))
+    ]
+    assert shown == cells
+
+
 def test_status_quiet_emits_no_stdout_when_healthy(
     runner: CliRunner,
     configure_qbit_backend,
