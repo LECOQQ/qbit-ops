@@ -136,6 +136,17 @@ class QbitAppInfoReader(Protocol):
 
 
 @runtime_checkable
+class QbitDiskSpaceReader(Protocol):
+    """Read-only free space introspection."""
+
+    def app_default_save_path(self) -> str: ...
+
+    def app_get_free_space_at_path(self, path: str) -> int:
+        """Free bytes under `path`, `-1` when unknown (Web API 2.15.2)."""
+        ...
+
+
+@runtime_checkable
 class QbitTorrentMutator(Protocol):
     """LOW-risk torrent state mutations (see `shared.execution.MutationRisk`).
 
@@ -275,6 +286,7 @@ class QbitClient(
     QbitTransferSettingsReader,
     QbitTransferSettingsMutator,
     QbitAppInfoReader,
+    QbitDiskSpaceReader,
     QbitTorrentMutator,
     QbitDestructiveMutator,
     QbitTorrentImportMutator,

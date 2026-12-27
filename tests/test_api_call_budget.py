@@ -40,6 +40,7 @@ from qbit_core.features.shared_files import (
     MAX_FILE_LIST_READS,
     estimate_freed_bytes,
 )
+from qbit_core.features.space import MAX_FREE_SPACE_READS
 from qbit_core.features.stats import collect_torrent_stats
 from qbit_core.features.torrents import (
     TorrentBulkAction,
@@ -602,13 +603,20 @@ TUI_PREVIEW = ["torrents_info"]
 TUI_INSTANCE_LISTS = ["torrents_categories", "torrents_tags"]
 # `status --watch` reads the versions every cycle and never `torrents_info`
 # unless its session is shared: its reread is a `sync_maindata(rid=0)`.
-WATCH_CYCLE = ["app_version", "app_web_api_version", *TUI_NEXT_CYCLE]
-# Once the session proved shared: the four calls of `status`.
+# Before Web API 2.15.2, free space costs the default save path alone.
+WATCH_CYCLE = [
+    "app_version",
+    "app_web_api_version",
+    *TUI_NEXT_CYCLE,
+    "app_default_save_path",
+]
+# Once the session proved shared: the listing replaces the sync data.
 WATCH_SHARED_CYCLE = [
     "app_version",
     "app_web_api_version",
     "transfer_info",
     "torrents_info",
+    "app_default_save_path",
 ]
 
 
@@ -1013,7 +1021,34 @@ def test_a_one_shot_status_asks_no_more_as_the_library_grows(
         "app_web_api_version",
         "transfer_info",
         "sync_maindata",
+        "app_default_save_path",
     ]
+
+
+@pytest.mark.parametrize("torrents", [3, 60])
+@pytest.mark.parametrize(
+    ("save_paths", "reads"),
+    [(2, 3), (60, MAX_FREE_SPACE_READS)],
+    ids=["two-paths", "a-path-per-torrent"],
+)
+def test_status_reads_free_space_once_per_path_and_bounded(
+    configure_qbit_backend, torrents: int, save_paths: int, reads: int
+) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+    client.api_version = "2.15.2"
+    for index, torrent in enumerate(client.torrents):
+        torrent["save_path"] = f"/downloads/{index % save_paths}"
+    configure_qbit_backend(client=client)
+
+    CliRunner().invoke(app, ["status", "--format", "json"])
+
+    asked = [
+        kwargs["path"]
+        for name, _, kwargs in client.calls
+        if name == "app_get_free_space_at_path"
+    ]
+    # The default path, then each path in use, within the bound.
+    assert len(asked) == len(set(asked)) == min(reads, torrents + 1)
 
 
 @pytest.mark.parametrize("torrents", [3, 60])

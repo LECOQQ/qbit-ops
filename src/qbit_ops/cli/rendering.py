@@ -537,7 +537,12 @@ def _summary_value(value: Any) -> str:
     return str(value)
 
 
-def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
+def _build_summary_table(
+    rows: dict[str, Any],
+    title: str = "Summary",
+    *,
+    path_labels: bool = False,
+) -> Table:
     """Build a two-column summary table, highlighting the mutation status.
 
     A `"status"` key, if present, must be a `MutationStatus`; it is
@@ -545,7 +550,8 @@ def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
     `NO_MATCH`/`NO_CHANGES` can never be confused with `APPLIED`. `title`
     and every value are literal text: both can carry third-party text (a
     torrent name in the title, a tracker message in a value) that must
-    not be interpreted as markup.
+    not be interpreted as markup. With `path_labels`, the keys are paths,
+    shown whole and as they are.
     """
     table = Table(
         title=literal(title, "table.title"),
@@ -553,7 +559,9 @@ def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
         box=None,
         padding=(0, 1, 0, 0),
     )
-    table.add_column(style="bold cyan")
+    table.add_column(
+        style="bold cyan", overflow="fold" if path_labels else "ellipsis"
+    )
     table.add_column()
 
     status = rows.get("status")
@@ -561,7 +569,7 @@ def _build_summary_table(rows: dict[str, Any], title: str = "Summary") -> Table:
     for key, value in rows.items():
         if key == "status":
             continue
-        plain = key.replace("_", " ")
+        plain = key if path_labels else key.replace("_", " ")
         done, pending = _SUMMARY_LABELS.get(key, (plain, plain))
         label = done if written else pending
         table.add_row(literal(label), literal(_summary_value(value)))
@@ -874,6 +882,18 @@ def build_status_renderable(
         rate_rows = dict.fromkeys(rate_rows, "unavailable")
     parts.append(_build_summary_table(transfer_rows, title="Transfers"))
     parts.append(_build_summary_table(rate_rows, title="Rates"))
+    if snapshot.disks:
+        disk_rows = {
+            disk.path: (
+                "unavailable"
+                if disk.free_bytes is None
+                else f"{format_bytes(disk.free_bytes)} free"
+            )
+            for disk in snapshot.disks
+        }
+        parts.append(
+            _build_summary_table(disk_rows, title="Disks", path_labels=True)
+        )
 
     # Without a connection, `status` has already written the failure to
     # stderr; a watch writes nothing there.

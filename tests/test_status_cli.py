@@ -220,7 +220,7 @@ def test_status_keeps_a_measured_zero(
     runner: CliRunner,
     configure_qbit_backend,
 ) -> None:
-    configure_qbit_backend(client=FakeQbitClient(torrents=[]))
+    configure_qbit_backend(client=FakeQbitClient(torrents=[], free_space=0))
 
     payload = json.loads(
         runner.invoke(app, ["status", "--format", "json"]).stdout
@@ -229,6 +229,7 @@ def test_status_keeps_a_measured_zero(
 
     assert set(payload["transfers"].values()) == {0}
     assert set(payload["rates"].values()) == {0}
+    assert payload["disks"] == [{"save_path": "/data", "free_bytes": 0}]
     assert "unavailable" not in table
 
 

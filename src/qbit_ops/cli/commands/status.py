@@ -145,7 +145,9 @@ def _collect_status_snapshot_for_watch(
     try:
         client = cache.get()
         if list_alone:
-            return collect_status_snapshot(client, host=cache.host)
+            return collect_status_snapshot(
+                client, host=cache.host, with_disks=True
+            )
         snapshot, cache.library = collect_watched_status(
             client, host=cache.host, cache=cache.library
         )

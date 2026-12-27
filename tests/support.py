@@ -109,6 +109,8 @@ class FakeQbitClient:
         self.upload_rate_limit = upload_rate_limit
         self.alt_speed_limits = alt_speed_limits
         self.free_space = free_space
+        self.default_save_path = "/data"
+        self.free_space_at: dict[str, int] = {}
         self.queueing = queueing
         self.connection_status = connection_status
         self.torrents_add_error = torrents_add_error
@@ -219,6 +221,14 @@ class FakeQbitClient:
             if intended_state is None
             else intended_state
         )
+
+    def app_default_save_path(self) -> str:
+        self._record("app_default_save_path")
+        return self.default_save_path
+
+    def app_get_free_space_at_path(self, path: str) -> int:
+        self._record("app_get_free_space_at_path", path=path)
+        return self.free_space_at.get(path, -1)
 
     def app_preferences(self) -> dict[str, Any]:
         self._record("app_preferences")

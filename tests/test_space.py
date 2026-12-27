@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 from typing import Any
 
+import pytest
+from typer.testing import CliRunner
+
 from qbit_core.features.space import (
+    MAX_FREE_SPACE_READS,
     build_space_usage,
+    read_free_space,
     split_smallest,
 )
-from tests.support import make_torrent
+from qbit_ops.cli.app import app
+from tests.support import FakeQbitClient, make_torrent
 
 
 def _torrent(name: str, path: str, category: str, **extra: Any) -> dict:
@@ -109,3 +118,105 @@ def test_an_empty_library_has_nothing_to_fill_a_disk() -> None:
     usage = build_space_usage([])
 
     assert (usage.disks, usage.on_disk, usage.on_disk_unknown) == ((), 0, 0)
+
+
+_LIBRARY = [
+    _torrent("a", "/ssd", ""),
+    _torrent("b", "/data", ""),
+    _torrent("c", "/data/", ""),
+    _torrent("d", "/archive", ""),
+    _torrent("e", "", ""),
+]
+
+
+def _free(client: FakeQbitClient, api_version: str | None) -> list[tuple]:
+    disks = read_free_space(
+        client, _LIBRARY, api_version=api_version, default_path_free=500
+    )
+    return [(disk.path, disk.free_bytes) for disk in disks]
+
+
+@pytest.mark.parametrize("api_version", ["2.15.2", "2.16.2"])
+def test_each_path_in_use_is_asked_once_after_the_default(
+    api_version: str,
+) -> None:
+    client = FakeQbitClient()
+    client.free_space_at = {"/data": 500, "/ssd": 0, "/archive": -1}
+
+    free = _free(client, api_version)
+
+    assert free == [("/data", 500), ("/archive", None), ("/ssd", 0)]
+    assert [name for name, _, _ in client.calls] == [
+        "app_default_save_path",
+        *["app_get_free_space_at_path"] * 3,
+    ]
+
+
+@pytest.mark.parametrize("api_version", ["2.15.1", "2.9.3", "", "v?", None])
+def test_an_older_web_api_gives_the_default_path_alone(
+    api_version: str | None,
+) -> None:
+    client = FakeQbitClient()
+
+    free = _free(client, api_version)
+
+    assert free == [("/data", 500), ("/archive", None), ("/ssd", None)]
+    assert [name for name, _, _ in client.calls] == ["app_default_save_path"]
+
+
+@pytest.mark.parametrize("free_space", [-1, None])
+def test_an_unknown_default_free_space_stays_unknown(
+    free_space: int | None,
+) -> None:
+    disks = read_free_space(
+        FakeQbitClient(),
+        [],
+        api_version="2.9.3",
+        default_path_free=free_space,
+    )
+
+    assert [(disk.path, disk.free_bytes) for disk in disks] == [("/data", None)]
+
+
+def test_paths_past_the_bound_are_listed_as_unknown() -> None:
+    client = FakeQbitClient()
+    library = [
+        _torrent(str(index), f"/d/{index:03}", "")
+        for index in range(MAX_FREE_SPACE_READS + 2)
+    ]
+    client.free_space_at = {t["save_path"]: 1 for t in library} | {"/data": 1}
+
+    disks = read_free_space(
+        client, library, api_version="2.15.2", default_path_free=None
+    )
+
+    assert len(disks) == MAX_FREE_SPACE_READS + 3
+    assert [disk.free_bytes for disk in disks[-4:]] == [1, None, None, None]
+
+
+@pytest.mark.parametrize(
+    "arguments", [[], ["--format", "json"], ["--format", "csv"]]
+)
+def test_status_shows_one_line_per_disk(
+    configure_qbit_backend, arguments: list[str]
+) -> None:
+    client = FakeQbitClient(
+        torrents=[_torrent("a", "/mnt/tv_[shows]", "")], free_space=2048
+    )
+    configure_qbit_backend(client=client)
+
+    output = CliRunner().invoke(app, ["status", *arguments]).stdout
+
+    if arguments == ["--format", "json"]:
+        assert json.loads(output)["disks"] == [
+            {"save_path": "/data", "free_bytes": 2048},
+            {"save_path": "/mnt/tv_[shows]", "free_bytes": None},
+        ]
+    elif arguments:
+        rows = list(csv.reader(io.StringIO(output)))
+        assert ["disks", "/data", "2048"] in rows
+        assert ["disks", "/mnt/tv_[shows]", ""] in rows
+    else:
+        lines = [line.split() for line in output.splitlines()]
+        assert ["/data", "2.0", "KiB", "free"] in lines
+        assert ["/mnt/tv_[shows]", "unavailable"] in lines

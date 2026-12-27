@@ -183,9 +183,16 @@ qbit-ops tui --small-caps-titles
   and of the TUI (default `5`). It must be a finite, positive number;
   `status --interval` without `--watch` is refused. From `60` seconds,
   `status --watch` reads the torrent list alone, which is lighter and
-  shows the same, except the session's wasted total: unavailable there.
+  shows the same, except the session's wasted total: unavailable there,
+  as is the free space of every disk before Web API `2.15.2`.
 - 🗑️ `status` shows the data discarded since qBittorrent started, as
   `Wasted this session` (`session.total_wasted_session` in JSON).
+- 💽 `status` shows the free space of the default save path, then of each
+  other save path in use, one line each (`disks` in JSON and CSV).
+  qBittorrent reports no mount point and no total size: two paths of one
+  disk are two lines. From Web API `2.15.2`, one call per path, for the
+  first 32 paths; before it, only the default path's free space is known.
+  The rest is `unavailable` (`null` in JSON, empty in CSV).
 - 🔠 `tui --small-caps-titles` draws window titles in Unicode small
   capitals instead of letter-spaced capitals. It needs a font that
   covers the three Unicode blocks they use (`doctor` reports whether

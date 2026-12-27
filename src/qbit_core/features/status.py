@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from qbit_core.config import HOST_VARIABLE
 from qbit_core.errors import QbitCoreError
+from qbit_core.features.space import DiskFreeSpace, read_free_space
 from qbit_core.qbit.address import AT_SIGN, split_host
 from qbit_core.qbit.fields import (
     get_field,
@@ -425,32 +426,42 @@ class StatusSnapshot:
     alerts: tuple[StatusAlert, ...]
     # Only the synced library's `server_state` carries it.
     total_wasted_session: int | None = None
+    # Empty where the collector does not read free space.
+    disks: tuple[DiskFreeSpace, ...] = ()
 
 
 def collect_status_snapshot(
     client: Any,
     *,
     host: str | None = None,
+    with_disks: bool = False,
 ) -> StatusSnapshot:
     """Collect a status snapshot using a bounded number of API calls.
 
     Performs exactly four calls regardless of torrent count:
     `app_version()`, `app_web_api_version()`, `transfer_info()`, and
     `torrents_info()`. It never calls `torrents_trackers()`, so it does
-    not introduce an N+1 pattern against the torrent list.
+    not introduce an N+1 pattern against the torrent list. `with_disks`
+    adds the calls of `read_free_space`.
     """
     qbittorrent_version = _get_optional_value(client, "app_version")
     api_version = _get_optional_value(client, "app_web_api_version")
     transfer_info_data = client.transfer_info()
     torrents = list(client.torrents_info())
 
-    return build_status_snapshot_from_data(
+    snapshot = build_status_snapshot_from_data(
         qbittorrent_version=qbittorrent_version,
         api_version=api_version,
         transfer_info_data=transfer_info_data,
         torrents=torrents,
         host=host,
     )
+    if not with_disks:
+        return snapshot
+    disks = read_free_space(
+        client, torrents, api_version=api_version, default_path_free=None
+    )
+    return replace(snapshot, disks=disks)
 
 
 @dataclass(frozen=True)
@@ -532,11 +543,12 @@ def collect_watched_status(
         time.monotonic() if now is None else now,
     )
 
+    torrents = list(library.torrents.values())
     snapshot = build_status_snapshot_from_data(
         qbittorrent_version=qbittorrent_version,
         api_version=api_version,
         transfer_info_data=transfer_info_data,
-        torrents=list(library.torrents.values()),
+        torrents=torrents,
         host=host,
     )
     wasted = get_optional_int(
@@ -544,7 +556,15 @@ def collect_watched_status(
     )
     if wasted is not None and wasted >= 0:
         snapshot = replace(snapshot, total_wasted_session=wasted)
-    return snapshot, library
+    disks = read_free_space(
+        client,
+        torrents,
+        api_version=api_version,
+        default_path_free=get_optional_int(
+            library.server.server_state, "free_space_on_disk"
+        ),
+    )
+    return replace(snapshot, disks=disks), library
 
 
 def build_status_snapshot_from_data(
@@ -684,6 +704,10 @@ def snapshot_to_json_dict(snapshot: StatusSnapshot) -> dict[str, Any]:
         "transfers": _measured_values(snapshot, snapshot.counts),
         "rates": _measured_values(snapshot, snapshot.rates),
         "session": {"total_wasted_session": snapshot.total_wasted_session},
+        "disks": [
+            {"save_path": disk.path, "free_bytes": disk.free_bytes}
+            for disk in snapshot.disks
+        ],
         "alerts": [
             {
                 "code": alert.code,
@@ -727,6 +751,10 @@ def snapshot_to_csv_rows(
             "" if wasted is None else str(wasted),
         )
     )
+
+    for disk in snapshot.disks:
+        free = "" if disk.free_bytes is None else str(disk.free_bytes)
+        rows.append(("disks", disk.path, free))
 
     for alert in snapshot.alerts:
         rows.append(("alerts", alert.code, alert.message))
