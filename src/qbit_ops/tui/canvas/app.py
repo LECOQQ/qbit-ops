@@ -438,26 +438,29 @@ class CanvasApp(SafeTraceApp):
         asked = self._freed_asked.get(controller)
         if asked is not None and asked[0] == hashes and asked[1] is usage:
             return
-        basis = controller.freed_basis(hashes)
+        # The figure on screen, kept while what it rests on has not changed.
+        kept, basis = None, None
         freed = controller.state.freed
         if (
             asked is not None
-            and (asked[0], asked[2]) == (hashes, basis)
+            and asked[0] == hashes
             and freed.value is not None
             and freed.value[0] == hashes
             and freed.failure is None
         ):
-            self._freed_asked[controller] = (hashes, usage, basis)
-            return
+            kept, basis = freed.value, asked[2]
 
         def wanted() -> bool:
             return not self._leaving and controller is self.controller
 
-        if self._start(
-            "freed",
-            partial(controller.collect_freed, hashes, wanted),
-            controller,
-        ):
+        def read() -> tuple[object, Any]:
+            # Both walk the whole listing: never on the interface thread.
+            rests_on = controller.freed_basis(hashes)
+            if kept is not None and rests_on == basis:
+                return rests_on, kept
+            return rests_on, controller.collect_freed(hashes, wanted)
+
+        if self._start("freed", read, controller):
             self._freed_asked[controller] = (hashes, usage, basis)
 
     def _apply_freed(
@@ -466,14 +469,18 @@ class CanvasApp(SafeTraceApp):
         result: Any,
         error: Exception | None,
     ) -> None:
-        if result is None and error is None:
-            # Given up before it was read: asked again at once.
-            self._freed_asked.pop(controller, None)
+        asked = self._freed_asked.get(controller)
         if error is not None:
             hashes = self._freed_asked[controller][0]
             controller.apply_freed_failure(hashes, error)
             return
-        self._apply_data("freed", controller, result, error)
+        rests_on, freed = result
+        if freed is None:
+            # Given up before it was read: asked again at once.
+            self._freed_asked.pop(controller, None)
+        elif asked is not None and asked[0] == freed[0]:
+            self._freed_asked[controller] = (asked[0], asked[1], rests_on)
+        controller.apply_freed(freed)
 
     def _read_peers(self) -> None:
         """Once per refresh, and only if the page on screen shows them."""
