@@ -575,23 +575,25 @@ def left_behind(record: ChangeRecord, plan: UndoPlan) -> str:
     return f"Partly undone: {', '.join(said)}"
 
 
-def wrapped(text: str, width: int) -> list[str]:
-    """`text` in rows of `width` cells, cut between words. A word longer
-    than a row is cut across."""
+def wrapped(text: str, width: int, first: int | None = None) -> list[str]:
+    """`text` in rows of `width` cells, cut between words, the `first` row
+    being shorter when it is given. A word longer than a row is cut
+    across."""
     rows: list[str] = []
     row = ""
+    room = width if first is None else first
     for word in text.split():
         longer = f"{row} {word}" if row else word
-        if width_of(longer) <= width:
+        if width_of(longer) <= room:
             row = longer
             continue
-        if row:
+        if row or width_of(word) <= width:
             rows.append(row)
-        row = ""
+            row, room = "", width
         for character in word:
-            if row and width_of(row + character) > width:
+            if row and width_of(row + character) > room:
                 rows.append(row)
-                row = ""
+                row, room = "", width
             row += character
     if row:
         rows.append(row)
