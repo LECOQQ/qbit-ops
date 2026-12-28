@@ -85,10 +85,11 @@ class Shell:
         choose_history: Callable[[bool], None] = lambda recording: None,
         forget_peers: Callable[[], None] | None = None,
     ) -> None:
-        peers = load_tui_preferences().peers_by_country is not False
+        kept = load_tui_preferences()
         self.stage = Stage(
             controller=controller,
-            calm=calm,
+            # A choice made in Settings comes before what the terminal asks.
+            calm=calm if kept.motion is None else not kept.motion,
             palette=PALETTES.get(theme, PALETTES[DEFAULT_PALETTE]),
             go_to=self.go_to,
             keep_theme=keep_theme,
@@ -98,7 +99,7 @@ class Shell:
             interval=interval,
             retime=retime,
             choose_history=choose_history,
-            peers_by_country=peers,
+            peers_by_country=kept.peers_by_country is not False,
             forget_peers=forget_peers or controller.forget_peers,
         )
         self.pages: tuple[Page, ...] = (
@@ -108,7 +109,17 @@ class Shell:
             SpacePage(self.stage),
             HistoryPage(self.stage),
         )
-        self.current = 0
+        opened = [page for page in self.pages if page.delivered]
+        self.stage.openable = tuple(page.title for page in opened)
+        #: A page asked for and not drawn here yet leaves the first one.
+        self.current = next(
+            (
+                self.pages.index(page)
+                for page in opened
+                if page.title.lower() == kept.open_on
+            ),
+            0,
+        )
         self.finished = False
         #: Whether the last image was drawn. Nothing acts unseen.
         self._fits = True

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import NamedTuple
 
 from qbit_ops.history_store import KEEP_HISTORY_DAYS, chosen_keep_history
+from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
     Note,
@@ -14,8 +15,10 @@ from qbit_ops.tui.canvas.sheet import (
     SwitchField,
 )
 from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.canvas.windows.theme import THEME_NAMES
 from qbit_ops.tui_preferences import (
     TuiPreferences,
+    load_tui_preferences,
     misread_history_choices,
     save_tui_preferences,
 )
@@ -33,9 +36,25 @@ _UNREAD = "unread"
 
 
 class _Values(NamedTuple):
+    theme: int
+    motion: bool
+    opens: int
     refresh: int
     keep: int
     peers: bool
+
+
+class _ThemeField(ChoiceField):
+    """Each theme is tried on the whole screen as soon as it is chosen."""
+
+    def __init__(self, stage: Stage) -> None:
+        super().__init__("Theme", THEME_NAMES)
+        self.chosen = THEME_NAMES.index(stage.palette.name)
+        self._stage = stage
+
+    def press_key(self, key: str) -> None:
+        super().press_key(key)
+        self._stage.palette = PALETTES[self.value]
 
 
 class SettingsWindow(SheetWindow):
@@ -45,6 +64,13 @@ class SettingsWindow(SheetWindow):
     note_width = 48
 
     def __init__(self, stage: Stage) -> None:
+        self._palette = stage.palette
+        self._theme = _ThemeField(stage)
+        self._motion = SwitchField("Motion", on=not stage.calm)
+        self._opens = ChoiceField("Open On", stage.openable)
+        kept = load_tui_preferences().open_on
+        titles = [title.lower() for title in stage.openable]
+        self._opens.chosen = titles.index(kept) if kept in titles else 0
         # A refresh asked on the command line is offered among the others.
         self._seconds = sorted({*_INTERVALS, stage.interval})
         self._refresh = ChoiceField(
@@ -58,7 +84,13 @@ class SettingsWindow(SheetWindow):
         self._keep = ChoiceField("Keep History", tuple(self._keeps.values()))
         self._keep.chosen = list(self._keeps).index(keep)
         self._peers = SwitchField("Peers by Country", on=stage.peers_by_country)
-        super().__init__(stage, [(self._refresh, self._keep, self._peers)])
+        super().__init__(
+            stage,
+            [
+                (self._theme, self._motion, self._opens),
+                (self._refresh, self._keep, self._peers),
+            ],
+        )
         self._before = self._values()
         self._failed = False
 
@@ -91,6 +123,13 @@ class SettingsWindow(SheetWindow):
         # the command line, and is not kept.
         kept = values.refresh != before.refresh and seconds.is_integer()
         changed = TuiPreferences(
+            theme=self._theme.value if values.theme != before.theme else "",
+            motion=values.motion if values.motion != before.motion else None,
+            open_on=(
+                self._opens.value.lower()
+                if values.opens != before.opens
+                else ""
+            ),
             refresh_seconds=int(seconds) if kept else 0,
             keep_history=keep if values.keep != before.keep else "",
             peers_by_country=(
@@ -105,10 +144,22 @@ class SettingsWindow(SheetWindow):
             stage.retime(seconds)
         if values.keep != before.keep:
             stage.choose_history(keep != "off")
+        stage.calm = not values.motion
         stage.peers_by_country = values.peers
         if not values.peers:
             stage.forget_peers()
         stage.close()
 
+    def cancel(self) -> None:
+        self.stage.palette = self._palette
+        super().cancel()
+
     def _values(self) -> _Values:
-        return _Values(self._refresh.chosen, self._keep.chosen, self._peers.on)
+        return _Values(
+            self._theme.chosen,
+            self._motion.on,
+            self._opens.chosen,
+            self._refresh.chosen,
+            self._keep.chosen,
+            self._peers.on,
+        )

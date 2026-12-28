@@ -10,6 +10,8 @@ from qbit_ops.tui.canvas.stage import Page
 
 
 class _PendingPage(Page):
+    delivered = False
+
     def draw(self, frame: Frame) -> list[Zone]:
         middle = frame.height // 2 - 1
         frame.write_centred(0, middle, frame.width, self.title, bold=True)

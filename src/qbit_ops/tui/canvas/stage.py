@@ -78,6 +78,8 @@ class Stage:
     """Whether the peers of the active torrents are read."""
     forget_peers: Callable[[], None] = lambda: None
     """Drop what was read of the peers, on every instance."""
+    openable: tuple[str, ...] = ()
+    """The titles of the pages the TUI can open on, as the tabs list them."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property
@@ -119,6 +121,8 @@ class Page:
     keys: ClassVar[Sequence[tuple[str, str] | None]] = ()
     #: Whether it shows the peers, which cost one call per torrent.
     shows_peers: ClassVar[bool] = False
+    #: `False` for a tab drawn by the current TUI only.
+    delivered: ClassVar[bool] = True
     #: While true, every key is a character for the page.
     typing: bool = False
 
