@@ -439,14 +439,17 @@ def _nothing_yet() -> str:
 
 
 def test_without_any_history_it_says_what_to_do() -> None:
-    assert "qbit-opstui" in _nothing_yet()
+    assert "qbit-opstui--canvas" in _nothing_yet()
     assert not _path().parent.exists()
 
 
 def test_one_reading_measures_nothing_yet() -> None:
     _record((_at(TODAY), [_torrent()]))
 
-    assert "tworeadings" in _nothing_yet()
+    said = _nothing_yet()
+
+    assert "tworeadings" in said
+    assert "qbit-opstui--canvas" in said
 
 
 def test_off_without_history_says_how_to_turn_it_on() -> None:
