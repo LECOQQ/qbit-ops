@@ -120,8 +120,9 @@ def send_once(client: Any) -> Iterator[None]:
     """Within the block, this thread's requests to `client` are sent once.
 
     The library sends a request again after a cut connection or an HTTP
-    5xx, which a mutation must not. A refused session is still renewed:
-    that request did nothing.
+    5xx, which a mutation must not. It does so without the session cookie,
+    so a read on a password login then ends in a 403. A refused session is
+    still renewed: that request did nothing.
     """
     request = getattr(client, "_request", None)
     if request is not None and not getattr(request, "_sends_once", False):
@@ -522,6 +523,15 @@ def failure_text(error: BaseException) -> str:
     the host it tried. The exception is left as raised, its cause chained.
     Any other error keeps its text.
     """
+    # Under `send_once`, a 5xx or a cut connection comes wrapped.
+    if type(error) is qbittorrentapi.APIError:
+        cause = error.__cause__
+        if isinstance(cause, qbittorrentapi.HTTPError):
+            return _answered_text(cause)
+        if isinstance(cause, RequestException):
+            return _unreachable_text(
+                cause, cause, f"the address in {HOST_VARIABLE}"
+            )
     if isinstance(error, qbittorrentapi.HTTPError):
         return _answered_text(error)
     # Its text quotes the whole answer, such as a proxy's page.
@@ -739,8 +749,12 @@ def is_refused_login(error: Exception) -> bool:
 
 def is_error_answer(error: Exception) -> bool:
     """Return whether qBittorrent answered a request with an HTTP error, as
-    opposed to giving no answer."""
-    return isinstance(error, qbittorrentapi.HTTPError)
+    opposed to giving no answer, which a gateway's 502 or 504 says."""
+    status = getattr(error, "http_status_code", None)
+    return isinstance(error, qbittorrentapi.HTTPError) and status not in (
+        502,
+        504,
+    )
 
 
 def is_missing_torrent(error: Exception) -> bool:
