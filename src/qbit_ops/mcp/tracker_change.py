@@ -9,9 +9,9 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.trackers import (
     PASSKEY_PLACEHOLDER,
+    has_tracker_host,
     normalize_tracker_host,
     plan_tracker_passkey_replacement,
-    tracker_host_or_none,
 )
 from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
@@ -98,7 +98,7 @@ def prepare(
             there := [
                 url
                 for url in inspected.active_tracker_urls
-                if tracker_host_or_none(url) == tracker
+                if has_tracker_host([url], tracker)
             ]
         )
     ]
