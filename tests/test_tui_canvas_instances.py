@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import threading
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,9 @@ from qbit_ops.connecting import Current, Saved, Typed
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance
+from qbit_ops.tui.canvas.windows import instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
+from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.canvas_library import (
     HOST,
@@ -124,6 +127,19 @@ def test_a_new_install_is_asked_for_its_connection_and_nothing_else(
     assert "Quit" in said.split("\n")[-1]
 
 
+def test_the_first_sheet_leaves_the_welcome_lit_behind_it(
+    target: Path,
+) -> None:
+    shell, _said = _welcome()
+    shell.advance(5)
+    behind = shell.draw(120, 36).rows[:12]
+
+    shell.stage.close()
+    alone = shell.draw(120, 36).rows[:12]
+
+    assert [row[:30] for row in behind] == [row[:30] for row in alone]
+
+
 def test_leaving_the_welcome_quits_and_writes_nothing(target: Path) -> None:
     shell, said = _welcome()
     _type(shell, "http://127.0.0.1:1")
@@ -153,6 +169,41 @@ def test_a_connection_is_saved_once_it_answered(
     assert shell.stage.window is None
     for shown in (seen, screen(shell), repr(typed), repr(saved)):
         assert "UNMISTAKABLE" not in shown
+
+
+def test_a_connection_is_saved_in_the_file_the_commands_read(
+    target: Path,
+    server: _FakeQbit,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    named = tmp_path / "named.env"
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(named))
+    shell, said = _welcome()
+    _fill(shell, _address(server), PASSWORD)
+
+    shell.press_key("enter")
+
+    ((_typed, saved, _version),) = said
+    assert saved.path == named and PASSWORD in named.read_text()
+    assert not target.exists()
+
+
+def test_a_file_that_cannot_be_written_keeps_the_sheet_open(
+    target: Path, server: _FakeQbit
+) -> None:
+    target.mkdir(parents=True)
+    shell, said = _welcome()
+    _fill(shell, _address(server), PASSWORD)
+
+    # Something is there, so it is replaced only when asked again.
+    shell.press_key("enter")
+    shell.press_key("enter")
+
+    seen = screen(shell)
+    assert "Nothing was saved." in seen and "UNMISTAKABLE" not in seen
+    assert _window(shell) is shell.stage.window
+    assert not said and target.is_dir() and not any(target.iterdir())
 
 
 def test_an_api_key_signs_in_without_a_user(
@@ -510,7 +561,7 @@ def test_the_menu_lists_every_instance_and_names_the_muted_one(
     ("keys", "chosen"),
     [
         (("down", "enter"), ["attic"]),
-        (("up", "enter"), ["cellar"]),
+        (("up", "up", "enter"), ["cellar"]),
         (("tab", "tab", "shift+tab", "enter"), ["attic"]),
         (("down", "escape"), []),
     ],
@@ -558,6 +609,193 @@ def test_the_help_says_how_to_reach_the_instances() -> None:
     assert any(
         "Instances" in line and " o " in line for line in said.split("\n")
     )
+
+
+# -- the window that manages them ----------------------------------------------
+
+
+def _read_row(
+    name: str,
+    connection: ConnectionState = ConnectionState.CONNECTED,
+    *,
+    current: bool = False,
+    host: str = "127.0.0.1:1",
+    version: str = "5.2.1",
+    status: str = "connected",
+) -> Instance:
+    """An instance read once, five minutes ago."""
+    client = library_client(
+        qbittorrent_version=version,
+        connection_status=status,
+        session_wasted=5_000_000,
+    )
+    controller = TuiController(client_factory=lambda: client, host=HOST)
+    controller.apply_refresh_success(controller.collect_refresh())
+    state = controller.state
+    state.connection = connection
+    state.last_successful_refresh = datetime.now(UTC) - timedelta(minutes=5)
+    return Instance(name, host, state, current)
+
+
+def _managed(*rows: Instance) -> tuple[Shell, list[str]]:
+    shell, shown, _looked = _listed_shell(*rows)
+    shell.press_key("o")
+    if len(rows) > 1:
+        shell.press_key("o")
+    assert isinstance(shell.stage.window, InstancesWindow)
+    return shell, shown
+
+
+def _pair() -> tuple[Instance, ...]:
+    return (
+        _read_row("home", current=True),
+        _read_row("attic", ConnectionState.RECONNECTING),
+    )
+
+
+def test_one_instance_leaves_nothing_to_choose() -> None:
+    shell, _shown = _managed(_read_row("default", current=True))
+
+    assert "Add an Instance…" in screen(shell)
+
+
+@pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
+def test_the_window_says_what_each_instance_gives(
+    size: tuple[int, int],
+) -> None:
+    shell, _shown = _managed(*_pair())
+
+    said = screen(shell, *size)
+
+    lines = said.split("\n")
+    home = next(line for line in lines if "✓  home" in line)
+    attic = next(line for line in lines if " attic" in line)
+    assert "127.0.0.1:1" in home and "torrents" in home
+    assert "× no answer for 5 min" in attic and "torrents" not in attic
+    for expected in ("Connected", "qBittorrent 5.2.1", "4.8 MiB"):
+        assert expected in said
+    for hint in ("Move", "Show", "Edit", "Add", "Close"):
+        assert hint in lines[-1]
+    assert all(len(line) <= size[0] for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        (
+            (_read_row("home", current=True, status="firewalled"),),
+            ("Behind a Firewall", "Peers can’t call in."),
+        ),
+        (
+            (_read_row("home", ConnectionState.RECONNECTING, current=True),),
+            ("No Answer", "Check that qBittorrent", "as Last Read"),
+        ),
+        (
+            (_row("home", None, current=True),),
+            ("Since It Started", "Its Settings", "–"),
+        ),
+    ],
+    ids=["firewalled", "muted", "never_read"],
+)
+def test_the_window_tells_how_the_instance_under_the_cursor_is_doing(
+    rows: tuple[Instance, ...], expected: tuple[str, ...]
+) -> None:
+    shell, _shown = _managed(*rows)
+
+    said = screen(shell)
+
+    for words in expected:
+        assert words in said
+
+
+def test_what_the_server_says_reaches_the_window_as_text() -> None:
+    shell, _shown = _managed(
+        _read_row(
+            "home",
+            current=True,
+            host="evil\x1b[2J‮:1",
+            version="5\x1b]0;x\x07",
+        )
+    )
+
+    said = screen(shell)
+
+    # A frame drops what takes no cell, so only the spelled-out form tells
+    # that the window did not leave it to the frame.
+    assert "evil\\x1b[2J\\u202e:1" in said
+    assert "qBittorrent 5\\x1b]0;x\\x07" in said
+
+
+@pytest.mark.parametrize(
+    ("keys", "heading", "address"),
+    [
+        (("e",), "Edit Connection", "https://saved.example"),
+        (("down", "e"), "Edit Connection", "https://saved.example"),
+        (("+",), "Add an Instance", ""),
+        (("down", "down", "enter"), "Add an Instance", ""),
+    ],
+)
+def test_the_window_edits_and_adds_through_the_connection_sheet(
+    keys: tuple[str, ...],
+    heading: str,
+    address: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+
+    def saved(name: str) -> Current:
+        asked.append(name)
+        return Current("https://saved.example", "admin")
+
+    monkeypatch.setattr(instances, "current_connection", saved)
+    shell, _shown = _managed(*_pair())
+
+    for key in keys:
+        shell.press_key(key)
+
+    window = _window(shell)
+    assert window.heading == heading
+    assert window.address.value == address
+    assert asked == ([window.name.value] if address else [])
+    assert window.name.value == ("" if not address else asked[0])
+
+
+def test_the_window_shows_the_instance_under_its_cursor() -> None:
+    shell, shown = _managed(*_pair())
+
+    shell.press_key("down")
+    shell.press_key("enter")
+
+    assert shown == ["attic"] and shell.stage.window is None
+
+
+def test_a_click_shows_an_instance_and_another_adds_one() -> None:
+    for label, sheet, chosen in (
+        ("attic", False, ["attic"]),
+        ("Add an Instance…", True, []),
+    ):
+        shell, shown = _managed(*_pair())
+        lines = screen(shell).split("\n")
+        row = next(n for n, line in enumerate(lines) if label in line)
+
+        shell.press(lines[row].index(label), row)
+
+        assert shown == chosen
+        assert isinstance(shell.stage.window, ConnectWindow) is sheet
+
+
+def test_more_instances_than_fit_follow_the_cursor() -> None:
+    rows = [_row(f"box-{n:02}", None, current=n == 0) for n in range(30)]
+    shell, _shown = _managed(*rows)
+    assert "box-29" not in screen(shell)
+
+    shell.press_key("up")
+    shell.press_key("up")
+
+    said = screen(shell)
+    window = said.partition("\n")[2]  # the corner still names the first
+    assert "box-29" in window and "box-00" not in window
+    assert "Since It Started" in said and "Close" in said.split("\n")[-1]
 
 
 # -- in the application --------------------------------------------------------
@@ -715,3 +953,65 @@ async def test_what_was_sent_before_leaving_is_said_with_its_instance(
 
         await _until(pilot, lambda: "home: Added Demo" in _screen(app))
     assert "torrents_add" not in [name for name, *_ in nas.calls]
+
+
+def _saving_app(made: list[str], fresh: FakeQbitClient) -> CanvasApp:
+    """One instance saved; `fresh` answers for whatever is connected next."""
+
+    def connect(name: str) -> tuple[Callable[[], Any], str]:
+        made.append(name)
+        return (lambda: fresh), HOST
+
+    return CanvasApp(
+        client_factory=library_client,
+        connect=connect,
+        refresh_interval=60.0,
+        host=HOST,
+    )
+
+
+async def test_an_added_instance_is_shown_on_its_own_connection(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    made: list[str] = []
+    fresh = _other_library()
+    app = _saving_app(made, fresh)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: app.instances.value is not None)
+        await pilot.press("2", "o", "+")
+        app.canvas.post_message(events.Paste(_address(server)))
+        await pilot.press("down", "a", "t", "t", "i", "c")
+        await pilot.press("down", "down", "down")
+        app.canvas.post_message(events.Paste(PASSWORD))
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: "attic ▾" in _screen(app))
+        await _until(pilot, lambda: "example-8.iso" in _screen(app))
+        assert "UNMISTAKABLE" not in _screen(app)
+    assert made[0] == "attic" and app.instance == "attic"
+
+
+async def test_an_edited_instance_is_read_from_its_new_settings(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    made: list[str] = []
+    fresh = _other_library()
+    app = _saving_app(made, fresh)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: app.instances.value is not None)
+        await pilot.press("2")
+        await _until(pilot, lambda: "example-1.iso" in _screen(app))
+        before = app.controller
+        await pilot.press("o", "e")
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: fresh.sync_maindata_calls > 0)
+        await _until(pilot, lambda: "example-8.iso" in _screen(app))
+        assert app.controller is not before and app.shell.stage.window is None
+    assert made == ["home"]

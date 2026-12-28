@@ -39,7 +39,10 @@ from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.canvas.windows.add import AddWindow, as_source
 from qbit_ops.tui.canvas.windows.connection import Connected, ConnectWindow
 from qbit_ops.tui.canvas.windows.help import HelpWindow
-from qbit_ops.tui.canvas.windows.instances import InstanceMenu
+from qbit_ops.tui.canvas.windows.instances import (
+    InstanceMenu,
+    InstancesWindow,
+)
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.canvas.windows.star import StarWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
@@ -94,6 +97,7 @@ class Shell:
         instances: Callable[[], Sequence[Instance]] = tuple,
         show_instance: Callable[[str], None] = lambda name: None,
         look: Callable[[], None] = lambda: None,
+        connected: Connected = lambda typed, saved, version: None,
     ) -> None:
         kept = load_tui_preferences()
         self.stage = Stage(
@@ -118,6 +122,7 @@ class Shell:
             instances=instances,
             show_instance=show_instance,
             look=look,
+            connected=connected,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),
@@ -348,7 +353,12 @@ class Shell:
             "*": lambda: StarWindow(stage),
             "?": lambda: HelpWindow(stage, self.pages, self.current),
             "f1": lambda: HelpWindow(stage, self.pages, self.current),
-            "o": lambda: InstanceMenu(stage),
+            # One instance leaves nothing to choose.
+            "o": lambda: (
+                InstancesWindow(stage)
+                if len(stage.instances()) == 1
+                else InstanceMenu(stage)
+            ),
         }
         if key in windows:
             stage.show(windows[key]())

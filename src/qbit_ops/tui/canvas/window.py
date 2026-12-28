@@ -22,7 +22,7 @@ class Window:
 
     width: int = 54
     #: How far the page behind steps back.
-    veil: ClassVar[float] = 0.65
+    veil: float = 0.65
     #: Whether it shows every instance: all are read while it is open.
     watches_instances: ClassVar[bool] = False
 
