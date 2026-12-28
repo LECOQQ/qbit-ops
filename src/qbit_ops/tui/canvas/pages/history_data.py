@@ -173,6 +173,8 @@ class Fact:
     torrent: TorrentSnapshot | None = None
     #: A change not known to have been carried out whole.
     unfinished: bool = False
+    #: A silence that has not ended.
+    ongoing: bool = False
 
 
 def read_up_to(
@@ -419,25 +421,31 @@ def _ended(event: HistoryEvent) -> Fact:
 def _silent(
     event: HistoryEvent, state: RecorderState | None, now: float
 ) -> Fact:
-    silence = None
+    silence, dated = None, True
     if state is not None:
-        silence = (
-            state.silence
-            if event.kind == "instance_silent"
-            else state.silent_trackers.get(event.subject)
-        )
+        if event.kind == "instance_silent":
+            silence = state.silence
+        else:
+            silence = state.silent_trackers.get(event.subject)
+            # Silent when first read: it may be far older than its date.
+            dated = state.saw_start(event.subject)
     still = silence is not None and silence.since == event.at
     figures = []
     if event.torrents:
         figures.append(("Torrents", counted(event.torrents)))
-    if still:
+    phrase = ""
+    if still and dated:
         figures.append(("Lasting", span(now - event.at)))
+        phrase = "It still does not answer."
+    elif still:
+        phrase = "It already did not answer at the first reading."
     return _fact(
         event.at,
         Kind.PROBLEM,
         f"{_subject(event)} stopped answering",
-        phrase="It still does not answer." if still else "",
+        phrase=phrase,
         figures=tuple(figures),
+        ongoing=still,
         **_tracker_link(event),
     )
 

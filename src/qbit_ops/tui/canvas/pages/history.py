@@ -466,8 +466,7 @@ class HistoryPage(Page):
         fact = detailed(fact)
         when = f"{day_name(fact.day, report.until)} at {fact.clock}."
         x = frame.write(2, y + 1, when, palette.soft)
-        figures = dict(fact.figures)
-        ink = palette.warning if "Lasting" in figures else palette.soft
+        ink = palette.warning if fact.ongoing else palette.soft
         rows = wrapped(fact.phrase, large, large - width_of(when) - 1)
         if len(rows) > 4:
             rows[3:] = [clipped(" ".join(rows[3:]), large)]
