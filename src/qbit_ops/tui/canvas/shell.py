@@ -21,10 +21,10 @@ from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.pages.overview import OverviewPage
 from qbit_ops.tui.canvas.pages.pending import (
     HistoryPage,
-    TrackersPage,
 )
 from qbit_ops.tui.canvas.pages.space import SpacePage
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
+from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from qbit_ops.tui.canvas.stage import MOVING, Page, Stage, run_now
 from qbit_ops.tui.canvas.window import Window
