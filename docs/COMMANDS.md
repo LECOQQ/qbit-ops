@@ -274,7 +274,7 @@ A read names the instance of each result:
   under the first, the others saying `same_history_as`.
 
 A change is planned on each instance, previewed together, then confirmed once,
-naming every instance and its count:
+on stderr, naming every instance, its count and what cannot be undone:
 
 - `--no-dry-run` applies exactly the previewed plan, one instance after the
   other. Each instance receives only its own torrents and values.
@@ -283,8 +283,16 @@ naming every instance and its count:
 - When applying fails on one instance, the next ones still receive their plan
   and the command ends by naming where it was applied and where not. An
   interruption stops there. Nothing is retried.
-- A configuration error in any instance stops everything before any request.
+- A configuration error in any instance, a password command that gives no
+  password included, stops everything before any change.
+- What one instance alone refuses, such as a hash prefix ambiguous there or a
+  category it does not have, holds back that instance only.
+- A change that names two instances with the same address and the same login
+  or API key is refused (exit `4`) before any request: give only one of them.
+  Two ways of writing one machine, `localhost` and `127.0.0.1` for one, are
+  not recognised as the same.
 - JSON is `{"instances": [...]}`, one document per instance as for a single one.
+  A declined confirmation writes nothing to stdout.
 
 A change keeps the name of its instance in the [undo journal](#-undoing-a-change).
 

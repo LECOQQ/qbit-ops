@@ -47,12 +47,12 @@ A command whose reader closes the pipe before the end (`| head`) exits `1` witho
 
 ## 🧮 Several instances
 
-A configuration fault of any instance named, or a value the command refuses, exits `4` or `1` as it does at one instance, before any change anywhere.
+A configuration fault of any instance named, or a value no instance could take, exits `4` or `1` as it does at one instance, before any change anywhere. A change that names one instance under two names exits `4` before any request (see [COMMANDS.md](COMMANDS.md#several-at-once)).
 
 - **A read** shows the instances that answered and names each one that did not, then exits `1`. When none answers it exits `1` and shows nothing. Otherwise the codes of one instance apply to the merged result, such as `2` for a filter that matches nothing anywhere.
 - **`status`** reports an instance it cannot reach and exits with the highest code among the instances, so one unreachable instance gives `3`.
 - **`trackers status`** exits with the highest health code among the instances read, and at least `1` when one was not read.
-- **A change** exits `1` when an instance did not answer the preview, or was not applied entirely. That instance receives nothing when it failed at the preview; the others still receive their own plan. It exits `2` when nothing matched anywhere, `1` when it cannot ask for a confirmation and `--yes` is missing, and `0` otherwise, a declined confirmation included.
+- **A change** exits `1` when an instance did not answer the preview, a declined confirmation included, or was not applied entirely. That instance receives nothing when it failed at the preview, as when it alone refuses a value; the others still receive their own plan. It exits `2` when nothing matched anywhere, `1` when it cannot ask for a confirmation and `--yes` is missing, and `0` otherwise, a declined confirmation included.
 
 ## 📤 Structured output
 
