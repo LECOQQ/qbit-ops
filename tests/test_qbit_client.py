@@ -1921,6 +1921,86 @@ def test_a_redirect_chain_cannot_leave_the_server_later(
     assert fakes.plain_target.received == []
 
 
+# --- a try that can be given up, through the probe and the redirects
+
+
+def _until_asked(
+    server: _FakeQbit, request: tuple[str, str]
+) -> Callable[[], bool]:
+    """Wanted until `server` got `request`."""
+    return lambda: request not in server.requests
+
+
+def test_a_try_given_up_at_the_probe_sends_nothing_more(
+    fakes: _Fakes,
+) -> None:
+    probe = ("HEAD", "/")
+    fakes.plain_front.routes[probe] = (
+        301,
+        fakes.plain_target.url("http", "/"),
+    )
+
+    with pytest.raises(QbitConnectionError):
+        create_qbit_client(
+            _config(fakes.plain_front, "http"),
+            request_timeout=5.0,
+            send_while=_until_asked(fakes.plain_front, probe),
+        )
+
+    assert fakes.plain_front.requests == [probe]
+    assert fakes.plain_target.received == []
+
+
+@pytest.mark.parametrize("mode", ["password", "key"])
+def test_a_try_given_up_at_a_redirect_does_not_follow_it(
+    fakes: _Fakes, mode: str
+) -> None:
+    front = fakes.plain_front
+    config, route = _config(front, "http"), ("POST", _LOGIN)
+    if mode == "key":
+        config, route = _key_config(front), _VERSION
+    front.routes[route] = (307, front.url("http", "/moved"))
+
+    with pytest.raises(QbitConnectionError):
+        create_qbit_client(
+            config,
+            request_timeout=5.0,
+            send_while=_until_asked(front, route),
+        )
+
+    assert [r for r in front.requests if r[0] != "HEAD"] == [route]
+
+
+@pytest.mark.parametrize("to", ["plain_front", "plain_target"])
+@pytest.mark.parametrize("mode", ["password", "key"])
+def test_a_wanted_try_takes_the_redirects_of_an_ordinary_connection(
+    fakes: _Fakes, mode: str, to: str
+) -> None:
+    front = fakes.plain_front
+    target: _FakeQbit = getattr(fakes, to)
+    config, route = _config(front, "http"), ("POST", _LOGIN)
+    if mode == "key":
+        config, route = _key_config(front), _VERSION
+    front.routes[route] = (307, target.url("http", "/moved"))
+    outcomes = []
+
+    for send_while in (None, lambda: True):
+        front.requests.clear()
+        said = ""
+        try:
+            create_qbit_client(
+                config, request_timeout=5.0, send_while=send_while
+            )
+        except QbitConnectionError as error:
+            said = str(error)
+        outcomes.append((said, list(front.requests)))
+
+    assert outcomes[0] == outcomes[1]
+    assert fakes.plain_target.received == []
+    assert ((route[0], "/moved") in front.requests) == (to == "plain_front")
+    assert bool(outcomes[0][0]) == (to == "plain_target")
+
+
 # --- a refused login: wrong credentials, a banned address, nobody there
 
 # What qBittorrent answers a login from a banned address with.
