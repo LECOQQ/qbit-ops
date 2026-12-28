@@ -1383,3 +1383,47 @@ def test_a_second_read_takes_what_the_file_says_now(
             load_qbit_config()
     else:
         assert load_qbit_config() == expected
+
+
+_WINDOWS_MADE = (
+    "# mine\r\n"
+    "export QBIT_INSTANCES=default,box\r\n"
+    "  export QBIT_DEFAULT_INSTANCE=default  # usual\r\n"
+    "export QBIT_HOST=http://main:1\r\n"
+    "export QBIT_BOX_HOST=http://box:2\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (
+            ["default", "box"],
+            _WINDOWS_MADE.replace("=default  #", '="box"  #'),
+        ),
+        (
+            ["rename", "box", "nas"],
+            _WINDOWS_MADE.replace("=default,box", '="default,nas"').replace(
+                "QBIT_BOX_", "QBIT_NAS_"
+            ),
+        ),
+        (
+            ["remove", "box"],
+            _WINDOWS_MADE.replace("=default,box", '="default"').replace(
+                "export QBIT_BOX_HOST=http://box:2\r\n", ""
+            ),
+        ),
+    ],
+    ids=["default", "rename", "remove"],
+)
+def test_a_change_keeps_line_endings_and_export(
+    runner: CliRunner, user_file: Path, command: list[str], expected: str
+) -> None:
+    user_file.write_bytes(_WINDOWS_MADE.encode())
+
+    result = runner.invoke(
+        app, ["connection", *command, "--no-dry-run"], input="y\n"
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert user_file.read_bytes() == expected.encode()
