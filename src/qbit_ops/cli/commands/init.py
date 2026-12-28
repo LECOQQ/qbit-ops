@@ -178,7 +178,7 @@ def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
     warnings: list[str] = []
 
     def merge(existing: str, connection: str) -> str:
-        check_instance_list(target, existing)
+        check_instance_list(target, existing, config.host)
         return keep_other_lines(
             config.host, existing, connection, warnings=warnings
         )
