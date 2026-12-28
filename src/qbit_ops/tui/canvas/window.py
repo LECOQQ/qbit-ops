@@ -69,13 +69,14 @@ class Window:
             max(1, min(top, frame.height - 3 - height)),
         )
 
-    def draw(self, frame: Frame) -> None:
+    def draw(self, frame: Frame, top: int = 0) -> None:
+        """Over what `frame` holds, which steps back from line `top` down."""
         width = min(self.width, frame.width - 4)
         blank = Frame(frame.width, frame.height, frame.palette)
         height = self.body(blank, 2, 0, width)
         self.zones.clear()
         part = self.veil * stepped(self.age / 0.3)
-        frame.recede(0, 0, frame.width, frame.height - 2, part)
+        frame.recede(0, top, frame.width, frame.height - 2 - top, part)
         x, y = self.place(frame, width, height)
         draw_box(frame, x, y - 1, width, height, frame.palette.border)
         self.body(frame, x, y, width)

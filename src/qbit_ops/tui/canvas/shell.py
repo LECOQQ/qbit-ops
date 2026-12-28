@@ -156,15 +156,17 @@ class Shell:
         self._zones += self.page.draw(frame)
         self._draw_loss(frame)
         self._draw_notice(frame)
-        window = self.stage.window
-        hints = self.page.hints()
-        if window is not None:
-            window.draw(frame)
-            hints = window.hints()
         starts = draw_tabs(
             frame, [page.title for page in self.pages], self.current
         )
         draw_corner(frame, self._corner(), starts[-1])
+        window = self.stage.window
+        hints = self.page.hints()
+        if window is not None:
+            # The bar steps back with the page. Without an answer its first
+            # line stays lit: the corner is what says so.
+            window.draw(frame, top=int(self.stage.state.connection in _LOST))
+            hints = window.hints()
         busy = window is not None or self.page.typing
         always = () if busy else ALWAYS
         for start, end, key in draw_footer(frame, hints, always):
