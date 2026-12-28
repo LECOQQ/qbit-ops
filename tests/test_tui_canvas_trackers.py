@@ -1233,6 +1233,72 @@ def test_no_key_typed_in_an_address_is_drawn(address: str, never: str) -> None:
     assert never not in screen(shell).lower()
 
 
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("https://delta.example/announce", None),
+        ("https://delta.example:2710/announce.php", None),
+        ("https://delta.example/announce/{passkey}", None),
+        ("https://delta.example/{passkey}/announce/", None),
+        ("https://delta.example/ANNOUNCE", "https://delta.example/…"),
+        ("https://delta.example//announce", "https://delta.example/…"),
+        ("https://delta.example/announce//", "https://delta.example/…"),
+        ("https://delta.example/%61nnounce", "https://delta.example/…"),
+        ("https://delta.example/announce/UNMIST", "https://delta.example/…"),
+        ("https://delta.example/UNMIST/announce", "https://delta.example/…"),
+        ("https://delta.example/announce?x=1", "https://delta.example/…"),
+        ("https://delta.example/announce#x", "https://delta.example/…"),
+        ("https://u:x@delta.example/announce", "https://delta.example/…"),
+        ("https://delta.example:x/announce", "https://…"),
+    ],
+    ids=[
+        "announce",
+        "port",
+        "placeholder",
+        "placeholder-first",
+        "case",
+        "doubled",
+        "doubled-last",
+        "encoded",
+        "unknown-last",
+        "unknown-first",
+        "query",
+        "fragment",
+        "userinfo",
+        "bad-port",
+    ],
+)
+def test_the_path_typed_shows_only_when_every_piece_is_known(
+    address: str, shown: str | None
+) -> None:
+    shell = shell_with(client_of())
+    _ask(shell, "r")
+
+    for character in address:
+        shell.press_key(character)
+        assert "unmist" not in screen(shell).lower()
+
+    assert _field(shell, "Address") == (shown or address)
+
+
+def test_no_key_in_the_host_shows_with_a_known_path() -> None:
+    shell = shell_with(client_of())
+    _ask(shell, "r")
+
+    for character in f"https://{OLD_KEY}.delta.example/announce":
+        shell.press_key(character)
+        assert _AS_LONG_AS_A_KEY not in screen(shell).lower()
+
+    assert _field(shell, "Address").endswith(".delta.example/announce")
+
+
+def _field(shell: Shell, label: str) -> str:
+    """What a field of the open window shows, its cursor left out."""
+    found = re.search(rf"{label} +(\S+?)▏", screen(shell))
+    assert found is not None
+    return found.group(1)
+
+
 #: Cut up and all letters: nothing tells it from a part of a name.
 _GLUED_KEY = "UNMISTAKABLE-KEY"
 
