@@ -959,3 +959,18 @@ def test_the_cursor_stays_on_its_torrent_from_one_reading_to_the_next() -> None:
     _listed_again(shell)
 
     assert _cursor(shell) == 6
+
+
+def test_a_free_space_that_could_not_be_read_again_is_not_said_current() -> (
+    None
+):
+    shell = _space(_client())
+    assert _figure(shell, "Free now") == "931.3 GiB"
+
+    shell.stage.controller.apply_read_failure(
+        "free_space", ConnectionError("cut")
+    )
+
+    assert _figure(shell, "Free now") == "unknown"
+    assert _figure(shell, "Free after") == "unknown"
+    assert _figure(shell, "Deleting frees") == "+ 600.0 GiB"
