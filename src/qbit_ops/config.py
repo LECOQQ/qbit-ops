@@ -105,6 +105,10 @@ _SHOWN_NAMES = frozenset(
         "NETRC",
     }
 )
+# The TLS and proxy settings among them: one for every instance.
+_SHARED_SETTINGS = tuple(
+    sorted(_SHOWN_NAMES - set(_PROJECT_READ) - {"NETRC"})
+)
 
 # The connection names of the working-directory `.env` the last pass left
 # unread because the shell provides some; whether
@@ -192,6 +196,7 @@ __all__ = [
     "plan_instance_removal",
     "plan_default_instance",
     "check_instance_list",
+    "common_settings_in_use",
 ]
 
 
@@ -691,6 +696,15 @@ def _trusted_listing() -> dict[str, str | None]:
 
 
 @_one_pass()
+def common_settings_in_use() -> tuple[str, ...]:
+    """The names of the TLS and proxy settings that apply to any instance."""
+    listing = _trusted_listing()
+    return tuple(
+        name for name in _SHARED_SETTINGS if (listing.get(name) or "").strip()
+    )
+
+
+@_one_pass()
 def listed_instances() -> tuple[tuple[str, ...], str]:
     """The names of the instances and that of the default one."""
     listing = _trusted_listing()
@@ -1092,11 +1106,28 @@ def plan_instance_removal(name: str) -> InstanceEdit:
     text = _rewrite(file.text, keys)
     if declared and others:
         text = _set_line(text, INSTANCES_VARIABLE, ",".join(others))
+    # With no list left, the lines without a prefix are read once more.
+    back = [
+        variable
+        for variable in _CONNECTION_NAMES
+        if declared
+        and not others
+        and variable in file.values
+        and variable not in removed
+    ]
     return InstanceEdit(
         file.path,
         changes=(
             f"instance {name} is removed",
             *(f"{variable} is removed" for variable in removed),
+        ),
+        warnings=(
+            (
+                f"With no instance listed, the {', '.join(back)} lines of "
+                "the file are read again.",
+            )
+            if back
+            else ()
         ),
         text=text,
     )

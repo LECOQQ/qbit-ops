@@ -30,6 +30,7 @@ from qbit_ops.config import (
     check_instance_list,
     check_instance_save,
     collect_masking_sources,
+    common_settings_in_use,
     get_user_env_file,
     instance_host_variable,
     keep_other_lines,
@@ -87,6 +88,7 @@ def register(app: typer.Typer) -> None:
         if instance is not None:
             select_instance(instance, new=True)
             _check_instance(instance, force=force)
+            _name_shared_settings()
         elif os.path.exists(target) and not force:
             _fail_already_exists(target)
 
@@ -129,6 +131,16 @@ def _check_instance(name: str, *, force: bool) -> None:
         check_instance_save(name, replacing=force)
     except InstanceExistsError as error:
         _fail_instance_exists(error)
+
+
+def _name_shared_settings() -> None:
+    """Say what the instance being set up takes from the common settings."""
+    shared = common_settings_in_use()
+    if shared:
+        rendering.print_warning(
+            "These settings are common to every instance and apply to this "
+            f"one too: {', '.join(shared)}."
+        )
 
 
 def _fail_instance_exists(error: InstanceExistsError) -> NoReturn:
