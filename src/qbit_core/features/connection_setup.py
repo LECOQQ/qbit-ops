@@ -63,6 +63,8 @@ ENV_DIRECTORY_MODE = 0o700
 _UNREPRESENTABLE_SUBSTRINGS: tuple[tuple[str, str], ...] = (
     ("\n", "a line break"),
     ("\r", "a line break"),
+    # No environment variable holds one.
+    ("\0", "a NUL byte"),
 )
 
 # The env-file loader expands `${NAME}` whatever the quotes. No variable has
