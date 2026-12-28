@@ -89,7 +89,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(answer, str):
             self._reply(*answer)
             return
-        if answer.startswith("http://"):
+        if answer.startswith(("http://", "https://")):
             self.send_response(302)
             self.send_header("Location", answer)
             self.send_header("Content-Length", "0")
@@ -222,7 +222,7 @@ def test_a_redirected_request_names_the_setting_not_the_reached_address(
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         elsewhere = taken.getsockname()[1]
-    server.answer = f"http://127.0.0.1:{elsewhere}/api"
+    server.answer = f"https://127.0.0.1:{elsewhere}/api"
 
     error = _raised(server)
 

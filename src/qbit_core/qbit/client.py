@@ -72,6 +72,7 @@ _BANNED_MESSAGE = (
     "Correct {names} before trying again."
 )
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 # What a gateway answers with when qBittorrent did not.
 _GATEWAY_STATUSES = (502, 503, 504)
 # The Web API of qBittorrent 5.2, the first to take an API key.
@@ -172,11 +173,11 @@ def create_qbit_client(
     login) keeps a frozen qBittorrent from blocking a long-running
     consumer; `None` keeps the library default (15.1 s per read).
 
-    The https-to-http redirect guard is a response hook set here; a caller
-    that passes its own `requests_args={"hooks": ...}` to a request
-    replaces it, by its own choice.
+    The redirect guard is a response hook set here; a caller that passes
+    its own `requests_args={"hooks": ...}` to a request replaces it, by its
+    own choice.
     """
-    hooks: list[Any] = [_refuse_downgrade_redirect, _refuse_unreadable_answer]
+    hooks: list[Any] = [_refuse_redirect, _refuse_unreadable_answer]
     requests_args: dict[str, Any] = {"hooks": {"response": hooks}}
     if request_timeout is not None:
         if request_timeout <= 0:
@@ -493,7 +494,7 @@ class _InvalidAddress(QbitConnectionError):
 def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
     """The exception that tells the caller why no answer came back, or the
     programming error that the library reported as a connection error."""
-    if isinstance(error, _DowngradeRedirectRefused):
+    if isinstance(error, _RedirectRefused):
         return QbitConnectionError(failure_text(error))
     # The library wraps whatever a request raised in a connection error.
     raised: BaseException = error
@@ -564,7 +565,7 @@ def failure_text(error: BaseException) -> str:
     if is_unreadable_answer(error):
         return UNREADABLE_ANSWER_MESSAGE
     # The redirect guard raises a connection error with a text of its own.
-    if isinstance(error, _DowngradeRedirectRefused) or not isinstance(
+    if isinstance(error, _RedirectRefused) or not isinstance(
         error, qbittorrentapi.APIConnectionError
     ):
         return str(error)
@@ -629,9 +630,9 @@ def _certificate_refused(error: BaseException) -> bool:
     return False
 
 
-class _DowngradeRedirectRefused(qbittorrentapi.APIConnectionError):
-    """A redirect qbit-ops does not take for an answer: from `https://` to
-    plain `http://`, or with no address.
+class _RedirectRefused(qbittorrentapi.APIConnectionError):
+    """A redirect qbit-ops does not take for an answer: off the configured
+    server, unreadable, or with no address.
 
     An `APIError`, so the library raises it at once instead of retrying.
     """
@@ -643,64 +644,111 @@ def _shown_cause(error: Exception) -> Exception | None:
     Only our own refusal, whose text is ours. Any other cause carries what
     the server answered, which a password is not masked from.
     """
-    return error if isinstance(error, _DowngradeRedirectRefused) else None
+    return error if isinstance(error, _RedirectRefused) else None
 
 
-def _refuse_downgrade_redirect(response: Any, *_: Any, **__: Any) -> Any:
-    """Refuse an https-to-http redirect before the next request is sent.
+def _destination(url: str) -> tuple[str, str, int] | None:
+    """`(scheme, host, port)` a request for `url` goes to, or `None` when
+    there is none to compare: no host, a scheme other than HTTP or HTTPS,
+    or a port that is not one.
 
-    Runs as a response hook, which `requests` calls on every hop, so a
-    login, any later request and every step of a redirect chain are
-    covered. Left alone, `requests` repeats a 307 or 308 POST over
-    HTTP with its body: the login's username and password.
+    Read by `urlsplit`, as the adapter does to choose where to connect.
+    """
+    try:
+        split = urlsplit(url)
+        port = split.port
+    except ValueError:
+        return None
+    scheme = split.scheme.lower()
+    host = (split.hostname or "").lower()
+    if scheme not in _DEFAULT_PORTS or not host:
+        return None
+    return scheme, host, _DEFAULT_PORTS[scheme] if port is None else port
 
-    A redirect with no address is refused over either scheme: `requests`
-    hands it back as it is, and the library reads it as an answer.
+
+def _stays_on_the_server(url: str, next_url: str) -> bool:
+    """Whether a redirect from `url` to `next_url` keeps the same host and
+    port, or moves that host from HTTP to HTTPS, on any port."""
+    asked, followed = _destination(url), _destination(next_url)
+    if asked is None or followed is None or asked[1] != followed[1]:
+        return False
+    if asked[0] == followed[0]:
+        return asked[2] == followed[2]
+    return asked[0] == "http"
+
+
+def _refuse_redirect(response: Any, *_: Any, **__: Any) -> Any:
+    """Refuse a redirect off the configured server before it is followed.
+
+    The library's `HEAD`, which tells HTTP from HTTPS, is not followed but
+    not refused either: the library reads a refusal there as a failed
+    connection and changes scheme. The request after it meets the same
+    redirect and reports it.
+    """
+    try:
+        return _check_redirect(response)
+    except _RedirectRefused:
+        if getattr(response.request, "method", None) != "HEAD":
+            raise
+        response.headers.pop("Location", None)
+        return response
+
+
+def _check_redirect(response: Any) -> Any:
+    """Raise `_RedirectRefused` unless `response` may be followed.
+
+    Called from the response hook, which `requests` runs on every hop, so
+    the scheme probe, a login, any later request and every step of a
+    redirect chain are covered. Each hop must keep the host and port of the
+    one before it, or move that host from HTTP to HTTPS.
+
+    A redirect with no address is refused too: `requests` hands it back as
+    it is, and the library reads it as an answer.
     """
     status = response.status_code
     if 300 <= status < 400 and not response.headers.get("Location"):
-        raise _DowngradeRedirectRefused(
+        raise _RedirectRefused(
             f"qBittorrent answered with HTTP {status} and no address to "
             f"follow. Check {HOST_VARIABLE}."
         )
     if not response.is_redirect:
         return response
-    if not _is_https(response.url):
-        return response
+    followed: tuple[str, str, int] | None = None
     shown: str | None = None
     try:
         url = _next_request_url(response)
-        if _is_https(url):
+        if _stays_on_the_server(response.url, url):
             # Not a verdict: an address `requests` cannot send is refused
             # here once, instead of failing later and being retried as an
             # outage.
             PreparedRequest().prepare_url(url, None)
             return response
-        if url.lower().startswith("http://"):
-            # Without the scheme: a façade masks a URL, target and all.
-            parts = split_host(url)
-            shown = parts[1] if parts else None
+        followed = _destination(url)
+        # Without the scheme: a façade masks a URL, target and all.
+        parts = split_host(url)
+        shown = parts[1] if parts else None
     except (RequestException, ValueError):
         # Not knowing where it leads is not a reason to follow it. The
         # cause is dropped: it quotes the address the server sent.
         raise _unreadable_redirect() from None
-    if shown is None:
+    if followed is None or shown is None:
         raise _unreadable_redirect()
-    raise _DowngradeRedirectRefused(
-        f"qBittorrent answered an https request with a redirect to plain "
-        f"HTTP at {shown}; it is refused."
+    if followed[0] == "http" and response.url.lower().startswith("https://"):
+        raise _RedirectRefused(
+            f"qBittorrent answered an https request with a redirect to plain "
+            f"HTTP at {shown}; it is refused."
+        )
+    raise _RedirectRefused(
+        f"qBittorrent answered with a redirect to another address, "
+        f"{followed[0].upper()} at {shown}; it is not followed. Set "
+        f"{HOST_VARIABLE} to that address if it is your qBittorrent."
     )
 
 
-def _is_https(url: str) -> bool:
-    """`Session.get_adapter`'s test for the https adapter."""
-    return url.lower().startswith("https://")
-
-
-def _unreadable_redirect() -> _DowngradeRedirectRefused:
-    return _DowngradeRedirectRefused(
-        "qBittorrent answered an https request with a redirect that "
-        "cannot be read; it is refused."
+def _unreadable_redirect() -> _RedirectRefused:
+    return _RedirectRefused(
+        "qBittorrent answered with a redirect that cannot be read; it is "
+        "refused."
     )
 
 
