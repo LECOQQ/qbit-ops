@@ -1998,8 +1998,8 @@ class TuiController:
         """One torrent's trackers, safe to show, and whether other
         torrents use its files. Blocking, no state mutation."""
         listed = self._raw_torrents
+        trackers = self.collect_tracker_details(torrent_hash)
         with self._remote_operation() as client:
-            trackers = read_torrent_trackers(client, torrent_hash)
             files = judge_delete_files(client, listed, (torrent_hash,))
         return get_safe_tracker_details(trackers), files.shared
 
