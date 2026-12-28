@@ -594,6 +594,10 @@ def card(
         name += " selected" if selected else f", the small ones in {folder}"
         mood, phrase = _several(torrents, library)
     facts = [Fact("Size", measured(size, unknown))]
+    held, unread = _summed(torrent.on_disk for torrent in listed)
+    if (held, unread) != (size, unknown):
+        # Deleting cannot free the size of a torrent not fetched whole.
+        facts.append(Fact("On Disk", measured(held, unread)))
     kept = len(report.shared) if report is not None else 0
     if kept:
         said = "kept" if alone else f"{counted(kept)} kept"
