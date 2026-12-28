@@ -21,6 +21,10 @@ from qbit_core.features.torrents import (
     apply_bulk_torrent_action,
     plan_bulk_torrent_action,
 )
+from qbit_core.features.trackers import (
+    apply_tracker_removal,
+    plan_tracker_removal,
+)
 from qbit_core.features.undo import (
     ChangeRecord,
     LeftUnchanged,
@@ -29,6 +33,9 @@ from qbit_core.features.undo import (
     ValueChange,
 )
 from qbit_core.shared.execution import MutationOperation
+from qbit_core.shared.inspection import select_and_inspect
+from qbit_core.shared.selection import SelectionRequest
+from qbit_ops import changes_store
 from qbit_ops.changes_store import (
     JournalEntry,
     instance_key,
@@ -59,7 +66,7 @@ from tests.canvas_library import (
     wait,
 )
 from tests.test_tui_canvas_add import Later
-from tests.test_undo import LiveClient
+from tests.test_undo import KEYED_TRACKER, LiveClient, tracked
 
 _GIB = 1024**3
 _TODAY = date.today()
@@ -686,6 +693,81 @@ def test_what_cannot_be_undone_does_not_offer_u_and_says_why(
     shell = _shell(RecordedHistory(), entry)
 
     image = screen(shell)
+
+    assert said in image
+    assert "u Undo" not in image.split("\n")[-1]
+    assert not _page(shell).press_key("u")
+    assert shell.stage.window is None
+
+
+def _removed_a_keyed_tracker() -> LiveClient:
+    client = tracked((KEYED_TRACKER, 0))
+    client.host = HOST  # type: ignore[attr-defined]
+    plan = plan_tracker_removal(
+        select_and_inspect(client, SelectionRequest()), "keyed.example.com"
+    )
+    record_and_apply(
+        client,
+        MutationOperation.TRACKERS_REMOVE,
+        plan,
+        partial(apply_tracker_removal, client, plan),
+        warn=pytest.fail,
+    )
+    return client
+
+
+def _added_a_tag(tag: str) -> LiveClient:
+    client = LiveClient([torrent(1, tags="keep")])
+    client.host = HOST  # type: ignore[attr-defined]
+    plan = plan_bulk_torrent_action(
+        client, "tag_add", torrent_hash=_HASH, tags=[tag]
+    )
+    record_and_apply(
+        client,
+        MutationOperation.TORRENTS_TAG_ADD,
+        plan,
+        partial(apply_bulk_torrent_action, client, plan),
+        warn=pytest.fail,
+    )
+    return client
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize(
+    ("why", "said"),
+    [
+        ("keyed tracker", "A tracker URL that may hold a passkey"),
+        ("too large", changes_store.TOO_LARGE),
+        ("secret tag", "look like an address or a secret are not recorded"),
+        ("nothing changed", "Nothing to put back."),
+    ],
+)
+def test_a_change_that_recorded_no_value_does_not_offer_u(
+    why: str, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if why == "too large":
+        monkeypatch.setattr(changes_store, "MAX_ENTRY_BYTES", 200)
+        client = _live()
+        plan = plan_bulk_torrent_action(
+            client, "category_set", torrent_hash=_HASH, category="linux"
+        )
+        record_and_apply(
+            client,
+            MutationOperation.TORRENTS_CATEGORY_SET,
+            plan,
+            partial(apply_bulk_torrent_action, client, plan),
+            warn=lambda _: None,
+        )
+    elif why == "keyed tracker":
+        client = _removed_a_keyed_tracker()
+    elif why == "secret tag":
+        client = _added_a_tag("https://x.example/?passkey=UNMISTAKABLE-TAG")
+    else:
+        client = _added_a_tag("keep")
+    [entry] = read_changes(instance_key(client))
+    shell = _shell(RecordedHistory(), entry)
+
+    image = screen(shell, 240, 70)
 
     assert said in image
     assert "u Undo" not in image.split("\n")[-1]

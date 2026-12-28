@@ -458,7 +458,11 @@ def cannot_undo(entry: JournalEntry) -> str:
         operation = MutationOperation(record.action)
     except ValueError:
         return "This change can't be undone."
-    return irreversible_reason(operation) or ""
+    if reason := irreversible_reason(operation):
+        return reason
+    if not any(torrent.changes for torrent in record.torrents):
+        return " ".join(map(visible, record.kept)) or "Nothing to put back."
+    return ""
 
 
 def _note(entry: JournalEntry) -> str:
