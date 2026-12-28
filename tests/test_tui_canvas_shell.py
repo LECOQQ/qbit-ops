@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -443,6 +444,123 @@ def test_only_what_is_wrong_needs_someone(
     data = read_overview(controller.state, controller.library)
 
     assert [one.severity for one in data.attention] == expected
+
+
+_WORKING: dict[str, object] = {"status": 2}
+_REFUSED: dict[str, object] = {"status": 4, "msg": "Unregistered torrent"}
+_FAILING: dict[str, object] = {"status": 4, "msg": "Connection timed out"}
+_SILENT = {**_FAILING, "url": "https://silent.example/announce"}
+
+
+def _asked_about_trackers(
+    *answers: dict[str, object], states: tuple[str, ...] = (), **settings: Any
+) -> Shell:
+    """A shell whose trackers have been read, one torrent per answer, all
+    on one tracker unless the answer names another."""
+    torrents = [
+        torrent(k, state=states[k] if states else "uploading")
+        for k in range(len(answers))
+    ]
+    trackers = {
+        item["hash"]: [
+            {"url": "https://tracker.example/announce", "msg": "", **answer}
+        ]
+        for item, answer in zip(torrents, answers, strict=True)
+    }
+    shell = shell_on(
+        library_client(torrents=torrents, trackers_by_hash=trackers, **settings)
+    )
+    controller = shell.stage.controller
+    controller.apply_trackers(controller.collect_trackers())
+    wait(shell, 1)
+    return shell
+
+
+def _needs(shell: Shell) -> list[tuple[str, str]]:
+    controller = shell.stage.controller
+    data = read_overview(controller.state, controller.library)
+    return [(one.title, one.detail) for one in data.attention]
+
+
+@pytest.mark.parametrize(
+    ("answers", "settings", "needs"),
+    [
+        ((_WORKING, _WORKING), {}, []),
+        (
+            (_FAILING, _FAILING),
+            {},
+            [("1 tracker failing", "tracker.example")],
+        ),
+        (
+            (_FAILING, _SILENT),
+            {},
+            [("2 trackers failing", "their announces fail")],
+        ),
+        # One torrent left unread: it may have had a reply.
+        ((_FAILING, _FAILING), {"tracker_error_hashes": {f"{1:040x}"}}, []),
+        (
+            (_REFUSED, _WORKING),
+            {},
+            [("1 unregistered", "no tracker knows it")],
+        ),
+        (
+            (_REFUSED, _REFUSED, _WORKING),
+            {},
+            [("2 unregistered", "no tracker knows them")],
+        ),
+        (
+            (_REFUSED, _WORKING),
+            {"tracker_error_hashes": {f"{1:040x}"}},
+            [("1+ unregistered", "no tracker knows them")],
+        ),
+        (
+            (_FAILING,),
+            {"connection_status": "disconnected"},
+            [("qBittorrent is offline", "it reaches no peer")],
+        ),
+    ],
+)
+def test_needs_you_says_what_the_trackers_say_and_no_more(
+    answers: tuple[dict[str, object], ...],
+    settings: dict[str, Any],
+    needs: list[tuple[str, str]],
+) -> None:
+    shell = _asked_about_trackers(*answers, **settings)
+
+    assert _needs(shell) == needs
+    for title, _ in needs:
+        assert title in screen(shell)
+
+
+def test_a_torrent_removed_since_is_no_longer_unregistered() -> None:
+    shell = _asked_about_trackers(_REFUSED, _WORKING)
+    client = shell.stage.controller._client
+    assert client is not None
+    del client.torrents[0]
+
+    read_again(shell)
+    wait(shell, 1)
+
+    assert _needs(shell) == []
+    assert "unregistered" not in screen(shell)
+
+
+def test_needs_you_stops_at_the_room_it_has() -> None:
+    shell = _asked_about_trackers(
+        _REFUSED,
+        _SILENT,
+        _SILENT,
+        states=("uploading", "stalledDL", "error"),
+        connection_status="firewalled",
+    )
+
+    assert [title for title, _ in _needs(shell)] == [
+        "1 torrent failed",
+        "1 tracker failing",
+        "1 download stalled",
+        "Nobody can reach you",
+    ]
+    assert "Arriving" in screen(shell)
 
 
 @pytest.mark.parametrize(
