@@ -234,6 +234,20 @@ def _print_restores(
         )
 
 
+def _warn_before_restoring(
+    record: ChangeRecord, plan: UndoPlan, *, unfinished: bool
+) -> None:
+    if unfinished:
+        rendering.print_warning(NOT_FINISHED)
+    for kept in record.kept:
+        rendering.print_warning(kept)
+    if any(c.kind == "category" for t in plan.changes for c in t.changes):
+        rendering.print_warning(
+            "Restoring a category may move files under Automatic Torrent "
+            "Management."
+        )
+
+
 def undo_command(
     change_id: Annotated[
         str | None,
@@ -297,15 +311,7 @@ def undo_command(
         plan = plan_undo(client, record)
 
     unfinished = entry.state in ("applying", "unconfirmed")
-    if unfinished:
-        rendering.print_warning(NOT_FINISHED)
-    for kept in record.kept:
-        rendering.print_warning(kept)
-    if any(c.kind == "category" for t in plan.changes for c in t.changes):
-        rendering.print_warning(
-            "Restoring a category may move files under Automatic Torrent "
-            "Management."
-        )
+    _warn_before_restoring(record, plan, unfinished=unfinished)
 
     def _apply() -> None:
         try:
