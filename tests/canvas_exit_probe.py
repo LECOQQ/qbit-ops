@@ -49,8 +49,10 @@ def main(blocked: str) -> None:
 
     if blocked == "describe_instances":
         canvas_app.describe_instances = never
-    elif blocked in ("load_history", "read_changes", "judge_delete_files"):
+    elif blocked in ("load_history", "read_changes"):
         setattr(tui_state, blocked, never)
+    elif blocked == "judge_delete_files":
+        tui_state.judge_delete_files_lent = never
     elif blocked == "record":
         tui_state.recorder_for = recorder(observe=never, close=lambda: None)
     elif blocked == "close":

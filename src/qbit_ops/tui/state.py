@@ -45,7 +45,8 @@ from qbit_core.features.peers import (
 )
 from qbit_core.features.shared_files import (
     DeleteFilesReport,
-    judge_delete_files,
+    judge_delete_files_lent,
+    judgement_basis,
 )
 from qbit_core.features.space import (
     DiskFreeSpace,
@@ -1256,15 +1257,28 @@ class TuiController:
         still_wanted: Callable[[], bool] = lambda: True,
     ) -> tuple[tuple[str, ...], DeleteFilesReport] | None:
         """What deleting `hashes` with their files would free, judged against
-        the listing on screen. Reads file lists only; deletes nothing."""
-        library = self._raw_torrents
+        the listing on screen. Reads file lists only, each on its own, and
+        deletes nothing. `None` once `still_wanted` says no; the failure that
+        stopped the lists is raised."""
+
+        def wanted() -> bool:
+            return self.may_read_data() and still_wanted()
+
+        if not wanted():
+            return None
         try:
-            with self._remote_operation(
-                lambda: self.may_read_data() and still_wanted()
-            ) as client:
-                return hashes, judge_delete_files(client, library, hashes)
+            report = judge_delete_files_lent(
+                partial(self._remote_operation, wanted),
+                self._raw_torrents,
+                hashes,
+            )
         except _AbandonedReadError:
             return None
+        return (hashes, report) if wanted() else None
+
+    def freed_basis(self, hashes: tuple[str, ...]) -> object:
+        """What of the listing a `collect_freed` of `hashes` rests on."""
+        return judgement_basis(self._raw_torrents, hashes)
 
     def apply_freed(
         self, freed: tuple[tuple[str, ...], DeleteFilesReport] | None
