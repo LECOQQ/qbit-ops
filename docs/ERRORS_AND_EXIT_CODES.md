@@ -31,7 +31,7 @@ A value that the command checks itself exits `1`: for example `--state zzz`, `--
 
 A text filter given an empty or blank text (`--category ''`, `--name-regex ' '`) exits `4` before any request.
 
-`undo` exits `2` when there is no change to undo, no change with the ID, or no recorded value to restore, and `1` when the change cannot be undone or read, was applied to another instance, or `--list` comes with an ID or `--no-dry-run`. A change already undone, or with nothing left to restore, exits `0`.
+`undo` exits `2` when there is no change to undo, no change with the ID, or no recorded value to restore, and `1` when the change cannot be undone or read, was applied to another instance, when the change or its torrents differ after the confirmation from what the preview showed, or `--list` comes with an ID or `--no-dry-run`. A change already undone, or with nothing left to restore, exits `0`.
 
 An answer from qBittorrent that cannot be read is a failed read, never an empty library or a zero rate: a proxy's page in place of a list, a text in place of a version, or a status answer without the fields every version sends. A command that needs the answer exits `1`; `status` exits `3`, and its bar formats print `offline` (below), when it is one they read; `doctor` fails the matching check and exits `2`.
 
