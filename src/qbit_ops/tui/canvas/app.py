@@ -30,6 +30,7 @@ from qbit_ops.app_services import (
     create_qbit_client,
 )
 from qbit_ops.config import (
+    DEFAULT_INSTANCE_NAME,
     ConfigError,
     InstanceSummary,
     describe_instances,
@@ -147,7 +148,11 @@ class CanvasApp(SafeTraceApp):
         self._may_send = threading.Event()
         self._may_send.set()
         self.controller = TuiController(
-            client_factory=self._bounded(client_factory), host=host
+            client_factory=self._bounded(client_factory),
+            host=host,
+            # A session started on one connection: the default name, once
+            # its file lists instances.
+            name=selected_instance() or DEFAULT_INSTANCE_NAME,
         )
         self.instance = selected_instance()
         """The name of the instance on screen, `None` when none is named."""
@@ -239,7 +244,7 @@ class CanvasApp(SafeTraceApp):
         if controller is None:
             factory, host = self._connect(name)
             controller = TuiController(
-                client_factory=self._bounded(factory), host=host
+                client_factory=self._bounded(factory), host=host, name=name
             )
             self._controllers[name] = controller
         return controller
