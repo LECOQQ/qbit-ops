@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from qbit_core.features.history import (
     LibraryReading,
@@ -143,6 +146,95 @@ def test_two_trackers_are_one_torrent_and_one_amount() -> None:
     (transfer,) = second.transfers
     assert transfer.sent == 40
     assert transfer.torrent.trackers == ("one.example", "two.example:80")
+
+
+ONE = f"https://one.example/{PASSKEY}/announce"
+TWO = f"udp://two.example:80/announce?passkey={PASSKEY}"
+
+
+def _magnet(*urls: str, web_seed: str = "") -> str:
+    """The link as qBittorrent writes it: every tracker, then web seeds."""
+    parts = ["xt=urn:btih:" + _hash(1), "dn=Torrent%201"]
+    parts += [f"tr={quote(url, safe='')}" for url in urls]
+    if web_seed:
+        parts.append(f"ws={web_seed}")
+    return "magnet:?" + "&".join(parts)
+
+
+def _hosts_of_the_last(*items: dict[str, Any]) -> tuple[str, ...]:
+    """What the amount between the last two of `items` is counted under."""
+    readings = [
+        _read(NOON + timedelta(minutes=minute), item | {"uploaded": minute})
+        for minute, item in enumerate(items)
+    ]
+    (transfer,) = _run(*readings)[-1].transfers
+    return transfer.torrent.trackers
+
+
+BOTH = _torrent(trackers=[{"url": ONE}, {"url": TWO}], magnet_uri="")
+NAMES_ONE = _torrent(tracker=ONE)
+NAMES_NONE = _torrent(tracker="", trackers_count=2)
+
+
+@pytest.mark.parametrize(
+    ("items", "hosts"),
+    [
+        # The listing names none: the last ones known stay.
+        ((NAMES_ONE, _torrent(tracker="")), ("one.example",)),
+        ((BOTH, NAMES_NONE), ("one.example", "two.example:80")),
+        # It names one of those known: the others are still there.
+        ((BOTH, NAMES_ONE), ("one.example", "two.example:80")),
+        ((BOTH, NAMES_NONE, NAMES_ONE), ("one.example", "two.example:80")),
+        # One was replaced, or removed: it is not counted for good.
+        ((NAMES_ONE, _torrent(tracker=TWO)), ("two.example:80",)),
+        ((BOTH, _torrent(tracker=ONE, trackers_count=1)), ("one.example",)),
+        ((NAMES_ONE, _torrent(tracker="", trackers_count=0)), ()),
+        ((BOTH, _torrent(trackers=[], tracker="")), ()),
+    ],
+)
+def test_the_last_trackers_known_stand_in_for_those_not_named(
+    items: tuple[dict[str, Any], ...], hosts: tuple[str, ...]
+) -> None:
+    assert _hosts_of_the_last(*items, items[-1]) == hosts
+
+
+@pytest.mark.parametrize(
+    ("magnet", "hosts"),
+    [
+        (_magnet(ONE, TWO), ("one.example", "two.example:80")),
+        (_magnet(TWO), ("two.example:80",)),
+        (_magnet(), ()),
+        (
+            _magnet(ONE, web_seed="https://seed.example/?a=1&tr=x.example"),
+            ("one.example",),
+        ),
+    ],
+)
+def test_the_link_of_a_torrent_names_all_its_trackers(
+    magnet: str, hosts: tuple[str, ...]
+) -> None:
+    before = _torrent(magnet_uri=_magnet(ONE), tracker=ONE)
+    now = _torrent(magnet_uri=magnet, tracker="", trackers_count=len(hosts))
+
+    assert _hosts_of_the_last(before, now) == hosts
+
+
+def test_a_torrent_with_no_working_tracker_is_still_counted_on_it() -> None:
+    silent = _torrent(tracker="", magnet_uri=_magnet(ONE))
+
+    _, second = _run(
+        _read(NOON, silent, answers={"one.example": True}),
+        _read(
+            NOON + timedelta(minutes=1),
+            silent | {"uploaded": 700},
+            answers={"one.example": False},
+        ),
+    )
+
+    (event,) = second.events
+    assert (event.kind, event.torrents) == ("tracker_silent", 1)
+    (transfer,) = second.transfers
+    assert (transfer.torrent.trackers, transfer.sent) == (("one.example",), 700)
 
 
 def test_an_amount_goes_to_the_tracker_and_category_of_the_later_reading() -> (

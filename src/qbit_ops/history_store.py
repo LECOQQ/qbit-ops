@@ -475,7 +475,7 @@ def _encode(history: RecordedHistory) -> str:
                     "seen_at": state.seen_at,
                     "counted_at": state.counted_at,
                     "counters": {
-                        key: [c.uploaded, c.downloaded, c.added_at]
+                        key: [c.uploaded, c.downloaded, c.added_at, c.trackers]
                         for key, c in state.counters.items()
                     },
                     "silent_trackers": state.silent_trackers,
@@ -517,8 +517,15 @@ def _decode(found: Any) -> RecordedHistory:
                 else _moment(saved["counted_at"])
             ),
             counters={
-                key: Counter(_optional(up), _optional(down), _optional(added))
-                for key, (up, down, added) in saved["counters"].items()
+                key: Counter(
+                    _optional(up),
+                    _optional(down),
+                    _optional(added),
+                    _texts(trackers),
+                )
+                for key, (up, down, added, trackers) in saved[
+                    "counters"
+                ].items()
             },
             silent_trackers={
                 key: _number(value)

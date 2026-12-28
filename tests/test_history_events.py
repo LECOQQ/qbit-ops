@@ -29,12 +29,14 @@ def test_a_new_torrent_is_a_dated_arrival_and_counts_from_zero() -> None:
 def test_a_tracker_that_stops_and_resumes_is_dated_with_its_duration() -> None:
     down = {"one.example": False}
     up = {"one.example": True}
+    # qBittorrent names no tracker while none of them answers.
+    unnamed = _torrent(tracker="", trackers_count=1)
 
     steps = _run(
         _read(NOON, _torrent(), answers=up),
-        _read(NOON + timedelta(minutes=1), _torrent(), answers=down),
-        _read(NOON + timedelta(minutes=2), _torrent(), answers=down),
-        _read(NOON + timedelta(minutes=3), _torrent(), answers={}),
+        _read(NOON + timedelta(minutes=1), unnamed, answers=down),
+        _read(NOON + timedelta(minutes=2), unnamed, answers=down),
+        _read(NOON + timedelta(minutes=3), unnamed, answers={}),
         _read(NOON + timedelta(minutes=4), _torrent(), answers=up),
     )
 

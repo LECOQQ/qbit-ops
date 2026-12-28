@@ -119,6 +119,19 @@ def test_no_secret_is_anywhere_in_the_whole_directory() -> None:
         assert secret.encode() not in written
 
 
+def test_the_trackers_known_outlive_a_restart() -> None:
+    _minutes(_recorder(), NOON, 2)
+    unnamed = _torrent(uploaded=700, tracker="", trackers_count=1)
+
+    after = _recorder()
+    after.observe(_read(NOON + timedelta(minutes=2), unnamed))
+
+    day = load_history(history_path(HOST)).days[NOON.date()]
+    assert {label[0]: sent for label, (sent, _) in day.groups.items()} == {
+        ("one.example",): 700
+    }
+
+
 def test_a_reading_is_not_written_more_than_once_a_minute() -> None:
     recorder = _recorder()
     path = history_path(HOST)
