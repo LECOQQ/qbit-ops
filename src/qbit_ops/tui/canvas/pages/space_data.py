@@ -500,7 +500,8 @@ def library_of(
         {torrent.hash: torrent for torrent in torrents},
         listed,
         paths,
-        usage.on_disk,
+        # A total short of some size is a minimum: no share is drawn from it.
+        None if usage.on_disk_unknown else usage.on_disk,
         silent,
         unregistered,
     )
