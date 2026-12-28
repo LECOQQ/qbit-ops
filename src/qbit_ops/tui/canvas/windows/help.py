@@ -15,6 +15,7 @@ from qbit_ops.tui.canvas.windows.star import REPOSITORY
 EVERYWHERE: tuple[tuple[str, str] | None, ...] = (
     ("Switch Tabs", "1 to 5"),
     ("Tab Before, After", "shift ← →"),
+    ("Instances", "o"),
     None,
     ("Add a Torrent", "+"),
     ("Statistics", "i"),

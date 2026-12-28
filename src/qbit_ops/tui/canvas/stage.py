@@ -50,6 +50,18 @@ class Notice(NamedTuple):
     good: bool
 
 
+class Instance(NamedTuple):
+    """A configured instance, as the canvas shows it."""
+
+    name: str
+    #: Its address, without scheme nor what may open an account.
+    host: str
+    #: What it last said, `None` when it was never asked.
+    state: TuiState | None
+    #: Whether it is the one on screen.
+    current: bool
+
+
 @dataclass
 class Stage:
     """The state, the clock, and what a page may ask of the shell."""
@@ -90,6 +102,12 @@ class Stage:
     hold: Callable[[], AbstractContextManager[object]] = nullcontext
     """Worker threads only: no request of any instance is under way, nor
     starts, while this lasts."""
+    instances: Callable[[], Sequence[Instance]] = tuple
+    """The configured instances, empty until they are read."""
+    show_instance: Callable[[str], None] = lambda name: None
+    """Put the instance `name` on screen."""
+    look: Callable[[], None] = lambda: None
+    """Read the list of instances again, and what each of them says."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property
@@ -103,6 +121,12 @@ class Stage:
     def tell(self, text: str) -> None:
         """Say above the footer, for a moment, what was done."""
         self._said = Notice(text, self.now, good=True)
+
+    def relay(self, said: Notice, name: str) -> None:
+        """Say what the instance `name` answered to what was sent to it
+        before it left the screen."""
+        text = f"{visible(name)}: {said.text}"
+        self._said = Notice(text, self.now, said.good)
 
     def hold_notice(self) -> None:
         """Its moment has not come: nothing shows it yet."""
@@ -155,6 +179,10 @@ class Page:
     def gone(self) -> None:
         """Nobody looks at it any more: another tab, another instance or
         the end of the program."""
+
+    def carry(self, previous: Page) -> None:
+        """Take over what was set on the same tab of the instance that was
+        on screen: its view and search, never its selection."""
 
     def pace(self) -> float:
         """Seconds until this page may look different with nothing done."""

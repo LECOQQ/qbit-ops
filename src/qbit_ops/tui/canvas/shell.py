@@ -6,16 +6,18 @@ back, so everything but `app.py` is tested without Textual.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 
 from qbit_ops.tui.canvas.chrome import (
+    LOST,
     Corner,
     Hint,
     Zone,
     draw_corner,
     draw_footer,
     draw_tabs,
+    health,
 )
 from qbit_ops.tui.canvas.colours import stepped
 from qbit_ops.tui.canvas.frame import Frame, clipped
@@ -26,11 +28,18 @@ from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.pages.welcome import WelcomePage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
-from qbit_ops.tui.canvas.stage import MOVING, Page, Stage, run_now
+from qbit_ops.tui.canvas.stage import (
+    MOVING,
+    Instance,
+    Page,
+    Stage,
+    run_now,
+)
 from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.canvas.windows.add import AddWindow, as_source
 from qbit_ops.tui.canvas.windows.connection import Connected, ConnectWindow
 from qbit_ops.tui.canvas.windows.help import HelpWindow
+from qbit_ops.tui.canvas.windows.instances import InstanceMenu
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.canvas.windows.star import StarWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
@@ -60,13 +69,6 @@ _FADE = 0.5
 #: How a page steps back while what it shows is old.
 _OLD = 0.5
 
-_LOST: Mapping[ConnectionState, str] = {
-    ConnectionState.RECONNECTING: "No answer from qBittorrent",
-    ConnectionState.AUTH_FAILED: "Login refused",
-    ConnectionState.CONFIG_FAILED: "Not configured",
-    ConnectionState.HALTED: "Internal error",
-}
-
 
 class Shell:
     """Own the pages, and hand them what the operator does."""
@@ -89,6 +91,9 @@ class Shell:
         forget_peers: Callable[[], None] | None = None,
         hold: Callable[[], AbstractContextManager[object]] = nullcontext,
         first_run: Connected | None = None,
+        instances: Callable[[], Sequence[Instance]] = tuple,
+        show_instance: Callable[[str], None] = lambda name: None,
+        look: Callable[[], None] = lambda: None,
     ) -> None:
         kept = load_tui_preferences()
         self.stage = Stage(
@@ -110,6 +115,9 @@ class Shell:
             forget_peers=forget_peers or controller.forget_peers,
             quit=self._finish,
             hold=hold,
+            instances=instances,
+            show_instance=show_instance,
+            look=look,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),
@@ -163,7 +171,7 @@ class Shell:
             self.stage.window.advance()
         if not self._fits:
             self.stage.hold_notice()
-        lost = self.stage.state.connection in _LOST
+        lost = self.stage.state.connection in LOST
         if lost != (self._lost_at is not None):
             self._lost_at = now if lost else None
             self._changed_at = now
@@ -198,13 +206,15 @@ class Shell:
         if self.welcome is None:
             titles = [page.title for page in self.pages]
             starts = draw_tabs(frame, titles, self.current)
-            draw_corner(frame, self._corner(), starts[-1])
+            left = draw_corner(frame, self._corner(), starts[-1])
+            corner = Zone(left, 0, width, 2, lambda: self.press_key("o"))
+            self._zones.append(corner)
         window = self.stage.window
         hints = self.page.hints()
         if window is not None:
             # The bar steps back with the page. Without an answer its first
             # line stays lit: the corner is what says so.
-            window.draw(frame, top=int(self.stage.state.connection in _LOST))
+            window.draw(frame, top=int(self.stage.state.connection in LOST))
             hints = window.hints()
         busy = window is not None or self.page.typing
         always = () if busy else ALWAYS
@@ -240,21 +250,17 @@ class Shell:
         return frame
 
     def _corner(self) -> Corner:
-        state, palette = self.stage.state, self.stage.palette
+        state, rows = self.stage.state, self.stage.instances()
+        shown = next((each.name for each in rows if each.current), None)
         name = "qBittorrent"
-        if state.status is not None and state.status.host:
+        # One instance that was never named is known by its address.
+        if shown is not None and (len(rows) > 1 or shown != "default"):
+            name = visible(shown)
+        elif state.status is not None and state.status.host:
             name = visible(state.status.host).partition("://")[2] or name
         elif state.connection is ConnectionState.CONNECTING:
             name = "Connecting"
-        if state.connection in _LOST:
-            return Corner(name, "×", palette.error)
-        if state.connection is ConnectionState.CONNECTING:
-            return Corner(name, "○", palette.faint)
-        # What waits in the library is said by the page: this is whether
-        # the instance itself works.
-        stats = state.instance_stats
-        reachable = stats is None or stats.connection_status == "connected"
-        return Corner(name, "●", palette.ok if reachable else palette.warning)
+        return Corner(name, *health(state, self.stage.palette))
 
     def _draw_loss(self, frame: Frame) -> None:
         """Without an answer, the page steps back: it is the last one read."""
@@ -265,12 +271,12 @@ class Shell:
         if part > 0:
             height = frame.height - 5
             frame.recede(0, 2, frame.width, height, _OLD * part)
-        if state.connection not in _LOST:
+        if state.connection not in LOST:
             return
         row, palette = frame.height - 3, frame.palette
         frame.clear(0, row, frame.width, 1)
         x = frame.write(2, row, "×", palette.error, bold=True) + 1
-        said = _LOST[state.connection]
+        said = LOST[state.connection]
         x = frame.write(x, row, said) + 2
         if state.last_error is not None:
             why = clipped(
@@ -342,9 +348,12 @@ class Shell:
             "*": lambda: StarWindow(stage),
             "?": lambda: HelpWindow(stage, self.pages, self.current),
             "f1": lambda: HelpWindow(stage, self.pages, self.current),
+            "o": lambda: InstanceMenu(stage),
         }
         if key in windows:
             stage.show(windows[key]())
+        if key == "o":
+            stage.look()
 
     def go_to(self, title: str, key: str = "") -> None:
         self._show([page.title for page in self.pages].index(title))
