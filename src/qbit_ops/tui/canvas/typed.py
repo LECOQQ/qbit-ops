@@ -23,9 +23,21 @@ _KNOWN_ADDRESS = re.compile(
 )
 
 
+#: What shows of a value with no scheme, up to its first slash: a host and
+#: a port, or a scheme being typed.
+_BARE_HOST = re.compile(
+    r"(?:[a-z0-9.-]*|\[[0-9a-f:.]*\]?)(?::[0-9]{0,5})?", re.IGNORECASE
+)
+
+
 def typed_address(text: str) -> str:
     """A tracker address being typed: its path shows only when every piece
-    of it is a known one, or as `typed` would."""
+    of it is a known one."""
+    if "://" not in text:
+        head, _, rest = text.partition("/")
+        if not _BARE_HOST.fullmatch(head.strip()):
+            return "…"
+        return f"{typed(head)}/…" if rest.strip("/") else typed(text)
     shown = typed(text)
     # Only where `typed` read a host and cut a path off.
     if shown.endswith("/…") and _KNOWN_ADDRESS.fullmatch(text):
