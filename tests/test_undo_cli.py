@@ -27,9 +27,11 @@ from qbit_ops.changes_store import (
     read_journal,
     record_and_apply,
 )
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands.undo import (
     CHANGED_SINCE_PREVIEW,
+    CONFIGURATION_UNREAD,
     NOT_FINISHED,
     NOTHING_IN_LATEST,
     PARTLY_UNDONE,
@@ -112,12 +114,21 @@ def test_a_preview_writes_nothing(
     assert not journal.exists()
 
 
-@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
-def test_a_change_cut_short_keeps_only_what_it_altered(
+@pytest.mark.parametrize(
+    ("error", "state", "kept"),
+    [
+        (RuntimeError, "partial", ["a"]),
+        # The call cut by Ctrl-C may still be carried out.
+        (KeyboardInterrupt, "unconfirmed", ["a", "b"]),
+    ],
+)
+def test_a_change_cut_short_keeps_what_may_have_been_altered(
     runner: CliRunner,
     configure_qbit_backend: ConfigureQbitBackend,
     journal: Path,
     error: type[BaseException],
+    state: str,
+    kept: list[str],
 ) -> None:
     class CutShort(LiveClient):
         def torrents_remove_trackers(
@@ -143,10 +154,101 @@ def test_a_change_cut_short_keeps_only_what_it_altered(
 
     assert result.exit_code != 0
     entry = entry_of(journal)
-    assert entry.state == "partial"
+    assert entry.state == state
     assert entry.record is not None
-    assert [t.hash for t in entry.record.torrents] == ["a"]
-    assert entry.record.count == 1
+    assert [t.hash for t in entry.record.torrents] == kept
+    assert entry.record.count == len(kept)
+    preview = runner.invoke(app, ["undo", "--format", "json"])
+    assert json.loads(preview.stdout)["unfinished"] is (state != "partial")
+
+
+@pytest.mark.parametrize(
+    ("failing", "entries"),
+    [("create_category_error", 0), ("set_category_error", 1)],
+)
+def test_the_journal_keeps_a_new_category_only_once_it_exists(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    failing: str,
+    entries: int,
+) -> None:
+    client = live(torrent("a"), **{failing: RuntimeError("refused")})
+    configure_qbit_backend(client=client)
+    arguments = ["torrents", "category", "set", "films", "--create", "--all"]
+
+    result = runner.invoke(app, [*arguments, *APPLY])
+
+    assert result.exit_code != 0
+    assert len(read_journal()) == entries
+
+
+def test_a_preview_with_nothing_to_restore_lists_no_table(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = live(torrent("a"))
+    configure_qbit_backend(client=client)
+    runner.invoke(app, ["torrents", "pause", "--all", *APPLY[:1]])
+    client.torrents_start(["a"])
+
+    result = runner.invoke(app, ["undo", entry_of(journal).id, "--verbose"])
+
+    assert result.exit_code == 0, result.output
+    assert "Would restore" not in result.stdout
+
+
+def test_the_command_to_apply_is_printed_on_one_line(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    monkeypatch: pytest.MonkeyPatch,
+    journal: Path,
+) -> None:
+    configure_qbit_backend(client=live(torrent("a")))
+    runner.invoke(app, ["torrents", "pause", "--all", *APPLY[:1]])
+    identifier = entry_of(journal).id
+    monkeypatch.setattr(rendering.console, "_width", 20)
+
+    result = runner.invoke(app, ["undo"])
+
+    command = f"qbit-ops undo {identifier} --no-dry-run"
+    assert f"Apply with: {command}" in result.stdout.splitlines()
+
+
+def test_the_list_names_the_instance_of_an_entry_without_a_name(
+    runner: CliRunner,
+    two_instances: dict[str, LiveClient],
+    journal: Path,
+) -> None:
+    box = ["--instance", "box"]
+    run(runner, "torrents", "tag", "add", "seen", "--all", *box, *APPLY)
+    path = entry_of(journal).path
+    held = json.loads(path.read_text(encoding="utf-8"))
+    del held["name"]
+    path.write_text(json.dumps(held), encoding="utf-8")
+
+    listed = run(runner, "undo", "--list", "--format", "json")
+
+    (change,) = json.loads(listed.stdout)["changes"]
+    assert change["instance"] == "box"
+
+
+def test_a_configured_instance_that_cannot_be_read_is_not_said_gone(
+    runner: CliRunner,
+    two_instances: dict[str, LiveClient],
+    monkeypatch: pytest.MonkeyPatch,
+    journal: Path,
+) -> None:
+    box = ["--instance", "box"]
+    run(runner, "torrents", "tag", "add", "seen", "--all", *box, *APPLY)
+    identifier = entry_of(journal).id
+    monkeypatch.delenv("QBIT_BOX_PASSWORD")
+
+    result = runner.invoke(app, ["undo", identifier])
+
+    assert result.exit_code == 1, result.output
+    assert CONFIGURATION_UNREAD.format(name="box") in said(result)
 
 
 def test_a_change_that_altered_nothing_leaves_no_entry(

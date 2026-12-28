@@ -37,6 +37,7 @@ __all__ = [
     "describe_change",
     "describe_undo",
     "foretold_notes",
+    "forget_uncreated",
     "irreversible_reason",
     "is_recordable_text",
     "is_recordable_tracker",
@@ -73,6 +74,7 @@ _IRREVERSIBLE: dict[MutationOperation, str] = {
     ),
     MutationOperation.UNDO: "An undo can't be undone.",
 }
+_CATEGORY_STAYS = "The category the change creates stays."
 
 # The only tracker URL written to disk: no userinfo, no query, no
 # fragment and no path but the announce one, so no room for a passkey.
@@ -463,7 +465,7 @@ def _creation_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
     match operation:
         case MutationOperation.TORRENTS_CATEGORY_SET:
             if plan.category_needs_creation:
-                return ("The category the change creates stays.",)
+                return (_CATEGORY_STAYS,)
         case MutationOperation.BACKUP_RESTORE:
             if plan.categories_to_create or plan.rule_changes:
                 return (
@@ -586,6 +588,22 @@ def _record_restore(client: Any, plan: Any, recorder: _Recorder) -> None:
                 change.name,
                 ValueChange("tracker", False, True, key=url),
             )
+
+
+def forget_uncreated(client: Any, record: ChangeRecord) -> ChangeRecord:
+    """Drop the note of a category the change was to create and did not."""
+    if _CATEGORY_STAYS not in record.kept:
+        return record
+    wanted = {
+        value.after
+        for torrent in record.torrents
+        for value in torrent.changes
+        if value.kind == "category"
+    }
+    if not wanted or wanted & set(client.torrents_categories()):
+        return record
+    kept = tuple(note for note in record.kept if note != _CATEGORY_STAYS)
+    return replace(record, kept=kept)
 
 
 def keep_applied(client: Any, record: ChangeRecord) -> ChangeRecord | None:
