@@ -560,6 +560,20 @@ def preview_of(entry: JournalEntry, plan: UndoPlan) -> tuple[Said, ...]:
     return tuple(said)
 
 
+def left_behind(record: ChangeRecord, plan: UndoPlan) -> str:
+    """What an undo just carried out put back and left, empty when it put
+    everything back."""
+    left = len({one.hash for one in plan.left})
+    if not (record.kept or left or plan.gone):
+        return ""
+    said = [f"{plural(len(plan.changes), 'torrent')} put back"]
+    if left:
+        said.append(f"{counted(left)} left as is")
+    if plan.gone:
+        said.append(f"{counted(len(plan.gone))} no longer there")
+    return f"Partly undone: {', '.join(said)}"
+
+
 _CATEGORY_MOVES = "Restoring a category may move files"
 _CATEGORY_MOVES_END = "under Automatic Torrent Management."
 

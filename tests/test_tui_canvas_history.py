@@ -542,10 +542,14 @@ def _live() -> LiveClient:
     return client
 
 
-def _changed(client: LiveClient) -> None:
+def _changed(client: LiveClient, *, every: bool = False) -> None:
     """A change of category, really applied and so in the journal."""
     plan = plan_bulk_torrent_action(
-        client, "category_set", torrent_hash=_HASH, category="linux"
+        client,
+        "category_set",
+        torrent_hash=None if every else _HASH,
+        select_all=every,
+        category="linux",
     )
     record_and_apply(
         client,
@@ -557,15 +561,20 @@ def _changed(client: LiveClient) -> None:
     client.set_categories.clear()
 
 
-def _with_a_change(**fields: Any) -> tuple[LiveClient, Shell]:
-    client = _live()
-    _changed(client)
+def _on_the_history(client: LiveClient, **fields: Any) -> Shell:
+    """The History tab of `client`, with what its journal holds."""
     shell = shell_on(client, **fields)
     controller = shell.stage.controller
     controller.state.history = Reading(RecordedHistory())
     controller.apply_changes(controller.collect_changes())
     shell.press_key("5")
-    return client, shell
+    return shell
+
+
+def _with_a_change(**fields: Any) -> tuple[LiveClient, Shell]:
+    client = _live()
+    _changed(client)
+    return client, _on_the_history(client, **fields)
 
 
 def _press(shell: Shell, key: str) -> str:
@@ -605,9 +614,30 @@ def test_enter_puts_the_change_back_and_the_journal_says_so() -> None:
     changes = read_changes(instance_key(client))
     assert [entry.undone_at is not None for entry in changes] == [False, True]
     assert "Undone since." in image or "Undid a change" in image
+    assert "Undone: moved example-1.iso to linux" in image
     assert "u Undo" not in image.split("\n")[-1]
     _press(shell, "u")
     assert shell.stage.window is None
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_partial_undo_counts_what_was_put_back_and_left() -> None:
+    client = LiveClient(
+        [torrent(number, category="isos") for number in (1, 2, 3)],
+        categories={"isos": {"name": "isos"}, "linux": {"name": "linux"}},
+    )
+    client.host = HOST  # type: ignore[attr-defined]
+    _changed(client, every=True)
+    client.torrents[1]["category"] = "other"
+    del client.torrents[2]
+    shell = _on_the_history(client)
+
+    _press(shell, "u")
+    image = _press(shell, "enter")
+
+    said = "Partly undone: 1 torrent put back, 1 left as is, 1 no longer there"
+    assert said in image
+    assert "Undone:" not in image
 
 
 @pytest.mark.usefixtures("journal")
