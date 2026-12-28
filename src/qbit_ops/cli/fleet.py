@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import typer
 
@@ -31,7 +31,6 @@ from qbit_ops.config import (
     reading_instance,
     selected_instances,
 )
-from qbit_ops.history_store import history_path
 
 # Faults of the command line or the files: no instance would answer them.
 _FOR_EVERY_INSTANCE = (
@@ -128,29 +127,37 @@ def _refuse_unreadable(names: tuple[str, ...]) -> dict[str, QbitConfig]:
     return configs
 
 
-def _reached(config: QbitConfig) -> tuple[object, ...]:
-    """What tells one instance from another: its address, the user that
-    address names, and the login or the key. Compared, never shown."""
-    host = config.host
+def _place(host: str) -> tuple[object, ...]:
+    """Where `host` leads and the user it names, the same however it is
+    written. Compared, never shown: it may hold a password."""
+    text = host.strip()
     try:
-        user = urlsplit(host if "://" in host else f"http://{host}").username
-        address: object = history_path(host)
+        parts = urlsplit(text if "://" in text else f"http://{text}")
+        port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError:
-        user, address = None, host
-    return (address, user, config.api_key, config.username)
+        return (host,)
+    user = unquote(parts.username or "")
+    return (parts.scheme, parts.hostname, port, parts.path.rstrip("/"), user)
 
 
 def _refuse_twins(configs: dict[str, QbitConfig]) -> None:
     """Two names of one instance would send it the same change twice."""
-    seen: dict[tuple[object, ...], str] = {}
+    # By place: whether a key is used there, and which name used each
+    # credential first.
+    seen: dict[tuple[object, ...], tuple[bool, dict[str, str]]] = {}
     for name, config in configs.items():
-        first = seen.setdefault(_reached(config), name)
+        keyed = bool(config.api_key)
+        place_keyed, names = seen.setdefault(_place(config.host), (keyed, {}))
+        if keyed == place_keyed:
+            first = names.setdefault(config.api_key or config.username, name)
+        else:
+            # A login and a key at one place may be one account.
+            first = next(iter(names.values()))
         if first != name:
             error_boundary.fail_configuration(
                 ConfigError(
-                    f"{first} and {name} are one instance, at the same "
-                    "address with the same login or key: give --instance "
-                    "only one of them."
+                    f"{first} and {name} are at one address and may be one "
+                    "instance: give --instance only one of them."
                 )
             )
 

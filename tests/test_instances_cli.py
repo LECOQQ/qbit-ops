@@ -1160,21 +1160,8 @@ def test_one_key_under_two_names_is_not_changed_twice(
     assert "UNMISTAKABLE" not in result.output
 
 
-@pytest.mark.parametrize(
-    "setting",
-    [
-        "QBIT_BOX_HOST=http://main:1\n",  # another login
-        "QBIT_BOX_HOST=http://main:2\nQBIT_BOX_USER=main-user\n",
-        "QBIT_BOX_HOST=https://main:1\nQBIT_BOX_USER=main-user\n",
-        "QBIT_BOX_HOST=http://main:1/other\nQBIT_BOX_USER=main-user\n",
-        "QBIT_BOX_HOST=http://gate@main:1\nQBIT_BOX_USER=main-user\n",
-        "QBIT_BOX_HOST=http://main:1\nQBIT_BOX_USER=main-user\n"
-        "QBIT_BOX_API_KEY=qbt_UNMISTAKABLEKEY000000000001A\n",
-    ],
-)
-def test_two_instances_that_differ_are_both_changed(
-    runner: CliRunner, servers: _Servers, user_file: Path, setting: str
-) -> None:
+def _write_two_with(user_file: Path, setting: str) -> None:
+    """Write `_TWO`, the lines of `setting` in place of its own."""
     lines = {line.partition("=")[0]: line for line in setting.splitlines(True)}
     user_file.write_text(
         "".join(
@@ -1183,6 +1170,66 @@ def test_two_instances_that_differ_are_both_changed(
         )
         + "".join(lines.values())
     )
+
+
+_KEY = "qbt_UNMISTAKABLEKEY000000000001A"
+_OTHER_KEY = "qbt_UNMISTAKABLEKEY000000000002B"
+_SAME_LOGIN = "QBIT_BOX_USER=main-user\n"
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        # A login for one and a key for the other: maybe one account.
+        "QBIT_BOX_HOST=http://main:1\n"
+        + _SAME_LOGIN
+        + f"QBIT_BOX_API_KEY={_KEY}\n",
+        f"QBIT_BOX_HOST=http://main:1\nQBIT_MAIN_API_KEY={_KEY}\n",
+        # One key, whatever the logins left beside it.
+        "QBIT_BOX_HOST=http://main:1\n"
+        f"QBIT_MAIN_API_KEY={_KEY}\nQBIT_BOX_API_KEY={_KEY}\n",
+        # The default port, written or not.
+        "QBIT_MAIN_HOST=http://main\nQBIT_BOX_HOST=http://main:80\n"
+        + _SAME_LOGIN,
+        "QBIT_MAIN_HOST=https://main:443\nQBIT_BOX_HOST=https://MAIN/\n"
+        + _SAME_LOGIN,
+        # The user of the address, encoded or not.
+        "QBIT_MAIN_HOST=http://ga%74e@main:1\n"
+        "QBIT_BOX_HOST=http://gate@main:1\n" + _SAME_LOGIN,
+    ],
+)
+def test_two_names_that_may_be_one_instance_are_not_both_changed(
+    runner: CliRunner, servers: _Servers, user_file: Path, setting: str
+) -> None:
+    _write_two_with(user_file, setting)
+
+    result = runner.invoke(app, [*_DELETE, "--instance", "main,box"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert servers.asked == []
+    assert "UNMISTAKABLE" not in result.output
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "QBIT_BOX_HOST=http://main:1\n",  # another login
+        "QBIT_BOX_HOST=http://main:2\nQBIT_BOX_USER=main-user\n",
+        "QBIT_BOX_HOST=https://main:1\nQBIT_BOX_USER=main-user\n",
+        "QBIT_BOX_HOST=http://main:1/other\nQBIT_BOX_USER=main-user\n",
+        "QBIT_BOX_HOST=http://gate@main:1\nQBIT_BOX_USER=main-user\n",
+        # Two keys.
+        f"QBIT_BOX_HOST=http://main:1\nQBIT_MAIN_API_KEY={_KEY}\n"
+        f"QBIT_BOX_API_KEY={_OTHER_KEY}\n",
+        # The default port of another scheme.
+        "QBIT_MAIN_HOST=http://main\nQBIT_BOX_HOST=http://main:443\n"
+        + _SAME_LOGIN,
+    ],
+)
+def test_two_instances_that_differ_are_both_changed(
+    runner: CliRunner, servers: _Servers, user_file: Path, setting: str
+) -> None:
+    _write_two_with(user_file, setting)
     servers.by_host = dict.fromkeys(
         re.findall(r"_HOST=(\S+)", user_file.read_text()), servers.main
     )
