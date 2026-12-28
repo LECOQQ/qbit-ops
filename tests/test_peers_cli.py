@@ -294,6 +294,56 @@ def test_peers_nobody_could_read_are_a_failure(
     assert result.stdout == ""
 
 
+@pytest.mark.parametrize(("gone", "failed"), [(1, 2), (2, 1)])
+def test_a_torrent_gone_does_not_hide_that_none_was_read(
+    monkeypatch: pytest.MonkeyPatch, gone: int, failed: int
+) -> None:
+    client = _client(*[[_peer(up=1)]] * (gone + failed))
+    vanished = {_hash(number) for number in range(gone)}
+
+    def fail(*, torrent_hash: str) -> Any:
+        if torrent_hash in vanished:
+            raise NotFound404Error("gone")
+        raise InternalServerError500Error("one torrent")
+
+    monkeypatch.setattr(client, "sync_torrent_peers", fail)
+
+    result = _run(client, monkeypatch, "--format", "json")
+
+    assert result.exit_code != 0
+    assert result.stdout == ""
+
+
+def test_torrents_all_gone_are_no_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client([_peer(up=1)])
+    client.peers_error = NotFound404Error("gone")
+
+    assert _document(client, monkeypatch)["torrents"]["gone"] == 1
+
+
+@pytest.mark.parametrize("command", [("peers",), ("torrents", "stats")])
+@pytest.mark.parametrize("output_format", ["table", "csv"])
+def test_a_torrent_a_bound_cannot_judge_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+    command: tuple[str, ...],
+    output_format: str,
+) -> None:
+    client = _client([_peer()], [_peer()])
+    monkeypatch.setattr(error_boundary, "create_qbit_client", lambda: client)
+    arguments = [*command, "--ratio-max", "100", "--format", output_format]
+
+    silent = CliRunner().invoke(app, arguments)
+    client.torrents[1]["ratio"] = -1
+    said = CliRunner().invoke(app, arguments)
+
+    assert (silent.exit_code, said.exit_code) == (0, 0), said.output
+    assert silent.stderr == ""
+    assert said.stderr.count("\n") == 1
+    assert "ratio" in said.stderr
+
+
 def test_one_call_for_the_listing_and_one_per_torrent_exchanging() -> None:
     client = _client(*[[_peer()] for _ in range(5)])
     # Connected but moving nothing: not asked.

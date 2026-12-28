@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import json
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +21,11 @@ import qbittorrentapi
 
 from tests.compatibility._security_scan import scan_text
 from tests.integration._harness import RunningQbitContainer
-from tests.integration._seed import SeededCorpus
+from tests.integration._seed import SeededCorpus, _wait_for_state
+from tests.integration._torrent_corpus import (
+    build_complete_torrent,
+    write_payload_file,
+)
 
 _QBITTORRENT_API_VERSION = importlib.metadata.version("qbittorrent-api")
 
@@ -54,6 +59,13 @@ _VOLATILE_FIELD_SENTINEL = 0
 # is replaced by this fixed one.
 FREE_SPACE_FIELD = "free_space_on_disk"
 FREE_SPACE_SENTINEL = 1024**3
+
+# A captured peer list keeps no address of the disposable network: each
+# one is replaced by an address of this documentation range (RFC 5737).
+PEER_ADDRESS_PREFIX = "192.0.2."
+_PEER_LISTEN_PORT = 6881
+_PEER_TIMEOUT_SECONDS = 60.0
+_PEER_UPLOAD_LIMIT = 1024  # bytes per second
 
 
 class CaptureSecurityError(RuntimeError):
@@ -413,4 +425,125 @@ def capture_matrix_fixtures(
         matrix_id=matrix_entry.id,
         directory=directory,
         written_files=tuple(written),
+    )
+
+
+def with_documentation_addresses(
+    answer: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Replace every peer address of a `sync/torrentPeers` answer.
+
+    An address is both the key of a peer and its `ip`; `host_name`, a
+    name resolved from it, is dropped. Returns the new answer and the
+    names of the fields dropped.
+    """
+    peers: dict[str, Any] = {}
+    removed: set[str] = set()
+    for number, peer in enumerate(answer.get("peers", {}).values(), start=1):
+        address = f"{PEER_ADDRESS_PREFIX}{number}"
+        kept = {key: value for key, value in peer.items() if key != "host_name"}
+        removed |= set(peer) - set(kept)
+        peers[f"{address}:{kept['port']}"] = {**kept, "ip": address}
+    return {**answer, "peers": peers}, sorted(removed)
+
+
+def capture_peer_list(
+    container: RunningQbitContainer,
+    peer: RunningQbitContainer,
+    *,
+    target_address: str,
+) -> Path:
+    """Capture `sync/torrentPeers` while `container` downloads from `peer`.
+
+    `peer` holds the data, connects to `target_address` and sends slowly
+    enough for the transfer to last several seconds.
+    """
+    torrent = build_complete_torrent()
+    write_payload_file(torrent, peer.downloads_dir)
+    clients = []
+    for instance in (peer, container):
+        client = qbittorrentapi.Client(
+            host=instance.host,
+            username=instance.username,
+            password=instance.password,
+        )
+        client.auth_log_in()
+        # Anonymous mode, on in the harness's configuration, hides the
+        # client name a peer sends. TCP only: the connection over uTP
+        # drops between two containers.
+        client.app_set_preferences(
+            {"anonymous_mode": False, "bittorrent_protocol": 1}
+        )
+        client.torrents_add(
+            torrent_files=torrent.torrent_bytes,
+            save_path="/downloads",
+            use_auto_torrent_management=False,
+            upload_limit=_PEER_UPLOAD_LIMIT,
+        )
+        clients.append(client)
+        if instance is peer:
+            _wait_for_state(
+                client,
+                torrent.info_hash_hex,
+                acceptable_transient={
+                    "checkingResumeData",
+                    "checkingDL",
+                    "checkingUP",
+                    "queuedDL",
+                    "stalledDL",
+                },
+                final={"stalledUP", "uploading"},
+            )
+
+    seeder, target = clients
+    deadline = time.monotonic() + _PEER_TIMEOUT_SECONDS
+    seen: list[Any] = []
+    while True:
+        time.sleep(2)
+        seeder.torrents_add_peers(
+            torrent_hashes=torrent.info_hash_hex,
+            peers=f"{target_address}:{_PEER_LISTEN_PORT}",
+        )
+        answer: dict[str, Any] = json.loads(
+            json.dumps(
+                target.sync_torrent_peers(torrent_hash=torrent.info_hash_hex)
+            )
+        )
+        # A peer with a rate is past its handshake, which names it.
+        if any(
+            entry.get("dl_speed") for entry in answer.get("peers", {}).values()
+        ):
+            break
+        seen += [
+            (entry.get("client"), entry.get("flags"), entry.get("dl_speed"))
+            for entry in answer.get("peers", {}).values()
+        ]
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"no peer to capture, seen: {seen}")
+
+    payload, fields_removed = with_documentation_addresses(answer)
+    directory = CAPTURED_FIXTURES_ROOT / container.matrix_entry.id
+    directory.mkdir(parents=True, exist_ok=True)
+    return _write_fixture(
+        directory,
+        "sync_torrent_peers",
+        payload=payload,
+        description=(
+            "A real `sync_torrent_peers()` answer of a disposable instance "
+            "connected to a second one of the same version."
+        ),
+        container=container,
+        sanitization=(
+            "Every peer address is replaced by one of the documentation "
+            "range 192.0.2.0/24 (RFC 5737), in the keys and in `ip`; a "
+            "resolved host name is dropped."
+        ),
+        fields_removed=fields_removed,
+        fields_normalized=["ip"],
+        limitations=(
+            "One seeding qBittorrent peer over TCP, which opened the "
+            "connection: no country is resolved and no DHT, peer exchange or "
+            "local discovery flag appears. The rates, counters and progress "
+            "are those of the moment."
+        ),
     )
