@@ -19,7 +19,8 @@ from qbit_core.shared.parsers import format_byte_rate
 from qbit_ops import changes_store
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
 from qbit_ops.tui.canvas.app import CanvasApp
-from qbit_ops.tui.canvas.frame import width_of
+from qbit_ops.tui.canvas.chrome import BOTH_TABS
+from qbit_ops.tui.canvas.frame import Cell, width_of
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.pages.trackers_data import silent_since
@@ -608,7 +609,18 @@ def test_the_menu_says_each_entry_and_marks_danger(shell: Shell) -> None:
 
     off = next(line for line in lines if "Announce" in line)
     assert "Off" in off
-    assert any("! Remove" in line for line in lines)
+    assert not any("! Remove" in line for line in lines)
+    assert _cell(shell, "Remove").ink == shell.stage.palette.error
+    assert _cell(shell, "Replace").ink != shell.stage.palette.error
+
+
+def _cell(shell: Shell, said: str) -> Cell:
+    """The first cell of the first place the screen writes `said`."""
+    frame = shell.draw(120, 36)
+    for row, line in zip(frame.rows, frame.text().splitlines(), strict=True):
+        if said in line:
+            return row[line.index(said)]
+    raise AssertionError(f"not on screen: {said!r}")
 
 
 def test_a_letter_acts_and_closes_the_menu(shell: Shell) -> None:
@@ -681,7 +693,7 @@ def test_the_menu_of_a_tracker_offers_its_actions(shell: Shell) -> None:
         "Replace…",
         "Add a Second Tracker…",
         "Change Passkey…",
-        "! Remove…",
+        "Remove…",
         "Reannounce",
         "not yet",
     ):
@@ -748,9 +760,6 @@ def test_a_removal_is_chosen_before_it_is_confirmed() -> None:
     assert "Remove bravo.example?" in text
     assert "None of them has another tracker" in text
 
-    shell.press_key("enter")
-    assert client.removed_trackers == []
-
     shell.press_key("down")
     shell.press_key("enter")
 
@@ -766,11 +775,40 @@ def test_cancel_leaves_the_tracker_where_it_is() -> None:
 
     assert "Each one keeps another tracker" in _ask(shell, "a", "d")
 
+    shell.press_key("down")
     shell.press_key("up")
     shell.press_key("enter")
 
     assert client.removed_trackers == []
     assert shell.stage.window is None
+
+
+def test_cancel_is_chosen_beforehand_and_bold() -> None:
+    client = client_of()
+    shell = shell_with(client)
+    _ask(shell, "a", "d")
+
+    assert _cell(shell, "Cancel").bold
+    assert not _cell(shell, "Remove From 1 Torrent").bold
+    assert "! Remove" not in screen(shell)
+    shell.press_key("enter")
+
+    assert shell.stage.window is None
+    assert client.removed_trackers == []
+
+
+@pytest.mark.parametrize(
+    "keys", [("a",), ("r",), ("a", "d")], ids=["menu", "sheet", "removal"]
+)
+def test_the_foot_names_both_tabs_where_they_move(
+    keys: tuple[str, ...],
+) -> None:
+    shell = shell_with(client_of())
+    _ask(shell, *keys)
+
+    window = shell.stage.window
+    assert window is not None
+    assert BOTH_TABS in [hint.key for hint in window.hints() if hint]
 
 
 _KEYED = (

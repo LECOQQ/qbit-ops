@@ -29,7 +29,7 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
 )
 from qbit_core.features.undo import is_recordable_tracker
-from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
@@ -377,6 +377,14 @@ class _TrackerSheet(SheetWindow):
     def confirm(self) -> None:
         self._change.confirm()
 
+    def hints(self) -> Sequence[Hint | None]:
+        shown = list(super().hints())
+        # `tab` walks the fields as the arrows do.
+        if not self.frozen:
+            at = shown.index(Hint("↑↓", "Move")) + 1
+            shown.insert(at, Hint(BOTH_TABS, "Move"))
+        return shown
+
 
 class AddressSheet(_TrackerSheet):
     """Replace the address of a tracker, or add a second one next to it."""
@@ -579,7 +587,7 @@ class PasskeySheet(_TrackerSheet):
 
 
 class RemoveWindow(Window):
-    """Take a tracker off its torrents. Nothing is chosen beforehand."""
+    """Take a tracker off its torrents. "Cancel" is chosen beforehand."""
 
     width = 52
 
@@ -590,14 +598,14 @@ class RemoveWindow(Window):
         self._change = _Change(
             self, self._told, pause=0.0, forget=self._choose_again
         )
-        #: `True` on the removal, `False` on "Cancel", `None` on neither.
-        self.on_removal: bool | None = None
+        #: `True` on the removal, `False` on "Cancel", chosen beforehand.
+        self.on_removal = False
 
     def advance(self) -> None:
         self._change.advance(self._request)
 
     def _choose_again(self) -> None:
-        self.on_removal = None
+        self.on_removal = False
 
     def pace(self) -> float:
         return min(self._change.pace(), super().pace())
@@ -654,10 +662,7 @@ class RemoveWindow(Window):
         said = "The torrents and their files stay."
         frame.write_centred(x, y + 1, width, said, palette.soft)
         ink = palette.error if self._ready() else palette.faint
-        label = self._label()
-        if not self._change.again:
-            label = f"! {label}"
-        removing = self.on_removal is True
+        label, removing = self._label(), self.on_removal
         press = partial(self._press, removal=True)
         line = self._button(
             frame, x, y + 2, width, label, ink, removing, press, self._note()
@@ -669,7 +674,7 @@ class RemoveWindow(Window):
             width,
             "Close" if self._change.sending else "Cancel",
             palette.text,
-            self.on_removal is False,
+            not self.on_removal,
             partial(self._press, removal=False),
         )
         return self._draw_warnings(frame, x, line, width)
@@ -719,11 +724,10 @@ class RemoveWindow(Window):
     def hints(self) -> Sequence[Hint | None]:
         if self._change.sending:
             return (Hint("esc", "Close"),)
-        chosen = self.on_removal is False or (
-            self.on_removal is True and self._ready()
-        )
+        chosen = not self.on_removal or self._ready()
         return (
             Hint("↑↓", "Choose"),
+            Hint(BOTH_TABS, "Choose"),
             *([Hint("enter", "Confirm")] if chosen else ()),
             Hint("esc", "Cancel"),
         )
@@ -735,12 +739,8 @@ class RemoveWindow(Window):
         elif self._change.sending:
             pass
         elif key in ("up", "down", "tab", "shift+tab"):
-            first = key in ("down", "tab")
-            if self.on_removal is None:
-                self.on_removal = first
-            else:
-                self.on_removal = not self.on_removal
-        elif key == "enter" and self.on_removal is not None:
+            self.on_removal = not self.on_removal
+        elif key == "enter":
             self._press(removal=self.on_removal)
         return True
 
