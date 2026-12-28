@@ -39,6 +39,7 @@ from qbit_ops.config import (
     unused_credential_variables,
     without_settings_of_another_instance,
 )
+from tests.support import FakeQbitClient
 
 
 @pytest.fixture(autouse=True)
@@ -1077,6 +1078,13 @@ def test_a_project_env_that_is_read_still_outranks_after_a_first_load(
     assert MaskingKind.PROJECT_ENV_FILE in {s.kind for s in sources}
 
 
+def _without_ignored_lines(report: str) -> str:
+    """`doctor`'s JSON without the check naming the lines it does not read,
+    which names their files."""
+    checks = json.loads(report)["checks"]
+    return json.dumps([each for each in checks if each["code"] != "CFG005"])
+
+
 @pytest.mark.parametrize("exported", [False, True])
 def test_doctor_names_the_project_env_only_when_it_was_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exported: bool
@@ -1101,7 +1109,8 @@ def test_doctor_names_the_project_env_only_when_it_was_read(
         result = CliRunner().invoke(app, ["doctor", "--format", "json"])
 
     assert "Configuration loaded successfully" in result.stdout
-    assert (str(project / ".env") in result.stdout) is (not exported)
+    told = _without_ignored_lines(result.stdout)
+    assert (str(project / ".env") in told) is (not exported)
 
 
 def test_doctor_names_a_project_env_whose_values_stay_literal(
@@ -1131,8 +1140,9 @@ def test_doctor_names_a_project_env_whose_values_stay_literal(
 
     result = CliRunner().invoke(app, ["doctor", "--format", "json"])
 
-    assert str(project / ".env") in result.stdout
-    assert str(tmp_path / "config") not in result.stdout
+    told = _without_ignored_lines(result.stdout)
+    assert str(project / ".env") in told
+    assert str(tmp_path / "config") not in told
 
 
 def test_doctor_names_no_file_when_the_shell_supplied_every_value(
@@ -1160,7 +1170,7 @@ def test_doctor_names_no_file_when_the_shell_supplied_every_value(
     result = CliRunner().invoke(app, ["doctor", "--format", "json"])
 
     assert "Configuration loaded successfully." in result.stdout
-    assert ".env" not in result.stdout
+    assert ".env" not in _without_ignored_lines(result.stdout)
 
 
 @pytest.mark.parametrize("place", ["explicit", "user", "project"])
@@ -2581,3 +2591,225 @@ def _write_env_file(path: Path) -> None:
         ),
         encoding="utf-8",
     )
+
+
+# --- the settings lines that are not read ---------------------------------
+
+_MAIN = (
+    "QBIT_INSTANCES=main,box\n"
+    "QBIT_MAIN_HOST=http://main.invalid:1\n"
+    "QBIT_MAIN_API_KEY=UNMISTAKABLE-main\n"
+    "QBIT_BOX_HOST=http://box.invalid:2\n"
+    "QBIT_BOX_API_KEY=UNMISTAKABLE-box\n"
+)
+_ONE = (
+    "QBIT_HOST=http://one.invalid:1\n"
+    "QBIT_USER=someone\n"
+    "QBIT_PASSWORD=UNMISTAKABLE-one\n"
+)
+
+
+def _two_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user: str, folder: str
+) -> tuple[Path, Path]:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    cwd = tmp_path / "cwd"
+    cwd.mkdir(exist_ok=True)
+    monkeypatch.chdir(cwd)
+    user_file = get_user_env_file()
+    user_file.parent.mkdir(parents=True, exist_ok=True)
+    user_file.write_text(user, encoding="utf-8")
+    (cwd / ".env").write_text(folder, encoding="utf-8")
+    return user_file, cwd / ".env"
+
+
+@pytest.mark.parametrize(
+    ("user", "folder", "shell", "expected"),
+    [
+        pytest.param(_ONE, "", {}, set(), id="all read"),
+        pytest.param(_MAIN, "", {}, set(), id="another listed instance"),
+        pytest.param(
+            _MAIN,
+            "QBIT_HOST=http://folder.invalid:3\n",
+            {},
+            {
+                (
+                    "QBIT_HOST",
+                    "folder",
+                    "the instance read, main, reads QBIT_MAIN_HOST",
+                )
+            },
+            id="folder file under a named default",
+        ),
+        pytest.param(
+            _ONE + "QBIT_DEFAULT_HOST=http://orphan.invalid:4\n"
+            "QBIT_GHOST_API_KEY=UNMISTAKABLE-ghost\n",
+            "",
+            {},
+            {
+                (name, "user", "the instance read, default, reads QBIT_HOST")
+                for name in ("QBIT_DEFAULT_HOST", "QBIT_GHOST_API_KEY")
+            },
+            id="instance nobody lists",
+        ),
+        pytest.param(
+            _ONE,
+            "QBIT_INSTANCES=default,x\n"
+            "QBIT_PASSWORD_COMMAND=UNMISTAKABLE-run\n"
+            "QBIT_OPS_ENV_FILE=/nowhere\n",
+            {},
+            {
+                (
+                    "QBIT_INSTANCES",
+                    "folder",
+                    "the .env of the current directory cannot set it",
+                ),
+                (
+                    "QBIT_PASSWORD_COMMAND",
+                    "folder",
+                    "no command is run from the .env of the current directory",
+                ),
+                (
+                    "QBIT_OPS_ENV_FILE",
+                    "folder",
+                    "no file may choose which file is read",
+                ),
+            },
+            id="what a folder file cannot set",
+        ),
+        pytest.param(
+            _ONE,
+            "QBIT_HOST=http://folder.invalid:3\n",
+            {},
+            {
+                (name, "user", "the connection is read from {folder}")
+                for name in ("QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+            },
+            id="folder file claims the connection",
+        ),
+        pytest.param(
+            _ONE,
+            "",
+            {"QBIT_HOST": "http://shell.invalid:5"},
+            {
+                (
+                    "QBIT_HOST",
+                    "user",
+                    "the shell sets it, and what the shell sets wins over a "
+                    "file",
+                ),
+                *(
+                    (
+                        name,
+                        "user",
+                        "the file's QBIT_HOST does not name the exported "
+                        "instance",
+                    )
+                    for name in ("QBIT_USER", "QBIT_PASSWORD")
+                ),
+            },
+            id="shell names another host",
+        ),
+        pytest.param(
+            "QBIT_HOST=http://one.invalid:1\n"
+            "QBIT_API_KEY=UNMISTAKABLE-key\n",
+            "",
+            {"QBIT_USER": "someone"},
+            {
+                (
+                    "QBIT_API_KEY",
+                    "user",
+                    "the shell provides a login, which wins over a key",
+                )
+            },
+            id="half a login in the shell",
+        ),
+        pytest.param(
+            _ONE + 'QBIT_API_KEY="UNMISTAKABLE-open\n',
+            "",
+            {},
+            {("QBIT_API_KEY", "user", "its line cannot be read")},
+            id="unread line",
+        ),
+    ],
+)
+def test_connection_list_says_each_settings_line_it_ignores(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    user: str,
+    folder: str,
+    shell: dict[str, str],
+    expected: set[tuple[str, str, str]],
+) -> None:
+    for name, value in shell.items():
+        monkeypatch.setenv(name, value)
+    user_file, folder_file = _two_files(tmp_path, monkeypatch, user, folder)
+
+    result = CliRunner().invoke(app, ["connection", "list", "--format", "json"])
+
+    assert result.exit_code == 0, result.output
+    assert "UNMISTAKABLE" not in result.stdout + result.stderr
+    where = {str(user_file): "user", str(folder_file): "folder"}
+    assert {
+        (line["variable"], where[line["file"]], line["reason"])
+        for line in json.loads(result.stdout)["ignored_lines"]
+    } == {
+        (name, place, reason.format(folder=folder_file))
+        for name, place, reason in expected
+    }
+
+
+def test_connection_list_shows_the_ignored_lines_in_a_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", "300")
+    _two_files(tmp_path, monkeypatch, _ONE + "QBIT_GHOST_HOST=x\n", "")
+
+    result = CliRunner().invoke(app, ["connection", "list"])
+
+    assert result.exit_code == 0, result.output
+    assert "QBIT_GHOST_HOST" in result.stdout
+    assert "UNMISTAKABLE" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("user", "folder", "named"),
+    [
+        # What the files put in the environment on the way is not the shell's.
+        (_ONE + "QBIT_GHOST_HOST=x\n", "", ["QBIT_GHOST_HOST"]),
+        (_ONE, "", []),
+        # Named as written, not as the instance read would call it.
+        (_MAIN, "QBIT_HOST=http://folder.invalid:3\n", ["QBIT_HOST"]),
+    ],
+)
+def test_doctor_says_each_settings_line_it_ignores(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    user: str,
+    folder: str,
+    named: list[str],
+) -> None:
+    _two_files(tmp_path, monkeypatch, user, folder)
+    monkeypatch.setattr(
+        app_services,
+        "_create_qbit_client",
+        lambda *_, **__: FakeQbitClient(),
+    )
+
+    result = CliRunner().invoke(app, ["doctor", "--format", "json"])
+
+    assert "UNMISTAKABLE" not in result.stdout + result.stderr
+    checks = json.loads(result.stdout)["checks"]
+    told = [check for check in checks if check["code"] == "CFG005"]
+    if not named:
+        assert told == []
+        return
+    (check,) = told
+    assert check["status"] == "pass"
+    assert check["message"].count(" in ") == len(named)
+    for name in named:
+        assert f"{name} in " in check["message"]
+    sections = [each["section"] for each in checks]
+    at = checks.index(check)
+    assert set(sections[: at + 1]) == {"configuration"}
+    assert "configuration" not in sections[at + 1 :]

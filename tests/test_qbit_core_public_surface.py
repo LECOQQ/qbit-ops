@@ -70,7 +70,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.features.doctor": """
         CheckStatus ConnectionOutcome DoctorCheck DoctorReport
         collect_doctor_report doctor_exit_code doctor_report_to_csv_rows
-        doctor_report_to_json_dict
+        doctor_report_to_json_dict with_ignored_lines
     """,
     "qbit_core.features.explain": """
         Evidence ExplanationFinding ExplanationReport ExplanationSeverity

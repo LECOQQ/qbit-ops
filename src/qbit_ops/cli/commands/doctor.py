@@ -11,6 +11,7 @@ from qbit_core.features.doctor import (
     DoctorReport,
     collect_doctor_report,
     doctor_exit_code,
+    with_ignored_lines,
 )
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.help_text import with_examples
@@ -22,6 +23,7 @@ from qbit_ops.config import (
     MissingVariablesError,
     QbitConfig,
     describe_connection_config_source,
+    describe_ignored_lines,
     describe_password_source,
     unused_credential_variables,
     with_password,
@@ -70,7 +72,7 @@ def _collect_doctor_report() -> DoctorReport:
         or isinstance(config_error, MissingVariablesError)
         else str(config_error)
     )
-    return with_cli_remediations(
+    report = with_cli_remediations(
         collect_doctor_report(
             config=config,
             config_error=config_error,
@@ -83,6 +85,17 @@ def _collect_doctor_report() -> DoctorReport:
         ),
         explained=explained,
     )
+    # Added last: each line says the variable it is about, not the one of
+    # the instance read.
+    return with_ignored_lines(report, _ignored_lines())
+
+
+def _ignored_lines() -> list[str]:
+    try:
+        lines = describe_ignored_lines()
+    except ConfigError:
+        return []  # CFG001 already says what is wrong
+    return [f"{line.variable} in {line.file}: {line.reason}" for line in lines]
 
 
 def register(app: typer.Typer) -> None:
