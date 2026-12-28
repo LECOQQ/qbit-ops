@@ -681,10 +681,12 @@ def _journal(shell: Shell) -> list[str]:
 
 
 def _ask(shell: Shell, *keys: str, paste: str = "") -> str:
-    """The keys, the paste, the pause, then what shows."""
+    """The keys, each once what the one before asked for is there, the
+    paste, the pause, then what shows."""
     screen(shell)
     for key in keys:
         shell.press_key(key)
+        wait(shell, 1)
     if paste:
         shell.paste(paste)
     wait(shell, 1)
@@ -1220,6 +1222,23 @@ def test_a_removal_that_grew_is_chosen_again() -> None:
     wait(shell, 1)
 
     assert client.removed_trackers == []
+
+
+def test_a_removal_chosen_before_the_preview_is_chosen_again() -> None:
+    client = client_of()
+    shell = shell_with(client)
+    screen(shell)
+    for key in ("a", "d", "down", "enter"):
+        shell.press_key(key)
+    assert "Reading the library…" in screen(shell)
+    wait(shell, 1)
+    assert "Remove From 1 Torrent" in screen(shell)
+
+    # The `enter` still held falls on the preview just arrived.
+    shell.press_key("enter")
+
+    assert client.removed_trackers == []
+    assert shell.stage.window is None
 
 
 def test_a_removal_tried_again_is_chosen_again() -> None:

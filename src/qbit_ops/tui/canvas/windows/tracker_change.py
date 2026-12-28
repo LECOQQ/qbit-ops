@@ -63,7 +63,8 @@ class _Change:
         self._window = window
         self._told = told
         self._pause = pause
-        #: Called when the preview a choice was made on is no longer it.
+        #: Called when a choice made so far was not made on what shows now:
+        #: the preview changed, or it has only just arrived.
         self._forget = forget
         self.asked: TrackerChange | None = None
         self.shown: FreshTrackerPlan | None = None
@@ -143,6 +144,8 @@ class _Change:
         error: Exception | None,
     ) -> None:
         self.shown, self._ask_at = shown, float("inf")
+        if shown is not None:
+            self._forget()
         if error is not None:
             self.refusal = _sentence(_said(error, change))
             # What was badly asked stays so until it is changed.
