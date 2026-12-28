@@ -38,7 +38,7 @@ from qbit_ops.tui.canvas.chrome import BOTH_TABS
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance, run_now
-from qbit_ops.tui.canvas.windows import instances
+from qbit_ops.tui.canvas.windows import connection, instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
@@ -2295,10 +2295,177 @@ async def test_the_session_takes_the_settings_of_the_file_it_saved(
                 await pilot.press("o", "e", "down", "2", "enter")
             await _until(pilot, lambda: app.shell.stage.window is None)
 
-            # One variable at a time: a failure must not print them all.
-            assert os.environ.get("HTTP_PROXY") is None
-            assert os.environ.get("REQUESTS_CA_BUNDLE") == bundle
-            assert os.environ.get("HTTPS_PROXY") == "http://shell.invalid:3128"
+            # Read first: a failure must not print the environment.
+            in_use = [
+                os.environ.get(name)
+                for name in (
+                    "HTTP_PROXY",
+                    "REQUESTS_CA_BUNDLE",
+                    "HTTPS_PROXY",
+                )
+            ]
+            assert in_use == [None, bundle, "http://shell.invalid:3128"]
     finally:
         attic.close()
+        _forget_project_env_history()
+
+
+def _without_shared_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in (
+        "HTTP_PROXY",
+        "http_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "REQUESTS_CA_BUNDLE",
+    ):
+        # Recorded, so that what a load leaves is taken back.
+        monkeypatch.setenv(variable, "")
+        monkeypatch.delenv(variable)
+
+
+def _answers_a_refresh(server: _FakeQbit) -> None:
+    """Answer what one refresh asks, so that the connection stays."""
+    for read, answered in (
+        ("transfer/info", b'{"dl_info_speed":0,"up_info_speed":0}'),
+        ("sync/maindata", b'{"rid":1}'),
+        ("torrents/info", b"[]"),
+    ):
+        for method in ("GET", "POST"):
+            server.answers[method, f"/api/v2/{read}"] = (200, answered)
+
+
+def _saves_of(monkeypatch: pytest.MonkeyPatch) -> list[Saved]:
+    saves: list[Saved] = []
+    real = connection.save_tried
+
+    def save(*args: Any, **kwargs: Any) -> Saved:
+        saves.append(real(*args, **kwargs))
+        return saves[-1]
+
+    monkeypatch.setattr(connection, "save_tried", save)
+    return saves
+
+
+async def test_a_connection_of_the_shell_takes_nothing_of_a_file_left_aside(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _without_shared_settings(monkeypatch)
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    # The shell names `server`, the file another one, behind a proxy.
+    monkeypatch.setenv("QBIT_HOST", _address(server))
+    monkeypatch.setenv("QBIT_USER", "admin")
+    monkeypatch.setenv("QBIT_PASSWORD", PASSWORD)
+    proxy, attic = _FakeQbit(), _FakeQbit()
+    # So the connection of the shell keeps its session.
+    _answers_a_refresh(server)
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        "QBIT_HOST=http://other.invalid:8080\n"
+        "QBIT_USER=admin\n"
+        f"QBIT_PASSWORD={PASSWORD}\n"
+        f"HTTP_PROXY={_address(proxy)}\n"
+        f"REQUESTS_CA_BUNDLE={target.parent / 'bundle.pem'}\n"
+    )
+    target.chmod(0o600)
+    saves = _saves_of(monkeypatch)
+    try:
+        # As the command does before the canvas opens.
+        config.load_qbit_config()
+        app = CanvasApp(host=HOST, refresh_interval=60.0)
+        async with app.run_test(size=SIZE) as pilot:
+            await _until(pilot, lambda: app.instances.value is not None)
+            # Signed in, with a session that could be sent again.
+            await _until(
+                pilot,
+                lambda: (
+                    app.controller.state.connection is ConnectionState.CONNECTED
+                ),
+            )
+            await pilot.press("o", "+")
+            app.canvas.post_message(events.Paste(_address(attic)))
+            await pilot.press("down", "a", "t", "t", "i", "c")
+            await pilot.press("down", "down", "down")
+            app.canvas.post_message(events.Paste(PASSWORD))
+            await pilot.press("enter")
+            await _until(pilot, lambda: app.shell.stage.window is None)
+            # Read first: a failure must not print the environment.
+            in_use = [
+                os.environ.get(name)
+                for name in ("HTTP_PROXY", "REQUESTS_CA_BUNDLE")
+            ]
+            answered = len(server.requests)
+
+            app.show_instance("default")
+
+            # What the proxy is asked for the server of the shell; the try
+            # of `attic` went through it for `attic` alone.
+            def proxied() -> list[tuple[str, str]]:
+                return [
+                    request
+                    for request in proxy.requests
+                    if request[1].startswith(_address(server))
+                ]
+
+            await _until(
+                pilot,
+                lambda: len(server.requests) > answered or bool(proxied()),
+            )
+            assert not proxied()
+            assert in_use == [None, None]
+            # The save says those settings wait.
+            assert saves[0].warnings
+    finally:
+        proxy.close()
+        attic.close()
+        _forget_project_env_history()
+
+
+@pytest.mark.parametrize(
+    "exported, shared",
+    [("http://nas.invalid:8080", False), ("http://old.invalid:8080", True)],
+    ids=["left aside for another", "read by all"],
+)
+async def test_a_save_takes_the_settings_every_instance_reads(
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+    exported: str,
+    shared: bool,
+) -> None:
+    _without_shared_settings(monkeypatch)
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    monkeypatch.setenv("QBIT_NAS_HOST", exported)
+    _saved_home(target, _address(server))
+    connections = target.read_text().replace(
+        "INSTANCES=home", "INSTANCES=home,nas"
+    )
+    connections += (
+        "QBIT_NAS_HOST=http://old.invalid:8080\n"
+        "QBIT_NAS_USER=admin\n"
+        f"QBIT_NAS_PASSWORD={PASSWORD}\n"
+    )
+    target.write_text(connections)
+    _forget_project_env_history()
+    config.select_instance("home")
+    saves = _saves_of(monkeypatch)
+    proxy = _FakeQbit()
+    try:
+        config.load_qbit_config()
+        app = _saving_app([], _other_library())
+        async with app.run_test(size=SIZE) as pilot:
+            await _until(pilot, lambda: app.instances.value is not None)
+            # A proxy is written by hand, then `home` saved from the canvas.
+            target.write_text(
+                f"{connections}HTTP_PROXY={_address(proxy)}\n"
+            )
+            await pilot.press("o", "o", "e", "enter")
+            await _until(pilot, lambda: bool(saves))
+
+            taken = _address(proxy) if shared else None
+            # Read first: a failure must not print the environment.
+            in_use = os.environ.get("HTTP_PROXY")
+            assert in_use == taken
+            assert bool(saves[0].warnings) is not shared
+    finally:
+        proxy.close()
         _forget_project_env_history()
