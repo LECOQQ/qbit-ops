@@ -151,6 +151,9 @@ class Query:
     filters: tuple[tuple[TorrentFilter, ...], ...] = ()
     #: Filters written and not understood. They hide nothing.
     ignored: tuple[str, ...] = ()
+    #: Filters whose values start names of the library without being one:
+    #: the command would take them as whole names.
+    prefixed: tuple[str, ...] = ()
 
     @property
     def needs_trackers(self) -> bool:
@@ -204,19 +207,20 @@ def parse_query(
     now: datetime,
     tracker_host: Callable[[str], str],
 ) -> Query:
-    """`known` holds the values the library has for `category`, `tag`,
-    `tracker` and `folder`: a value still being typed stands for those it
-    starts. An exclusion is taken whole. `tracker_host` reduces a tracker
-    value as the command does, and raises `InvalidInputError` for one it
-    cannot read."""
+    """`known` holds the values the library has for `category`, `tag` and
+    `tracker`: a value still being typed stands for those it starts, and
+    `Query.prefixed` says it. A folder and an exclusion are taken whole.
+    `tracker_host` reduces a tracker value as the command does, and raises
+    `InvalidInputError` for one it cannot read."""
     words: list[str] = []
     filters: list[tuple[TorrentFilter, ...]] = []
     ignored: list[str] = []
+    prefixed: list[str] = []
     for token in tokens(text):
         if not token.key:
             words.append(token.value)
         elif token.value:
-            read = _read(token, known, now, tracker_host)
+            read = _read(token, known, now, tracker_host, prefixed)
             if read:
                 filters.append(read)
             elif token.key == "tracker":
@@ -224,7 +228,7 @@ def parse_query(
                 ignored.append(f"{'-' if token.excluded else ''}tracker:…")
             else:
                 ignored.append(token.text)
-    return Query(tuple(words), tuple(filters), tuple(ignored))
+    return Query(tuple(words), tuple(filters), tuple(ignored), tuple(prefixed))
 
 
 def _read(
@@ -232,6 +236,7 @@ def _read(
     known: Mapping[str, Sequence[str]],
     now: datetime,
     tracker_host: Callable[[str], str],
+    prefixed: list[str],
 ) -> tuple[TorrentFilter, ...]:
     """The alternatives of one filter, none when it says nothing yet."""
     key, value, excluded = token.key, token.value, token.excluded
@@ -239,7 +244,7 @@ def _read(
         return _read_bound(key, value, now)
     if key in _BOOLEANS or key in ("name", "pattern"):
         return _read_single(key, value, excluded)
-    return _read_listed(key, value, excluded, known, tracker_host)
+    return _read_listed(key, value, excluded, known, tracker_host, prefixed)
 
 
 def _read_single(
@@ -273,16 +278,21 @@ def _read_listed(
     excluded: bool,
     known: Mapping[str, Sequence[str]],
     tracker_host: Callable[[str], str],
+    prefixed: list[str],
 ) -> tuple[TorrentFilter, ...]:
     """The keys that take several values, comma-separated."""
     values = split_values(value)
-    if not excluded:
+    # A folder is never completed: `/x` must not reach `/x-old`, and the
+    # command stops at the path boundary.
+    if not excluded and key != "folder":
         choices = STATES if key == "state" else known.get(key, ())
         whole = tuple(choices)
         if key == "tracker":
             # A host typed without its port is whole, not the start of one.
             whole += tuple(one.rsplit(":", 1)[0] for one in choices)
-        values = _completed(values, choices, whole)
+        values, started = _completed(values, choices, whole)
+        if started:
+            prefixed.append(written(key, *started))
     if key == "tracker":
         return _read_trackers(values, excluded, tracker_host)
     if not values:
@@ -307,9 +317,12 @@ def _read_listed(
 
 def _completed(
     values: Sequence[str], choices: Sequence[str], whole: Sequence[str]
-) -> tuple[str, ...]:
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The values, each one still being typed replaced by the choices it
+    starts, and those so replaced."""
     exact = {one.casefold() for one in whole}
     found: list[str] = []
+    started: list[str] = []
     for value in values:
         folded = value.casefold()
         if folded in exact:
@@ -317,7 +330,9 @@ def _completed(
             continue
         starting = [o for o in choices if o.casefold().startswith(folded)]
         found += starting or [value]
-    return tuple(found)
+        if starting:
+            started.append(value)
+    return tuple(found), tuple(started)
 
 
 def _read_states(

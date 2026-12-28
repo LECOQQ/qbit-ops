@@ -360,11 +360,14 @@ class TorrentsPage(Page):
         """What the search does not do, empty when it does all it says."""
         if self._refused:
             return "! Too long: not applied"
-        if self._query.ignored:
-            return visible(f"! Not understood: {' '.join(self._query.ignored)}")
-        if self._query.needs_trackers and self._trackers is None:
-            return "! Trackers not read yet"
-        return ""
+        query, said = self._query, []
+        if query.ignored:
+            said.append(f"! Not understood: {' '.join(query.ignored)}")
+        if query.needs_trackers and self._trackers is None:
+            said.append("! Trackers not read yet")
+        if query.prefixed:
+            said.append(f"Starts with: {' '.join(query.prefixed)}")
+        return visible("  ".join(said))
 
     def values(self, key: str) -> Sequence[str]:
         return self._values().get(key, ())
@@ -447,14 +450,15 @@ class TorrentsPage(Page):
     def _draw_left_out(self, frame: Frame, y: int, narrow: bool) -> None:
         """What the search does not do, else what to do with what it
         keeps."""
-        palette, said = frame.palette, self.notice
+        palette, said, x = frame.palette, self.notice, 3
         if said:
-            said = clipped(said, frame.width // 2)
-            frame.write(3, y, f" {said} ", palette.warning)
-            return
+            shown = clipped(said, frame.width // 2)
+            x = frame.write(3, y, f" {shown} ", palette.warning)
+            if said.startswith("!"):
+                return
         filtered = (self._text or self._view) and self._torrents
         if filtered and not self.selected and not narrow:
-            x = frame.write(3, y, " ctrl a ", palette.text, bold=True)
+            x = frame.write(x, y, " ctrl a ", palette.text, bold=True)
             said = f"Select These {counted(len(self._torrents))} "
             frame.write(x, y, said, palette.faint)
 

@@ -489,6 +489,17 @@ def test_a_filter_narrows_the_list_and_what_a_refresh_brings() -> None:
     assert sorted(_listed(shell)) == [1, 4]
 
 
+def test_the_screen_says_a_value_only_starts_a_name() -> None:
+    shell, _ = _sorted_out()
+
+    _type(shell, "/category:fil")
+    assert "Starts with: category:fil" in screen(shell)
+    assert "Select These" in screen(shell)
+
+    _type(shell, "ms")
+    assert "Starts with" not in screen(shell)
+
+
 def test_a_filter_not_understood_is_said_and_hides_nothing() -> None:
     shell, _ = _sorted_out()
 

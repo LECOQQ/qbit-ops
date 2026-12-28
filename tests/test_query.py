@@ -164,6 +164,35 @@ def test_a_host_written_without_its_port_is_whole() -> None:
     assert query.filters == ((TorrentFilter(trackers=("beta.test",)),),)
 
 
+def test_a_folder_is_never_the_start_of_another_name() -> None:
+    query = parse_query(
+        "folder:/x",
+        known={"folder": ("/x-old",)},
+        now=NOW,
+        tracker_host=normalize_tracker_host,
+    )
+
+    assert not query.matches(
+        _torrent(save_path="/x-old"), has_host=None, unregistered=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "started"),
+    [
+        ("category:fil", ("category:fil",)),
+        ("category:films", ()),
+        ("-category:fil", ()),
+        ("tag:ke,new", ("tag:ke",)),
+        ("tracker:alpha", ("tracker:alpha",)),
+    ],
+)
+def test_a_value_that_only_starts_a_name_is_told(
+    text: str, started: tuple[str, ...]
+) -> None:
+    assert _read(text).prefixed == started
+
+
 def test_every_key_is_read() -> None:
     values = {"private": "yes", "done": "yes", "state": "seeding"}
     bounded = ("size", "ratio", "seeds", "progress", "sent", "wasted")
