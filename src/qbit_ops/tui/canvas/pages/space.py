@@ -1,5 +1,6 @@
-"""The Space page: the folders as tabs, every torrent as large as what it
-holds on disk, and what deleting the one under the cursor would free."""
+"""The Space page: the folders as tabs, every torrent as large as its size,
+full for what is on disk, and what deleting the one under the cursor would
+free."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
 from qbit_ops.tui.canvas.mosaic import Tile
 from qbit_ops.tui.canvas.pages.space_data import (
     LEGEND,
+    UNREAD,
     Addition,
     Block,
     Card,
@@ -24,6 +26,7 @@ from qbit_ops.tui.canvas.pages.space_data import (
     Tone,
     addition,
     card,
+    filled,
     first_block,
     folders_of,
     kind_of,
@@ -42,8 +45,8 @@ from qbit_ops.tui.formatting import visible
 
 #: The first row of the map, and the rows the page keeps around it.
 _TOP, _AROUND = 6, 18
-#: Every dot of a cell, or one in two.
-_FULL, _SPARSE = 0xFF, 0x01 | 0x10 | 0x04 | 0x80
+#: Every dot of a cell, one in two, or one in four.
+_FULL, _SPARSE, _THIN = 0xFF, 0x01 | 0x10 | 0x04 | 0x80, 0x02 | 0x20
 #: The dots of a cell's right column and bottom row, left empty between
 #: two blocks.
 _RIGHT, _BOTTOM = 0x08 | 0x10 | 0x20 | 0x80, 0x40 | 0x80
@@ -83,6 +86,8 @@ class SpacePage(Page):
         self._read: tuple[object, ...] = ()
         self._kinds: list[Kind] = []
         self._legend: list[tuple[Kind, str]] = []
+        #: A block of the map does not say what it holds on disk.
+        self._unread = False
         self._marked: tuple[object, ...] = ()
         self._target: tuple[str, ...] = ()
         self._aimed: tuple[object, ...] = ()
@@ -148,7 +153,7 @@ class SpacePage(Page):
         self._marked = marked
         self._kinds = []
         sums: dict[Kind, int] = {}
-        unread: set[Kind] = set()
+        short: set[Kind] = set()
         for block in self._plan.blocks:
             kinds, unsized = [], []
             for torrent in block.torrents:
@@ -157,10 +162,10 @@ class SpacePage(Page):
                     continue
                 kind = kind_of(snapshot, library.silent, library.unregistered)
                 kinds.append(kind)
-                if torrent.on_disk is None:
-                    unread.add(kind)
+                if torrent.size is None:
+                    short.add(kind)
                     unsized.append(kind)
-                sums[kind] = sums.get(kind, 0) + (torrent.on_disk or 0)
+                sums[kind] = sums.get(kind, 0) + (torrent.size or 0)
             # The small ones stay quiet together; those of unknown size are
             # drawn nowhere else, so their block says their state.
             shown = unsized if block.rest else kinds
@@ -169,13 +174,14 @@ class SpacePage(Page):
             (
                 kind,
                 measured(
-                    sums[kind] if sums[kind] or kind not in unread else None,
-                    kind in unread,
+                    sums[kind] if sums[kind] or kind not in short else None,
+                    kind in short,
                 ),
             )
             for kind in Kind
             if kind in sums
         ]
+        self._unread = any(block.unread for block in self._plan.blocks)
 
     def wants_freed(self) -> tuple[str, ...]:
         if self._library is None:
@@ -226,9 +232,10 @@ class SpacePage(Page):
         assert usage is not None
         for column in range(frame.width):
             frame.put(column, 4, "─", palette.rule)
-        tabs = [("Whole Disk", measured(usage.on_disk, usage.on_disk_unknown))]
+        unknown = sum(folder.unknown for folder in self._folders)
+        tabs = [("Whole Disk", measured(usage.size, unknown))]
         tabs += [
-            (folder.label, measured(folder.on_disk, folder.unknown))
+            (folder.label, measured(folder.size, folder.unknown))
             for folder in self._folders
         ]
         widths = [max(width_of(name), width_of(size)) for name, size in tabs]
@@ -316,6 +323,10 @@ class SpacePage(Page):
                     frame, block, shared.get(name or "", ""), moi
                 )
                 said_here = said_here or (moi and said)
+            if block.unread:
+                # A name leaves the first row free.
+                mark = block.tile.x + max(0, block.tile.width - 2)
+                frame.write(mark, block.tile.y, UNREAD[0], bold=True)
             if chosen:
                 frame.write(block.tile.x, block.tile.y, "✓", bold=True)
             x, y, width, height = block.tile
@@ -377,10 +388,18 @@ class SpacePage(Page):
             part = 0.85 if moi and small else 0.55
             colour = mix(colour, palette.text, part)
         full = _SPARSE if block.rest or kind is Kind.STOPPED else _FULL
+        # What is not on disk yet is drawn with fewer dots, and dimmer.
+        done = filled(block, width)
+        if done is None:
+            full, done = _SPARSE, width
+        hollow = _SPARSE if full == _FULL else _THIN
+        dimmed = mix(palette.background, colour, 0.55)
         rounded = width >= 3 and height >= 2
         for line in range(height):
             for column in range(width):
-                bits = full
+                bits, ink = full, colour
+                if column >= done:
+                    bits, ink = hollow, dimmed
                 edge = column in (0, width - 1)
                 if column == width - 1:
                     bits &= ~_RIGHT
@@ -390,7 +409,7 @@ class SpacePage(Page):
                     bits &= ~0x01
                 if rounded and edge and line == height - 1:
                     bits &= ~0x04
-                frame.put(x + column, y + line, dots(bits), colour)
+                frame.put(x + column, y + line, dots(bits), ink)
 
     def _draw_name(
         self, frame: Frame, block: Block, shared: str, moi: bool
@@ -402,7 +421,7 @@ class SpacePage(Page):
         if block.rest:
             count = counted(len(block.torrents))
             name = f"{count} smaller"
-            if block.on_disk is None:
+            if block.size is None:
                 name = f"{count} of unknown size"
         else:
             name = visible(block.torrents[0].name)
@@ -421,7 +440,7 @@ class SpacePage(Page):
             return False
         palette = frame.palette
         shown = [(line, palette.text) for line in lines]
-        size = measured(block.on_disk, block.unknown)
+        size = measured(block.size, block.unknown)
         if len(lines) < place and width_of(size) <= width - 2 - 2 * margin:
             shown.append((size, palette.soft))
         top = y + (height - len(shown)) // 2
@@ -441,7 +460,7 @@ class SpacePage(Page):
             name = plural(len(block.torrents), "smaller torrent")
         else:
             name = clipped(visible(block.torrents[0].name), 40)
-        size = measured(block.on_disk, block.unknown)
+        size = measured(block.size, block.unknown)
         length = width_of(name) + width_of(size) + 4
         x = max(2, min(x - 1, frame.width - 2 - length))
         y = y - 1 if y - 1 > _TOP else y + height
@@ -460,8 +479,10 @@ class SpacePage(Page):
         }
         minor = (Kind.QUIET, Kind.STOPPED)
 
+        unread = len(UNREAD[1]) + 5 if self._unread else 0
+
         def length(sized: tuple[Kind, ...]) -> int:
-            return sum(
+            return unread + sum(
                 len(LEGEND[kind][1])
                 + 5
                 + (width_of(size) + 1 if kind in sized else 0)
@@ -482,6 +503,9 @@ class SpacePage(Page):
             if kind in sized:
                 x = frame.write(x + 1, row, size, palette.soft)
             x += 3 if sized else 2
+        if self._unread:
+            x = frame.write(x, row, UNREAD[0], palette.text, bold=True) + 1
+            frame.write(x, row, UNREAD[1], palette.faint)
 
     def _cards(self) -> tuple[Card, Addition] | None:
         library, here = self._library, self._here

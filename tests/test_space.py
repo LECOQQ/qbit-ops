@@ -100,19 +100,20 @@ def test_each_torrent_carries_its_state_and_rates() -> None:
 def test_small_and_unknown_torrents_are_grouped_into_one_rest() -> None:
     usage = build_space_usage(
         [
-            _torrent("big", "/data", "", completed=900),
-            _torrent("edge", "/data", "", completed=50),
-            _torrent("small", "/data", "", completed=10),
-            _torrent("gone", "/data", "", state="missingFiles"),
+            _torrent("big", "/data", "", size=900, completed=20),
+            _torrent("edge", "/data", "", size=50, completed=50),
+            _torrent("small", "/data", "", size=10, completed=10),
+            _torrent("odd", "/data", "", size=-1, completed=0),
         ]
     )
 
     kept, rest = split_smallest(usage.disks[0].folders[0].torrents, below=50)
 
-    assert [t.name for t in kept] == ["big", "edge"]
+    # A torrent is grouped for its size, not for what of it is on disk.
+    assert [t.name for t in kept] == ["edge", "big"]
     assert rest is not None
-    assert (rest.count, rest.on_disk, rest.on_disk_unknown) == (2, 10, 1)
-    assert rest.hashes == ("small", "gone")
+    assert (rest.count, rest.size, rest.on_disk) == (2, 10, 10)
+    assert rest.hashes == ("small", "odd")
     assert split_smallest(kept, below=50) == (kept, None)
 
 

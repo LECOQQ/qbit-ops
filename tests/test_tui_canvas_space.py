@@ -3,6 +3,7 @@ keys."""
 
 from __future__ import annotations
 
+import math
 import random
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -22,7 +23,9 @@ from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
 from qbit_ops.tui.canvas.pages.space import SpacePage
 from qbit_ops.tui.canvas.pages.space_data import (
+    Block,
     Kind,
+    filled,
     first_block,
     folders_of,
     kind_of,
@@ -286,13 +289,133 @@ def test_the_tabs_are_the_folders_largest_first() -> None:
         "books",
         "(uncategorized)",
     ]
-    # One torrent of films has lost its files: what it holds is not known.
+    # Sizes: the torrent of films that lost its files counts too.
     assert rows[3].split() == [
-        *("≥", "1.1", "TiB"),
-        *("≥", "900.2", "GiB"),
+        *("1.3", "TiB"),
+        *("1.1", "TiB"),
         *("130.0", "GiB"),
         *("100.0", "GiB"),
     ]
+
+
+def _dots(shell: Shell, tile: Tile) -> list[int]:
+    """The dots of each column of the first row of `tile`: no name is there."""
+    row = shell.draw(120, 36).rows[tile.y][tile.x : tile.x + tile.width]
+    return [(ord(cell.glyph) - 0x2800).bit_count() for cell in row]
+
+
+def _block_of(shell: Shell, number: int) -> Block:
+    wanted = f"{number:040x}"
+    (found,) = [b for b in _page(shell)._plan.blocks if wanted in b.hashes]
+    return found
+
+
+def _part(number: int, gib: float, done: float, **fields: Any) -> dict:
+    """A torrent of which the share `done` is on disk."""
+    completed = int(int(gib * GIB) * done)
+    return _held(number, gib, completed=completed, **fields)
+
+
+def test_a_torrent_is_as_large_as_its_size_whatever_it_holds() -> None:
+    held = [
+        _part(1, 400, 0.1, category="films", state="downloading"),
+        _held(2, 100, category="films"),
+    ]
+
+    shell = _space(library_client(torrents=held))
+
+    assert _rows(shell)[3].split() == ["500.0", "GiB", "500.0", "GiB"]
+    assert _cursor(shell) == 1
+    large, small = _block_of(shell, 1).tile, _block_of(shell, 2).tile
+    ratio = large.width * large.height / (small.width * small.height)
+    assert 3 < ratio < 5
+    assert _fact(shell, "Size") == "400.0"
+    assert _fact(shell, "Of Library") == "80.0%"
+    assert "↓ Receiving 400.0 GiB" in screen(shell, 160, 45)
+
+
+def test_what_is_not_on_disk_yet_is_drawn_hollow() -> None:
+    held = [
+        _part(1, 400, 0.25, category="films"),
+        _part(2, 100, 0.5, category="films", state="stoppedDL"),
+    ]
+    shell = _space(library_client(torrents=held))
+    shell.press_key("right")
+
+    for number, share, full, hollow in ((1, 0.25, 8, 4), (2, 0.5, 4, 2)):
+        tile = _block_of(shell, number).tile
+        done = math.ceil(share * tile.width)
+        # The outer columns are rounded or shared with the next block.
+        seen = _dots(shell, tile)
+        assert set(seen[1:done]) == {full}, number
+        assert set(seen[done:-1]) == {hollow}, number
+        inks = [c.ink for c in shell.draw(120, 36).rows[tile.y][tile.x :]]
+        assert inks[1] != inks[tile.width - 2], number
+
+
+def test_a_grouped_block_is_drawn_full_for_its_part_on_disk() -> None:
+    tiny = [_part(k, 1, k % 2, category="films") for k in range(100, 140)]
+    held = [_held(1, 600, category="films"), *tiny]
+    shell = _space(library_client(torrents=held))
+    (rest,) = [b for b in _page(shell)._plan.blocks if b.rest]
+
+    assert filled(rest, 10) == 5
+    done = filled(rest, rest.tile.width)
+    seen = _dots(shell, rest.tile)
+    assert set(seen[1:done]) == {4} and set(seen[done:-1]) == {2}
+
+
+def test_a_torrent_short_of_one_piece_is_not_drawn_whole() -> None:
+    held = [_held(1, 4), _held(2, 4)]
+    held[0]["completed"] -= 1
+    shell = shell_on(library_client(torrents=held))
+    usage = build_space_usage(shell.stage.controller._raw_torrents)
+    blocks = plan(folders_of(usage), 0, Tile(2, 6, 116, 18)).blocks
+    short, whole = sorted(blocks, key=lambda b: min(b.hashes))
+
+    assert [filled(short, width) for width in (1, 2, 40)] == [0, 1, 39]
+    assert [filled(whole, width) for width in (1, 2, 40)] == [1, 2, 40]
+
+
+def test_a_torrent_of_unknown_progress_says_so() -> None:
+    held = [
+        _held(1, 400, category="films", state="missingFiles"),
+        _held(2, 100, category="films"),
+    ]
+    shell = _space(library_client(torrents=held))
+    shell.press_key("right")
+    lost, whole = _block_of(shell, 1), _block_of(shell, 2)
+    rows = shell.draw(120, 36).rows
+
+    assert filled(lost, lost.tile.width) is None
+    marks = [
+        "".join(c.glyph for c in rows[t.y][t.x : t.x + t.width]).count("?")
+        for t in (lost.tile, whole.tile)
+    ]
+    assert marks == [1, 0]
+    # Neither full nor the dimmed hollow of what is known to be missing.
+    seen = _dots(shell, lost.tile)
+    assert set(seen[1:-2]) == {4}
+    assert len({c.ink for c in rows[lost.tile.y][lost.tile.x + 1 :][:5]}) == 1
+    assert "? On disk unknown" in screen(shell, 160, 45)
+
+
+def test_the_same_library_gives_the_same_image_in_any_order() -> None:
+    chance = random.Random(3)
+    held = [
+        _part(
+            k,
+            chance.choice([0.01, 1, 1, 5, 90]),
+            chance.choice([0, 0.3, 1]),
+            category=chance.choice("abc"),
+            state=chance.choice(["stalledUP", "missingFiles", "stoppedDL"]),
+        )
+        for k in range(1, 60)
+    ]
+    first = _picture(_space(library_client(torrents=held)))
+    chance.shuffle(held)
+
+    assert _picture(_space(library_client(torrents=held))) == first
 
 
 def test_two_folders_of_one_name_are_told_apart() -> None:
@@ -321,6 +444,9 @@ def test_every_torrent_is_in_one_block_inside_the_map() -> None:
             )
             for k in range(chance.randrange(1, 120))
         ]
+        for item in torrents:
+            item["completed"] = chance.randrange(item["size"] + 1)
+            item["size"] = chance.choice([item["size"]] * 9 + [-1])
         folders = folders_of(build_space_usage(torrents))
         area = Tile(2, 6, *chance.choice([(116, 18), (256, 62), (30, 6)]))
         for view in range(len(folders) + 1):
@@ -333,6 +459,11 @@ def test_every_torrent_is_in_one_block_inside_the_map() -> None:
                 for y in range(block.tile.y, block.tile.y + block.tile.height)
             ]
             assert len(cells) == len(set(cells)), (trial, view)
+            assert all(
+                (done := filled(block, block.tile.width)) is None
+                or 0 <= done <= block.tile.width
+                for block in blocks
+            ), (trial, view)
             assert all(
                 area.x <= x < area.x + area.width
                 and area.y <= y < area.y + area.height
@@ -379,7 +510,7 @@ def test_the_frame_sums_what_deleting_the_torrent_would_free() -> None:
 
 def test_what_is_not_known_is_said_never_nothing() -> None:
     client = library_client(
-        torrents=[_held(1, 5, state="missingFiles")], free_space=-1
+        torrents=[_held(1, 5, state="missingFiles", size=-1)], free_space=-1
     )
 
     shell = _space(client)
@@ -456,10 +587,11 @@ def test_space_selects_the_block_and_escape_clears_then_goes_back() -> None:
     shell.press_key("space")
     shell.press_key("escape")
     assert state.selected_hashes == set()
-    assert "example-4.iso" not in screen(shell)
+    # The title of another folder, on the map of the whole disk alone.
+    assert "books 130.0 GiB" not in screen(shell)
 
     shell.press_key("escape")
-    assert "example-4.iso" in screen(shell)
+    assert "books 130.0 GiB" in screen(shell)
 
 
 def test_a_torrent_hidden_in_torrents_is_not_selected() -> None:
@@ -487,6 +619,7 @@ def test_a_click_puts_the_cursor_on_the_block() -> None:
 
 def test_a_tracker_that_does_not_answer_is_failing() -> None:
     client = _client()
+    client.torrents[2]["size"] = -1
     client.trackers_by_hash[f"{1:040x}"] = [
         {"url": "https://dead.example/announce", "status": 4, "msg": ""}
     ]
@@ -494,7 +627,7 @@ def test_a_tracker_that_does_not_answer_is_failing() -> None:
     shell = _space(client)
 
     assert "Its trackers do not answer." in screen(shell)
-    # At least: what the one with missing files holds is not known.
+    # At least: the one with missing files does not say its size.
     # Wide enough for the legend to keep its sizes.
     assert "× Failing ≥ 600.0 GiB" in screen(shell, 160, 45)
 
@@ -505,7 +638,7 @@ def test_a_folder_of_unknown_size_stays_on_the_whole_disk(lost: int) -> None:
         torrents=[
             _held(1, 600, category="films"),
             *(
-                _held(k, 1, category="books", state="missingFiles")
+                _held(k, 1, category="books", state="missingFiles", size=-1)
                 for k in range(2, 2 + lost)
             ),
         ]
@@ -526,16 +659,19 @@ def test_no_torrent_of_unknown_size_leaves_the_whole_disk() -> None:
         # Folders of very different weights, some of nothing known.
         folders = []
         for number in range(chance.randrange(1, 30)):
-            state = chance.choice(["stalledUP", "stalledUP", "missingFiles"])
-            folders += [
+            unsized = chance.choice([False, False, True])
+            members = [
                 _held(
                     1000 * number + k,
                     chance.paretovariate(0.4),
                     category=f"c{number}",
-                    state=chance.choice([state, "stalledUP"]),
                 )
                 for k in range(chance.randrange(1, 5))
             ]
+            for item in members:
+                if unsized and chance.choice([True, False]):
+                    item["size"] = -1
+            folders += members
         found = folders_of(build_space_usage(folders))
         area = Tile(2, 6, *chance.choice([(116, 18), (136, 22), (256, 62)]))
 
@@ -547,7 +683,7 @@ def test_no_torrent_of_unknown_size_leaves_the_whole_disk() -> None:
             torrent.hash
             for folder in found
             for torrent in folder.torrents
-            if torrent.on_disk is None
+            if torrent.size is None
         }
         assert unsized <= shown, trial
 
@@ -998,9 +1134,9 @@ def test_a_torrent_being_moved_is_not_said_shared() -> None:
 def test_no_share_is_drawn_from_a_total_that_is_only_a_minimum() -> None:
     held = _held(1, 3)
     known = _space(library_client(torrents=[held, _held(2, 1)]))
-    lost = _held(2, 1, state="missingFiles")
+    unsized = _held(2, 1, size=-1)
 
-    shell = _space(library_client(torrents=[held, lost]))
+    shell = _space(library_client(torrents=[held, unsized]))
 
     assert _fact(known, "Of Library") == "75.0%"
     assert _fact(shell, "Of Library") == "unknown"

@@ -309,12 +309,12 @@ def build_space_usage(torrents: Iterable[Any]) -> SpaceUsage:
 def split_smallest(
     torrents: Iterable[SpaceTorrent], below: int
 ) -> tuple[tuple[SpaceTorrent, ...], SpaceRest | None]:
-    """`(kept, rest)`: the torrents holding at least `below` bytes on disk,
+    """`(kept, rest)`: the torrents of at least `below` bytes, by `size`,
     in order, and the others together, `None` when there are none."""
     kept: list[SpaceTorrent] = []
     small: list[SpaceTorrent] = []
     for torrent in torrents:
-        large = torrent.on_disk is not None and torrent.on_disk >= below
+        large = torrent.size is not None and torrent.size >= below
         (kept if large else small).append(torrent)
     if not small:
         return tuple(kept), None

@@ -1,8 +1,8 @@
 """What the Space page says and where its blocks go, without drawing any.
 
 A folder is core's: the torrents of one category under a save path. A
-torrent is as large as what it holds on disk; one of unknown size is told,
-never counted as empty.
+torrent is as large as its selected files, and drawn full only for what of
+them is on disk. One of unknown size is told, never counted as empty.
 """
 
 from __future__ import annotations
@@ -72,6 +72,8 @@ LEGEND: Mapping[Kind, tuple[str, str]] = {
     Kind.QUIET: ("●", "Quiet"),
     Kind.STOPPED: ("·", "Stopped"),
 }
+#: The sign of a block neither full nor hollow: what it holds is not known.
+UNREAD = ("?", "On disk unknown")
 
 
 def kind_of(
@@ -99,16 +101,18 @@ class Folder(NamedTuple):
     path: str | None
     name: str
     label: str
-    on_disk: int | None
+    size: int | None
+    #: How many of its torrents do not say their size.
     unknown: int
+    #: The largest first.
     torrents: tuple[SpaceTorrent, ...]
 
 
-def measured(on_disk: int | None, unknown: int = 0) -> str:
+def measured(size: int | None, unknown: int = 0) -> str:
     """`≥` when a part of it is not known."""
-    if on_disk is None:
+    if size is None:
         return UNKNOWN
-    said = format_bytes(on_disk)
+    said = format_bytes(size)
     return f"≥ {said}" if unknown else said
 
 
@@ -125,8 +129,16 @@ def _summed(values: Iterable[int | None]) -> tuple[int | None, int]:
     return (None if unknown and not known else total), unknown
 
 
-def _by_size(on_disk: int | None) -> tuple[bool, int]:
-    return on_disk is None, -(on_disk or 0)
+def _by_size(size: int | None) -> tuple[bool, int]:
+    return size is None, -(size or 0)
+
+
+def _largest_first(
+    torrents: Iterable[SpaceTorrent],
+) -> tuple[SpaceTorrent, ...]:
+    return tuple(
+        sorted(torrents, key=lambda t: (*_by_size(t.size), t.name, t.hash))
+    )
 
 
 def _last_part(path: str) -> str:
@@ -141,7 +153,7 @@ def folders_of(usage: SpaceUsage) -> list[Folder]:
     ]
     found.sort(
         key=lambda one: (
-            *_by_size(one[1].on_disk),
+            *_by_size(one[1].size),
             one[1].name,
             one[0] or "",
         )
@@ -164,9 +176,9 @@ def folders_of(usage: SpaceUsage) -> list[Folder]:
                 path,
                 folder.name,
                 label,
-                folder.on_disk,
-                folder.on_disk_unknown,
-                folder.torrents,
+                folder.size,
+                sum(torrent.size is None for torrent in folder.torrents),
+                _largest_first(folder.torrents),
             )
         )
     return folders
@@ -182,8 +194,12 @@ class Block(NamedTuple):
     #: The largest first.
     torrents: tuple[SpaceTorrent, ...]
     hashes: frozenset[str]
-    on_disk: int | None
+    size: int | None
     unknown: int
+    #: Of its torrents that say both, the bytes on disk and their size.
+    present: tuple[int, int]
+    #: One of them does not say what it holds on disk.
+    unread: bool
     #: The small ones together, and those of unknown size.
     rest: bool
 
@@ -206,25 +222,45 @@ class Plan(NamedTuple):
 def _block(
     tile: Tile, zone: int, torrents: tuple[SpaceTorrent, ...], *, rest: bool
 ) -> Block:
-    on_disk, unknown = _summed(torrent.on_disk for torrent in torrents)
+    size, unknown = _summed(torrent.size for torrent in torrents)
     hashes = frozenset(torrent.hash for torrent in torrents)
-    return Block(tile, zone, torrents, hashes, on_disk, unknown, rest)
+    have = of = 0
+    for torrent in torrents:
+        if torrent.on_disk is not None and torrent.size is not None:
+            have += min(torrent.on_disk, torrent.size)
+            of += torrent.size
+    unread = any(torrent.on_disk is None for torrent in torrents)
+    return Block(
+        tile, zone, torrents, hashes, size, unknown, (have, of), unread, rest
+    )
+
+
+def filled(block: Block, width: int) -> int | None:
+    """How many of `width` columns are drawn full, from the left: the part of
+    the block that is on disk. `None` when none of it is known."""
+    have, of = block.present
+    if not of and block.unread:
+        return None
+    if have >= of:
+        return width
+    # One column stays hollow: a torrent short of one piece is not whole.
+    return min(-(-have * width // of), width - 1)
 
 
 def _fill(
     torrents: tuple[SpaceTorrent, ...], area: Tile, zone: int
 ) -> list[Block]:
     """A block per torrent, those too small for one together in the last."""
-    total = sum(torrent.on_disk or 0 for torrent in torrents)
+    total = sum(torrent.size or 0 for torrent in torrents)
     cells = max(1, area.width * area.height)
     below = max(1, _CELLS_ALONE * total // cells)
     while True:
         kept, rest = split_smallest(torrents, below)
         weights = [
-            (torrent.hash, max(torrent.on_disk or 0, below)) for torrent in kept
+            (torrent.hash, max(torrent.size or 0, below)) for torrent in kept
         ]
         if rest is not None:
-            weights.append((_REST, max(rest.on_disk or 0, below)))
+            weights.append((_REST, max(rest.size or 0, below)))
         tiles = mosaic(weights, area, last=_REST)
         if len(tiles) == len(weights) or not kept:
             break
@@ -249,33 +285,30 @@ def plan(folders: Sequence[Folder], view: int, area: Tile) -> Plan:
     if view:
         folder = folders[view - 1]
         return Plan((), tuple(_fill(folder.torrents, area, 0)))
-    total = sum(folder.on_disk or 0 for folder in folders)
+    total = sum(folder.size or 0 for folder in folders)
     cells = area.width * area.height
     large = [
         number
         for number, folder in enumerate(folders)
-        if (folder.on_disk or 0) * cells >= _CELLS_FOLDER * max(1, total)
+        if (folder.size or 0) * cells >= _CELLS_FOLDER * max(1, total)
     ]
     shown = set(large)
     small = [f for number, f in enumerate(folders) if number not in shown]
     zones: list[tuple[int | None, str, str, tuple[SpaceTorrent, ...], int]] = []
     for number in large:
         folder = folders[number]
-        said = measured(folder.on_disk, folder.unknown)
-        weight = folder.on_disk or 0
+        said = measured(folder.size, folder.unknown)
+        weight = folder.size or 0
         zones.append((number + 1, folder.label, said, folder.torrents, weight))
-    weight = sum(folder.on_disk or 0 for folder in small)
+    weight = sum(folder.size or 0 for folder in small)
     # A size nobody knows weighs nothing, and its folder stays on the map.
     unsized = any(folder.unknown for folder in small)
     readable = weight * cells >= _CELLS_FOLDER * total
     if small and (not large or unsized or readable):
-        torrents = tuple(
-            sorted(
-                (t for folder in small for t in folder.torrents),
-                key=lambda t: (*_by_size(t.on_disk), t.name, t.hash),
-            )
+        torrents = _largest_first(
+            t for folder in small for t in folder.torrents
         )
-        said = measured(*_summed(t.on_disk for t in torrents))
+        said = measured(*_summed(t.size for t in torrents))
         label = plural(len(small), "smaller folder")
         zones.append((None, label, said, torrents, weight))
     floor = max(1, _CELLS_FOLDER * total // max(1, cells))
@@ -316,7 +349,7 @@ def first_block(blocks: Sequence[Block]) -> Block | None:
     """Where the cursor starts: on the largest torrent drawn alone."""
     return max(
         blocks,
-        key=lambda b: (not b.rest, b.on_disk or 0),
+        key=lambda b: (not b.rest, b.size or 0),
         default=None,
     )
 
@@ -478,7 +511,8 @@ class Library(NamedTuple):
     torrents: Mapping[str, TorrentSnapshot]
     listed: Mapping[str, SpaceTorrent]
     paths: Mapping[str, str | None]
-    on_disk: int | None
+    #: The whole of it, `None` unless every torrent says its size.
+    size: int | None
     silent: frozenset[str]
     unregistered: frozenset[str]
 
@@ -501,7 +535,7 @@ def library_of(
         listed,
         paths,
         # A total short of some size is a minimum: no share is drawn from it.
-        None if usage.on_disk_unknown else usage.on_disk,
+        None if any(t.size is None for t in listed.values()) else usage.size,
         silent,
         unregistered,
     )
@@ -529,10 +563,10 @@ def _several(
     listed = [library.listed[t.hash] for t in torrents]
     if not listed:
         return Mood.QUIET, ""
-    largest = max(listed, key=lambda t: t.on_disk or 0)
+    largest = max(listed, key=lambda t: t.size or 0)
     said = f"The largest is {visible(largest.name)}"
-    if largest.on_disk is not None:
-        said += f", {format_bytes(largest.on_disk)}"
+    if largest.size is not None:
+        said += f", {format_bytes(largest.size)}"
     return Mood.QUIET, f"{said}."
 
 
@@ -548,7 +582,7 @@ def card(
     """What is about to be deleted, and what to know before."""
     listed = [library.listed[h] for h in hashes if h in library.listed]
     torrents = [library.torrents[h] for h in hashes if h in library.torrents]
-    on_disk, unknown = _summed(torrent.on_disk for torrent in listed)
+    size, unknown = _summed(torrent.size for torrent in listed)
     alone = len(listed) == 1
     if alone:
         name = visible(listed[0].name)
@@ -559,12 +593,12 @@ def card(
         name = plural(len(listed), "torrent")
         name += " selected" if selected else f", the small ones in {folder}"
         mood, phrase = _several(torrents, library)
-    facts = [Fact("Size", measured(on_disk, unknown))]
+    facts = [Fact("Size", measured(size, unknown))]
     kept = len(report.shared) if report is not None else 0
     if kept:
         said = "kept" if alone else f"{counted(kept)} kept"
         facts.append(Fact("Shared Files", said, Tone.WARNING))
-    weights = [(t, library.listed[t.hash].on_disk or 0) for t in torrents]
+    weights = [(t, library.listed[t.hash].size or 0) for t in torrents]
     total = sum(weight for _, weight in weights)
     if alone and torrents:
         ratio: float | None = torrents[0].ratio
@@ -586,8 +620,8 @@ def card(
     elif rare:
         facts.append(Fact("Fewer Than 3 Seeds", counted(rare), Tone.WARNING))
     share = UNKNOWN
-    if on_disk is not None and library.on_disk:
-        share = f"{on_disk / library.on_disk:.1%}"
+    if size is not None and library.size:
+        share = f"{size / library.size:.1%}"
     facts.append(Fact("Of Library", share))
     return Card(name, selected, mood, phrase, tuple(facts))
 
