@@ -136,6 +136,28 @@ def test_the_trackers_known_outlive_a_restart() -> None:
     }
 
 
+def test_a_hole_in_a_silence_outlives_a_restart() -> None:
+    # Down, closed for two days, down again, back five seconds later.
+    for seconds, answers in ((0, False), (172_800, False), (172_805, True)):
+        recorder = _recorder()
+        recorder.observe(
+            library_reading(
+                [_torrent()] if answers else None,
+                at=NOON + timedelta(seconds=seconds),
+                tracker_answers={"one.example": answers},
+            )
+        )
+        recorder.close()
+
+    events = load_history(history_path(HOST)).events
+    assert {event.kind: event.observed for event in events} == {
+        "instance_silent": True,
+        "tracker_silent": True,
+        "instance_back": False,
+        "tracker_back": False,
+    }
+
+
 def test_a_reading_is_not_written_more_than_once_a_minute() -> None:
     recorder = _recorder()
     path = history_path(HOST)
