@@ -11,17 +11,16 @@ import typer
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import ErrorCategory
-from qbit_core.instances import DEFAULT_INSTANCE_NAME
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
 from qbit_ops.cli.help_text import with_examples
 from qbit_ops.config import (
     MissingVariablesError,
     WithheldCredentialsError,
+    keep_default_name,
     load_small_caps_titles_preference,
     named_instance,
     select_instance,
-    selected_instance,
 )
 from qbit_ops.tui_preferences import (
     TuiPreferences,
@@ -137,9 +136,7 @@ def register(app: typer.Typer) -> None:
             select_instance(launched)
 
         def client_factory() -> Any:
-            # The one connection of the start is the default name of a list.
-            if launched is None and named_instance() is not None:
-                select_instance(selected_instance() or DEFAULT_INSTANCE_NAME)
+            keep_default_name()
             return error_boundary.create_qbit_client(
                 config=unused.pop() if unused else None
             )
@@ -158,6 +155,8 @@ def register(app: typer.Typer) -> None:
             host=host,
             refresh_interval=interval,
             needs_setup=needs_setup,
+            # The header names the instance the next client connects to.
+            before_setup=keep_default_name,
             # The flag only ever turns them *on*: a configured
             # preference is an operator's standing answer, and a bare
             # `qbit-ops tui` must not silently overrule it.

@@ -302,6 +302,7 @@ class QbitOpsTuiApp(SafeTraceApp):
         small_caps_titles: bool = False,
         platform: str = sys.platform,
         system_clipboard_copy: Callable[[str], bool] | None = None,
+        before_setup: Callable[[], None] = lambda: None,
     ) -> None:
         super().__init__()
         self.controller = TuiController(
@@ -309,6 +310,8 @@ class QbitOpsTuiApp(SafeTraceApp):
         )
         self.refresh_interval = refresh_interval
         self.needs_setup = needs_setup
+        # Called before the form reads or writes a connection.
+        self._before_setup = before_setup
         # Off by default: window titles are ordinary capitals, which
         # need no glyph a terminal font might not have.
         # The Unicode small capitals stay available for whoever has a
@@ -2161,6 +2164,7 @@ class QbitOpsTuiApp(SafeTraceApp):
             config = self._setup_config
             if config is None:
                 return None
+            self._before_setup()
             with settings_for_a_try(config.host):
                 return try_connection(config)
 
@@ -2218,6 +2222,7 @@ class QbitOpsTuiApp(SafeTraceApp):
                 config.host, existing, connection, warnings=warnings
             )
 
+        self._before_setup()
         try:
             written = write_connection_env_file(
                 target, config, force=force, merge=merge
@@ -2301,6 +2306,7 @@ class QbitOpsTuiApp(SafeTraceApp):
         typed."""
         host = username = None
         note = ""
+        self._before_setup()
         try:
             config = load_qbit_config(apply_settings=False)
         except WithheldCredentialsError as error:
@@ -2425,6 +2431,7 @@ def run_tui(
     refresh_interval: float = DEFAULT_REFRESH_INTERVAL_SECONDS,
     needs_setup: bool = False,
     small_caps_titles: bool = False,
+    before_setup: Callable[[], None] = lambda: None,
 ) -> None:
     """Run the TUI application (blocking until the user quits)."""
     app = QbitOpsTuiApp(
@@ -2433,5 +2440,6 @@ def run_tui(
         refresh_interval=refresh_interval,
         needs_setup=needs_setup,
         small_caps_titles=small_caps_titles,
+        before_setup=before_setup,
     )
     app.run()
