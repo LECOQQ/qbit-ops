@@ -27,7 +27,9 @@ from qbit_ops.history_store import (
 from qbit_ops.tui_preferences import (
     TuiPreferences,
     load_tui_preferences,
+    misread_history_choices,
     save_tui_preferences,
+    tui_preferences_path,
 )
 from tests.support import make_torrent
 
@@ -528,20 +530,69 @@ def test_the_choices_are_kept_beside_the_theme() -> None:
     assert (recorder.keep_days, recorder.max_bytes) == (0, 5_000_000)
 
 
+def _settings(text: str) -> Path:
+    path = tui_preferences_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+KEEP, LIMIT = "keep_history", "history_max_megabytes"
+
+
 @pytest.mark.parametrize(
-    "text",
+    ("text", "misread", "kept_days", "megabytes"),
     [
-        '{"keep_history": "2years"}',
-        '{"keep_history": null, "history_max_megabytes": true}',
-        '{"keep_history": ["off"], "history_max_megabytes": -1}',
-        '{"history_max_megabytes": 100000}',
-        "broken",
+        ('{"keep_history": "Off"}', (), 0, 20),
+        ('{"keep_history": " OFF "}', (), 0, 20),
+        ('{"keep_history": "3 Years"}', (), 1096, 20),
+        ('{"keep_history": null}', (), 366, 20),
+        ("{}", (), 366, 20),
+        ("", (), 366, 20),
+        ('{"keep_history": "2years"}', (KEEP,), None, 20),
+        ('{"keep_history": ""}', (KEEP,), None, 20),
+        ('{"keep_history": ["off"]}', (KEEP,), None, 20),
+        ('{"history_max_megabytes": true}', (LIMIT,), 366, 1024),
+        ('{"history_max_megabytes": -1}', (LIMIT,), 366, 1024),
+        ('{"history_max_megabytes": 0}', (LIMIT,), 366, 1024),
+        ('{"history_max_megabytes": "50"}', (LIMIT,), 366, 1024),
+        ('{"history_max_megabytes": 100000}', (LIMIT,), 366, 1024),
+        ("broken", (KEEP, LIMIT), None, 1024),
+        ("[]", (KEEP, LIMIT), None, 1024),
+        ("[" * 100_000, (KEEP, LIMIT), None, 1024),
     ],
 )
-def test_an_odd_choice_reads_as_the_default(text: str, tmp_path: Path) -> None:
-    (tmp_path / "config" / "qbit-ops").mkdir(parents=True)
-    (tmp_path / "config" / "qbit-ops" / "tui.json").write_text(text)
+def test_a_choice_not_understood_costs_nothing_recorded(
+    text: str, misread: tuple[str, ...], kept_days: int | None, megabytes: int
+) -> None:
+    _settings(text)
 
     recorder = recorder_for(HOST)
 
-    assert (recorder.keep_days, recorder.max_bytes) == (366, 20_000_000)
+    assert misread_history_choices() == misread
+    assert recorder.keep_days == kept_days
+    assert recorder.max_bytes == megabytes * 1_000_000
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['{"keep_history": "3 yeras"}', '{"keep_history": "3years",}'],
+)
+def test_a_choice_not_understood_drops_nothing_by_age(text: str) -> None:
+    long_ago = NOON - timedelta(days=900)
+    _minutes(_recorder(keep="3years"), long_ago, 2)
+    _settings(text)
+
+    recorder = recorder_for(HOST)
+    recorder.observe(_read(NOON, _torrent()))
+
+    assert recorder.outcome is HistoryWrite.WRITTEN
+    assert long_ago.date() in _sent_per_day(history_path(HOST))
+
+
+def test_picking_a_theme_keeps_the_settings_that_cannot_be_read() -> None:
+    text = '{"keep_history": "3years",}'
+    path = _settings(text)
+
+    assert not save_tui_preferences(TuiPreferences("Dusk"))
+    assert path.read_text() == text
