@@ -47,7 +47,7 @@ from qbit_core.shared.sorting import (
     sort_torrent_snapshots,
 )
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import (
     exit_if_no_targeted_matches,
     fail_selection,
@@ -407,11 +407,23 @@ def _run_bulk_torrent_action(
             plan, applied=applied, verbose=verbose
         )
 
-    applied = run_mutation(
+    def _finish(applied: bool) -> None:
+        status = captured.get("status", MutationStatus.PREVIEW)
+        _tell_bulk_result(
+            plan,
+            status=status if machine_readable else None,
+            dry_run=dry_run,
+            applied=applied,
+            details=verbose and not listed,
+        )
+
+    run_mutation(
         operation=operation,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched,
+        targets=len(plan.changes),
+        then=_finish,
         has_changes=bool(plan.changes),
         apply_fn=_apply,
         record=(client, plan),
@@ -429,19 +441,27 @@ def _run_bulk_torrent_action(
         ),
     )
 
-    if machine_readable:
-        rendering.print_json_output(
+    exit_if_no_targeted_matches(plan.matched)
+
+
+def _tell_bulk_result(
+    plan: Any,
+    *,
+    status: MutationStatus | None,
+    dry_run: bool,
+    applied: bool,
+    details: bool,
+) -> None:
+    """What follows the summary; `status` is given to print JSON."""
+    if status is not None:
+        fleet.emit_json(
             rendering.bulk_torrent_result_to_dict(
-                plan,
-                status=captured.get("status", MutationStatus.PREVIEW),
-                dry_run=dry_run,
-                applied=applied,
+                plan, status=status, dry_run=dry_run, applied=applied
             )
         )
-    elif verbose and not listed:
+    elif details:
         rendering.print_bulk_torrent_details(plan, applied=applied)
     rendering.print_unreported_wasted(plan.wasted_unreported)
-    exit_if_no_targeted_matches(plan.matched)
 
 
 def _print_partial_delete(error: PartialDeleteError) -> None:
@@ -456,7 +476,7 @@ def _print_partial_delete(error: PartialDeleteError) -> None:
     payload["unconfirmed_hashes"] = [
         change.hash for change in error.unconfirmed
     ]
-    rendering.print_json_output(payload)
+    fleet.emit_json(payload)
 
 
 @torrents_app.command(
@@ -1284,6 +1304,7 @@ def search_qbit_torrents(
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def pause(
     torrent_hash: PauseHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -1405,6 +1426,7 @@ def pause(
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def resume(
     torrent_hash: ResumeHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -1526,6 +1548,7 @@ def resume(
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def start(
     torrent_hash: StartHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -1647,6 +1670,7 @@ def start(
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def reannounce(
     torrent_hash: ReannounceHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -1769,6 +1793,7 @@ def reannounce(
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def delete(
     torrent_hash: DeleteHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -1927,6 +1952,7 @@ def delete(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def category_set(
     category_name: Annotated[
         str,
@@ -2068,6 +2094,7 @@ def category_set(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def category_clear(
     torrent_hash: CategoryClearHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -2191,6 +2218,7 @@ def category_clear(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def tag_add(
     tag_names: Annotated[
         list[str],
@@ -2325,6 +2353,7 @@ def tag_add(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def tag_remove(
     tag_names: Annotated[
         list[str],
@@ -2459,6 +2488,7 @@ def tag_remove(
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def throttle(
     down: DownloadLimitOption = None,
     up: UploadLimitOption = None,

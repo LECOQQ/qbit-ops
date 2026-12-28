@@ -131,6 +131,20 @@ last_app_error: AppError | None = None
 """The most recently constructed `AppError`, for tests to assert on
 structured fields instead of parsing rendered stderr text."""
 
+# The instance whose errors are said, when a command reads several.
+_about = ""
+
+
+@contextmanager
+def about_instance(name: str) -> Iterator[None]:
+    """Name `name` in every error rendered until the block ends."""
+    global _about
+    previous, _about = _about, name
+    try:
+        yield
+    finally:
+        _about = previous
+
 
 def record_app_error(
     app_error: AppError, *, render: bool = True, keep_layout: bool = False
@@ -144,7 +158,10 @@ def record_app_error(
     global last_app_error
     last_app_error = app_error
     if render:
-        print_error(app_error.message, keep_layout=keep_layout)
+        said = app_error.message
+        if _about:
+            said = f"{_about}: {said}"
+        print_error(said, keep_layout=keep_layout)
 
 
 def fail(
