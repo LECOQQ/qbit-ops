@@ -86,9 +86,9 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.features.history": """
         Bucket Counter HistoryDay HistoryEvent HistoryGrouping HistoryReport
         HistoryRow Label LibraryReading MIDNIGHT_SLACK_SECONDS
-        RecordedHistory RecorderState Step TorrentReading Transfer add_amount
-        advance history_report_to_csv history_report_to_dict library_reading
-        local_day record report_history
+        RecordedHistory RecorderState Silence Step TorrentReading Transfer
+        add_amount advance history_report_to_csv history_report_to_dict
+        library_reading local_day record report_history
     """,
     "qbit_core.features.peers": """
         CountryTraffic PeerTraffic TorrentTraffic merge_peer_traffic

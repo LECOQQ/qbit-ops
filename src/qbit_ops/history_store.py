@@ -32,6 +32,7 @@ from qbit_core.features.history import (
     LibraryReading,
     RecordedHistory,
     RecorderState,
+    Silence,
     add_amount,
     advance,
     local_day,
@@ -468,9 +469,12 @@ def _encode(history: RecordedHistory) -> str:
                         key: [c.uploaded, c.downloaded, c.added_at, c.trackers]
                         for key, c in state.counters.items()
                     },
-                    "silent_trackers": state.silent_trackers,
+                    "silent_trackers": {
+                        key: astuple(value)
+                        for key, value in state.silent_trackers.items()
+                    },
                     "unregistered": sorted(state.unregistered),
-                    "silent_since": state.silent_since,
+                    "silence": state.silence and astuple(state.silence),
                 }
             ),
         },
@@ -518,11 +522,13 @@ def _decode(found: Any) -> RecordedHistory:
                 ].items()
             },
             silent_trackers={
-                key: _number(value)
+                key: _silence(value)
                 for key, value in saved["silent_trackers"].items()
             },
             unregistered=frozenset(_texts(saved["unregistered"])),
-            silent_since=_optional(saved["silent_since"]),
+            silence=(
+                None if saved["silence"] is None else _silence(saved["silence"])
+            ),
         )
     return RecordedHistory(
         state=state,
@@ -556,6 +562,11 @@ def _decode(found: Any) -> RecordedHistory:
             ]
         ],
     )
+
+
+def _silence(found: Any) -> Silence:
+    since, last, watched = found
+    return Silence(_moment(since), _moment(last), watched is True)
 
 
 def _amounts(found: Any) -> dict[str, list[int]]:
