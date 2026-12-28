@@ -145,7 +145,7 @@ class CanvasApp(SafeTraceApp):
         #: The torrents last sized up for a delete, the space reading seen
         #: then, and what of the listing the answer rests on.
         self._freed_asked: dict[
-            TuiController, tuple[object, object, object]
+            TuiController, tuple[tuple[str, ...], object, object]
         ] = {}
         self._work_done: Callable[[Any, Exception | None], None] | None = None
         self._leaving = False
@@ -469,6 +469,10 @@ class CanvasApp(SafeTraceApp):
         if result is None and error is None:
             # Given up before it was read: asked again at once.
             self._freed_asked.pop(controller, None)
+        if error is not None:
+            hashes = self._freed_asked[controller][0]
+            controller.apply_freed_failure(hashes, error)
+            return
         self._apply_data("freed", controller, result, error)
 
     def _read_peers(self) -> None:

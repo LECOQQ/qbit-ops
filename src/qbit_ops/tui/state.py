@@ -722,6 +722,8 @@ class TuiState:
     free_space: Reading[tuple[DiskFreeSpace, ...]] = Reading()
     freed: Reading[tuple[tuple[str, ...], DeleteFilesReport]] = Reading()
     """What the delete last looked at would free, and of which torrents."""
+    freed_failed: tuple[str, ...] = ()
+    """The torrents the failure of `freed` is about."""
     load: EngineLoad | None = None
     """What waits on the trackers and the disks, from the last refresh."""
 
@@ -1285,6 +1287,13 @@ class TuiController:
     ) -> None:
         if freed is not None:
             self.state.freed = Reading(freed)
+
+    def apply_freed_failure(
+        self, hashes: tuple[str, ...], error: Exception
+    ) -> None:
+        """The failure is about `hashes` alone: others are still to be read."""
+        self.apply_read_failure("freed", error)
+        self.state.freed_failed = hashes
 
     def collect_changes(self) -> tuple[JournalEntry, ...] | None:
         """The undo journal of this instance: no API call."""

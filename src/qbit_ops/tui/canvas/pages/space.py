@@ -510,7 +510,9 @@ class SpacePage(Page):
         # A reading that failed since says nothing of now: none is known.
         read = state.free_space
         free = () if read.failure is not None else read.value
-        failed = state.freed.failure is not None
+        failed = (
+            state.freed.failure is not None and state.freed_failed == target
+        )
         return what, addition(target, library, free, report, failed=failed)
 
     def _draw_frame(self, frame: Frame) -> None:

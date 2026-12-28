@@ -4,6 +4,7 @@ keys."""
 from __future__ import annotations
 
 import random
+import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -1003,3 +1004,48 @@ def test_no_share_is_drawn_from_a_total_that_is_only_a_minimum() -> None:
 
     assert _fact(known, "Of Library") == "75.0%"
     assert _fact(shell, "Of Library") == "unknown"
+
+
+async def test_the_application_ties_a_failed_read_to_its_torrents(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    client = _rootless(3)
+    listing, answers = client.torrents_files, threading.Event()
+    cut = [True]
+
+    def listed(torrent_hash: str) -> list[dict[str, Any]]:
+        if cut[0]:
+            raise qbittorrentapi.APIConnectionError("cut")
+        answers.wait(10)
+        return listing(torrent_hash)
+
+    monkeypatch.setattr(client, "torrents_files", listed)
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=0.05
+    )
+
+    async with app.run_test(size=(120, 36)) as pilot:
+
+        async def until(reached: Callable[[], bool]) -> None:
+            for _ in range(1500):
+                if reached():
+                    return
+                await pilot.pause(0.02)
+            raise AssertionError("never reached")
+
+        state = app.controller.state
+        await until(lambda: state.space.value is not None)
+        await pilot.press("4")
+        await until(lambda: state.freed.failure is not None)
+        assert _figure(app.shell, "Deleting frees") == "unknown"
+
+        cut[0] = False
+        first = app.shell.page.wants_freed()
+        await pilot.press("right")
+
+        assert app.shell.page.wants_freed() != first
+        assert _figure(app.shell, "Deleting frees") == "…"
+        answers.set()
+        await until(lambda: _figure(app.shell, "Deleting frees") != "…")
