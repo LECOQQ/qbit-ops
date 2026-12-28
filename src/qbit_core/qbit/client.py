@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import qbittorrentapi
 from packaging.version import InvalidVersion
 from requests import RequestException, Session
-from requests.auth import AuthBase
+from requests.auth import AuthBase, HTTPBasicAuth
 from requests.exceptions import (
     ChunkedEncodingError,
     ContentDecodingError,
@@ -25,7 +25,9 @@ from requests.exceptions import (
 )
 from requests.models import PreparedRequest, Response
 from requests.utils import (
+    get_auth_from_url,
     get_environ_proxies,
+    get_netrc_auth,
     prepend_scheme_if_needed,
     select_proxy,
 )
@@ -161,7 +163,10 @@ def _never_resent(request: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def create_qbit_client(
-    config: QbitConfig, *, request_timeout: float | None = None
+    config: QbitConfig,
+    *,
+    request_timeout: float | None = None,
+    send_while: Callable[[], bool] | None = None,
 ) -> Any:
     """Create and authenticate a qBittorrent API client from `config`.
 
@@ -171,7 +176,8 @@ def create_qbit_client(
 
     `request_timeout` (seconds, applied to every request including the
     login) keeps a frozen qBittorrent from blocking a long-running
-    consumer; `None` keeps the library default (15.1 s per read).
+    consumer; `None` keeps the library default (15.1 s per read). Once
+    `send_while` returns False, no request of this client leaves any more.
 
     The redirect guard is a response hook set here; a caller that passes
     its own `requests_args={"hooks": ...}` to a request replaces it, by its
@@ -200,6 +206,10 @@ def create_qbit_client(
         hooks.insert(0, _masking_hook(api_key))
     else:
         hooks.insert(0, _blank_login_error)
+    if send_while is not None:
+        gate = _SentWhile(send_while, requests_args.get("auth"))
+        requests_args["auth"] = gate
+        hooks.insert(0, gate.check)
     client = qbittorrentapi.Client(
         host=config.host,
         username=config.username,
@@ -476,6 +486,37 @@ class _ApiKeyAuth(AuthBase):
 
     def __repr__(self) -> str:
         return "_ApiKeyAuth()"
+
+
+class _SentWhile(AuthBase):
+    """Let a request leave, or a redirect be followed, only while `wanted`.
+
+    Without one of its own, a request is signed as `requests` signs one that
+    was given no `auth`.
+    """
+
+    def __init__(
+        self, wanted: Callable[[], bool], auth: AuthBase | None
+    ) -> None:
+        self._wanted = wanted
+        self._auth = auth
+
+    def __call__(self, request: PreparedRequest) -> PreparedRequest:
+        self.check()
+        if self._auth is not None:
+            return self._auth(request)
+        url = request.url or ""
+        user, password = get_netrc_auth(url) or get_auth_from_url(url)
+        if user or password:
+            return HTTPBasicAuth(user, password)(request)
+        return request
+
+    def check(self, *_: Any, **__: Any) -> None:
+        if not self._wanted():
+            raise qbittorrentapi.APIError("The request was given up.")
+
+    def __repr__(self) -> str:
+        return "_SentWhile()"
 
 
 def _check_api_key(

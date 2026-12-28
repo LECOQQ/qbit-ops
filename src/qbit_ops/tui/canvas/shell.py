@@ -7,7 +7,7 @@ back, so everything but `app.py` is tested without Textual.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 
 from qbit_ops.tui.canvas.chrome import (
     LOST,
@@ -33,6 +33,7 @@ from qbit_ops.tui.canvas.stage import (
     Instance,
     Page,
     Stage,
+    hold_nothing,
     run_now,
 )
 from qbit_ops.tui.canvas.window import Window
@@ -92,7 +93,9 @@ class Shell:
         retime: Callable[[float], None] = lambda seconds: None,
         choose_history: Callable[[bool], None] = lambda recording: None,
         forget_peers: Callable[[], None] | None = None,
-        hold: Callable[[], AbstractContextManager[object]] = nullcontext,
+        hold: Callable[
+            [Callable[[], bool]], AbstractContextManager[object]
+        ] = hold_nothing,
         first_run: Connected | None = None,
         instances: Callable[[], Sequence[Instance]] = tuple,
         show_instance: Callable[[str], None] = lambda name: None,

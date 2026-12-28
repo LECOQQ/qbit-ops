@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
@@ -22,6 +24,7 @@ from qbit_core.errors import (
     QbitConnectionError,
 )
 from qbit_core.features.connection_setup import (
+    ConnectionAttempt,
     EnvFileExistsError,
     build_connection_config,
     try_connection,
@@ -49,6 +52,9 @@ from qbit_ops.config import (
 _ADDRESS = re.compile(r"https?://[^/\s]+")
 # What `failure_text` and the client say when nothing answered at all.
 _UNANSWERED = ("No answer in time", "Unable to connect to qBittorrent")
+# The whole of a try, however slowly it is answered.
+TRY_SECONDS = 10.0
+_LOOK_SECONDS = 0.05
 # A version is shown on one line: a server cannot make it longer.
 _VERSION_LENGTH = 32
 
@@ -154,14 +160,43 @@ def _build(typed: Typed) -> QbitConfig:
     )
 
 
+class _GivenUp(Exception):
+    """A wait that is no longer wanted."""
+
+
+def _aside(work: Callable[[], object], going: Callable[[], bool]) -> None:
+    """Run `work` on a thread of its own, waited for only while `going`."""
+    done = threading.Event()
+    failed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            work()
+        except BaseException as error:
+            failed.append(error)
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    while not done.wait(_LOOK_SECONDS):
+        if not going():
+            raise _GivenUp
+    if failed:
+        raise failed[0]
+
+
 def try_typed(
-    typed: Typed, hold: Callable[[], AbstractContextManager[object]]
+    typed: Typed,
+    hold: Callable[[Callable[[], bool]], AbstractContextManager[object]],
+    wanted: Callable[[], bool],
 ) -> Tried:
     """Sign in once with what was typed. Writes nothing.
 
     `hold` keeps the requests of the instances in use back meanwhile: the
-    settings of a try are those of the whole process. Raises `ConfigError` or
-    `InvalidInputError` for what cannot be saved, before anything is sent.
+    settings of a try are those of the whole process. The try is given up
+    after `TRY_SECONDS`, or once `wanted` returns False, and nothing more is
+    sent then. Raises `ConfigError` or `InvalidInputError` for what cannot be
+    saved, before anything is sent.
     """
     if typed.name is not None and typed.name != typed.previous:
         check_instance_save(typed.name, replacing=False)
@@ -175,20 +210,44 @@ def try_typed(
         )
     caught: list[Exception] = []
     version: list[str] = []
+    signed_in = threading.Event()
+    attempts: list[ConnectionAttempt] = []
+    deadline = time.monotonic() + TRY_SECONDS
+
+    def going() -> bool:
+        return wanted() and time.monotonic() < deadline
 
     def factory(settings: QbitConfig) -> Any:
         try:
-            client = create_qbit_client(settings)
+            client = create_qbit_client(
+                settings, request_timeout=TRY_SECONDS, send_while=going
+            )
         except Exception as error:
             caught.append(error)
             raise
+        signed_in.set()
         with suppress(Exception):
             said = read_server_versions(client)[0] or ""
             version.append(said.strip().lstrip("v")[:_VERSION_LENGTH])
         return client
 
-    with hold(), settings_for_a_try(config.host):
-        attempt = try_connection(config, client_factory=factory)
+    def sign_in() -> None:
+        attempts.append(try_connection(config, client_factory=factory))
+
+    try:
+        with hold(going), settings_for_a_try(config.host):
+            _aside(sign_in, going)
+    except TimeoutError:
+        return Tried(
+            Outcome.FAILED,
+            config,
+            why="Another instance is still being asked. Try again.",
+        )
+    except _GivenUp:
+        if not signed_in.is_set():
+            return Tried(Outcome.UNANSWERED, config, why="No answer in time.")
+        return Tried(Outcome.CONNECTED, config)
+    attempt = attempts[0]
     if attempt.ok:
         return Tried(
             Outcome.CONNECTED, config, version=version[0] if version else ""
