@@ -29,6 +29,7 @@ from qbit_core.errors import (
     ErrorCategory,
     QbitAuthenticationError,
     QbitConnectionError,
+    require_non_blank,
 )
 from qbit_core.features.explain import (
     ExplanationReport,
@@ -86,9 +87,24 @@ from qbit_core.features.torrents import (
     with_category_moves,
 )
 from qbit_core.features.trackers import (
+    PASSKEY_PLACEHOLDER,
+    PasskeyReplacementPlan,
+    TrackerAdditionPlan,
+    TrackerRemovalPlan,
+    TrackerReplacementPlan,
+    apply_tracker_addition,
+    apply_tracker_passkey_replacement,
+    apply_tracker_removal,
+    apply_tracker_replacement,
     compared_and_shown_host,
+    fill_passkey_template,
     has_tracker_host,
+    plan_passkey_rotation,
+    plan_tracker_addition,
+    plan_tracker_removal,
+    plan_tracker_replacement,
     sanitize_tracker_text,
+    tracker_host_or_none,
 )
 from qbit_core.qbit.client import (
     failure_text,
@@ -100,10 +116,12 @@ from qbit_core.qbit.fields import (
 )
 from qbit_core.qbit.protocols import QbitClient
 from qbit_core.shared.execution import MutationOperation, MutationStatus
+from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.query import Query
 from qbit_core.shared.search import search_snapshots
 from qbit_core.shared.selection import (
     Selection,
+    SelectionRequest,
     TorrentFilter,
     format_category_label,
 )
@@ -768,6 +786,47 @@ class FreshAddPlan:
     client_identity: int
 
 
+@dataclass(frozen=True)
+class TrackerChange:
+    """A change asked of a tracker, as typed. Any text of it may hold a
+    key: none is in its `repr`."""
+
+    kind: Literal["replace", "add", "remove", "passkey"]
+    tracker: str = field(repr=False)
+    target: str = field(default="", repr=False)
+    #: The new passkey, or the one a `{passkey}` target is filled with.
+    passkey: str = field(default="", repr=False)
+    old_passkey: str = field(default="", repr=False)
+
+
+type TrackerPlan = (
+    TrackerReplacementPlan
+    | TrackerAdditionPlan
+    | TrackerRemovalPlan
+    | PasskeyReplacementPlan
+)
+
+
+@dataclass(frozen=True)
+class FreshTrackerPlan:
+    """What a tracker change would write, and the client it was read from."""
+
+    plan: TrackerPlan = field(repr=False)
+    client_identity: int
+    #: Torrents a removal leaves with no tracker.
+    bare: int = 0
+    #: Other trackers that hold the old passkey too: a change asked from
+    #: one tracker leaves them.
+    elsewhere: int = 0
+
+    def says_the_same(self, other: FreshTrackerPlan) -> bool:
+        """Whether both would write the same, to the same torrents."""
+        return (self.plan.changes, self.bare) == (
+            other.plan.changes,
+            other.bare,
+        )
+
+
 class _AbandonedReadError(Exception):
     """A queued read nobody waits for any more: nothing was sent."""
 
@@ -822,6 +881,8 @@ class TuiController:
         # Set by a mutation, under `_remote_lock`: a limit change reaches
         # no delta at once, so the next refresh reads the library again.
         self._reread_library = False
+        # Set by a tracker change: its own reading is minutes apart.
+        self.trackers_owed = False
         self.state = TuiState()
         # The recorder is not thread-safe: one write or close at a time.
         self._history_lock = threading.Lock()
@@ -1880,9 +1941,98 @@ class TuiController:
         except _AbandonedReadError:
             return None
 
-    def lists_client_of(self, fresh: FreshAddPlan) -> bool:
+    def lists_client_of(self, fresh: FreshAddPlan | FreshTrackerPlan) -> bool:
         """Whether the listing on screen and `fresh` share one client."""
         return fresh.client_identity == self._listed_client_identity
+
+    # -- changing a tracker ---------------------------------------------------
+
+    def collect_tracker_plan(
+        self,
+        change: TrackerChange,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> FreshTrackerPlan | None:
+        """What `change` would write, from the library as it is now.
+        Blocking, no mutation. `None` once `still_wanted` says no.
+
+        Raises as the planner does, on a change it refuses.
+        """
+        try:
+            with self._remote_operation(still_wanted) as client:
+                return self._tracker_plan(client, change)
+        except _AbandonedReadError:
+            return None
+
+    def _tracker_plan(
+        self, client: QbitClient, change: TrackerChange
+    ) -> FreshTrackerPlan:
+        inspection = select_and_inspect(
+            client, SelectionRequest(filters=TorrentFilter())
+        )
+        bare, elsewhere = 0, 0
+        if change.kind == "passkey":
+            everywhere = _plan_tracker_change(inspection, change)
+            assert isinstance(everywhere, PasskeyReplacementPlan)
+            hosts = {
+                tracker_host_or_none(url)
+                for one in everywhere.changes
+                for url, _ in one.stale_urls
+            }
+            elsewhere = len(hosts - {change.tracker})
+            inspection = _announcing_to(inspection, change.tracker)
+        plan = _plan_tracker_change(inspection, change)
+        if isinstance(plan, TrackerRemovalPlan):
+            announced = {
+                one.snapshot.hash: set(one.active_tracker_urls)
+                for one in inspection.torrents
+            }
+            bare = sum(
+                announced[one.hash] <= set(one.urls) for one in plan.changes
+            )
+        return FreshTrackerPlan(plan, self._client_identity, bare, elsewhere)
+
+    def apply_tracker_plan(
+        self,
+        shown: FreshTrackerPlan,
+        change: TrackerChange,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> tuple[bool, FreshTrackerPlan] | None:
+        """Write what `shown` says, if a new read still says it. Blocking,
+        worker threads only.
+
+        `(False, plan)`: nothing sent, `plan` is what would be written now.
+        `None`: nothing sent, `still_wanted` said no, or the preview, the
+        listing on screen and this call do not share one client.
+        """
+        try:
+            with self._remote_operation(still_wanted) as client:
+                if not (
+                    self._client_identity
+                    == shown.client_identity
+                    == self._listed_client_identity
+                ):
+                    return None
+                fresh = self._tracker_plan(client, change)
+                if not fresh.says_the_same(shown):
+                    return False, fresh
+                if not still_wanted():
+                    return None
+                # Set first: a change failing halfway has still changed
+                # things.
+                self._reread_library = True
+                self.trackers_owed = True
+                self.state.journal_failure = None
+                operation, apply = _tracker_apply(client, fresh.plan)
+                record_and_apply(
+                    client,
+                    operation,
+                    fresh.plan,
+                    apply,
+                    warn=self._keep_journal_failure,
+                )
+                return True, fresh
+        except _AbandonedReadError:
+            return None
 
     # -- focused torrent / tracker details ----------------------------------
 
@@ -2177,6 +2327,73 @@ class TuiController:
             return
         if self.state.focused_torrent() is None:
             self.clear_focus()
+
+
+def _announcing_to(inspection: Inspection, host: str) -> Inspection:
+    """`inspection` with the addresses of the tracker `host` only, so that
+    a plan made from it writes no other."""
+    return replace(
+        inspection,
+        torrents=tuple(
+            replace(
+                one,
+                raw_trackers=tuple(
+                    entry
+                    for entry in one.raw_trackers
+                    if tracker_host_or_none(get_field_as_string(entry, "url"))
+                    == host
+                ),
+            )
+            for one in inspection.torrents
+        ),
+    )
+
+
+def _plan_tracker_change(
+    inspection: Inspection, change: TrackerChange
+) -> TrackerPlan:
+    """The command's own plan for `change`."""
+    if change.kind == "remove":
+        return plan_tracker_removal(inspection, change.tracker)
+    if change.kind == "passkey":
+        return plan_passkey_rotation(
+            inspection, change.old_passkey, change.passkey
+        )
+    target, templated = change.target, PASSKEY_PLACEHOLDER in change.target
+    if templated:
+        passkey = require_non_blank(
+            change.passkey, field_name="the target passkey"
+        )
+        target = fill_passkey_template(target, passkey)
+    if change.kind == "add":
+        return plan_tracker_addition(inspection, change.tracker, target)
+    return plan_tracker_replacement(
+        inspection, change.tracker, target, target_templated=templated
+    )
+
+
+def _tracker_apply(
+    client: QbitClient, plan: TrackerPlan
+) -> tuple[MutationOperation, Callable[[], None]]:
+    """The operation the journal knows `plan` by, and how it is written."""
+    match plan:
+        case TrackerReplacementPlan():
+            return MutationOperation.TRACKERS_REPLACE, partial(
+                apply_tracker_replacement, client, plan
+            )
+        case TrackerAdditionPlan():
+            return MutationOperation.TRACKERS_ADD_IF_PRESENT, partial(
+                apply_tracker_addition, client, plan
+            )
+        case TrackerRemovalPlan():
+            return MutationOperation.TRACKERS_REMOVE, partial(
+                apply_tracker_removal, client, plan
+            )
+        case PasskeyReplacementPlan():
+            return MutationOperation.TRACKERS_REPLACE_PASSKEY, partial(
+                apply_tracker_passkey_replacement, client, plan
+            )
+    assert_never(plan)
 
 
 def _count_stopped_torrents(raw_torrents: list[Any]) -> int:

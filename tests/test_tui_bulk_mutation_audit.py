@@ -865,7 +865,8 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
     function that does not exist yet would be invisible to it. This
     checks the *shape* of every imported name instead -- anything that
     looks like a planner or an applier must be one of the sanctioned
-    functions: the bulk pair, and the pair that adds a torrent.
+    functions: the bulk pair, the pair that adds a torrent, and in
+    `tui/state.py` alone the tracker changes.
     `inspected` is asserted non-zero so a module filter that stops
     matching anything cannot pass this vacuously."""
     allowed = {
@@ -873,6 +874,17 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
         "qbit_core.features.torrents.build_bulk_action_plan_from_snapshot",
         "qbit_core.features.torrent_import.apply_torrent_add",
         "qbit_core.features.torrent_import.plan_torrent_add",
+    }
+    state = Path(qbit_ops.tui.__file__).parent / "state.py"
+    allowed_in_state = {
+        "qbit_core.features.trackers.plan_tracker_addition",
+        "qbit_core.features.trackers.apply_tracker_addition",
+        "qbit_core.features.trackers.plan_tracker_removal",
+        "qbit_core.features.trackers.apply_tracker_removal",
+        "qbit_core.features.trackers.plan_tracker_replacement",
+        "qbit_core.features.trackers.apply_tracker_replacement",
+        "qbit_core.features.trackers.plan_passkey_rotation",
+        "qbit_core.features.trackers.apply_tracker_passkey_replacement",
     }
     prefixes = ("plan_", "apply_", "delete_", "remove_", "edit_", "set_")
     offenders: set[str] = set()
@@ -892,6 +904,8 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
                 inspected += 1
                 name = f"{node.module}.{alias.name}"
                 if name in allowed:
+                    continue
+                if path == state and name in allowed_in_state:
                     continue
                 if alias.name.startswith(prefixes):
                     offenders.add(name)

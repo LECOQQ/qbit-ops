@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from enum import Enum
 from typing import NamedTuple
@@ -51,17 +51,28 @@ class Condition(Enum):
         self.sign, self.words = sign, words
 
 
+#: What the core names a tracker it cannot name: several lines may read it.
+_UNNAMED = "unknown"
+
+
 class Tracker(NamedTuple):
     """One line of the list: a tracker, and what its torrents add up to."""
 
     name: str
     condition: Condition
     figures: TrackerAggregate
+    #: The page's own name of the line, since two may read the same.
+    key: str
 
     @property
     def identity(self) -> str:
         """The host itself: what a command is given, never drawn."""
         return self.figures.identity
+
+    @property
+    def named(self) -> bool:
+        """Whether a command can say which tracker this line is."""
+        return self.identity != _UNNAMED
 
     @property
     def said(self) -> str:
@@ -90,21 +101,38 @@ def condition_of(
 
 
 def trackers_of(reading: TrackerReading) -> list[Tracker]:
-    return [
-        Tracker(
-            without_keys(visible(figures.identity)),
-            condition_of(figures, reading.answers),
-            figures,
+    trackers, read = [], Counter[str]()
+    for figures in reading.report.trackers:
+        key, answers = figures.identity, reading.answers
+        if key == _UNNAMED:
+            # What is kept by this name is no line's own: its announces
+            # speak for it, under the rule of `read_trackers`.
+            heard = figures.answering
+            doubtful = heard is None or (not heard and reading.partial)
+            answers = {} if doubtful else {key: bool(heard)}
+            # Its torrents tell it apart from one reading to the next.
+            key = f"{key} {hash(figures.torrent_hashes)}"
+        read[key] += 1
+        if read[key] > 1:
+            key = f"{key} {read[key]}"
+        trackers.append(
+            Tracker(
+                without_keys(visible(figures.identity)),
+                condition_of(figures, answers),
+                figures,
+                key,
+            )
         )
-        for figures in reading.report.trackers
-    ]
+    return trackers
 
 
 _NEEDS_SOMEONE = (Condition.SILENT, Condition.UNREGISTERED)
+#: One that refuses a torrent still answers.
+_ANSWERING = (Condition.WORKING, Condition.UNREGISTERED)
 
 VIEWS: tuple[tuple[str, Callable[[Tracker], bool]], ...] = (
     ("All", lambda tracker: True),
-    ("Working", lambda tracker: tracker.condition is Condition.WORKING),
+    ("Working", lambda tracker: tracker.condition in _ANSWERING),
     ("Needs you", lambda tracker: tracker.condition in _NEEDS_SOMEONE),
 )
 
@@ -180,10 +208,11 @@ def verdict(tracker: Tracker) -> Verdict:
     condition = tracker.condition
     sign = condition.sign
     if condition is Condition.SILENT:
+        advice = "If it has moved, replace it. If it is gone, remove it."
         return Verdict(
             sign,
             f"Not answering for any of {count}.",
-            "If it has moved, replace it. If it is gone, remove it.",
+            advice if tracker.named else "",
         )
     if condition is Condition.OFF:
         kept = not figures.exclusive_torrent_count
@@ -296,7 +325,8 @@ def fit_marks(
     lines: int,
 ) -> Marks:
     """Each kind starts on a new cell: a cell has one colour."""
-    for each, step, dots in _DENSITIES:
+    for density in _DENSITIES:
+        each, step, dots = density
         columns = width // step
         needed = sum(-(-len(torrents) // each) for _, torrents in kinds)
         if needed <= columns * lines:
@@ -342,16 +372,16 @@ class Sums:
             for torrent_hash in tracker.figures.torrent_hashes:
                 sent, received = moving.get(torrent_hash, (0, 0))
                 up, down = up + sent, down + received
-            trail = self._trails.get(tracker.identity)
+            trail = self._trails.get(tracker.key)
             if trail is None:
                 trail = deque(maxlen=TRAIL)
             trail.append((float(up), float(down)))
-            kept[tracker.identity] = trail
+            kept[tracker.key] = trail
         self._trails = kept
 
-    def of(self, identity: str) -> Sequence[tuple[float, float]]:
-        return tuple(self._trails.get(identity, ()))
+    def of(self, key: str) -> Sequence[tuple[float, float]]:
+        return tuple(self._trails.get(key, ()))
 
-    def now(self, identity: str) -> tuple[float, float]:
-        trail = self._trails.get(identity)
+    def now(self, key: str) -> tuple[float, float]:
+        trail = self._trails.get(key)
         return trail[-1] if trail else (0.0, 0.0)
