@@ -2169,7 +2169,12 @@ class TuiController:
                     return UndoOutcome(changed=True)
                 # Set first: a call failing halfway has still changed things.
                 self._reread_library = True
-                self.trackers_owed = True
+                if any(
+                    change.kind in ("run", "tracker")
+                    for torrent in fresh.plan.changes
+                    for change in torrent.changes
+                ):
+                    self.trackers_owed = True
                 # Asked again there: the reading took time.
                 if not record_and_apply(
                     client,
