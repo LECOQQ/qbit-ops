@@ -168,7 +168,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.features.undo": """
         VALUE_KINDS ChangeRecord LeftUnchanged RecordedTorrent UndoPlan
         ValueChange apply_undo describe_change describe_undo foretold_notes
-        irreversible_reason is_recordable_tracker keep_applied plan_undo
+        irreversible_reason is_recordable_text is_recordable_tracker
+        keep_applied plan_undo
     """,
     "qbit_core.features.unregistered": """
         KNOWN_UNREGISTERED_MESSAGES UnregisteredMessage are_unregistered

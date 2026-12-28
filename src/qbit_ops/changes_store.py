@@ -26,6 +26,7 @@ from qbit_core.features.undo import (
     ValueChange,
     describe_change,
     irreversible_reason,
+    is_recordable_text,
     is_recordable_tracker,
     keep_applied,
 )
@@ -371,7 +372,7 @@ def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
         action=MutationOperation(found["action"]).value,
         torrents=tuple(_torrent(item) for item in _list(found["torrents"])),
         count=count,
-        kept=tuple(_text(note) for note in _list(found["kept"])),
+        kept=tuple(_recordable(note) for note in _list(found["kept"])),
     )
     return replace(
         unreadable,
@@ -410,10 +411,15 @@ def _change(found: Any) -> ValueChange:
     tier = found["tier"]
     _expect(type(tier) is int and 0 <= tier < 1000)
     key, into = _text(found["key"]), _text(found["into"])
-    # Only a URL qbit-ops would have written is ever sent back.
+    # Only a URL qbit-ops would have written is ever sent back, and only
+    # a text it would have written is ever shown.
     if kind == "tracker":
         _expect(is_recordable_tracker(key))
         _expect(not into or is_recordable_tracker(into))
+    else:
+        for value in (before, after, key, into):
+            if isinstance(value, str):
+                _recordable(value)
     return ValueChange(
         kind=kind,
         before=before,
@@ -427,6 +433,12 @@ def _change(found: Any) -> ValueChange:
 def _text(value: Any) -> str:
     _expect(isinstance(value, str))
     return value
+
+
+def _recordable(value: Any) -> str:
+    text = _text(value)
+    _expect(is_recordable_text(text))
+    return text
 
 
 def _list(value: Any) -> list[Any]:
