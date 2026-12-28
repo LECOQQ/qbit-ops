@@ -21,6 +21,7 @@ from qbit_ops.changes_store import (
     NOT_RECORDED,
     NOT_UPDATED,
     TOO_LARGE,
+    address_key,
     instance_key,
     read_journal,
     record_and_apply,
@@ -1642,8 +1643,44 @@ def test_the_instance_key_keeps_no_address() -> None:
     assert "example" not in key
     client.host = HOST.replace("qbit.example", "other.example")  # type: ignore[attr-defined]
     assert instance_key(client) != key
+    client.host = HOST.replace("admin", "other")  # type: ignore[attr-defined]
+    assert instance_key(client) != key
     client.host = HOST.replace("UNMISTAKABLE-HOSTPASS", "changed")  # type: ignore[attr-defined]
     assert instance_key(client) == key
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "http://admin:pw@qbit.example:8080/",
+        "admin:pw@qbit.example:8080",
+        "//admin:pw@qbit.example:8080",
+    ],
+)
+def test_the_instance_key_reads_the_user_however_it_is_written(
+    host: str,
+) -> None:
+    key = address_key(host)
+
+    assert key != address_key(host.replace("admin", "other"))
+    assert key != address_key(host.replace("admin:pw@", ""))
+    assert key == address_key(host.replace("pw", "changed"))
+
+
+def test_the_instance_key_reads_an_encoded_user_as_the_user() -> None:
+    written = "http://me@example.org:pw@qbit.example"
+    encoded = "http://me%40example.org:pw@qbit.example"
+
+    assert address_key(written) == address_key(encoded) != ""
+
+
+def test_an_undecodable_user_still_has_an_instance_key() -> None:
+    assert address_key("http://us\udce9r:pw@qbit.example") != ""
+
+
+def test_an_address_that_does_not_read_has_no_instance_key() -> None:
+    assert address_key("http://admin:p%40w@[qbit") == ""
+    assert address_key("adm\u2100n:pw@qbit.example") == ""
 
 
 class Unanswering(LiveClient):

@@ -333,6 +333,37 @@ def test_two_names_at_one_address_keep_their_own_changes(
     assert row["instance"] == "box" and "--instance box" in row["note"]
 
 
+def test_the_user_an_address_names_tells_two_servers_apart(
+    runner: CliRunner, servers: _Servers, user_file: Path
+) -> None:
+    # A proxy may reach one server per user of the same address.
+    for user in ("main", "box"):
+        servers.by_host[f"http://{user}:pw@seed:1"] = _server(user)
+    shared = _TWO.replace("http://main:1", "http://main:pw@seed:1").replace(
+        "http://box:2", "http://box:pw@seed:1"
+    )
+    user_file.write_text(shared)
+    change = _paused_on_box(runner)
+    user_file.write_text(_renamed_to_nas(shared))
+    # Paused there by hand: a mistaken undo would start it again.
+    main = servers.by_host["http://main:pw@seed:1"]
+    main.torrents = [
+        make_torrent(hash=_SHARED, category="linux", state="pausedUP")
+    ]
+
+    elsewhere = runner.invoke(
+        app, ["undo", change, "--instance", "main", "--no-dry-run", "--yes"]
+    )
+    found = runner.invoke(
+        app, ["undo", change, "--instance", "nas", "--format", "json"]
+    )
+
+    assert elsewhere.exit_code == ExitCode.ERROR, elsewhere.output
+    assert "--instance nas" in elsewhere.stderr
+    assert main.resumed_hashes == [] == main.started_hashes
+    assert found.exit_code == ExitCode.SUCCESS, found.output
+
+
 def test_a_journal_name_that_is_no_name_is_not_shown(
     runner: CliRunner, servers: _Servers
 ) -> None:

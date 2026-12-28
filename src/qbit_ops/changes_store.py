@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.status import shown_host
@@ -108,11 +109,20 @@ def instance_key(client: Any) -> str:
 
 
 def address_key(host: str) -> str:
-    """The `instance_key` of a client of `host`."""
+    """The `instance_key` of a client of `host`.
+
+    The user the address names counts, its password never: a proxy may
+    reach one server per user.
+    """
     shown = shown_host(host)
     if shown is None:
         return ""
-    return hashlib.sha256(shown.rstrip("/").encode()).hexdigest()[:16]
+    try:
+        parts = urlsplit(host if "://" in host else f"//{host.lstrip('/')}")
+    except ValueError:
+        return ""
+    named = f"{unquote(parts.username or '')}@{shown.rstrip('/')}"
+    return hashlib.sha256(named.encode("utf-8", "replace")).hexdigest()[:16]
 
 
 def record_and_apply(
