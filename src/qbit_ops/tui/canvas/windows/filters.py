@@ -20,6 +20,7 @@ from qbit_core.shared.query import (
     written,
 )
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
+from qbit_ops.tui.canvas.colours import across
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, tail_of, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import host_only
@@ -449,7 +450,10 @@ class FiltersWindow(SheetWindow):
             if used:
                 frame.write(end + 1, y, str(used), palette.warning)
             if here:
-                frame.write(at, y + 1, "━" * width_of(title), palette.text)
+                for column in range(at, at + width_of(title)):
+                    part = (column - at) / width_of(title)
+                    colour = across(palette.brand, part)
+                    frame.put(column, y + 1, "━", colour)
             press = partial(self._open_section, number)
             self.zones.append(Zone(at - 1, y, end + 2, y + 2, press))
             at = end + 5
