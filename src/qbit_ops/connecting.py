@@ -319,24 +319,25 @@ def try_typed(
 
 
 def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
-    """Write the tried settings as `qbit-ops init` does, after the rename
-    when the sheet changed the name; with a saved secret, the rename alone.
+    """Write the tried settings as `qbit-ops init` does, in one write with
+    the rename when the sheet changed the name; with a saved secret, the
+    rename alone.
 
     Raises `EnvFileExistsError` or `InstanceExistsError` unless `replacing`,
     `ConfigError` or `OSError` when nothing could be written.
     """
     name, config = typed.name, tried.config
-    renamed: list[str] = []
+    rename = None
     if name is not None and typed.previous not in (None, name):
         rename = plan_instance_rename(typed.previous, name)
-        rename.apply()
-        renamed = list(rename.warnings)
+    renamed = list(rename.warnings) if rename else []
     if tried.kept:
-        path, warnings = trusted_env_file(), []
+        path = rename.apply() if rename else trusted_env_file()
+        warnings: list[str] = []
     elif name is None:
         # The file the commands read: `QBIT_OPS_ENV_FILE`, else the user one.
         target = trusted_env_file()
-        warnings: list[str] = []
+        warnings = []
 
         def merge(existing: str, connection: str) -> str:
             check_instance_list(target, existing, config.host)
@@ -349,7 +350,10 @@ def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
         )
     else:
         edit = plan_instance_save(
-            name, config, replacing=replacing or typed.previous is not None
+            name,
+            config,
+            replacing=replacing or typed.previous is not None,
+            after=rename,
         )
         path, warnings = edit.apply(), list(edit.warnings)
     # Saving is how the user asks again, a failed password command with it.

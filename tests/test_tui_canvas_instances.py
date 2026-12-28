@@ -764,6 +764,34 @@ def test_a_password_of_the_shell_is_never_written_by_an_edit(
     assert PASSWORD not in target.read_text()
 
 
+def test_a_rename_with_a_typed_secret_is_written_once(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _saved_home(target, _address(server))
+    writes: list[str] = []
+    write = config.write_private_text
+
+    def only_once(destination: Path, text: str, **options: Any) -> None:
+        if writes:
+            raise OSError(28, "No space left on device")
+        writes.append(text)
+        write(destination, text, **options)
+
+    monkeypatch.setattr(config, "write_private_text", only_once)
+    shell, said = _edit(_address(server))
+    shell.press_key("down")
+    _type(shell, "2")
+    for _ in range(3):
+        shell.press_key("down")
+    _type(shell, "UNMISTAKABLE-new")
+
+    shell.press_key("enter")
+
+    assert said, screen(shell)
+    kept = target.read_text()
+    assert "QBIT_HOME2_PASSWORD" in kept and "UNMISTAKABLE-new" in kept
+
+
 def test_another_way_to_sign_in_says_that_nothing_is_saved_for_it(
     target: Path, server: _FakeQbit
 ) -> None:
