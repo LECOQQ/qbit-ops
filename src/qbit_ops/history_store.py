@@ -353,7 +353,11 @@ class HistoryRecorder:
             outcome = HistoryWrite.RESTARTED
         state = history.state
         at = int(reading.at.timestamp())
-        if state is not None and at <= state.seen_at:
+        # The file dates to the second. Unchanged since this recorder wrote
+        # it, a reading of that second is a later one, not another's.
+        if state is not None and (
+            at < state.seen_at or (at == state.seen_at and kept is None)
+        ):
             if state.seen_at - at <= CLOCK_TOLERANCE_SECONDS:
                 return HistoryWrite.STALE, history
             state = None
