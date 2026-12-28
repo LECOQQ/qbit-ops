@@ -718,6 +718,17 @@ def test_the_sheet_writes_the_search_and_cancel_gives_it_back() -> None:
     assert sorted(_listed(shell)) == [1, 2]
 
 
+def test_the_filters_window_has_one_button() -> None:
+    shell, _ = _sorted_out()
+    shell.press_key("f")
+
+    said = screen(shell)
+
+    # "Done" is the button and its key; "Cancel" only the key of `esc`.
+    assert said.count("Done") == 2
+    assert said.count("Cancel") == 1
+
+
 def test_a_field_with_known_values_shows_any_between_its_arrows() -> None:
     shell, _ = _sorted_out()
     shell.press_key("f")
