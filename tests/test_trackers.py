@@ -990,7 +990,12 @@ FIELDS_SHOWN_IN_REPR = {
         "save_path",
         "save_path_from",
     },
-    "TorrentImportCandidate": {"source_name", "info_hash", "display_name"},
+    "TorrentImportCandidate": {
+        "source_name",
+        "info_hash",
+        "display_name",
+        "size",
+    },
     "TorrentImportPlan": {
         "discovered",
         "candidates",
