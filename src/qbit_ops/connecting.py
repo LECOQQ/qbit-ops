@@ -27,7 +27,7 @@ from qbit_core.features.connection_setup import (
     try_connection,
     write_connection_env_file,
 )
-from qbit_core.features.status import redact_host
+from qbit_core.features.status import read_server_versions, redact_host
 from qbit_core.qbit.client import create_qbit_client, failure_text
 from qbit_ops.config import (
     ConfigError,
@@ -49,6 +49,8 @@ from qbit_ops.config import (
 _ADDRESS = re.compile(r"https?://[^/\s]+")
 # What `failure_text` and the client say when nothing answered at all.
 _UNANSWERED = ("No answer in time", "Unable to connect to qBittorrent")
+# A version is shown on one line: a server cannot make it longer.
+_VERSION_LENGTH = 32
 
 
 class Outcome(StrEnum):
@@ -181,7 +183,8 @@ def try_typed(
             caught.append(error)
             raise
         with suppress(Exception):
-            version.append(str(client.app_version()).strip().lstrip("v"))
+            said = read_server_versions(client)[0] or ""
+            version.append(said.strip().lstrip("v")[:_VERSION_LENGTH])
         return client
 
     with hold(), settings_for_a_try(config.host):
@@ -250,11 +253,12 @@ def home_path(path: Path) -> str:
     return f"~{text[len(home):]}" if text.startswith(home + os.sep) else text
 
 
-def already_there(error: Exception) -> str | None:
-    """What to say when saving stopped on settings already there, `None`
-    for another failure."""
+def already_there(error: Exception) -> tuple[str, ...]:
+    """What to say, line by line, when saving stopped on settings already
+    there; nothing for another failure."""
     if isinstance(error, EnvFileExistsError):
-        return f"{home_path(error.path)} already exists."
+        # The path goes on a line of its own: it may be any length.
+        return ("This file already exists:", home_path(error.path))
     if isinstance(error, InstanceExistsError):
-        return "These settings already exist."
-    return None
+        return ("These settings already exist.",)
+    return ()

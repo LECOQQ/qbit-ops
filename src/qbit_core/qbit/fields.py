@@ -41,6 +41,7 @@ __all__ = [
     "get_field_as_int",
     "get_field_as_string",
     "get_field_as_tag_list",
+    "get_optional_int",
     "get_transfer_rates",
 ]
 

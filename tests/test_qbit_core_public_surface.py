@@ -197,7 +197,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.qbit.fields": """
         get_active_tracker_urls get_field_as_int get_field_as_string
-        get_field_as_tag_list get_transfer_rates
+        get_field_as_tag_list get_optional_int get_transfer_rates
     """,
     "qbit_core.qbit.protocols": """
         QbitClient QbitTransferReader QbitTransferSettingsMutator
