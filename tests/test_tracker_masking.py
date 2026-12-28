@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+from qbit_core.features.backup import diff_backup_exports, redact_backup_diff
 from qbit_core.features.torrents import build_torrent_filter, select_torrents
 from qbit_core.features.trackers import (
     describe_tracker_url,
@@ -24,9 +25,20 @@ from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import SelectionRequest
 from qbit_ops.cli.app import app
 from qbit_ops.mcp import tracker_change
+from qbit_ops.tui.state import (
+    NO_TRACKER_LABEL,
+    TrackerActivityKind,
+    build_tracker_breakdown,
+)
 from tests.support import FakeQbitClient, make_torrent
 
 FAKE_KEY = "UNMISTAKABLE-FAKE-KEY-0000"
+OTHER_KEY = "UNMISTAKABLE-FAKE-KEY-1111"
+PLAIN = "https://tracker.example/announce"
+HIDDEN = f"https://host.example;{FAKE_KEY}/announce"
+OTHER_HIDDEN = f"https://other.example;{OTHER_KEY}/announce"
+SHOWN = "https://host.example/announce"
+OTHER_SHOWN = "https://other.example/announce"
 
 
 @pytest.mark.parametrize(
@@ -271,6 +283,126 @@ def test_hidden_trackers_keep_a_row_each(
     _, out = _report(runner, "trackers", "export")
     assert json.loads(out)["summary"]["unique_trackers"] == 2
     assert FAKE_KEY.lower() not in out.lower()
+
+
+def _explained(
+    runner: CliRunner,
+    configure_qbit_backend: Callable[..., None],
+    urls: list[str],
+    state: str,
+) -> tuple[int, list[str], list[str]]:
+    down = [{"url": url, "status": 4, "msg": "down"} for url in urls]
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent(hash="a" * 40, name="One", state=state)],
+            trackers_by_hash={"a" * 40: down},
+        )
+    )
+    _, inspected = _report(runner, "torrents", "inspect", "--hash", "a" * 40)
+    code, out = _report(runner, "explain", "torrent", "--hash", "a" * 40)
+    assert "unmistakable" not in (inspected + out).lower()
+    findings = json.loads(out)["findings"]
+    return (
+        code,
+        [finding["explanation"] for finding in findings],
+        [
+            command
+            for finding in findings
+            for command in finding["next_commands"]
+        ],
+    )
+
+
+@pytest.mark.parametrize("state", ["stalledUP", "stalledDL", "metaDL"])
+@pytest.mark.parametrize(
+    ("urls", "plain", "unnamed"),
+    [
+        ([HIDDEN], [SHOWN], ["host.example"]),
+        (
+            [HIDDEN, OTHER_HIDDEN],
+            [SHOWN, OTHER_SHOWN],
+            ["host.example", "other.example"],
+        ),
+        (
+            [HIDDEN, OTHER_HIDDEN, PLAIN],
+            [SHOWN, OTHER_SHOWN, PLAIN],
+            ["host.example", "other.example"],
+        ),
+        ([HIDDEN, f"{HIDDEN}2"], [SHOWN, f"{SHOWN}2"], ["host.example"]),
+        ([f"{FAKE_KEY}://host.example/a"], [SHOWN], []),
+        ([f"{FAKE_KEY}://host.example/a", PLAIN], [SHOWN, PLAIN], []),
+    ],
+)
+def test_explain_reads_a_hidden_tracker_like_any_other(
+    urls: list[str],
+    plain: list[str],
+    unnamed: list[str],
+    state: str,
+    runner: CliRunner,
+    configure_qbit_backend: Callable[..., None],
+) -> None:
+    code, explanations, commands = _explained(
+        runner, configure_qbit_backend, plain, state
+    )
+    for host in unnamed:
+        explanations = [text.replace(host, "unknown") for text in explanations]
+        commands = [command for command in commands if host not in command]
+
+    assert _explained(runner, configure_qbit_backend, urls, state) == (
+        code,
+        explanations,
+        commands,
+    )
+
+
+def test_the_tracker_window_keeps_a_row_per_hidden_tracker() -> None:
+    urls = [
+        HIDDEN,
+        OTHER_HIDDEN,
+        f"{OTHER_HIDDEN}2",
+        f"host.example {FAKE_KEY}/announce",
+        "",
+    ]
+    rows = build_tracker_breakdown(
+        [
+            make_torrent(
+                hash=str(number) * 40,
+                tracker=url,
+                state="error" if url == HIDDEN else "uploading",
+            )
+            for number, url in enumerate(urls)
+        ]
+    ).rows
+
+    assert sorted((row.label, row.errored, row.torrents) for row in rows) == [
+        (NO_TRACKER_LABEL, 0, 1),
+        ("unknown", 0, 1),
+        ("unknown", 0, 2),
+        ("unknown", 1, 1),
+    ]
+    assert [
+        row.label for row in rows if row.kind is TrackerActivityKind.ERRORED
+    ] == ["unknown"]
+
+
+def test_the_redacted_diff_keeps_an_entry_per_hidden_tracker() -> None:
+    def export(urls: list[str], usage: dict[str, int]) -> dict[str, Any]:
+        torrent = {"hash": "a", "name": "One", "normalized_trackers": urls}
+        return {"torrents": [torrent], "tracker_usage": usage}
+
+    report = diff_backup_exports(
+        export([PLAIN], {HIDDEN: 2, OTHER_HIDDEN: 3}),
+        export([PLAIN, HIDDEN, OTHER_HIDDEN], {HIDDEN: 3, OTHER_HIDDEN: 2}),
+    )
+    redacted = redact_backup_diff(report)
+
+    (changed,) = redacted["changed_torrents"]
+    assert changed["normalized_trackers"]["added"] == ["unknown"] * 2
+    assert redacted["tracker_usage"]["changed"] == [
+        {"tracker": "unknown", "baseline": 2, "target": 3},
+        {"tracker": "unknown", "baseline": 3, "target": 2},
+    ]
+    assert "unmistakable" not in json.dumps(redacted).lower()
 
 
 @pytest.mark.parametrize(

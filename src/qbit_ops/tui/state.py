@@ -79,8 +79,8 @@ from qbit_core.features.torrents import (
     with_category_moves,
 )
 from qbit_core.features.trackers import (
+    compared_and_shown_host,
     sanitize_tracker_text,
-    tracker_host_or_none,
 )
 from qbit_core.qbit.client import (
     failure_text,
@@ -343,15 +343,16 @@ def _tracker_identity(torrent: Any) -> tuple[str, str]:
     """The host a torrent is attributed to, and how to print it.
 
     Only the host survives: a raw announce URL carries a passkey, and
-    nothing on this screen needs one. `tracker_host_or_none` accepts a
+    nothing on this screen needs one. `compared_and_shown_host` accepts a
     bare host as well as a URL, so a value that is neither is rejected
     here rather than printed verbatim -- an unparsable string must land
-    in the unknown bucket, never on screen.
+    in the unknown bucket, never on screen. The key is what tells hosts
+    apart and is never printed.
     """
-    host = tracker_host_or_none(get_field_as_string(torrent, "tracker"))
-    if host is None or not _is_host_shaped(host):
+    hosts = compared_and_shown_host(get_field_as_string(torrent, "tracker"))
+    if hosts is None or not _is_host_shaped(hosts[1]):
         return NO_TRACKER_KEY, NO_TRACKER_LABEL
-    return host, host
+    return hosts
 
 
 def _is_host_shaped(value: str) -> bool:

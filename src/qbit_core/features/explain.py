@@ -18,6 +18,7 @@ from enum import StrEnum
 from typing import Any
 
 from qbit_core.features.torrents import (
+    _judged_tracker,
     build_torrent_filter,
     compute_torrent_tracker_health,
     get_safe_tracker_details,
@@ -715,9 +716,10 @@ def _queued_finding(
 
 
 def _failing_identity(endpoint: dict[str, Any]) -> bool:
-    # `scheme is None` marks a pseudo-tracker or unparsable identity,
+    # No scheme as announced marks a pseudo-tracker or unparsable identity,
     # which `trackers status --tracker` can't look up.
-    return endpoint["scheme"] is not None and endpoint["health"] in (
+    _, scheme = _judged_tracker(endpoint)
+    return scheme is not None and endpoint["health"] in (
         TrackerHealth.CRITICAL.value,
         TrackerHealth.UNKNOWN.value,
     )
@@ -760,9 +762,10 @@ def _tracker_answer(
 def _all_trackers_failing(endpoints: list[dict[str, Any]]) -> str:
     """Say that every enabled tracker fails, with what one of them answered."""
     identities = {
-        endpoint["tracker"]
+        identity
         for endpoint in endpoints
-        if endpoint["scheme"] is not None
+        for identity, scheme in [_judged_tracker(endpoint)]
+        if scheme is not None
         and endpoint["health"] != TrackerHealth.DISABLED.value
     }
     _, answer = _tracker_answer(endpoints)
@@ -814,7 +817,7 @@ def _metadata_finding(
         and _failing_identity(quoted)
     ):
         next_step = NextStep(NextAction.TRACKER_STATUS, quoted["tracker"])
-    elif any(endpoint["scheme"] is not None for endpoint in endpoints):
+    elif any(_judged_tracker(entry)[1] is not None for entry in endpoints):
         next_step = _about(NextAction.REANNOUNCE_TORRENT, snapshot)
     else:
         next_step = _about(NextAction.INSPECT_TORRENT, snapshot)
