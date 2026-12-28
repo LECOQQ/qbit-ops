@@ -1,48 +1,52 @@
-"""The peers of one country, by the client software they run."""
+"""The peers of one country, a line each, the fastest first."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from math import floor
 
-from qbit_core.features.peers import PeerGroup
-from qbit_core.shared.parsers import format_byte_rate
+from qbit_core.features.peers import ConnectedPeer
 from qbit_ops.tui.canvas.chrome import Hint
-from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.pages.overview_data import FOUND_BY, rate_words
 from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.formatting import visible
 
-#: The lines of the screen the list does not take.
-_AROUND = 14
+#: Lines of peers on a screen 36 lines high; two more lines show one more.
+_ROWS = 14
+_PAGE = 10
+_STEPS = {"up": -1, "down": 1, "pageup": -_PAGE, "pagedown": _PAGE}
 
 
 class PeersWindow(Window):
     """Follows the traffic as it is read, for as long as it stays open."""
 
-    width = 70
+    width = 100
 
     def __init__(self, stage: Stage, code: str, name: str) -> None:
         super().__init__(stage)
         self._code = code
         self._name = name
-        self._first = 0
-        self._more = False
+        self._top = 0
+        #: The last line the list can start on, as drawn: 0 when all fit.
+        self._last = 0
 
-    def _clients(self) -> tuple[PeerGroup, ...]:
+    def _peers(self) -> tuple[ConnectedPeer, ...]:
         traffic = self.stage.state.peer_traffic
         for country in traffic.countries if traffic else ():
             if country.code == self._code:
-                return country.clients
+                return country.connected
         return ()
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.title(frame, x, y, width, f"Peers in {self._name}")
-        clients = self._clients()
-        self._more = False
-        if clients:
-            end = self._draw_clients(frame, x + 2, y + 2, width - 4, clients)
+        peers = self._peers()
+        self._last = 0
+        if peers:
+            end = self._draw_peers(frame, x, y, width, peers)
         else:
             said = "No peer connected"
             if self.stage.state.peers_unread:
@@ -53,56 +57,77 @@ class PeersWindow(Window):
             frame, x + 2, end, width - 4, ("Done", self.stage.close)
         )
 
-    def _draw_clients(
+    def _draw_peers(
         self,
         frame: Frame,
         x: int,
         y: int,
         width: int,
-        clients: Sequence[PeerGroup],
+        peers: Sequence[ConnectedPeer],
     ) -> int:
-        palette, end = frame.palette, x + width
-        peers = sum(group.peers for group in clients)
+        palette = frame.palette
+        left, right = x + 4, x + width - 4
+        has_end = left + 53
         frame.write_centred(
-            x, y, width, f"{counted(peers)} connected", palette.faint
+            x, y + 1, width, f"{counted(len(peers))} connected", palette.faint
         )
-        columns = (end - 40, end - 29, end - 15, end)
-        frame.write(x, y + 2, "Client", palette.faint)
-        for column, title in zip(
-            columns, ("Peers", "Torrents", "Up", "Down"), strict=True
+        for column, title in (
+            (left, "Client"),
+            (left + 15, "Torrent"),
+            (has_end - 3, "Has"),
+            (left + 58, "Found By"),
+            (right - 5, "Speed"),
         ):
-            frame.write_right(column, y + 2, title, palette.faint)
-        shown = max(1, frame.height - _AROUND)
-        self._more = len(clients) > shown
-        self._first = max(0, min(self._first, len(clients) - shown))
-        line = y + 3
-        for group in clients[self._first : self._first + shown]:
-            moving = group.upload_rate or group.download_rate
-            ink = palette.text if moving else palette.soft
-            name = visible(group.name) or "Unknown"
-            frame.write(x, line, clipped(name, width - 47), ink)
-            frame.write_right(columns[0], line, counted(group.peers), ink)
-            frame.write_right(columns[1], line, counted(group.torrents), ink)
-            for column, rate, ramp in (
-                (columns[2], group.upload_rate, palette.upload),
-                (columns[3], group.download_rate, palette.download),
-            ):
-                colour: Colour = ramp[1] if rate else palette.faint
-                frame.write_right(column, line, format_byte_rate(rate), colour)
-            line += 1
-        if self._more:
-            last = line - y - 3 + self._first
-            said = f"{self._first + 1} to {last} of {len(clients)}"
-            frame.write(x, line, said, palette.faint)
-            line += 1
-        return line + 1
+            frame.write(column, y + 3, title, palette.faint)
+
+        rows = min(len(peers), _ROWS + max(0, frame.height - 36) // 2)
+        self._last = len(peers) - rows
+        # The line asked for is kept while the list is shorter than it.
+        first = min(self._top, self._last)
+        shown = peers[first : first + rows]
+        wanted = {peer.torrent_hash for peer in shown}
+        names = {
+            torrent.hash: torrent.name
+            for torrent in self.stage.controller.library
+            if torrent.hash in wanted
+        }
+        for line, peer in enumerate(shown, start=y + 4):
+            rate = max(peer.upload_rate, peer.download_rate)
+            ink = palette.text if rate else palette.soft
+            faded = palette.soft if rate else palette.faint
+            client = visible(peer.client) or "Unknown"
+            frame.write(left, line, clipped(client, 14), ink)
+            name = visible(names.get(peer.torrent_hash, "unknown"))
+            frame.write(left + 15, line, clipped(name, 33), faded)
+            has = "?"
+            if peer.progress is not None:
+                has = f"{floor(peer.progress * 100)}%"
+            frame.write_right(has_end, line, has, faded)
+            frame.write(left + 58, line, FOUND_BY[peer.source], faded)
+            if rate:
+                down = peer.download_rate > peer.upload_rate
+                ramp = palette.download if down else palette.upload
+                frame.write(right - 9, line, "↓" if down else "↑", ramp[1])
+                figure(frame, right, line, rate_words(rate), ramp[1])
+
+        end = y + 4 + rows
+        if self._last:
+            said = (
+                f"{counted(first + 1)} to "
+                f"{counted(first + rows)} of {counted(len(peers))}"
+            )
+            frame.write(left, end + 1, said, palette.faint)
+        return end
 
     def hints(self) -> Sequence[Hint | None]:
-        scroll = [Hint("↑↓", "Scroll")] if self._more else []
+        scroll = [Hint("↑↓", "Scroll")] if self._last else []
         return (*scroll, Hint("enter", "Done"))
 
     def press_key(self, key: str) -> bool:
-        if key in ("up", "down"):
-            self._first += 1 if key == "down" else -1
+        if key in _STEPS:
+            # Several keys may be read between two images: each one counts.
+            if self._last:
+                first = min(self._top, self._last) + _STEPS[key]
+                self._top = max(0, min(first, self._last))
             return True
         return super().press_key(key)
