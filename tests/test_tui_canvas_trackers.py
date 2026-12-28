@@ -24,6 +24,7 @@ from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
     library_client,
+    read_again,
     screen,
     shell_on,
     torrent,
@@ -1362,3 +1363,107 @@ async def test_the_trackers_are_read_again_after_a_change() -> None:
 
         # Its own reading is four minutes apart.
         await until(lambda: not shows("Not answering"))
+
+
+# -- what has no effect ------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["r", "s", "k", "d"])
+def test_a_tracker_turned_off_offers_no_change(key: str) -> None:
+    shell = shell_with(client_of(((ALPHA, _OFF),)))
+    _ask(shell, "a")
+
+    shell.press_key(key)
+
+    assert isinstance(shell.stage.window, Menu)
+    hinted = [hint.key for hint in shell.stage.window.hints() if hint]
+    assert hinted == ["esc"]
+
+
+@pytest.mark.parametrize("key", ["left", "right"])
+def test_a_view_with_no_line_neither_moves_nor_sorts(key: str) -> None:
+    shell = shell_with(client_of(((ALPHA, _WORKING),)))
+    before = _ask(shell, "tab", "tab")
+
+    shell.press_key(key)
+
+    hinted = [hint.key for hint in _page(shell).hints() if hint]
+    assert _page(shell).current is None and screen(shell) == before
+    assert "↑↓" not in hinted and "←→" not in hinted
+
+
+@pytest.mark.parametrize("title", ["Sent", "Received", "Buffer", "Ratio"])
+def test_what_is_unknown_stays_last_both_ways(title: str) -> None:
+    library = ((ALPHA, _WORKING), (BRAVO, _WORKING), (CHARLIE, _WORKING))
+    client = client_of(library)
+    for item, amount in zip(client.torrents, (None, 1, 3), strict=True):
+        item["uploaded"] = None if amount is None else amount * 1024**3
+        item["downloaded"] = None if amount is None else 1024**3
+    shell = shell_with(client)
+
+    lasts = []
+    for _ in range(2):
+        heading = screen(shell).splitlines()[4]
+        shell.press(heading.index(title), 4)
+        shell.release(heading.index(title), 4)
+        rows = [
+            line.lstrip("▎ ").split()[0]
+            for line in screen(shell).splitlines()
+            if ".example" in line.lstrip("▎ ")[:20]
+        ]
+        lasts.append(rows[2])
+
+    assert lasts == ["alpha.example", "alpha.example"]
+
+
+# -- while another tab is open -----------------------------------------------
+
+
+def test_a_hidden_tab_works_nothing_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shell = shell_with(client_of())
+    screen(shell)
+    shell.press_key("1")
+    worked: list[str] = []
+    module = "qbit_ops.tui.canvas.pages.trackers"
+    for name in ("trackers_of", "arranged", "Sums.record"):
+        monkeypatch.setattr(
+            f"{module}.{name}",
+            lambda *given, name=name, **more: worked.append(name),
+        )
+
+    read_again(shell)
+    read_trackers(shell)
+
+    assert worked == []
+
+
+def test_a_tab_opened_again_shows_what_was_read_meanwhile() -> None:
+    client = client_of()
+    shell = shell_with(client)
+    screen(shell)
+    shell.press_key("1")
+    client.trackers_by_hash[_hash(0)] = [
+        {"url": "https://delta.example/announce", **_WORKING}
+    ]
+    read_again(shell)
+    read_trackers(shell)
+
+    shell.press_key("3")
+
+    assert "delta.example" in screen(shell)
+
+
+def test_a_wave_starts_over_after_readings_it_did_not_take() -> None:
+    client = client_of(((ALPHA, _WORKING),))
+    client.torrents[0]["upspeed"] = 5 * 1024**2
+    shell = shell_with(client)
+    assert "Peak" in screen(shell)
+    shell.press_key("1")
+    client.torrents[0]["upspeed"] = 0
+    read_again(shell)
+
+    shell.press_key("3")
+
+    assert "Peak" not in screen(shell)

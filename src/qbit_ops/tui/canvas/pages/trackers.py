@@ -186,6 +186,8 @@ class TrackersPage(Page):
         self._torrents: dict[str, TorrentSnapshot] = {}
         self._listing = Listing()
         self._sums = Sums()
+        #: Another tab is open: nothing is worked out for this one.
+        self._away = True
         #: Beside the line under the cursor, where its menu opens.
         self._menu_at = (0, 0)
         #: The marks last laid out, from what, and in what room.
@@ -196,6 +198,22 @@ class TrackersPage(Page):
     # -- the list ------------------------------------------------------------
 
     def advance(self, dt: float) -> None:
+        if not self._away:
+            self._read()
+
+    def leave(self) -> None:
+        self._away = True
+
+    def _come_back(self) -> None:
+        if not self._away:
+            return
+        self._away = False
+        # A wave never joins readings across one that was not taken.
+        if self.stage.state.status is not self._status:
+            self._sums = Sums()
+        self._read()
+
+    def _read(self) -> None:
         state = self.stage.state
         read = state.trackers is not self._reading
         listed = state.status is not self._status
@@ -230,7 +248,7 @@ class TrackersPage(Page):
         """Every tracker by state, the cursor on the tracker at host `key`."""
         self._view, self.order, self.reverse = 0, BY_STATE, False
         self._listing.reset(key)
-        self.advance(0)
+        self._come_back()
         self._arrange()
 
     def _show_view(self, number: int) -> None:
@@ -250,6 +268,7 @@ class TrackersPage(Page):
     # -- the image -----------------------------------------------------------
 
     def draw(self, frame: Frame) -> list[Zone]:
+        self._come_back()
         if not self._all:
             self._draw_nothing(frame)
             return []
@@ -605,12 +624,13 @@ class TrackersPage(Page):
                 ),
             ),
             (
-                Entry("r", "Replace…", replace),
-                Entry("s", "Add a Second Tracker…", add),
+                Entry("r", "Replace…", replace, off=off),
+                Entry("s", "Add a Second Tracker…", add, off=off),
                 Entry(
                     "k",
                     "Change Passkey…",
                     partial(self._change_passkey, tracker),
+                    off=off,
                 ),
             ),
             (
@@ -618,6 +638,7 @@ class TrackersPage(Page):
                     "d",
                     "Remove…",
                     partial(self._remove, tracker),
+                    off=off,
                     danger=True,
                 ),
             ),
@@ -699,9 +720,9 @@ class TrackersPage(Page):
             return (None, Hint("?", "Help"))
         current = self._actionable()
         silent = current is not None and current.condition is Condition.SILENT
+        lines = (Hint("↑↓", "Move"), Hint("←→", "Sort"))
         return (
-            Hint("↑↓", "Move"),
-            Hint("←→", "Sort"),
+            *(lines if self.current else ()),
             Hint(BOTH_TABS, "View"),
             *([Hint("esc", "Back")] if self._view else ()),
             None,
@@ -716,6 +737,7 @@ class TrackersPage(Page):
         return current if current and current.named else None
 
     def press_key(self, key: str) -> bool:
+        self._come_back()
         if self._listing.press_key(key):
             return True
         current = self._actionable()
@@ -727,7 +749,7 @@ class TrackersPage(Page):
             self._show_view(self._view + (1 if key == "tab" else -1))
         elif key == "escape" and self._view:
             self._show_view(0)
-        elif key in ("left", "right"):
+        elif key in ("left", "right") and self.current:
             step = 1 if key == "right" else -1
             here = ORDERS.index(self.order)
             self._sort_by(ORDERS[(here + step) % len(ORDERS)])

@@ -184,15 +184,24 @@ VIEWS: tuple[tuple[str, Callable[[Tracker], bool]], ...] = (
 _RANKS = {condition: rank for rank, condition in enumerate(Condition)}
 
 
-def _down(value: float | None) -> tuple[bool, float]:
-    """Largest first, what is unknown last."""
-    return value is None, -(value or 0)
-
-
 class Order(NamedTuple):
     field: str
     title: str
     key: Callable[[Tracker], tuple[object, ...]]
+    #: Whether the figure sorted by is missing: last in both directions.
+    unknown: Callable[[Tracker], bool] = lambda tracker: False
+
+
+def _amount(
+    field: str, title: str, value: Callable[[Tracker], float | None]
+) -> Order:
+    """Largest first."""
+    return Order(
+        field,
+        title,
+        lambda t: (-(value(t) or 0),),
+        lambda t: value(t) is None,
+    )
 
 
 #: Left to right, as the columns are.
@@ -204,10 +213,10 @@ ORDERS = (
         lambda t: (_RANKS[t.condition], -t.figures.torrent_count),
     ),
     Order("torrents", "Torrents", lambda t: (-t.figures.torrent_count,)),
-    Order("sent", "Sent", lambda t: _down(t.figures.uploaded_bytes)),
-    Order("received", "Received", lambda t: _down(t.figures.downloaded_bytes)),
-    Order("buffer", "Buffer", lambda t: _down(t.figures.buffer_bytes)),
-    Order("ratio", "Ratio", lambda t: _down(t.figures.aggregate_ratio)),
+    _amount("sent", "Sent", lambda t: t.figures.uploaded_bytes),
+    _amount("received", "Received", lambda t: t.figures.downloaded_bytes),
+    _amount("buffer", "Buffer", lambda t: t.figures.buffer_bytes),
+    _amount("ratio", "Ratio", lambda t: t.figures.aggregate_ratio),
 )
 BY_STATE = ORDERS[1]
 
@@ -218,6 +227,7 @@ def arranged(
     ordered = sorted(trackers, key=lambda t: (order.key(t), t.name))
     if reverse:
         ordered.reverse()
+    ordered.sort(key=order.unknown)
     return ordered
 
 
