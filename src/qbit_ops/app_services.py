@@ -113,6 +113,10 @@ class TuiRefreshResult:
     client_identity: int = 0
     """Which of the controller's clients read this."""
 
+    host: str | None = field(default=None, repr=False)
+    """The configured address its client reads, which may carry
+    credentials: what its history is filed under."""
+
 
 def _read_version(client: Any, name: str) -> str | None:
     """A version, unknown when the server writes it in another form.
