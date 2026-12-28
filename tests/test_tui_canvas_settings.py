@@ -256,11 +256,20 @@ def test_settings_that_cannot_be_written_are_said_and_not_applied(
 
 
 @pytest.mark.parametrize(
-    ("moves", "warned"),
-    [("left", True), ("right", False), ("left left", False)],
-    ids=["shorter", "longer", "off"],
+    ("saved", "moves", "warned"),
+    [
+        ("", "left", True),
+        ("", "right", False),
+        ("", "left left", False),
+        ("off", "right", True),
+        ("off", "left", False),
+    ],
+    ids=["shorter", "longer", "off", "back-short", "back-longest"],
 )
-def test_a_shorter_history_is_warned_about(moves: str, warned: bool) -> None:
+def test_a_shorter_history_is_warned_about(
+    saved: str, moves: str, warned: bool
+) -> None:
+    save_tui_preferences(TuiPreferences(keep_history=saved))
     shell, _, _ = _listening_shell()
 
     _press(shell, f", down {moves}")
@@ -355,6 +364,31 @@ async def test_another_refresh_takes_effect_at_once() -> None:
         await pilot.press("comma", "right", "enter")
 
         await _until(pilot, lambda: client.sync_maindata_calls > before)
+
+
+async def test_the_refresh_asked_for_is_the_one_the_settings_offer() -> None:
+    client = library_client()
+    canvas = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=7.0
+    )
+    async with canvas.run_test(size=(120, 36)) as pilot:
+        await pilot.press("comma")
+
+        assert "‹ 7 s ›" in screen(canvas.shell)
+
+
+async def test_the_history_choice_reaches_the_history_being_read() -> None:
+    client = library_client()
+    canvas = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=60.0
+    )
+    async with canvas.run_test(size=(120, 36)) as pilot:
+        state = canvas.controller.state
+        await _until(pilot, lambda: state.history_recording is True)
+
+        await pilot.press("comma", "down", "left", "left", "enter")
+
+        assert state.history_recording is False
 
 
 async def test_no_peer_is_read_while_peers_by_country_is_off() -> None:
