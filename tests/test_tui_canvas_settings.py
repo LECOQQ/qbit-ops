@@ -19,6 +19,7 @@ from qbit_ops.history_store import history_path
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.pages.overview_data import client_rows, short_paths
+from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.data import Reading
@@ -203,8 +204,10 @@ def test_the_disks_read_apart_beside_their_free_space(
 
 # -- Settings ----------------------------------------------------------------
 
+#: From Theme, where Settings opens, down to Refresh Every.
+_TO_REFRESH = "down down down"
 #: Refresh Every, Keep History and Peers by Country, each changed once.
-_CHANGES = ", right down right down space"
+_CHANGES = f", {_TO_REFRESH} right down right down space"
 
 
 def _listening_shell() -> tuple[Shell, list[float], list[bool]]:
@@ -274,7 +277,7 @@ def test_a_shorter_history_is_warned_about(
     save_tui_preferences(TuiPreferences(keep_history=saved))
     shell, _, _ = _listening_shell()
 
-    _press(shell, f", down {moves}")
+    _press(shell, f", {_TO_REFRESH} down {moves}")
 
     assert isinstance(shell.stage.window, SettingsWindow)
     assert bool(shell.stage.window.notes()) is warned
@@ -285,7 +288,7 @@ def _unread_history_shell() -> Shell:
     path.parent.mkdir(parents=True)
     path.write_text('{"keep_history": "2 years"}')
     shell, _, _ = _listening_shell()
-    _press(shell, ", down")
+    _press(shell, f", {_TO_REFRESH} down")
     return shell
 
 
@@ -359,7 +362,9 @@ def test_peers_by_country_off_shows_no_country() -> None:
     assert not countries(shell_on(library_client()))
 
 
-_SWITCH_PEERS = ", down down space enter"
+_SWITCH_PEERS = f", {_TO_REFRESH} down down space enter"
+#: The same, as the keys a pilot presses.
+_PILOT_SWITCH_PEERS = _SWITCH_PEERS.replace(",", "comma").split()
 
 
 def test_peers_switched_off_and_on_again_show_no_old_count() -> None:
@@ -413,7 +418,7 @@ async def test_a_peer_read_under_way_is_dropped_once_they_are_off(
     )
     async with canvas.run_test(size=(120, 36)) as pilot:
         await _until(pilot, lambda: bool(asked))
-        await pilot.press("comma", "down", "down", "space", "enter")
+        await pilot.press(*_PILOT_SWITCH_PEERS)
         answer.set()
         await canvas.workers.wait_for_complete()
         await pilot.pause()
@@ -437,7 +442,7 @@ async def test_peers_switched_off_forget_every_instance() -> None:
         await _until(pilot, lambda: former.state.peer_traffic is not None)
         canvas.show_instance("other")
 
-        await pilot.press("comma", "down", "down", "space", "enter")
+        await pilot.press(*_PILOT_SWITCH_PEERS)
 
         assert former.state.peer_traffic is None
 
@@ -480,7 +485,7 @@ async def test_another_refresh_takes_effect_at_once() -> None:
         before = client.sync_maindata_calls
 
         # Past 60 s the values start again, at one second.
-        await pilot.press("comma", "right", "enter")
+        await pilot.press("comma", *_TO_REFRESH.split(), "right", "enter")
 
         await _until(pilot, lambda: client.sync_maindata_calls > before)
 
@@ -491,7 +496,7 @@ async def test_the_refresh_asked_for_is_the_one_the_settings_offer() -> None:
         client_factory=lambda: client, host=HOST, refresh_interval=7.0
     )
     async with canvas.run_test(size=(120, 36)) as pilot:
-        await pilot.press("comma")
+        await pilot.press("comma", *_TO_REFRESH.split())
 
         assert "‹ 7 s ›" in screen(canvas.shell)
 
@@ -505,7 +510,9 @@ async def test_the_history_choice_reaches_the_history_being_read() -> None:
         state = canvas.controller.state
         await _until(pilot, lambda: state.history_recording is True)
 
-        await pilot.press("comma", "down", "left", "left", "enter")
+        await pilot.press(
+            "comma", *_TO_REFRESH.split(), "down", "left", "left", "enter"
+        )
 
         assert state.history_recording is False
 
@@ -524,9 +531,143 @@ async def test_no_peer_is_read_while_peers_by_country_is_off() -> None:
         await _until(pilot, lambda: client.sync_maindata_calls > 4)
         assert peers_read() == 0
 
-        await pilot.press("comma", "down", "down", "space", "enter")
+        await pilot.press(*_PILOT_SWITCH_PEERS)
 
         await _until(pilot, lambda: peers_read() > 0)
+
+
+def _click(shell: Shell, said: str) -> None:
+    lines = screen(shell).split("\n")
+    row = next(row for row, line in enumerate(lines) if said in line)
+    shell.press(lines[row].index(said), row)
+
+
+@pytest.mark.parametrize("leaving", ["escape", "Cancel"])
+def test_a_theme_is_tried_at_once_and_given_back_on_leaving(
+    leaving: str,
+) -> None:
+    shell, _, _ = _listening_shell()
+    before = shell.stage.palette.name
+
+    _press(shell, ", right")
+    assert shell.stage.palette.name != before
+    if leaving == "escape":
+        shell.press_key(leaving)
+    else:
+        _click(shell, leaving)
+
+    assert shell.stage.window is None
+    assert shell.stage.palette.name == before
+    assert not tui_preferences_path().exists()
+
+
+def test_the_theme_kept_by_done_is_saved() -> None:
+    shell, _, _ = _listening_shell()
+
+    _press(shell, ", right")
+    tried = shell.stage.palette.name
+    _press(shell, "enter")
+
+    assert shell.stage.palette.name == tried
+    assert load_tui_preferences() == TuiPreferences(theme=tried)
+
+
+@pytest.mark.parametrize("moves", [True, False], ids=["moving", "still"])
+def test_motion_holds_the_page_on_screen_still_at_once(moves: bool) -> None:
+    shell, _, _ = _listening_shell()
+
+    _press(shell, ", down" + ("" if moves else " space") + " enter")
+    wait(shell, 20)
+    before = screen(shell)
+    wait(shell, 5)
+
+    # The globe drifts for as long as something may move.
+    assert (screen(shell) != before) is moves
+    kept = load_tui_preferences()
+    assert kept == TuiPreferences(motion=None if moves else False)
+
+
+@pytest.mark.parametrize(
+    ("kept", "asked", "still"),
+    [
+        (None, False, False),
+        (None, True, True),
+        (False, False, True),
+        (True, True, False),
+    ],
+)
+def test_the_motion_chosen_comes_before_what_the_terminal_asks(
+    kept: bool | None, asked: bool, still: bool
+) -> None:
+    save_tui_preferences(TuiPreferences(motion=kept))
+
+    assert shell_on(library_client(), calm=asked).stage.calm is still
+
+
+def _offered(shell: Shell) -> list[str]:
+    """Every value of "Open On", as the arrow goes round them."""
+    _press(shell, ", down down")
+    offered: list[str] = []
+    while True:
+        found = re.search(r"Open On\s+‹ (\w+) ›", screen(shell))
+        assert found is not None
+        if found.group(1) in offered:
+            break
+        offered.append(found.group(1))
+        shell.press_key("right")
+    shell.press_key("escape")
+    return offered
+
+
+def test_open_on_offers_every_page_drawn_here_and_no_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shell = shell_on(library_client())
+    drawn = [page.title for page in shell.pages if page.delivered]
+    assert drawn[:2] == ["Overview", "Torrents"]
+    assert _offered(shell) == drawn
+
+    monkeypatch.setattr(TorrentsPage, "delivered", False)
+
+    assert "Torrents" not in _offered(shell_on(library_client()))
+
+
+def test_the_tui_opens_on_the_page_kept() -> None:
+    shell = shell_on(library_client())
+
+    _press(shell, ", down down right enter")
+
+    assert load_tui_preferences() == TuiPreferences(open_on="torrents")
+    # The page on screen stays: the choice is for the next start.
+    assert shell.page.title == "Overview"
+    assert shell_on(library_client()).page.title == "Torrents"
+
+
+@pytest.mark.parametrize(
+    ("written", "opened"),
+    [
+        ('" Torrents "', "Torrents"),
+        ('"nowhere"', "Overview"),
+        ('["torrents"]', "Overview"),
+        ("3", "Overview"),
+        ("null", "Overview"),
+    ],
+)
+def test_a_page_that_cannot_be_opened_leaves_the_other_settings(
+    written: str, opened: str
+) -> None:
+    path = tui_preferences_path()
+    path.parent.mkdir(parents=True)
+    text = f'{{"open_on": {written}, "motion": "no", "refresh_seconds": 2}}'
+    path.write_text(text)
+
+    shell = shell_on(library_client())
+    assert shell.page.title == opened
+    assert shell.stage.calm is False
+    assert load_tui_preferences().refresh_seconds == 2
+    _press(shell, ", enter")
+
+    assert path.read_text() == text
 
 
 # -- The panel of a country ---------------------------------------------------

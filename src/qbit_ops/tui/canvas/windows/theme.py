@@ -13,7 +13,7 @@ from qbit_ops.tui.canvas.window import Window, highlight
 
 _SAMPLE = 10
 #: The dark ones first.
-_NAMES = sorted(PALETTES, key=lambda name: PALETTES[name].is_light)
+THEME_NAMES = sorted(PALETTES, key=lambda name: PALETTES[name].is_light)
 
 
 class ThemeWindow(Window):
@@ -32,7 +32,7 @@ class ThemeWindow(Window):
         palette = frame.palette
         frame.write(x + 3, y, "Theme", palette.faint)
         light = None
-        for name in _NAMES:
+        for name in THEME_NAMES:
             if PALETTES[name].is_light != light:
                 light = PALETTES[name].is_light
                 y += 1
@@ -69,8 +69,8 @@ class ThemeWindow(Window):
     def press_key(self, key: str) -> bool:
         if key in ("up", "down", "tab", "shift+tab"):
             step = 1 if key in ("down", "tab") else -1
-            here = _NAMES.index(self.stage.palette.name)
-            name = _NAMES[(here + step) % len(_NAMES)]
+            here = THEME_NAMES.index(self.stage.palette.name)
+            name = THEME_NAMES[(here + step) % len(THEME_NAMES)]
             self.stage.palette = PALETTES[name]
         elif key in ("enter", "t"):
             self._keep(self.stage.palette.name)
