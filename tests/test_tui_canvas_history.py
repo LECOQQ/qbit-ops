@@ -18,6 +18,10 @@ from qbit_core.features.history import (
     RecorderState,
     Silence,
 )
+from qbit_core.features.torrent_import import (
+    apply_torrent_import,
+    plan_torrent_import,
+)
 from qbit_core.features.torrents import (
     PartialDeleteError,
     apply_bulk_torrent_action,
@@ -73,6 +77,8 @@ from tests.canvas_library import (
     torrent,
     wait,
 )
+from tests.integration._bencode import bencode
+from tests.support import FakeQbitClient
 from tests.test_tui_canvas_add import Later
 from tests.test_undo import KEYED_TRACKER, LiveClient, tracked
 
@@ -1425,10 +1431,85 @@ def test_a_removal_not_seen_through_says_nothing_of_the_files(
     assert fact.figures == (("Torrents", "1"),)
 
 
+def _import(
+    source: Path, client: Any, *, paused: bool = True, **options: Any
+) -> Fact:
+    """Import `source` as the program does, and read what it left."""
+    plan = plan_torrent_import(client, source)
+    record_and_apply(
+        client,
+        MutationOperation.TORRENTS_IMPORT,
+        plan,
+        partial(apply_torrent_import, client, plan, paused=paused),
+        warn=pytest.fail,
+        **options,
+    )
+    [fact] = _facts(RecordedHistory(), *changes_store.read_journal())
+    return fact
+
+
+def _torrent_files(folder: Path, *infos: dict[str, Any]) -> Path:
+    folder.mkdir()
+    for number, info in enumerate(infos):
+        content = bencode({"info": {"name": f"example-{number}.iso", **info}})
+        (folder / f"{number}.torrent").write_bytes(content)
+    return folder
+
+
+def _taking() -> FakeQbitClient:
+    client = FakeQbitClient(torrents=[])
+    client.host = HOST  # type: ignore[attr-defined]
+    return client
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize("paused", [True, False])
+def test_an_import_says_its_size_and_that_it_waits(
+    tmp_path: Path, paused: bool
+) -> None:
+    source = _torrent_files(
+        tmp_path / "in",
+        {"length": 2 * _GIB},
+        {"files": [{"length": _GIB, "path": ["a"]}]},
+    )
+
+    fact = _import(source, _taking(), paused=paused)
+
+    stopped = ", stopped" if paused else ""
+    assert fact.text == f"Imported 2 torrents{stopped}"
+    assert fact.value == amount(3 * _GIB)
+    assert fact.figures == (("Torrents", "2"), ("Size", amount(3 * _GIB)))
+
+
+@pytest.mark.usefixtures("journal")
+def test_an_import_with_an_unknown_size_says_none(tmp_path: Path) -> None:
+    source = _torrent_files(tmp_path / "in", {"length": _GIB}, {})
+
+    fact = _import(source, _taking())
+
+    assert fact.text == "Imported 2 torrents, stopped"
+    assert fact.value == ""
+    assert fact.figures == (("Torrents", "2"),)
+
+
+@pytest.mark.usefixtures("journal")
+def test_an_import_partly_refused_says_neither(tmp_path: Path) -> None:
+    source = _torrent_files(tmp_path / "in", {"length": _GIB})
+
+    fact = _import(source, _taking(), incomplete=lambda: True)
+
+    assert fact.text == "Imported example-0.iso"
+    assert fact.value == ""
+
+
 @pytest.mark.usefixtures("journal")
 @pytest.mark.parametrize(
     "key,value",
     [
+        ("size_bytes", -1),
+        ("size_bytes", "3 GiB"),
+        ("stopped", "yes"),
+        ("stopped", 1),
         ("files", "shredded"),
         ("files", ["deleted"]),
         ("freed_bytes", -1),

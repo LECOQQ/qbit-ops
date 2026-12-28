@@ -67,6 +67,8 @@ class TorrentImportCandidate:
     torrent_bytes: bytes = field(repr=False)
     info_hash: str
     display_name: str | None
+    # The size of its files, `None` when the .torrent does not say it.
+    size: int | None = None
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,8 @@ class TorrentImportResult:
     imported_hashes: tuple[str, ...]
     failed: tuple[ImportFailure, ...]
     pending_hashes: tuple[str, ...] = ()
+    # Whether they were added stopped.
+    paused: bool = False
 
 
 @dataclass(frozen=True)
@@ -341,12 +345,14 @@ def plan_torrent_import(
                 ImportIssue(source_name=entry.name, message=str(error))
             )
             continue
+        info = decoded.root.get(b"info")
         candidates.append(
             TorrentImportCandidate(
                 source_name=entry.name,
                 torrent_bytes=entry.data,
                 info_hash=decoded.info_hash,
                 display_name=_extract_display_name(decoded.root),
+                size=_content_size(info) if isinstance(info, dict) else None,
             )
         )
 
@@ -425,6 +431,7 @@ def apply_torrent_import(
         imported_hashes=tuple(imported),
         failed=tuple(failed),
         pending_hashes=tuple(pending),
+        paused=paused,
     )
 
 
