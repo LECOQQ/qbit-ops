@@ -1134,6 +1134,69 @@ def test_a_secret_the_shell_would_outrank_is_not_tried_or_written(
     assert target.read_text() == written
 
 
+@pytest.mark.parametrize(
+    ("written", "exported", "named"),
+    [
+        (
+            "QBIT_HOST={address}\nQBIT_PASSWORD_COMMAND=cat {secret}\n",
+            (),
+            "QBIT_PASSWORD_COMMAND",
+        ),
+        (
+            "QBIT_INSTANCES=home\nQBIT_HOME_HOST={address}\n"
+            "QBIT_HOME_PASSWORD_COMMAND=cat {secret}\n",
+            (),
+            "QBIT_HOME_PASSWORD_COMMAND",
+        ),
+        (
+            "QBIT_INSTANCES=home\n",
+            ("QBIT_HOME_PASSWORD",),
+            "QBIT_HOME_PASSWORD",
+        ),
+        (
+            "QBIT_INSTANCES=home,nas\nQBIT_HOME_HOST={address}\n"
+            "QBIT_NAS_HOST={address}\n",
+            ("QBIT_HOME_PASSWORD_COMMAND",),
+            "QBIT_HOME_PASSWORD_COMMAND",
+        ),
+        ("QBIT_HOST {address}\n", ("QBIT_PASSWORD",), "QBIT_PASSWORD"),
+        ("", ("QBIT_PASSWORD", "QBIT_DEFAULT_INSTANCE"), "QBIT_PASSWORD"),
+        (
+            "QBIT_HOST={address}\nQBIT_PASSWORD_COMMAND=cat {secret}\n",
+            ("QBIT_DEFAULT_INSTANCE",),
+            "QBIT_PASSWORD_COMMAND",
+        ),
+    ],
+)
+def test_the_first_run_refuses_a_password_that_would_not_be_used(
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+    written: str,
+    exported: tuple[str, ...],
+    named: str,
+) -> None:
+    target.parent.mkdir(parents=True)
+    written = written.format(
+        address=_address(server), secret=target.parent / "secret"
+    )
+    target.write_text(written)
+    target.chmod(0o600)
+    for variable in exported:
+        # A list of the file only takes the name `default` when it holds it.
+        value = "default" if variable.endswith("INSTANCE") else KEY
+        monkeypatch.setenv(variable, value)
+    shell, said = _welcome()
+    _fill(shell, _address(server), PASSWORD)
+
+    shell.press_key("enter")
+    shell.press_key("enter")
+
+    assert not server.requests and not said
+    assert target.read_text() == written
+    assert named in screen(shell)
+
+
 @pytest.mark.parametrize("name", ["home", "home2"])
 def test_a_password_of_the_shell_is_never_written_by_an_edit(
     target: Path,
