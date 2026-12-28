@@ -145,7 +145,7 @@ class SpacePage(Page):
         sums: dict[Kind, int] = {}
         unread: set[Kind] = set()
         for block in self._plan.blocks:
-            kinds = []
+            kinds, unsized = [], []
             for torrent in block.torrents:
                 snapshot = library.torrents.get(torrent.hash)
                 if snapshot is None:
@@ -154,9 +154,12 @@ class SpacePage(Page):
                 kinds.append(kind)
                 if torrent.on_disk is None:
                     unread.add(kind)
+                    unsized.append(kind)
                 sums[kind] = sums.get(kind, 0) + (torrent.on_disk or 0)
-            shown = min(kinds, default=Kind.QUIET)
-            self._kinds.append(Kind.QUIET if block.rest else shown)
+            # The small ones stay quiet together; those of unknown size are
+            # drawn nowhere else, so their block says their state.
+            shown = unsized if block.rest else kinds
+            self._kinds.append(min(shown, default=Kind.QUIET))
         self._legend = [
             (
                 kind,
@@ -357,7 +360,7 @@ class SpacePage(Page):
             Kind.QUIET: mix(palette.background, palette.faint, 0.62),
             Kind.STOPPED: mix(palette.background, palette.faint, 0.4),
         }[kind]
-        if block.rest:
+        if block.rest and kind is Kind.QUIET:
             colour = mix(palette.background, palette.faint, 0.4)
         if moi or chosen:
             small = width * height <= _LARGE_BLOCK

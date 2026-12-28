@@ -242,7 +242,8 @@ def _fill(
 
 def plan(folders: Sequence[Folder], view: int, area: Tile) -> Plan:
     """The map of the whole disk (`view` 0), or of one folder. In the whole
-    disk, a folder too small to be read is left to its tab."""
+    disk, the folders too small to be read share a part, or are left to
+    their tabs when all their sizes are known and they are smaller still."""
     if view:
         folder = folders[view - 1]
         return Plan((), tuple(_fill(folder.torrents, area, 0)))
@@ -262,7 +263,10 @@ def plan(folders: Sequence[Folder], view: int, area: Tile) -> Plan:
         weight = folder.on_disk or 0
         zones.append((number + 1, folder.label, said, folder.torrents, weight))
     weight = sum(folder.on_disk or 0 for folder in small)
-    if small and (not large or weight * cells >= _CELLS_FOLDER * total):
+    # A size nobody knows weighs nothing, and its folder stays on the map.
+    unsized = any(folder.unknown for folder in small)
+    readable = weight * cells >= _CELLS_FOLDER * total
+    if small and (not large or unsized or readable):
         torrents = tuple(
             sorted(
                 (t for folder in small for t in folder.torrents),
@@ -273,25 +277,37 @@ def plan(folders: Sequence[Folder], view: int, area: Tile) -> Plan:
         label = plural(len(small), "smaller folder")
         zones.append((None, label, said, torrents, weight))
     floor = max(1, _CELLS_FOLDER * total // max(1, cells))
-    places = mosaic(
-        [(f"{n:06d}", max(zone[4], floor)) for n, zone in enumerate(zones)],
-        area,
-    )
+    heaviest = max((zone[4] for zone in zones), default=0)
+    while True:
+        places = mosaic(
+            [(f"{n:06d}", max(zone[4], floor)) for n, zone in enumerate(zones)],
+            area,
+        )
+        fits = sum(all(_inside(p, area)[2:]) for p in places.values())
+        # Rounding may leave a zone no cell, or only its title's line.
+        if fits == len(zones) or floor > heaviest:
+            break
+        floor = floor * 13 // 10 + 1
     titles: list[Title] = []
     blocks: list[Block] = []
     for n, (number, label, said, torrents, _) in enumerate(zones):
         place = places.get(f"{n:06d}")
         if place is None:
             continue
-        x, y, width, height = place
-        # A line for the title, and a cell of air before the next folder.
-        right = x + width < area.x + area.width
-        below = y + height < area.y + area.height
+        x, y, width, _ = place
         title = Title(x, y, max(1, width - 2), label, said, number)
-        inside = Tile(x, y + 1, width - right, height - 1 - below)
-        blocks += _fill(torrents, inside, len(titles))
+        blocks += _fill(torrents, _inside(place, area), len(titles))
         titles.append(title)
     return Plan(tuple(titles), tuple(blocks))
+
+
+def _inside(place: Tile, area: Tile) -> Tile:
+    """What a zone leaves its blocks: a line goes to its title, and a cell of
+    air parts it from the next folder."""
+    x, y, width, height = place
+    right = x + width < area.x + area.width
+    below = y + height < area.y + area.height
+    return Tile(x, y + 1, width - right, height - 1 - below)
 
 
 def first_block(blocks: Sequence[Block]) -> Block | None:
