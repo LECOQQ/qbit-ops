@@ -310,6 +310,11 @@ class Shell:
         window = self.stage.window
         front = window or self.page
         if not self._fits:
+            if self.welcome is not None and window is not None:
+                # Nothing is behind the first sheet: both keys leave.
+                if key in ("q", "escape"):
+                    window.press_key("escape")
+                return
             idle = window is None and not front.typing
             self.finished = self.finished or (idle and key == "q")
             return
