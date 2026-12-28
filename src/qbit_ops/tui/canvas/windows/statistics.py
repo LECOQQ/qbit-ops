@@ -102,12 +102,18 @@ def _library_rows(library: LibraryStats) -> list[Row]:
 
 
 def _traffic_rows(frame: Frame, library: LibraryStats) -> list[Row]:
-    wasted = library.wasted_bytes
     return [
         *_exchanged(frame, library.uploaded_bytes, library.downloaded_bytes),
         Value("Ratio", ratio(library.aggregate_ratio)),
-        *([] if wasted is None else [Value("Wasted", format_bytes(wasted))]),
+        Value("Wasted", _wasted(library.wasted_bytes)),
     ]
+
+
+def _wasted(byte_count: int | None) -> str:
+    """A server that does not list it has not wasted nothing."""
+    if byte_count is None:
+        return "unknown"
+    return format_bytes(byte_count) if byte_count else "nothing"
 
 
 def _instance_rows(frame: Frame, instance: InstanceStats) -> list[Row]:
