@@ -130,8 +130,11 @@ APPLY goes through `changes_store.record_and_apply`, from `run_mutation`
 in the CLI and `apply_bulk_plan` in the TUI; the MCP server does not. It
 reads the values the plan alters (`features/undo.py`) and writes them
 before the first mutation call, so a killed process leaves them. A
-change that fails or is interrupted keeps only what it did alter. A
-journal that cannot be written never stops the change.
+change that fails or is interrupted keeps only what it did alter; with a
+call left unanswered it keeps every value, as qBittorrent may still
+carry it out. A journal that cannot be written never stops the change.
+`undo` builds its plan again after its question, and applies only a plan
+equal to the one shown.
 
 A TUI preview runs SELECT again: its plan is built from a complete
 `torrents_info()` read taken for it, never from the listing the screen
