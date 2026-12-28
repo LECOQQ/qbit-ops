@@ -678,6 +678,20 @@ def test_a_pasted_announce_address_keeps_its_host_only(where: str) -> None:
     assert "UNMISTAKABLE" not in screen(shell)
 
 
+def test_each_pasted_address_is_cut_to_its_host_on_its_own() -> None:
+    shell, _ = _announcing()
+    first = "tracker:https://other.test/"
+    second = f"{first}UNMISTAKABLE-passkey"
+
+    shell.press_key("/")
+    shell.paste(f"{first}  word   {second} -{second}")
+
+    assert _page(shell).text == (
+        "tracker:other.test  word   tracker:other.test -tracker:other.test"
+    )
+    assert "UNMISTAKABLE" not in screen(shell)
+
+
 def test_an_address_that_cannot_be_read_is_never_said_back() -> None:
     shell, _ = _announcing()
 

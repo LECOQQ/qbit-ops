@@ -303,15 +303,22 @@ def host_only(value: str) -> str:
 
 def without_addresses(text: str) -> str:
     """The search text, each pasted announce address cut to its host."""
+    pieces: list[str] = []
+    end = 0
     for token in tokens(text):
-        if token.key != "tracker":
-            continue
-        values = split_values(token.value)
-        hosts = tuple(map(host_only, values))
-        if hosts != values:
-            sign = "-" if token.excluded else ""
-            text = text.replace(token.text, sign + written("tracker", *hosts))
-    return text
+        # Only spaces stand between two tokens, so this finds its place.
+        start = text.index(token.text, end)
+        pieces.append(text[end:start])
+        end = start + len(token.text)
+        piece = token.text
+        if token.key == "tracker":
+            values = split_values(token.value)
+            hosts = tuple(map(host_only, values))
+            if hosts != values:
+                sign = "-" if token.excluded else ""
+                piece = sign + written("tracker", *hosts)
+        pieces.append(piece)
+    return "".join(pieces) + text[end:]
 
 
 def known_values(
