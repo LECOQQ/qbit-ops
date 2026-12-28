@@ -40,6 +40,7 @@ from qbit_ops.tui.canvas.pages.trackers_data import (
     not_read,
     seeding_time,
     signed_size,
+    silent_since,
     size,
     trackers_of,
     verdict,
@@ -452,13 +453,24 @@ class TrackersPage(Page):
 
     # -- the tracker under the cursor ----------------------------------------
 
+    def _since(self, tracker: Tracker) -> str:
+        """When the history says this tracker stopped answering."""
+        history = self.stage.state.history.current
+        reading = self.stage.state.trackers.current
+        if history is None or history.state is None or reading is None:
+            return ""
+        silence = history.state.silent_trackers.get(tracker.figures.identity)
+        return silent_since(silence, reading.report.generated_at)
+
     def _draw_detail(
         self, frame: Frame, tracker: Tracker, y: int
     ) -> list[Zone]:
         """What happens and what to do, the figures and the torrents, then
         the flow."""
         palette, zones = frame.palette, []
-        sign, phrase, advice = verdict(tracker, self._torrents)
+        sign, phrase, advice = verdict(
+            tracker, self._torrents, self._since(tracker)
+        )
         frame.write(2, y, tracker.name, palette.text, bold=True)
         x = 2
         if sign:

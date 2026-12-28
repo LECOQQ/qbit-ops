@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 import qbittorrentapi
 
+from qbit_core.features.history import Silence
 from qbit_core.features.undo import foretold_notes, irreversible_reason
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate
@@ -20,6 +22,7 @@ from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
+from qbit_ops.tui.canvas.pages.trackers_data import silent_since
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
@@ -388,6 +391,61 @@ def test_the_frame_says_what_happens_to_the_tracker(shell: Shell) -> None:
 
     assert "Not answering for any of 1 torrent." in text
     assert "× Failing" in text
+
+
+def test_a_silence_the_history_recorded_says_since_when(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    shell = shell_with(client_of())
+    controller = shell.stage.controller
+    result = controller.collect_refresh()
+    controller.apply_refresh_success(result)
+    controller.apply_trackers(controller.collect_trackers())
+    controller.apply_recorded(controller.history_job(result)())
+    wait(shell, 1)
+
+    history = controller.state.history.current
+    assert history is not None and history.state is not None
+    silence = history.state.silent_trackers["bravo.example"]
+    began = datetime.fromtimestamp(silence.since).astimezone()
+    assert f"of 1 torrent, since {began:%H:%M} today." in screen(shell)
+
+    # A history that can no longer be read says nothing of it.
+    controller.state.history = controller.state.history.failed("unreadable")
+
+    assert "Not answering for any of 1 torrent." in screen(shell)
+
+
+_NOW = datetime(2026, 5, 4, 18, 20).astimezone()
+
+
+def _silence(
+    began: datetime, *, heard: int = 0, watched: bool = True
+) -> Silence:
+    """A silence last heard of `heard` seconds before `_NOW`."""
+    return Silence(
+        int(began.timestamp()), int(_NOW.timestamp()) - heard, watched
+    )
+
+
+@pytest.mark.parametrize(
+    ("silence", "said"),
+    [
+        (_silence(_NOW.replace(hour=8, minute=5)), ", since 08:05 today"),
+        (_silence(_NOW.replace(day=3)), ", since 18:20 yesterday"),
+        (_silence(_NOW.replace(day=1)), ", since 18:20 on 1 May"),
+        (_silence(_NOW, heard=300), ", since 18:20 today"),
+        (_silence(_NOW, heard=301), ""),
+        (_silence(_NOW, watched=False), ""),
+        (None, ""),
+    ],
+    ids=["today", "yesterday", "older", "slack", "stale", "unwatched", "none"],
+)
+def test_a_silence_is_dated_only_when_watched_up_to_now(
+    silence: Silence | None, said: str
+) -> None:
+    assert silent_since(silence, _NOW) == said
 
 
 def test_the_frame_marks_each_kind_of_torrent(shell: Shell) -> None:
