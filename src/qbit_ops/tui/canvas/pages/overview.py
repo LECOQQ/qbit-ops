@@ -30,6 +30,7 @@ from qbit_ops.tui.canvas.pages.overview_data import (
     OverviewData,
     Severity,
     read_overview,
+    short_paths,
 )
 from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, draw_name, figure, wave
@@ -40,7 +41,6 @@ from qbit_ops.tui.formatting import visible
 _QUIET_RATE = 256 * 1024
 #: Seconds without a measure after which the last rates are not current.
 _RATES_HOLD = 5
-_LOW_SPACE = 0.9
 _FADE = 0.6
 
 _NEEDS, _ARRIVING, _LIBRARY, _DISKS = 3, 13, 20, 27
@@ -122,6 +122,7 @@ class OverviewPage(Page):
         self._chosen_at = 0.0
         self._status: StatusSnapshot | None = None
         self._trackers: object = None
+        self._free: object = None
         self._data = OverviewData()
         self._order: list[str] = []
         self._line: int | None = None
@@ -137,8 +138,10 @@ class OverviewPage(Page):
         if state.status is not None and (
             state.status is not self._status
             or state.trackers is not self._trackers
+            or state.free_space is not self._free
         ):
             self._status, self._trackers = state.status, state.trackers
+            self._free = state.free_space
             self._data = read_overview(state, self.stage.controller.library)
             if self._told_at is None:
                 self._told_at = self._age
@@ -332,7 +335,8 @@ class OverviewPage(Page):
         found.append(_Entry("Library", _LIBRARY, 6, self._open_statistics))
         if data.disks:
             space = partial(self.stage.go_to, "Space")
-            found.append(_Entry("Disks", _DISKS, 6, space))
+            lines = 2 + self._disk_lines()
+            found.append(_Entry("Disks", _DISKS, lines, space))
         return found
 
     def _open_attention(self, attention: Attention) -> None:
@@ -378,7 +382,10 @@ class OverviewPage(Page):
         ):
             draw(frame, x, top, here.top if here else None)
             part = self._since(told, 0.3 * number)
-            frame.appear(x, top, layout.right, 10 if top == _NEEDS else 7, part)
+            lines = 10 if top == _NEEDS else 7
+            if top == _DISKS:
+                lines = 2 + self._disk_lines()
+            frame.appear(x, top, layout.right, lines, part)
         if here is not None:
             frame.write(x - 2, here.top, "▎")
         return [
@@ -437,29 +444,38 @@ class OverviewPage(Page):
         frame.write(x, top + 5, "Ratio", palette.soft)
         frame.write_right(end, top + 5, ratio(data.ratio))
 
+    def _disk_lines(self) -> int:
+        """The lines under "Disks", above the line of the messages."""
+        room = self._layout.height - 3 - (_DISKS + 2)
+        return min(len(self._data.disks), room)
+
     def _draw_disks(
         self, frame: Frame, x: int, top: int, here: int | None
     ) -> None:
-        if not self._data.disks:
+        disks, lines = self._data.disks, self._disk_lines()
+        if not disks:
             return
         self._draw_title(frame, x, top, "Disks", here)
-        for number, disk in enumerate(self._data.disks[:2]):
-            self._draw_disk(frame, x, top + 2 + 2 * number, disk)
-
-    def _draw_disk(self, frame: Frame, x: int, y: int, disk: Disk) -> None:
-        palette, width = frame.palette, self._layout.right
-        low = disk.used is not None and disk.used > _LOW_SPACE
-        ink = palette.warning if low else palette.text
-        frame.write(x, y, disk.label, palette.soft)
-        figure(
-            frame, x + width, y, f"{format_bytes(disk.free_bytes)} free", ink
-        )
-        if disk.used is not None:
-            ramp = (palette.faint, palette.soft, palette.text)
-            if low:
-                dim = mix(palette.background, palette.warning, 0.5)
-                ramp = (dim, palette.warning, palette.warning)
-            bar(frame, x, y + 1, width, disk.used, ramp)
+        said = [
+            "unknown"
+            if disk.free_bytes is None
+            else f"{format_bytes(disk.free_bytes)} free"
+            for disk in disks
+        ]
+        end = x + self._layout.right
+        room = self._layout.right - max(map(len, said)) - 2
+        labels = short_paths(tuple(disk.label for disk in disks), room)
+        shown = lines if lines == len(disks) else lines - 1
+        for number, disk in enumerate(disks[:shown]):
+            y, palette = top + 2 + number, frame.palette
+            frame.write(x, y, labels[number], palette.soft)
+            if disk.free_bytes is None:
+                frame.write_right(end, y, said[number], palette.faint)
+            else:
+                figure(frame, end, y, said[number], palette.text)
+        if shown < len(disks):
+            more = f"+{len(disks) - shown} more"
+            frame.write(x, top + 2 + shown, more, frame.palette.faint)
 
     def _draw_title(
         self, frame: Frame, x: int, y: int, text: str, here: int | None
