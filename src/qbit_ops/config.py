@@ -106,9 +106,7 @@ _SHOWN_NAMES = frozenset(
     }
 )
 # The TLS and proxy settings among them: one for every instance.
-_SHARED_SETTINGS = tuple(
-    sorted(_SHOWN_NAMES - set(_PROJECT_READ) - {"NETRC"})
-)
+_SHARED_SETTINGS = tuple(sorted(_SHOWN_NAMES - set(_PROJECT_READ) - {"NETRC"}))
 
 # The connection names of the working-directory `.env` the last pass left
 # unread because the shell provides some; whether
@@ -1055,7 +1053,7 @@ def plan_instance_rename(old: str, new: str) -> InstanceEdit:
         raise ConfigError(f"There is already an instance {new!r}.")
     names = tuple(new if name == old else name for name in file.names)
     _check_together(names, new)
-    source =instance_variables(old, file.values).every
+    source = instance_variables(old, file.values).every
     target = instance_variables(new, {INSTANCES_VARIABLE: new}).every
     taken = (*target, *instance_variables(new, file.values).every)
     if new == DEFAULT_INSTANCE_NAME:
@@ -1072,7 +1070,7 @@ def plan_instance_rename(old: str, new: str) -> InstanceEdit:
     if not moved and old not in declared_instances(file.values):
         raise ConfigError(f"{file.path} holds no setting of {old!r}.")
     # The names they leave, and those they arrive under.
-    _refuse_references(file.text, {*moved, *moved.values()})
+    _refuse_references(file.text, {*moved, *filter(None, moved.values())})
     text = _set_line(
         _rewrite(file.text, moved), INSTANCES_VARIABLE, ",".join(names)
     )

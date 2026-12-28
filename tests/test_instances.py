@@ -1373,9 +1373,7 @@ def test_a_second_read_takes_what_the_file_says_now(
         "QBIT_BOX_PASSWORD=UNMISTAKABLE-OLD\n"
     )
     load_qbit_config()  # `box` is not listed yet
-    user_file.write_text(
-        "QBIT_INSTANCES=default,box\n" + _DEFAULT_LINES + now
-    )
+    user_file.write_text("QBIT_INSTANCES=default,box\n" + _DEFAULT_LINES + now)
     select_instance("box")
 
     if isinstance(expected, str):
