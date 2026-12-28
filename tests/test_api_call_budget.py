@@ -21,6 +21,7 @@ here would measure the test machine, not the instance.
 
 import ast
 import json
+import os
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -67,6 +68,7 @@ from qbit_core.shared.selection import (
     SelectionRequest,
     TorrentFilter,
 )
+from qbit_ops import app_services
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands.status import (
@@ -379,6 +381,74 @@ def test_applying_batches_rather_than_calling_once_per_torrent(
     ]
 
     assert len(mutations) == APPLY_CALL_BUDGET[action], mutations
+
+
+# --- Several instances ----------------------------------------------------
+
+_HOSTS = ("http://main:1", "http://box:2")
+
+
+@pytest.mark.parametrize("torrents", [1, 60])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "list"],
+        ["torrents", "search", "T0"],
+        ["torrents", "categories"],
+        ["torrents", "stats", "--all"],
+        ["trackers", "list"],
+        ["trackers", "status"],
+        ["status"],
+        ["peers"],
+        ["torrents", "pause", "--all"],
+        ["torrents", "pause", "--all", "--no-dry-run", "--yes"],
+        ["torrents", "delete", "--all", "--no-dry-run", "--yes"],
+    ],
+    ids=" ".join,
+)
+def test_each_of_several_instances_is_asked_what_one_is(
+    command: list[str],
+    torrents: int,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    for name in list(os.environ):
+        if name.startswith("QBIT_"):
+            monkeypatch.delenv(name)
+    for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME"):
+        monkeypatch.setenv(name, str(tmp_path / name))
+    monkeypatch.chdir(tmp_path)
+    user_file = tmp_path / "XDG_CONFIG_HOME" / "qbit-ops" / ".env"
+    user_file.parent.mkdir(parents=True)
+    user_file.write_text(
+        'QBIT_INSTANCES="main,box"\n'
+        + "".join(
+            f"QBIT_{name}_HOST={host}\nQBIT_{name}_USER=u\n"
+            f"QBIT_{name}_PASSWORD=p\n"
+            for name, host in zip(("MAIN", "BOX"), _HOSTS, strict=True)
+        )
+    )
+
+    def calls_of(instance: str) -> dict[str, list[str]]:
+        clients = {host: _client("pause", torrents=torrents) for host in _HOSTS}
+        for host, client in clients.items():
+            client.host = host  # type: ignore[attr-defined]
+        monkeypatch.setattr(
+            app_services,
+            "_create_qbit_client",
+            lambda config, **_: clients[config.host],
+        )
+        result = CliRunner().invoke(app, [*command, "--instance", instance])
+        assert result.exit_code == 0, result.output
+        return {
+            host: [name for name, _, _ in client.calls]
+            for host, client in clients.items()
+        }
+
+    alone = calls_of("box")["http://box:2"]
+
+    assert alone
+    assert calls_of("all") == dict.fromkeys(_HOSTS, alone)
 
 
 @pytest.mark.parametrize("override", [False, True])
