@@ -72,6 +72,8 @@ _BANNED_MESSAGE = (
     "Correct {names} before trying again."
 )
 
+# What a gateway answers with when qBittorrent did not.
+_GATEWAY_STATUSES = (502, 503, 504)
 # The Web API of qBittorrent 5.2, the first to take an API key.
 _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
@@ -773,11 +775,11 @@ def is_refused_login(error: Exception) -> bool:
 
 def is_error_answer(error: Exception) -> bool:
     """Return whether qBittorrent answered a request with an HTTP error, as
-    opposed to giving no answer, which a gateway's 502 or 504 says."""
+    opposed to giving no answer, which a gateway's 502, 503 or 504 says."""
     status = getattr(error, "http_status_code", None)
-    return isinstance(error, qbittorrentapi.HTTPError) and status not in (
-        502,
-        504,
+    return (
+        isinstance(error, qbittorrentapi.HTTPError)
+        and status not in _GATEWAY_STATUSES
     )
 
 
@@ -785,7 +787,23 @@ def is_connection_lost(error: Exception) -> bool:
     """Return whether a request got no answer from qBittorrent at all."""
     return isinstance(
         error, qbittorrentapi.APIConnectionError
-    ) and not isinstance(error, qbittorrentapi.HTTPError)
+    ) and not is_error_answer(error)
+
+
+def ends_the_reading(error: Exception) -> bool:
+    """Return whether the reads left would fail the same way: no answer from
+    qBittorrent, a refused login or a refused API key.
+
+    A password session owes a new login after a 403, so that one does not end
+    them unless the login is refused.
+    """
+    if is_refused_login(error) or is_connection_lost(error):
+        return True
+    answer = getattr(error, "response", None)
+    return (
+        is_request_refused(error)
+        and getattr(answer, "credential_names", None) == API_KEY_VARIABLE
+    )
 
 
 def is_missing_torrent(error: Exception) -> bool:
@@ -813,7 +831,7 @@ def went_unanswered(error: BaseException) -> bool:
         if isinstance(link, HTTPError):
             # A proxy gave up waiting; any other status is an answer.
             status = getattr(link.response, "status_code", None)
-            return status in (502, 503, 504)
+            return status in _GATEWAY_STATUSES
         # A refused login sends nothing.
         if type(link).__name__ == "LoginFailed" or (
             isinstance(link, Exception) and is_refused_login(link)

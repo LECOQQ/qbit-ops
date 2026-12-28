@@ -51,8 +51,8 @@ _ANSWERS: dict[str, Answer] = {
     "slow": "slow",
 }
 # No other request is owed after one of these: none was answered, a
-# gateway's 502 included.
-_UNANSWERED = ("502", "cut", "slow")
+# gateway's 502 and 503 included.
+_UNANSWERED = ("502", "503", "cut", "slow")
 
 # What fails: the default path request, or the free space of these paths.
 _TARGETS: dict[str, tuple[str, ...]] = {

@@ -14,11 +14,7 @@ from enum import StrEnum
 from typing import Any
 
 from qbit_core.features.stats import _resolve_selection, validate_stats_request
-from qbit_core.qbit.client import (
-    is_connection_lost,
-    is_missing_torrent,
-    is_refused_login,
-)
+from qbit_core.qbit.client import ends_the_reading, is_missing_torrent
 from qbit_core.qbit.fields import (
     get_field,
     get_field_as_int,
@@ -289,8 +285,7 @@ def collect_peer_breakdown(
     call per torrent with a rate above zero, the fastest first and at most
     `max_lookups`. A request without selector takes the whole library. A
     torrent that cannot be read is counted; the error is raised only when
-    none could be, or at once when the connection is lost or the login
-    refused.
+    none could be, or at once when `ends_the_reading` says so.
     `on_progress` follows the selection, not the peer reads.
 
     Raises `ValueError` for an unsafe selector combination.
@@ -313,7 +308,7 @@ def collect_peer_breakdown(
             answer = _read_peers(client, torrent_hash)
         except Exception as error:
             # The torrents left would fail too, each after its own wait.
-            if is_refused_login(error) or is_connection_lost(error):
+            if ends_the_reading(error):
                 raise
             failure = error
             failed += 1
