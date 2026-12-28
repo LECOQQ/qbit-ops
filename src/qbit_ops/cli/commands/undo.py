@@ -318,7 +318,7 @@ def _print_restores(
         )
     if not applied and plan.changes:
         command = _undo_command(f"{entry.id} --no-dry-run")
-        rendering.print_command(f"Apply with: {command}")
+        rendering.print_line(f"Apply with: {command}")  # a wrap would cut it
 
 
 def _warn_before_restoring(

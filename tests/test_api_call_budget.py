@@ -699,7 +699,7 @@ def test_inspecting_one_torrent_costs_one_lookup() -> None:
 
 
 @pytest.mark.parametrize("torrents", [3, 60])
-def test_an_mcp_change_reads_the_library_once_on_each_side(
+def test_an_mcp_change_reads_once_to_preview_and_twice_to_apply(
     torrents: int,
 ) -> None:
     client = _library(torrents=torrents, embeds_trackers=True)
@@ -722,7 +722,10 @@ def test_an_mcp_change_reads_the_library_once_on_each_side(
 
     assert len(planned.changes) == torrents
     assert preview_calls == ["torrents_info"]
+    # One read says what is still listed; one keeps the values `undo` puts
+    # back, as in the CLI.
     assert [name for name, _, _ in client.calls] == [
+        "torrents_info",
         "torrents_info",
         "torrents_pause",
     ]
