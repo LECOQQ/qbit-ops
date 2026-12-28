@@ -10,7 +10,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from qbit_core.features.history import LibraryReading, library_reading
+from qbit_core.features.history import (
+    LibraryReading,
+    library_reading,
+    report_history,
+)
 from qbit_ops import history_store
 from qbit_ops.history_store import (
     HistoryFileError,
@@ -352,6 +356,25 @@ def test_a_size_limit_lets_detail_go_before_day_totals() -> None:
     assert path.stat().st_size <= limit
     assert len(history.days) == 60
     assert all(bucket.sent for bucket in history.days.values())
+
+
+def test_a_size_limit_never_makes_a_partial_day_whole() -> None:
+    recorder = _recorder(max_bytes=4_000)
+
+    # Read two minutes a day: every day has something sent around it.
+    for day in range(60):
+        for minute in (0, 1):
+            at = NOON + timedelta(days=day, minutes=minute)
+            recorder.observe(_read(at, _torrent(uploaded=1000 * day + minute)))
+
+    history = load_history(history_path(HOST))
+    last = (NOON + timedelta(days=59)).date()
+    report = report_history(history, until=last, zone=PARIS)
+    known = [day for day in report.days if day.sent is not None]
+    assert history_path(HOST).stat().st_size <= 4_000
+    assert 1 < len(known) < 60
+    assert history.away
+    assert all(day.partial for day in known)
 
 
 def test_the_choices_are_kept_beside_the_theme() -> None:
