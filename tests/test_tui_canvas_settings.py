@@ -606,6 +606,13 @@ def test_the_motion_chosen_comes_before_what_the_terminal_asks(
     assert shell_on(library_client(), calm=asked).stage.calm is still
 
 
+def test_settings_announce_that_tab_walks_the_fields() -> None:
+    shell = shell_on(library_client())
+    shell.press_key(",")
+
+    assert "tab/shift tab Field" in screen(shell).split("\n")[-1]
+
+
 def _offered(shell: Shell) -> list[str]:
     """Every value of "Open On", as the arrow goes round them."""
     _press(shell, ", down down")
