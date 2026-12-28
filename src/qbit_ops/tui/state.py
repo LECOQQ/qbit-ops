@@ -1170,6 +1170,11 @@ class TuiController:
         UI thread only."""
         self.state.peer_traffic, self.state.peers_unread = None, True
 
+    def forget_peers(self) -> None:
+        """Forget the last countries: the peers are no longer read. UI
+        thread only."""
+        self.state.peer_traffic, self.state.peers_unread = None, False
+
     # -- what the canvas reads besides the library ----------------------------
     #
     # Each `collect_*` is blocking and safe on a worker thread; its result

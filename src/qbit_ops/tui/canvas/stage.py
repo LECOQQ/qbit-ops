@@ -76,6 +76,8 @@ class Stage:
     """Record the history from now on, or stop."""
     peers_by_country: bool = True
     """Whether the peers of the active torrents are read."""
+    forget_peers: Callable[[], None] = lambda: None
+    """Drop what was read of the peers, on every instance."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property

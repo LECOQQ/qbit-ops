@@ -83,6 +83,7 @@ class Shell:
         interval: float = 5.0,
         retime: Callable[[float], None] = lambda seconds: None,
         choose_history: Callable[[bool], None] = lambda recording: None,
+        forget_peers: Callable[[], None] | None = None,
     ) -> None:
         peers = load_tui_preferences().peers_by_country is not False
         self.stage = Stage(
@@ -98,6 +99,7 @@ class Shell:
             retime=retime,
             choose_history=choose_history,
             peers_by_country=peers,
+            forget_peers=forget_peers or controller.forget_peers,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),
