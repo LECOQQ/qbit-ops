@@ -13,10 +13,23 @@ from qbit_core.features.history import (
     report_history,
 )
 from qbit_ops.cli import error_boundary, fleet, rendering
+from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat
-from qbit_ops.cli.validation import validate_format_support
+from qbit_ops.cli.selector_options import (
+    CategoryOption,
+    ExcludeCategoryOption,
+    ExcludeTagOption,
+    TagAllOption,
+    TagOption,
+    TrackerOption,
+    build_filter_from_options,
+)
+from qbit_ops.cli.validation import (
+    check_tracker_hosts,
+    validate_format_support,
+)
 from qbit_ops.config import (
     ConfigError,
     describe_config_error,
@@ -35,6 +48,20 @@ from qbit_ops.tui_preferences import (
     misread_history_choices,
     tui_preferences_path,
 )
+
+# Its own wording: the report looks up no tracker.
+_ExcludeTracker = Annotated[
+    list[str],
+    typer.Option(
+        "--exclude-tracker",
+        help=(
+            "Skip torrents announcing to a tracker, matched by host[:port] "
+            "(repeatable)."
+        ),
+        autocompletion=complete_live_choices("tracker_hosts"),
+        callback=check_tracker_hosts,
+    ),
+]
 
 
 def _today() -> date:
@@ -94,6 +121,13 @@ def register(app: typer.Typer) -> None:
                 help="One line per day instead of a breakdown.",
             ),
         ] = False,
+        category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
+        exclude_category: ExcludeCategoryOption = [],  # noqa: B006
+        tag: TagOption = [],  # noqa: B006
+        tag_all: TagAllOption = [],  # noqa: B006
+        exclude_tag: ExcludeTagOption = [],  # noqa: B006
+        tracker: TrackerOption = [],  # noqa: B006
+        exclude_tracker: _ExcludeTracker = [],  # noqa: B006
         output_format: Annotated[
             OutputFormat,
             typer.Option("--format", help="Output format."),
@@ -104,7 +138,8 @@ def register(app: typer.Typer) -> None:
         Read-only: it reads the history file of each instance asked for
         and contacts nothing. A day with nothing recorded is unknown,
         never zero. Instances at the same address share one history, which
-        is shown once.
+        is shown once. A selector keeps what was sent and received under
+        that category, tag or tracker.
         """
         validate_format_support("report", output_format)
         if calendar and by is not None:
@@ -114,6 +149,26 @@ def register(app: typer.Typer) -> None:
             )
         today = _today()
         first = _since(since, today)
+        selectors = (
+            category,
+            exclude_category,
+            tag,
+            tag_all,
+            exclude_tag,
+            tracker,
+            exclude_tracker,
+        )
+        selection = None
+        if any(selectors):
+            selection = build_filter_from_options(
+                category=category,
+                exclude_category=exclude_category,
+                tag=tag,
+                tag_all=tag_all,
+                exclude_tag=exclude_tag,
+                tracker=tracker,
+                exclude_tracker=exclude_tracker,
+            )
         recording = chosen_keep_history() != "off"
         several = bool(selected_instances())
         if several:
@@ -162,6 +217,7 @@ def register(app: typer.Typer) -> None:
                 until=today,
                 since=first,
                 by=None if calendar else by or HistoryGrouping.torrent,
+                selection=selection,
             )
             if not (history.days or history.away or history.events):
                 rendering.print_warning(
@@ -214,9 +270,9 @@ def _nothing_yet(recording: bool, read_once: bool) -> str:
             'No history: Keep History is off. Set "keep_history" to '
             f'"3months", "1year" or "3years" in {tui_preferences_path()}.'
         )
+    name = selected_instance()
+    option = f" --instance {name}" if name else ""
     if not read_once:
-        name = selected_instance()
-        option = f" --instance {name}" if name else ""
         return (
             "No history yet for this instance. "
             f"`qbit-ops tui --canvas{option}`, the preview of the next "
@@ -225,7 +281,7 @@ def _nothing_yet(recording: bool, read_once: bool) -> str:
         )
     return (
         "Nothing measured yet: an amount takes two readings. Keep "
-        "`qbit-ops tui --canvas` open a little longer."
+        f"`qbit-ops tui --canvas{option}` open a little longer."
     )
 
 

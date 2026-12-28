@@ -372,6 +372,71 @@ def test_a_month_folded_by_torrent_counts_only_when_it_is_whole() -> None:
     assert _rows(by_tracker) == {"one.example": 6}
 
 
+def _two_labels(
+    day: date, before: int, after: int
+) -> list[tuple[datetime, list[dict[str, Any]]]]:
+    """Torrent 1, linux on one tracker, and torrent 2, without a category
+    or a tag on the other, which sends twice as much.
+    """
+    other = {"category": "", "tags": "", "tracker": TWO}
+    return [
+        (
+            _at(day, 12, minute),
+            [_torrent(1, sent), _torrent(2, 2 * sent, **other)],
+        )
+        for minute, sent in enumerate((before, after))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("selectors", "rows"),
+    [
+        (["--category", "linux"], {"Torrent 1": 10}),
+        (["--category", "uncategorized"], {"Torrent 2": 20}),
+        (["--exclude-category", "linux"], {"Torrent 2": 20}),
+        (["--tag", "ISO"], {"Torrent 1": 10}),
+        (["--tag-all", "iso", "--tag-all", "live"], {}),
+        (["--exclude-tag", "iso"], {"Torrent 2": 20}),
+        (["--tracker", TWO], {"Torrent 2": 20}),
+        (["--exclude-tracker", "two.example"], {"Torrent 1": 10}),
+        (["--category", "linux", "--tracker", "two.example"], {}),
+    ],
+)
+def test_a_selector_keeps_what_was_sent_under_it(
+    selectors: list[str], rows: dict[str, int]
+) -> None:
+    _record(*_two_labels(TODAY, 0, 10))
+
+    payload = _json(*selectors)
+
+    assert _rows(payload) == rows
+    assert payload["sent_bytes"] == sum(rows.values())
+    assert payload["not_broken_down"]["sent_bytes"] == 0
+
+
+def test_a_selector_holds_for_every_view_and_for_folded_months() -> None:
+    _record(
+        *_two_labels(_days_before(100), 0, 10),
+        *_two_labels(TODAY, 10, 15),
+    )
+
+    other = ["--tracker", "two.example"]
+
+    assert _rows(_json(*other)) == {"Torrent 2": 30}
+    assert _rows(_json(*other, "--by", "category")) == {"": 30}
+    days = _json(*other, "--calendar")["days"]
+    assert [day["sent_bytes"] for day in (days[0], days[-1])] == [20, 10]
+
+
+def test_the_advice_names_the_instance_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _record((_at(TODAY), [_torrent()]))
+    monkeypatch.setattr(report_commands, "selected_instance", lambda: "nas")
+
+    assert "qbit-opstui--canvas--instancenas" in _nothing_yet()
+
+
 def test_facts_are_listed_with_their_dates() -> None:
     recorder = HistoryRecorder(_path())
     answers = ({"one.example": True}, {"one.example": False})

@@ -107,7 +107,11 @@ def test_a_clock_that_was_ahead_hides_no_later_arrival(days: int) -> None:
     (event,) = second.events
     assert (event.kind, event.subject) == ("arrived", "Torrent 2")
     assert [t.sent for t in second.transfers if t.sent] == [500]
-    assert third.events == fourth.events == ()
+    assert [(e.kind, e.subject) for e in third.events] == [
+        ("removed", "Torrent 1"),
+        ("removed", "Torrent 3"),
+    ]
+    assert fourth.events == ()
     assert _amounts(fourth) == []
 
 

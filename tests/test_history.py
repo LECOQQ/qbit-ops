@@ -11,12 +11,16 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from qbit_core.features.history import (
+    Bucket,
     LibraryReading,
+    RecordedHistory,
     RecorderState,
     Step,
     advance,
     library_reading,
+    report_history,
 )
+from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.shared.torrent_states import build_torrent_snapshot
 from tests.support import make_torrent
 
@@ -115,6 +119,42 @@ def test_a_torrent_seen_for_the_first_time_but_added_long_ago() -> None:
     )
 
     assert second.transfers == ()
+
+
+def test_a_torrent_gone_from_the_library_is_named() -> None:
+    steps = _run(
+        _read(NOON, _torrent(1), _torrent(2)),
+        library_reading(None, at=NOON + timedelta(minutes=1)),
+        _read(NOON + timedelta(minutes=2), _torrent(1)),
+        _read(NOON + timedelta(minutes=3), _torrent(1)),
+    )
+
+    assert [event.kind for event in steps[1].events] == ["instance_silent"]
+    assert [(e.kind, e.subject) for e in steps[2].events] == [
+        ("instance_back", ""),
+        ("removed", "Torrent 2"),
+    ]
+    assert steps[3].events == ()
+
+
+def test_a_day_whose_labels_were_let_go_is_unknown_to_a_selector() -> None:
+    kept, let_go, nothing = (date(2026, 3, day) for day in (10, 11, 12))
+    history = RecordedHistory(
+        days={
+            kept: Bucket(5, 0, {((), "linux", ()): [5, 0]}),
+            let_go: Bucket(9, 0),
+            nothing: Bucket(),
+        }
+    )
+
+    found = report_history(
+        history,
+        until=nothing,
+        selection=build_torrent_filter(categories=["linux"]),
+    )
+
+    assert [day.sent for day in found.days] == [5, None, 0]
+    assert found.sent == 5
 
 
 def test_an_unknown_counter_counts_nothing_and_keeps_the_last_one() -> None:

@@ -22,6 +22,7 @@ from urllib.parse import unquote
 from qbit_core.features.torrents import get_safe_tracker_details
 from qbit_core.features.trackers import tracker_host_or_none
 from qbit_core.features.unregistered import are_unregistered
+from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
@@ -97,6 +98,7 @@ class Counter:
     downloaded: int | None
     added_at: int | None
     trackers: tuple[str, ...] = ()
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -146,10 +148,10 @@ class Transfer:
 class HistoryEvent:
     """One dated fact.
 
-    `kind` is `arrived`, `unregistered`, `tracker_silent`, `tracker_back`,
-    `instance_silent` or `instance_back`. `seconds` is how long a silence
-    lasted; `observed` is `False` when nothing was read about it for part
-    of that time.
+    `kind` is `arrived`, `removed`, `unregistered`, `tracker_silent`,
+    `tracker_back`, `instance_silent` or `instance_back`. `seconds` is how
+    long a silence lasted; `observed` is `False` when nothing was read
+    about it for part of that time.
     """
 
     at: int
@@ -211,6 +213,8 @@ class RecordedHistory:
     away: dict[tuple[date, date], Bucket] = field(default_factory=dict)
     months: dict[str, dict[str, list[int]]] = field(default_factory=dict)
     names: dict[str, str] = field(default_factory=dict)
+    #: The label each torrent last sent or received under.
+    labels: dict[str, Label] = field(default_factory=dict)
     events: list[HistoryEvent] = field(default_factory=list)
 
 
@@ -241,6 +245,7 @@ def record(history: RecordedHistory, step: Step) -> None:
         bucket.sent += transfer.sent
         bucket.received += transfer.received
         history.names[torrent.hash] = torrent.name
+        history.labels[torrent.hash] = label
         add_amount(bucket.groups, label, transfer.sent, transfer.received)
         add_amount(
             bucket.torrents, torrent.hash, transfer.sent, transfer.received
@@ -319,25 +324,29 @@ def report_history(
     since: date | None = None,
     by: HistoryGrouping | None = None,
     zone: tzinfo | None = None,
+    selection: TorrentFilter | None = None,
 ) -> HistoryReport:
     """Sum `history` from `since`, everything kept when `None`, to `until`.
 
     `by=None` breaks nothing down. With nothing recorded at all, the
-    period is `until` alone, unknown.
+    period is `until` alone, unknown. `selection` keeps the amounts sent
+    under a matching category, tags and trackers, and nothing else of it
+    applies; the events stay those of the whole library.
     """
     starts = [*history.days, *(first for first, _ in history.away)]
     earliest = min(starts, default=None)
     if since is None:
         dated = (local_day(event.at, zone) for event in history.events)
         since = min(min((*starts, *dated), default=until), until)
+    amounts_of = history if selection is None else _selected(history, selection)
     known = {
         day: bucket
-        for day, bucket in history.days.items()
+        for day, bucket in amounts_of.days.items()
         if since <= day <= until
     }
     away = [
         bucket
-        for (first, last), bucket in history.away.items()
+        for (first, last), bucket in amounts_of.away.items()
         if since <= first and last <= until
     ]
     buckets = [*known.values(), *away]
@@ -346,7 +355,7 @@ def report_history(
     rows: tuple[HistoryRow, ...] = ()
     unlisted = (0, 0)
     if by is not None:
-        amounts, covered = _break_down(history, buckets, by, since, earliest)
+        amounts, covered = _break_down(amounts_of, buckets, by, since, earliest)
         rows = tuple(
             sorted(
                 (
@@ -390,6 +399,64 @@ def report_history(
         unlisted_sent=unlisted[0],
         unlisted_received=unlisted[1],
         events=tuple(events),
+    )
+
+
+def _selected(
+    history: RecordedHistory, selection: TorrentFilter
+) -> RecordedHistory:
+    """The amounts of `history` sent under a label `selection` keeps.
+
+    A day whose amounts by label were let go is left out: unknown, never
+    zero. A torrent whose label was never kept is not a row.
+    """
+
+    def matches(label: Label) -> bool:
+        trackers, category, tags = label
+        if selection.trackers and not any(
+            host in trackers for host in selection.trackers
+        ):
+            return False
+        if any(host in trackers for host in selection.trackers_excluded):
+            return False
+        listed = {"category": category, "tags": ",".join(tags)}
+        return matches_cheap_filters(listed, selection)
+
+    kept: dict[Label, bool] = {}
+
+    def keeps(label: Label) -> bool:
+        if label not in kept:
+            kept[label] = matches(label)
+        return kept[label]
+
+    chosen = {key for key, label in history.labels.items() if keeps(label)}
+
+    def rows(amounts: dict[str, list[int]]) -> dict[str, list[int]]:
+        return {key: total for key, total in amounts.items() if key in chosen}
+
+    def narrowed(buckets: dict[Any, Bucket]) -> dict[Any, Bucket]:
+        found: dict[Any, Bucket] = {}
+        for when, bucket in buckets.items():
+            if not bucket.groups and (bucket.sent or bucket.received):
+                continue
+            groups = {
+                label: total
+                for label, total in bucket.groups.items()
+                if keeps(label)
+            }
+            found[when] = Bucket(
+                sent=sum(total[0] for total in groups.values()),
+                received=sum(total[1] for total in groups.values()),
+                groups=groups,
+                torrents=rows(bucket.torrents),
+            )
+        return found
+
+    return replace(
+        history,
+        days=narrowed(history.days),
+        away=narrowed(history.away),
+        months={key: rows(found) for key, found in history.months.items()},
     )
 
 
@@ -694,6 +761,7 @@ def advance(
             _known(torrent.downloaded, before.downloaded if before else None),
             torrent.added_at,
             torrent.trackers,
+            torrent.name,
         )
         if before is None:
             continue
@@ -701,6 +769,13 @@ def advance(
         received = _increase(before.downloaded, torrent.downloaded)
         if sent or received:
             transfers.append(Transfer(torrent, sent, received))
+    events.extend(
+        HistoryEvent(
+            at=at, kind="removed", subject=gone.name or key, torrents=1
+        )
+        for key, gone in previous.counters.items()
+        if key not in counters
+    )
 
     unregistered = previous.unregistered
     if reading.unregistered is not None:
