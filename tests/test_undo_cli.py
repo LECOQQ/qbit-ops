@@ -15,6 +15,7 @@ from qbit_core.errors import QbitAuthenticationError, QbitBannedError
 from qbit_core.shared.execution import MutationOperation
 from qbit_ops import changes_store
 from qbit_ops.changes_store import (
+    MAY_BE_TOO_LARGE,
     NOT_RECORDED,
     NOT_UPDATED,
     TOO_LARGE,
@@ -1089,7 +1090,7 @@ def test_a_change_too_large_to_record_is_said_before_the_question(
         "--no-dry-run",
     )
 
-    assert events == [TOO_LARGE, "question", TOO_LARGE]
+    assert events == [MAY_BE_TOO_LARGE, "question", TOO_LARGE]
     listed = run(runner, "undo", "--list", "--format", "json")
     (change,) = json.loads(listed.stdout)["changes"]
     assert TOO_LARGE in change["note"]
@@ -1108,7 +1109,10 @@ def test_a_change_too_large_to_record_is_said_without_a_question(
 
     result = run(runner, "torrents", "pause", "--all", *extra)
 
-    assert TOO_LARGE in " ".join(result.stderr.split())
+    # Before applying, the size is an estimate: only the write is sure.
+    warned = " ".join(result.stderr.split())
+    assert MAY_BE_TOO_LARGE in warned
+    assert (TOO_LARGE in warned) is bool(extra)
 
 
 def meanwhile(monkeypatch: pytest.MonkeyPatch, act: Any) -> None:

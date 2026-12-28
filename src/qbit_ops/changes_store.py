@@ -39,6 +39,7 @@ __all__ = [
     "NOT_RECORDED",
     "NOT_TRIMMED",
     "NOT_UPDATED",
+    "MAY_BE_TOO_LARGE",
     "TOO_LARGE",
     "JournalEntry",
     "changes_directory",
@@ -66,6 +67,10 @@ NOT_TRIMMED = (
     "The change journal could not be trimmed: it may grow past its bound."
 )
 TOO_LARGE = "Too many torrents to record: undo will not restore this change."
+# Before applying, from the plan alone: it counts values already in place.
+MAY_BE_TOO_LARGE = (
+    "This change may be too large to record: undo would not restore it."
+)
 _SOME_LEFT = "Some torrents were left as they were."
 
 _FILE_NAME = re.compile(r"(?P<at>[0-9]{19})-(?P<id>[0-9a-f]{8})\.json")
