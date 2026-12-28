@@ -197,6 +197,8 @@ _SPELLED = {
         "2 f tab x",
         "2 f tab tab",
         "+",
+        "4 enter",
+        "4 space",
         *"345",
         *WINDOWS.values(),
     ],
@@ -685,7 +687,7 @@ def _inks(shell: Shell, row: int) -> list[object]:
 
 @pytest.mark.parametrize(
     "keys",
-    [("i",), ("*",), ("?",), ("2", "f"), ("2", "s"), ("+",)],
+    [("i",), ("*",), ("?",), ("2", "f"), ("2", "s"), ("4", "?"), ("+",)],
     ids=" ".join,
 )
 def test_a_window_dims_the_top_bar_with_the_page(
