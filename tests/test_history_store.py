@@ -195,6 +195,24 @@ def test_the_clock_of_the_server_outlives_a_restart() -> None:
     assert _sent_per_day(history_path(HOST)) == {NOON.date(): 500}
 
 
+def test_a_date_that_was_ahead_hides_no_arrival_after_a_restart() -> None:
+    # The server ran thirty days ahead when the first torrent was added.
+    ahead = int((NOON + timedelta(days=30)).timestamp())
+    early = _torrent(1, added_on=ahead)
+    now = int((NOON + timedelta(minutes=1)).timestamp())
+    new = _torrent(2, added_on=now, uploaded=500)
+    _recorder().observe(_read(NOON, early))
+
+    _recorder().observe(_read(NOON + timedelta(minutes=2), early, new))
+    _recorder().observe(_read(NOON + timedelta(minutes=4), early, new))
+
+    history = load_history(history_path(HOST))
+    assert [(e.kind, e.subject) for e in history.events] == [
+        ("arrived", "Torrent 2")
+    ]
+    assert _sent_per_day(history_path(HOST)) == {NOON.date(): 500}
+
+
 def test_a_hole_in_a_silence_outlives_a_restart() -> None:
     # Down, closed for two days, down again, back five seconds later.
     for seconds, answers in ((0, False), (172_800, False), (172_805, True)):
