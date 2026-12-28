@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
+import sys
 import threading
+import time
 from collections.abc import Callable
 from io import StringIO
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -246,3 +251,38 @@ async def test_a_crash_trace_shows_no_local_variable(
     assert "local-value" not in printed.getvalue().replace(
         'held = "local-value"', ""
     )
+
+
+def _seconds_to_leave(blocked: str, home: Path) -> float:
+    """Quit a canvas whose `blocked` read never answers, in a process of
+    its own, and time what it takes to be gone."""
+    environment = {
+        **os.environ,
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / "config"),
+        "XDG_STATE_HOME": str(home / "state"),
+    }
+    probe = subprocess.Popen(
+        [sys.executable, "-m", "tests.canvas_exit_probe", blocked],
+        cwd=Path(__file__).parents[1],
+        env=environment,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert probe.stdout is not None
+        assert probe.stdout.readline() == "quit\n"
+        asked = time.monotonic()
+        probe.wait(timeout=10)
+        return time.monotonic() - asked
+    finally:
+        probe.kill()
+
+
+@pytest.mark.parametrize(
+    "blocked", ["sync_maindata", "sync_torrent_peers", "transfer_info"]
+)
+def test_quitting_during_a_read_that_never_answers_takes_no_second(
+    blocked: str, tmp_path: Path
+) -> None:
+    assert _seconds_to_leave(blocked, tmp_path) < 1.0
