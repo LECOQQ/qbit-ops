@@ -18,6 +18,8 @@ from qbit_core.features.history import (
     RecordedHistory,
     RecorderState,
     Silence,
+    advance,
+    library_reading,
 )
 from qbit_core.features.torrent_import import (
     apply_torrent_import,
@@ -69,6 +71,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.data import Reading, read_changes
+from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
@@ -346,7 +349,7 @@ def test_arrivals_of_a_day_take_one_line_in_the_first_view_only() -> None:
 def test_an_event_of_a_kind_the_page_does_not_know_is_left_out() -> None:
     history = RecordedHistory(
         events=[
-            HistoryEvent(at=_at(0, 9), kind="removed", subject="gone.iso"),
+            HistoryEvent(at=_at(0, 9), kind="brand_new", subject="gone.iso"),
             HistoryEvent(
                 at=_at(0, 10),
                 kind="brand_new_back",
@@ -1570,6 +1573,135 @@ def test_a_removal_not_seen_through_says_nothing_of_the_files(
     assert fact.text == "Deleted example-1.iso"
     assert fact.value == ""
     assert fact.figures == (("Torrents", "1"),)
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_removal_the_history_also_saw_is_told_once() -> None:
+    client = _Removing([_on_disk(1, "/data/a"), _on_disk(2, "/data/b")])
+    before = library_reading(client.torrents, at=datetime.now().astimezone())
+    seen = advance(None, before)
+
+    _, entry = _sent(client, _removal_plan(client, 1))
+    after = library_reading(
+        client.torrents,
+        at=datetime.now().astimezone() + timedelta(seconds=1),
+    )
+    step = advance(seen.state, after)
+    assert [event.kind for event in step.events] == ["removed"]
+    history = RecordedHistory(events=list(step.events))
+
+    removals = [
+        fact for fact in _facts(history, entry) if fact.kind is Kind.REMOVED
+    ]
+    assert [fact.text for fact in removals] == [
+        "Deleted example-1.iso and its files"
+    ]
+
+
+def _deletion(minute: int, *names: str) -> JournalEntry:
+    """A removal of `names` at 12:`minute` yesterday, as the journal keeps
+    it."""
+    gone = ValueChange("present", True, False)
+    return JournalEntry(
+        id=f"delete-{minute}",
+        at=datetime.fromtimestamp(_at(1, 12, minute)).astimezone().isoformat(),
+        path=Path("unused"),
+        state="applied",
+        record=ChangeRecord(
+            action=MutationOperation.TORRENTS_DELETE.value,
+            torrents=tuple(
+                RecordedTorrent(f"{number:040x}", name, (gone,))
+                for number, name in enumerate(names, 1)
+            ),
+            count=len(names),
+        ),
+    )
+
+
+def _seen(kind: str, minute: int, name: str) -> HistoryEvent:
+    return HistoryEvent(
+        at=_at(1, 12, minute), kind=kind, subject=name, torrents=1
+    )
+
+
+def _departures(
+    events: list[HistoryEvent], *entries: JournalEntry
+) -> list[str]:
+    """What the removals say that the journal did not."""
+    return [
+        fact.text
+        for fact in _facts(RecordedHistory(events=events), *entries)
+        if fact.kind is Kind.REMOVED and fact.entry is None
+    ]
+
+
+@pytest.mark.parametrize(
+    ("events", "entries", "said"),
+    [
+        ([("removed", 9, "a.iso")], [], ["a.iso removed"]),
+        ([("removed", 9, "a.iso")], [(5, "a.iso")], []),
+        # Gone before qbit-ops removed a torrent of that name.
+        ([("removed", 3, "a.iso")], [(5, "a.iso")], ["a.iso removed"]),
+        # One deletion tells one departure.
+        (
+            [("removed", 9, "a.iso"), ("removed", 20, "a.iso")],
+            [(5, "a.iso")],
+            ["a.iso removed"],
+        ),
+        (
+            [("removed", 9, "a.iso"), ("removed", 20, "a.iso")],
+            [(15, "a.iso"), (5, "a.iso")],
+            [],
+        ),
+        # It came back after the deletion: this departure is another one.
+        (
+            [("arrived", 8, "a.iso"), ("removed", 9, "a.iso")],
+            [(5, "a.iso")],
+            ["a.iso removed"],
+        ),
+        # Its first arrival says nothing against the deletion.
+        (
+            [("arrived", 2, "a.iso"), ("removed", 9, "a.iso")],
+            [(5, "a.iso")],
+            [],
+        ),
+        # Each file hides a link its own way.
+        ([("removed", 9, "(link)")], [(5, "<redacted>")], []),
+        # A torrent without a name is its hash in the history.
+        ([("removed", 9, f"{1:040x}")], [(5, "")], []),
+        (
+            [("removed", 9, "a.iso"), ("removed", 9, "b.iso")],
+            [(5, "a.iso")],
+            ["b.iso removed"],
+        ),
+    ],
+)
+def test_a_departure_no_deletion_tells_is_said(
+    events: list[tuple[str, int, str]],
+    entries: list[tuple[int, str]],
+    said: list[str],
+) -> None:
+    found = [_seen(*event) for event in events]
+
+    assert _departures(found, *(_deletion(*entry) for entry in entries)) == said
+
+
+def test_the_torrents_one_reading_missed_take_one_line() -> None:
+    hostile = "bad\x1b[2J\nname"
+    names = [hostile, "b.iso", "c.iso"]
+    history = RecordedHistory(
+        events=[_seen("removed", 9, name) for name in names]
+    )
+
+    [fact] = _facts(history)
+
+    assert fact.text == "3 torrents removed"
+    assert fact.phrase == f"{visible(hostile)}, b.iso, c.iso"
+    assert fact.figures == (("Torrents", "3"),)
+    assert fact.clock == "12:09"
+    assert [f.text for f in shown_facts([fact], 2)] == [fact.text]
+    shell = _shell(history)
+    assert "3 torrents removed" in screen(shell)
 
 
 def _import(

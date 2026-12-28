@@ -28,6 +28,7 @@ from qbit_core.features.undo import (
     RecordedTorrent,
     UndoPlan,
     irreversible_reason,
+    shown_name,
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
@@ -226,14 +227,16 @@ def facts_of(
 ) -> tuple[Fact, ...]:
     """Everything dated within the year of `report`, newest first."""
     library = _Library(torrents)
+    changes = [
+        fact
+        for entry in journal
+        if (fact := _change(entry, library)) is not None
+        and report.since <= fact.day <= report.until
+    ]
     facts = [
         *_events(report.events, state, library, now),
-        *(
-            fact
-            for entry in journal
-            if (fact := _change(entry, library)) is not None
-            and report.since <= fact.day <= report.until
-        ),
+        *_left(report.events, changes),
+        *changes,
     ]
     facts.sort(key=lambda fact: fact.at, reverse=True)
     seen: dict[str, int] = {}
@@ -272,6 +275,63 @@ def _events(
                     yield _silent(event, state, now)
     for (at, host), gone in unregistered.items():
         yield _gone(at, host, gone, library)
+
+
+def _left(
+    events: Sequence[HistoryEvent], changes: Sequence[Fact]
+) -> Iterable[Fact]:
+    """The torrents a reading no longer found, one fact a reading, without
+    those a deletion of the journal already tells.
+
+    A deletion tells the first departure of each of its torrents seen after
+    it, unless a torrent of that name arrived in between.
+    """
+    gone = sorted(
+        (event for event in events if event.kind == "removed"),
+        key=lambda event: event.at,
+    )
+    if not gone:
+        return
+    deleted: dict[str, list[int]] = {}
+    for fact in changes:
+        if fact.kind is Kind.REMOVED and fact.entry and fact.entry.record:
+            for torrent in fact.entry.record.torrents:
+                name = _same_name(torrent.name or torrent.hash)
+                deleted.setdefault(name, []).append(fact.at)
+    arrived: dict[str, list[int]] = {}
+    for event in events:
+        if event.kind == "arrived":
+            arrived.setdefault(_same_name(event.subject), []).append(event.at)
+    for times in (*deleted.values(), *arrived.values()):
+        times.sort(reverse=True)
+
+    since: dict[str, int] = {}
+    readings: dict[int, list[str]] = {}
+    for event in gone:
+        name = _same_name(event.subject)
+        arrivals = arrived.get(name, [])
+        while arrivals and arrivals[-1] <= event.at:
+            since[name] = arrivals.pop()
+        deletions = deleted.get(name, [])
+        while deletions and deletions[-1] < since.get(name, 0):
+            deletions.pop()
+        if deletions and deletions[-1] <= event.at:
+            deletions.pop()
+        else:
+            readings.setdefault(event.at, []).append(visible(event.subject))
+    for at, names in readings.items():
+        text, phrase = f"{names[0]} removed", ""
+        if len(names) > 1:
+            text = f"{plural(len(names), 'torrent')} removed"
+            phrase = ", ".join(names[:5])
+        figures = (("Torrents", counted(len(names))),)
+        yield _fact(at, Kind.REMOVED, text, phrase=phrase, figures=figures)
+
+
+def _same_name(name: str) -> str:
+    """`name` as the journal and the history both can hold it: each hides
+    a link its own way."""
+    return "<redacted>" if name == "(link)" else shown_name(name)
 
 
 def _arrival(event: HistoryEvent, library: _Library) -> Fact:
