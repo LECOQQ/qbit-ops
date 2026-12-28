@@ -676,6 +676,54 @@ def test_a_lost_instance_is_said_and_the_last_page_stays(
     assert "×" not in screen(shell).split("\n")[0]
 
 
+def _inks(shell: Shell, row: int) -> list[object]:
+    frame = shell.draw(120, 36)
+    return [cell.ink for cell in frame.rows[row] if cell.glyph != " "]
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [("i",), ("*",), ("?",), ("2", "f"), ("2", "s"), ("+",)],
+    ids=" ".join,
+)
+def test_a_window_dims_the_top_bar_with_the_page(
+    shell: Shell, keys: tuple[str, ...]
+) -> None:
+    *way, opening = keys
+    for key in way:
+        shell.press_key(key)
+    wait(shell, 1)
+    lit = [_inks(shell, row) for row in (0, 1)]
+
+    shell.press_key(opening)
+    wait(shell, 1)
+
+    assert shell.stage.window is not None
+    for row, before in zip((0, 1), lit, strict=True):
+        dimmed = _inks(shell, row)
+        assert len(dimmed) == len(before)
+        assert all(a != b for a, b in zip(dimmed, before, strict=True))
+
+
+def test_a_lost_instance_stays_lit_above_a_window(
+    shell: Shell, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("refused")
+
+    client = shell.stage.controller._client
+    monkeypatch.setattr(client, "sync_maindata", fail)
+    shell.stage.controller.refresh()
+    wait(shell, 1)
+    lit = _inks(shell, 0)
+
+    shell.press_key("?")
+    wait(shell, 1)
+
+    # The corner turned red: it is what says the instance is gone.
+    assert _inks(shell, 0) == lit
+
+
 def test_nothing_is_said_before_the_first_answer() -> None:
     said = screen(shell_on(library_client(), read=False))
 
