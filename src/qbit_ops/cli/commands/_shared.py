@@ -12,7 +12,7 @@ from qbit_core.features.trackers import (
     PASSKEY_PLACEHOLDER,
     fill_passkey_template,
 )
-from qbit_core.features.undo import foretold_notes, irreversible_reason
+from qbit_core.features.undo import irreversible_reason
 from qbit_core.shared.execution import (
     MUTATION_RISK,
     ExecutionDecision,
@@ -29,11 +29,7 @@ from qbit_core.shared.selection import (
     UnknownListedHashError,
     validate_selection_request,
 )
-from qbit_ops.changes_store import (
-    MAY_BE_TOO_LARGE,
-    foretold_too_large,
-    record_and_apply,
-)
+from qbit_ops.changes_store import foretold, record_and_apply
 from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.wording import CONFIRM_REMEDY, cli_message
@@ -85,10 +81,8 @@ def _warned_and_journaled(
     """Warn of what cannot be undone, and return `apply_fn` as recorded in
     the change journal, `recheck()` run first."""
     client, plan = record
-    for note in foretold_notes(operation, plan):
+    for note in foretold(operation, plan):
         rendering.print_warning(note)
-    if foretold_too_large(operation, plan):
-        rendering.print_warning(MAY_BE_TOO_LARGE)
     journaled = partial(
         record_and_apply,
         client,
@@ -99,11 +93,10 @@ def _warned_and_journaled(
         incomplete=incomplete,
         unanswered=unanswered,
     )
-    if recheck is None:
-        return journaled
 
     def _checked() -> None:
-        recheck()
+        if recheck is not None:
+            recheck()
         journaled()
 
     return _checked

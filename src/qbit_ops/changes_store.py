@@ -28,6 +28,7 @@ from qbit_core.features.undo import (
     RecordedTorrent,
     ValueChange,
     describe_change,
+    foretold_notes,
     forget_uncreated,
     irreversible_reason,
     is_recordable_text,
@@ -50,6 +51,7 @@ __all__ = [
     "JournalEntry",
     "address_key",
     "changes_directory",
+    "foretold",
     "foretold_too_large",
     "instance_key",
     "mark_undone",
@@ -186,6 +188,15 @@ def record_and_apply(
     else:
         _close_entry(replace(entry, state="applied"), warn)
     return True
+
+
+def foretold(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
+    """What a preview says of the record of `plan`, before the change is
+    confirmed: what undo will not restore."""
+    notes = foretold_notes(operation, plan)
+    if foretold_too_large(operation, plan):
+        return (*notes, MAY_BE_TOO_LARGE)
+    return notes
 
 
 def foretold_too_large(operation: MutationOperation, plan: Any) -> bool:

@@ -40,10 +40,8 @@ from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
 #: Seconds without a key before the instance is asked about a change.
 _PAUSE = 0.5
 _SCHEMES = ("http", "https", "udp", "ws", "wss")
-_AMBIGUOUS = (
-    "Several addresses match. "
-    "Choose one with trackers replace --source-index."
-)
+#: The command that can choose among several matching addresses.
+_CHOOSING = {"replace": "trackers replace", "add": "trackers add-if-present"}
 
 
 class _Change:
@@ -212,7 +210,9 @@ def _said(error: Exception, change: TrackerChange) -> str:
     """Why it failed, without any key of what was typed."""
     if isinstance(error, AmbiguousSourceError):
         # Its own message lists the addresses it could not choose from.
-        return _AMBIGUOUS
+        command = _CHOOSING[change.kind]
+        said = "Several addresses match. Choose one with"
+        return f"{said} {command} --source-index."
     said = reason(error)
     words = re.split(r"[/?&=#]", change.target.partition("://")[2])[1:]
     long_words = (word for word in words if len(word) >= PASSKEY_MIN_LENGTH)
@@ -263,6 +263,7 @@ class _TrackerSheet(SheetWindow):
 
     width = 66
     note_width = 56
+    note_lines = 6
     heading = ""
     #: What the right button says.
     verb: str
@@ -359,8 +360,6 @@ class _TrackerSheet(SheetWindow):
 class AddressSheet(_TrackerSheet):
     """Replace the address of a tracker, or add a second one next to it."""
 
-    note_lines = 4
-
     def __init__(
         self, stage: Stage, tracker: Tracker, kind: Literal["replace", "add"]
     ) -> None:
@@ -444,6 +443,7 @@ class AddressSheet(_TrackerSheet):
             whose = _agreed(plan.key_lost_count, "its", "their")
             said = f"{lost} would lose {whose} key: the new address has none"
             told.append((said, palette.warning))
+        told.extend((note, palette.warning) for note in shown.notes)
         return told
 
     def _told(self, sent: FreshTrackerPlan) -> str:
@@ -468,7 +468,6 @@ class PasskeySheet(_TrackerSheet):
     """Replace the passkey in the addresses of one tracker. Where it is
     shows, never what it is worth."""
 
-    note_lines = 5
     verb = "Change"
 
     def __init__(self, stage: Stage, tracker: Tracker) -> None:
@@ -522,7 +521,7 @@ class PasskeySheet(_TrackerSheet):
             )
             for form in plan.forms
         ]
-        room = self.note_lines - 2
+        room = self.note_lines - 3
         if len(told) > room:
             more = len(told) - room + 1
             told[room - 1 :] = [(f"and {counted(more)} more", palette.soft)]
@@ -532,6 +531,7 @@ class PasskeySheet(_TrackerSheet):
             told.append((said, palette.warning))
         if other:
             told.append((other, palette.warning))
+        told.extend((note, palette.warning) for note in shown.notes)
         return told
 
     def _told(self, sent: FreshTrackerPlan) -> str:
@@ -662,6 +662,9 @@ class RemoveWindow(Window):
         warnings: list[Note] = []
         if change.moved:
             warnings.append(("Changed since the preview", palette.warning))
+        for note in change.shown.notes if change.shown else ():
+            for row in _wrapped(note, width - 4):
+                warnings.append((row, palette.warning))
         for row in _wrapped(change.refusal, width - 4):
             warnings.append((row, palette.error))
         for text, ink in warnings:
