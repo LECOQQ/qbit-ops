@@ -22,6 +22,7 @@ from qbit_core.shared.query import (
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, width_of
+from qbit_ops.tui.canvas.pages.torrents_data import host_only
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
     Field,
@@ -147,6 +148,12 @@ class _Words(TextField):
     @property
     def set(self) -> bool:
         return bool(self.value.strip())
+
+    def paste(self, text: str) -> None:
+        super().paste(text)
+        if self.key.strip("-+") == "tracker":
+            hosts = map(host_only, split_values(self.value))
+            self.value = ", ".join(map(quoted, hosts))
 
     def press_key(self, key: str) -> None:
         if key in ("left", "right") and self.choices:

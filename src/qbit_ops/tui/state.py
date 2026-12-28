@@ -87,6 +87,7 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.features.trackers import (
     compared_and_shown_host,
+    has_tracker_host,
     sanitize_tracker_text,
 )
 from qbit_core.qbit.client import (
@@ -1576,7 +1577,7 @@ class TuiController:
         """The torrents of the last refresh every filter of `query` keeps.
         Zero API calls; nothing is assumed of trackers not read."""
         reading = self.state.trackers.current
-        hosts = {} if reading is None else reading.hosts
+        active = {} if reading is None else reading.active
         lost = frozenset() if reading is None else reading.unregistered
         listed = zip(self._raw_torrents, self._snapshots, strict=True)
         return frozenset(
@@ -1584,7 +1585,11 @@ class TuiController:
             for raw, torrent in listed
             if query.matches(
                 raw,
-                trackers=hosts.get(torrent.hash),
+                has_host=(
+                    None
+                    if (urls := active.get(torrent.hash)) is None
+                    else partial(has_tracker_host, urls)
+                ),
                 unregistered=torrent.hash in lost,
             )
         )
