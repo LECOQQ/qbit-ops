@@ -30,6 +30,7 @@ def register(app: typer.Typer) -> None:
     @app.command(**with_examples("qbit-ops tui", "qbit-ops tui --interval 10"))
     @error_boundary.catch_internal_errors
     def tui(
+        ctx: typer.Context,
         interval: Annotated[
             float,
             typer.Option(
@@ -132,6 +133,11 @@ def register(app: typer.Typer) -> None:
             )
 
         if canvas:
+            # An `--interval` given comes before the one kept in Settings.
+            source = ctx.get_parameter_source("interval")
+            if source is None or source.name == "DEFAULT":
+                kept = load_tui_preferences().refresh_seconds
+                interval = float(kept or interval)
             _run_canvas(client_factory, host, interval)
             return
 

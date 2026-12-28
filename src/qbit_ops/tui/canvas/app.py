@@ -19,6 +19,7 @@ from functools import partial
 from typing import Any
 
 from textual.app import ComposeResult
+from textual.timer import Timer
 from textual.worker import Worker, WorkerState
 
 from qbit_core.errors import AppError, ErrorCategory
@@ -135,6 +136,7 @@ class CanvasApp(SafeTraceApp):
         self._controllers = {self.instance: self.controller}
         self._connect = connect
         self._refresh_interval = refresh_interval
+        self._refresh_timer: Timer | None = None
         self._clock = clock
         self._theme_name = theme
         self._keep_theme = keep_theme
@@ -154,7 +156,20 @@ class CanvasApp(SafeTraceApp):
             run=self._run_work,
             refresh=self._refresh_library,
             leaving=lambda: self._leaving,
+            interval=self._refresh_interval,
+            retime=self._retime,
+            choose_history=self._choose_history,
         )
+
+    def _retime(self, seconds: float) -> None:
+        self._refresh_interval = seconds
+        if self._refresh_timer is not None:
+            self._refresh_timer.stop()
+        self._refresh_timer = self.set_interval(seconds, self._refresh_library)
+
+    def _choose_history(self, recording: bool) -> None:
+        for controller in self._controllers.values():
+            controller.choose_history(recording)
 
     def compose(self) -> ComposeResult:
         self.shell = self._new_shell()
@@ -164,7 +179,7 @@ class CanvasApp(SafeTraceApp):
     def on_mount(self) -> None:
         self.canvas.focus()
         self.set_interval(MOVING, self.canvas.tick)
-        self.set_interval(self._refresh_interval, self._refresh_library)
+        self._retime(self._refresh_interval)
         self.set_interval(SAMPLE_SECONDS, self._sample_rates)
         self._start("instances", describe_instances, None)
         self._refresh_library()
@@ -422,6 +437,7 @@ class CanvasApp(SafeTraceApp):
         if (
             controller not in self._peers_owed
             or not self.shell.page.shows_peers
+            or not self.shell.stage.peers_by_country
         ):
             return
 
