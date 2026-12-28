@@ -21,7 +21,7 @@ from qbit_core.shared.query import (
 )
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, width_of
+from qbit_ops.tui.canvas.frame import Frame, tail_of, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import host_only
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
@@ -42,6 +42,8 @@ _AZERTY_DIGITS = str.maketrans(
     "&é\"'(-è_çà",  # ai-hygiene: allow-french-in-src
     "1234567890",
 )
+#: What a field of values says while it holds none.
+_ANY = "any"
 #: The longest figure a bound takes, its unit included.
 _LONGEST_FIGURE = 8
 #: The lines of the longest section: the sheet keeps them.
@@ -138,7 +140,7 @@ class _Words(TextField):
     """A value typed, or one of those the library has, `←` `→`."""
 
     def __init__(self, line: _Line, choices: Sequence[str]) -> None:
-        super().__init__(line.label, placeholder="Any")
+        super().__init__(line.label, placeholder=_ANY)
         self.key = line.key
         #: Whether it takes several values: it then holds them as the text
         #: of the search does, quotes included.
@@ -182,7 +184,24 @@ class _Words(TextField):
 class _Choosing(_Words):
     """One the library has values for: the only one that announces `←` `→`."""
 
-    hint = Hint("←→", "Choose")
+    hint = Hint("←→", "Known Values")
+
+    def draw(
+        self, frame: Frame, x: int, y: int, width: int, *, here: bool
+    ) -> None:
+        if not here:
+            super().draw(frame, x, y, width, here=here)
+            return
+        Field.draw(self, frame, x, y, width, here=here)
+        palette, end = frame.palette, x + width
+        frame.write_right(end, y, "›", palette.soft)
+        said = tail_of(typed(self.value), width - width_of(self.label) - 8)
+        ink = palette.text if said else palette.faint
+        # The caret follows what is typed, and comes before "any".
+        last = end - 3 if said else end - 2
+        start = frame.write_right(last, y, said or _ANY, ink)
+        frame.write(last if said else start - 1, y, "▏")
+        frame.write(start - 2, y, "‹", palette.soft)
 
 
 class _Yes(ChoiceField):
