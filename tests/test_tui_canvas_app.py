@@ -7,17 +7,26 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import timedelta
 from io import StringIO
 from pathlib import Path
 from typing import Any
 
 import pytest
+from qbittorrentapi import APIConnectionError
 from rich.console import Console
 from textual import events
 from textual.pilot import Pilot
 
-from qbit_ops.history_store import HistoryWrite, history_path, load_history
-from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_core.features.history import LibraryReading
+from qbit_ops.history_store import (
+    HistoryRecorder,
+    HistoryWrite,
+    history_path,
+    load_history,
+)
+from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
 from tests.canvas_exit_probe import LOCAL
 from tests.canvas_library import HOST, library_client, torrent
 from tests.support import FakeQbitClient
@@ -420,6 +429,90 @@ async def test_the_history_is_recorded_and_written_on_the_way_out(
     last = load_history(history_path(HOST))
     assert last.state is not None and first.state is not None
     assert last.state.seen_at > first.state.seen_at
+
+
+def test_leaving_the_canvas_writes_the_reading_held_back(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[int] = []
+
+    def run(app: CanvasApp) -> None:
+        controller = app.controller
+        result = controller.collect_refresh()
+        controller.apply_refresh_success(result)
+        controller.history_job(result)()
+        at = result.status.generated_at + timedelta(seconds=5)
+        result = replace(result, status=replace(result.status, generated_at=at))
+        # Less than a minute after the write: the recorder holds it.
+        controller.history_job(result)()
+        held.append(int(at.timestamp()))
+
+    monkeypatch.setattr(CanvasApp, "run", run)
+    run_canvas(client_factory=library_client, host=HOST, refresh_interval=60)
+
+    written = load_history(history_path(HOST))
+    assert written.state is not None
+    assert written.state.seen_at == held[0]
+
+
+async def test_an_instance_that_stops_answering_is_recorded(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = library_client()
+    app = _app(client, refresh_interval=0.05)
+
+    def down(*args: Any, **kwargs: Any) -> Any:
+        raise APIConnectionError("refused")
+
+    def recorded() -> list[str]:
+        return [e.kind for e in load_history(history_path(HOST)).events]
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(
+            pilot, lambda: app.controller.state.history_write is not None
+        )
+        monkeypatch.setattr(client, "transfer_info", down)
+        await _until(pilot, lambda: "instance_silent" in recorded())
+        await pilot.press("q")
+
+
+async def test_what_the_trackers_said_waits_for_the_recording_under_way(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = library_client()
+    app = _app(client, refresh_interval=0.05)
+    entered, release = threading.Event(), threading.Event()
+    observe = HistoryRecorder.observe
+
+    def slow(recorder: HistoryRecorder, reading: LibraryReading) -> None:
+        entered.set()
+        release.wait(10)
+        observe(recorder, reading)
+
+    async with app.run_test(size=SIZE) as pilot:
+        state = app.controller.state
+        await _until(
+            pilot,
+            lambda: _data_read(app) and state.history_write is not None,
+        )
+        monkeypatch.setattr(HistoryRecorder, "observe", slow)
+        await _until(pilot, entered.is_set)
+        read, history = state.trackers.current, state.history.value
+        assert read is not None
+        assert history is not None and history.state is not None
+        gone = frozenset({next(iter(history.state.counters))})
+        app.controller.apply_trackers(replace(read, unregistered=gone))
+        done = client.sync_maindata_calls
+        await _until(pilot, lambda: client.sync_maindata_calls >= done + 3)
+        release.set()
+
+        def told() -> bool:
+            written = state.history.value
+            assert written is not None and written.state is not None
+            return written.state.unregistered == gone
+
+        await _until(pilot, told)
+        await pilot.press("q")
 
 
 async def test_history_turned_off_writes_nothing(
