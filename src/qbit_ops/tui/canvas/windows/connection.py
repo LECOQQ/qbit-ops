@@ -303,9 +303,12 @@ class ConnectWindow(SheetWindow):
             written = save_tried(typed, tried.config, replacing=replacing)
         except Exception as error:
             there = already_there(error)
-            if there is not None and not replacing:
+            if there and not replacing:
                 self._offer = "Replace"
-                self._outcome = ((visible(there), palette.warning),)
+                self._outcome = tuple(
+                    (tail_of(visible(line), self.note_width), palette.warning)
+                    for line in there
+                )
                 return
             said = (
                 failure_text(error)
