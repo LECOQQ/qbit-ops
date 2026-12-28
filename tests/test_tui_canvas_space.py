@@ -1044,6 +1044,53 @@ async def test_the_application_reads_the_lists_again_only_for_a_change(
         await until(lambda: _lists_read(client) > before)
 
 
+@pytest.mark.asyncio
+async def test_the_listing_is_weighed_once_a_read_and_off_the_interface(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    client = _rootless(3)
+    listing, release = client.torrents_files, threading.Event()
+
+    def listed(torrent_hash: str) -> list[dict[str, Any]]:
+        files = listing(torrent_hash)
+        release.wait(10)
+        return files
+
+    monkeypatch.setattr(client, "torrents_files", listed)
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=0.05
+    )
+    weigh = app.controller.freed_basis
+    # Whether each weighing of the listing held the interface.
+    weighed: list[bool] = []
+
+    def counted(hashes: tuple[str, ...]) -> object:
+        weighed.append(threading.current_thread() is threading.main_thread())
+        return weigh(hashes)
+
+    monkeypatch.setattr(app.controller, "freed_basis", counted)
+
+    async with app.run_test(size=(120, 36)) as pilot:
+
+        async def until(reached: Callable[[], bool]) -> None:
+            for _ in range(1500):
+                if reached():
+                    return
+                await pilot.pause(0.02)
+            raise AssertionError("never reached")
+
+        state = app.controller.state
+        await until(lambda: state.space.value is not None)
+        await pilot.press("4")
+        await until(lambda: _lists_read(client) == 1)
+        # Many turns of the clock that asks, while the first list is read.
+        await pilot.pause(0.3)
+        assert weighed == [False]
+        release.set()
+
+
 # -- a block that stands for several torrents ---------------------------------
 
 
