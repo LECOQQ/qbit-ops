@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from functools import partial
+from functools import cache, partial
 from typing import Any, Literal, assert_never, get_args
 
 from qbit_core.errors import (
@@ -1576,23 +1576,45 @@ class TuiController:
     def torrents_matching(self, query: Query) -> frozenset[str]:
         """The torrents of the last refresh every filter of `query` keeps.
         Zero API calls; nothing is assumed of trackers not read."""
+        return frozenset(
+            key
+            for key, raw, has_host, lost in self._judged(query.needs_trackers)
+            if query.matches(raw, has_host=has_host, unregistered=lost)
+        )
+
+    def torrents_counts(self, queries: Sequence[Query]) -> list[int]:
+        """How many torrents each query keeps, in one pass of the library."""
+        counts = [0] * len(queries)
+        trackers = any(query.needs_trackers for query in queries)
+        for _, raw, has_host, lost in self._judged(trackers):
+            for number, query in enumerate(queries):
+                counts[number] += query.matches(
+                    raw, has_host=has_host, unregistered=lost
+                )
+        return counts
+
+    def _judged(
+        self, trackers: bool
+    ) -> Iterator[tuple[str, Any, Callable[[str], bool] | None, bool]]:
+        """Each torrent of the last refresh, with what a query asks of its
+        trackers. Those are left out when no query reads them."""
         reading = self.state.trackers.current
-        active = {} if reading is None else reading.active
+        active = {} if reading is None or not trackers else reading.active
         lost = frozenset() if reading is None else reading.unregistered
         listed = zip(self._raw_torrents, self._snapshots, strict=True)
-        return frozenset(
-            torrent.hash
-            for raw, torrent in listed
-            if query.matches(
-                raw,
-                has_host=(
-                    None
-                    if (urls := active.get(torrent.hash)) is None
-                    else partial(has_tracker_host, urls)
-                ),
-                unregistered=torrent.hash in lost,
-            )
+        # The command's rule, asked once for each list of addresses:
+        # the torrents of one tracker mostly announce the same.
+        judge = cache(
+            lambda urls, host: has_tracker_host(list(urls), host),
         )
+        for raw, torrent in listed:
+            urls = active.get(torrent.hash)
+            yield (
+                torrent.hash,
+                raw,
+                None if urls is None else partial(judge, tuple(urls)),
+                torrent.hash in lost,
+            )
 
     @property
     def library(self) -> tuple[TorrentSnapshot, ...]:

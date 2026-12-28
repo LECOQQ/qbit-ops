@@ -257,16 +257,19 @@ class TorrentsPage(Page):
             self._known = known_values(library, hosts)
         return self._known
 
-    def _count(self, token: str) -> int | None:
-        query = self._parse(token)
-        if query.needs_trackers and self.stage.state.trackers.current is None:
-            return None
-        return len(self.stage.controller.torrents_matching(query))
+    def _count_each(self, offered: Sequence[str]) -> list[int | None]:
+        queries = [self._parse(token) for token in offered]
+        unread = self.stage.state.trackers.current is None
+        counts = self.stage.controller.torrents_counts(queries)
+        return [
+            None if unread and query.needs_trackers else count
+            for query, count in zip(queries, counts, strict=True)
+        ]
 
     def _suggestions(self) -> tuple[Suggestion, ...]:
         if self._suggested is None:
             self._suggested = suggestions(
-                self._text, self._values(), self._count
+                self._text, self._values(), self._count_each
             )
         return self._suggested
 
