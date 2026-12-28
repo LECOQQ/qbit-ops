@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import NamedTuple
 
 from qbit_ops.history_store import KEEP_HISTORY_DAYS, chosen_keep_history
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint
 from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
@@ -100,6 +101,15 @@ class SettingsWindow(SheetWindow):
 
     def ready(self) -> bool:
         return True
+
+    def hints(self) -> Sequence[Hint | None]:
+        # `tab` walks the fields as the arrows do: said where both act.
+        shown = list(super().hints())
+        for at, hint in enumerate(shown):
+            if hint and hint.key == "↑↓":
+                shown.insert(at + 1, Hint(BOTH_TABS, "Field"))
+                break
+        return shown
 
     def notes(self) -> Sequence[Note]:
         warning = self.stage.palette.warning
