@@ -1213,7 +1213,7 @@ are read, one request each, the 500 fastest at most.
 - A torrent removed since the listing, or whose peers cannot be read, is
   counted and reported on stderr, and the others are still read. The
   command fails when none could be read, and at once when the connection
-  is lost or refused.
+  is lost or the login refused.
 - A peer connected on three torrents counts as three peers.
 - No peer address or port is kept, and no host name field is read.
 - A client name is written by the peer. Without its version, it is shown

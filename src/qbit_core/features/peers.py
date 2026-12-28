@@ -18,7 +18,6 @@ from qbit_core.qbit.client import (
     is_connection_lost,
     is_missing_torrent,
     is_refused_login,
-    is_request_refused,
 )
 from qbit_core.qbit.fields import (
     get_field,
@@ -290,7 +289,8 @@ def collect_peer_breakdown(
     call per torrent with a rate above zero, the fastest first and at most
     `max_lookups`. A request without selector takes the whole library. A
     torrent that cannot be read is counted; the error is raised only when
-    none could be, or at once when the connection is lost or refused.
+    none could be, or at once when the connection is lost or the login
+    refused.
     `on_progress` follows the selection, not the peer reads.
 
     Raises `ValueError` for an unsafe selector combination.
@@ -313,11 +313,7 @@ def collect_peer_breakdown(
             answer = _read_peers(client, torrent_hash)
         except Exception as error:
             # The torrents left would fail too, each after its own wait.
-            if (
-                is_refused_login(error)
-                or is_request_refused(error)
-                or is_connection_lost(error)
-            ):
+            if is_refused_login(error) or is_connection_lost(error):
                 raise
             failure = error
             failed += 1
