@@ -51,7 +51,7 @@ from qbit_ops.changes_store import (
     mark_undone,
     record_and_apply,
 )
-from qbit_ops.history_store import history_path, load_history
+from qbit_ops.history_store import Visit, history_path, load_history
 from qbit_ops.tui.canvas.frame import width_of, wrapped
 from qbit_ops.tui.canvas.pages import history as history_page
 from qbit_ops.tui.canvas.pages.history import HistoryPage
@@ -642,9 +642,13 @@ def test_a_first_visit_says_nothing_is_new() -> None:
     assert _new_lines(shell) == []
 
 
+def _visited(at: int) -> Visit:
+    return Visit(at, at, at)
+
+
 def test_what_came_after_the_last_visit_is_new_in_the_first_view_only() -> None:
     shell = _shell(_two_arrivals(), _moved(2))
-    shell.stage.state.history_seen = _at(2, 10)
+    shell.stage.state.history_seen = _visited(_at(2, 10))
 
     (line,) = _new_lines(shell)
     assert "example-new.iso" in line
@@ -658,7 +662,7 @@ def test_what_came_after_the_last_visit_is_new_in_the_first_view_only() -> None:
 def test_new_leaves_room_for_itself_on_a_long_line() -> None:
     name = "example-" + "x" * 200
     shell = _shell(RecordedHistory(events=[_arrived(1, name)]))
-    shell.stage.state.history_seen = _at(2)
+    shell.stage.state.history_seen = _visited(_at(2))
 
     (line,) = _new_lines(shell)
 
@@ -698,6 +702,114 @@ def test_a_fact_that_came_unread_is_new_next_time() -> None:
 
     (line,) = _new_lines(shell)
     assert "example-unread.iso" in line
+
+
+def _read_to(counted: int, seen: int, *events: HistoryEvent) -> RecordedHistory:
+    """A history whose last readings were at `counted` and `seen`."""
+    state = RecorderState(seen_at=seen, counted_at=counted)
+    return RecordedHistory(events=list(events), state=state)
+
+
+def _arrival_at(at: int, name: str) -> HistoryEvent:
+    return HistoryEvent(at=at, kind="arrived", subject=name)
+
+
+@pytest.mark.parametrize(
+    "unanswered", [0, 50], ids=["answering", "library-unanswered-since"]
+)
+def test_an_arrival_recorded_after_leaving_and_dated_before_is_new(
+    unanswered: int,
+) -> None:
+    read = int(time.time()) - 60
+    old = _arrived(1, "example-old.iso")
+    shell = _shell(_read_to(read, read + unanswered, old))
+    screen(shell)
+
+    shell.press_key("1")
+    # Found by the next reading, dated by its addition: before we left.
+    late = _arrival_at(read + 30, "example-late.iso")
+    now = int(time.time())
+    shell.stage.state.history = Reading(_read_to(now, now, old, late))
+    shell.press_key("5")
+
+    (line,) = _new_lines(shell)
+    assert "example-late.iso" in line
+
+
+def _journal_read_before(
+    monkeypatch: pytest.MonkeyPatch,
+    client: LiveClient,
+    seconds: int,
+    history: RecordedHistory | None = None,
+) -> Shell:
+    """The History tab, its journal read `seconds` ago."""
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() - seconds)
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.state.history = Reading(history or RecordedHistory())
+    controller.apply_changes(controller.collect_changes())
+    monkeypatch.setattr(time, "time", real)
+    shell.press_key("5")
+    return shell
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_change_made_before_the_journal_is_read_again_is_new(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _live()
+    shell = _journal_read_before(monkeypatch, client, 10)
+    controller = shell.stage.controller
+
+    _changed(client)
+    # A refresh reads the facts again, the journal not yet.
+    controller.state.history = Reading(RecordedHistory())
+    screen(shell)
+    shell.press_key("1")
+    controller.apply_changes(controller.collect_changes())
+    shell.press_key("5")
+
+    assert len(_new_lines(shell)) == 1
+
+
+@pytest.mark.usefixtures("journal")
+def test_what_the_history_showed_is_not_new_again_for_an_older_journal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = int(time.time())
+    history = _read_to(
+        now - 20,
+        now - 10,
+        _arrival_at(now - 20, "example-shown.iso"),
+        HistoryEvent(at=now - 10, kind="instance_silent", subject=""),
+    )
+    shell = _journal_read_before(monkeypatch, _live(), 100, history)
+    screen(shell)
+
+    shell.press_key("1")
+    shell.press_key("5")
+
+    assert "example-shown.iso" in screen(shell)
+    assert _new_lines(shell) == []
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_change_newer_than_the_history_is_not_new_again() -> None:
+    client = _live()
+    _changed(client)
+    read = int(time.time()) - 100
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.state.history = Reading(_read_to(read, read))
+    controller.apply_changes(controller.collect_changes())
+    shell.press_key("5")
+    screen(shell)
+
+    shell.press_key("1")
+    shell.press_key("5")
+
+    assert _new_lines(shell) == []
 
 
 def test_an_emptied_library_still_tells_what_happened() -> None:

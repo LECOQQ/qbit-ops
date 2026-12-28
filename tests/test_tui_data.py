@@ -16,7 +16,12 @@ import pytest
 from qbittorrentapi import APIConnectionError
 
 from qbit_core.features.history import RecordedHistory
-from qbit_ops.history_store import HistoryWrite, history_path, load_history
+from qbit_ops.history_store import (
+    HistoryWrite,
+    Visit,
+    history_path,
+    load_history,
+)
 from qbit_ops.tui.state import TuiController
 from tests.support import FakeQbitClient, make_torrent
 
@@ -233,6 +238,15 @@ def test_what_the_trackers_said_is_dropped_by_a_failed_refresh(
     assert history.state.unregistered == frozenset()
 
 
+def test_a_source_the_visit_did_not_read_keeps_its_mark() -> None:
+    controller = _controller(FakeQbitClient())
+    controller.note_history_visit(Visit(1, 2, 3))
+
+    controller.note_history_visit(Visit(events=5))
+
+    assert controller.state.history_seen == (1, 5, 3)
+
+
 def test_a_new_configuration_drops_everything_read_of_the_former(
     own_state: Path,
 ) -> None:
@@ -244,6 +258,7 @@ def test_a_new_configuration_drops_everything_read_of_the_former(
     controller.apply_trackers(controller.collect_trackers())
     controller.apply_space(controller.collect_space())
     controller.apply_free_space(controller.collect_free_space())
+    controller.note_history_visit(Visit(events=1_700_000_000))
     assert controller.state.free_space.value is not None
 
     controller.reset_connection("http://y")
@@ -252,7 +267,9 @@ def test_a_new_configuration_drops_everything_read_of_the_former(
     for name in (
         "history",
         "history_recording",
+        "history_seen",
         "changes",
+        "changes_read_at",
         "trackers",
         "space",
         "free_space",

@@ -34,6 +34,7 @@ from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.changes_store import JournalEntry
+from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas.figures import counted, plural, rounded
 from qbit_ops.tui.canvas.frame import wrapped
 from qbit_ops.tui.formatting import visible
@@ -172,6 +173,36 @@ class Fact:
     torrent: TorrentSnapshot | None = None
     #: A change not known to have been carried out whole.
     unfinished: bool = False
+
+
+def read_up_to(
+    history: RecordedHistory | None, journal_at: float | None, now: float
+) -> Visit:
+    """What is read of `history`, `None` when it could not be, and of the
+    journal read at `journal_at`."""
+    events = arrived = None
+    if history is not None:
+        state = history.state
+        events = int(now) if state is None else state.seen_at
+        # An arrival is dated from its addition: never before the last
+        # reading that counted the library, but maybe before later ones.
+        arrived = events
+        if state is not None and state.counted_at is not None:
+            arrived = state.counted_at
+    changes = None if journal_at is None else int(journal_at)
+    return Visit(arrived, events, changes)
+
+
+def is_new(fact: Fact, visit: Visit) -> bool:
+    """Whether `fact` is later than what `visit` read of its source."""
+    if fact.entry is not None:
+        since = visit.changes
+    elif fact.kind is Kind.ARRIVED:
+        since = visit.arrived
+    else:
+        since = visit.events
+    # A line with no time says that nothing happened.
+    return since is not None and bool(fact.clock) and fact.at > since
 
 
 def detailed(fact: Fact) -> Fact:
