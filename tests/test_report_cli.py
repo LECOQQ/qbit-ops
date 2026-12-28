@@ -13,6 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.features.history import library_reading
+from qbit_core.shared.parsers import format_bytes
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import report as report_commands
@@ -213,6 +214,45 @@ def test_a_period_with_nothing_known_has_no_amount() -> None:
     assert payload["sent_bytes"] is None
     assert payload["received_bytes"] is None
     assert payload["rows"] == []
+
+
+def _unwrapped(text: str) -> str:
+    return "".join(text.split())
+
+
+def test_the_calendar_csv_says_what_its_days_do_not_hold() -> None:
+    _record(
+        *_session(_days_before(2), {1: 0}, {1: 10}),
+        *_session(TODAY, {1: 1010}, {1: 1010}),
+    )
+
+    result = _run("--calendar", "--format", "csv")
+
+    days = list(csv.DictReader(io.StringIO(result.stdout)))
+    assert sum(int(day["sent_bytes"] or 0) for day in days) == 10
+    assert _unwrapped(format_bytes(1000)) in _unwrapped(result.stderr)
+
+
+def test_the_breakdown_csv_says_what_its_rows_do_not_hold() -> None:
+    _record(
+        *_session(date(2026, 1, 5), {1: 0}, {1: 1000}),
+        *_session(date(2026, 1, 20), {1: 1000}, {1: 3000}),
+        (_at(date(2026, 4, 15)), [_torrent(1, 3000)]),
+    )
+
+    result = _run("--since", "2026-01-10", "--format", "csv")
+
+    assert list(csv.DictReader(io.StringIO(result.stdout))) == []
+    assert _unwrapped(format_bytes(2000)) in _unwrapped(result.stderr)
+
+
+def test_a_csv_that_holds_everything_says_nothing_more() -> None:
+    _record(*_session(TODAY, {1: 0}, {1: 7}))
+
+    for arguments in (["--calendar"], []):
+        result = _run(*arguments, "--format", "csv")
+
+        assert (result.exit_code, result.stderr) == (0, "")
 
 
 def _absences() -> list[tuple[datetime, list[dict[str, Any]]]]:
