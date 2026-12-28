@@ -4,11 +4,16 @@ from typing import Annotated
 
 import typer
 
-from qbit_core.features.peers import PeerGrouping, collect_peer_breakdown
+from qbit_core.features.peers import (
+    PeerBreakdown,
+    PeerGrouping,
+    collect_peer_breakdown,
+)
 from qbit_core.features.stats import validate_stats_request
 from qbit_core.shared.selection import AmbiguousTorrentHashError
-from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands.torrents import _build_selection_request
+from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import (
@@ -65,6 +70,7 @@ PeersAllOption = Annotated[
 
 
 @error_boundary.catch_internal_errors
+@fleet.reads_several
 def show_peers(
     by: Annotated[
         PeerGrouping,
@@ -184,27 +190,33 @@ def show_peers(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
     )
-    if request.requires_inspection:
-        progress_cm = rendering.transient_progress(
-            "Scanning torrent trackers...", enabled=enabled
-        )
-    else:
-        progress_cm = rendering.transient_spinner(
-            "Reading peers...", enabled=enabled
-        )
 
-    try:
-        with error_boundary.qbit_error_boundary():
-            client = error_boundary.create_qbit_client()
-            with progress_cm as advance:
-                report = collect_peer_breakdown(
-                    client, request, by, on_progress=advance
-                )
-    except AmbiguousTorrentHashError as error:
-        error_boundary.fail_ambiguous_hash(error)
+    def _read() -> PeerBreakdown:
+        if request.requires_inspection:
+            progress_cm = rendering.transient_progress(
+                "Scanning torrent trackers...", enabled=enabled
+            )
+        else:
+            progress_cm = rendering.transient_spinner(
+                "Reading peers...", enabled=enabled
+            )
+        try:
+            with error_boundary.qbit_error_boundary():
+                client = error_boundary.create_qbit_client()
+                with progress_cm as advance:
+                    return collect_peer_breakdown(
+                        client, request, by, on_progress=advance
+                    )
+        except AmbiguousTorrentHashError as error:
+            error_boundary.fail_ambiguous_hash(error)
 
-    rendering.render_peer_breakdown(report, output_format)
-    rendering.print_unreported_wasted(report.wasted_unreported)
+    def _show(report: PeerBreakdown) -> None:
+        rendering.render_peer_breakdown(report, output_format)
+        rendering.print_unreported_wasted(report.wasted_unreported)
+
+    exit_code = fleet.report_each(output_format, _read, _show)
+    if exit_code != ExitCode.SUCCESS:
+        raise typer.Exit(code=exit_code)
 
 
 def register(app: typer.Typer) -> None:
