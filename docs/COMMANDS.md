@@ -87,9 +87,11 @@ When the shell sets `QBIT_OPS_ENV_FILE`, the commands read that file, and
 
 With `--force`, the file is read before the first question. One that is not a
 regular file, cannot be read or is not UTF-8 text stops the command and stays
-as it is. A file with CRLF line endings keeps them. A password holding `${`
-is written as `${:-$}{`, which the commands read back as `${`; the `.env` of
-the current directory is not expanded, so do not copy such a line there.
+as it is. So does a file named by `QBIT_OPS_ENV_FILE` with a line that cannot
+be read: it may not be a settings file at all. A file with CRLF line endings
+keeps them. A password holding `${` is written as `${:-$}{`, which the
+commands read back as `${`; the `.env` of the current directory is not
+expanded, so do not copy such a line there.
 
 A file belongs to the host it names. When the shell exports a `QBIT_HOST` for
 another instance, nothing of that file is used, be it the user file,
@@ -151,11 +153,13 @@ instance, with no restart needed. Saving, there or with `init --force`,
 rewrites the connection lines of the file. Its other lines (a proxy, a
 `NO_PROXY`, a certificate authority, comments) stay when it already names
 the instance being saved, or none, and are removed when it names another.
-They are all removed too when its `QBIT_HOST` is empty or cannot be read. A
-file that is not UTF-8 text is not rewritten. Any other line qbit-ops cannot read
-is removed on its own. The connection test before saving follows the same
-rule: a proxy or a certificate authority of the file applies to it only when
-the save would keep that line.
+They are all removed too when its `QBIT_HOST` is empty or cannot be read;
+either way, the save says how many lines went. A file that is not UTF-8 text is
+not rewritten. Any other line qbit-ops cannot read is removed on its own, save
+in a file named by `QBIT_OPS_ENV_FILE`, which `init --force` leaves as it is.
+The connection test before saving follows the same rule: a proxy or a
+certificate authority of the file applies to it only when the save would keep
+that line.
 `init` and the TUI form refuse a connection that the shell's host
 contradicts: when an exported `QBIT_HOST` names another instance than the
 host typed, nothing is tested or written, and they say to unset it.

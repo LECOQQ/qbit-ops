@@ -1005,6 +1005,110 @@ def test_init_writes_the_file_the_commands_read(
     assert load_qbit_config(apply_settings=False).password == PASSWORD
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        'alias a="b"\nif x; then y\nfi\n',
+        f"QBIT_HOST={HOST}\nQBIT_USER=u\nnot a setting\n",
+        f"QBIT_INSTANCES=main,box\nQBIT_MAIN_HOST={HOST}\nnot a setting\n",
+    ],
+    ids=["script", "one-line", "instances"],
+)
+def test_init_force_refuses_a_named_file_with_a_line_it_cannot_read(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    body: str,
+) -> None:
+    named = tmp_path / "named.env"
+    named.write_text(body, encoding="utf-8")
+    named.chmod(0o644)
+    before = _held(named)
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(named))
+    _fail_if_prompted(monkeypatch)
+    attempts = _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init", "--force"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert attempts == []
+    assert _held(named) == before
+
+
+def test_a_save_refuses_a_named_file_that_got_an_unread_line(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The write refuses by itself: the file may change after the check."""
+    named = tmp_path / "named.env"
+    named.write_text("OTHER=kept\n", encoding="utf-8")
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(named))
+    _answer_prompts(monkeypatch)
+    changed = b"OTHER=kept\nnot a setting\n"
+
+    def _factory(config: QbitConfig) -> Any:
+        named.write_bytes(changed)
+        return object()
+
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", _factory
+    )
+
+    result = runner.invoke(app, ["init", "--force"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert named.read_bytes() == changed
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["user-file", "env-file"])
+@pytest.mark.parametrize(
+    ("rest", "told"),
+    [
+        ("HTTP_PROXY=http://proxy.invalid:2\n", "1 other line was"),
+        (
+            "# mine\nQBIT_PASSWORD=old\n\nHTTP_PROXY=http://proxy.invalid:2\n"
+            'NOTE="a\nb"\n',
+            "4 other lines were",
+        ),
+        ("QBIT_PASSWORD=old\n\n", ""),
+    ],
+    ids=["one", "several", "connection-only"],
+)
+def test_init_force_says_how_many_lines_another_host_takes_with_it(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    named: bool,
+    rest: str,
+    told: str,
+) -> None:
+    target = isolated_target
+    if named:
+        target = tmp_path / "named.env"
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(target))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        "QBIT_HOST=http://other.invalid:1\n" + rest, encoding="utf-8"
+    )
+    monkeypatch.setenv("COLUMNS", "300")
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init", "--force"])
+
+    assert result.exit_code == 0, result.output
+    shown = " ".join(result.output.split())
+    if told:
+        assert told in shown
+    else:
+        assert "removed from the file" not in shown
+    assert "http://proxy.invalid:2" not in shown
+
+
 def test_init_force_keeps_line_endings_foreign_lines_and_mode(
     runner: CliRunner,
     isolated_target: Path,
