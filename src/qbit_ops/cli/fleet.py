@@ -68,7 +68,8 @@ class _Batch:
     payloads: list[dict[str, Any]] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     instance: str = ""
-    answers: dict[str, Any] = field(default_factory=dict)
+    # What was asked once, a passkey included.
+    answers: dict[str, Any] = field(default_factory=dict, repr=False)
     stopped: bool = False  # no instance can be planned any more
 
 
