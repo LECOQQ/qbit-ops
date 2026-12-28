@@ -870,6 +870,46 @@ def test_a_change_that_did_not_finish_says_so_and_offers_u() -> None:
 
     assert "Did not finish. Press u to put it back as it was." in image
     assert "u Undo" in image.split("\n")[-1]
+    assert _signs(image) == ["!"]
+
+
+def test_a_change_that_finished_keeps_its_sign() -> None:
+    assert _signs(screen(_shell(RecordedHistory(), _moved(0)))) == ["✓"]
+
+
+def _signs(image: str) -> list[str]:
+    """The signs of the lines of the feed."""
+    rows = image.split("\n")[17:-9]
+    return [row[23] for row in rows if len(row) > 23 and row[23] != " "]
+
+
+@pytest.mark.parametrize(
+    ("action", "state", "why"),
+    [
+        (
+            MutationOperation.TORRENTS_DELETE,
+            "unconfirmed",
+            "A deletion can't be undone.",
+        ),
+        (
+            MutationOperation.TORRENTS_IMPORT,
+            "partial",
+            "An import can't be undone.",
+        ),
+        (MutationOperation.UNDO, "applying", "An undo can't be undone."),
+    ],
+    ids=["deletion", "import", "undo"],
+)
+def test_a_final_change_that_did_not_finish_says_so(
+    action: MutationOperation, state: str, why: str
+) -> None:
+    shell = _shell(RecordedHistory(), _as(action, state=state))
+
+    image = screen(shell, 160, 45)
+
+    assert f"Did not finish. {why}" in image
+    assert "u Undo" not in image.split("\n")[-1]
+    assert _signs(image) == ["!"]
 
 
 def test_the_preview_bounds_its_names_and_never_shows_a_tracker() -> None:

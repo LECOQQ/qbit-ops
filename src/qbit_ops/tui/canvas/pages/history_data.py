@@ -168,6 +168,8 @@ class Fact:
     entry: JournalEntry | None = None
     key: str = ""
     torrent: TorrentSnapshot | None = None
+    #: A change that may not have been carried out whole.
+    unfinished: bool = False
 
 
 def detailed(fact: Fact) -> Fact:
@@ -440,6 +442,7 @@ def _change(entry: JournalEntry, library: _Library) -> Fact | None:
         target="Torrents" if there else "",
         line=there,
         entry=entry,
+        unfinished=_unfinished(entry),
     )
 
 
@@ -465,13 +468,16 @@ def cannot_undo(entry: JournalEntry) -> str:
     return ""
 
 
+def _unfinished(entry: JournalEntry) -> bool:
+    if entry.record is None or entry.undone_at is not None:
+        return False
+    return entry.state != "applied"
+
+
 def _note(entry: JournalEntry) -> str:
     """What is to know about a change now."""
-    if reason := cannot_undo(entry):
-        return reason
-    if entry.state == "applied":
-        return UNDOABLE
-    return f"{UNFINISHED} {UNDOABLE}"
+    said = cannot_undo(entry) or UNDOABLE
+    return f"{UNFINISHED} {said}" if _unfinished(entry) else said
 
 
 def change_words(torrent: RecordedTorrent) -> str:
