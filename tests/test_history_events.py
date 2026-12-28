@@ -28,7 +28,9 @@ def test_a_new_torrent_is_a_dated_arrival_and_counts_from_zero() -> None:
     assert _amounts(second) == [(3, 0)]
 
 
-@pytest.mark.parametrize("offset", [-3600, -10, 0, 3600])
+@pytest.mark.parametrize(
+    "offset", [-2_592_000, -3600, -10, 0, 10, 3600, 2_592_000]
+)
 def test_an_arrival_is_told_by_the_clock_of_the_server(offset: int) -> None:
     def added(number: int, moment: datetime, **fields: Any) -> dict[str, Any]:
         server = int(moment.timestamp()) + offset
@@ -61,6 +63,77 @@ def test_a_torrent_left_out_of_one_listing_does_not_arrive_again() -> None:
 
     assert third.events == ()
     assert _amounts(third) == []
+
+
+def _added(number: int, moment: datetime, **fields: Any) -> dict[str, Any]:
+    return _torrent(number, added_on=int(moment.timestamp()), **fields)
+
+
+@pytest.mark.parametrize(
+    "offset", [-2_592_000, -3600, 0, 60, 3600, 86_400, 2_592_000]
+)
+def test_a_known_torrent_left_out_does_not_arrive_again_on_any_clock(
+    offset: int,
+) -> None:
+    ahead = timedelta(seconds=offset)
+    old = _added(1, NOON - timedelta(days=2) + ahead)
+    recent = _added(2, NOON - timedelta(seconds=10) + ahead, uploaded=900)
+
+    *_, third = _run(
+        _read(NOON, old, recent),
+        _read(NOON + timedelta(seconds=5), old),
+        _read(NOON + timedelta(seconds=10), old, recent),
+    )
+
+    assert third.events == ()
+    assert _amounts(third) == []
+
+
+@pytest.mark.parametrize("days", [0, 1, 30])
+def test_a_clock_that_was_ahead_hides_no_later_arrival(days: int) -> None:
+    ahead = timedelta(days=days)
+    early = _added(1, NOON - timedelta(minutes=1) + ahead)
+    old = _added(3, NOON - timedelta(days=2), uploaded=900)
+    # The server clock is right again.
+    new = _added(2, NOON + timedelta(seconds=5), uploaded=500)
+
+    _, second, third, fourth = _run(
+        _read(NOON, early, old),
+        _read(NOON + timedelta(minutes=1), early, old, new),
+        _read(NOON + timedelta(minutes=2), new),
+        _read(NOON + timedelta(minutes=3), early, old, new),
+    )
+
+    (event,) = second.events
+    assert (event.kind, event.subject) == ("arrived", "Torrent 2")
+    assert [t.sent for t in second.transfers if t.sent] == [500]
+    assert third.events == fourth.events == ()
+    assert _amounts(fourth) == []
+
+
+@pytest.mark.parametrize(
+    ("added", "read"),
+    [
+        # Closed past the date that was ahead: added after the correction,
+        # before that date.
+        (timedelta(hours=12), timedelta(days=3)),
+        # The server a few seconds ahead of this machine once corrected.
+        (timedelta(seconds=63), timedelta(seconds=60)),
+    ],
+)
+def test_an_arrival_after_a_correction_does_not_wait_for_the_old_date(
+    added: timedelta, read: timedelta
+) -> None:
+    early = _added(1, NOON + timedelta(days=1))
+
+    _, second = _run(
+        _read(NOON, early),
+        _read(NOON + read, early, _added(2, NOON + added, uploaded=500)),
+    )
+
+    (event,) = second.events
+    assert (event.kind, event.subject) == ("arrived", "Torrent 2")
+    assert _amounts(second) == [(500, 0)]
 
 
 def test_a_tracker_that_stops_and_resumes_is_dated_with_its_duration() -> None:
