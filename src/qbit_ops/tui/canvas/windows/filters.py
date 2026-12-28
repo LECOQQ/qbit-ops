@@ -413,6 +413,7 @@ class FiltersWindow(SheetWindow):
         return True
 
     def confirm(self) -> None:
+        self._page.apply_pending()
         self.stage.close()
 
     def notes(self) -> Sequence[Note]:
