@@ -119,6 +119,10 @@ class Page:
     def advance(self, dt: float) -> None:
         """Move what moves by itself."""
 
+    def wants_freed(self) -> tuple[str, ...]:
+        """The torrents whose delete the page sizes up, none for most."""
+        return ()
+
     def open_on(self, key: str) -> None:
         """The tab opens to show the line `key`."""
 
