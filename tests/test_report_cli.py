@@ -18,7 +18,11 @@ from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import report as report_commands
 from qbit_ops.history_store import HistoryRecorder, history_path
-from qbit_ops.tui_preferences import TuiPreferences, save_tui_preferences
+from qbit_ops.tui_preferences import (
+    TuiPreferences,
+    save_tui_preferences,
+    tui_preferences_path,
+)
 from tests.support import make_config, make_torrent
 
 runner = CliRunner()
@@ -438,6 +442,18 @@ def test_off_without_history_says_how_to_turn_it_on() -> None:
     save_tui_preferences(TuiPreferences(keep_history="off"))
 
     assert "tui.json" in _nothing_yet()
+
+
+def test_a_setting_not_understood_is_named_beside_the_report() -> None:
+    _record(*_session(TODAY, {1: 0}, {1: 7}))
+    tui_preferences_path().parent.mkdir(parents=True, exist_ok=True)
+    tui_preferences_path().write_text('{"history_max_megabytes": "50"}')
+
+    result = _run("--format", "json")
+
+    assert json.loads(result.stdout)["sent_bytes"] == 7
+    assert "history_max_megabytes" in result.stderr
+    assert "keep_history" not in result.stderr
 
 
 def test_off_still_shows_what_was_recorded_and_says_it() -> None:

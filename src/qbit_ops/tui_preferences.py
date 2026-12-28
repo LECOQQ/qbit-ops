@@ -18,8 +18,10 @@ from qbit_ops.config import xdg_base_directory
 
 __all__ = [
     "KEEP_HISTORY_CHOICES",
+    "MAX_HISTORY_MEGABYTES",
     "TuiPreferences",
     "load_tui_preferences",
+    "misread_history_choices",
     "save_tui_preferences",
     "tui_preferences_path",
 ]
@@ -28,7 +30,7 @@ __all__ = [
 #: The choices of "Keep History".
 KEEP_HISTORY_CHOICES = ("off", "3months", "1year", "3years")
 #: A limit above this is read as none chosen.
-_MAX_HISTORY_MEGABYTES = 1024
+MAX_HISTORY_MEGABYTES = 1024
 
 
 @dataclass(frozen=True)
@@ -50,27 +52,49 @@ def tui_preferences_path() -> Path:
 
 
 def load_tui_preferences() -> TuiPreferences:
-    found = _read_file()
+    found = _read_file() or {}
     theme = found.get("theme")
     keep = found.get("keep_history")
+    if isinstance(keep, str):
+        # Written by hand: "Off" and "3 Years" mean what they say.
+        keep = "".join(keep.split()).lower()
     limit = found.get("history_max_megabytes")
     return TuiPreferences(
         theme=theme if isinstance(theme, str) else "",
         keep_history=keep if keep in KEEP_HISTORY_CHOICES else "",
         history_max_megabytes=(
             limit
-            if type(limit) is int and 0 < limit <= _MAX_HISTORY_MEGABYTES
+            if type(limit) is int and 0 < limit <= MAX_HISTORY_MEGABYTES
             else 0
         ),
+    )
+
+
+def misread_history_choices() -> tuple[str, ...]:
+    """The history settings that are written but not understood, by name;
+    both when the file itself cannot be read.
+    """
+    names = ("keep_history", "history_max_megabytes")
+    found = _read_file()
+    if found is None:
+        return names
+    understood = load_tui_preferences()
+    return tuple(
+        name
+        for name in names
+        if found.get(name) is not None and not getattr(understood, name)
     )
 
 
 def save_tui_preferences(preferences: TuiPreferences) -> bool:
     """Keep `preferences`, beside what a later version may have written.
 
-    `False` when the file cannot be written: a choice that is not kept is
-    no reason to stop.
+    `False` when the file cannot be written, or cannot be read and so
+    would lose what it holds: a choice not kept is no reason to stop.
     """
+    found = _read_file()
+    if found is None:
+        return False
     path = tui_preferences_path()
     # A caller that only chose a theme must not undo the history choices.
     chosen = {
@@ -78,7 +102,7 @@ def save_tui_preferences(preferences: TuiPreferences) -> bool:
         for name, value in asdict(preferences).items()
         if name == "theme" or value
     }
-    text = json.dumps({**_read_file(), **chosen}, indent=2)
+    text = json.dumps({**found, **chosen}, indent=2)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         write_private_text(path, f"{text}\n", temp_prefix=".tui-")
@@ -87,9 +111,13 @@ def save_tui_preferences(preferences: TuiPreferences) -> bool:
     return True
 
 
-def _read_file() -> Mapping[str, Any]:
+def _read_file() -> Mapping[str, Any] | None:
+    """What the file holds, `None` when it cannot be read as an object."""
     try:
-        found = json.loads(tui_preferences_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = tui_preferences_path().read_text(encoding="utf-8")
+        found = json.loads(text) if text.strip() else {}
+    except (FileNotFoundError, NotADirectoryError):
         return {}
-    return found if isinstance(found, dict) else {}
+    except (OSError, RecursionError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
