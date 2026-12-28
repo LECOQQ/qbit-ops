@@ -219,6 +219,25 @@ def test_the_day_chosen_says_what_it_moved() -> None:
     assert "Unknown: qbit-ops was not recording." in before
 
 
+def test_only_the_figure_of_the_sum_is_bold() -> None:
+    shell = _shell(_recorded(d0=8, d1=0))
+
+    frame = shell.draw(160, 45)
+
+    bold = {
+        label: next(
+            "".join(cell.glyph for cell in row if cell.bold)
+            for row, line in zip(
+                frame.rows, frame.text().split("\n"), strict=True
+            )
+            if label in line
+        )
+        for label in ("Sent ", "Buffer gained")
+    }
+    assert not any(glyph.isdigit() for glyph in bold["Sent "])
+    assert any(glyph.isdigit() for glyph in bold["Buffer gained"])
+
+
 def test_the_arrows_stop_at_the_ends_of_the_year() -> None:
     shell = _shell(_recorded(d0=8))
     page = _page(shell)

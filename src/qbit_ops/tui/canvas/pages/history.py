@@ -523,7 +523,14 @@ class HistoryPage(Page):
                 palette.text if total else palette.faint,
                 bold=total,
             )
-            start = figure(frame, frame.width - 2, y + 2 + line, value, ink)
+            start = figure(
+                frame,
+                frame.width - 2,
+                y + 2 + line,
+                value,
+                ink,
+                bold=total,
+            )
             if line == 1:  # received, taken off what was sent
                 frame.write_right(start - 1, y + 3, "−", palette.faint)
         if sums.note:
