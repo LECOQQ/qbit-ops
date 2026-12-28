@@ -26,6 +26,7 @@ from qbit_core.features.trackers import (
     check_passkey_pair,
     tracker_host_or_none,
 )
+from qbit_core.features.undo import is_recordable_tracker
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped
@@ -398,6 +399,9 @@ class AddressSheet(_TrackerSheet):
         probe = value.replace(PASSKEY_PLACEHOLDER, "key")
         if not _is_address(probe):
             return "Use a full address, like https://host/announce."
+        if not _names_a_host(value):
+            command = _CHOOSING[self._kind]
+            return f"This host cannot be shown: use {command}."
         if tracker_host_or_none(probe) == self._tracker.identity:
             return "Choose another tracker: they already announce to this one."
         return ""
@@ -469,6 +473,22 @@ def _is_address(value: str) -> bool:
         return False
     whole = not any(character.isspace() for character in value)
     return whole and parts.scheme.lower() in _SCHEMES and bool(host)
+
+
+def _names_a_host(value: str) -> bool:
+    """Whether the host of an address has the form of one, as the change
+    journal reads it.
+    """
+    parts = urlsplit(value)
+    host = parts.netloc.rpartition("@")[2]
+    if not host.startswith("["):
+        # The journal also takes a long word for a key: shortened first.
+        host = re.sub(
+            r"[A-Za-z0-9_-]+",
+            lambda word: "1" if word.group().isdigit() else "a",
+            host,
+        )
+    return is_recordable_tracker(f"{parts.scheme}://{host}")
 
 
 class PasskeySheet(_TrackerSheet):
