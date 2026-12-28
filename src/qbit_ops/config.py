@@ -19,7 +19,7 @@ from typing import IO
 from urllib.parse import urlsplit
 
 from dotenv.main import DotEnv
-from dotenv.parser import parse_stream
+from dotenv.parser import Binding, parse_stream
 from dotenv.variables import Variable, parse_variables
 
 from qbit_core.config import (
@@ -975,6 +975,19 @@ class _Editable:
         )
 
 
+def _refuse_unread_line(path: Path, bindings: Iterable[Binding]) -> None:
+    """Raise `ConfigError` naming the first line `dotenv` cannot read."""
+    for binding in bindings:
+        if binding.error:
+            written = binding.original.string
+            blank = written[: len(written) - len(written.lstrip())]
+            line = binding.original.line + blank.count("\n")
+            raise ConfigError(
+                f"Line {line} of {path} cannot be read: fix or remove it "
+                "first."
+            )
+
+
 def _editable() -> _Editable:
     """The file to change. Refused when a change to it would have no effect,
     or when a line of it cannot be read: that line could belong to anyone."""
@@ -995,15 +1008,7 @@ def _editable() -> _Editable:
         # Both were read as "\n"; under Windows the write puts "\r" itself.
         crlf = mode and os.linesep == "\n" and b"\r\n" in path.read_bytes()
     bindings = list(parse_stream(StringIO(text)))
-    for binding in bindings:
-        if binding.error:
-            written = binding.original.string
-            blank = written[: len(written) - len(written.lstrip())]
-            line = binding.original.line + blank.count("\n")
-            raise ConfigError(
-                f"Line {line} of {path} cannot be read: fix or remove it "
-                "first."
-            )
+    _refuse_unread_line(path, bindings)
     values = _resolved(
         ((b.key, b.value) for b in bindings if b.key is not None), True
     )
@@ -1927,10 +1932,21 @@ def _why_ignored(
 def check_env_file_replaceable(path: Path) -> None:
     """Raise, before anything is asked or sent, what saving a connection over
     `path` would refuse: `OSError` for a file it cannot keep, `ConfigError`
-    for an instance list it cannot read."""
+    for a text it does not save over."""
     text, _ = read_env_file_to_replace(path)
     if text:
-        check_instance_list(path, text)
+        check_env_text_replaceable(path, text)
+
+
+def check_env_text_replaceable(
+    path: Path, text: str, host: str | None = None
+) -> None:
+    """Raise `ConfigError` for a `text` of `path` that `init` does not save
+    over: one `check_instance_list` refuses, or a file the shell names with a
+    line that cannot be read, which may well not be a settings file."""
+    check_instance_list(path, text, host)
+    if os.environ.get(APP_ENV_FILE_VARIABLE):
+        _refuse_unread_line(path, parse_stream(StringIO(text)))
 
 
 def _command_removed(
@@ -1986,8 +2002,9 @@ def keep_other_lines(
     """`connection` in place of the connection lines of `existing`, the
     other lines around it kept -- unless that file names another instance
     than `host`, or has a host line that was not read: then `connection`
-    alone. A line `dotenv` cannot read is dropped, and so is the password
-    command of a file that names no instance, which `warnings` is told.
+    alone, and `warnings` is told how many lines go. A line `dotenv` cannot
+    read is dropped, and so is the password command of a file that names no
+    instance, which `warnings` is told.
 
     A file that holds several instances loses nothing else: only the
     connection lines of the instance read change, `_replace_instance`. Where
@@ -2011,6 +2028,18 @@ def keep_other_lines(
             host, existing, connection, values, names, warnings
         )
     if _for_another_instance(values, _has_unread_host_line(existing), host):
+        removed = sum(
+            bool(line.strip())
+            for binding in bindings
+            if binding.key not in CONNECTION_VARIABLES
+            for line in binding.original.string.split("\n")
+        )
+        if removed and warnings is not None:
+            lines = "line was" if removed == 1 else "lines were"
+            warnings.append(
+                f"{removed} other {lines} removed from the file: its "
+                f"{HOST_VARIABLE} did not name this server."
+            )
         return connection
     # Nothing ties that command to `host`: its password would be sent there.
     replaced = CONNECTION_VARIABLES

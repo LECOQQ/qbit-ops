@@ -30,7 +30,7 @@ from qbit_ops.cli.usage_errors import SecretReadingCommand
 from qbit_ops.config import (
     InstanceExistsError,
     check_env_file_replaceable,
-    check_instance_list,
+    check_env_text_replaceable,
     check_instance_save,
     collect_masking_sources,
     common_settings_in_use,
@@ -208,7 +208,7 @@ def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
     warnings: list[str] = []
 
     def merge(existing: str, connection: str) -> str:
-        check_instance_list(target, existing, config.host)
+        check_env_text_replaceable(target, existing, config.host)
         return keep_other_lines(
             config.host, existing, connection, warnings=warnings
         )
