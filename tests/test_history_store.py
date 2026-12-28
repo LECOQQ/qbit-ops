@@ -1018,3 +1018,26 @@ def test_a_journal_that_cannot_be_read_is_not_written_over() -> None:
     with pytest.raises(HistoryFileError) as found:
         load_history(path)
     assert found.value.reason == "unreadable"
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="root and Windows read a file whatever its mode",
+)
+def test_a_file_no_longer_readable_is_said_and_left_as_it_is() -> None:
+    path = history_path(HOST)
+    recorder = _recorder()
+    _see(recorder, 0)
+    _see(recorder, 2)
+    before = path.read_bytes()
+    path.chmod(0)
+
+    try:
+        # The first write of a day reads the file again to write it whole.
+        recorder.observe(_read(NOON + timedelta(days=1), _torrent(uploaded=30)))
+        recorder.close()
+    finally:
+        path.chmod(0o600)
+
+    assert recorder.outcome is HistoryWrite.UNREADABLE
+    assert path.read_bytes() == before
