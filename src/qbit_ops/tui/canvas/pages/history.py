@@ -510,11 +510,13 @@ def _draw_line(
         frame.write(16, y, fact.text, palette.faint)
         return
     frame.write(16, y, fact.clock, palette.soft if current else palette.faint)
+    # A change that did not finish never wears the sign of a success.
+    kind = Kind.PROBLEM if fact.unfinished else fact.kind
     sign_ink = {
         Kind.ARRIVED: palette.download[1],
         Kind.PROBLEM: palette.warning,
-    }.get(fact.kind, palette.soft)
-    frame.write(23, y, fact.kind.value, sign_ink, bold=True)
+    }.get(kind, palette.soft)
+    frame.write(23, y, kind.value, sign_ink, bold=True)
     loud = current or fact.kind is Kind.PROBLEM
     said = clipped(fact.text, large - 29 - width_of(fact.value))
     ink = palette.text if loud else palette.soft
