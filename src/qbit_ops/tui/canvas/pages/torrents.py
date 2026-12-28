@@ -542,7 +542,7 @@ class TorrentsPage(Page):
                 frame.write(start, y, found, palette.text, bold=True)
         size = format_bytes(torrent.size) if torrent.size > 0 else "unknown"
         figure(frame, columns.size_end, y, rounded(size), palette.soft)
-        self._draw_state(frame, columns, y, torrent, state, faint, narrow)
+        self._draw_state(frame, columns, y, torrent, state, faint)
         if narrow:
             return
         self._draw_flow(frame, columns, y, torrent, faint)
@@ -564,13 +564,12 @@ class TorrentsPage(Page):
         torrent: TorrentSnapshot,
         state: Condition,
         faint: Colour,
-        narrow: bool,
     ) -> None:
         palette, x = frame.palette, columns.state
         if state.word == "Downloading":
             bar(frame, x, y, 9, torrent.progress, palette.download)
             frame.write_right(x + 14, y, percent(torrent.progress))
-            left = None if narrow else seconds_left(torrent)
+            left = seconds_left(torrent)
             if left is not None:
                 figure(frame, x + 21, y, short_time_left(left), palette.soft)
             return
@@ -638,7 +637,9 @@ class TorrentsPage(Page):
         if narrow:
             return
         added = since(torrent.added_at, datetime.now().astimezone())
+        hosts = self._trackers and self._trackers.hosts.get(torrent.hash)
         facts = [
+            ", ".join(map(visible, hosts or ())),
             visible(torrent.save_path or ""),
             f"added {added}" if torrent.added_at else "",
             *map(visible, sorted(torrent.tags)),
@@ -786,16 +787,7 @@ class TorrentsPage(Page):
         if self.opened and current:
             read = Hint("r", "Read Again")
             close = Hint("esc", "Close")
-            return (
-                move,
-                views,
-                close,
-                None,
-                *select,
-                read,
-                Hint("h", copies),
-                *end,
-            )
+            return (move, views, close, None, read, Hint("h", copies), *end)
         if self.selected:
             drop = Hint("esc", "Deselect")
             return (
