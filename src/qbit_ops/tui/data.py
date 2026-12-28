@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from qbit_core.features.history import library_reading
@@ -88,6 +88,8 @@ class TrackerReading:
     answers: Mapping[str, bool]
     #: Torrents whose every tracker is one that does not answer.
     silent: frozenset[str] = frozenset()
+    #: The hosts of each torrent whose trackers were all read.
+    hosts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def partial(self) -> bool:
@@ -118,17 +120,22 @@ def read_trackers(
         and tracker.identity in hosts
         and (tracker.answering or not partial)
     }
+    complete = {
+        each.hash: each.trackers
+        for each in listed.torrents or ()
+        if each.every_tracker
+    }
     return TrackerReading(
         report=report,
         unregistered=listed.unregistered or frozenset(),
         answers=answers,
         silent=frozenset(
-            each.hash
-            for each in listed.torrents or ()
-            if each.every_tracker
-            and each.trackers
-            and all(answers.get(host) is False for host in each.trackers)
+            key
+            for key, announced in complete.items()
+            if announced
+            and all(answers.get(host) is False for host in announced)
         ),
+        hosts=complete,
     )
 
 

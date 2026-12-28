@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+import pytest
+
+from qbit_core.shared.query import (
+    EXCLUDABLE,
+    KEYS,
+    Query,
+    parse_query,
+    tokens,
+    written,
+)
+from qbit_core.shared.selection import TorrentFilter
+from tests.support import make_torrent
+
+NOW = datetime(2027, 1, 10, 12, 0).astimezone()
+KNOWN = {
+    "category": ("films", "films/old", "music"),
+    "tag": ("keep", "kept-long", "new"),
+    "tracker": ("alpha.example.org", "beta.example.org:2710"),
+    "folder": ("/data/a", "/data/b"),
+}
+
+
+def _ago(days: float) -> int:
+    return int(NOW.timestamp() - days * 86_400)
+
+
+def _torrent(**fields: Any) -> dict[str, Any]:
+    settings = {
+        "name": "example-one.iso",
+        "category": "films",
+        "tags": "keep, new",
+        "state": "stalledUP",
+        "progress": 1.0,
+        "size": 5 * 1024**3,
+        "ratio": 1.5,
+        "uploaded": 2 * 1024**3,
+        "save_path": "/data/a",
+        "num_complete": 4,
+        "added_on": _ago(30),
+        "completion_on": _ago(20),
+        "last_activity": _ago(2),
+        "seeding_time": 10 * 86_400,
+        "private": True,
+        "total_wasted": 100 * 1024**2,
+    }
+    return make_torrent(**{**settings, **fields})
+
+
+def _read(text: str) -> Query:
+    return parse_query(text, known=KNOWN, now=NOW)
+
+
+def _holds(
+    text: str,
+    torrent: dict[str, Any] | None = None,
+    *,
+    trackers: tuple[str, ...] | None = ("alpha.example.org",),
+    unregistered: bool = False,
+) -> bool:
+    query = _read(text)
+    assert not query.ignored, query.ignored
+    return query.matches(
+        torrent or _torrent(),
+        trackers=trackers,
+        unregistered=unregistered,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("category:films", True),
+        ("category:music", False),
+        ("category:music,films", True),
+        ("CATEGORY:Films", True),
+        ("category:fil", True),
+        ("-category:films", False),
+        ("-category:music", True),
+        ("tag:keep", True),
+        ("tag:ke", True),
+        ("-tag:ke", True),
+        ("-tag:keep", False),
+        ("tag:keep tag:new", True),
+        ("tag:keep tag:gone", False),
+        ("state:seeding,stalled", True),
+        ("state:stalled", True),
+        ("state:downloading", False),
+        ("-state:stalled", False),
+        ("state:nonsense", False),
+        ("size:>1GiB", True),
+        ("size:<1GiB", False),
+        ("size:>1GiB size:<10GiB", True),
+        ("ratio:>1", True),
+        ("ratio:<1", False),
+        ("seeds:>3", True),
+        ("seeds:<3", False),
+        ("progress:>50%", True),
+        ("sent:>1GiB", True),
+        ("wasted:>1MiB", True),
+        ("seeding:>5d", True),
+        ("seeding:>50d", False),
+        ("added:>7d", True),
+        ("added:<7d", False),
+        ("finished:>7d", True),
+        ("finished:<7d", False),
+        ("active:<7d", True),
+        ("active:>7d", False),
+        ("folder:/data/a", True),
+        ("folder:/data/b", False),
+        ("-folder:/data", False),
+        ("private:yes", True),
+        ("private:no", False),
+        ("done:yes", True),
+        ("done:no", False),
+        ("name:ONE", True),
+        ("-name:one", False),
+        ("pattern:^example-", True),
+        ("pattern:^one", False),
+        ("tracker:alpha.example.org", True),
+        ("tracker:alpha", True),
+        ("tracker:beta", False),
+        ("-tracker:alpha.example.org", False),
+        ("tracker:none", False),
+    ],
+)
+def test_a_filter_keeps_what_its_selector_would(text: str, kept: bool) -> None:
+    assert _holds(text) is kept
+
+
+def test_a_host_answers_with_or_without_its_port() -> None:
+    trackers = ("beta.example.org:2710",)
+
+    assert _holds("tracker:beta.example.org", trackers=trackers)
+    assert _holds("tracker:beta.example.org:2710", trackers=trackers)
+
+
+def test_every_key_is_read() -> None:
+    values = {"private": "yes", "done": "yes", "state": "seeding"}
+    bounded = ("size", "ratio", "seeds", "progress", "sent", "wasted")
+    timed = ("added", "active", "seeding", "finished")
+    for key in KEYS:
+        value = values.get(key, "films")
+        if key in bounded:
+            value = ">1"
+        elif key in timed:
+            value = ">1d"
+        query = _read(f"{key}:{value}")
+
+        assert query.filters and not query.ignored, key
+        assert all(
+            one != TorrentFilter() for found in query.filters for one in found
+        ), key
+    for key in EXCLUDABLE:
+        assert _read(f"-{key}:{values.get(key, 'x')}").filters, key
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "size:10GiB",
+        "size:>",
+        "size:>ten",
+        "ratio:<-",
+        "added:>soon",
+        "added:>999999999999d",
+        "seeding:<5d",
+        "wasted:<1GiB",
+        "private:maybe",
+        "pattern:(",
+    ],
+)
+def test_what_is_not_understood_hides_nothing_and_is_told(text: str) -> None:
+    query = _read(text)
+
+    assert (query.filters, query.ignored) == ((), (text,))
+
+
+def test_a_filter_still_being_typed_says_nothing() -> None:
+    assert _read("category: tag:") == Query()
+
+
+def test_words_are_left_to_the_search() -> None:
+    query = _read('one "two words" http://x.example.org -music size:>1GiB')
+
+    assert query.words == (
+        "one",
+        '"two words"',
+        "http://x.example.org",
+        "-music",
+    )
+    assert len(query.filters) == 1
+
+
+def test_a_value_with_spaces_is_quoted_and_read_back() -> None:
+    text = written("category", "old films")
+
+    assert text == 'category:"old films"'
+    assert [(t.key, t.value) for t in tokens(f"{text} x")] == [
+        ("category", "old films"),
+        ("", "x"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "missing"),
+    [
+        ("ratio:<100", {"ratio": None}),
+        ("size:<1TiB", {"size": None}),
+        ("seeds:<100", {"num_complete": -1}),
+        ("progress:<100%", {"progress": None}),
+        ("done:no", {"progress": None}),
+        ("sent:<1TiB", {"uploaded": None}),
+        ("added:>1d", {"added_on": None}),
+        ("finished:>1d", {"completion_on": -1}),
+        ("active:>1d", {"last_activity": None}),
+        ("private:no", {"private": None}),
+        ("state:seeding", {"state": ""}),
+    ],
+)
+def test_an_unknown_value_answers_no_bound(
+    text: str, missing: dict[str, Any]
+) -> None:
+    torrent = _torrent(**missing)
+
+    assert not _holds(text, torrent)
+
+
+@pytest.mark.parametrize(
+    "text", ["tracker:alpha", "-tracker:alpha", "state:unregistered"]
+)
+def test_nothing_is_said_of_trackers_that_were_not_read(text: str) -> None:
+    assert not _holds(text, trackers=None, unregistered=True)
+
+
+def test_unregistered_is_a_state_the_trackers_tell() -> None:
+    assert _holds("state:unregistered", unregistered=True)
+    assert not _holds("state:unregistered", unregistered=False)
+    assert _holds("state:downloading,unregistered", unregistered=True)
+
+
+def test_a_torrent_without_a_tracker_is_told_by_the_listing() -> None:
+    bare = _torrent(trackers_count=0)
+
+    assert _holds("tracker:none", bare, trackers=None)
+    assert not _holds("tracker:none", _torrent(trackers_count=2))
+    assert _holds("tracker:none,alpha", bare, trackers=None)
