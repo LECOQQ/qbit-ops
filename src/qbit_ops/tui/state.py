@@ -812,6 +812,8 @@ class TuiController:
         # The recorder is not thread-safe: one write or close at a time.
         self._history_lock = threading.Lock()
         self._recorder: HistoryRecorder | None = None
+        # The address the recorder files under.
+        self._recorder_host: str | None = None
         # What the last tracker read says, for the next history reading.
         self._tracker_facts: (
             tuple[Mapping[str, bool], frozenset[str] | None] | None
@@ -871,6 +873,7 @@ class TuiController:
         self.state.free_space = Reading()
         self.state.load = None
         self._recorder = None
+        self._recorder_host = None
         self._tracker_facts = None
         if self.state.connection is not ConnectionState.HALTED:
             self.state.connection = ConnectionState.CONNECTING
@@ -1031,7 +1034,9 @@ class TuiController:
                 cache = replace(cache, library=stale)
             result = collect_tui_refresh(client, host=host, cache=cache)
             self._reread_library = False
-            return replace(result, client_identity=self._client_identity)
+            return replace(
+                result, client_identity=self._client_identity, host=host
+            )
 
     def apply_refresh_success(self, result: TuiRefreshResult) -> None:
         """Apply a successful periodic refresh. UI-thread only.
@@ -1254,9 +1259,10 @@ class TuiController:
         """The history file as it is, whether it is being recorded, and the
         settings that are not understood: no API call."""
         history: Reading[RecordedHistory] = Reading()
-        if self._host is not None:
+        host = self._recorder_host or self._host
+        if host is not None:
             try:
-                history = Reading(load_history(history_path(self._host)))
+                history = Reading(load_history(history_path(host)))
             except HistoryFileError as error:
                 history = history.failed(read_failure(error))
         return (
@@ -1280,7 +1286,12 @@ class TuiController:
         self, result: TuiRefreshResult | None = None
     ) -> Callable[[], tuple[HistoryWrite | None, RecordedHistory | None]]:
         """Show the recorder one reading, on a worker thread: the listing of
-        `result`, or an instance that did not answer for `None`."""
+        `result`, or an instance that did not answer for `None`.
+
+        A listing read from another address changes the recorder; no
+        answer is filed under the address that last gave one.
+        """
+        address = None if result is None else result.host
         at = datetime.now(UTC) if result is None else result.status.generated_at
         facts = None
         if result is not None:
@@ -1297,9 +1308,14 @@ class TuiController:
             if unregistered is not None:
                 reading = replace(reading, unregistered=unregistered)
             with self._history_lock:
+                moved = address not in (None, self._recorder_host)
+                if moved and self._recorder is not None:
+                    self._recorder.close()
+                    self._recorder = None
                 if self._recorder is None:
-                    assert self._host is not None
-                    self._recorder = recorder_for(self._host)
+                    self._recorder_host = address or self._host
+                    assert self._recorder_host is not None
+                    self._recorder = recorder_for(self._recorder_host)
                 self._recorder.observe(reading)
                 return self._recorder.outcome, self._recorder.history
 
@@ -1356,6 +1372,8 @@ class TuiController:
         """
         if self.state.connection is ConnectionState.HALTED:
             return
+        # Read before the failure: not to be dated at a later reading.
+        self._tracker_facts = None
         if isinstance(error, ConfigError):
             self.mark_config_failed(
                 AppError(
