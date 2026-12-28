@@ -113,11 +113,8 @@ class Menu(Window):
         self.zones.append(Zone(x, line, x + width, line + 1, press))
 
     def hints(self) -> Sequence[Hint | None]:
-        return (
-            Hint("↑↓", "Move"),
-            *([Hint("enter", "Choose")] if self.chosen else ()),
-            Hint("esc", "Close"),
-        )
+        live = (Hint("↑↓", "Move"), Hint("enter", "Choose"))
+        return (*(live if self.chosen else ()), Hint("esc", "Close"))
 
     def press_key(self, key: str) -> bool:
         if key == "escape":
