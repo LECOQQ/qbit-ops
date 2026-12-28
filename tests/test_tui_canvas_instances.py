@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import ssl
 import threading
@@ -16,11 +17,15 @@ import pytest
 import qbittorrentapi
 from textual import events
 from textual.pilot import Pilot
+from typer.testing import CliRunner
 
-from qbit_ops import config, connecting
+from qbit_core.config import QbitConfig
+from qbit_ops import app_services, config, connecting
+from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     CONNECTION_VARIABLES,
+    _forget_project_env_history,
     get_user_env_file,
 )
 from qbit_ops.connecting import Current, Saved, Typed
@@ -1472,6 +1477,61 @@ async def test_what_was_sent_before_leaving_is_said_with_its_instance(
 
         await _until(pilot, lambda: "home: Added Demo" in _screen(app))
     assert "torrents_add" not in [name for name, *_ in nas.calls]
+
+
+def test_a_list_written_elsewhere_does_not_part_the_name_from_the_server(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        "QBIT_HOST=http://main:1\nQBIT_USER=admin\n"
+        f"QBIT_PASSWORD={PASSWORD}\n"
+    )
+    asked: list[str] = []
+
+    def connect(config: QbitConfig, **_: object) -> FakeQbitClient:
+        asked.append(config.host)
+        return library_client()
+
+    monkeypatch.setattr(app_services, "_create_qbit_client", connect)
+    monkeypatch.setattr(
+        connecting, "create_qbit_client", lambda *_, **__: library_client()
+    )
+    shown: list[tuple[str | None, str]] = []
+
+    async def through_the_form(app: CanvasApp) -> None:
+        async with app.run_test(size=SIZE) as pilot:
+            await _until(pilot, lambda: app.instances.value is not None)
+            # Another terminal.
+            target.write_text(
+                'QBIT_INSTANCES="default,box"\nQBIT_DEFAULT_INSTANCE=box\n'
+                + target.read_text()
+                + "QBIT_BOX_HOST=http://box:2\nQBIT_BOX_USER=admin\n"
+                "QBIT_BOX_PASSWORD=UNMISTAKABLE-BOX\n"
+            )
+            await _until(pilot, lambda: bool(asked))
+            before = len(asked)
+            await pilot.press("2", "o", "e")
+            await pilot.press("enter")
+            await _until(pilot, lambda: len(asked) > before)
+            shown.append((app.instance, asked[-1]))
+
+    def launch(**given: Any) -> None:
+        app = CanvasApp(
+            client_factory=given["client_factory"],
+            host=given["host"],
+            refresh_interval=60.0,
+        )
+        asyncio.run(through_the_form(app))
+
+    monkeypatch.setattr(canvas_app, "run_canvas", launch)
+    try:
+        result = CliRunner().invoke(cli_app, ["tui", "--canvas"])
+
+        assert result.exit_code == 0, result.output
+        assert shown == [("default", "http://main:1")]
+    finally:
+        _forget_project_env_history()
 
 
 def _saving_app(made: list[str], fresh: FakeQbitClient) -> CanvasApp:

@@ -9,6 +9,7 @@ through one domain path rather than each having its own.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import stat
 import threading
@@ -40,7 +41,7 @@ from qbit_core.features.connection_setup import (
     render_env_file,
 )
 from qbit_core.features.trackers import make_control_characters_visible
-from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
+from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL, app_services
 from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
@@ -62,6 +63,7 @@ from qbit_ops.tui.state import ConnectionState
 from qbit_ops.tui.widgets.status_bar import ConnectionBanner
 from tests.support import FakeQbitClient, make_torrent, use_windows_os
 from tests.test_init_cli import _listener
+from tests.test_instances import _BOX_BY_DEFAULT, _DEFAULT_LINES, _MAIN
 from tests.test_tui_app import (
     WAIT_TIMEOUT,
     _held_event,
@@ -2869,3 +2871,45 @@ async def test_a_connection_saved_under_the_help_closes_the_form(
 
         assert app._setup_screen() is None
         assert len(app.screen_stack) == 1
+
+
+def test_a_list_written_elsewhere_does_not_part_the_header_from_the_server(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _forget_project_env_history()
+    isolated_target.parent.mkdir(parents=True)
+    isolated_target.write_text(_DEFAULT_LINES)
+    _connection(monkeypatch)
+    asked: list[QbitConfig] = []
+
+    def connect(config: QbitConfig, **_: object) -> FakeQbitClient:
+        asked.append(config)
+        return FakeQbitClient()
+
+    monkeypatch.setattr(app_services, "_create_qbit_client", connect)
+    shown: list[str | None] = []
+
+    async def through_the_form(app: QbitOpsTuiApp) -> None:
+        async with app.run_test() as pilot:
+            await _settle(app, pilot)
+            isolated_target.write_text(_BOX_BY_DEFAULT)  # another terminal
+            await _open_reconfigure(app, pilot)
+            _form(app).query_one("#setup-password", Input).value = PASSWORD
+            await _press_save(app, pilot)
+            await _press_save(app, pilot)  # the file exists: said, then done
+            assert app._setup_screen() is None
+            shown.append(app.controller._host)
+
+    def launch(**given: Any) -> None:
+        del given["small_caps_titles"]
+        given["refresh_interval"] = LARGE_INTERVAL
+        asyncio.run(through_the_form(QbitOpsTuiApp(**given)))
+
+    monkeypatch.setattr(tui_app, "run_tui", launch)
+    try:
+        result = CliRunner().invoke(cli_app, ["tui"])
+
+        assert result.exit_code == 0, result.output
+        assert shown == [asked[-1].host] == [_MAIN.host]
+    finally:
+        _forget_project_env_history()
