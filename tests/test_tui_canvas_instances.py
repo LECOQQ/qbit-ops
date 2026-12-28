@@ -1063,6 +1063,16 @@ def test_one_instance_leaves_nothing_to_choose() -> None:
     assert "Add an Instance…" in screen(shell)
 
 
+def test_the_row_that_adds_names_the_key_it_answers() -> None:
+    shell, _shown = _managed(_read_row("default", current=True))
+    shell.press_key("down")
+
+    window = shell.stage.window
+
+    assert window is not None
+    assert "+" in {hint.key for hint in window.hints() if hint}
+
+
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
 def test_the_window_says_what_each_instance_gives(
     size: tuple[int, int],
