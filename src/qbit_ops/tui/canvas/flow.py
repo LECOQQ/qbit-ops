@@ -41,7 +41,7 @@ class Flow:
     """Every country with a peer, and those that just lost their last."""
 
     def __init__(self, *, calm: bool = False) -> None:
-        self._calm = calm
+        self.calm = calm
         self._read: PeerTraffic | None = None
         self._targets: dict[str, tuple[float, float]] = {}
         self.countries: dict[str, CountryFlow] = {}
@@ -51,7 +51,7 @@ class Flow:
         if read is not self._read:
             self._read = read
             self._aim(read or PeerTraffic())
-        if self._calm:
+        if self.calm:
             dt = 60.0
         gain = 1 - math.exp(-dt / _SETTLE)
         self.moving = self.appearing = False

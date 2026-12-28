@@ -41,7 +41,9 @@ class TuiPreferences:
 
     `keep_history` is one of `KEEP_HISTORY_CHOICES`, `history_max_megabytes`
     the size the history file of one instance stays under. `peers_by_country`
-    off, the TUI asks no torrent for its peers.
+    off, the TUI asks no torrent for its peers. `motion` off, nothing moves on
+    screen by itself. `open_on` is the title, in lower case, of the page the
+    TUI opens on.
     """
 
     theme: str = ""
@@ -49,6 +51,8 @@ class TuiPreferences:
     history_max_megabytes: int = 0
     refresh_seconds: int = 0
     peers_by_country: bool | None = None
+    motion: bool | None = None
+    open_on: str = ""
 
 
 def tui_preferences_path() -> Path:
@@ -66,6 +70,8 @@ def load_tui_preferences() -> TuiPreferences:
     limit = found.get("history_max_megabytes")
     refresh = found.get("refresh_seconds")
     peers = found.get("peers_by_country")
+    motion = found.get("motion")
+    opens = found.get("open_on")
     return TuiPreferences(
         theme=theme if isinstance(theme, str) else "",
         keep_history=keep if keep in KEEP_HISTORY_CHOICES else "",
@@ -80,6 +86,8 @@ def load_tui_preferences() -> TuiPreferences:
             else 0
         ),
         peers_by_country=peers if isinstance(peers, bool) else None,
+        motion=motion if isinstance(motion, bool) else None,
+        open_on=opens.strip().lower() if isinstance(opens, str) else "",
     )
 
 

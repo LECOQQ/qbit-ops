@@ -154,6 +154,8 @@ class OverviewPage(Page):
         traffic = state.peer_traffic
         if not self.stage.peers_by_country:
             traffic = _NO_PEERS
+        # Settings may stop or start what moves while the page is kept.
+        self._flow.calm = self._camera.calm = self.stage.calm
         self._flow.advance(dt, traffic)
         self._camera.advance(dt, self._flow.traffic())
         self._rank_countries()
