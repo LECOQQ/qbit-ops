@@ -974,3 +974,21 @@ def test_a_free_space_that_could_not_be_read_again_is_not_said_current() -> (
     assert _figure(shell, "Free now") == "unknown"
     assert _figure(shell, "Free after") == "unknown"
     assert _figure(shell, "Deleting frees") == "+ 600.0 GiB"
+
+
+# -- what the frame may claim --------------------------------------------------
+
+
+def _fact(shell: Shell, title: str) -> str:
+    """The first word drawn under `title`."""
+    rows = _rows(shell)
+    (number,) = [n for n, row in enumerate(rows) if title in row]
+    return rows[number + 1][rows[number].index(title) :].split()[0]
+
+
+def test_a_torrent_being_moved_is_not_said_shared() -> None:
+    client = library_client(torrents=[_held(1, 8, state="moving"), _held(2, 4)])
+
+    shell = _space(client)
+
+    assert _figure(shell, "Deleting frees") == "nothing, kept"

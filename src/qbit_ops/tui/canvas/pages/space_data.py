@@ -15,7 +15,7 @@ from enum import Enum, IntEnum
 from os.path import commonprefix
 from typing import NamedTuple
 
-from qbit_core.features.shared_files import DeleteFilesReport
+from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
 from qbit_core.features.space import (
     DiskFreeSpace,
     SpaceTorrent,
@@ -628,7 +628,12 @@ def addition(
             frees = f"+ {least}{format_bytes(report.freed_bytes)}"
             tone = Tone.GOOD
         elif report.shared:
-            frees, tone = "nothing, shared", Tone.WARNING
+            # Kept for want of a path or a file list, nothing proves a share.
+            proven = any(
+                kept.reason is SharedReason.SHARED for kept in report.shared
+            )
+            frees = "nothing, shared" if proven else "nothing, kept"
+            tone = Tone.WARNING
         else:
             # "At least nothing" would say nothing.
             frees = UNKNOWN if least else "nothing"
