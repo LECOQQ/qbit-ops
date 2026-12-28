@@ -194,6 +194,8 @@ class HistoryRecorder:
         self.zone = zone
         #: The outcome of the last write, for the caller to report.
         self.outcome: HistoryWrite | None = None
+        #: The history as the last write that read the file left it.
+        self.history: RecordedHistory | None = None
         self._latest: LibraryReading | None = None
         self._written: LibraryReading | None = None
         self._tried: LibraryReading | None = None
@@ -239,13 +241,15 @@ class HistoryRecorder:
 
     def _write(self, reading: LibraryReading) -> None:
         self._tried = reading
-        self.outcome = _apply(
+        self.outcome, history = _apply(
             self.path,
             reading,
             keep_days=self.keep_days,
             max_bytes=self.max_bytes,
             zone=self.zone,
         )
+        if history is not None:
+            self.history = history
         if self.outcome in (HistoryWrite.WRITTEN, HistoryWrite.RESTARTED):
             self._written = reading
 
@@ -257,21 +261,24 @@ def _apply(
     keep_days: int | None,
     max_bytes: int,
     zone: tzinfo | None,
-) -> HistoryWrite:
-    """Read the file, add `reading` and replace it, one writer at a time."""
+) -> tuple[HistoryWrite, RecordedHistory | None]:
+    """Read the file, add `reading` and replace it, one writer at a time.
+
+    Returns what became of it and what the file holds, when it was read.
+    """
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with _locked(path.with_suffix(".lock")) as held:
             if not held:
-                return HistoryWrite.BUSY
+                return HistoryWrite.BUSY, None
             outcome = HistoryWrite.WRITTEN
             try:
                 history = load_history(path)
             except HistoryFileError as error:
                 if error.reason == "newer":
-                    return HistoryWrite.NEWER
+                    return HistoryWrite.NEWER, None
                 if error.reason != "damaged":
-                    return HistoryWrite.UNREADABLE
+                    return HistoryWrite.UNREADABLE, None
                 os.replace(path, _aside(path))
                 history = RecordedHistory()
                 outcome = HistoryWrite.RESTARTED
@@ -279,7 +286,7 @@ def _apply(
             at = int(reading.at.timestamp())
             if state is not None and at <= state.seen_at:
                 if state.seen_at - at <= CLOCK_TOLERANCE_SECONDS:
-                    return HistoryWrite.STALE
+                    return HistoryWrite.STALE, history
                 state = None
             record(history, advance(state, reading, zone=zone))
             today = local_day(at, zone)
@@ -287,14 +294,19 @@ def _apply(
                 first = today - timedelta(days=keep_days - 1)
                 _forget(history, first, zone)
             _fold(history, today - timedelta(days=DETAIL_DAYS - 1))
+            # A write cut off by a quit leaves its temporary file: the
+            # lock says no writer of this instance owns one now.
+            temp_prefix = f".history-{path.stem}-"
+            for left in path.parent.glob(f"{temp_prefix}*.tmp"):
+                left.unlink(missing_ok=True)
             write_private_text(
                 path,
                 _bounded(history, max_bytes),
-                temp_prefix=".history-",
+                temp_prefix=temp_prefix,
             )
-            return outcome
+            return outcome, history
     except OSError:
-        return HistoryWrite.UNWRITABLE
+        return HistoryWrite.UNWRITABLE, None
 
 
 def _aside(path: Path) -> Path:

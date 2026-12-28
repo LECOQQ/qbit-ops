@@ -481,6 +481,21 @@ def test_the_reading_a_failed_write_missed_is_written_on_closing(
     assert _sent_per_day(history_path(HOST)) == {date(2026, 3, 10): 7}
 
 
+def test_the_next_write_removes_what_a_cut_off_write_left() -> None:
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True)
+    left = path.parent / f".history-{path.stem}-{'0' * 32}.tmp"
+    others = path.parent / f".history-{'f' * 16}-{'0' * 32}.tmp"
+    left.write_text("")
+    others.write_text("")
+    recorder = _recorder()
+
+    recorder.observe(_read(NOON, _torrent()))
+
+    assert not left.exists() and others.exists()
+    assert recorder.history == load_history(path)
+
+
 def test_a_clock_put_back_does_not_wait_for_the_time_it_showed() -> None:
     recorder = _recorder()
     recorder.observe(_read(NOON + timedelta(days=30), _torrent()))
