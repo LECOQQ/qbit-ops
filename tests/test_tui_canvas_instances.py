@@ -25,7 +25,7 @@ from qbit_ops.config import (
 from qbit_ops.connecting import Current, Saved, Typed
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.canvas.stage import Instance
+from qbit_ops.tui.canvas.stage import Instance, run_now
 from qbit_ops.tui.canvas.windows import instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
@@ -39,6 +39,7 @@ from tests.canvas_library import (
     torrent,
 )
 from tests.support import FakeQbitClient
+from tests.test_password_command import SECRET, FakeCommand
 from tests.test_qbit_client import _FakeQbit
 
 pytestmark = pytest.mark.tui
@@ -105,6 +106,23 @@ def _fill(
     if not key:
         shell.press_key("down")
     _type(shell, secret)
+
+
+def _held_work() -> tuple[Callable[..., bool], list[Callable[[], None]]]:
+    """A `run` that keeps each work until the test runs it."""
+    under_way: list[Callable[[], None]] = []
+
+    def later(work: Callable[[], Any], done: Callable[..., None]) -> bool:
+        def run() -> None:
+            try:
+                done(work(), None)
+            except Exception as error:
+                done(None, error)
+
+        under_way.append(run)
+        return True
+
+    return later, under_way
 
 
 def _window(shell: Shell) -> ConnectWindow:
@@ -385,18 +403,7 @@ def test_a_server_that_answers_drop_by_drop_is_given_up_on(
 def test_nothing_more_is_sent_once_the_try_is_escaped(
     target: Path, dripping: _Dripping
 ) -> None:
-    under_way: list[Callable[[], None]] = []
-
-    def later(work: Callable[[], Any], done: Callable[..., None]) -> bool:
-        def run() -> None:
-            try:
-                done(work(), None)
-            except Exception as error:
-                done(None, error)
-
-        under_way.append(run)
-        return True
-
+    later, under_way = _held_work()
     shell, said = _welcome(run=later)
     _fill(shell, dripping.address, PASSWORD)
     shell.press_key("enter")
@@ -558,9 +565,11 @@ def test_no_record_of_a_connection_quotes_its_address(tmp_path: Path) -> None:
 # -- adding and editing -------------------------------------------------------
 
 
-def _sheet(**fields: Any) -> tuple[Shell, list[tuple[Typed, Saved, str]]]:
+def _sheet(
+    run: Any = run_now, **fields: Any
+) -> tuple[Shell, list[tuple[Typed, Saved, str]]]:
     said: list[tuple[Typed, Saved, str]] = []
-    shell = shell_on(library_client(), read=False)
+    shell = shell_on(library_client(), read=False, run=run)
     window = ConnectWindow(
         shell.stage, connected=lambda *told: said.append(told), **fields
     )
@@ -657,9 +666,11 @@ def test_a_host_exported_for_the_new_instance_is_heeded(
     assert not server.requests and not said
 
 
-def _edit(address: str) -> tuple[Shell, list[tuple[Typed, Saved, str]]]:
+def _edit(
+    address: str, **fields: Any
+) -> tuple[Shell, list[tuple[Typed, Saved, str]]]:
     saved = Current(address=address, user="admin")
-    return _sheet(editing="home", saved=saved, names=("home",))
+    return _sheet(editing="home", saved=saved, names=("home",), **fields)
 
 
 def test_a_saved_password_left_alone_still_signs_in(
@@ -687,6 +698,72 @@ def test_a_saved_password_never_goes_to_another_address(
     assert "again" in screen(shell)
     assert not server.requests and not said
     assert "home.example" in target.read_text()
+
+
+@pytest.mark.parametrize("name", ["home", "home2"])
+def test_a_password_command_still_gives_the_password_of_an_edit(
+    target: Path, server: _FakeQbit, tmp_path: Path, name: str
+) -> None:
+    command = FakeCommand(tmp_path / "bin")
+    _saved_home(target, _address(server))
+    written = target.read_text().replace(
+        f"QBIT_HOME_PASSWORD={PASSWORD}",
+        f"QBIT_HOME_PASSWORD_COMMAND='{command.line()}'",
+    )
+    target.write_text(written)
+    later, under_way = _held_work()
+    shell, said = _edit(_address(server), run=later)
+    shell.press_key("down")
+    _type(shell, name.removeprefix("home"))
+
+    shell.press_key("enter")
+    # Not on the thread of the image.
+    assert command.runs == []
+    under_way.pop()()
+
+    assert said, screen(shell)
+    assert any(SECRET.encode() in body for _, body, _ in server.seen)
+    kept = target.read_text()
+    assert f"QBIT_{name.upper()}_PASSWORD_COMMAND=" in kept
+    assert SECRET not in kept
+
+
+@pytest.mark.parametrize("name", ["home", "home2"])
+def test_a_password_of_the_shell_is_never_written_by_an_edit(
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    _saved_home(target, _address(server))
+    target.write_text(
+        target.read_text().replace(f"QBIT_HOME_PASSWORD={PASSWORD}\n", "")
+    )
+    monkeypatch.setenv("QBIT_HOME_PASSWORD", PASSWORD)
+    shell, said = _edit(_address(server))
+    shell.press_key("down")
+    _type(shell, name.removeprefix("home"))
+
+    shell.press_key("enter")
+
+    assert said, screen(shell)
+    assert any(PASSWORD.encode() in body for _, body, _ in server.seen)
+    assert PASSWORD not in target.read_text()
+
+
+def test_another_way_to_sign_in_says_that_nothing_is_saved_for_it(
+    target: Path, server: _FakeQbit
+) -> None:
+    _saved_home(target, _address(server))
+    shell, said = _edit(_address(server))
+    for _ in range(2):
+        shell.press_key("down")
+    shell.press_key("right")
+
+    shell.press_key("enter")
+
+    assert "none is saved" in screen(shell)
+    assert not server.requests and not said
 
 
 def test_no_other_reader_sees_the_instance_that_is_being_compared(
