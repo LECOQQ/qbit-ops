@@ -331,34 +331,22 @@ def _forget(history: RecordedHistory, first: date, zone: tzinfo | None) -> None:
 def _fold(history: RecordedHistory, first: date) -> None:
     """Keep per-torrent amounts by day from `first` on, by month before.
 
-    Older stretches with nothing read are merged by month too, under the
-    span that covers them.
+    A stretch with nothing read keeps its own dates and totals, which a
+    report from a later day needs; its per-torrent amounts move to the
+    month it started in.
     """
-    for day, bucket in history.days.items():
-        if day < first and bucket.torrents:
+    old = [(day, b) for day, b in history.days.items() if day < first]
+    old += [
+        (since, b)
+        for (since, until), b in history.away.items()
+        if until < first
+    ]
+    for day, bucket in old:
+        if bucket.torrents:
             month = history.months.setdefault(f"{day:%Y-%m}", {})
             for torrent_hash, (sent, received) in bucket.torrents.items():
                 add_amount(month, torrent_hash, sent, received)
             bucket.torrents = {}
-    merged: dict[str, tuple[date, date, Bucket]] = {}
-    for (since, until), bucket in list(history.away.items()):
-        if until >= first:
-            continue
-        del history.away[(since, until)]
-        key = f"{since:%Y-%m}"
-        if key not in merged:
-            merged[key] = (since, until, bucket)
-            continue
-        start, end, into = merged[key]
-        into.sent += bucket.sent
-        into.received += bucket.received
-        for label, (sent, received) in bucket.groups.items():
-            add_amount(into.groups, label, sent, received)
-        for torrent_hash, (sent, received) in bucket.torrents.items():
-            add_amount(into.torrents, torrent_hash, sent, received)
-        merged[key] = (min(start, since), max(end, until), into)
-    for since, until, bucket in merged.values():
-        history.away[(since, until)] = bucket
 
 
 def _bounded(history: RecordedHistory, max_bytes: int) -> str:
@@ -415,7 +403,7 @@ def _drop_groups(history: RecordedHistory) -> bool:
     old = _older_half([d for d, b in history.days.items() if b.groups])
     for day in old:
         history.days[day].groups = {}
-    spans = [span for span, b in history.away.items() if b.groups]
+    spans = _older_half([s for s, b in history.away.items() if b.groups])
     for span in spans:
         history.away[span].groups = {}
     return bool(old or spans)
@@ -428,12 +416,14 @@ def _drop_events(history: RecordedHistory) -> bool:
 
 
 def _drop_days(history: RecordedHistory) -> bool:
-    old = _older_half(list(history.days))
-    for day in old:
-        del history.days[day]
-    spans = list(history.away)
-    history.away = {}
-    return bool(old or spans)
+    # By the day each ends on, a stretch after the day it ends with: no
+    # day kept then loses a stretch that makes it partial.
+    ends: list[tuple[date, int, Any]] = [(day, 0, day) for day in history.days]
+    ends += [(span[1], 1, span) for span in history.away]
+    old = _older_half(ends)
+    for _, away, key in old:
+        del (history.away if away else history.days)[key]
+    return bool(old)
 
 
 def _encode(history: RecordedHistory) -> str:

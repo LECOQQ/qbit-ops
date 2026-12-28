@@ -215,6 +215,84 @@ def test_a_period_with_nothing_known_has_no_amount() -> None:
     assert payload["rows"] == []
 
 
+def _absences() -> list[tuple[datetime, list[dict[str, Any]]]]:
+    """Every day read from 2 January to 1 February, but for two absences
+    where the month starts and ends, and one across its boundary.
+    """
+    sent = 0
+    readings: list[tuple[datetime, list[dict[str, Any]]]] = []
+    for day in (2, 3):
+        readings += _session(date(2026, 1, day), {1: sent}, {1: sent + 10})
+        sent += 1010
+    for offset in range(4, 29):
+        readings += _session(date(2026, 1, offset), {1: sent}, {1: sent + 1})
+        sent += 1
+    sent += 2000
+    readings += _session(date(2026, 1, 29), {1: sent}, {1: sent + 1})
+    sent += 1 + 500
+    readings += _session(date(2026, 2, 1), {1: sent}, {1: sent + 1})
+    return readings
+
+
+def _what_the_report_says(since: str) -> list[Any]:
+    calendar = _json("--since", since, "--calendar")
+    tracker = _json("--since", since, "--by", "tracker")
+    torrent = _json("--since", since)
+    listed = sum(row["sent_bytes"] for row in torrent["rows"])
+    assert torrent["sent_bytes"] in (
+        None,
+        listed + torrent["not_broken_down"]["sent_bytes"],
+    )
+    # Which torrent sent what is the one thing a folded month may not say.
+    torrent.pop("rows")
+    torrent.pop("not_broken_down")
+    return [calendar, tracker, torrent]
+
+
+@pytest.mark.parametrize(
+    "since",
+    [
+        "2026-01-01",
+        "2026-01-02",
+        "2026-01-10",
+        "2026-01-29",
+        "2026-01-30",
+        "2026-02-01",
+    ],
+)
+def test_a_report_says_the_same_once_old_detail_is_folded(since: str) -> None:
+    readings = _absences()
+    _record(*readings)
+    before = _what_the_report_says(since)
+
+    # Nothing more was sent: this reading only makes the rest old.
+    last = readings[-1][1]
+    _record((_at(date(2026, 4, 15)), last))
+
+    assert _what_the_report_says(since) == before
+
+
+def test_closed_every_night_a_cut_month_keeps_the_nights_after_since() -> None:
+    sent = 0
+    readings: list[tuple[datetime, list[dict[str, Any]]]] = []
+    first = date(2026, 1, 1)
+    for offset in range(90):
+        day = first + timedelta(days=offset)
+        readings += _session(day, {1: sent}, {1: sent + 1})
+        sent += 1 + 100
+    _record(*readings)
+
+    payload = _json("--since", "2026-02-15")
+    calendar = _json("--since", "2026-02-15", "--calendar")["days"]
+
+    # 45 days are read from 15 February on, and the 44 nights between them.
+    assert payload["while_not_recording"]["sent_bytes"] == 44 * 100
+    assert payload["sent_bytes"] == 45 + 44 * 100
+    # The night into the last day read is the last one anything is unsure of.
+    assert [day["partial"] for day in calendar[:45]] == [True] * 45
+    assert not any(day["partial"] for day in calendar[45:])
+
+
 def test_a_month_folded_by_torrent_counts_only_when_it_is_whole() -> None:
     _record(
         *_session(date(2026, 3, 1), {1: 0}, {1: 1}),
