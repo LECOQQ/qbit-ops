@@ -7,7 +7,7 @@ back, so everything but `app.py` is tested without Textual.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 
 from qbit_ops.tui.canvas.chrome import (
     LOST,
@@ -35,6 +35,7 @@ from qbit_ops.tui.canvas.stage import (
     Instance,
     Page,
     Stage,
+    hold_nothing,
     run_now,
 )
 from qbit_ops.tui.canvas.window import Window
@@ -88,7 +89,9 @@ class Shell:
         leaving: Callable[[], bool] = lambda: False,
         read: Callable[..., bool] = run_now,
         copy: Callable[[str], bool] = lambda text: False,
-        hold: Callable[[], AbstractContextManager[object]] = nullcontext,
+        hold: Callable[
+            [Callable[[], bool]], AbstractContextManager[object]
+        ] = hold_nothing,
         first_run: Connected | None = None,
         instances: Callable[[], Sequence[Instance]] = tuple,
         show_instance: Callable[[str], None] = lambda name: None,
@@ -200,7 +203,7 @@ class Shell:
         if window is not None:
             # The bar steps back with the page. Without an answer its first
             # line stays lit: the corner is what says so.
-            window.draw(frame, top=int(self.stage.state.connection in _LOST))
+            window.draw(frame, top=int(self.stage.state.connection in LOST))
             hints = window.hints()
         busy = window is not None or self.page.typing
         always = () if busy else ALWAYS

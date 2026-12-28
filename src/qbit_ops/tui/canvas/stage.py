@@ -38,6 +38,13 @@ def run_now[T](
     return True
 
 
+def hold_nothing(
+    waiting: Callable[[], bool],
+) -> AbstractContextManager[object]:
+    """The `hold` of a shell with no request to keep back."""
+    return nullcontext()
+
+
 def reason(error: Exception) -> str:
     """Why something failed, without what the server may have quoted."""
     said = visible(sanitize_tracker_text(failure_text(error)))
@@ -88,9 +95,12 @@ class Stage:
     leaving: Callable[[], bool] = lambda: False
     """Whether the TUI is closing: what has not started must not."""
     quit: Callable[[], None] = lambda: None
-    hold: Callable[[], AbstractContextManager[object]] = nullcontext
+    hold: Callable[[Callable[[], bool]], AbstractContextManager[object]] = (
+        hold_nothing
+    )
     """Worker threads only: no request of any instance is under way, nor
-    starts, while this lasts."""
+    starts, while `hold(waiting)` lasts. It raises `TimeoutError` if
+    `waiting()` turns False before that."""
     instances: Callable[[], Sequence[Instance]] = tuple
     """The configured instances, empty until they are read."""
     show_instance: Callable[[str], None] = lambda name: None

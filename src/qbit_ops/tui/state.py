@@ -1006,15 +1006,26 @@ class TuiController:
         return self._max_concurrent_remote
 
     @contextmanager
-    def requests_held_back(self) -> Iterator[None]:
+    def requests_held_back(
+        self, waiting: Callable[[], bool] | None = None
+    ) -> Iterator[None]:
         """No request of the controller is under way, nor starts, while
         this lasts.
 
         Worker threads only: it waits for the one under way, which the
-        client's own timeout bounds.
+        client's own timeout bounds. With `waiting`, that wait ends in
+        `TimeoutError` once it returns False.
         """
-        with self._remote_lock:
+        if waiting is None:
+            self._remote_lock.acquire()
+        else:
+            while not self._remote_lock.acquire(timeout=0.05):
+                if not waiting():
+                    raise TimeoutError
+        try:
             yield
+        finally:
+            self._remote_lock.release()
 
     @contextmanager
     def _remote_operation(

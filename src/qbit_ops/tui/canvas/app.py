@@ -315,11 +315,11 @@ class CanvasApp(SafeTraceApp):
             stage.tell(f"Saved {name}. It will connect when it answers")
 
     @contextmanager
-    def _hold(self) -> Iterator[None]:
+    def _hold(self, waiting: Callable[[], bool]) -> Iterator[None]:
         """No request of any instance, while a connection is being tried."""
         with ExitStack() as stack:
             for controller in tuple(self._controllers.values()):
-                stack.enter_context(controller.requests_held_back())
+                stack.enter_context(controller.requests_held_back(waiting))
             yield
 
     # -- workers -------------------------------------------------------------
