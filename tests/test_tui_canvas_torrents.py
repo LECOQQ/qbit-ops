@@ -716,9 +716,11 @@ def test_a_selection_does_not_follow_to_another_instance(
 # -- the detail --------------------------------------------------------------
 
 
-def _tracked(host: str, status: int = 2) -> list[dict[str, Any]]:
+def _tracked(
+    host: str, status: int = 2, msg: str = "UNMISTAKABLE-message"
+) -> list[dict[str, Any]]:
     url = f"https://{host}/UNMISTAKABLE-passkey/announce"
-    return [{"url": url, "status": status, "msg": "UNMISTAKABLE-message"}]
+    return [{"url": url, "status": status, "msg": msg}]
 
 
 def _opened(client: FakeQbitClient) -> Shell:
@@ -956,6 +958,39 @@ def test_a_state_in_a_word(
 
     assert (said.word, said.mood) == (word, mood)
     assert said.why.endswith(".")
+
+
+def test_what_the_trackers_say_is_told_once_they_are_read() -> None:
+    idle = [torrent(n) for n in (1, 2, 3)]
+    client = library_client(
+        torrents=[
+            *idle,
+            torrent(4, upspeed=9),
+            torrent(5, state="pausedUP"),
+        ]
+    )
+    lost = _tracked("lost.example.org", status=4, msg="Unregistered torrent")
+    client.trackers_by_hash = {
+        torrent(1)["hash"]: _tracked("fine.example.org"),
+        torrent(2)["hash"]: lost,
+        torrent(3)["hash"]: _tracked("gone.example.org", status=4),
+        torrent(4)["hash"]: _tracked("fine.example.org"),
+        torrent(5)["hash"]: lost,
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    assert _listed(shell) == [4, 1, 2, 3, 5]
+    assert "Tracker silent" not in screen(shell)
+
+    _read_trackers(shell)
+
+    # Above what rests, below what sends. A stopped torrent stays stopped.
+    assert _listed(shell) == [4, 2, 3, 1, 5]
+    shell.press_key("shift+tab")
+    assert _listed(shell) == [2, 3]
+    drawn = screen(shell)
+    assert re.search(r"example-2\.iso .* ! Unregistered ", drawn)
+    assert re.search(r"example-3\.iso .* × Tracker silent ", drawn)
 
 
 def test_a_download_is_never_said_to_be_over_too_early() -> None:
