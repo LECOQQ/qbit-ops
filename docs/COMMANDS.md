@@ -288,9 +288,10 @@ on stderr, naming every instance, its count and what cannot be undone:
 - What one instance alone refuses, such as a hash prefix ambiguous there or a
   category it does not have, holds back that instance only.
 - A change that names two instances with the same address and the same login
-  or API key is refused (exit `4`) before any request: give only one of them.
-  Two ways of writing one machine, `localhost` and `127.0.0.1` for one, are
-  not recognised as the same.
+  or API key, or a login for one and an API key for the other, is refused
+  (exit `4`) before any request: give only one of them. A default port written
+  or not and a URL-encoded user are the same address. Two ways of naming one
+  machine, `localhost` and `127.0.0.1` for one, are not recognised as such.
 - JSON is `{"instances": [...]}`, one document per instance as for a single one.
   A declined confirmation writes nothing to stdout.
 
