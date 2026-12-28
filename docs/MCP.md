@@ -150,6 +150,9 @@ what asks, and it could answer on its own.
 Nothing else is offered: no delete, no tracker, category or location
 change, no instance setting.
 
+A change applied by the server is not recorded: `qbit-ops undo` does not
+know it.
+
 A plan is used once, whatever you answer, waits ten minutes in the server
 process, and applies only to the qBittorrent address it was made on. Only
 the last few are kept.
