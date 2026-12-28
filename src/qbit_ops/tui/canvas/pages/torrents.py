@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
+from typing import Any
 
 from qbit_core.features.status import StatusSnapshot
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
@@ -22,6 +24,7 @@ from qbit_ops.tui.canvas.listing import (
     draw_views,
     fade_end,
 )
+from qbit_ops.tui.canvas.pages.torrent_details import Detail, draw_detail
 from qbit_ops.tui.canvas.pages.torrents_data import (
     ORDERS,
     VIEWS,
@@ -115,6 +118,9 @@ class TorrentsPage(Page):
         ("Next View", "tab"),
         ("Previous View", "shift tab"),
         ("Search", "/"),
+        ("Details", "enter"),
+        ("Read Them Again", "r"),
+        ("Copy the Hash", "h"),
         ("Select", "space"),
         ("Select All Shown", "ctrl a"),
         ("Select None", "ctrl d"),
@@ -140,6 +146,9 @@ class TorrentsPage(Page):
         self._library: dict[str, TorrentSnapshot] = {}
         self._listed_of = 0
         self._selected_of: tuple[int, int] | None = None
+        #: The detail of the torrent under the cursor is on the right.
+        self.opened = False
+        self._detail: Detail | None = None
 
     # -- the list ------------------------------------------------------------
 
@@ -164,6 +173,8 @@ class TorrentsPage(Page):
             self.stage.controller.set_search(self._text.strip())
             self._listing.reset()
             self._arrange()
+        if self.opened:
+            self._read_detail()
 
     def _keep_to_one_instance(self, listed: bool) -> None:
         """A selection never follows to another instance, not even one
@@ -174,6 +185,25 @@ class TorrentsPage(Page):
         if (generation, self._listed_of) != self._selected_of:
             self._selected_of = (generation, self._listed_of)
             self.selected.clear()
+            self.opened, self._detail = False, None
+
+    def _read_detail(self) -> None:
+        """Ask what the list does not hold, for the torrent the cursor is
+        on. A read already under way is waited for, then this one asked."""
+        current = self._listing.current
+        if current is None:
+            return
+        if self._detail is None or self._detail.key != current:
+            self._detail = Detail(current)
+        detail = self._detail
+        if not detail.due:
+            return
+
+        def done(answer: Any, error: Exception | None) -> None:
+            detail.take(answer, error, self.stage.now)
+
+        work = partial(self.stage.controller.collect_torrent_detail, current)
+        detail.due = not self.stage.read(work, done)
 
     def _forget_gone(self) -> None:
         gone = self.selected - self._library.keys()
@@ -185,7 +215,8 @@ class TorrentsPage(Page):
 
     def pace(self) -> float:
         waits = self._search_at < float("inf")
-        return MOVING if waits else super().pace()
+        owed = self.opened and self._detail is not None and self._detail.due
+        return MOVING if waits or owed else super().pace()
 
     def _arrange(self) -> None:
         found = self.stage.state.visible
@@ -237,55 +268,79 @@ class TorrentsPage(Page):
             return []
         columns, listing = _Columns.of(frame.width), self._listing
         listing.fit(frame.height - 14)
+        current = listing.current
+        # The detail takes the right of the page, the list what is left.
+        large = frame.width
+        if self.opened and current is not None:
+            large -= 44 + min(24, (frame.width - 120) // 4)
+        narrow = large < frame.width
         views = [
             View(title, count, alarms=title == "Needs you")
             for title, count in zip(VIEWS, self._counts, strict=True)
         ]
         zones = draw_views(frame, 2, views, self._view, self._show_view)
         zones += self._draw_search(frame)
-        zones += self._draw_titles(frame, columns)
+        zones += self._draw_titles(frame, columns, narrow)
         words = self.stage.state.search.casefold().split()
         for y, line in enumerate(listing.shown, start=_TOP):
             torrent = self._torrents[listing.keys[line]]
             here = line == listing.cursor
             if here:
-                draw_cursor(frame, y, frame.width)
-            self._draw_torrent(frame, columns, y, torrent, here, words)
+                draw_cursor(frame, y, large)
+            self._draw_torrent(
+                frame, columns, y, torrent, here, words, narrow=narrow
+            )
             if torrent.hash in self.selected:
                 frame.write(1, y, "●", frame.palette.text, bold=True)
             zones.append(
                 Zone(
                     0,
                     y,
-                    frame.width,
+                    large,
                     y + 1,
                     lambda line=line: listing.go_to(line),
                 )
             )
-        fade_end(frame, listing, _TOP, frame.width)
-        draw_position(frame, listing, frame.height - 8, frame.width)
-        self._draw_selection(frame, frame.height - 8)
-        if listing.current is None:
+        fade_end(frame, listing, _TOP, large)
+        draw_position(frame, listing, frame.height - 8, large)
+        if (self._text or self._view) and self._torrents:
+            if not self.selected and not narrow:
+                self._draw_select_all(frame, frame.height - 8)
+        y = frame.height - 7
+        if self.selected:
+            self._draw_selection(frame, y)
+            y += 1
+        if current is None:
             self._draw_nothing(frame)
-        else:
-            self._draw_details(frame, self._torrents[listing.current])
+            return zones
+        torrent = self._torrents[current]
+        self._draw_details(frame, y, torrent, large)
+        if narrow:
+            detail = self._detail
+            if detail is None or detail.key != current:
+                detail = Detail(current)
+            trail = self._trails.of(current)
+            draw_detail(
+                frame, large + 1, torrent, detail, trail, self.stage.now
+            )
         return zones
 
+    def _draw_select_all(self, frame: Frame, y: int) -> None:
+        x = frame.write(3, y, " ctrl a ", frame.palette.text, bold=True)
+        said = f"Select These {counted(len(self._torrents))} "
+        frame.write(x, y, said, frame.palette.faint)
+
     def _draw_selection(self, frame: Frame, y: int) -> None:
-        """On the line under the list: what is selected, shown or not."""
+        """What an action would touch, shown or not."""
         palette = frame.palette
-        if self.selected:
-            hidden = sum(key not in self._torrents for key in self.selected)
-            said = f"{counted(len(self.selected))} selected"
-            if hidden:
-                said += f" ({counted(hidden)} not shown)"
-            size = sum(max(0, self._library[key].size) for key in self.selected)
-            x = frame.write(3, y, f" ● {said} ", palette.text, bold=True)
-            frame.write(x, y, f" {rounded(format_bytes(size))} ", palette.soft)
-        elif (self._text or self._view) and self._torrents:
-            x = frame.write(3, y, " ctrl a ", palette.text, bold=True)
-            said = f"Select These {counted(len(self._torrents))} "
-            frame.write(x, y, said, palette.faint)
+        said = f"{counted(len(self.selected))} selected"
+        x = frame.write(2, y, said, palette.text, bold=True)
+        hidden = sum(key not in self._torrents for key in self.selected)
+        if hidden:
+            said = f"({counted(hidden)} not shown)"
+            x = frame.write(x + 2, y, said, palette.warning)
+        size = sum(max(0, self._library[key].size) for key in self.selected)
+        frame.write(x + 3, y, rounded(format_bytes(size)), palette.faint)
 
     def _draw_nothing(self, frame: Frame) -> None:
         palette = frame.palette
@@ -294,7 +349,9 @@ class TorrentsPage(Page):
             return
         frame.write(3, _TOP + 2, "Nothing matches", palette.soft)
 
-    def _draw_titles(self, frame: Frame, columns: _Columns) -> list[Zone]:
+    def _draw_titles(
+        self, frame: Frame, columns: _Columns, narrow: bool
+    ) -> list[Zone]:
         palette, zones = frame.palette, []
         order = self.order.field
         order = "activity" if order in _STATES else order
@@ -311,6 +368,8 @@ class TorrentsPage(Page):
             ("Seeds", columns.seeds_end - last, True, "seeds"),
             ("Category", columns.category - last, False, "category"),
         ):
+            if narrow and field not in ("name", "size", "activity"):
+                continue
             sorts = field == order or title == flow != "Flow"
             said = f"{title} {'↑' if self.reverse else '↓'}" if sorts else title
             x -= width_of(said) if ends else 0
@@ -341,6 +400,8 @@ class TorrentsPage(Page):
         torrent: TorrentSnapshot,
         here: bool,
         words: Sequence[str],
+        *,
+        narrow: bool,
     ) -> None:
         palette, state = frame.palette, condition(torrent)
         faint = palette.soft if here else palette.faint
@@ -358,7 +419,9 @@ class TorrentsPage(Page):
                 frame.write(start, y, found, palette.text, bold=True)
         size = format_bytes(torrent.size) if torrent.size > 0 else "unknown"
         figure(frame, columns.size_end, y, rounded(size), palette.soft)
-        self._draw_state(frame, columns, y, torrent, state, faint)
+        self._draw_state(frame, columns, y, torrent, state, faint, narrow)
+        if narrow:
+            return
         self._draw_flow(frame, columns, y, torrent, faint)
         ink = palette.soft if lively else faint
         frame.write_right(columns.ratio_end, y, f"{torrent.ratio:.2f}", ink)
@@ -378,12 +441,13 @@ class TorrentsPage(Page):
         torrent: TorrentSnapshot,
         state: Condition,
         faint: Colour,
+        narrow: bool,
     ) -> None:
         palette, x = frame.palette, columns.state
         if state.word == "Downloading":
             bar(frame, x, y, 9, torrent.progress, palette.download)
             frame.write_right(x + 14, y, percent(torrent.progress))
-            left = seconds_left(torrent)
+            left = None if narrow else seconds_left(torrent)
             if left is not None:
                 figure(frame, x + 21, y, short_time_left(left), palette.soft)
             return
@@ -431,15 +495,25 @@ class TorrentsPage(Page):
         said = rounded(format_byte_rate(rate).replace("iB/s", ""))
         figure(frame, columns.rate_end, y, said, mix(faint, ramp[1], glow))
 
-    def _draw_details(self, frame: Frame, torrent: TorrentSnapshot) -> None:
+    def _draw_details(
+        self, frame: Frame, y: int, torrent: TorrentSnapshot, large: int
+    ) -> None:
         """The torrent under the cursor, and why it is where it is."""
         palette, state = frame.palette, condition(torrent)
-        y, room = frame.height - 7, frame.width * 3 // 5
-        frame.write(2, y, clipped(visible(torrent.name), room), bold=True)
+        narrow = large < frame.width
+        room = large - 4 if narrow else frame.width * 3 // 5
+        frame.write(
+            2,
+            y,
+            clipped(visible(torrent.name), room),
+            bold=not self.selected,
+        )
         ink = {Mood.WARNING: palette.warning, Mood.ERROR: palette.error}.get(
             state.mood, palette.soft
         )
         frame.write(2, y + 1, clipped(state.why, room), ink)
+        if narrow:
+            return
         added = since(torrent.added_at, datetime.now().astimezone())
         facts = [
             visible(torrent.save_path or ""),
@@ -455,7 +529,7 @@ class TorrentsPage(Page):
             wave(
                 frame,
                 frame.width - 2 - width,
-                y,
+                frame.height - 7,
                 width,
                 trail,
                 above=above,
@@ -532,22 +606,48 @@ class TorrentsPage(Page):
                 Hint("enter", "Keep"),
                 Hint("esc", "Clear"),
             )
-        away = [Hint("esc", "Back")] if self._text or self._view else []
+        current = self._listing.current is not None
+        copies = "Copy Hashes" if len(self.selected) > 1 else "Copy Hash"
+        move, views = Hint("↑↓", "Move"), Hint(BOTH_TABS, "View")
+        select = [Hint("space", "Select")] if current else []
+        details = [Hint("enter", "Details")] if current else []
+        end = (None, Hint("?", "Help"), Hint("q", "Quit"))
+        if self.opened and current:
+            read = Hint("r", "Read Again")
+            close = Hint("esc", "Close")
+            return (
+                move,
+                views,
+                close,
+                None,
+                *select,
+                read,
+                Hint("h", copies),
+                *end,
+            )
         if self.selected:
-            away = [Hint("esc", "Deselect")]
+            drop = Hint("esc", "Deselect")
+            return (
+                move,
+                views,
+                drop,
+                None,
+                *select,
+                *details,
+                Hint("h", copies),
+                *end,
+            )
+        away = bool(self._text or self._view)
         return (
-            Hint("↑↓", "Move"),
+            move,
             Hint("←→", "Sort"),
-            Hint(BOTH_TABS, "View"),
-            *away,
+            views,
+            *details,
+            *([Hint("esc", "Back")] if away else ()),
             None,
-            Hint("space", "Select"),
-            Hint("/", "Search"),
-            Hint("s", "Every Order"),
-            Hint("+", "Add"),
-            None,
-            Hint("?", "Help"),
-            Hint("q", "Quit"),
+            *select,
+            *(() if away else (Hint("+", "Add"),)),
+            *end,
         )
 
     def press_key(self, key: str) -> bool:
@@ -567,6 +667,16 @@ class TorrentsPage(Page):
             self._select_all_shown()
         elif key == "ctrl+d":
             self.selected.clear()
+        elif key == "enter" and self._listing.current is not None:
+            self.opened, self._detail = not self.opened, None
+            self.advance(0)
+        elif key == "r" and self.opened and self._detail is not None:
+            self._detail.due, self._detail.read_at = True, None
+            self.advance(0)
+        elif key == "h":
+            self._copy_hashes()
+        elif key == "escape" and self.opened:
+            self.opened, self._detail = False, None
         elif key == "escape" and self.selected:
             self.selected.clear()
         elif key == "escape":
@@ -575,6 +685,28 @@ class TorrentsPage(Page):
         else:
             return self._listing.press_key(key)
         return True
+
+    def aimed(self) -> tuple[str, ...]:
+        """What an action is about: the selection, in the order of the
+        library, else the torrent under the cursor."""
+        if self.selected:
+            return tuple(key for key in self._library if key in self.selected)
+        current = self._listing.current
+        return () if current is None else (current,)
+
+    def _copy_hashes(self) -> None:
+        hashes = self.aimed()
+        if not hashes:
+            return
+        one = len(hashes) == 1
+        many = f"{counted(len(hashes))} hashes"
+        if self.stage.copy("\n".join(hashes)):
+            name = clipped(visible(self._library[hashes[0]].name), 60)
+            said = f"the hash of {name}" if one else f"{many}, one per line"
+            self.stage.tell(f"Copied {said}")
+        else:
+            said = hashes[0] if one else f"{many} sent to the terminal"
+            self.stage.warn(f"Copy unconfirmed: {said}")
 
     def _select(self) -> None:
         """The torrent under the cursor, then on to the next one."""

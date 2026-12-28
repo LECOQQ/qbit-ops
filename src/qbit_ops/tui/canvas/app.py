@@ -38,6 +38,7 @@ from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import MOVING
+from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.data import (
     CHANGES_SECONDS,
     FREE_SPACE_SECONDS,
@@ -124,8 +125,10 @@ class CanvasApp(SafeTraceApp):
         keep_theme: Callable[[str], bool] = lambda name: True,
         clock: Callable[[], float] = time.monotonic,
         connect: Connect = connect_instance,
+        system_copy: Callable[[str], bool] = copy_to_system_clipboard,
     ) -> None:
         super().__init__()
+        self._system_copy = system_copy
         self.controller = TuiController(
             client_factory=client_factory, host=host
         )
@@ -159,6 +162,8 @@ class CanvasApp(SafeTraceApp):
             calm=self.animation_level == "none",
             keep_theme=self._keep_theme,
             run=self._run_work,
+            read=self._run_read,
+            copy=self._copy,
             refresh=self._refresh_library,
             leaving=lambda: self._leaving,
         )
@@ -274,6 +279,7 @@ class CanvasApp(SafeTraceApp):
             "record": self._apply_recorded,
             "freed": self._apply_freed,
             "work": self._end_work,
+            "detail": self._end_read,
         }.get(name)
         try:
             if apply is None:
@@ -296,6 +302,34 @@ class CanvasApp(SafeTraceApp):
             return False
         self._work_done = done
         return True
+
+    def _run_read(
+        self,
+        work: Callable[[], Any],
+        done: Callable[[Any, Exception | None], None],
+    ) -> bool:
+        """What a page asks for, one at a time. An answer of a connection
+        since left is dropped, as the other reads are."""
+
+        def read() -> tuple[Any, Any, Exception | None]:
+            try:
+                return done, work(), None
+            except Exception as error:
+                return done, None, error
+
+        return self._start("detail", read, self.controller)
+
+    def _end_read(
+        self, controller: TuiController, result: Any, error: Exception | None
+    ) -> None:
+        done, answer, failure = result
+        done(answer, failure)
+
+    def _copy(self, text: str) -> bool:
+        """Both ways: through the terminal, which nothing confirms, and
+        through the system, which does."""
+        self.copy_to_clipboard(text)
+        return self._system_copy(text)
 
     def _end_work(
         self, controller: TuiController, result: Any, error: Exception | None
