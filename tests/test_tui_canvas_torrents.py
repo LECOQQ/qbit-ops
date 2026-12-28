@@ -9,6 +9,7 @@ import pytest
 from qbit_core.features.torrents import build_torrent_filter, select_torrents
 from qbit_core.shared.sorting import TorrentSortField
 from qbit_core.shared.torrent_states import build_torrent_snapshot
+from qbit_ops.tui import state
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.listing import Listing
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
@@ -668,6 +669,39 @@ def test_tab_writes_the_key_then_its_values_one_after_the_other() -> None:
     shell.press_key("tab")
     assert _page(shell).text == "category:music"
     assert _listed(shell) == [3]
+
+
+def test_the_offered_filters_are_counted_in_one_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each value offered was counted on its own: one walk of the library a
+    value, and the same addresses judged again for each torrent."""
+    shell, _ = _announcing()
+    shell.press_key("/")
+    _type(shell, "tracker")
+    screen(shell)
+    controller = shell.stage.controller
+    walk, rule = controller._judged, state.has_tracker_host
+    walks: list[bool] = []
+    asked: list[tuple[tuple[str, ...], str]] = []
+
+    def judged(trackers: bool) -> Any:
+        walks.append(trackers)
+        return walk(trackers)
+
+    def has_host(urls: list[str], host: str) -> bool:
+        asked.append((tuple(urls), host))
+        return rule(urls, host)
+
+    monkeypatch.setattr(controller, "_judged", judged)
+    monkeypatch.setattr(state, "has_tracker_host", has_host)
+    _type(shell, ":")
+    screen(shell)
+    monkeypatch.undo()
+
+    assert len({host for _, host in asked}) > 1
+    assert len(asked) == len(set(asked))
+    assert len(walks) == 1
 
 
 def test_a_suggestion_can_be_clicked() -> None:
