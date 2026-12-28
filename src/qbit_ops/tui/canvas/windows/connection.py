@@ -311,7 +311,12 @@ class ConnectWindow(SheetWindow):
     def _save(self, typed: Typed, tried: Tried, *, replacing: bool) -> None:
         palette = self.stage.palette
         try:
-            written = save_tried(typed, tried, replacing=replacing)
+            written = save_tried(
+                typed,
+                tried,
+                replacing=replacing,
+                written=partial(self.stage.leave, typed),
+            )
         except Exception as error:
             there = already_there(error)
             if there and not replacing:

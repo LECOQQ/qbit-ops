@@ -2469,3 +2469,96 @@ async def test_a_save_takes_the_settings_every_instance_reads(
     finally:
         proxy.close()
         _forget_project_env_history()
+
+
+@pytest.mark.parametrize("written", [True, False], ids=["saved", "not saved"])
+async def test_a_replaced_connection_sends_nothing_more(
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+    written: bool,
+) -> None:
+    _without_shared_settings(monkeypatch)
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    proxy, moved = _FakeQbit(), _FakeQbit()
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        f"QBIT_HOST={_address(server)}\n"
+        f"QBIT_API_KEY={KEY}\n"
+        f"HTTP_PROXY={_address(proxy)}\n"
+    )
+    target.chmod(0o600)
+    # The first read behind the proxy waits for the save to be over.
+    asked, answer = threading.Event(), threading.Event()
+    answered = proxy._answer_to
+
+    def slow(request: Any, body: bytes, cookie: str | None) -> Any:
+        if request[0] == "GET" and not asked.is_set():
+            asked.set()
+            answer.wait(10)
+        return answered(request, body, cookie)
+
+    monkeypatch.setattr(proxy, "_answer_to", slow)
+    failed: list[str] = []
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        failed.append("write")
+        raise OSError("read-only")
+
+    try:
+        config.load_qbit_config()
+        app = CanvasApp(host=HOST, refresh_interval=60.0)
+        async with app.run_test(size=SIZE) as pilot:
+            await _until(pilot, asked.is_set)
+            await _until(pilot, lambda: app.instances.value is not None)
+            former = app.controller
+            if not written:
+                monkeypatch.setattr(config, "write_private_text", refuse)
+            await pilot.press("o", "e")
+            await pilot.press(*["backspace"] * len(_address(server)))
+            app.canvas.post_message(events.Paste(_address(moved)))
+            await pilot.press("down", "down", "down")
+            app.canvas.post_message(events.Paste(KEY))
+            await pilot.press("enter")
+            await _until(
+                pilot,
+                lambda: bool(failed) or app.shell.stage.window is None,
+            )
+            behind = len(proxy.requests)
+
+            answer.set()
+
+            await _until(
+                pilot, lambda: not app._under_way("refresh", former)
+            )
+            # Nothing reaches the former address but through its proxy.
+            assert not server.requests
+            assert (len(proxy.requests) > behind) is not written
+    finally:
+        answer.set()
+        proxy.close()
+        moved.close()
+        _forget_project_env_history()
+
+
+async def test_the_connection_of_a_first_run_is_read(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _answers_a_refresh(server)
+    app = CanvasApp(host=HOST, refresh_interval=60.0, first_run=True)
+    async with app.run_test(size=SIZE) as pilot:
+        # The list names the connection of the welcome `default`.
+        await _until(pilot, lambda: app.instances.value is not None)
+        app.canvas.post_message(events.Paste(_address(server)))
+        await pilot.press("down", "down", "down")
+        app.canvas.post_message(events.Paste(PASSWORD))
+
+        await pilot.press("enter")
+
+        await _until(
+            pilot,
+            lambda: (
+                app.controller.state.connection is ConnectionState.CONNECTED
+            ),
+        )

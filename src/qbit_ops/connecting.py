@@ -346,10 +346,17 @@ def try_typed(
     return Tried(outcome, config, why=why, kept=kept)
 
 
-def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
+def save_tried(
+    typed: Typed,
+    tried: Tried,
+    *,
+    replacing: bool,
+    written: Callable[[], object] = lambda: None,
+) -> Saved:
     """Write the tried settings as `qbit-ops init` does, in one write with
     the rename when the sheet changed the name; with a saved secret, the
-    rename alone.
+    rename alone. `written` is called once the file is, before the session
+    takes anything of it.
 
     Raises `EnvFileExistsError` or `InstanceExistsError` unless `replacing`,
     `ConfigError` or `OSError` when nothing could be written.
@@ -392,6 +399,7 @@ def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
         else instance_masking_sources(name, path)
     )
     warnings = renamed + warnings + [source.message for source in sources]
+    written()
     host = config.host
     # The session takes the proxy and certificate of the file as written,
     # and no longer those whose line is gone, unless its instances now read

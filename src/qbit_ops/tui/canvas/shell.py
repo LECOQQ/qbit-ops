@@ -100,6 +100,7 @@ class Shell:
         instances: Callable[[], Sequence[Instance]] = tuple,
         show_instance: Callable[[str], None] = lambda name: None,
         look: Callable[[], None] = lambda: None,
+        leave: Callable[..., None] = lambda typed: None,
         connected: Connected = lambda typed, saved, version: None,
     ) -> None:
         kept = load_tui_preferences()
@@ -125,6 +126,7 @@ class Shell:
             instances=instances,
             show_instance=show_instance,
             look=look,
+            leave=leave,
             connected=connected,
         )
         self.pages: tuple[Page, ...] = (
