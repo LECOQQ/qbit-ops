@@ -333,6 +333,27 @@ def test_arrivals_of_a_day_take_one_line_in_the_first_view_only() -> None:
     assert [fact.text for fact in alone] == ["two", "one"]
 
 
+def test_an_event_of_a_kind_the_page_does_not_know_is_left_out() -> None:
+    history = RecordedHistory(
+        events=[
+            HistoryEvent(at=_at(0, 9), kind="removed", subject="gone.iso"),
+            HistoryEvent(
+                at=_at(0, 10),
+                kind="brand_new_back",
+                subject="gone.iso",
+                seconds=60,
+            ),
+            _arrived(0, "example-1.iso"),
+        ]
+    )
+
+    image = screen(_shell(history))
+
+    assert [fact.text for fact in _facts(history)] == ["example-1.iso"]
+    assert "example-1.iso" in image
+    assert "gone.iso" not in image
+
+
 def test_a_change_of_the_journal_says_what_it_did() -> None:
     [fact] = _facts(RecordedHistory(), _moved(2))
 
