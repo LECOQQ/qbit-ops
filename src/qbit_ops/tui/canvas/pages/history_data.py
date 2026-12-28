@@ -34,6 +34,7 @@ from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.tui.canvas.figures import counted, plural, rounded
+from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.formatting import visible
 
 #: A year, today included.
@@ -572,6 +573,50 @@ def left_behind(record: ChangeRecord, plan: UndoPlan) -> str:
     if plan.gone:
         said.append(f"{counted(len(plan.gone))} no longer there")
     return f"Partly undone: {', '.join(said)}"
+
+
+def wrapped(text: str, width: int) -> list[str]:
+    """`text` in rows of `width` cells, cut between words. A word longer
+    than a row is cut across."""
+    rows: list[str] = []
+    row = ""
+    for word in text.split():
+        longer = f"{row} {word}" if row else word
+        if width_of(longer) <= width:
+            row = longer
+            continue
+        if row:
+            rows.append(row)
+        row = ""
+        for character in word:
+            if row and width_of(row + character) > width:
+                rows.append(row)
+                row = ""
+            row += character
+    if row:
+        rows.append(row)
+    return rows
+
+
+def fitted(lines: Sequence[Said], width: int, room: int) -> Sequence[Said]:
+    """`lines` in at most `room` rows of `width` cells. A warning takes the
+    rows it needs, and is the last to give one up."""
+    rows = [
+        Said(text, line.warns)
+        for line in lines
+        for text in (wrapped(line.text, width) if line.warns else [line.text])
+    ]
+    if len(rows) <= room:
+        return rows
+    spare = room - 1 - sum(row.warns for row in rows)
+    kept = []
+    for row in rows:
+        if not row.warns:
+            if spare <= 0:
+                continue
+            spare -= 1
+        kept.append(row)
+    return (*kept[: room - 1], Said("…", True))
 
 
 _CATEGORY_MOVES = "Restoring a category may move files"
