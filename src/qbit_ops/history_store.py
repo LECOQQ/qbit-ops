@@ -348,7 +348,7 @@ class HistoryRecorder:
                 return HistoryWrite.NEWER, None
             if error.reason != "damaged":
                 return HistoryWrite.UNREADABLE, None
-            os.replace(self.path, _aside(self.path))
+            _set_aside(self.path)
             history, mark = RecordedHistory(), None
             outcome = HistoryWrite.RESTARTED
         state = history.state
@@ -561,12 +561,18 @@ def _decode_step(found: Any) -> Step:
     )
 
 
-def _aside(path: Path) -> Path:
-    """Where a damaged file goes: a free name, else the last one, so the
-    oldest are kept and recording goes on.
+def _set_aside(path: Path) -> None:
+    """Move a damaged file and its journal to a free name, else the last
+    one: the oldest are kept and recording goes on.
     """
     names = [path.with_suffix(f".damaged{n}") for n in ("", "-2", "-3")]
-    return next((name for name in names if not name.exists()), names[-1])
+    aside = next((name for name in names if not name.exists()), names[-1])
+    os.replace(path, aside)
+    lines = aside.with_name(f"{aside.name}.journal")
+    try:
+        os.replace(_journal(path), lines)
+    except FileNotFoundError:
+        lines.unlink(missing_ok=True)
 
 
 @contextmanager

@@ -1004,6 +1004,29 @@ def test_the_file_and_its_journal_hold_within_the_size_limit() -> None:
         assert path.stat().st_size + history_store._size(_journal()) <= limit
 
 
+@pytest.mark.parametrize("journalled", [True, False])
+def test_a_damaged_file_is_set_aside_with_its_own_journal(
+    journalled: bool,
+) -> None:
+    path = history_path(HOST)
+    recorder = _recorder()
+    _see(recorder, 0)
+    if journalled:
+        _see(recorder, 2)
+    lines = _journal().read_bytes() if journalled else None
+    # Three files already aside: the last place is taken again.
+    for suffix in (".damaged", ".damaged-2", ".damaged-3"):
+        path.with_suffix(suffix).write_bytes(b"older")
+    left = path.with_name(f"{path.stem}.damaged-3.journal")
+    left.write_bytes(b"the lines of an older file")
+    path.write_bytes(b"not json")
+
+    recorder.observe(_read(NOON + timedelta(minutes=4), _torrent(uploaded=40)))
+
+    assert recorder.outcome is HistoryWrite.RESTARTED
+    assert (left.read_bytes() if left.exists() else None) == lines
+
+
 def test_a_journal_that_cannot_be_read_is_not_written_over() -> None:
     path = history_path(HOST)
     _see(_recorder(), 0)
