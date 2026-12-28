@@ -459,11 +459,13 @@ class FiltersWindow(SheetWindow):
         return super().place(frame, width, height + short)
 
     def hints(self) -> Sequence[Hint | None]:
+        clear = (None, Hint("ctrl r", "Clear All"))
         return (
-            *([self.field.hint] if self.field.hint else ()),
             Hint("↑↓", "Move"),
+            *([self.field.hint] if self.field.hint else ()),
             Hint(BOTH_TABS, "Section"),
-            *([Hint("ctrl r", "Clear All")] if self._page.text else []),
+            *(clear if self._page.text else ()),
+            None,
             Hint("enter", "Done"),
             Hint("esc", "Cancel"),
         )
