@@ -397,11 +397,12 @@ in its config file:
 It reads the same configuration the CLI does, so if `qbit-ops status`
 works, this works.
 
-**Six tools, none of which changes anything.** Start broad with
-`library_summary`, narrow with `find_torrents` or total a selection with
-`aggregate_stats`, then settle on one torrent with `inspect_torrent` or
-`explain_torrent`. Answers stay small whatever the library size, so a
-large one is explored by drilling down rather than dumped whole.
+**Seven tools, none of which changes anything.** Start broad with
+`library_summary`, narrow with `find_torrents`, total a selection with
+`aggregate_stats` or count its peers with `aggregate_peers`, then settle on
+one torrent with `inspect_torrent` or `explain_torrent`. Answers stay small
+whatever the library size, so a large one is explored by drilling down
+rather than dumped whole.
 
 **A new passkey, or a tracker that moved?** Ask the agent:
 `prepare_tracker_change` says how many torrents are concerned and gives
