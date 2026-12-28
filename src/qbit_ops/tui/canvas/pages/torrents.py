@@ -163,6 +163,8 @@ class TorrentsPage(Page):
         self._closest: str | None = None
         #: The reading the states, the views and the order come from.
         self._trackers: TrackerReading | None = None
+        #: A reading arrived that the list does not follow yet.
+        self._stale = False
         #: What an action would touch. A filter hides a selected torrent,
         #: it never drops it: the count says how many are not shown.
         self.selected: set[str] = set()
@@ -186,10 +188,13 @@ class TorrentsPage(Page):
             self._forget_gone()
             self._trails.record(library)
         trackers = self.stage.state.trackers.current
-        read = trackers is not self._trackers
-        if new or read:
+        if new or trackers is not self._trackers:
             self._trackers, self._known = trackers, None
             self._suggested = self._closest = None
+            self._stale = True
+        # A tab not shown costs no pass over the library.
+        if self._stale and self.shown:
+            self._stale = False
             self._sort_into_views()
             if self._query.filters:
                 self._match()
@@ -200,7 +205,7 @@ class TorrentsPage(Page):
             self._apply()
             self._listing.reset()
             self._arrange()
-        if self.opened:
+        if self.opened and self.shown:
             self._read_detail()
 
     def _sort_into_views(self) -> None:
@@ -317,6 +322,13 @@ class TorrentsPage(Page):
         )
         self._torrents = {torrent.hash: torrent for torrent in torrents}
         self._listing.show(tuple(self._torrents))
+        if self.opened:
+            self._pin()
+
+    def _pin(self) -> None:
+        """An open detail stays on its torrent however the list is sorted,
+        until the operator moves."""
+        self._listing.followed = self._listing.current
 
     @property
     def followed(self) -> str | None:
@@ -851,8 +863,7 @@ class TorrentsPage(Page):
         elif key == "ctrl+d":
             self.selected.clear()
         elif key == "enter" and self._listing.current is not None:
-            self.opened, self._detail = not self.opened, None
-            self.advance(0)
+            self._toggle_detail()
         elif key == "r" and self.opened and self._detail is not None:
             self._detail.due, self._detail.read_at = True, None
             self.advance(0)
@@ -878,6 +889,12 @@ class TorrentsPage(Page):
         if narrowed:
             return "Back", self._show_all
         return None
+
+    def _toggle_detail(self) -> None:
+        self.opened, self._detail = not self.opened, None
+        if self.opened:
+            self._pin()
+        self.advance(0)
 
     def _close_detail(self) -> None:
         self.opened, self._detail = False, None

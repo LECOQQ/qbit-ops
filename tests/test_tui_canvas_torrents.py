@@ -935,6 +935,47 @@ def test_the_detail_follows_the_cursor(client: FakeQbitClient) -> None:
     assert "first.example.org" not in said
 
 
+def test_the_detail_stays_on_its_torrent_when_the_list_is_sorted_again(
+    client: FakeQbitClient,
+) -> None:
+    shell = _opened(client)
+
+    client.torrents[5]["dlspeed"] = 0
+    read_again(shell)
+    wait(shell, 1)
+
+    assert _listed(shell)[0] != 6
+    assert _under_cursor(shell) == 6
+    assert torrent(6)["hash"][:16] in screen(shell)
+
+
+def test_no_detail_is_read_while_the_page_is_not_shown(
+    client: FakeQbitClient,
+) -> None:
+    shell = _opened(client)
+    shell.press_key("1")
+
+    # Its torrent leaves: the detail now stands on another one.
+    del client.torrents[5]
+    client.calls.clear()
+    read_again(shell)
+    wait(shell, 1)
+
+    def read() -> list[str]:
+        return [
+            args[0]
+            for name, args, _ in client.calls
+            if name == "torrents_trackers"
+        ]
+
+    assert read() == []
+
+    shell.press_key("2")
+    wait(shell, 1)
+    assert len(read()) == 1
+    assert _under_cursor(shell) != 6
+
+
 def test_the_detail_is_read_again_only_when_asked(
     client: FakeQbitClient,
 ) -> None:
