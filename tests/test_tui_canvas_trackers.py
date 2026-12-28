@@ -1146,6 +1146,72 @@ def test_no_key_typed_in_an_address_is_drawn(address: str, never: str) -> None:
     assert never not in screen(shell).lower()
 
 
+#: Cut up and all letters: nothing tells it from a part of a name.
+_GLUED_KEY = "UNMISTAKABLE-KEY"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        f"https://delta.example;{_GLUED_KEY}/announce",
+        f"https://delta.example,{_GLUED_KEY}/announce",
+        f"https://delta.example\\{_GLUED_KEY}/announce",
+        f"https://delta.example|{_GLUED_KEY}",
+        f"udp://delta.example={_GLUED_KEY}:80/announce",
+        "https://{passkey}/announce",
+        "https://{passkey}.delta.example/announce",
+        f"https://delta.example:{_GLUED_KEY}/announce",
+    ],
+    ids=[
+        "semicolon",
+        "comma",
+        "bslash",
+        "bar",
+        "equals",
+        "as-host",
+        "sub",
+        "port",
+    ],
+)
+@pytest.mark.parametrize("key", ["r", "s"], ids=["replace", "add"])
+def test_a_host_no_name_is_made_of_is_refused_unshown(
+    key: str, address: str
+) -> None:
+    client = client_of()
+    shell = shell_with(client)
+    keys = ("r",) if key == "r" else ("a", "s")
+
+    _ask(shell, *keys, paste=address)
+    if "{passkey}" in address:
+        _ask(shell, "down", paste=_GLUED_KEY)
+    said = _in_window(shell)
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert "torrent moves" not in said and "also announces" not in said
+    assert "unmistakable-key/" not in screen(shell).lower()
+    assert client.edited_trackers == client.added_trackers == []
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://[2001:db8::1]:8443/announce",
+        "HTTPS://Delta.Example:443/announce",
+        "udp://tracker-2.delta_x.example:80",
+        "https://u:p@delta.example/announce",
+        "wss://delta.example./announce",
+        "https://a1b2c3d4e5f6.delta.example:2710/announce",
+    ],
+)
+def test_a_host_a_name_is_made_of_is_previewed(address: str) -> None:
+    shell = shell_with(client_of())
+
+    _ask(shell, "r", paste=address)
+
+    assert "1 torrent moves" in _in_window(shell)
+
+
 def test_a_key_filled_into_an_address_is_not_drawn() -> None:
     client = client_of()
     shell = shell_with(client)
