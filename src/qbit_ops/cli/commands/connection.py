@@ -20,6 +20,7 @@ from qbit_ops.cli.selector_options import DryRunOption
 from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.config import (
     InstanceEdit,
+    describe_ignored_lines,
     describe_instances,
     plan_default_instance,
     plan_instance_removal,
@@ -103,6 +104,7 @@ def list_instances(
     """List the instances and the default one. No request is sent."""
     validate_format_support("connection_list", output_format)
     instances = describe_instances()
+    ignored = describe_ignored_lines()
 
     if output_format == OutputFormat.table:
         rendering.print_table(
@@ -119,6 +121,16 @@ def list_instances(
             ],
             fold_columns={"Name", "Host"},
         )
+        if ignored:
+            rendering.print_table(
+                "Ignored settings lines",
+                ["Variable", "File", "Reason"],
+                [
+                    (line.variable, str(line.file), line.reason)
+                    for line in ignored
+                ],
+                fold_columns={"Variable", "File", "Reason"},
+            )
         return
     report = {
         "instances": [
@@ -129,7 +141,15 @@ def list_instances(
                 "credentials": instance.credentials,
             }
             for instance in instances
-        ]
+        ],
+        "ignored_lines": [
+            {
+                "variable": line.variable,
+                "file": str(line.file),
+                "reason": line.reason,
+            }
+            for line in ignored
+        ],
     }
     if output_format == OutputFormat.json:
         rendering.print_json_output(report)

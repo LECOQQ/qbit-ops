@@ -10,8 +10,8 @@ per-torrent call.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -53,6 +53,7 @@ __all__ = [
     "doctor_exit_code",
     "doctor_report_to_csv_rows",
     "doctor_report_to_json_dict",
+    "with_ignored_lines",
 ]
 
 SCHEMA_VERSION = "1"
@@ -219,6 +220,24 @@ def collect_doctor_report(
         checks=tuple(checks),
         overall_status=_compute_overall_status(checks),
     )
+
+
+def with_ignored_lines(
+    report: DoctorReport, lines: Sequence[str]
+) -> DoctorReport:
+    """Return `report` with one passing check, after the configuration ones,
+    naming the settings lines that are not read; unchanged without any."""
+    if not lines:
+        return report
+    check = DoctorCheck(
+        code="CFG005",
+        section="configuration",
+        status=CheckStatus.PASS,
+        message=f"Settings lines ignored: {'; '.join(lines)}.",
+    )
+    after = sum(each.section == "configuration" for each in report.checks)
+    checks = (*report.checks[:after], check, *report.checks[after:])
+    return replace(report, checks=checks)
 
 
 def doctor_report_to_json_dict(report: DoctorReport) -> dict[str, Any]:

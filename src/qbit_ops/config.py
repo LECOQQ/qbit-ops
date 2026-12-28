@@ -199,6 +199,8 @@ __all__ = [
     "instance_host_variable",
     "InstanceSummary",
     "describe_instances",
+    "IgnoredLine",
+    "describe_ignored_lines",
     "load_instance_config",
     "InstanceEdit",
     "InstanceExistsError",
@@ -1790,6 +1792,135 @@ def check_instance_list(path: Path, text: str, host: str | None = None) -> None:
         raise ConfigError(f"{error} Fix {path} first.") from None
     if several:
         _refuse_shared_references(text, values, names, host)
+
+
+@dataclass(frozen=True)
+class IgnoredLine:
+    """A setting an env file writes and the instance read does not take."""
+
+    variable: str
+    file: Path
+    reason: str
+
+
+# A setting's name at the start of a line `python-dotenv` cannot read.
+_UNREAD_SETTING = re.compile(
+    r"(?:export[ \t]+)?'?((?:PYTHON_)?QBIT[A-Z0-9_]*)(?![\w.-])"
+)
+
+
+@_one_pass()
+def describe_ignored_lines() -> tuple[IgnoredLine, ...]:
+    """The settings the env files write and the instance read does not take,
+    each with why, and never with its value.
+
+    A line of another listed instance is read with that instance, so it is
+    not one. Only the names this package reads are spelled out: what reads as
+    a name in a badly written file can be half of a secret.
+    """
+    # A pipe gives its content once, to the command that connects.
+    if trusted_env_file().is_fifo():
+        return ()
+    resolution = _resolve()
+    files = _read_files()
+    listing = _listing(files.trusted)
+    of_listed = {
+        variable
+        for name in declared_instances(listing) or (DEFAULT_INSTANCE_NAME,)
+        for variable in instance_variables(name, listing).every
+    }
+    found: dict[tuple[str, Path], str] = {}
+    for env_file, _, text in files.reads:
+        for binding in parse_stream(StringIO(text)):
+            if binding.error:
+                start = _UNREAD_SETTING.match(binding.original.string.lstrip())
+                written = start[1] if start else None
+            else:
+                written = binding.key if (binding.value or "").strip() else None
+            if written is None:
+                continue
+            name = _environment_name(written)
+            if not (
+                name in _SHOWN_NAMES
+                or name == APP_ENV_FILE_VARIABLE
+                or is_instance_variable(name)
+            ):
+                continue
+            reason = (
+                "its line cannot be read"
+                if binding.error
+                else _why_ignored(
+                    name,
+                    env_file,
+                    resolution,
+                    in_project=env_file == files.project_file,
+                    of_listed=of_listed,
+                )
+            )
+            if reason:
+                found[name, env_file] = reason
+    return tuple(
+        IgnoredLine(name, env_file, reason)
+        for (name, env_file), reason in found.items()
+    )
+
+
+def _why_ignored(
+    name: str,
+    env_file: Path,
+    resolution: _Resolution,
+    *,
+    in_project: bool,
+    of_listed: set[str],
+) -> str | None:
+    """Why the line of `env_file` setting `name` is not read, `None` when it
+    is."""
+    names = resolution.names
+    if name == APP_ENV_FILE_VARIABLE:
+        return "no file may choose which file is read"
+    if _set_by_the_shell(name):
+        return "the shell sets it, and what the shell sets wins over a file"
+    if any(
+        env_file == left and name in unused
+        for left, unused, _ in resolution.left_out
+    ):
+        return f"the file's {names.host} does not name the exported instance"
+    if in_project and name == PASSWORD_COMMAND_VARIABLE:
+        return "no command is run from the .env of the current directory"
+    if in_project and name not in PROJECT_ENV_VARIABLES:
+        return "the .env of the current directory cannot set it"
+    if name in (INSTANCES_VARIABLE, DEFAULT_INSTANCE_VARIABLE):
+        return None
+    # Before the origin: with one instance, a file also exports the settings
+    # of an instance nobody reads.
+    if name not in names.every and (
+        name in _CONNECTION_NAMES or is_instance_variable(name)
+    ):
+        if name in of_listed and not in_project:
+            return None
+        return f"the instance read, {resolution.name}, reads {names.host}"
+    if resolution.origin.get(name) == env_file:
+        return None
+    if name in names.every:
+        if name == names.api_key and any(
+            _exported(variable).strip()
+            for variable in (names.user, names.password, names.password_command)
+        ):
+            return "the shell provides a login, which wins over a key"
+        if in_project and name in resolution.ignored:
+            return "the shell provides a connection setting"
+        other = next(
+            (
+                resolution.origin[variable]
+                for variable in names.every
+                if variable in resolution.origin
+            ),
+            env_file,
+        )
+        if other != env_file:
+            return f"the connection is read from {other}"
+    first = resolution.origin.get(name)
+    return f"{first} sets it first" if first else None
 
 
 @_one_pass()

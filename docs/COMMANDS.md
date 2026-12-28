@@ -210,8 +210,9 @@ is sent. Some commands also take `all`, or several names: see
 - The instance listed as `default` reads `QBIT_HOST` and its neighbours,
   unless a `QBIT_DEFAULT_HOST`, or another setting under that prefix, is set.
 - Without `--instance`, a shell that exports one of those five settings without
-  a prefix, when the default instance does not read it, is refused (exit `4`,
-  `2` from `doctor`) and nothing is sent: unset it, or pass `--instance`.
+  a prefix, when the default instance does not read it, is refused (exit `4`;
+  `doctor` exits `2`, `status --format bar`, `waybar` or `xbar` `0`) and
+  nothing is sent: unset it, or pass `--instance`.
 - A line that starts as `QBIT_INSTANCES` or `QBIT_DEFAULT_INSTANCE` and cannot
   be read, an open quote for one, is a configuration error too: the file is
   never read as if it listed nothing.
@@ -234,6 +235,13 @@ qbit-ops connection default seedbox --no-dry-run
 qbit-ops connection remove seedbox --no-dry-run
 ```
 
+- `connection list` and `doctor` (check `CFG005`, which passes) name each
+  setting a file writes and nothing reads, with the file and the reason, never
+  the value: a folder's `.env` under a default instance that does not read
+  `QBIT_HOST`, the prefix of an instance nobody lists, a line the shell or
+  another file wins over, one that cannot be read. The lines another listed
+  instance reads are not named, nor is a misspelled name. `--format json` and
+  `jsonl` give them as `ignored_lines`; CSV does not carry them.
 - Adding an instance to a file that holds one connection keeps it, as the
   instance `default`.
 - `rename`, `default` and `remove` preview the change unless `--no-dry-run` is
