@@ -33,6 +33,7 @@ from qbit_ops.config import (
     listed_instances,
     load_qbit_config,
     plan_instance_rename,
+    plan_instance_save,
     select_instance,
     shell_host_contradicts,
     with_password,
@@ -912,3 +913,182 @@ def test_the_list_shows_no_secret(runner: CliRunner, user_file: Path) -> None:
     assert "UNMISTAKABLE" not in listed.output + table.output
     assert "UNMISTAKABLE" not in repr(describe_instances())
     assert "UNMISTAKABLE" not in repr(plan_instance_rename("box", "nas"))
+
+
+# What the shell gives is never dropped in silence.
+
+_ELSEWHERE = {
+    "QBIT_HOST": "http://other:9",
+    "QBIT_USER": "UNMISTAKABLE-SHELL-USER",
+    "QBIT_PASSWORD": "UNMISTAKABLE-SHELL-PASS",
+    "QBIT_API_KEY": "UNMISTAKABLE-SHELL-KEY",
+    "QBIT_PASSWORD_COMMAND": "UNMISTAKABLE-shell-command",
+}
+_BOX_BY_DEFAULT = _TWO + "QBIT_DEFAULT_INSTANCE=box\n"
+_PAUSE = ["torrents", "pause", "--hash", "a" * 40, "--no-dry-run"]
+
+
+def _export(monkeypatch: pytest.MonkeyPatch, *variables: str) -> None:
+    for variable in variables:
+        monkeypatch.setenv(variable, _ELSEWHERE[variable])
+
+
+@pytest.mark.parametrize(
+    "command", [_PAUSE, ["torrents", "list"]], ids=["mutation", "read"]
+)
+@pytest.mark.parametrize("variable", list(_ELSEWHERE))
+def test_a_shell_connection_the_default_instance_does_not_read_is_refused(
+    runner: CliRunner,
+    user_file: Path,
+    clients: list[QbitConfig],
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    command: list[str],
+) -> None:
+    user_file.write_text(_BOX_BY_DEFAULT)
+    _export(monkeypatch, variable)
+
+    result = runner.invoke(app, command)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    said = _said(result.output)
+    assert variable in said and "box" in said and "--instance" in said
+    assert _ELSEWHERE[variable] not in result.output
+    assert "UNMISTAKABLE" not in result.output
+    assert clients == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _BOX_BY_DEFAULT,
+        _TWO.replace("default,box", "box,default"),
+        "QBIT_INSTANCES=default\n"
+        + _DEFAULT_LINES.replace("QBIT_", "QBIT_DEFAULT_"),
+    ],
+    ids=["named-default", "first-listed", "prefixed-default"],
+)
+def test_the_refusal_names_every_variable_left_unread(
+    user_file: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    user_file.write_text(content)
+    _export(monkeypatch, "QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD")
+
+    with pytest.raises(ConfigError) as error:
+        load_qbit_config()
+
+    message = str(error.value)
+    for variable in ("QBIT_HOST", "QBIT_USER", "QBIT_PASSWORD"):
+        assert variable in message
+    assert "UNMISTAKABLE" not in message and "other:9" not in message
+
+
+def test_an_instance_named_reads_past_the_shell_connection(
+    runner: CliRunner,
+    user_file: Path,
+    clients: list[QbitConfig],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_file.write_text(_BOX_BY_DEFAULT)
+    _export(monkeypatch, *_ELSEWHERE)
+
+    runner.invoke(app, ["connection", "check", "--instance", "box"])
+
+    assert clients == [_BOX]
+
+
+def test_an_empty_export_and_a_second_load_are_not_refused(
+    user_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_file.write_text(_BOX_BY_DEFAULT)
+    monkeypatch.setenv("QBIT_HOST", "")
+
+    assert load_qbit_config() == _BOX
+    assert load_qbit_config() == _BOX
+
+
+def test_a_first_instance_saved_does_not_drop_the_shell_host(
+    user_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_file.write_text("# nothing yet\n")
+    plan_instance_save("box", _BOX, replacing=False).apply()
+    _export(monkeypatch, "QBIT_HOST")
+
+    with pytest.raises(ConfigError, match="QBIT_HOST"):
+        load_qbit_config()
+
+
+def test_doctor_reports_a_shell_connection_left_unread(
+    runner: CliRunner,
+    user_file: Path,
+    clients: list[QbitConfig],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_file.write_text(_BOX_BY_DEFAULT)
+    _export(monkeypatch, "QBIT_HOST")
+
+    result = runner.invoke(app, ["doctor", "--format", "json"])
+
+    assert result.exit_code != ExitCode.SUCCESS
+    assert "QBIT_HOST" in result.stdout and "--instance" in result.stdout
+    assert "other:9" not in result.output
+    assert clients == []
+
+
+@pytest.mark.parametrize(
+    ("flags", "launcher"),
+    [
+        ([], "qbit_ops.tui.app.run_tui"),
+        (["--canvas"], "qbit_ops.tui.canvas.app.run_canvas"),
+    ],
+    ids=["current", "canvas"],
+)
+def test_no_tui_opens_on_a_shell_connection_left_unread(
+    runner: CliRunner,
+    user_file: Path,
+    clients: list[QbitConfig],
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    launcher: str,
+) -> None:
+    user_file.write_text(_BOX_BY_DEFAULT)
+    _export(monkeypatch, "QBIT_HOST")
+    launched: list[object] = []
+    monkeypatch.setattr(launcher, lambda **options: launched.append(options))
+
+    result = runner.invoke(app, ["tui", *flags])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert launched == [] and clients == []
+
+
+def test_the_mcp_server_builds_no_client_past_a_shell_connection(
+    user_file: Path,
+    clients: list[QbitConfig],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = pytest.importorskip("qbit_ops.mcp.server")
+    monkeypatch.setattr(server, "_cached_client", None)
+    monkeypatch.setattr(server, "_refused_login", None)
+    user_file.write_text(_BOX_BY_DEFAULT)
+    _export(monkeypatch, "QBIT_HOST")
+
+    with pytest.raises(ConfigError, match="QBIT_HOST"):
+        server._client()
+
+    assert clients == []
+
+
+def test_the_commands_that_repair_the_list_still_run(
+    runner: CliRunner, user_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_file.write_text(_BOX_BY_DEFAULT)
+    _export(monkeypatch, *_ELSEWHERE)
+
+    listed = runner.invoke(app, ["connection", "list"])
+    changed = runner.invoke(
+        app, ["connection", "default", "default", "--no-dry-run"]
+    )
+
+    assert listed.exit_code == changed.exit_code == ExitCode.SUCCESS
+    assert "UNMISTAKABLE" not in listed.output + changed.output

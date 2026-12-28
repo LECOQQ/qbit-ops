@@ -238,6 +238,7 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
             "nothing was run. Remove that line, or set the variable in the "
             f"environment or in {get_user_env_file()}."
         )
+    _refuse_unread_shell_connection(resolution)
     values = (
         _load_env_files(resolution)
         if apply_settings
@@ -306,6 +307,27 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
     return QbitConfig(
         host=host, username=username, password=password, api_key=api_key
     )
+
+
+def _refuse_unread_shell_connection(resolution: "_Resolution") -> None:
+    """With no instance named, never drop a connection the shell gives: a
+    command would go to the server of the file instead."""
+    if _selected is not None:
+        return
+    unread = [
+        variable
+        for variable in _CONNECTION_NAMES
+        if variable not in resolution.names.every
+        and _set_by_the_shell(variable)
+        and os.environ[variable].strip()
+    ]
+    if unread:
+        them = "it" if len(unread) == 1 else "them"
+        raise ConfigError(
+            f"The shell sets {', '.join(unread)}, which the default instance, "
+            f"{resolution.name}, does not read: nothing was sent. Unset "
+            f"{them}, or pass --instance NAME to read an instance by name."
+        )
 
 
 @dataclass(frozen=True)
