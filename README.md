@@ -112,7 +112,13 @@ the key wins and `doctor` says the other is ignored. An older qBittorrent
 refuses the key and the message points back to `QBIT_USER` and
 `QBIT_PASSWORD`.
 
-Pointing at several instances is one variable: `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
+To run several qBittorrent instances, add each one with
+`qbit-ops init --instance seedbox`, then give `--instance seedbox` to a
+command; `qbit-ops connection list` names them, and `--instance all` or
+`--instance home,seedbox` runs the commands that take it on several at once
+([several instances](https://lecoqq.github.io/qbit-ops/COMMANDS/#several-instances)).
+
+A whole file can also be swapped: `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
 takes precedence over a project-local `.env`, which takes precedence over
 the user file. `QBIT_OPS_ENV_FILE` only counts when the shell sets it. Once
 the shell exports a non-blank `QBIT_HOST`, `QBIT_USER`, `QBIT_PASSWORD`,

@@ -193,7 +193,8 @@ default instance: the one `QBIT_DEFAULT_INSTANCE` names, else the first one
 listed. `qbit-ops tui` takes it too, and keeps that instance until it closes.
 The MCP server and shell completion read the default one.
 An unknown name is a usage error (exit `4`) that lists the names, and nothing
-is sent. `all`, or several names at once, is refused.
+is sent. Some commands also take `all`, or several names: see
+[Several at once](#several-at-once).
 
 - `HOST`, `USER`, `PASSWORD`, `API_KEY` and `PASSWORD_COMMAND` belong to one
   instance. An instance never takes them from another, so a missing one is
@@ -236,6 +237,56 @@ qbit-ops connection remove seedbox --no-dry-run
   that would move or go. `init` refuses likewise to replace a setting that a
   line of another instance reads, directly or through a password command.
 - The file is replaced at once and is readable by its owner only.
+
+#### Several at once
+
+`--instance all` runs one command over every listed instance, and
+`--instance home,seedbox` over the named ones, one instance after the other.
+A torrent is then an instance and a hash: the same hash on two instances is
+two torrents.
+
+```bash
+qbit-ops torrents list --instance all
+qbit-ops torrents pause --category linux --instance home,seedbox   # preview
+```
+
+- **Read:** `torrents list`, `search`, `categories` and `stats`, `status`,
+  `trackers list` and `status`, `report`, `peers`.
+- **Change:** `torrents pause`, `resume`, `start`, `reannounce`, `delete`,
+  `category set`, `category clear`, `tag add`, `tag remove`, `throttle`, and
+  `trackers add-if-present`, `remove`, `replace`, `replace-passkey`.
+- Every other command refuses `all` and a list (exit `4`) before any request,
+  as do `status --watch`, the status bar formats, `--format lines` and
+  `--hashes-from`.
+
+A read names the instance of each result:
+
+- `torrents list` and `search` give one list, sorted and limited as a whole.
+  Rows gain an instance column, JSON and CSV an `instance` field, and JSON
+  says under `instances` which ones were read.
+- The other reads give one report per instance. In JSON they are
+  `{"instances": [{"instance", "read", "report"}]}`, in JSONL one such line
+  each, and CSV gains an `instance` column.
+- An instance that does not answer is named and the others are still read.
+  The exit code is then not `0`: see
+  [exit codes](ERRORS_AND_EXIT_CODES.md#-several-instances).
+- `report` reads one history per address: names that share one are shown
+  under the first, the others saying `same_history_as`.
+
+A change is planned on each instance, previewed together, then confirmed once,
+naming every instance and its count:
+
+- `--no-dry-run` applies exactly the previewed plan, one instance after the
+  other. Each instance receives only its own torrents and values.
+- An instance that does not answer at the preview is named and receives
+  nothing, even if it answers before the apply.
+- When applying fails on one instance, the next ones still receive their plan
+  and the command ends by naming where it was applied and where not. An
+  interruption stops there. Nothing is retried.
+- A configuration error in any instance stops everything before any request.
+- JSON is `{"instances": [...]}`, one document per instance as for a single one.
+
+A change keeps the name of its instance in the [undo journal](#-undoing-a-change).
 
 ## 🩺 Status and the TUI
 
