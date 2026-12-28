@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import requests
+
 from qbit_core.features.status import shown_host
 from qbit_core.features.undo import (
     VALUE_KINDS,
@@ -29,33 +31,43 @@ from qbit_core.features.undo import (
     is_recordable_tracker,
     keep_applied,
 )
+from qbit_core.qbit.client import is_refused_login, is_unreadable_answer
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import write_private_text
 from qbit_ops.config import xdg_base_directory
 
 __all__ = [
     "NOT_RECORDED",
+    "NOT_TRIMMED",
     "NOT_UPDATED",
+    "TOO_LARGE",
     "JournalEntry",
     "changes_directory",
+    "foretold_too_large",
     "instance_key",
     "mark_undone",
     "read_journal",
     "record_and_apply",
     "refusal",
+    "reread",
 ]
 
 FORMAT_VERSION = 1
 MAX_ENTRIES = 200
-MAX_JOURNAL_BYTES = 4 * 1024 * 1024
-MAX_ENTRY_BYTES = 1024 * 1024
+# 10 000 torrents with every value a restore records fit, without names.
+MAX_ENTRY_BYTES = 8 * 1024 * 1024
+MAX_JOURNAL_BYTES = 2 * MAX_ENTRY_BYTES
 
 NOT_RECORDED = "This change was not recorded: undo will not know it."
 NOT_UPDATED = (
     "The change journal could not be updated: undo may list this change "
     "as interrupted."
 )
+NOT_TRIMMED = (
+    "The change journal could not be trimmed: it may grow past its bound."
+)
 TOO_LARGE = "Too many torrents to record: undo will not restore this change."
+_SOME_LEFT = "Some torrents were left as they were."
 
 _FILE_NAME = re.compile(r"(?P<at>[0-9]{19})-(?P<id>[0-9a-f]{8})\.json")
 _STATES = ("applying", "applied", "partial", "unconfirmed")
@@ -102,23 +114,74 @@ def record_and_apply(
     """Apply a change and keep what it altered.
 
     The values are read and written down before `apply_fn` runs, so that
-    a killed process leaves them. A failed or interrupted change keeps
-    only what it did alter. A journal that cannot be written is said
-    through `warn`, and never stops the change.
+    a killed process leaves them. A refused change keeps only what it did
+    alter; one with a call left unanswered is kept whole. A journal that
+    cannot be written is said through `warn`, and never stops the change.
     """
     entry = _open_entry(client, operation, plan, warn)
     try:
         apply_fn()
-    except BaseException:
-        if entry is not None:
-            _settle(client, entry, warn)
+    except BaseException as error:
+        if entry is None:
+            raise
+        if _went_unanswered(error):
+            _close_entry(replace(entry, state="unconfirmed"), warn)
+        else:
+            interrupted = not isinstance(error, Exception)
+            _settle(client, entry, warn, in_doubt=interrupted)
         raise
     if entry is None:
         return
     if incomplete is not None and incomplete():
-        _settle(client, entry, warn)
+        # The causes are lost as text: one may be a call left unanswered.
+        _settle(client, entry, warn, in_doubt=True)
     else:
         _close_entry(replace(entry, state="applied"), warn)
+
+
+def foretold_too_large(operation: MutationOperation, plan: Any) -> bool:
+    """Whether the record of `plan` would be too large to keep, sized from
+    the plan alone, before the change is confirmed."""
+    if irreversible_reason(operation) is not None:
+        return False
+    try:
+        record = describe_change(None, operation, plan)
+        if record is None:
+            return False
+        entry = JournalEntry(
+            id="0" * 8,
+            at=_utc(0),
+            path=Path(),
+            instance="0" * 16,
+            state="unconfirmed",
+        )
+        return _fit(entry, record)[1]
+    except Exception:
+        # Only an early warning is at stake: the write says it again.
+        return False
+
+
+def _went_unanswered(error: BaseException) -> bool:
+    """Whether a call of a failed change may still be carried out."""
+    seen: set[int] = set()
+    link: BaseException | None = error
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        if isinstance(link, requests.HTTPError):
+            # A proxy gave up waiting; any other status is an answer.
+            status = getattr(link.response, "status_code", None)
+            return status in (502, 503, 504)
+        # A refused login sends nothing.
+        if type(link).__name__ == "LoginFailed" or (
+            isinstance(link, Exception) and is_refused_login(link)
+        ):
+            return False
+        if isinstance(
+            link, requests.RequestException | TimeoutError | ConnectionError
+        ) or is_unreadable_answer(link):
+            return True
+        link = link.__cause__ or link.__context__
+    return False
 
 
 def _open_entry(
@@ -141,19 +204,32 @@ def _open_entry(
             state="applying",
             record=record,
         )
-        _write(entry)
-        _prune(keep=entry.path)
+        too_large = _write(entry)
     except Exception:
         # The error can quote an address: only the fact is said.
         warn(NOT_RECORDED)
         return None
+    if too_large and irreversible_reason(operation) is None:
+        warn(TOO_LARGE)
+    try:
+        _prune(keep=entry.path)
+    except OSError:
+        warn(NOT_TRIMMED)
     return entry
 
 
 def _settle(
-    client: Any, entry: JournalEntry, warn: Callable[[str], None]
+    client: Any,
+    entry: JournalEntry,
+    warn: Callable[[str], None],
+    *,
+    in_doubt: bool,
 ) -> None:
-    """Keep what a change that did not finish altered."""
+    """Keep what a change that did not finish altered.
+
+    `in_doubt`: a call may still be carried out, so an entry that shows
+    nothing altered is kept whole.
+    """
     assert entry.record is not None
     try:
         record = keep_applied(client, entry.record)
@@ -161,6 +237,9 @@ def _settle(
         _close_entry(replace(entry, state="unconfirmed"), warn)
         return
     if record is None:
+        if in_doubt:
+            _close_entry(replace(entry, state="unconfirmed"), warn)
+            return
         try:
             entry.path.unlink(missing_ok=True)
         except OSError:
@@ -187,8 +266,24 @@ def refusal(entry: JournalEntry, instance: str) -> str | None:
     return irreversible_reason(MutationOperation(entry.record.action))
 
 
-def mark_undone(entry: JournalEntry, warn: Callable[[str], None]) -> None:
-    _close_entry(replace(entry, undone_at=_utc(time.time_ns())), warn)
+def mark_undone(
+    entry: JournalEntry,
+    warn: Callable[[str], None],
+    *,
+    some_left: bool = False,
+) -> None:
+    """Note that `entry` was undone, and whether part of it stayed."""
+    record = entry.record
+    assert record is not None
+    if some_left:
+        record = replace(record, kept=(*record.kept, _SOME_LEFT))
+    undone_at = _utc(time.time_ns())
+    _close_entry(replace(entry, record=record, undone_at=undone_at), warn)
+
+
+def reread(entry: JournalEntry) -> JournalEntry:
+    """`entry` as its file holds it now."""
+    return _read_entry(entry.path, entry.id, entry.at)
 
 
 def _utc(stamp: int) -> str:
@@ -196,17 +291,30 @@ def _utc(stamp: int) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _write(entry: JournalEntry) -> None:
+def _write(entry: JournalEntry) -> bool:
+    """Write `entry`. True when its torrents did not fit."""
     assert entry.record is not None
-    text = _dumps(entry, entry.record)
-    if len(text) > MAX_ENTRY_BYTES:
-        record = entry.record
-        text = _dumps(
-            entry,
-            replace(record, torrents=(), kept=(*record.kept, TOO_LARGE)),
-        )
+    text, too_large = _fit(entry, entry.record)
     entry.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     write_private_text(entry.path, text, temp_prefix=".change-")
+    return too_large
+
+
+def _fit(entry: JournalEntry, record: ChangeRecord) -> tuple[str, bool]:
+    """The text of an entry within its bound. Names go first, which the
+    library gives back, then the torrents: True when they went."""
+    text = _dumps(entry, record)
+    if len(text) <= MAX_ENTRY_BYTES:
+        return text, False
+    record = replace(
+        record,
+        torrents=tuple(replace(item, name="") for item in record.torrents),
+    )
+    text = _dumps(entry, record)
+    if len(text) <= MAX_ENTRY_BYTES:
+        return text, False
+    record = replace(record, torrents=(), kept=(*record.kept, TOO_LARGE))
+    return _dumps(entry, record), True
 
 
 def _dumps(entry: JournalEntry, record: ChangeRecord) -> str:
