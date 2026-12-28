@@ -57,9 +57,25 @@ class _Batch:
     payloads: list[dict[str, Any]] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     instance: str = ""
+    answers: dict[str, Any] = field(default_factory=dict)
+    stopped: bool = False  # no instance can be planned any more
 
 
 _batch: _Batch | None = None
+
+
+def once[Answer](question: str, ask: Callable[[], Answer]) -> Answer:
+    """What `ask` returns, asked a single time for all the instances: standard
+    input and a prompt cannot be read again for the next one."""
+    if _batch is None:
+        return ask()
+    if question not in _batch.answers:
+        try:
+            _batch.answers[question] = ask()
+        except typer.Exit:
+            _batch.stopped = True
+            raise
+    return _batch.answers[question]
 
 
 def planning() -> bool:
@@ -204,7 +220,9 @@ def _plan(batch: _Batch, name: str, plan_one: Callable[[], None]) -> None:
             if stop.exit_code == ExitCode.NO_MATCH:
                 return
             error = error_boundary.last_app_error
-            if error is not None and error.category in _FOR_EVERY_INSTANCE:
+            if batch.stopped or (
+                error is not None and error.category in _FOR_EVERY_INSTANCE
+            ):
                 raise
             # It receives nothing, even if it answers before the apply.
             del batch.steps[before:]
