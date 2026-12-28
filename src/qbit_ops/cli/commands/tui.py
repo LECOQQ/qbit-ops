@@ -18,6 +18,8 @@ from qbit_ops.config import (
     MissingVariablesError,
     WithheldCredentialsError,
     load_small_caps_titles_preference,
+    named_instance,
+    select_instance,
 )
 from qbit_ops.tui_preferences import (
     TuiPreferences,
@@ -125,6 +127,11 @@ def register(app: typer.Typer) -> None:
             # to get started. Any other configuration fault is reported
             # as every command reports it.
             needs_setup = True
+
+        # A session keeps the instance it started with.
+        launched = named_instance()
+        if launched is not None:
+            select_instance(launched)
 
         def client_factory() -> Any:
             return error_boundary.create_qbit_client(
