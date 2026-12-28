@@ -14,7 +14,12 @@ from enum import StrEnum
 from typing import Any
 
 from qbit_core.features.stats import _resolve_selection, validate_stats_request
-from qbit_core.qbit.client import is_missing_torrent
+from qbit_core.qbit.client import (
+    is_connection_lost,
+    is_missing_torrent,
+    is_refused_login,
+    is_request_refused,
+)
 from qbit_core.qbit.fields import (
     get_field,
     get_field_as_int,
@@ -232,18 +237,26 @@ def _country_code(peer: Any) -> str:
 
 # What follows the software name in a client string: "Name/1.2", "Name v3".
 _VERSION = re.compile(r"[ /]v?\d+(?:\.| |$)")
-# A peer writes its own client name: one that carries an address is dropped.
-_ADDRESS_LIKE = re.compile(
-    r"\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F]*:"
-)
+_BLANKS = re.compile(r"[ \t\r\n]+")
+# A peer writes its own client name. Only this form is admitted: a list of
+# the forms an address takes would always miss the next one.
+_CLIENT_NAME = re.compile(r"[A-Za-z\u00b5\u03bc][A-Za-z\u00b5\u03bc0-9 ()_-]*")
 
 
 def _client_software(peer: Any) -> str:
-    """The client's name without its version, `""` when it says none."""
-    raw = get_field_as_string(peer, "client")[:200]
-    name = _VERSION.split(" ".join(raw.split()), maxsplit=1)[0]
-    name = name[:_CLIENT_NAME_LENGTH].rstrip(" /")
-    if name.casefold() == "unknown" or _ADDRESS_LIKE.search(name):
+    """The client's name without its version, `""` when it is not known.
+
+    Letters, spaces, parentheses, `-` and `_`, starting with a letter, with
+    two digits and 40 characters at most: any other name is not known.
+    """
+    raw = _BLANKS.sub(" ", get_field_as_string(peer, "client")).strip(" ")
+    name = _VERSION.split(raw, maxsplit=1)[0].rstrip(" /")
+    if (
+        len(name) > _CLIENT_NAME_LENGTH
+        or not _CLIENT_NAME.fullmatch(name)
+        or sum(character.isdigit() for character in name) > 2
+        or name.casefold() == "unknown"
+    ):
         return ""
     return name
 
@@ -277,7 +290,8 @@ def collect_peer_breakdown(
     call per torrent with a rate above zero, the fastest first and at most
     `max_lookups`. A request without selector takes the whole library. A
     torrent that cannot be read is counted; the error is raised only when
-    none could be. `on_progress` follows the selection, not the peer reads.
+    none could be, or at once when the connection is lost or refused.
+    `on_progress` follows the selection, not the peer reads.
 
     Raises `ValueError` for an unsafe selector combination.
     """
@@ -298,6 +312,13 @@ def collect_peer_breakdown(
         try:
             answer = _read_peers(client, torrent_hash)
         except Exception as error:
+            # The torrents left would fail too, each after its own wait.
+            if (
+                is_refused_login(error)
+                or is_request_refused(error)
+                or is_connection_lost(error)
+            ):
+                raise
             failure = error
             failed += 1
             continue

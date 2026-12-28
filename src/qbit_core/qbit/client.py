@@ -759,6 +759,13 @@ def is_error_answer(error: Exception) -> bool:
     )
 
 
+def is_connection_lost(error: Exception) -> bool:
+    """Return whether a request got no answer from qBittorrent at all."""
+    return isinstance(
+        error, qbittorrentapi.APIConnectionError
+    ) and not isinstance(error, qbittorrentapi.HTTPError)
+
+
 def is_missing_torrent(error: Exception) -> bool:
     """Return whether qBittorrent answered that it holds no such torrent."""
     return isinstance(error, qbittorrentapi.NotFound404Error)

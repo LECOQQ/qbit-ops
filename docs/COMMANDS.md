@@ -1201,7 +1201,7 @@ are read, one request each, the 500 fastest at most.
 | `--by` | A peer is counted under |
 | --- | --- |
 | `country` (default) | the two-letter country code qBittorrent reports |
-| `client` | the name of its software without the version, as the peer says it |
+| `client` | the name of its software without the version, as the peer says it, in the form below |
 | `source` | how it was found: `DHT`, `Peer Exchange`, `Local Discovery` or `Incoming` |
 
 - A peer found in several ways is counted once, under the first of that
@@ -1212,8 +1212,15 @@ are read, one request each, the 500 fastest at most.
 - When qBittorrent does not resolve peer countries, `--by country` says so.
 - A torrent removed since the listing, or whose peers cannot be read, is
   counted and reported on stderr, and the others are still read. The
-  command fails only when none could be read.
-- No peer address, port or host name is shown, in any format.
+  command fails when none could be read, and at once when the connection
+  is lost or refused.
+- A peer connected on three torrents counts as three peers.
+- No peer address or port is kept, and no host name field is read.
+- A client name is written by the peer. Without its version, it is shown
+  only when it starts with a letter, holds at most 40 characters and at most
+  two digits, and is made of the letters `A-Z`, `a-z` and `µ`, digits,
+  spaces, parentheses, `-` and `_`. Any other name counts as `Unknown`, so
+  a dotted host name or an IP address as usually written is never shown.
 
 In `json`, `groups` holds the known groups with their `peers`, `torrents`
 and rates in bytes per second, and `unknown` the rest. In `csv`, the unknown
