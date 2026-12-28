@@ -42,6 +42,30 @@ ConfigureQbitBackend = Callable[..., list[dict[str, Any]]]
 ISOLATED_QBIT_HOST = "http://qbit-ops-isolated.invalid:1"
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--slice",
+        default="",
+        metavar="N/TOTAL",
+        help="Run one part of the tests, for jobs that share the suite.",
+    )
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Keep one test out of TOTAL: neighbours cost alike, so do the parts."""
+    if not (wanted := config.getoption("--slice")):
+        return
+    number, total = map(int, wanted.split("/"))
+    if not 1 <= number <= total:
+        raise pytest.UsageError(f"--slice {wanted}: no such part")
+    left_out = [t for i, t in enumerate(items) if i % total != number - 1]
+    items[:] = items[number - 1 :: total]
+    config.hook.pytest_deselected(items=left_out)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _isolate_qbit_configuration() -> Any:
     """Cut every path `qbit_ops.config` can take to a real instance.

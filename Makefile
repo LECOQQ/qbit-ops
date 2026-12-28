@@ -21,7 +21,7 @@ COPIER_VERSION := 9.19.1
 COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 
 # Declared apart so the long list below stays untouched; every .PHONY line counts.
-.PHONY: vulns image image-scan check-versions template-update lock test-fast
+.PHONY: vulns image image-scan check-versions template-update lock test-fast ci-gates ci-tests
 .PHONY: site site-serve
 .PHONY: test-newest-python
 .PHONY: format-check typecheck arch-check deps-outdated deps-outdated-all deps-update deps-audit image-multiarch test-docker
@@ -203,9 +203,11 @@ check-shell: ## qa: Lint scripts/install.sh with ShellCheck
 # Hermetic suites run under xdist; the Docker matrix targets below stay
 # serial on purpose -- they drive one shared disposable container.
 PYTEST_PARALLEL := -n auto
+# One part of the tests, `1/2` or `2/2`: CI plays them side by side.
+TEST_SLICE ?=
 
-test: ## qa: Run Python tests
-	@$(PY) pytest $(PYTEST_PARALLEL) -m "not network and not image and not install"
+test: ## qa: Run Python tests (TEST_SLICE=1/2 for the first of two parts)
+	@$(PY) pytest $(PYTEST_PARALLEL) $(if $(TEST_SLICE),--slice $(TEST_SLICE)) -m "not network and not image and not install"
 
 deps-outdated: ## qa: List updates allowed by the declared ranges
 	@poetry update --dry-run
@@ -434,6 +436,16 @@ ci: ## qa: Run CI checks (install, lint, tests, CLI entrypoint)
 	@poetry install --extras "tui mcp" --no-interaction --no-ansi
 	@$(MAKE) check
 	@$(MAKE) ci-entrypoint
+
+# The two halves of `make ci`, for the jobs of ci.yml that share it.
+ci-gates: ## qa: Run the CI checks other than the tests
+	@poetry install --extras "tui mcp" --no-interaction --no-ansi
+	@$(MAKE) $(CHECK_TARGETS)
+	@$(MAKE) ci-entrypoint
+
+ci-tests: ## qa: Run the CI tests (TEST_SLICE=1/2 for the first of two parts)
+	@poetry install --extras "tui mcp" --no-interaction --no-ansi
+	@$(MAKE) test
 
 ci-entrypoint: ## qa: Verify the CLI entrypoint responds
 	@$(PY) qbit-ops --help
