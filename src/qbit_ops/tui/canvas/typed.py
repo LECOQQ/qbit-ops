@@ -15,6 +15,23 @@ from qbit_ops.tui.formatting import visible
 _LINK = re.compile(r"magnet:|://|%(25)*3a|%(25)*2f|[?&][\w.]+=", re.IGNORECASE)
 _MAGNET = re.compile(r"magnet:\?xt=urn:bt[im]h:\w{0,8}", re.IGNORECASE)
 
+#: A tracker address made of a host, a port and path pieces that hold no
+#: secret. A list of what is admitted: anything else stays hidden.
+_KNOWN_ADDRESS = re.compile(
+    r"(?i:https?://(?:[a-z0-9.-]+|\[[0-9a-f:.]+\]))(?::[0-9]{1,5})?"
+    r"(?:/(?:announce(?:\.php)?|\{passkey\}))+/?"
+)
+
+
+def typed_address(text: str) -> str:
+    """A tracker address being typed: its path shows only when every piece
+    of it is a known one, or as `typed` would."""
+    shown = typed(text)
+    # Only where `typed` read a host and cut a path off.
+    if shown.endswith("/…") and _KNOWN_ADDRESS.fullmatch(text):
+        return text
+    return shown
+
 
 def typed(text: str) -> str:
     """A link, whole or not, stops before what may be a passkey."""

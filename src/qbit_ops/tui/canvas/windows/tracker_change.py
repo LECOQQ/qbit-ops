@@ -35,7 +35,7 @@ from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
-from qbit_ops.tui.canvas.typed import typed
+from qbit_ops.tui.canvas.typed import typed, typed_address
 from qbit_ops.tui.canvas.window import Window, draw_box, highlight
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
@@ -249,11 +249,12 @@ def _said(error: Exception, change: TrackerChange) -> str:
 
 class _AddressField(TextField):
     def shown(self) -> str:
-        """The scheme and the host, never what follows them."""
+        """The scheme and the host, then a path only when every piece of it
+        is a known one."""
         head, _, rest = self.value.partition("/")
         if "://" not in self.value and rest.strip("/"):
             return without_keys(f"{typed(head)}/…")
-        return without_keys(typed(self.value))
+        return without_keys(typed_address(self.value))
 
 
 class _KeyField(TextField):
