@@ -51,6 +51,7 @@ from qbit_ops.changes_store import (
     mark_undone,
     record_and_apply,
 )
+from qbit_ops.history_store import history_path, load_history
 from qbit_ops.tui.canvas.frame import width_of, wrapped
 from qbit_ops.tui.canvas.pages import history as history_page
 from qbit_ops.tui.canvas.pages.history import HistoryPage
@@ -72,7 +73,7 @@ from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.data import Reading, read_changes
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import TuiController
+from qbit_ops.tui.state import FreshUndoPlan, TuiController
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -1764,6 +1765,167 @@ def test_the_torrents_one_reading_missed_take_one_line() -> None:
     assert [f.text for f in shown_facts([fact], 2)] == [fact.text]
     shell = _shell(history)
     assert "3 torrents removed" in screen(shell)
+
+
+# Written by the release before the journal and the history said more: a
+# change of category, a removal with its files, then two readings.
+_OLD_ENTRY = {
+    "version": 1,
+    "instance": "749ccf23e04d7999",
+    "state": "applied",
+    "undone_at": None,
+    "count": 1,
+}
+_OLD_CHANGES = {
+    "1798475066301279860-cb8b8024.json": {
+        **_OLD_ENTRY,
+        "id": "cb8b8024",
+        "at": "2026-12-28T16:24:26Z",
+        "action": "torrents_category_set",
+        "kept": [],
+        "torrents": [
+            {
+                "hash": _HASH,
+                "name": "example-1.iso",
+                "changes": [
+                    {
+                        "kind": "category",
+                        "before": "isos",
+                        "after": "linux",
+                        "key": "",
+                        "tier": 0,
+                        "into": "",
+                    }
+                ],
+            }
+        ],
+    },
+    "1798475066302922565-026c3b01.json": {
+        **_OLD_ENTRY,
+        "id": "026c3b01",
+        "at": "2026-12-28T16:24:26Z",
+        "action": "torrents_delete",
+        "kept": ["A deletion can't be undone."],
+        "torrents": [
+            {
+                "hash": f"{2:040x}",
+                "name": "example-2.iso",
+                "changes": [
+                    {
+                        "kind": "present",
+                        "before": True,
+                        "after": False,
+                        "key": "",
+                        "tier": 0,
+                        "into": "",
+                    }
+                ],
+            }
+        ],
+    },
+}
+_OLD_HISTORY = {
+    "version": 1,
+    "days": {},
+    "away": [],
+    "months": {},
+    "labels": [],
+    "names": {},
+    "events": [],
+    "state": {
+        "seen_at": 1798480800,
+        "counted_at": 1798480800,
+        "counters": {
+            _HASH: [None, None, 1790000000, []],
+            f"{2:040x}": [None, None, 1790000000, []],
+        },
+        "silent_trackers": {},
+        "unregistered": [],
+        "silence": None,
+        "newest_added": 1790000000,
+        "titles": {_HASH: "example-1.iso", f"{2:040x}": "example-2.iso"},
+    },
+    "journal": "33406370aae84762",
+}
+_OLD_HISTORY_LINE = {
+    "of": "33406370aae84762",
+    "state": {
+        "seen_at": 1798481100,
+        "counted_at": 1798481100,
+        "counters": {
+            _HASH: [None, None, 1790000000, ["one.example"]],
+            f"{4:040x}": [0, 0, 1798481070, []],
+        },
+        "silent_trackers": {},
+        "unregistered": [_HASH],
+        "silence": None,
+        "newest_added": 1798481070,
+        "titles": {_HASH: "example-1.iso", f"{4:040x}": "example-4.iso"},
+    },
+    "gone": [f"{2:040x}"],
+    "measured": ["2026-12-28", "2026-12-28", "2026-12-28"],
+    "transfers": [],
+    "events": [
+        [1798481070, "arrived", "example-4.iso", 1, None, True],
+        [1798481100, "removed", "example-2.iso", 1, None, True],
+        [1798481100, "unregistered", "example-1.iso", 1, None, True],
+    ],
+}
+
+
+def _compact(found: object) -> str:
+    return json.dumps(found, separators=(",", ":")) + "\n"
+
+
+@pytest.mark.usefixtures("journal")
+def test_files_written_before_these_words_read_and_undo_as_before() -> None:
+    directory = changes_store.changes_directory()
+    directory.mkdir(parents=True)
+    for name, entry in _OLD_CHANGES.items():
+        (directory / name).write_text(_compact(entry))
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_compact(_OLD_HISTORY))
+    path.with_suffix(".journal").write_text(_compact(_OLD_HISTORY_LINE))
+    client = LiveClient(
+        [torrent(1, category="linux")],
+        categories={"isos": {"name": "isos"}, "linux": {"name": "linux"}},
+    )
+    client.host = HOST  # type: ignore[attr-defined]
+
+    history = load_history(path)
+    entries = read_changes(instance_key(client))
+    report = report_of(history, date(2026, 12, 29))
+    facts = facts_of(report, history.state, entries, (), 1798484400.0)
+
+    said = {(fact.text, fact.value, fact.figures) for fact in facts}
+    assert said == {
+        (
+            "example-1.iso is no longer registered on its tracker",
+            "",
+            (("Torrents", "1"),),
+        ),
+        ("example-4.iso", "", ()),
+        ("Deleted example-2.iso", "", (("Torrents", "1"),)),
+        (
+            "Moved example-1.iso to linux",
+            "",
+            (("Torrents", "1"), ("Category", "isos → linux")),
+        ),
+    }
+
+    controller = shell_on(client).stage.controller
+    [change] = [e for e in entries if e.id == "cb8b8024"]
+    fresh = controller.collect_undo_plan(change)
+    assert isinstance(fresh, FreshUndoPlan)
+    outcome = controller.apply_undo_plan(fresh, still_wanted=lambda: True)
+
+    assert outcome is not None and not outcome.warnings
+    assert client.torrents[0]["category"] == "isos"
+    [undone] = [
+        e for e in read_changes(instance_key(client)) if e.id == "cb8b8024"
+    ]
+    assert undone.undone_at is not None
 
 
 def _import(
