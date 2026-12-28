@@ -37,6 +37,7 @@ from collections.abc import Collection
 from typing import Any
 
 __all__ = [
+    "get_active_tracker_urls",
     "get_field_as_int",
     "get_field_as_string",
     "get_field_as_tag_list",
