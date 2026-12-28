@@ -22,10 +22,6 @@ class _PendingPage(Page):
         return (Hint("?", "Help"), Hint("q", "Quit"))
 
 
-class TrackersPage(_PendingPage):
-    title = "Trackers"
-
-
 class SpacePage(_PendingPage):
     title = "Space"
 
