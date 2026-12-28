@@ -29,7 +29,7 @@ from qbit_core.config import (
     credential_names,
 )
 from qbit_core.features.status import read_engine_load, shown_host
-from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.client import failure_text, send_once
 from qbit_core.qbit.compatibility import (
     CompatibilityEvidence,
     CompatibilityManifestError,
@@ -1110,7 +1110,11 @@ def _engine_load_check(
 
     failed = "Failed to read the engine load."
     try:
-        server_state = get_field(client.sync_maindata(), "server_state", None)
+        # Sent again, a failed read would go out without the session cookie
+        # and be answered 403.
+        with send_once(client):
+            maindata = client.sync_maindata()
+        server_state = get_field(maindata, "server_state", None)
     except Exception as error:
         return _check(CheckStatus.FAIL, failed, _redact(error, config))
     if not isinstance(server_state, Mapping):

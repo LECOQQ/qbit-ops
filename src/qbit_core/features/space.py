@@ -20,6 +20,7 @@ from qbit_core.qbit.client import (
     classify_recoverable_qbit_failure,
     is_error_answer,
     is_unreadable_answer,
+    send_once,
 )
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitDiskSpaceReader
@@ -158,18 +159,28 @@ def _free_bytes(answer: object) -> int | None:
 
 
 def _ask[Answer](
+    client: QbitDiskSpaceReader,
     read: Callable[[], Answer],
 ) -> tuple[Answer | None, bool]:
     """`(answer, go_on)`. A request qBittorrent answered with an error, or
     unreadably, has no answer; one it did not answer also ends the reads.
     A refused credential and a defect are raised."""
     try:
-        return read(), True
+        # A request sent again goes out without the session cookie, and the
+        # 403 it gets reads as a refused credential.
+        with send_once(client):
+            return read(), True
     except Exception as error:
-        failure = classify_recoverable_qbit_failure(error)
+        # Sent once, a 5xx or a cut connection comes wrapped in an
+        # `APIError`: its cause is judged. A path that cannot be encoded was
+        # never sent, so it costs its own figure alone.
+        cause = error.__cause__
+        if not isinstance(cause, Exception) or isinstance(cause, UnicodeError):
+            cause = error
+        failure = classify_recoverable_qbit_failure(cause)
         if failure is None or failure.code != "qbittorrent_unavailable":
-            raise
-        return None, is_error_answer(error) or is_unreadable_answer(error)
+            raise cause from cause.__cause__
+        return None, is_error_answer(cause) or is_unreadable_answer(cause)
 
 
 def read_free_space(
@@ -190,9 +201,10 @@ def read_free_space(
 
     A failed read leaves its figure unknown, and without the default path
     the others are still listed. Once a request gets no answer, no other is
-    sent. A refused credential is raised.
+    sent. A refused credential is raised. A failed request is never sent
+    again without the session cookie (see `send_once`).
     """
-    answer, answering = _ask(client.app_default_save_path)
+    answer, answering = _ask(client, client.app_default_save_path)
     default = _trimmed(answer or "")
     used = {disk_path(torrent) for torrent in torrents}
     others = sorted(path for path in used if path and path != default)
@@ -210,7 +222,7 @@ def read_free_space(
         free = None
         if answering:
             free, answering = _ask(
-                partial(client.app_get_free_space_at_path, path)
+                client, partial(client.app_get_free_space_at_path, path)
             )
         disks.append(DiskFreeSpace(path, _free_bytes(free)))
     disks += [
