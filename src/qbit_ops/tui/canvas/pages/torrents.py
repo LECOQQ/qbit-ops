@@ -157,6 +157,8 @@ class TorrentsPage(Page):
         #: The text in force, and the torrents its filters keep.
         self._query = Query()
         self._matching: frozenset[str] | None = None
+        #: How many torrents a tracker filter could not judge.
+        self._unread = 0
         #: Made when first drawn, dropped when what they come from moves.
         self._known: Mapping[str, tuple[str, ...]] | None = None
         self._suggested: tuple[Suggestion, ...] | None = None
@@ -234,6 +236,10 @@ class TorrentsPage(Page):
             if query.filters
             else None
         )
+        reading = self.stage.state.trackers.current
+        self._unread = 0
+        if query.needs_trackers and reading is not None:
+            self._unread = len(self._library.keys() - reading.active.keys())
 
     def _parse(self, text: str) -> Query:
         return parse_query(
@@ -377,6 +383,10 @@ class TorrentsPage(Page):
             said.append(f"! Not understood: {' '.join(query.ignored)}")
         if query.needs_trackers and self._trackers is None:
             said.append("! Trackers not read yet")
+        if self._unread:
+            many = "s" if self._unread > 1 else ""
+            unread = f"{counted(self._unread)} torrent{many}"
+            said.append(f"! Trackers unread: {unread}")
         if query.prefixed:
             said.append(f"Starts with: {' '.join(query.prefixed)}")
         return visible("  ".join(said))

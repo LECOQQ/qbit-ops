@@ -522,6 +522,24 @@ def test_a_tracker_filter_keeps_nothing_until_the_trackers_are_read() -> None:
     assert "not read" not in screen(shell)
 
 
+def test_a_tracker_filter_says_how_many_torrents_it_could_not_judge() -> None:
+    shell, client = _sorted_out()
+    client.tracker_error_hashes = {client.torrents[0]["hash"]}
+    _read_trackers(shell)
+
+    _type(shell, "/-tracker:first")
+    assert "! Trackers unread: 1 torrent " in screen(shell)
+
+    client.torrents.append(torrent(9))
+    read_again(shell)
+    wait(shell, 0.1)
+    assert "! Trackers unread: 2 torrents" in screen(shell)
+
+    shell.press_key("escape")
+    _type(shell, "/size:>1")
+    assert "unread" not in screen(shell)
+
+
 def _announcing() -> tuple[Shell, FakeQbitClient]:
     """Trackers that tell the rule of the command from a text prefix: two
     hosts one name starts, a port, a disabled one, a path without a scheme.
