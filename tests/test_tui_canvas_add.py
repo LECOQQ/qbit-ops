@@ -714,6 +714,24 @@ def test_what_cannot_be_sent_is_explained(
     assert _sent(client) == []
 
 
+def test_a_long_note_of_wide_characters_keeps_within_its_rows(
+    shell: Shell,
+) -> None:
+    _press(shell, "+")
+    window = shell.stage.window
+    assert isinstance(window, AddWindow)
+    window._refusal = "漢字 " * 100
+
+    rows = [row for row in screen(shell).split("\n") if "漢" in row]
+
+    assert len(rows) == window.note_lines
+    assert all(
+        2 * (row.count("漢") + row.count("字")) <= window.note_width
+        for row in rows
+    )
+    assert "…" in rows[-1]
+
+
 def _noted(shell: Shell) -> str:
     assert isinstance(shell.stage.window, AddWindow)
     return " ".join(text for text, _ in shell.stage.window.notes())

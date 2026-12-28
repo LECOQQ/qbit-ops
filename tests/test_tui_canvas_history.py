@@ -51,7 +51,7 @@ from qbit_ops.changes_store import (
     mark_undone,
     record_and_apply,
 )
-from qbit_ops.tui.canvas.frame import width_of
+from qbit_ops.tui.canvas.frame import width_of, wrapped
 from qbit_ops.tui.canvas.pages import history as history_page
 from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.history_data import (
@@ -61,12 +61,12 @@ from qbit_ops.tui.canvas.pages.history_data import (
     amount,
     facts_of,
     fitted,
+    left_behind,
     preview_of,
     report_of,
     shown_facts,
     sums_of,
     totals_of,
-    wrapped,
 )
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
@@ -818,6 +818,57 @@ def test_a_partial_undo_counts_what_was_put_back_and_left() -> None:
     assert "Undone:" not in image
 
 
+@pytest.mark.parametrize(
+    ("changed", "left", "said"),
+    [
+        ("a", "a", "1 torrent put back in part"),
+        ("ab", "a", "1 torrent put back, 1 put back in part"),
+        ("a", "aa", "1 torrent put back in part"),
+        ("a", "ab", "1 torrent put back in part, 1 left as is"),
+        ("", "a", "0 torrents put back, 1 left as is"),
+    ],
+)
+def test_an_undo_counts_each_torrent_once(
+    changed: str, left: str, said: str
+) -> None:
+    value = ValueChange("category", "isos", "linux")
+    plan = UndoPlan(
+        changes=tuple(RecordedTorrent(one, one, (value,)) for one in changed),
+        left=tuple(LeftUnchanged(one, one, "changed since") for one in left),
+        gone=(),
+        already=0,
+        scanned=2,
+    )
+    record = _moved(0).record
+    assert record is not None
+
+    assert left_behind(record, plan) == f"Partly undone: {said}"
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_journal_warning_keeps_the_count_of_what_was_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = LiveClient(
+        [torrent(number, category="isos") for number in (1, 2)],
+        categories={"isos": {"name": "isos"}, "linux": {"name": "linux"}},
+    )
+    client.host = HOST  # type: ignore[attr-defined]
+    _changed(client, every=True)
+    client.torrents[1]["category"] = "other"
+    shell = _on_the_history(client)
+
+    def fails(**_: object) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(changes_store, "_prune", fails)
+    _press(shell, "u")
+    image = _press(shell, "enter")
+
+    said = "Partly undone: 1 torrent put back, 1 left as is. The change journal"
+    assert said in image
+
+
 @pytest.mark.usefixtures("journal")
 def test_a_value_changed_since_it_was_read_is_not_overwritten() -> None:
     client, shell = _with_a_change()
@@ -1095,6 +1146,17 @@ def test_what_cannot_be_undone_does_not_offer_u_and_says_why(
     assert "u Undo" not in image.split("\n")[-1]
     assert not _page(shell).press_key("u")
     assert shell.stage.window is None
+
+
+def test_an_unreadable_change_does_not_wear_the_sign_of_a_success() -> None:
+    shell = _shell(RecordedHistory(), replace(_moved(0), record=None))
+
+    rows = screen(shell).split("\n")
+
+    [row] = [row for row in rows if "09:00  " in row]
+    assert "! A change that can't be read" in row
+    [fact] = _facts(RecordedHistory(), replace(_moved(0), record=None))
+    assert fact.kind is Kind.CHANGE
 
 
 def _removed_a_keyed_tracker() -> LiveClient:

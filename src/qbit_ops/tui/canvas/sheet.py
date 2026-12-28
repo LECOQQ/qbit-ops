@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from functools import partial
-from textwrap import wrap
 from typing import ClassVar
 
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour
-from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    tail_of,
+    width_of,
+    wrapped,
+)
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.typed import typed
 from qbit_ops.tui.canvas.window import Window, draw_box, highlight
@@ -244,13 +249,11 @@ class SheetWindow(Window):
         lines = [(clipped(text, width), ink) for text, ink in notes]
         if len(notes) == 1:
             ((text, ink),) = notes
-            rows = wrap(
-                text,
-                width,
-                break_on_hyphens=False,
-                max_lines=self.note_lines,
-                placeholder="…",
-            )
+            rows = wrapped(text, width)
+            if len(rows) > self.note_lines:
+                kept = self.note_lines - 1
+                rest = " ".join(rows[kept:])
+                rows = [*rows[:kept], f"{wrapped(rest, width - 1)[0]}…"]
             lines = [(row, ink) for row in rows]
         self._silent = max(0, self.note_lines - len(lines))
         for row, (line, ink) in enumerate(lines, start=y):

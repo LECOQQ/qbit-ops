@@ -128,13 +128,15 @@ class UndoWindow(Window):
         shows = self.stage.window is self
         if outcome is not None and not outcome.changed:
             self.stage.controller.apply_changes(outcome.changes)
+            record = fresh.entry.record
+            assert record is not None
+            said = left_behind(record, fresh.plan)
             if outcome.warnings:
-                self.stage.warn(visible(outcome.warnings[0]))
+                # What stayed comes first: a long warning is cut at the end.
+                warning = visible(outcome.warnings[0])
+                self.stage.warn(f"{said}. {warning}" if said else warning)
             else:
-                record = fresh.entry.record
-                assert record is not None
                 title = self._title[:1].lower() + self._title[1:]
-                said = left_behind(record, fresh.plan)
                 self.stage.tell(said or f"Undone: {title}")
             if shows:
                 self.stage.close()
