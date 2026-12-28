@@ -284,7 +284,7 @@ class _Range(Field):
 class _Sided(_Range):
     """A range with two bounds to go between."""
 
-    hint = Hint("←→", "Side")
+    hint = Hint("←→", "Other Bound")
 
 
 type _Field = _Words | _Yes | _Switch | _Range
