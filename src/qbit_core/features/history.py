@@ -549,10 +549,10 @@ def library_reading(
     An announce URL is reduced to its host here, before anything holds
     it. The hosts come from the `trackers` of a listing asked with
     `include_trackers`, else from `magnet_uri`, which qBittorrent writes
-    with every tracker; `tracker` alone names one at most. Only the first
-    also says which torrents a tracker no longer registers. A caller
-    that already built the snapshots of `items`, in the same order,
-    passes them: building them is most of the cost.
+    with every tracker, else from `tracker`, which names one at most.
+    Only the first also says which torrents a tracker no longer
+    registers. A caller that already built the snapshots of `items`, in
+    the same order, passes them: building them is most of the cost.
     """
     answers = dict(tracker_answers or {})
     if items is None:
@@ -611,7 +611,9 @@ def _announce_urls(item: Any) -> tuple[list[str], bool]:
     if isinstance(magnet, str) and magnet.startswith("magnet:"):
         # Web seeds come last, and their address may hold a `&` of its own.
         parts = magnet.partition("&ws=")[0].split("&")
-        return [unquote(p[3:]) for p in parts if p.startswith("tr=")], True
+        urls = [unquote(p[3:]) for p in parts if p.startswith("tr=")]
+        if any(_announce_host(url) for url in urls):
+            return urls, True
     current = item.get("tracker")
     urls = [current] if current else []
     return urls, item.get("trackers_count") == len(urls)
