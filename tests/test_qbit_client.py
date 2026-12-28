@@ -526,7 +526,7 @@ def test_an_unreadable_redirect_is_not_a_bad_address(
     assert type(error) is QbitConnectionError
     assert str(error) == (
         "qBittorrent answered with a redirect that cannot be read; it is "
-        "refused."
+        "refused. Check QBIT_HOST."
     )
     failure = classify_recoverable_qbit_failure(error)
     assert failure is not None
@@ -1204,6 +1204,13 @@ def test_request_after_login_redirected_to_http_is_refused(
         ("http://u:PART@h.example/WORD", "h.example"),
         ("http://h.example:8080/WORD", "h.example:8080"),
         ("http://[2001:db8::1]:8080/WORD", "[2001:db8::1]:8080"),
+        # An at sign after a dotted name or an IP address.
+        ("https://h.example/login?email=PART%40WORD.example", "h.example"),
+        ("https://h.example/login?next=/@PART", "h.example"),
+        ("https://h.example:8443/@PART/login", "h.example:8443"),
+        ("https://u:WORD@h.example/?to=%40PART", "h.example"),
+        ("https://[2001:db8::1]/@PART", "[2001:db8::1]"),
+        ("https://h.example;PART/@WORD", None),
     ],
 )
 def test_a_refused_redirect_names_only_a_host_read_back(

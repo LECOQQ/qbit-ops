@@ -756,8 +756,7 @@ def _check_redirect(response: Any) -> Any:
             return response
         followed = _destination(url)
         # Without the scheme: a façade masks a URL, target and all.
-        parts = split_host(url)
-        shown = parts[1] if parts else None
+        shown = _shown_address(url)
     except (RequestException, ValueError):
         # Not knowing where it leads is not a reason to follow it. The
         # cause is dropped: it quotes the address the server sent.
@@ -776,10 +775,28 @@ def _check_redirect(response: Any) -> Any:
     )
 
 
+def _shown_address(url: str) -> str | None:
+    """The `host[:port]` of `url` that can be said, or `None`.
+
+    `split_host` says nothing of an address with an "@" in its path or query,
+    which may mean it was cut inside a password. The authority is then read
+    alone, and said only for a dotted name or a bracketed IPv6 address,
+    which a user name cut short from its password seldom is.
+    """
+    parts = split_host(url)
+    if parts:
+        return parts[1]
+    split = urlsplit(url)
+    parts = split_host(f"{split.scheme}://{split.netloc}")
+    if parts and ("." in parts[1] or parts[1].startswith("[")):
+        return parts[1]
+    return None
+
+
 def _unreadable_redirect() -> _RedirectRefused:
     return _RedirectRefused(
         "qBittorrent answered with a redirect that cannot be read; it is "
-        "refused."
+        f"refused. Check {HOST_VARIABLE}."
     )
 
 
