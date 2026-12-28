@@ -278,11 +278,31 @@ def test_a_damaged_file_is_set_aside_never_written_over(
     assert path.with_suffix(".damaged").read_bytes() == content
     assert load_history(path).state is not None
 
-    path.write_bytes(b"again")
-    recorder.observe(_read(NOON + timedelta(minutes=2), _torrent()))
 
-    assert recorder.outcome is HistoryWrite.DAMAGED
-    assert path.read_bytes() == b"again"
+def test_recording_goes_on_however_often_the_file_is_damaged() -> None:
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True)
+    recorder = _recorder()
+
+    for number in range(5):
+        path.write_bytes(b"damaged %d" % number)
+        recorder.observe(
+            _read(NOON + timedelta(minutes=2 * number), _torrent())
+        )
+
+        assert recorder.outcome is HistoryWrite.RESTARTED
+        assert load_history(path).state is not None
+
+    # The two oldest stay; the last place takes the latest.
+    kept = {
+        found.name.partition(".")[2]: found.read_bytes()
+        for found in path.parent.glob("*.damaged*")
+    }
+    assert kept == {
+        "damaged": b"damaged 0",
+        "damaged-2": b"damaged 1",
+        "damaged-3": b"damaged 4",
+    }
 
 
 def test_a_file_from_a_later_version_is_left_as_it_is() -> None:
