@@ -98,9 +98,9 @@ class Stage:
     hold: Callable[[Callable[[], bool]], AbstractContextManager[object]] = (
         hold_nothing
     )
-    """Worker threads only: no request of any instance is under way, nor
-    starts, while `hold(waiting)` lasts. It raises `TimeoutError` if
-    `waiting()` turns False before that."""
+    """Worker threads only: no request of any instance starts while
+    `hold(waiting)` lasts. It waits a moment for those under way, while
+    `waiting()` returns True."""
     instances: Callable[[], Sequence[Instance]] = tuple
     """The configured instances, empty until they are read."""
     show_instance: Callable[[str], None] = lambda name: None

@@ -287,12 +287,6 @@ def try_typed(
     try:
         with hold(going), settings_for_a_try(config.host, name):
             _aside(sign_in, going)
-    except TimeoutError:
-        return Tried(
-            Outcome.FAILED,
-            config,
-            why="Another instance is still being asked. Try again.",
-        )
     except _GivenUp:
         if not signed_in.is_set():
             return Tried(
