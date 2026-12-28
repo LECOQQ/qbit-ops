@@ -29,12 +29,14 @@ class Severity(Enum):
 @dataclass(frozen=True)
 class Attention:
     """Something that waits for someone, and why. `torrent_hash` is the
-    first torrent concerned, none when it is the instance itself."""
+    first torrent concerned, none when it is the instance itself; `tracker`
+    is the host of the first silent tracker."""
 
     severity: Severity
     title: str
     detail: str
     torrent_hash: str = ""
+    tracker: str = ""
 
 
 @dataclass(frozen=True)
@@ -148,7 +150,7 @@ def _silent_trackers(trackers: TrackerReading) -> list[Attention]:
     detail = "their announces fail"
     if len(silent) == 1:
         detail = clipped(visible(silent[0]), _ATTENTION_WIDTH)
-    return [Attention(Severity.ERROR, title, detail)]
+    return [Attention(Severity.ERROR, title, detail, tracker=silent[0])]
 
 
 def _unregistered(

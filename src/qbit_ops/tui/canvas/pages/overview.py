@@ -25,6 +25,7 @@ from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.globe import STEP, Sphere
 from qbit_ops.tui.canvas.pages.overview_data import (
+    Attention,
     Disk,
     OverviewData,
     Severity,
@@ -317,28 +318,28 @@ class OverviewPage(Page):
 
     def _entries(self) -> list[_Entry]:
         data, found = self._data, []
-        for section, top, torrents in (
-            ("Needs you", _NEEDS, [one.torrent_hash for one in data.attention]),
-            (
-                "Arriving",
-                _ARRIVING,
-                [one.torrent_hash for one in data.arrivals],
-            ),
+        needs = [partial(self._open_attention, one) for one in data.attention]
+        arriving = [
+            partial(self._open_torrent, one.torrent_hash)
+            for one in data.arrivals
+        ]
+        for section, top, presses in (
+            ("Needs you", _NEEDS, needs),
+            ("Arriving", _ARRIVING, arriving),
         ):
-            for number, torrent_hash in enumerate(torrents):
-                found.append(
-                    _Entry(
-                        section,
-                        top + 2 + 2 * number,
-                        2,
-                        partial(self._open_torrent, torrent_hash),
-                    )
-                )
+            for number, press in enumerate(presses):
+                found.append(_Entry(section, top + 2 + 2 * number, 2, press))
         found.append(_Entry("Library", _LIBRARY, 6, self._open_statistics))
         if data.disks:
             space = partial(self.stage.go_to, "Space")
             found.append(_Entry("Disks", _DISKS, 6, space))
         return found
+
+    def _open_attention(self, attention: Attention) -> None:
+        if attention.tracker:
+            self.stage.go_to("Trackers", attention.tracker)
+        else:
+            self._open_torrent(attention.torrent_hash)
 
     def _open_torrent(self, torrent_hash: str) -> None:
         if torrent_hash:

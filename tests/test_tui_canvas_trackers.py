@@ -121,6 +121,8 @@ def test_the_list_holds_at_every_size(
     for name in ("alpha.example", "bravo.example", "charlie.example"):
         assert name in _row(shell, name, width, height)
     assert "Received" in text and "Ratio" in text
+    for part in ("Details", "One mark per torrent", "Flow"):
+        assert part in text
 
 
 def test_an_arrow_sorts_by_the_next_column(shell: Shell) -> None:
@@ -224,6 +226,54 @@ def test_a_lost_instance_keeps_what_was_read(shell: Shell) -> None:
     wait(shell, 1)
 
     assert "Trackers not read" in screen(shell)
+
+
+def test_the_frame_says_what_happens_to_the_tracker(shell: Shell) -> None:
+    text = screen(shell)
+
+    assert "Not answering for any of 1 torrent." in text
+    assert "× Failing" in text
+
+
+def test_the_frame_marks_each_kind_of_torrent(shell: Shell) -> None:
+    shell.press_key("down")
+
+    text = screen(shell)
+
+    assert "1 of 2 torrents are no longer registered." in text
+    assert "It answers “Unregistered torrent”." in text
+    assert "! Unregistered" in text and "↑ Sending" in text
+
+
+def test_ten_thousand_torrents_of_one_tracker_fit_its_frame() -> None:
+    library = ((ALPHA, _WORKING),) * 10_000
+    shell = shell_with(client_of(library, include_trackers_supported=True))
+
+    text = screen(shell)
+
+    assert "One mark for " in text
+    assert len(text.splitlines()) == 36
+
+
+def test_a_tracker_that_moves_nothing_says_so() -> None:
+    client = client_of(((ALPHA, _WORKING),))
+    client.torrents[0]["upspeed"] = 0
+    shell = shell_with(client)
+
+    assert "Nothing is moving" in screen(shell)
+
+
+def test_needs_you_opens_the_silent_tracker() -> None:
+    shell = shell_with(client_of())
+    shell.press_key("1")
+    wait(shell, 1)
+    screen(shell)
+
+    shell.press_key("down")
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert _under_cursor(shell) == "bravo.example"
 
 
 def test_ten_thousand_torrents_stay_on_one_page() -> None:
