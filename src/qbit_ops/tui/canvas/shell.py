@@ -312,6 +312,8 @@ class Shell:
     def _show(self, number: int) -> None:
         self.stage.close()
         self.page.leave()
+        if number != self.current:
+            self.page.gone()
         self.page.shown = False
         self.current = number
         self.page.shown = True

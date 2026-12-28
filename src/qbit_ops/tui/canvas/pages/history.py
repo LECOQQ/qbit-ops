@@ -96,6 +96,14 @@ class HistoryPage(Page):
         self._marks: Counter[date] = Counter()
         self._shown: tuple[Fact, ...] = ()
         self._lines: tuple[Fact, ...] = ()
+        #: When the facts were last read, for what is new at the next visit.
+        self._read_at: float | None = None
+
+    def gone(self) -> None:
+        """What arrives from here on is new: a fact that came while the
+        page was open, and was not read, stays so."""
+        if self._read_at is not None:
+            self.stage.controller.note_history_visit(self._read_at)
 
     # -- what is shown -------------------------------------------------------
 
@@ -116,9 +124,8 @@ class HistoryPage(Page):
         report = self._report = report_of(history, today)
         library = self.stage.controller.library
         changes = state.changes.value or ()
-        self._facts = facts_of(
-            report, history.state, changes, library, time.time()
-        )
+        now = self._read_at = time.time()
+        self._facts = facts_of(report, history.state, changes, library, now)
         kinds = [fact.kind for fact in self._facts]
         self._counts = [sum(map(kinds.count, view.kinds)) for view in VIEWS]
         self._filter()
@@ -410,6 +417,8 @@ class HistoryPage(Page):
         """The facts, the day written once before the first of its own."""
         palette, listing = frame.palette, self._listing
         large, zones = min(frame.width, 140), []
+        # "new" is said in the first view only.
+        seen = None if self._view else self.stage.state.history_seen
         for row, number in enumerate(listing.shown):
             fact, y = self._lines[number], _FEED + row
             current = number == listing.cursor
@@ -420,7 +429,8 @@ class HistoryPage(Page):
                 here = fact.day == chosen
                 ink = palette.text if here else palette.soft
                 frame.write(2, y, name, ink, bold=here)
-            _draw_line(frame, y, detailed(fact), current, large)
+            new = seen is not None and bool(fact.clock) and fact.at > seen
+            _draw_line(frame, y, detailed(fact), current, large, new)
             zones.append(
                 Zone(
                     0,
@@ -520,9 +530,9 @@ def _day_width(frame: Frame) -> int:
 
 
 def _draw_line(
-    frame: Frame, y: int, fact: Fact, current: bool, large: int
+    frame: Frame, y: int, fact: Fact, current: bool, large: int, new: bool
 ) -> None:
-    """One fact: its time, its sign, its words and its figure."""
+    """One fact: its time, its sign, its words, "new" and its figure."""
     palette = frame.palette
     if not fact.clock:
         frame.write(16, y, fact.text, palette.faint)
@@ -536,9 +546,12 @@ def _draw_line(
     }.get(kind, palette.soft)
     frame.write(23, y, kind.value, sign_ink, bold=True)
     loud = current or fact.kind is Kind.PROBLEM
-    said = clipped(fact.text, large - 29 - width_of(fact.value))
+    room = large - 29 - width_of(fact.value)
+    said = clipped(fact.text, room - (5 if new else 0))
     ink = palette.text if loud else palette.soft
-    frame.write(25, y, said, ink, bold=current)
+    end = frame.write(25, y, said, ink, bold=current)
+    if new:
+        frame.write(end + 2, y, "new", palette.faint)
     ink = palette.soft if current else palette.faint
     frame.write_right(large - 2, y, fact.value, ink)
 

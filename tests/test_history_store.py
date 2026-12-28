@@ -25,6 +25,8 @@ from qbit_ops.history_store import (
     HistoryWrite,
     history_path,
     load_history,
+    note_visit,
+    read_visit,
     recorder_for,
 )
 from qbit_ops.tui_preferences import (
@@ -1084,6 +1086,48 @@ def test_a_file_no_longer_readable_is_said_and_left_as_it_is() -> None:
 
     assert recorder.outcome is HistoryWrite.UNREADABLE
     assert path.read_bytes() == before
+
+
+def _visit() -> Path:
+    return history_path(HOST).with_suffix(".visit")
+
+
+def test_the_visit_of_the_history_is_kept_beside_it() -> None:
+    assert read_visit(HOST) is None
+
+    note_visit(HOST, 1_700_000_000)
+    note_visit(HOST, 1_800_000_000)
+
+    assert read_visit(HOST) == 1_800_000_000
+    assert read_visit("http://other.example") is None
+    assert _visit().stat().st_mode & 0o777 == 0o600 or os.name == "nt"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"soon", b"1.5", b"-1", b"9" * 40, b"\xff\xfe", b"[" * 100_000],
+)
+def test_a_visit_that_is_not_a_time_is_not_known(content: bytes) -> None:
+    _visit().parent.mkdir(parents=True)
+    _visit().write_bytes(content)
+
+    assert read_visit(HOST) is None
+
+
+def test_a_visit_that_cannot_be_kept_stops_nothing(tmp_path: Path) -> None:
+    (tmp_path / "state").write_text("a file where the folder should be")
+
+    note_visit(HOST, 1_800_000_000)
+
+    assert read_visit(HOST) is None
+
+
+def test_no_history_kept_means_no_visit_written() -> None:
+    save_tui_preferences(TuiPreferences(keep_history="off"))
+
+    note_visit(HOST, 1_800_000_000)
+
+    assert not _visit().exists()
 
 
 def _refused(minute: int, number: int) -> LibraryReading:

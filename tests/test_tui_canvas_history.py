@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -577,6 +578,82 @@ def test_refused_torrents_without_a_host_are_named() -> None:
 
     assert fact.text == "2 torrents are no longer registered"
     assert fact.phrase == "example-1.iso, example-2.iso"
+
+
+def _new_lines(shell: Shell) -> list[str]:
+    lines = screen(shell).splitlines()
+    return [line for line in lines if re.search(r" new\b", line)]
+
+
+def _two_arrivals() -> RecordedHistory:
+    return RecordedHistory(
+        events=[_arrived(3, "example-old.iso"), _arrived(1, "example-new.iso")]
+    )
+
+
+def test_a_first_visit_says_nothing_is_new() -> None:
+    shell = _shell(_two_arrivals(), _moved(2))
+
+    assert shell.stage.state.history_seen is None
+    assert _new_lines(shell) == []
+
+
+def test_what_came_after_the_last_visit_is_new_in_the_first_view_only() -> None:
+    shell = _shell(_two_arrivals(), _moved(2))
+    shell.stage.state.history_seen = _at(2, 10)
+
+    (line,) = _new_lines(shell)
+    assert "example-new.iso" in line
+
+    shell.press_key("5")
+    assert len(_new_lines(shell)) == 1, "the same tab again leaves nothing"
+    shell.press_key("tab")
+    assert _new_lines(shell) == []
+
+
+def test_new_leaves_room_for_itself_on_a_long_line() -> None:
+    name = "example-" + "x" * 200
+    shell = _shell(RecordedHistory(events=[_arrived(1, name)]))
+    shell.stage.state.history_seen = _at(2)
+
+    (line,) = _new_lines(shell)
+
+    assert "… " in line
+
+
+def _and_now(history: RecordedHistory, name: str, later: int) -> None:
+    """`name` arrives `later` seconds from now, on a history read again."""
+    at = int(time.time()) + later
+    event = HistoryEvent(at=at, kind="arrived", subject=name)
+    history.events = [*history.events, event]
+
+
+def test_a_fact_read_while_watched_is_not_new_next_time() -> None:
+    history = _two_arrivals()
+    shell = _shell(history)
+    screen(shell)
+    _and_now(history, "example-watched.iso", 0)
+    shell.stage.state.history = Reading(history)
+    screen(shell)
+
+    shell.press_key("1")
+    shell.press_key("5")
+
+    assert _new_lines(shell) == []
+
+
+def test_a_fact_that_came_unread_is_new_next_time() -> None:
+    history = _two_arrivals()
+    shell = _shell(history)
+    screen(shell)
+
+    shell.press_key("1")
+    _and_now(history, "example-unread.iso", 5)
+    shell.stage.state.history = Reading(history)
+    shell.press_key("5")
+
+    (line,) = _new_lines(shell)
+    assert "example-unread.iso" in line
 
 
 def test_an_emptied_library_still_tells_what_happened() -> None:

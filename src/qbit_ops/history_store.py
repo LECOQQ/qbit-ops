@@ -215,6 +215,30 @@ def chosen_keep_history() -> str:
     return load_tui_preferences().keep_history or DEFAULT_KEEP_HISTORY
 
 
+def read_visit(host: str) -> int | None:
+    """When the history of `host` was last looked at, `None` when not
+    known."""
+    try:
+        with history_path(host).with_suffix(".visit").open("rb") as kept:
+            at = int(kept.read(32))
+    except (OSError, ValueError):
+        return None
+    return at if 0 <= at <= 32_503_680_000 else None
+
+
+def note_visit(host: str, at: int) -> None:
+    """Keep when the history of `host` was last looked at, unless no history
+    is kept. A place that cannot be written costs the mark alone."""
+    if chosen_keep_history() == "off":
+        return
+    path = history_path(host).with_suffix(".visit")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_private_text(path, f"{at}\n", temp_prefix=".visit-")
+    except OSError:
+        return
+
+
 def recorder_for(host: str) -> HistoryRecorder:
     """The recorder of the instance at `host`, with the settings chosen.
 

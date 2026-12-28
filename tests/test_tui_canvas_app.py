@@ -25,6 +25,7 @@ from qbit_ops.history_store import (
     HistoryWrite,
     history_path,
     load_history,
+    read_visit,
 )
 from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
 from tests.canvas_exit_probe import LOCAL
@@ -513,6 +514,46 @@ async def test_what_the_trackers_said_waits_for_the_recording_under_way(
 
         await _until(pilot, told)
         await pilot.press("q")
+
+
+async def test_quitting_from_the_history_notes_the_visit_for_the_next_one(
+    own_state: Path,
+) -> None:
+    app = _app(library_client(), refresh_interval=0.05)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: _data_read(app))
+        await pilot.press("5")
+        await _until(pilot, lambda: "History" in _screen(app))
+        assert read_visit(HOST) is None
+        await pilot.press("q")
+    noted = read_visit(HOST)
+    assert noted is not None
+
+    again = _app(library_client(), refresh_interval=0.05)
+    async with again.run_test(size=SIZE) as pilot:
+        await _until(
+            pilot, lambda: again.controller.state.history_seen == noted
+        )
+
+
+async def test_another_instance_notes_the_visit_of_the_one_left(
+    own_state: Path,
+) -> None:
+    other = "http://other.example:8080"
+    app = _app(
+        library_client(),
+        refresh_interval=0.05,
+        connect=lambda name: (library_client, other),
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: _data_read(app))
+        await pilot.press("5")
+        await _until(pilot, lambda: "History" in _screen(app))
+
+        app.show_instance("other")
+
+        assert read_visit(HOST) is not None
+        assert read_visit(other) is None
 
 
 async def test_history_turned_off_writes_nothing(
