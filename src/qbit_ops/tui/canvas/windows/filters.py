@@ -19,7 +19,7 @@ from qbit_core.shared.query import (
     unquoted,
     written,
 )
-from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import host_only
@@ -449,7 +449,7 @@ class FiltersWindow(SheetWindow):
         return (
             *([self.field.hint] if self.field.hint else ()),
             Hint("↑↓", "Move"),
-            Hint("tab", "Section"),
+            Hint(BOTH_TABS, "Section"),
             *([Hint("ctrl r", "Clear All")] if self._page.text else []),
             Hint("enter", "Done"),
             Hint("esc", "Cancel"),
