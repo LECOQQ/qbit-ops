@@ -32,6 +32,7 @@ from qbit_ops.config import (
 from qbit_ops.connecting import Current, Saved, Typed
 from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_ops.tui.canvas.chrome import BOTH_TABS
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance, run_now
@@ -1402,6 +1403,24 @@ def test_the_row_that_adds_names_the_key_it_answers() -> None:
 
     assert window is not None
     assert "+" in {hint.key for hint in window.hints() if hint}
+
+
+@pytest.mark.parametrize(
+    "keys", [("o",), ("o", "o"), ("o", "o", "down", "down"), ("o", "o", "e")]
+)
+def test_the_foot_of_an_instance_window_names_both_tabs(
+    keys: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = Current("https://saved.example", "admin")
+    monkeypatch.setattr(instances, "current_connection", lambda name: saved)
+    shell, _shown, _looked = _listed_shell(*_pair())
+
+    for key in keys:
+        shell.press_key(key)
+
+    window = shell.stage.window
+    assert window is not None
+    assert BOTH_TABS in [hint.key for hint in window.hints() if hint]
 
 
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
