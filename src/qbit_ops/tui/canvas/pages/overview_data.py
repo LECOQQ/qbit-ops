@@ -11,7 +11,7 @@ from qbit_core.features.peers import PeerGroup
 from qbit_core.features.space import DiskFreeSpace
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas.figures import counted, plural
+from qbit_ops.tui.canvas.figures import counted, plural, short_rate
 from qbit_ops.tui.canvas.frame import clipped, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import seconds_left, seeds_of
 from qbit_ops.tui.data import TrackerReading
@@ -111,6 +111,12 @@ FOUND_BY = {
 }
 
 _CLIENT_ROWS = 5
+
+
+def rate_words(rate: int) -> str:
+    """A rate that moves, its number and its unit apart: `3.5 M`."""
+    said = short_rate(rate)
+    return f"{said[:-1]} {said[-1]}"
 
 
 def client_rows(groups: Sequence[PeerGroup]) -> tuple[tuple[str, int], ...]:
