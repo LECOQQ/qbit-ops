@@ -471,7 +471,10 @@ class TrackersPage(Page):
         reading = self.stage.state.trackers.current
         if history is None or history.state is None or reading is None:
             return ""
-        silence = history.state.silent_trackers.get(tracker.figures.identity)
+        host = tracker.figures.identity
+        if not history.state.saw_start(host):
+            return ""
+        silence = history.state.silent_trackers.get(host)
         return silent_since(silence, reading.report.generated_at)
 
     def _draw_detail(

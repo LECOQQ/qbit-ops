@@ -236,6 +236,26 @@ def test_a_hole_in_a_silence_outlives_a_restart() -> None:
     }
 
 
+def test_the_last_answer_of_a_tracker_outlives_a_restart() -> None:
+    def reading(minute: int, answers: bool) -> LibraryReading:
+        return library_reading(
+            [_torrent()],
+            at=NOON + timedelta(minutes=minute),
+            tracker_answers={"one.example": answers},
+        )
+
+    # The second answer reaches the journal, not the file itself.
+    recorder = _recorder()
+    recorder.observe(reading(0, True))
+    recorder.observe(reading(4, True))
+    recorder.close()
+    _recorder().observe(reading(8, False))
+
+    state = load_history(history_path(HOST)).state
+    assert state is not None
+    assert state.saw_start("one.example")
+
+
 def test_a_reading_is_not_written_more_than_once_a_minute() -> None:
     recorder = _recorder()
     path = history_path(HOST)
