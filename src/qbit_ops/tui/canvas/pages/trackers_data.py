@@ -5,9 +5,11 @@ from __future__ import annotations
 import re
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import datetime
 from enum import Enum
 from typing import NamedTuple
 
+from qbit_core.features.history import MIDNIGHT_SLACK_SECONDS, Silence
 from qbit_core.features.tracker_status import TrackerAggregate
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.parsers import format_bytes
@@ -276,11 +278,26 @@ def _rest(announces: Announces) -> str:
     return f"{', '.join(said)}." if said else ""
 
 
+def silent_since(silence: Silence | None, now: datetime) -> str:
+    """`, since 18:20 today`, or nothing unless the history watched the
+    silence all along and up to `now`."""
+    if silence is None or not silence.watched:
+        return ""
+    if now.timestamp() - silence.last > MIDNIGHT_SLACK_SECONDS:
+        return ""
+    began = datetime.fromtimestamp(silence.since).astimezone()
+    ago = (now.astimezone().date() - began.date()).days
+    day = {0: "today", 1: "yesterday"}.get(ago, f"on {began.day} {began:%B}")
+    return f", since {began:%H:%M} {day}"
+
+
 def verdict(
-    tracker: Tracker, library: Mapping[str, TorrentSnapshot]
+    tracker: Tracker,
+    library: Mapping[str, TorrentSnapshot],
+    since: str = "",
 ) -> Verdict:
     """A sentence about every torrent holds only if every address said it,
-    and on a library read whole."""
+    and on a library read whole. `since` is what `silent_since` wrote."""
     figures, announces = tracker.figures, tracker.announces
     count = plural(figures.torrent_count, "torrent")
     condition = tracker.condition
@@ -289,10 +306,10 @@ def verdict(
     rest = _rest(announces)
     if condition is Condition.SILENT:
         advice = "If it has moved, replace it. If it is gone, remove it."
-        phrase = f"Not answering for any of {count}."
+        phrase = f"Not answering for any of {count}{since}."
         if announces.failing != announces.total:
             failed = _fail(announces.failing)
-            phrase = f"Not answering: {failed}, {rest}"
+            phrase = f"Not answering{since}: {failed}, {rest}"
         return Verdict(sign, phrase, advice if tracker.named else "")
     if condition is Condition.FAILING:
         failed = _fail(announces.failing)
