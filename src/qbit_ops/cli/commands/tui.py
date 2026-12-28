@@ -132,7 +132,7 @@ def register(app: typer.Typer) -> None:
             )
 
         if canvas:
-            _run_canvas(client_factory, host, interval)
+            _run_canvas(client_factory, host, interval, needs_setup)
             return
 
         run_tui(
@@ -149,19 +149,19 @@ def register(app: typer.Typer) -> None:
         )
 
 
-def _run_canvas(client_factory: Any, host: str | None, interval: float) -> None:
+def _run_canvas(
+    client_factory: Any,
+    host: str | None,
+    interval: float,
+    needs_setup: bool,
+) -> None:
     from qbit_ops.tui.canvas.app import run_canvas
 
-    if host is None:
-        error_boundary.fail(
-            "The preview reads a connection already set up: run "
-            '"qbit-ops init" first.',
-            ErrorCategory.CONFIGURATION,
-        )
     run_canvas(
         client_factory=client_factory,
         host=host,
         refresh_interval=interval,
         theme=load_tui_preferences().theme,
         keep_theme=lambda name: save_tui_preferences(TuiPreferences(name)),
+        first_run=needs_setup,
     )
