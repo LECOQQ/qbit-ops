@@ -6,6 +6,7 @@ import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -123,6 +124,47 @@ def test_no_secret_is_anywhere_in_the_whole_directory() -> None:
     assert b"one.example" in written
     for secret in (PASSKEY, "UNMISTAKABLE", "announce", PEER, "://"):
         assert secret.encode() not in written
+
+
+@pytest.mark.parametrize("listing", ["magnet_uri", "tracker", "trackers"])
+@pytest.mark.parametrize(
+    ("announce", "kept"),
+    [
+        (f"https://{PASSKEY}@one.example/announce", ("one.example",)),
+        (f"udp://one.example:80/{PASSKEY}", ("one.example:80",)),
+        (f"https://[2001:db8::1]:8080/{PASSKEY}", ("2001:db8::1:8080",)),
+        (f"https://one_two.example/a?x={PASSKEY}", ("one_two.example",)),
+        (f"https://one.example:{PASSKEY}/announce", ()),
+        (f"https://one.example;{PASSKEY}", ()),
+        (f"https://one.example\\{PASSKEY}", ()),
+        (PASSKEY, ()),
+        (f"{PASSKEY}/announce", ()),
+        (f"one.example/{PASSKEY}", ()),
+    ],
+)
+def test_only_the_host_of_an_announce_url_reaches_the_file(
+    listing: str, announce: str, kept: tuple[str, ...]
+) -> None:
+    fields: dict[str, Any] = {
+        "magnet_uri": {
+            "magnet_uri": f"magnet:?xt=urn:btih:0&tr={quote(announce, safe='')}"
+        },
+        "tracker": {"tracker": announce, "trackers_count": 1},
+        "trackers": {"trackers": [{"url": announce, "status": 2}]},
+    }[listing]
+    recorder = _recorder()
+    for minute in range(2):
+        recorder.observe(
+            _read(
+                NOON + timedelta(minutes=minute),
+                _torrent(uploaded=minute, **fields),
+            )
+        )
+
+    path = history_path(HOST)
+    assert b"unmistakable" not in path.read_bytes().lower()
+    (counter,) = load_history(path).state.counters.values()
+    assert counter.trackers == kept
 
 
 def test_the_trackers_known_outlive_a_restart() -> None:

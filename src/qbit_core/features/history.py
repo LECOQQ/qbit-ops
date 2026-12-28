@@ -11,6 +11,7 @@ Otherwise it happened while nothing was read and belongs to no day.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
@@ -573,7 +574,7 @@ def library_reading(
             every_tracker = True
             if are_unregistered(get_safe_tracker_details(endpoints)):
                 unregistered.add(snapshot.hash)
-        hosts = {tracker_host_or_none(url) for url in urls if url}
+        hosts = {_announce_host(url) for url in urls if url}
         added = snapshot.added_at
         torrents.append(
             TorrentReading(
@@ -594,6 +595,14 @@ def library_reading(
         tracker_answers=answers,
         unregistered=frozenset(unregistered) if detailed else None,
     )
+
+
+def _announce_host(url: str) -> str | None:
+    """The host of an announce URL, unless what stands for it could be
+    anything else: without a scheme, or badly cut, that can be a passkey.
+    """
+    host = tracker_host_or_none(url) if "://" in url else None
+    return host if host and re.fullmatch(r"[\w.:-]+", host) else None
 
 
 def _announce_urls(item: Any) -> tuple[list[str], bool]:
