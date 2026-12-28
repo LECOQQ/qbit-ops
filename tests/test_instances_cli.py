@@ -262,6 +262,49 @@ def test_a_hash_list_is_refused_over_several_instances(
     assert servers.asked == []
 
 
+def test_a_passkey_piped_once_serves_every_instance(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    old = "https://tracker.example/announce?passkey=UNMISTAKABLE-OLD-KEY"
+    for server in (servers.main, servers.box):
+        server.trackers_by_hash = {_SHARED: [{"url": old}]}
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace-passkey", "--passkey-stdin", "--instance", "all"]
+        + ["--tracker", "https://tracker.example/announce?passkey={passkey}"]
+        + ["--no-dry-run", "--yes"],
+        input="UNMISTAKABLE-NEW-KEY\n",
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    for server in (servers.main, servers.box):
+        assert [
+            new.endswith("UNMISTAKABLE-NEW-KEY")
+            for _, _, new in server.edited_trackers
+        ] == [True]
+    assert "UNMISTAKABLE" not in result.output
+
+
+def test_a_tracker_removal_is_listed_once_per_instance(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    servers.box.torrents[0]["hash"] = "b" * 40
+    url = "https://gone.example/announce"
+    servers.main.trackers_by_hash = {_SHARED: [{"url": url}]}
+    servers.box.trackers_by_hash = {"b" * 40: [{"url": url}]}
+
+    result = runner.invoke(
+        app,
+        ["trackers", "remove", "--tracker", url, "--verbose"]
+        + ["--instance", "all", "--no-dry-run", "--yes"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert servers.main.removed_trackers == [(_SHARED, [url])]
+    assert servers.box.removed_trackers == [("b" * 40, [url])]
+
+
 def test_one_of_a_list_is_named_in_the_preview_and_the_result(
     runner: CliRunner, servers: _Servers
 ) -> None:

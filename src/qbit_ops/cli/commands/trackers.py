@@ -3,6 +3,7 @@
 import sys
 from dataclasses import replace as replace_dataclass_fields
 from enum import StrEnum
+from functools import partial
 from typing import Annotated
 
 import typer
@@ -35,7 +36,7 @@ from qbit_core.features.trackers import (
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.sorting import SortDirection
-from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import (
     exit_if_no_targeted_matches,
     inspect_selection,
@@ -161,6 +162,7 @@ class TrackerMatchModeOption(StrEnum):
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def add_if_present(
     source: Annotated[
         str,
@@ -289,11 +291,15 @@ def add_if_present(
         assume_yes=assume_yes,
         stdin_taken_by=_PASSKEY_ON_STDIN if passkey_stdin else None,
     )
-    target = resolve_tracker_target(
-        target,
-        passkey_stdin=passkey_stdin,
-        dry_run=dry_run,
-        assume_yes=assume_yes,
+    target = fleet.once(
+        "target",
+        partial(
+            resolve_tracker_target,
+            target,
+            passkey_stdin=passkey_stdin,
+            dry_run=dry_run,
+            assume_yes=assume_yes,
+        ),
     )
 
     try:
@@ -372,11 +378,12 @@ def add_if_present(
         except RuntimeError as error:
             error_boundary.fail(cli_message(error))
 
-    applied = run_mutation(
+    run_mutation(
         operation=MutationOperation.TRACKERS_ADD_IF_PRESENT,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched_source,
+        targets=len(plan.changes),
         has_changes=bool(plan.changes),
         apply_fn=_apply,
         record=(client, plan),
@@ -384,10 +391,17 @@ def add_if_present(
             plan, status=status
         ),
         confirmation_message=rendering.addition_confirmation_message(plan),
+        then=(
+            (
+                lambda applied: rendering.print_addition_details(
+                    plan, applied=applied
+                )
+            )
+            if verbose
+            else None
+        ),
     )
 
-    if verbose:
-        rendering.print_addition_details(plan, applied=applied)
     exit_if_no_targeted_matches(plan.matched_source)
 
 
@@ -859,6 +873,7 @@ def inspect_tracker_usage(
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def replace(
     source: Annotated[
         str,
@@ -1071,11 +1086,12 @@ def replace(
         except RuntimeError as error:
             error_boundary.fail(cli_message(error))
 
-    applied = run_mutation(
+    run_mutation(
         operation=MutationOperation.TRACKERS_REPLACE,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched_source,
+        targets=len(plan.changes),
         has_changes=bool(plan.changes),
         apply_fn=_apply,
         record=(client, plan),
@@ -1086,10 +1102,17 @@ def replace(
         details=lambda applied: rendering.print_replacement_key_warning(
             plan, applied=applied
         ),
+        then=(
+            (
+                lambda applied: rendering.print_replacement_details(
+                    plan, applied=applied
+                )
+            )
+            if verbose
+            else None
+        ),
     )
 
-    if verbose:
-        rendering.print_replacement_details(plan, applied=applied)
     exit_if_no_targeted_matches(plan.matched_source)
 
 
@@ -1184,6 +1207,7 @@ def _read_new_passkey(*, passkey_stdin: bool) -> str:
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def replace_tracker_passkey_command(
     tracker: Annotated[
         str | None,
@@ -1305,11 +1329,15 @@ def replace_tracker_passkey_command(
 
     old_passkey = ""
     if tracker is None:
-        old_passkey, new_passkey = _read_passkey_pair(
-            passkey_stdin=passkey_stdin
+        old_passkey, new_passkey = fleet.once(
+            "passkeys",
+            partial(_read_passkey_pair, passkey_stdin=passkey_stdin),
         )
     else:
-        new_passkey = _read_new_passkey(passkey_stdin=passkey_stdin)
+        new_passkey = fleet.once(
+            "new passkey",
+            partial(_read_new_passkey, passkey_stdin=passkey_stdin),
+        )
 
     try:
         filters = build_filter_from_options(
@@ -1390,11 +1418,12 @@ def replace_tracker_passkey_command(
             rendering.print_warning(str(interrupt))
             raise
 
-    applied = run_mutation(
+    run_mutation(
         operation=MutationOperation.TRACKERS_REPLACE_PASSKEY,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched_source,
+        targets=len(plan.changes),
         has_changes=bool(plan.changes),
         apply_fn=_apply,
         record=(client, plan),
@@ -1402,10 +1431,17 @@ def replace_tracker_passkey_command(
             plan, status=status
         ),
         confirmation_message=rendering.passkey_confirmation_message(plan),
+        then=(
+            (
+                lambda applied: rendering.print_passkey_details(
+                    plan, applied=applied
+                )
+            )
+            if verbose
+            else None
+        ),
     )
 
-    if verbose:
-        rendering.print_passkey_details(plan, applied=applied)
     exit_if_no_targeted_matches(plan.matched_source)
 
 
@@ -1465,6 +1501,7 @@ def export_trackers(
     )
 )
 @error_boundary.catch_internal_errors
+@fleet.changes_several
 def remove(
     tracker: Annotated[
         str,
@@ -1602,11 +1639,12 @@ def remove(
         except RuntimeError as error:
             error_boundary.fail(cli_message(error))
 
-    applied = run_mutation(
+    run_mutation(
         operation=MutationOperation.TRACKERS_REMOVE,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched_tracker,
+        targets=len(plan.changes),
         has_changes=bool(plan.changes),
         apply_fn=_apply,
         record=(client, plan),
@@ -1614,8 +1652,15 @@ def remove(
             plan, status=status
         ),
         confirmation_message=rendering.removal_confirmation_message(plan),
+        then=(
+            (
+                lambda applied: rendering.print_removal_details(
+                    plan, applied=applied
+                )
+            )
+            if verbose
+            else None
+        ),
     )
 
-    if verbose:
-        rendering.print_removal_details(plan, applied=applied)
     exit_if_no_targeted_matches(plan.matched_tracker)

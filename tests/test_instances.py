@@ -501,6 +501,9 @@ _SEVERAL = {
         "tag remove",
         "throttle",
     )
+} | {
+    ("trackers", verb)
+    for verb in ("add-if-present", "remove", "replace", "replace-passkey")
 }
 
 
