@@ -341,10 +341,10 @@ def known_values(
 def suggestions(
     text: str,
     known: Mapping[str, Sequence[str]],
-    count: Callable[[str], int | None],
+    count: Callable[[Sequence[str]], Sequence[int | None]],
 ) -> tuple[Suggestion, ...]:
     """What `tab` can write: the keys, then the values of the key typed.
-    `count` says how many torrents a filter keeps, `None` when unread."""
+    `count` says how many torrents each filter keeps, `None` when unread."""
     found = tokens(text)
     last = found[-1].text if found and text.endswith(found[-1].text) else ""
     kept = text[: len(text) - len(last)]
@@ -369,10 +369,10 @@ def suggestions(
         choices = (*choices[after:], *choices[:after])
     else:
         choices = [one for one in choices if one.casefold().startswith(value)]
+    offered = tuple(choices[:_SUGGESTIONS])
+    taken = [sign + written(name, choice) for choice in offered]
     made = []
-    for choice in choices[:_SUGGESTIONS]:
-        token = sign + written(name, choice)
-        total = count(token)
+    for choice, token, total in zip(offered, taken, count(taken), strict=True):
         note = "not read yet" if total is None else plural(total, "torrent")
         made.append(Suggestion(choice, note, kept + token))
     return tuple(made)
