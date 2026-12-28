@@ -78,6 +78,8 @@ class Shell:
         run: Callable[..., bool] = run_now,
         refresh: Callable[[], None] = lambda: None,
         leaving: Callable[[], bool] = lambda: False,
+        read: Callable[..., bool] = run_now,
+        copy: Callable[[str], bool] = lambda text: False,
     ) -> None:
         self.stage = Stage(
             controller=controller,
@@ -88,6 +90,8 @@ class Shell:
             run=run,
             refresh=refresh,
             leaving=leaving,
+            read=read,
+            copy=copy,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),

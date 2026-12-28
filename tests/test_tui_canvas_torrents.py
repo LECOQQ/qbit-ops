@@ -8,6 +8,7 @@ import pytest
 
 from qbit_core.shared.sorting import TorrentSortField
 from qbit_core.shared.torrent_states import build_torrent_snapshot
+from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.listing import Listing
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.torrents_data import (
@@ -22,6 +23,7 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
 )
 from qbit_ops.tui.canvas.shell import Shell
 from tests.canvas_library import (
+    HOST,
     library_client,
     read_again,
     screen,
@@ -455,7 +457,7 @@ def test_what_a_search_hides_stays_selected_and_is_counted(
     shell.press_key("enter")
 
     assert _marked(shell) == [6]
-    assert "2 selected (1 not shown)" in screen(shell)
+    assert "2 selected  (1 not shown)" in screen(shell)
 
     shell.press_key("/")
     shell.press_key("escape")
@@ -472,11 +474,11 @@ def test_select_all_takes_what_is_shown_and_leaves_what_is_hidden(
 
     shell.press_key("ctrl+a")
     assert _marked(shell) == [1]
-    assert "2 selected (1 not shown)" in screen(shell)
+    assert "2 selected  (1 not shown)" in screen(shell)
 
     shell.press_key("ctrl+a")
     assert _marked(shell) == []
-    assert "1 selected (1 not shown)" in screen(shell)
+    assert "1 selected  (1 not shown)" in screen(shell)
 
     shell.press_key("ctrl+d")
     assert _page(shell).selected == set()
@@ -537,6 +539,205 @@ def test_a_selection_does_not_follow_to_another_instance(
 
     assert _page(shell).selected == set()
     assert "selected" not in screen(shell)
+
+
+# -- the detail --------------------------------------------------------------
+
+
+def _tracked(host: str, status: int = 2) -> list[dict[str, Any]]:
+    url = f"https://{host}/UNMISTAKABLE-passkey/announce"
+    return [{"url": url, "status": status, "msg": "UNMISTAKABLE-message"}]
+
+
+def _opened(client: FakeQbitClient) -> Shell:
+    """The detail of example-6, the torrent the list opens on."""
+    client.trackers_by_hash = {
+        torrent(6)["hash"]: _tracked("first.example.org", status=4),
+        torrent(5)["hash"]: _tracked("second.example.org"),
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    shell.press_key("enter")
+    return shell
+
+
+def test_the_detail_opens_beside_the_list(client: FakeQbitClient) -> None:
+    shell = _opened(client)
+
+    said = screen(shell)
+    assert torrent(6)["hash"][:16] in said
+    assert "× first.example.org" in said
+    assert "UNMISTAKABLE" not in said
+    assert _under_cursor(shell) == 6
+    assert len(_listed(shell)) == 7
+
+    shell.press_key("enter")
+    assert torrent(6)["hash"][:16] not in screen(shell)
+
+
+def test_the_detail_follows_the_cursor(client: FakeQbitClient) -> None:
+    shell = _opened(client)
+
+    shell.press_key("down")
+    wait(shell, 0.1)
+
+    said = screen(shell)
+    assert torrent(5)["hash"][:16] in said
+    assert "second.example.org" in said
+    assert "first.example.org" not in said
+
+
+def test_the_detail_is_read_again_only_when_asked(
+    client: FakeQbitClient,
+) -> None:
+    shell = _opened(client)
+    client.trackers_by_hash[torrent(6)["hash"]] = _tracked("new.example.org")
+
+    wait(shell, 5)
+    assert "first.example.org" in screen(shell)
+
+    shell.press_key("r")
+    assert "new.example.org" in screen(shell)
+
+
+def test_a_read_that_fails_keeps_what_was_read(
+    client: FakeQbitClient,
+) -> None:
+    shell = _opened(client)
+    client.tracker_error_hashes = {torrent(6)["hash"]}
+
+    shell.press_key("r")
+
+    detail = _page(shell)._detail
+    assert detail is not None and detail.failed
+    assert "first.example.org" in screen(shell)
+
+
+def test_a_read_that_cannot_start_is_asked_again(
+    client: FakeQbitClient,
+) -> None:
+    """The one before it is still under way."""
+    busy = [True]
+
+    def read(work: Any, done: Any) -> bool:
+        if busy[0]:
+            return False
+        done(work(), None)
+        return True
+
+    shell = _opened(client)
+    shell.stage.read = read
+    shell.press_key("enter")
+    shell.press_key("enter")
+    wait(shell, 0.1)
+    assert "first.example.org" not in screen(shell)
+
+    busy[0] = False
+    wait(shell, 0.1)
+
+    assert "first.example.org" in screen(shell)
+
+
+def test_the_detail_says_who_else_uses_the_files() -> None:
+    where = {"content_path": "/data/one.iso", "save_path": "/data"}
+    client = library_client(
+        torrents=[torrent(1, added_on=2, **where), torrent(2, **where)]
+    )
+    shell = shell_on(client)
+    shell.press_key("2")
+
+    shell.press_key("enter")
+
+    assert "files with example-" in screen(shell)
+
+
+def test_escape_closes_the_detail_before_the_selection(
+    client: FakeQbitClient,
+) -> None:
+    shell = _opened(client)
+    shell.press_key("space")
+
+    shell.press_key("escape")
+    assert not _page(shell).opened
+    assert _page(shell).selected
+
+    shell.press_key("escape")
+    assert not _page(shell).selected
+
+
+def test_the_detail_closes_on_another_instance(
+    client: FakeQbitClient,
+) -> None:
+    shell = _opened(client)
+
+    shell.stage.controller.reset_connection("elsewhere")
+    wait(shell, 1)
+    read_again(shell)
+    wait(shell, 1)
+
+    assert not _page(shell).opened
+    assert "example.org" not in screen(shell)
+
+
+@pytest.mark.parametrize(
+    ("keys", "copied"), [((), (6,)), (("space", "space"), (5, 6))]
+)
+def test_the_hashes_are_copied_one_per_line(
+    client: FakeQbitClient, keys: tuple[str, ...], copied: tuple[int, ...]
+) -> None:
+    held: list[str] = []
+    shell = shell_on(client, copy=lambda text: held.append(text) is None)
+    shell.press_key("2")
+    for key in (*keys, "h"):
+        shell.press_key(key)
+
+    assert held == ["\n".join(torrent(number)["hash"] for number in copied)]
+    assert shell.stage.notice is not None
+    assert shell.stage.notice.good
+
+
+def test_a_copy_nobody_confirms_shows_the_hash(shell: Shell) -> None:
+    shell.press_key("h")
+
+    notice = shell.stage.notice
+    assert notice is not None and not notice.good
+    assert torrent(6)["hash"] in screen(shell)
+
+
+async def test_the_terminal_reads_the_detail_and_takes_the_hash(
+    client: FakeQbitClient,
+) -> None:
+    """What the image asks for, through the application and its workers."""
+    wanted, held = torrent(6)["hash"], []
+    client.trackers_by_hash = {wanted: _tracked("first.example.org")}
+    app = CanvasApp(
+        client_factory=lambda: client,
+        host=HOST,
+        refresh_interval=60,
+        system_copy=lambda text: held.append(text) is None,
+    )
+
+    def said() -> str:
+        rows = range(app.size.height)
+        return "\n".join(app.canvas.render_line(row).text for row in rows)
+
+    async with app.run_test(size=(120, 36)) as pilot:
+
+        async def until(text: str) -> None:
+            for _ in range(200):
+                if text in said():
+                    return
+                await pilot.pause(0.02)
+            raise AssertionError(f"never shown: {text}")
+
+        await pilot.press("2")
+        await until("example-6.iso")
+        await pilot.press("enter")
+        await until("first.example.org")
+        await pilot.press("h")
+
+        assert held == [wanted]
+        assert app.clipboard == wanted
 
 
 # -- what is said of a torrent -----------------------------------------------

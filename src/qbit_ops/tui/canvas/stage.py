@@ -65,6 +65,11 @@ class Stage:
     run: Callable[..., bool] = run_now
     """`run(work, done)` does what may take time, away from the image, then
     calls `done(result, error)`. `False`: busy with another, nothing done."""
+    read: Callable[..., bool] = run_now
+    """Like `run`, for what a page reads for itself: apart, so that a
+    window is never kept waiting by it."""
+    copy: Callable[[str], bool] = lambda text: False
+    """Put text on the clipboard. `True` when that is confirmed."""
     refresh: Callable[[], None] = lambda: None
     """Read the library again, without waiting for the next time."""
     leaving: Callable[[], bool] = lambda: False
