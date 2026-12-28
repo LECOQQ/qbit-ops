@@ -56,6 +56,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
     shown_facts,
     sums_of,
     totals_of,
+    wrapped,
 )
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
@@ -810,6 +811,27 @@ def test_the_entry_is_read_again_when_u_is_pressed(why: str) -> None:
     assert "enter Undo" not in image.split("\n")[-1]
     _press(shell, "enter")
     assert client.set_categories == []
+
+
+@pytest.mark.usefixtures("journal")
+def test_the_frame_says_a_long_phrase_whole_at_the_smallest_width() -> None:
+    client = _removed_a_keyed_tracker()
+    [entry] = read_changes(instance_key(client))
+    assert entry.record is not None
+    note = " ".join(entry.record.kept)
+    shell = _on_the_history(client)
+
+    rows = screen(shell).split("\n")[-7:-3]
+
+    # The columns left of the day under the cursor.
+    assert note in " ".join(" ".join(row[2:78] for row in rows).split())
+    assert "Torrents" in rows[2]
+
+
+def test_a_first_row_shorter_than_the_others_gives_up_a_word() -> None:
+    assert wrapped("abcdef gh", 8, first=3) == ["", "abcdef", "gh"]
+    assert wrapped("ab cdef gh", 8, first=3) == ["ab", "cdef gh"]
+    assert wrapped("abcdefghijk", 8, first=3) == ["abc", "defghijk"]
 
 
 def _in_window(image: str) -> str:
