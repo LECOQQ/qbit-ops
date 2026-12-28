@@ -171,7 +171,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         VALUE_KINDS ChangeRecord LeftUnchanged RecordedTorrent UndoPlan
         ValueChange apply_undo describe_change describe_undo foretold_notes
         irreversible_reason is_recordable_text is_recordable_tracker
-        keep_applied plan_undo
+        keep_applied plan_undo forget_uncreated shown_name
     """,
     "qbit_core.features.unregistered": """
         KNOWN_UNREGISTERED_MESSAGES UnregisteredMessage are_unregistered
@@ -213,7 +213,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         parse_seed_count parse_size
     """,
     "qbit_core.shared.private_file": """
-        private_mode_note write_private_text
+        private_mode_note write_private_text close_to_others
     """,
     "qbit_core.shared.search": """
         SearchHit SearchMode SearchResults search_snapshots
