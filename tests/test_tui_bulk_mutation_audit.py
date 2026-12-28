@@ -865,8 +865,8 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
     function that does not exist yet would be invisible to it. This
     checks the *shape* of every imported name instead -- anything that
     looks like a planner or an applier must be one of the sanctioned
-    functions: the bulk pair, the pair that adds a torrent, and in
-    `tui/state.py` alone the tracker changes.
+    functions: the bulk pair, the pair that adds a torrent, the pair that
+    undoes a change, and in `tui/state.py` alone the tracker changes.
     `inspected` is asserted non-zero so a module filter that stops
     matching anything cannot pass this vacuously."""
     allowed = {
@@ -874,6 +874,8 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
         "qbit_core.features.torrents.build_bulk_action_plan_from_snapshot",
         "qbit_core.features.torrent_import.apply_torrent_add",
         "qbit_core.features.torrent_import.plan_torrent_add",
+        "qbit_core.features.undo.apply_undo",
+        "qbit_core.features.undo.plan_undo",
     }
     state = Path(qbit_ops.tui.__file__).parent / "state.py"
     allowed_in_state = {

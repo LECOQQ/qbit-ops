@@ -105,7 +105,12 @@ from qbit_core.features.trackers import (
     plan_tracker_replacement,
     sanitize_tracker_text,
 )
-from qbit_core.features.undo import irreversible_reason
+from qbit_core.features.undo import (
+    UndoPlan,
+    apply_undo,
+    irreversible_reason,
+    plan_undo,
+)
 from qbit_core.qbit.client import (
     failure_text,
     is_refused_login,
@@ -142,7 +147,10 @@ from qbit_ops.changes_store import (
     JournalEntry,
     foretold,
     instance_key,
+    mark_undone,
     record_and_apply,
+    refusal,
+    reread,
 )
 from qbit_ops.config import ConfigError, describe_config_error
 from qbit_ops.history_store import (
@@ -828,6 +836,27 @@ class FreshTrackerPlan:
             other.plan.changes,
             other.bare,
         )
+
+
+@dataclass(frozen=True)
+class FreshUndoPlan:
+    """What undoing one change would put back, and the client it was read
+    from."""
+
+    entry: JournalEntry
+    plan: UndoPlan
+    client_identity: int
+
+
+@dataclass(frozen=True)
+class UndoOutcome:
+    """What an undo sent, or `changed` when nothing was: the instance or
+    the journal no longer read as previewed."""
+
+    changed: bool = False
+    warnings: tuple[str, ...] = ()
+    #: The journal as it stands after the undo.
+    changes: tuple[JournalEntry, ...] = ()
 
 
 class _AbandonedReadError(Exception):
@@ -1944,7 +1973,9 @@ class TuiController:
         except _AbandonedReadError:
             return None
 
-    def lists_client_of(self, fresh: FreshAddPlan | FreshTrackerPlan) -> bool:
+    def lists_client_of(
+        self, fresh: FreshAddPlan | FreshTrackerPlan | FreshUndoPlan
+    ) -> bool:
         """Whether the listing on screen and `fresh` share one client."""
         return fresh.client_identity == self._listed_client_identity
 
@@ -2047,6 +2078,69 @@ class TuiController:
                     still_wanted=still_wanted,
                 )
                 return (True, fresh) if sent else None
+        except _AbandonedReadError:
+            return None
+
+    # -- undoing a change -----------------------------------------------------
+
+    def collect_undo_plan(self, entry: JournalEntry) -> FreshUndoPlan | str:
+        """What undoing `entry` would put back now, or why it cannot be
+        undone from this instance. Blocking, no mutation."""
+        with self._remote_operation() as client:
+            current = reread(entry)
+            reason = refusal(current, instance_key(client))
+            if reason is None and current.undone_at is not None:
+                reason = "Already undone."
+            if reason is not None:
+                return reason
+            assert current.record is not None
+            plan = plan_undo(client, current.record)
+            return FreshUndoPlan(current, plan, self._client_identity)
+
+    def apply_undo_plan(
+        self,
+        fresh: FreshUndoPlan,
+        *,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> UndoOutcome | None:
+        """Put back what `fresh` shows. Blocking, worker threads only.
+
+        `None`, and nothing sent, once `still_wanted` says no, or when the
+        plan, the listing on screen and this call do not share one client.
+        """
+        entry, record = fresh.entry, fresh.entry.record
+        assert record is not None
+        warnings: list[str] = []
+        try:
+            with self._remote_operation(still_wanted) as client:
+                if (
+                    self._client_identity != fresh.client_identity
+                    or not self.lists_client_of(fresh)
+                ):
+                    return None
+                current = reread(entry)
+                if (
+                    current.record != record
+                    or current.undone_at is not None
+                    or plan_undo(client, record) != fresh.plan
+                ):
+                    return UndoOutcome(changed=True)
+                record_and_apply(
+                    client,
+                    MutationOperation.UNDO,
+                    fresh.plan,
+                    partial(apply_undo, client, fresh.plan),
+                    warn=warnings.append,
+                )
+                mark_undone(
+                    entry,
+                    warnings.append,
+                    some_left=bool(fresh.plan.left or fresh.plan.gone),
+                )
+                return UndoOutcome(
+                    warnings=tuple(warnings),
+                    changes=read_changes(instance_key(client)),
+                )
         except _AbandonedReadError:
             return None
 
