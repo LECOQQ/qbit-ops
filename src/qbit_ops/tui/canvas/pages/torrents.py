@@ -919,7 +919,8 @@ class TorrentsPage(Page):
 
     def aimed(self) -> tuple[str, ...]:
         """What an action is about: the selection, in the order of the
-        library, else the torrent under the cursor."""
+        library, else the torrent under the cursor. Actions read it here:
+        `controller.state.selected_hashes` stays empty in the canvas."""
         if self.selected:
             return tuple(key for key in self._library if key in self.selected)
         current = self._listing.current
