@@ -1,7 +1,7 @@
 """Who the library exchanges with: by country, client software or source.
 
-A peer is reduced to its country, software name, source and rates as it is
-read: no address or port is kept, so none can be shown or written.
+A peer is reduced to its country, software name, source, progress and rates
+as it is read: no address or port is kept, so none can be shown or written.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import cached_property
 from typing import Any
 
 from qbit_core.features.stats import _resolve_selection, validate_stats_request
@@ -26,6 +27,7 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 
 __all__ = [
     "MAX_PEER_LOOKUPS",
+    "ConnectedPeer",
     "CountryTraffic",
     "PeerBreakdown",
     "PeerGroup",
@@ -52,6 +54,23 @@ _CLIENT_NAME_LENGTH = 40
 
 
 @dataclass(frozen=True)
+class ConnectedPeer:
+    """One connected peer, with nothing that could tell its address.
+
+    `client` and `source` are `""` when not known, `progress` (0 to 1) is
+    `None`. Rates are in bytes per second.
+    """
+
+    torrent_hash: str
+    country: str
+    client: str
+    source: str
+    progress: float | None
+    upload_rate: int
+    download_rate: int
+
+
+@dataclass(frozen=True)
 class TorrentTraffic:
     """What one torrent exchanges with one country, in bytes per second."""
 
@@ -60,7 +79,7 @@ class TorrentTraffic:
     peers: int
     upload_rate: int
     download_rate: int
-    clients: tuple[PeerGroup, ...] = ()
+    connected: tuple[ConnectedPeer, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -76,21 +95,29 @@ class CountryTraffic:
     download_rate: int
     torrents: tuple[TorrentTraffic, ...]
 
-    @property
+    @cached_property
+    def connected(self) -> tuple[ConnectedPeer, ...]:
+        """Its peers, the fastest first."""
+        peers = (
+            peer for torrent in self.torrents for peer in torrent.connected
+        )
+        return tuple(sorted(peers, key=_fastest_first))
+
+    @cached_property
     def clients(self) -> tuple[PeerGroup, ...]:
-        """Its peers by client software, the busiest first and those whose
-        software is not known (`""`) last."""
-        totals: dict[str, list[int]] = {}
-        for torrent in self.torrents:
-            for group in torrent.clients:
-                total = totals.setdefault(group.name, [0, 0, 0, 0])
-                total[0] += group.peers
-                total[1] += group.torrents
-                total[2] += group.upload_rate
-                total[3] += group.download_rate
-        groups = (PeerGroup(name, *total) for name, total in totals.items())
+        """Its peers by client software, the most numerous first."""
+        return self._counted(PeerGrouping.client)
+
+    @cached_property
+    def sources(self) -> tuple[PeerGroup, ...]:
+        """Its peers by the way they were found, the most numerous first."""
+        return self._counted(PeerGrouping.source)
+
+    def _counted(self, by: PeerGrouping) -> tuple[PeerGroup, ...]:
+        named, unknown = _group(self.connected, by)
+        groups = named if unknown is None else (*named, unknown)
         return tuple(
-            sorted(groups, key=lambda group: (not group.name, *_rank(group)))
+            sorted(groups, key=lambda group: (-group.peers, group.name))
         )
 
 
@@ -156,15 +183,6 @@ class PeerBreakdown:
         return sum(group.peers for group in self.groups) + unknown
 
 
-@dataclass(frozen=True)
-class _Peer:
-    country: str
-    client: str
-    source: str
-    upload_rate: int
-    download_rate: int
-
-
 def torrents_worth_reading(
     snapshots: Iterable[TorrentSnapshot], *, limit: int = MAX_TORRENTS_READ
 ) -> tuple[str, ...]:
@@ -201,28 +219,41 @@ def read_torrent_traffic(
     answer = _read_peers(client, torrent_hash)
     if answer is None:
         return ()
-    by_country: dict[str, list[tuple[str, _Peer]]] = {}
-    for peer in answer[1]:
-        by_country.setdefault(peer.country, []).append((torrent_hash, peer))
-    readings = []
-    for country, peers in by_country.items():
-        named, unknown = _group(peers, PeerGrouping.client)
-        readings.append(
-            TorrentTraffic(
-                torrent_hash,
-                country,
-                len(peers),
-                sum(peer.upload_rate for _, peer in peers),
-                sum(peer.download_rate for _, peer in peers),
-                named if unknown is None else (*named, unknown),
-            )
+    by_country: dict[str, list[ConnectedPeer]] = {}
+    # qBittorrent orders its answer by address: that order is not kept.
+    for peer in sorted(answer[1], key=_fastest_first):
+        by_country.setdefault(peer.country, []).append(peer)
+    return tuple(
+        TorrentTraffic(
+            torrent_hash,
+            country,
+            len(peers),
+            sum(peer.upload_rate for peer in peers),
+            sum(peer.download_rate for peer in peers),
+            tuple(peers),
         )
-    return tuple(readings)
+        for country, peers in by_country.items()
+    )
+
+
+def _fastest_first(peer: ConnectedPeer) -> tuple[Any, ...]:
+    """A total order over what is kept of a peer: two that tie are the same
+    line, so none moves from one reading to the next for its place in the
+    answer."""
+    return (
+        -peer.upload_rate - peer.download_rate,
+        peer.torrent_hash,
+        peer.client,
+        peer.source,
+        -peer.upload_rate,
+        peer.progress is None,
+        peer.progress or 0.0,
+    )
 
 
 def _read_peers(
     client: QbitPeerReader, torrent_hash: str
-) -> tuple[bool | None, tuple[_Peer, ...]] | None:
+) -> tuple[bool | None, tuple[ConnectedPeer, ...]] | None:
     """Whether countries are resolved, and the peers; `None` once gone."""
     try:
         answer = client.sync_torrent_peers(torrent_hash=torrent_hash)
@@ -238,16 +269,26 @@ def _read_peers(
     return (
         resolved if isinstance(resolved, bool) else None,
         tuple(
-            _Peer(
+            ConnectedPeer(
+                torrent_hash=torrent_hash,
                 country=_country_code(peer),
                 client=_client_software(peer),
                 source=_source(peer),
+                progress=_progress(peer),
                 upload_rate=max(0, get_field_as_int(peer, "up_speed")),
                 download_rate=max(0, get_field_as_int(peer, "dl_speed")),
             )
             for peer in peers.values()
         ),
     )
+
+
+def _progress(peer: Any) -> float | None:
+    """The share of the torrent the peer holds, `None` unless it says one."""
+    value = get_field(peer, "progress", None)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if 0 <= value <= 1 else None
 
 
 def _country_code(peer: Any) -> str:
@@ -281,8 +322,9 @@ def _client_software(peer: Any) -> str:
     return name
 
 
-# qBittorrent's flag letters for the ways a peer is found; it has none for a
-# tracker. The first that applies names the peer, so that each counts once.
+# qBittorrent's flag letters for the ways a peer is found. It has none for a
+# tracker, nor for a peer kept from an earlier session or added by hand. The
+# first that applies names the peer, so that each counts once.
 _SOURCE_FLAGS = (
     ("H", "dht"),
     ("X", "peer_exchange"),
@@ -324,7 +366,7 @@ def collect_peer_breakdown(
     ]
     hashes = torrents_worth_reading(exchanging, limit=max_lookups)
 
-    peers: list[tuple[str, _Peer]] = []
+    peers: list[ConnectedPeer] = []
     resolved: set[bool] = set()
     read = gone = failed = 0
     failure: Exception | None = None
@@ -344,7 +386,7 @@ def collect_peer_breakdown(
         read += 1
         if answer[0] is not None:
             resolved.add(answer[0])
-        peers += ((torrent_hash, peer) for peer in answer[1])
+        peers += answer[1]
     if failure is not None and not read:
         raise failure
 
@@ -366,17 +408,17 @@ def collect_peer_breakdown(
 
 
 def _group(
-    peers: Iterable[tuple[str, _Peer]], by: PeerGrouping
+    peers: Iterable[ConnectedPeer], by: PeerGrouping
 ) -> tuple[tuple[PeerGroup, ...], PeerGroup | None]:
     totals: dict[str, list[int]] = {}
     torrents: dict[str, set[str]] = {}
-    for torrent_hash, peer in peers:
+    for peer in peers:
         name: str = getattr(peer, by.value)
         total = totals.setdefault(name, [0, 0, 0])
         total[0] += 1
         total[1] += peer.upload_rate
         total[2] += peer.download_rate
-        torrents.setdefault(name, set()).add(torrent_hash)
+        torrents.setdefault(name, set()).add(peer.torrent_hash)
     groups = {
         name: PeerGroup(name, count, len(torrents[name]), up, down)
         for name, (count, up, down) in totals.items()

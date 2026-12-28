@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -8,6 +9,7 @@ from qbittorrentapi import NotFound404Error
 
 from qbit_core.features.peers import (
     MAX_TORRENTS_READ,
+    ConnectedPeer,
     CountryTraffic,
     PeerGroup,
     TorrentTraffic,
@@ -48,13 +50,112 @@ def test_peers_are_gathered_by_country_and_keep_nothing_else() -> None:
 
     readings = read_torrent_traffic(client, "a")
 
-    two = PeerGroup("SomeClient", 2, 1, 120, 5)
-    one = PeerGroup("SomeClient", 1, 1, 0, 50)
+    def peer(country: str, up: int, down: int) -> ConnectedPeer:
+        return ConnectedPeer("a", country, "SomeClient", "", None, up, down)
+
     assert set(readings) == {
-        TorrentTraffic("a", "FR", 2, 120, 5, (two,)),
-        TorrentTraffic("a", "NL", 1, 0, 50, (one,)),
+        TorrentTraffic(
+            "a", "FR", 2, 120, 5, (peer("FR", 100, 0), peer("FR", 20, 5))
+        ),
+        TorrentTraffic("a", "NL", 1, 0, 50, (peer("NL", 0, 50),)),
     }
     assert ADDRESS not in repr(readings)
+
+
+def test_a_peer_keeps_its_source_and_how_much_it_has() -> None:
+    client = FakeQbitClient()
+    client.peers_by_hash["a"] = [
+        _peer("fr", up=1) | {"flags": "D I E", "progress": 0.25},
+        _peer("fr", up=2) | {"flags": "U H", "progress": 1},
+    ]
+
+    (reading,) = read_torrent_traffic(client, "a")
+
+    assert [(p.source, p.progress) for p in reading.connected] == [
+        ("dht", 1.0),
+        ("incoming", 0.25),
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, -0.1, 1.01, "0.5", True, float("nan"), float("inf")],
+)
+def test_a_progress_that_says_no_share_is_unknown(value: Any) -> None:
+    client = FakeQbitClient()
+    client.peers_by_hash["a"] = [
+        _peer("fr") | {"progress": value},
+        _peer("de"),
+    ]
+
+    readings = read_torrent_traffic(client, "a")
+
+    assert [p.progress for r in readings for p in r.connected] == [None, None]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "203.0.113.7",
+        "2001:db8::7",
+        "::ffff:203.0.113.7",
+        "fe80::1%eth0",
+        "203.0.113.7:51413",
+        "[2001:db8::7]:51413",
+        "peer.example.org",
+        "host-7.example.net:51413",
+    ],
+)
+@pytest.mark.parametrize(
+    "software",
+    ["{}", "{}/1.0", "Client {}", "qBittorrent/5.1.0"],
+    ids=["alone", "versioned", "named", "ordinary"],
+)
+def test_no_address_enters_the_traffic(address: str, software: str) -> None:
+    peer = _peer("fr", up=1) | {
+        "ip": address,
+        "port": 51413,
+        "client": software.format(address),
+    }
+    client = FakeQbitClient()
+    # As qBittorrent answers: each peer under its address and port.
+    client.sync_torrent_peers = lambda torrent_hash, rid=0: {  # type: ignore[method-assign]
+        "peers": {f"{address}:51413": peer}
+    }
+    client.torrents = [make_torrent(upspeed=1)]
+    controller = TuiController(client_factory=lambda: client)
+    controller.refresh()
+
+    controller.apply_peer_traffic(controller.collect_peer_traffic())
+
+    (france,) = controller.state.peer_traffic.countries  # type: ignore[union-attr]
+    kept = repr(controller.state) + repr(france.connected)
+    kept += repr(france.clients) + repr(france.sources)
+    assert france.peers == 1
+    assert address not in kept and "51413" not in kept
+
+
+def test_the_order_of_the_answer_is_not_kept() -> None:
+    peers = [
+        _peer("fr", up=5) | {"progress": 0.5},
+        _peer("fr", up=5) | {"progress": 0.1},
+        _peer("fr", down=5),
+        _peer("fr", up=5) | {"client": "Another/2"},
+        _peer("fr", up=9),
+        # Two that nothing kept tells apart stay two lines.
+        _peer("fr"),
+        _peer("fr"),
+    ]
+    client = FakeQbitClient()
+    client.peers_by_hash["a"] = peers
+    client.peers_by_hash["b"] = peers[::-1]
+
+    first, again = (
+        read_torrent_traffic(client, torrent)[0].connected for torrent in "ab"
+    )
+
+    assert len(first) == len(peers)
+    assert [replace(p, torrent_hash="a") for p in again] == list(first)
 
 
 def test_a_country_counts_its_clients_over_every_torrent() -> None:
@@ -75,10 +176,16 @@ def test_a_country_counts_its_clients_over_every_torrent() -> None:
 
     (france,) = traffic.countries
     assert france.clients == (
-        PeerGroup("Other", 1, 1, 0, 7),
         PeerGroup("SomeClient", 2, 2, 3, 3),
         PeerGroup("", 1, 1, 900, 0),
+        PeerGroup("Other", 1, 1, 0, 7),
     )
+    assert [p.upload_rate + p.download_rate for p in france.connected] == [
+        900,
+        7,
+        5,
+        1,
+    ]
 
 
 @pytest.mark.parametrize("code", ["", None, "f", "fra", "1a", "é!", 7])
