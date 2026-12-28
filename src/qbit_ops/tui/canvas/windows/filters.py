@@ -197,10 +197,9 @@ class _Choosing(_Words):
         frame.write_right(end, y, "›", palette.soft)
         said = tail_of(typed(self.value), width - width_of(self.label) - 8)
         ink = palette.text if said else palette.faint
+        start = frame.write_right(end - 3, y, said or _ANY, ink)
         # The caret follows what is typed, and comes before "any".
-        last = end - 3 if said else end - 2
-        start = frame.write_right(last, y, said or _ANY, ink)
-        frame.write(last if said else start - 1, y, "▏")
+        frame.write(end - 3 if said else start - 1, y, "▏")
         frame.write(start - 2, y, "‹", palette.soft)
 
 
