@@ -7,8 +7,9 @@ import re
 import shlex
 
 from qbit_core.features.explain import NextAction, NextStep
+from qbit_ops.config import selected_instance
 
-__all__ = ["cli_command"]
+__all__ = ["cli_command", "instance_words", "on_selected_instance"]
 
 # A tracker host comes from a third party: a host name or an IPv6 address,
 # with its port, is all a command ever carries.
@@ -43,6 +44,17 @@ _COMMANDS: dict[NextAction, str] = {
         "qbit-ops torrents list --tracker {target} --unregistered"
     ),
 }
+
+
+def instance_words(name: str | None) -> list[str]:
+    """The words that make a command read the instance `name`."""
+    return [] if name is None else ["--instance", name]
+
+
+def on_selected_instance(command: str) -> str:
+    """`command`, reading the instance this one was asked to read."""
+    words = instance_words(selected_instance())
+    return " ".join([command, *map(shlex.quote, words)])
 
 
 def cli_command(step: NextStep) -> str | None:

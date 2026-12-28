@@ -518,3 +518,13 @@ def test_the_tui_names_a_key_where_one_does_the_step() -> None:
     for action, line in lines.items():
         assert line is not None
         assert ("$ qbit-ops" in line) is (action not in with_a_key)
+
+
+def test_a_command_the_tui_prints_reads_the_selected_instance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("qbit_ops.config._selected", "box")
+
+    line = formatting._format_next_step(NextStep(NextAction.DIAGNOSE, HASH))
+
+    assert line == "  $ qbit-ops doctor --instance box"

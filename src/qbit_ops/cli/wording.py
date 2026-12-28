@@ -5,7 +5,6 @@ is the one place the command line's vocabulary is put back.
 """
 
 import re
-import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
@@ -14,8 +13,8 @@ from qbit_core.errors import RefusalCode
 from qbit_core.features.doctor import DoctorCheck, DoctorReport
 from qbit_core.features.explain import ExplanationReport
 from qbit_core.qbit.client import failure_text
-from qbit_ops.command_lines import cli_command
-from qbit_ops.config import instance_host_variable, selected_instance
+from qbit_ops.command_lines import cli_command, on_selected_instance
+from qbit_ops.config import instance_host_variable
 
 __all__ = [
     "CONFIRM_REMEDY",
@@ -187,14 +186,6 @@ def cli_message(error: BaseException) -> str:
 
 
 CONFIRM_REMEDY = "Re-run with --yes to confirm unattended execution."
-
-
-def on_selected_instance(command: str) -> str:
-    """`command`, reading the instance this one was asked to read."""
-    name = selected_instance()
-    if name is not None:
-        command += f" --instance {shlex.quote(name)}"
-    return command
 
 
 def with_cli_commands(report: ExplanationReport) -> ExplanationReport:

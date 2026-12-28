@@ -24,8 +24,12 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
 )
 from qbit_core.qbit.client import send_once
+from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, parse_rate
 from qbit_core.shared.selection import TorrentFilter, normalize_tokens
+from qbit_ops.changes_store import record_and_apply
+from qbit_ops.command_lines import instance_words
+from qbit_ops.config import named_instance
 
 # The whole of what `--allow-changes` lets an agent prepare: a subset of
 # the core's actions, never derived from it.
@@ -49,6 +53,14 @@ _VERBS = {
     "tag_add": "add tags to",
     "tag_remove": "remove tags from",
     "throttle": "set rate limits on",
+}
+_OPERATIONS = {
+    "pause": MutationOperation.TORRENTS_PAUSE,
+    "start": MutationOperation.TORRENTS_START,
+    "reannounce": MutationOperation.TORRENTS_REANNOUNCE,
+    "tag_add": MutationOperation.TORRENTS_TAG_ADD,
+    "tag_remove": MutationOperation.TORRENTS_TAG_REMOVE,
+    "throttle": MutationOperation.TORRENTS_THROTTLE,
 }
 _COMMANDS = {
     "pause": "pause",
@@ -330,6 +342,7 @@ def cli_command(request: Request) -> str | None:
     an address with its key.
     """
     words = ["qbit-ops", "torrents", *_COMMANDS[request.action].split()]
+    words += instance_words(named_instance())
     values: list[str] = []
     for name, text in _criteria(request.filters):
         flag = "state" if name == "state_group" else name.replace("_", "-")
@@ -428,19 +441,33 @@ def apply(
     planned: BulkTorrentActionPlan,
     on_refused_login: Callable[[QbitAuthenticationError], None],
 ) -> dict[str, Any]:
-    """Send the frozen plan once, and say only what is known."""
+    """Send the frozen plan once, record it for `qbit-ops undo`, and say
+    only what is known."""
     answer: dict[str, Any] = {
         "action": planned.action,
         "torrents": len(planned.changes),
     }
-    try:
+    warnings: list[str] = []
+
+    def _send() -> None:
         with send_once(client):
             apply_bulk_torrent_action(client, planned)
+
+    try:
+        record_and_apply(
+            client,
+            _OPERATIONS[planned.action],
+            planned,
+            _send,
+            warn=warnings.append,
+        )
     except Exception as error:
         # The core wraps what a call raised: a login refused while sending
         # is one the caller must not send again.
         if isinstance(error.__cause__, QbitAuthenticationError):
             on_refused_login(error.__cause__)
+        if warnings:
+            answer["warnings"] = warnings
         return answer | {
             "status": "unknown",
             "note": (
@@ -449,6 +476,8 @@ def apply(
                 "with find_torrents before preparing it again."
             ),
         }
+    if warnings:
+        answer["warnings"] = warnings
     return answer | {
         "status": "sent",
         "note": (

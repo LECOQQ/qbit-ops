@@ -11,6 +11,7 @@ import threading
 import unicodedata
 from collections.abc import Awaitable, Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -34,7 +35,7 @@ from qbit_core.qbit.client import (  # noqa: E402
     create_qbit_client,
     send_once,
 )
-from qbit_ops import app_services  # noqa: E402
+from qbit_ops import app_services, changes_store  # noqa: E402
 from qbit_ops.cli.app import app as cli_app  # noqa: E402
 from qbit_ops.mcp import actions, server  # noqa: E402
 from tests.support import (  # noqa: E402
@@ -75,6 +76,11 @@ class _Clock:
 
     def __call__(self) -> float:
         return self.now
+
+
+@pytest.fixture(autouse=True)
+def own_journal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
 @pytest.fixture(autouse=True)
@@ -277,6 +283,7 @@ def test_nothing_is_applied_without_the_users_yes(
 
     assert len(user.asked) == 1
     assert _mutations(fake) == []
+    assert changes_store.read_journal() == []
 
 
 _DEAF = {
@@ -310,6 +317,7 @@ def test_a_client_that_cannot_ask_gets_the_command(
     assert answer["status"] == "not_applied"
     assert answer["command"] == "qbit-ops torrents pause --category movies"
     assert _mutations(fake) == []
+    assert changes_store.read_journal() == []
 
 
 @pytest.mark.parametrize("mode", _MODES)
@@ -1077,6 +1085,8 @@ class _Cutting(BaseHTTPRequestHandler):
             self._reply("Fails." if again else "Ok.")
         elif path == "app/webapiVersion":
             self._reply("2.11.0")
+        elif self.server.locked_by_a_change and self.server.changes:
+            self._reply("", 403)
         elif path == "torrents/info":
             if self.server.failing_reads:
                 self.server.failing_reads -= 1
@@ -1094,6 +1104,7 @@ class _CuttingServer(ThreadingHTTPServer):
     daemon_threads = True
     status = 0
     failing_reads = 0
+    locked_by_a_change = False
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Cutting)
@@ -1172,3 +1183,120 @@ def test_reads_are_sent_again_once_a_change_is_over(
 
     assert len(client.torrents_info()) == 2
     assert cutting.requests.count("torrents/info") == 3
+
+
+# action of the change -> what the journal keeps of it
+_RECORDED: dict[str, tuple[str, str]] = {
+    "pause": ("torrents_pause", "run"),
+    "start": ("torrents_start", "run"),
+    "tag_add": ("torrents_tag_add", "tag"),
+    "tag_remove": ("torrents_tag_remove", "tag"),
+    "throttle": ("torrents_throttle", "upload_limit"),
+}
+
+
+@pytest.mark.parametrize("change", _RECORDED)
+def test_an_applied_change_is_journaled_with_its_values_before(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    arguments, hashes, _ = _CHANGES[change]
+    fake = _serve(monkeypatch)
+    fake.host = "http://qbit.invalid:1"  # type: ignore[attr-defined]
+    action, kind = _RECORDED[change]
+
+    async def use(client: Client) -> Any:
+        plan_id = (await _preview(client, **arguments))["plan_id"]
+        return (await _apply(client, plan_id)).structured_content
+
+    applied = _run(use, user=_User())
+
+    assert applied["status"] == "sent" and "warnings" not in applied
+    (entry,) = changes_store.read_journal()
+    assert entry.record is not None
+    assert (entry.record.action, entry.state) == (action, "applied")
+    assert entry.instance == changes_store.address_key("http://qbit.invalid:1")
+    recorded = entry.record.torrents
+    assert sorted(torrent.hash for torrent in recorded) == hashes
+    values = [value for torrent in recorded for value in torrent.changes]
+    assert {value.kind for value in values} == {kind}
+    assert all(value.before != value.after for value in values)
+
+
+def test_a_reannounce_alters_nothing_and_is_not_journaled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _serve(monkeypatch)
+
+    async def use(client: Client) -> Any:
+        arguments = _CHANGES["reannounce"][0]
+        plan_id = (await _preview(client, **arguments))["plan_id"]
+        return (await _apply(client, plan_id)).structured_content
+
+    assert _run(use, user=_User())["status"] == "sent"
+    assert changes_store.read_journal() == []
+
+
+def _unreadable(*_: Any) -> Any:
+    raise OSError("unreadable")
+
+
+def test_a_change_the_journal_cannot_keep_is_made_and_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _serve(monkeypatch)
+    monkeypatch.setattr(changes_store, "describe_change", _unreadable)
+
+    async def use(client: Client) -> Any:
+        plan_id = (await _preview(client, **_PAUSE))["plan_id"]
+        return (await _apply(client, plan_id)).structured_content
+
+    applied = _run(use, user=_User())
+
+    assert applied["status"] == "sent"
+    assert applied["warnings"] == [changes_store.NOT_RECORDED]
+    assert len(_mutations(fake)) == 1
+
+
+@pytest.mark.parametrize("named", ["default", "box"])
+def test_a_suggested_command_and_its_record_name_the_instance(
+    monkeypatch: pytest.MonkeyPatch, named: str
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "default,box")
+    monkeypatch.setenv("QBIT_DEFAULT_INSTANCE", named)
+    monkeypatch.setenv("QBIT_BOX_HOST", "http://box.invalid:2")
+    monkeypatch.setenv("QBIT_BOX_USER", "isolated-user")
+    monkeypatch.setenv("QBIT_BOX_PASSWORD", "isolated-password")
+    _serve(monkeypatch)
+
+    async def use(client: Client) -> Any:
+        previewed = await _preview(client, **_CHANGES["tag_add"][0])
+        await _apply(client, previewed["plan_id"])
+        return previewed["command"]
+
+    command = _run(use, user=_User())
+
+    assert f" tag add --instance {named} " in command
+    # Before `--`, after which it would be read as one more tag.
+    assert command.endswith(" -- new")
+    (entry,) = changes_store.read_journal()
+    assert entry.name == named
+
+
+def test_a_refused_login_is_not_tried_again_to_fill_the_journal(
+    cutting: _CuttingServer,
+) -> None:
+    # The session and the password are both gone once the change is sent.
+    cutting.status = 403
+    cutting.locked_by_a_change = True
+
+    async def use(client: Client) -> tuple[Any, list[str]]:
+        plan_id = (await _preview(client, **_PAUSE))["plan_id"]
+        applied = await _apply(client, plan_id)
+        return applied.structured_content, list(cutting.requests)
+
+    applied, sent = _run(use, user=_User())
+
+    assert applied["status"] == "unknown"
+    assert sent[-1] == "auth/login" and sent.count("auth/login") == 2
+    (entry,) = changes_store.read_journal()
+    assert entry.state == "unconfirmed"

@@ -361,3 +361,20 @@ def test_a_key_taken_for_a_path_word_is_never_repeated() -> None:
         answer = tracker_change.prepare(fake, "tracker.example")
 
         assert segment not in json.dumps(answer)
+
+
+@pytest.mark.parametrize("new_host", [None, "moved.example"])
+@pytest.mark.parametrize("case", ["a key in the path", "no single shape"])
+def test_each_tracker_command_names_the_instance(
+    monkeypatch: pytest.MonkeyPatch, case: str, new_host: str | None
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "default,box")
+    monkeypatch.setenv("QBIT_DEFAULT_INSTANCE", "box")
+
+    answer = tracker_change.prepare(
+        _library(_KEY_CASES[case][0]), "tracker.example", new_host
+    )
+
+    assert answer["commands"]
+    for offered in answer["commands"]:
+        assert shlex.split(offered["command"])[3:5] == ["--instance", "box"]
