@@ -52,7 +52,7 @@ _bounds = threading.local()
 
 @contextmanager
 def bounded_clients(
-    *, send_while: Callable[[], bool], sign_in_timeout: float
+    *, send_while: Callable[[], bool], sign_in_timeout: float | None
 ) -> Iterator[None]:
     """Within the block, the clients this thread creates keep to these, as
     `qbit_core.qbit.client.create_qbit_client` takes them."""

@@ -2078,6 +2078,57 @@ async def test_an_instance_is_saved_while_another_never_answers(
     assert _LOGIN in server.requests
 
 
+async def test_the_instance_on_screen_is_waited_for_as_long_as_ever(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    answer = server._answer_to
+
+    def late(asked: tuple[str, str], *sent: Any) -> Any:
+        if asked == _LOGIN:
+            time.sleep(6.0)
+        return answer(asked, *sent)
+
+    monkeypatch.setattr(server, "_answer_to", late)
+    monkeypatch.setattr(config, "_selected", "home")
+    # Past both the wait of another instance's sign-in and its deadline.
+    monkeypatch.setattr(canvas_app, "SIGN_IN_SECONDS", 2.0)
+    app = CanvasApp(host=HOST, refresh_interval=60.0)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause(6.0)
+
+        # Asked only once signed in.
+        await _until(pilot, lambda: _WEB_API in server.requests)
+
+
+async def test_an_instance_is_added_while_the_one_on_screen_never_answers(
+    target: Path,
+    server: _FakeQbit,
+    mute: _Mute,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _beside_a_mute_one(target, server, mute, monkeypatch)
+    monkeypatch.setattr(config, "_selected", "nas")
+    app = CanvasApp(host=HOST, refresh_interval=60.0)
+    async with app.run_test(size=SIZE) as pilot:
+        # Its login waits for an answer.
+        await _until(pilot, lambda: bool(mute.taken))
+        await _until(pilot, lambda: app.instances.value is not None)
+        # The menu, then the window that manages the instances.
+        await pilot.press("o", "o", "+")
+        app.canvas.post_message(events.Paste(_address(server)))
+        await pilot.press("down", "a", "t", "t", "i", "c")
+        await pilot.press("down", "down", "down")
+        app.canvas.post_message(events.Paste(PASSWORD))
+        await pilot.pause()
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: app.instance == "attic")
+    assert config.load_instance_config("attic").host == _address(server)
+
+
 async def test_an_instance_that_never_answers_is_said_so_shortly(
     target: Path,
     server: _FakeQbit,
