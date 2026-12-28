@@ -12,10 +12,11 @@ Otherwise it happened while nothing was read and belongs to no day.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
 from typing import Any
+from urllib.parse import unquote
 
 from qbit_core.features.torrents import get_safe_tracker_details
 from qbit_core.features.trackers import tracker_host_or_none
@@ -56,7 +57,9 @@ MIDNIGHT_SLACK_SECONDS = 300
 
 @dataclass(frozen=True)
 class TorrentReading:
-    """One torrent at one instant. `trackers` are hosts, never URLs."""
+    """One torrent at one instant. `trackers` are hosts, never URLs, and
+    `every_tracker` is `False` when the listing may not name them all.
+    """
 
     hash: str
     name: str
@@ -66,6 +69,7 @@ class TorrentReading:
     trackers: tuple[str, ...] = ()
     category: str = ""
     tags: tuple[str, ...] = ()
+    every_tracker: bool = True
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,7 @@ class Counter:
     uploaded: int | None
     downloaded: int | None
     added_at: int | None
+    trackers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -523,10 +528,12 @@ def library_reading(
     """Reduce a `torrents/info` listing to what history keeps. No call.
 
     An announce URL is reduced to its host here, before anything holds
-    it. A listing asked with `include_trackers` also says which torrents
-    a tracker no longer registers. A caller that already built the
-    snapshots of `items`, in the same order, passes them: building them
-    is most of the cost.
+    it. The hosts come from the `trackers` of a listing asked with
+    `include_trackers`, else from `magnet_uri`, which qBittorrent writes
+    with every tracker; `tracker` alone names one at most. Only the first
+    also says which torrents a tracker no longer registers. A caller
+    that already built the snapshots of `items`, in the same order,
+    passes them: building them is most of the cost.
     """
     answers = dict(tracker_answers or {})
     if items is None:
@@ -541,10 +548,11 @@ def library_reading(
     for item, snapshot in zip(listed, built, strict=True):
         endpoints = item.get("trackers")
         if endpoints is None:
-            urls = [item.get("tracker") or ""]
+            urls, every_tracker = _announce_urls(item)
         else:
             detailed = True
             urls = [endpoint.get("url") or "" for endpoint in endpoints]
+            every_tracker = True
             if are_unregistered(get_safe_tracker_details(endpoints)):
                 unregistered.add(snapshot.hash)
         hosts = {tracker_host_or_none(url) for url in urls if url}
@@ -559,6 +567,7 @@ def library_reading(
                 trackers=tuple(sorted(host for host in hosts if host)),
                 category=_label(snapshot.category),
                 tags=tuple(_label(tag) for tag in snapshot.tags),
+                every_tracker=every_tracker,
             )
         )
     return LibraryReading(
@@ -567,6 +576,18 @@ def library_reading(
         tracker_answers=answers,
         unregistered=frozenset(unregistered) if detailed else None,
     )
+
+
+def _announce_urls(item: Any) -> tuple[list[str], bool]:
+    """The announce URLs a listed torrent names, and whether that is all."""
+    magnet = item.get("magnet_uri")
+    if isinstance(magnet, str) and magnet.startswith("magnet:"):
+        # Web seeds come last, and their address may hold a `&` of its own.
+        parts = magnet.partition("&ws=")[0].split("&")
+        return [unquote(p[3:]) for p in parts if p.startswith("tr=")], True
+    current = item.get("tracker")
+    urls = [current] if current else []
+    return urls, item.get("trackers_count") == len(urls)
 
 
 def _label(text: str) -> str:
@@ -588,10 +609,18 @@ def advance(
     """Apply `reading` to what the previous ones left in `state`."""
     at = int(reading.at.timestamp())
     previous = state or RecorderState(seen_at=at)
+    torrents = None
+    if reading.torrents is not None:
+        torrents = tuple(
+            _with_known_trackers(torrent, previous.counters.get(torrent.hash))
+            for torrent in reading.torrents
+        )
     silent_trackers = dict(previous.silent_trackers)
-    events = _tracker_events(previous, reading, at, silent_trackers)
+    events = _tracker_events(
+        previous, reading, torrents or (), at, silent_trackers
+    )
 
-    if reading.torrents is None:
+    if torrents is None:
         since_silent = previous.silent_since
         if since_silent is None:
             events.append(HistoryEvent(at=at, kind="instance_silent"))
@@ -621,7 +650,7 @@ def advance(
     counted_at = previous.counted_at
     counters: dict[str, Counter] = {}
     transfers: list[Transfer] = []
-    for torrent in reading.torrents:
+    for torrent in torrents:
         before = previous.counters.get(torrent.hash)
         if _arrived(before, torrent, counted_at):
             # Added since the last reading: its counters started at zero.
@@ -639,6 +668,7 @@ def advance(
             _known(torrent.uploaded, before.uploaded if before else None),
             _known(torrent.downloaded, before.downloaded if before else None),
             torrent.added_at,
+            torrent.trackers,
         )
         if before is None:
             continue
@@ -655,7 +685,7 @@ def advance(
             HistoryEvent(
                 at=at, kind="unregistered", subject=torrent.name, torrents=1
             )
-            for torrent in reading.torrents
+            for torrent in torrents
             if torrent.hash in new
         )
 
@@ -681,6 +711,19 @@ def advance(
     )
 
 
+def _with_known_trackers(
+    torrent: TorrentReading, before: Counter | None
+) -> TorrentReading:
+    """`torrent` with the trackers last known, when the listing may leave
+    some out and names none that was not among them.
+    """
+    if torrent.every_tracker or before is None:
+        return torrent
+    if not set(torrent.trackers) <= set(before.trackers):
+        return torrent
+    return replace(torrent, trackers=before.trackers)
+
+
 def _arrived(
     before: Counter | None,
     torrent: TorrentReading,
@@ -699,6 +742,7 @@ def _arrived(
 def _tracker_events(
     previous: RecorderState,
     reading: LibraryReading,
+    torrents: tuple[TorrentReading, ...],
     at: int,
     silent: dict[str, int],
 ) -> list[HistoryEvent]:
@@ -706,7 +750,7 @@ def _tracker_events(
     if not reading.tracker_answers:
         return []
     carried: dict[str, int] = {}
-    for torrent in reading.torrents or ():
+    for torrent in torrents:
         for host in torrent.trackers:
             carried[host] = carried.get(host, 0) + 1
     events: list[HistoryEvent] = []

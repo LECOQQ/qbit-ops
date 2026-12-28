@@ -1069,6 +1069,9 @@ nothing. The history is a local file, one per instance, under
   listed as "not broken down". Tracker, category and tag amounts stay daily.
 - ➕ A torrent on two trackers, or with two tags, counts under each, so the
   rows can add up to more than the total.
+- 🏷️ An amount counts under the trackers, category and tags the torrent has
+  at the reading that measured it. Its trackers are all those qBittorrent
+  lists for it, answering or not.
 - ⚙️ `keep_history` (`off`, `3months`, `1year` by default, `3years`) and
   `history_max_megabytes` (20 by default) live in `tui.json`, next to the
   other preferences. `off` records nothing more; what was recorded stays.
