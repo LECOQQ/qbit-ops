@@ -4,13 +4,15 @@ keys."""
 from __future__ import annotations
 
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from qbit_core.features.space import build_space_usage
 from qbit_core.shared.torrent_states import build_torrent_snapshot
+from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
 from qbit_ops.tui.canvas.pages.space import SpacePage
@@ -27,6 +29,7 @@ from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.formatting import visible
 from tests.canvas_library import (
+    HOST,
     library_client,
     screen,
     shell_on,
@@ -581,3 +584,37 @@ def test_the_page_waits_for_the_first_reading() -> None:
     shell.press_key("4")
 
     assert "Reading the library" in screen(shell)
+
+
+async def test_the_application_sizes_up_the_block_under_the_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    client = _client()
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=0.05
+    )
+
+    async with app.run_test(size=(120, 36)) as pilot:
+
+        async def until(reached: Callable[[], bool]) -> None:
+            for _ in range(1500):
+                if reached():
+                    return
+                await pilot.pause(0.02)
+            raise AssertionError("never reached")
+
+        state = app.controller.state
+        await until(lambda: state.space.value is not None)
+        await pilot.press("4")
+
+        def sized() -> tuple[str, ...]:
+            return state.freed.value[0] if state.freed.value else ()
+
+        await until(lambda: bool(sized()))
+        first = sized()
+        await pilot.press("right")
+        await until(lambda: sized() != first)
+
+    assert not [name for name, *_ in client.calls if "delete" in name]

@@ -142,6 +142,8 @@ class CanvasApp(SafeTraceApp):
         self._due: dict[tuple[TuiController, str], float] = {}
         self._sample_ticks: dict[TuiController, int] = {}
         self._peers_owed: set[TuiController] = set()
+        #: The torrents last sized up for a delete, and the listing then.
+        self._freed_asked: dict[TuiController, tuple[object, object]] = {}
         self._work_done: Callable[[Any, Exception | None], None] | None = None
         self._leaving = False
 
@@ -166,6 +168,7 @@ class CanvasApp(SafeTraceApp):
         self.set_interval(MOVING, self.canvas.tick)
         self.set_interval(self._refresh_interval, self._refresh_library)
         self.set_interval(SAMPLE_SECONDS, self._sample_rates)
+        self.set_interval(MOVING, self._read_freed)
         self._start("instances", describe_instances, None)
         self._refresh_library()
 
@@ -264,6 +267,7 @@ class CanvasApp(SafeTraceApp):
             "peers": self._apply_peers,
             "rates": self._apply_rates,
             "record": self._apply_recorded,
+            "freed": self._apply_freed,
             "work": self._end_work,
         }.get(name)
         try:
@@ -415,6 +419,43 @@ class CanvasApp(SafeTraceApp):
             # Given up before it was read: due again at once.
             self._due.pop((controller, name), None)
         getattr(controller, f"apply_{name}")(result)
+
+    def _read_freed(self) -> None:
+        """What a delete would free, when the page asks about other torrents
+        or the library has been listed again."""
+        controller = self.controller
+        hashes = self.shell.page.wants_freed()
+        if (
+            not hashes
+            or controller.state.connection is not ConnectionState.CONNECTED
+            or not controller.may_read_data()
+        ):
+            return
+        usage = controller.state.space.value
+        asked = self._freed_asked.get(controller)
+        if asked is not None and asked[0] == hashes and asked[1] is usage:
+            return
+
+        def wanted() -> bool:
+            return not self._leaving and controller is self.controller
+
+        if self._start(
+            "freed",
+            partial(controller.collect_freed, hashes, wanted),
+            controller,
+        ):
+            self._freed_asked[controller] = (hashes, usage)
+
+    def _apply_freed(
+        self,
+        controller: TuiController,
+        result: Any,
+        error: Exception | None,
+    ) -> None:
+        if result is None and error is None:
+            # Given up before it was read: asked again at once.
+            self._freed_asked.pop(controller, None)
+        self._apply_data("freed", controller, result, error)
 
     def _read_peers(self) -> None:
         """Once per refresh, and only if the page on screen shows them."""
