@@ -18,8 +18,12 @@ from qbit_core.features.tracker_status import (
     TrackerStatusReport,
     collect_tracker_status,
 )
-from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_core.features.trackers import (
+    sanitize_tracker_text,
+    tracker_host_or_none,
+)
 from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.fields import get_active_tracker_urls
 from qbit_core.shared.selection import TorrentFilter
 from qbit_ops.app_services import classify_recoverable_qbit_failure
 from qbit_ops.changes_store import (
@@ -88,8 +92,11 @@ class TrackerReading:
     answers: Mapping[str, bool]
     #: Torrents whose every tracker is one that does not answer.
     silent: frozenset[str] = frozenset()
-    #: The hosts of each torrent whose trackers were all read.
+    #: The hosts each torrent announces to, those a screen may write.
     hosts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    #: The active announce addresses of each torrent read, for a filter to
+    #: judge. They hold passkeys: nothing shows them.
+    active: Mapping[str, list[str]] = field(default_factory=dict, repr=False)
 
     @property
     def partial(self) -> bool:
@@ -125,6 +132,14 @@ def read_trackers(
         for each in listed.torrents or ()
         if each.every_tracker
     }
+    active = {
+        str(item["hash"]): get_active_tracker_urls(item["trackers"])
+        for item in reads.with_trackers()
+    }
+    announced_to = {
+        key: frozenset(map(tracker_host_or_none, urls))
+        for key, urls in active.items()
+    }
     return TrackerReading(
         report=report,
         unregistered=listed.unregistered or frozenset(),
@@ -135,7 +150,11 @@ def read_trackers(
             if announced
             and all(answers.get(host) is False for host in announced)
         ),
-        hosts=complete,
+        hosts={
+            key: tuple(h for h in known if h in announced_to.get(key, ()))
+            for key, known in complete.items()
+        },
+        active=active,
     )
 
 

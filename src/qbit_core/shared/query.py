@@ -8,7 +8,7 @@ Words are left to `shared.search`.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, NamedTuple, get_args
@@ -164,14 +164,15 @@ class Query:
         self,
         torrent: Any,
         *,
-        trackers: Collection[str] | None,
+        has_host: Callable[[str], bool] | None,
         unregistered: bool,
     ) -> bool:
-        """`trackers` are the hosts of the torrent, `None` when the trackers
-        were not read: no criterion about them then holds."""
+        """`has_host` says whether an active tracker of the torrent is on a
+        host, as the command judges it. `None` when its trackers were not
+        read: no criterion about them then holds."""
         return all(
             any(
-                _holds(torrent, one, trackers, unregistered)
+                _holds(torrent, one, has_host, unregistered)
                 for one in alternatives
             )
             for alternatives in self.filters
@@ -181,26 +182,19 @@ class Query:
 def _holds(
     torrent: Any,
     wanted: TorrentFilter,
-    trackers: Collection[str] | None,
+    has_host: Callable[[str], bool] | None,
     unregistered: bool,
 ) -> bool:
     if wanted.trackers or wanted.trackers_excluded or wanted.unregistered:
-        if trackers is None:
+        if has_host is None:
             return False
         if wanted.unregistered and not unregistered:
             return False
-        if wanted.trackers and not _on(trackers, wanted.trackers):
+        if wanted.trackers and not any(map(has_host, wanted.trackers)):
             return False
-        if wanted.trackers_excluded and _on(trackers, wanted.trackers_excluded):
+        if any(map(has_host, wanted.trackers_excluded)):
             return False
     return matches_cheap_filters(torrent, wanted)
-
-
-def _on(trackers: Collection[str], wanted: Sequence[str]) -> bool:
-    """A wanted host answers to itself, with or without a port."""
-    hosts = {one.casefold() for one in trackers}
-    hosts |= {one.rsplit(":", 1)[0] for one in hosts}
-    return any(one.casefold() in hosts for one in wanted)
 
 
 def parse_query(
@@ -208,10 +202,13 @@ def parse_query(
     *,
     known: Mapping[str, Sequence[str]],
     now: datetime,
+    tracker_host: Callable[[str], str],
 ) -> Query:
     """`known` holds the values the library has for `category`, `tag`,
     `tracker` and `folder`: a value still being typed stands for those it
-    starts. An exclusion is taken whole."""
+    starts. An exclusion is taken whole. `tracker_host` reduces a tracker
+    value as the command does, and raises `InvalidInputError` for one it
+    cannot read."""
     words: list[str] = []
     filters: list[tuple[TorrentFilter, ...]] = []
     ignored: list[str] = []
@@ -219,16 +216,22 @@ def parse_query(
         if not token.key:
             words.append(token.value)
         elif token.value:
-            read = _read(token, known, now)
+            read = _read(token, known, now, tracker_host)
             if read:
                 filters.append(read)
+            elif token.key == "tracker":
+                # An address may hold a passkey: it is never said back.
+                ignored.append(f"{'-' if token.excluded else ''}tracker:…")
             else:
                 ignored.append(token.text)
     return Query(tuple(words), tuple(filters), tuple(ignored))
 
 
 def _read(
-    token: Token, known: Mapping[str, Sequence[str]], now: datetime
+    token: Token,
+    known: Mapping[str, Sequence[str]],
+    now: datetime,
+    tracker_host: Callable[[str], str],
 ) -> tuple[TorrentFilter, ...]:
     """The alternatives of one filter, none when it says nothing yet."""
     key, value, excluded = token.key, token.value, token.excluded
@@ -236,7 +239,7 @@ def _read(
         return _read_bound(key, value, now)
     if key in _BOOLEANS or key in ("name", "pattern"):
         return _read_single(key, value, excluded)
-    return _read_listed(key, value, excluded, known)
+    return _read_listed(key, value, excluded, known, tracker_host)
 
 
 def _read_single(
@@ -269,14 +272,19 @@ def _read_listed(
     value: str,
     excluded: bool,
     known: Mapping[str, Sequence[str]],
+    tracker_host: Callable[[str], str],
 ) -> tuple[TorrentFilter, ...]:
     """The keys that take several values, comma-separated."""
     values = split_values(value)
     if not excluded:
         choices = STATES if key == "state" else known.get(key, ())
-        values = _completed(values, choices)
+        whole = tuple(choices)
+        if key == "tracker":
+            # A host typed without its port is whole, not the start of one.
+            whole += tuple(one.rsplit(":", 1)[0] for one in choices)
+        values = _completed(values, choices, whole)
     if key == "tracker":
-        return _read_trackers(values, excluded)
+        return _read_trackers(values, excluded, tracker_host)
     if not values:
         return ()
     if key == "state":
@@ -298,9 +306,9 @@ def _read_listed(
 
 
 def _completed(
-    values: Sequence[str], choices: Sequence[str]
+    values: Sequence[str], choices: Sequence[str], whole: Sequence[str]
 ) -> tuple[str, ...]:
-    exact = {one.casefold() for one in choices}
+    exact = {one.casefold() for one in whole}
     found: list[str] = []
     for value in values:
         folded = value.casefold()
@@ -330,15 +338,19 @@ def _read_states(
 
 
 def _read_trackers(
-    values: Sequence[str], excluded: bool
+    values: Sequence[str],
+    excluded: bool,
+    tracker_host: Callable[[str], str],
 ) -> tuple[TorrentFilter, ...]:
-    if not values:
+    named = tuple(one for one in values if excluded or one.casefold() != "none")
+    try:
+        hosts = tuple(filter(None, map(tracker_host, named)))
+    except InvalidInputError:
         return ()
     if excluded:
-        return (TorrentFilter(trackers_excluded=tuple(values)),)
-    hosts = tuple(one for one in values if one.casefold() != "none")
+        return (TorrentFilter(trackers_excluded=hosts),) if hosts else ()
     alternatives = [TorrentFilter(trackers=hosts)] if hosts else []
-    if len(hosts) != len(values):
+    if len(named) != len(values):
         alternatives.append(TorrentFilter(has_trackers=False))
     return tuple(alternatives)
 

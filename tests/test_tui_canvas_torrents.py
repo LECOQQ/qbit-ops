@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from qbit_core.features.torrents import build_torrent_filter, select_torrents
 from qbit_core.shared.sorting import TorrentSortField
 from qbit_core.shared.torrent_states import build_torrent_snapshot
 from qbit_ops.tui.canvas.app import CanvasApp
@@ -494,6 +495,103 @@ def test_a_tracker_filter_keeps_nothing_until_the_trackers_are_read() -> None:
 
     assert sorted(_listed(shell)) == [1, 3]
     assert "not read" not in screen(shell)
+
+
+def _announcing() -> tuple[Shell, FakeQbitClient]:
+    """Trackers that tell the rule of the command from a text prefix: two
+    hosts one name starts, a port, a disabled one, a path without a scheme.
+    """
+    client = library_client(torrents=[torrent(n) for n in range(1, 8)])
+
+    def at(url: str, status: int = 2) -> dict[str, Any]:
+        return {"url": url, "status": status, "msg": ""}
+
+    path = "UNMISTAKABLE-passkey/announce"
+    announced = {
+        1: [at(f"https://tracker.example.org/{path}")],
+        2: [at(f"https://tracker.example:2710/{path}")],
+        3: [
+            at(f"https://tracker.example:2710/{path}"),
+            at(f"https://b.test/{path}", 0),
+            at(f"https://gone.test/{path}", 0),
+        ],
+        4: [at(f"https://other.test/{path}")],
+        5: [at(f"https://b.test/{path}")],
+        6: [at(f"other.test/{path}")],
+    }
+    client.trackers_by_hash = {
+        torrent(number)["hash"]: each for number, each in announced.items()
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    _read_trackers(shell)
+    return shell, client
+
+
+@pytest.mark.parametrize("excluded", [False, True])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "tracker.example",
+        "Tracker.Example.ORG",
+        "tracker.example:2710",
+        "https://other.test/UNMISTAKABLE-other/announce",
+        "other.test",
+        "b.test",
+        "gone.test",
+    ],
+)
+def test_a_tracker_filter_keeps_what_the_command_keeps(
+    value: str, excluded: bool
+) -> None:
+    shell, client = _announcing()
+    argument = "trackers_excluded" if excluded else "trackers"
+    command = build_torrent_filter(**{argument: (value,)})
+    expected, _ = select_torrents(client, command)
+
+    _page(shell).search(f"{'-' if excluded else ''}tracker:{value}")
+
+    assert set(_listed(shell)) == {
+        int(each.hash, 16) for each in expected.matched
+    }
+
+
+def test_only_a_host_a_torrent_announces_to_is_proposed() -> None:
+    shell, _ = _announcing()
+
+    _type(shell, "/tracker:")
+    text = screen(shell)
+
+    assert "b.test" in text
+    assert "gone.test" not in text
+    assert "UNMISTAKABLE" not in text
+
+
+@pytest.mark.parametrize("where", ["search", "sheet"])
+def test_a_pasted_announce_address_keeps_its_host_only(where: str) -> None:
+    shell, _ = _announcing()
+    address = "https://other.test/UNMISTAKABLE-passkey/announce"
+
+    if where == "search":
+        shell.press_key("/")
+        shell.paste(f"tracker:{address}")
+    else:
+        shell.press_key("f")
+        for _ in range(4):
+            shell.press_key("tab")
+        shell.paste(address)
+
+    assert _page(shell).text == "tracker:other.test"
+    assert "UNMISTAKABLE" not in screen(shell)
+
+
+def test_an_address_that_cannot_be_read_is_never_said_back() -> None:
+    shell, _ = _announcing()
+
+    _type(shell, "/tracker:http://x.test:y/UNMISTAKABLE-passkey")
+    shell.press_key("enter")
+
+    assert "! Not understood: tracker:…" in screen(shell)
 
 
 def test_tab_writes_the_key_then_its_values_one_after_the_other() -> None:

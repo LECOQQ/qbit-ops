@@ -10,6 +10,7 @@ from functools import partial
 from typing import Any
 
 from qbit_core.features.status import StatusSnapshot
+from qbit_core.features.trackers import normalize_tracker_host
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.query import Query, parse_query
 from qbit_core.shared.torrent_states import TorrentSnapshot
@@ -45,6 +46,7 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     since,
     suggestions,
     views_of,
+    without_addresses,
 )
 from qbit_ops.tui.canvas.stage import MOVING, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure, wave
@@ -227,8 +229,12 @@ class TorrentsPage(Page):
         )
 
     def _parse(self, text: str) -> Query:
-        now = datetime.now().astimezone()
-        return parse_query(text, known=self._values(), now=now)
+        return parse_query(
+            text,
+            known=self._values(),
+            now=datetime.now().astimezone(),
+            tracker_host=normalize_tracker_host,
+        )
 
     def _values(self) -> Mapping[str, tuple[str, ...]]:
         if self._known is None:
@@ -762,7 +768,7 @@ class TorrentsPage(Page):
 
     def paste(self, text: str) -> None:
         line = text.strip().partition("\n")[0]
-        self.search(self._text + line, pause=0)
+        self.search(without_addresses(self._text + line), pause=0)
 
     # -- keys ----------------------------------------------------------------
 

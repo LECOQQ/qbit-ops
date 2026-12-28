@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 import pytest
 
+from qbit_core.features.torrents import build_torrent_filter
+from qbit_core.features.trackers import (
+    has_tracker_host,
+    normalize_tracker_host,
+)
 from qbit_core.shared.query import (
     EXCLUDABLE,
     KEYS,
@@ -14,7 +21,6 @@ from qbit_core.shared.query import (
     unquoted,
     written,
 )
-from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
 from tests.support import make_torrent
 
@@ -54,7 +60,18 @@ def _torrent(**fields: Any) -> dict[str, Any]:
 
 
 def _read(text: str) -> Query:
-    return parse_query(text, known=KNOWN, now=NOW)
+    return parse_query(
+        text, known=KNOWN, now=NOW, tracker_host=normalize_tracker_host
+    )
+
+
+def _on(
+    hosts: tuple[str, ...] | None,
+) -> Callable[[str], bool] | None:
+    if hosts is None:
+        return None
+    urls = [f"https://{host}/announce" for host in hosts]
+    return partial(has_tracker_host, urls)
 
 
 def _holds(
@@ -68,7 +85,7 @@ def _holds(
     assert not query.ignored, query.ignored
     return query.matches(
         torrent or _torrent(),
-        trackers=trackers,
+        has_host=_on(trackers),
         unregistered=unregistered,
     )
 
@@ -134,11 +151,17 @@ def test_a_filter_keeps_what_its_selector_would(text: str, kept: bool) -> None:
     assert _holds(text) is kept
 
 
-def test_a_host_answers_with_or_without_its_port() -> None:
-    trackers = ("beta.example.org:2710",)
+def test_a_host_written_without_its_port_is_whole() -> None:
+    known = {"tracker": ("beta.test:2710", "beta.test.example.org")}
 
-    assert _holds("tracker:beta.example.org", trackers=trackers)
-    assert _holds("tracker:beta.example.org:2710", trackers=trackers)
+    query = parse_query(
+        "tracker:beta.test",
+        known=known,
+        now=NOW,
+        tracker_host=normalize_tracker_host,
+    )
+
+    assert query.filters == ((TorrentFilter(trackers=("beta.test",)),),)
 
 
 def test_every_key_is_read() -> None:
@@ -249,7 +272,7 @@ def test_a_written_value_keeps_what_the_command_keeps(
 
         assert not query.ignored, wanted
         assert [
-            query.matches(one, trackers=None, unregistered=False)
+            query.matches(one, has_host=None, unregistered=False)
             for one in library
         ] == [matches_cheap_filters(one, command) for one in library], wanted
 
@@ -259,7 +282,7 @@ def test_several_written_values_are_several_values() -> None:
     library = [_torrent(category=one) for one in ("a,b", "films", "a", "b")]
 
     assert [
-        query.matches(one, trackers=None, unregistered=False) for one in library
+        query.matches(one, has_host=None, unregistered=False) for one in library
     ] == [True, True, False, False]
 
 
