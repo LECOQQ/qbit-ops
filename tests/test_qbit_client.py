@@ -37,6 +37,7 @@ from requests.adapters import BaseAdapter
 from requests.exceptions import InvalidURL
 from requests.models import Response
 from typer.testing import CliRunner
+import urllib3
 from urllib3.exceptions import LocationValueError, ProtocolError
 from urllib3.util import parse_url
 
@@ -60,7 +61,7 @@ from qbit_core.qbit.client import (
     _connection_failure,
     _masking_hook,
     _RedirectRefused,
-    _refuse_redirect,
+    _RedirectGuard,
     _refuse_unreadable_answer,
     classify_recoverable_qbit_failure,
     create_qbit_client,
@@ -90,7 +91,7 @@ _GUARD_ARGS = {
     "hooks": {
         "response": [
             _blank_login_error,
-            _refuse_redirect,
+            _RedirectGuard(),
             _refuse_unreadable_answer,
         ]
     }
@@ -1323,7 +1324,7 @@ def _post_through(
     session = requests.Session()
     session.trust_env = False
     if guarded:
-        session.hooks["response"].append(_refuse_redirect)
+        session.hooks["response"].append(_RedirectGuard())
     adapter = _RecordingAdapter(location)
     session.mount("https://", adapter)
     session.mount("http://", adapter)
@@ -1368,7 +1369,7 @@ def test_a_followed_redirect_keeps_the_body_cookies_and_history(
     fakes.tls.routes[("POST", "/one")] = (307, fakes.tls.url("https", "/two"))
     fakes.tls.routes[("POST", "/two")] = (308, "/three")
     session = requests.Session()
-    session.hooks["response"].append(_refuse_redirect)
+    session.hooks["response"].append(_RedirectGuard())
     session.cookies.set("SID", "fake-session")
 
     response = session.post(
@@ -1449,7 +1450,7 @@ def test_the_guard_leaves_the_real_response_untouched(location: str) -> None:
     response.history = [earlier]
 
     try:
-        _refuse_redirect(response)
+        _RedirectGuard()(response)
     except _RedirectRefused:
         assert location.startswith("http://")
 
@@ -1649,6 +1650,84 @@ def test_a_server_that_redirects_everything_is_named_by_the_error(
 
     assert f"HTTP at 127.0.0.1:{fakes.plain_target.port};" in str(raised.value)
     assert fakes.plain_target.received == []
+
+
+@pytest.fixture
+def default_ports(fakes: _Fakes, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ports 80 and 443 of the loopback lead to `plain_front` and `tls`, so
+    an address written without a port names one server under both schemes."""
+    connect = urllib3.util.connection.create_connection
+    ports = {80: fakes.plain_front.port, 443: fakes.tls.port}
+
+    def mapped(
+        address: tuple[str, int], *args: Any, **kwargs: Any
+    ) -> socket.socket:
+        host, port = address
+        if host == "127.0.0.1":
+            port = ports.get(port, port)
+        return connect((host, port), *args, **kwargs)
+
+    monkeypatch.setattr("urllib3.util.connection.create_connection", mapped)
+
+
+def _probe_sent_to_another_https_server(
+    fakes: _Fakes, host: str, mode: str
+) -> tuple[QbitConfig, tuple[str, str], str]:
+    """The configuration for `host`, the request that signs it in, and the
+    address `plain_front` redirects the probe to."""
+    elsewhere = f"https://localhost:{fakes.tls_target.port}/"
+    fakes.plain_front.routes[("HEAD", "/")] = (301, elsewhere)
+    if mode == "key":
+        return _key_config(fakes.plain_front, host), _VERSION, elsewhere
+    config = QbitConfig(
+        host=host, username="UNMISTAKABLE-user", password="UNMISTAKABLE-pass"
+    )
+    return config, ("POST", _LOGIN), elsewhere
+
+
+@pytest.mark.parametrize("written", ["http://", ""])
+@pytest.mark.parametrize("mode", ["password", "key"])
+@pytest.mark.parametrize("answer", ["served", "redirected"])
+@pytest.mark.usefixtures("default_ports")
+def test_a_probe_redirected_to_https_keeps_https_for_the_configured_server(
+    fakes: _Fakes, answer: str, mode: str, written: str
+) -> None:
+    config, route, elsewhere = _probe_sent_to_another_https_server(
+        fakes, f"{written}127.0.0.1", mode
+    )
+
+    if answer == "served":
+        create_qbit_client(config, request_timeout=5.0)
+    else:
+        fakes.tls.routes[route] = (308, elsewhere)
+        with pytest.raises(QbitConnectionError) as raised:
+            create_qbit_client(config, request_timeout=5.0)
+        named = f" HTTPS at localhost:{fakes.tls_target.port};"
+        assert named in str(raised.value)
+
+    assert route in fakes.tls.requests
+    assert {method for method, _ in fakes.plain_front.requests} == {"HEAD"}
+    assert fakes.tls_target.received == []
+
+
+@pytest.mark.parametrize("written", ["http://", ""])
+@pytest.mark.parametrize("mode", ["password", "key"])
+def test_a_probe_redirected_to_https_names_the_address_if_https_fails(
+    fakes: _Fakes, mode: str, written: str
+) -> None:
+    """The configured port has no TLS: the error says where the probe was
+    sent, not only that nothing answered."""
+    config, _, _ = _probe_sent_to_another_https_server(
+        fakes, f"{written}127.0.0.1:{fakes.plain_front.port}", mode
+    )
+
+    with pytest.raises(QbitConnectionError) as raised:
+        create_qbit_client(config, request_timeout=5.0)
+
+    named = f" HTTPS at localhost:{fakes.tls_target.port};"
+    assert named in str(raised.value)
+    assert {method for method, _ in fakes.plain_front.requests} == {"HEAD"}
+    assert fakes.tls_target.received == []
 
 
 @pytest.mark.parametrize("first", ["same-server", "https"])
@@ -2919,7 +2998,7 @@ def test_the_key_is_masked_before_the_redirect_guard_looks_at_the_answer(
 
     hooks = received[0]["REQUESTS_ARGS"]["hooks"]["response"]
     assert len(hooks) == 3
-    assert hooks[1:] == [_refuse_redirect, _refuse_unreadable_answer]
+    assert hooks[1:] == [_RedirectGuard(), _refuse_unreadable_answer]
 
 
 def test_a_library_environment_key_it_cannot_ignore_is_refused_before_sending(
