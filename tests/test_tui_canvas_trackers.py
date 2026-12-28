@@ -167,8 +167,141 @@ def test_a_view_with_nothing_says_so() -> None:
     shell = shell_with(client_of(((ALPHA, _WORKING),)))
 
     shell.press_key("shift+tab")
+    text = screen(shell)
 
-    assert "All 1 trackers answer." in screen(shell)
+    assert "answers." in text and "1 trackers" not in text
+
+
+# -- what the page affirms ---------------------------------------------------
+
+_OFF: dict[str, Any] = {"status": 0, "msg": ""}
+_WAITING: dict[str, Any] = {"status": 1, "msg": ""}
+
+
+def _of_alpha(*answers: dict[str, Any], **settings: Any) -> FakeQbitClient:
+    return client_of(tuple((ALPHA, answer) for answer in answers), **settings)
+
+
+def _leave_unread(client: FakeQbitClient, number: int) -> FakeQbitClient:
+    """One lookup fails: the library is read in part."""
+    ask = client.torrents_trackers
+    lost = client.torrents[number]["hash"]
+
+    def refuse_one(torrent_hash: str) -> list[dict[str, Any]]:
+        if torrent_hash == lost:
+            raise qbittorrentapi.APIConnectionError("down")
+        return ask(torrent_hash)
+
+    client.torrents_trackers = refuse_one  # type: ignore[method-assign]
+    return client
+
+
+def _below_the_views(shell: Shell) -> str:
+    lines = screen(shell, 160, 45).splitlines()
+    return "\n".join(line for line in lines if "Needs you" not in line)
+
+
+@pytest.mark.parametrize(
+    ("answers", "never"),
+    [
+        ((_WORKING, _OFF, _OFF, _WAITING), "for all"),
+        ((_WORKING, _WAITING), "for all"),
+        ((_WORKING, _OFF), "for all"),
+        ((_FAILING, _WAITING, _WAITING), "for any of"),
+        ((_FAILING, _OFF), "for any of"),
+        ((_FAILING, _WAITING), "Failing 2"),
+    ],
+    ids=["off-and-waiting", "waiting", "off", "one-tried", "one-on", "marks"],
+)
+def test_no_count_speaks_for_announces_it_did_not_see(
+    answers: tuple[dict[str, Any], ...], never: str
+) -> None:
+    text = " ".join(_below_the_views(shell_with(_of_alpha(*answers))).split())
+
+    assert "alpha.example" in text and never not in text
+
+
+def test_a_stopped_torrent_is_not_said_to_announce_soon() -> None:
+    running, stopped = _of_alpha(_WAITING), _of_alpha(_WAITING)
+    stopped.torrents[0]["state"] = "stoppedUP"
+
+    assert "in a moment" in _below_the_views(shell_with(running))
+    assert "in a moment" not in _below_the_views(shell_with(stopped))
+
+
+@pytest.mark.parametrize("answer", [_OFF, _WORKING], ids=["off", "on"])
+def test_an_address_turned_off_is_not_said_to_announce(
+    answer: dict[str, Any],
+) -> None:
+    shell = shell_with(_of_alpha(_WORKING, answer))
+
+    text = _ask(shell, "a", "r")
+
+    assert ("announce to it" in text) is (answer is _WORKING)
+
+
+@pytest.mark.parametrize(
+    "library",
+    [
+        ((ALPHA, _WORKING), (ALPHA, _WORKING)),
+        ((BRAVO, _FAILING), (BRAVO, _FAILING), (ALPHA, _WORKING)),
+        ((ALPHA, _WAITING), (ALPHA, _WORKING)),
+    ],
+    ids=["healthy", "failing", "waiting"],
+)
+def test_a_library_read_in_part_is_never_said_working(
+    library: tuple[tuple[str, dict[str, Any]], ...],
+) -> None:
+    client = _leave_unread(client_of(library), len(library) - 1)
+    name = library[0][0].split("/")[2]
+
+    shell = shell_with(client)
+    text = _below_the_views(shell)
+    row = _row(shell, name)
+    shell.press_key("tab")
+
+    assert "Working" not in row and "Working" not in text
+    assert "answer" not in text.lower()
+    assert name not in _below_the_views(shell)
+
+
+@pytest.mark.parametrize(
+    "library",
+    [
+        ((ALPHA, _WORKING), (BRAVO, _OFF)),
+        ((ALPHA, _WORKING), (BRAVO, _WAITING)),
+    ],
+    ids=["one-off", "one-waiting"],
+)
+def test_not_every_tracker_is_said_to_answer(
+    library: tuple[tuple[str, dict[str, Any]], ...],
+) -> None:
+    shell = shell_with(client_of(library))
+
+    shell.press_key("shift+tab")
+
+    assert "answer" not in screen(shell)
+
+
+def test_a_view_read_in_part_does_not_say_all_answer() -> None:
+    client = _leave_unread(client_of(((ALPHA, _WORKING),) * 2), 1)
+    shell = shell_with(client)
+
+    shell.press_key("shift+tab")
+
+    assert "answer" not in screen(shell)
+
+
+def test_a_silent_tracker_is_reported_past_500_torrents() -> None:
+    # No list embedded: such a server is never read whole.
+    library = ((BRAVO, _FAILING),) * 3 + ((ALPHA, _WORKING),) * 499
+    shell = shell_with(client_of(library))
+
+    shell.press_key("shift+tab")
+    text = screen(shell)
+
+    assert "2 torrents not read" in text
+    assert "bravo.example" in text and "alpha.example" not in text
 
 
 def test_the_page_says_it_has_not_read_the_trackers() -> None:

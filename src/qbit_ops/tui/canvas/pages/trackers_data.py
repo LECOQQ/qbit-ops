@@ -9,7 +9,7 @@ from enum import Enum
 from typing import NamedTuple
 
 from qbit_core.features.tracker_status import TrackerAggregate
-from qbit_core.features.trackers import TrackerHealth, sanitize_tracker_text
+from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, days, plural, rounded
@@ -41,11 +41,12 @@ class Condition(Enum):
     """What a tracker is doing. `words` is what the list says of it."""
 
     SILENT = ("×", "Not answering")
+    FAILING = ("!", "Announces fail")
     UNREGISTERED = ("!", "unregistered")
     NEW = ("", "Not contacted yet")
     WORKING = ("", "Working")
+    PARTIAL = ("", "Read in part")
     OFF = ("", "Off")
-    UNREAD = ("", "Not read")
 
     def __init__(self, sign: str, words: str) -> None:
         self.sign, self.words = sign, words
@@ -55,12 +56,39 @@ class Condition(Enum):
 _UNNAMED = "unknown"
 
 
+def not_read(reading: TrackerReading) -> int:
+    """Torrents of the library the counts leave out."""
+    report = reading.report
+    return report.unread_torrents + report.collection_errors
+
+
+class Announces(NamedTuple):
+    """A tracker's addresses on the torrents read, by what they did: all
+    the page says of them is counted here."""
+
+    working: int
+    failing: int
+    #: Never contacted.
+    waiting: int
+    off: int
+    unknown: int
+    #: Torrents not read, whichever their trackers.
+    unread: int
+
+    @property
+    def total(self) -> int:
+        return (
+            self.working + self.failing + self.waiting + self.off + self.unknown
+        )
+
+
 class Tracker(NamedTuple):
     """One line of the list: a tracker, and what its torrents add up to."""
 
     name: str
     condition: Condition
     figures: TrackerAggregate
+    announces: Announces
     #: The page's own name of the line, since two may read the same.
     key: str
 
@@ -83,25 +111,28 @@ class Tracker(NamedTuple):
 
 
 def condition_of(
-    figures: TrackerAggregate, answers: Mapping[str, bool]
+    figures: TrackerAggregate,
+    announces: Announces,
+    answers: Mapping[str, bool],
 ) -> Condition:
     """`answers` is the overview's own rule for a silent tracker, so that
     the two pages never disagree."""
-    if figures.health is TrackerHealth.UNAVAILABLE:
-        return Condition.UNREAD
-    if figures.disabled_count == figures.endpoint_count:
+    if announces.off == announces.total:
         return Condition.OFF
     if answers.get(figures.identity) is False:
         return Condition.SILENT
     if figures.unregistered_count:
         return Condition.UNREGISTERED
-    if figures.answering is None and not figures.healthy_count:
+    # No reply, but not proven silent: one may be among what was not read.
+    if figures.answering is False:
+        return Condition.FAILING
+    if figures.answering is None and not announces.working:
         return Condition.NEW
-    return Condition.WORKING
+    return Condition.PARTIAL if announces.unread else Condition.WORKING
 
 
 def trackers_of(reading: TrackerReading) -> list[Tracker]:
-    trackers, read = [], Counter[str]()
+    trackers, read, unread = [], Counter[str](), not_read(reading)
     for figures in reading.report.trackers:
         key, answers = figures.identity, reading.answers
         if key == _UNNAMED:
@@ -115,24 +146,38 @@ def trackers_of(reading: TrackerReading) -> list[Tracker]:
         read[key] += 1
         if read[key] > 1:
             key = f"{key} {read[key]}"
+        announces = Announces(
+            figures.healthy_count,
+            figures.critical_count,
+            figures.warning_count,
+            figures.disabled_count,
+            figures.unknown_count,
+            unread,
+        )
         trackers.append(
             Tracker(
                 without_keys(visible(figures.identity)),
-                condition_of(figures, answers),
+                condition_of(figures, announces, answers),
                 figures,
+                announces,
                 key,
             )
         )
     return trackers
 
 
-_NEEDS_SOMEONE = (Condition.SILENT, Condition.UNREGISTERED)
+_NEEDS_SOMEONE = (Condition.SILENT, Condition.FAILING, Condition.UNREGISTERED)
 #: One that refuses a torrent still answers.
 _ANSWERING = (Condition.WORKING, Condition.UNREGISTERED)
 
 VIEWS: tuple[tuple[str, Callable[[Tracker], bool]], ...] = (
     ("All", lambda tracker: True),
-    ("Working", lambda tracker: tracker.condition in _ANSWERING),
+    (
+        "Working",
+        lambda tracker: (
+            tracker.condition in _ANSWERING and not tracker.announces.unread
+        ),
+    ),
     ("Needs you", lambda tracker: tracker.condition in _NEEDS_SOMEONE),
 )
 
@@ -202,32 +247,63 @@ class Verdict(NamedTuple):
     advice: str
 
 
-def verdict(tracker: Tracker) -> Verdict:
-    figures = tracker.figures
+def _fail(count: int) -> str:
+    verb = "announce fails" if count == 1 else "announces fail"
+    return f"{counted(count)} {verb}"
+
+
+def _rest(announces: Announces) -> str:
+    """The addresses that neither worked nor failed, or nothing."""
+    said = [
+        f"{counted(count)} {words}"
+        for count, words in (
+            (announces.waiting, "not contacted yet"),
+            (announces.off, "off"),
+            (announces.unknown, "in an unknown state"),
+        )
+        if count
+    ]
+    return f"{', '.join(said)}." if said else ""
+
+
+def verdict(
+    tracker: Tracker, library: Mapping[str, TorrentSnapshot]
+) -> Verdict:
+    """A sentence about every torrent holds only if every address said it,
+    and on a library read whole."""
+    figures, announces = tracker.figures, tracker.announces
     count = plural(figures.torrent_count, "torrent")
     condition = tracker.condition
     sign = condition.sign
+    among = " among those read" if announces.unread else ""
+    rest = _rest(announces)
     if condition is Condition.SILENT:
         advice = "If it has moved, replace it. If it is gone, remove it."
-        return Verdict(
-            sign,
-            f"Not answering for any of {count}.",
-            advice if tracker.named else "",
-        )
+        phrase = f"Not answering for any of {count}."
+        if announces.failing != announces.total:
+            failed = _fail(announces.failing)
+            phrase = f"Not answering: {failed}, {rest}"
+        return Verdict(sign, phrase, advice if tracker.named else "")
+    if condition is Condition.FAILING:
+        failed = _fail(announces.failing)
+        return Verdict(sign, f"{failed}, with no reply{among}.", rest)
     if condition is Condition.OFF:
         kept = not figures.exclusive_torrent_count
-        return Verdict(
-            sign,
-            "Turned off in qBittorrent.",
-            "Every torrent keeps another tracker." if kept else "",
-        )
-    if condition is Condition.UNREAD:
-        return Verdict(sign, "Its trackers could not be read.", "")
+        read = " read" if announces.unread else ""
+        said = f"Every torrent{read} keeps another tracker."
+        return Verdict(sign, "Turned off in qBittorrent.", said if kept else "")
     if condition is Condition.NEW:
+        off = f", {counted(announces.off)} off" if announces.off else ""
+        held = (library.get(one) for one in figures.torrent_hashes)
+        stopped = all(one is None or one.is_paused for one in held)
         return Verdict(
             sign,
-            "Not contacted yet.",
-            "qBittorrent announces to it in a moment.",
+            f"Not contacted yet{off}{among}.",
+            (
+                "Its torrents are stopped: nothing is announced."
+                if stopped
+                else "qBittorrent announces to it in a moment."
+            ),
         )
     if condition is Condition.UNREGISTERED:
         lost = counted(figures.unregistered_count)
@@ -238,11 +314,17 @@ def verdict(tracker: Tracker) -> Verdict:
             f"{lost} of {count} are no longer registered.",
             said if message else "",
         )
-    failing = figures.critical_count
-    if failing:
-        fail = "announce fails" if failing == 1 else "announces fail"
-        phrase = f"Working, but {counted(failing)} {fail}."
-        return Verdict("!", phrase, "")
+    replied = f"{counted(announces.working)} of {counted(announces.total)}"
+    if condition is Condition.PARTIAL:
+        if announces.failing:
+            phrase = f"{_fail(announces.failing)} among those read."
+            return Verdict("!", phrase, rest)
+        return Verdict(sign, f"Replied to {replied} announces read.", rest)
+    if announces.failing:
+        phrase = f"Working, but {_fail(announces.failing)}."
+        return Verdict("!", phrase, rest)
+    if announces.working != announces.total:
+        return Verdict(sign, f"Working for {replied} announces.", rest)
     return Verdict(sign, f"Working for all {count}.", "")
 
 
@@ -265,7 +347,8 @@ _MARKS = (FAILING, UNREGISTERED, SENDING, RECEIVING, QUIET, STOPPED)
 
 
 def _mark_of(tracker: Tracker, torrent: TorrentSnapshot) -> Mark:
-    if tracker.condition is Condition.SILENT:
+    # The counts do not say which torrent failed, unless all of them did.
+    if tracker.announces.failing == tracker.announces.total:
         return FAILING
     if torrent.hash in tracker.figures.unregistered_hashes:
         return UNREGISTERED

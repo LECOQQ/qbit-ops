@@ -37,6 +37,7 @@ from qbit_ops.tui.canvas.pages.trackers_data import (
     arranged,
     fit_marks,
     marked,
+    not_read,
     seeding_time,
     signed_size,
     size,
@@ -299,9 +300,7 @@ class TrackersPage(Page):
         reading = self.stage.state.trackers.current
         if reading is None or not reading.partial:
             return ""
-        report = reading.report
-        count = report.unread_torrents + report.collection_errors
-        return f"{plural(count, 'torrent')} not read"
+        return f"{plural(not_read(reading), 'torrent')} not read"
 
     def _draw_nothing(self, frame: Frame) -> None:
         trackers = self.stage.state.trackers
@@ -320,7 +319,11 @@ class TrackersPage(Page):
             frame.write(3, 6, "No tracker here", palette.soft)
             return
         count = len(self._all)
-        said = f"All {counted(count)} trackers answer."
+        said = "No tracker needs you."
+        if all(one.condition is Condition.WORKING for one in self._all):
+            said = f"All {counted(count)} trackers answer."
+            if count == 1:
+                said = "The one tracker answers."
         frame.write(3, 6, said, palette.soft)
         frame.write(3, 7, "Press esc to see them.", palette.faint)
 
@@ -436,7 +439,7 @@ class TrackersPage(Page):
         """What happens and what to do, the figures and the torrents, then
         the flow."""
         palette, zones = frame.palette, []
-        sign, phrase, advice = verdict(tracker)
+        sign, phrase, advice = verdict(tracker, self._torrents)
         frame.write(2, y, tracker.name, palette.text, bold=True)
         x = 2
         if sign:
