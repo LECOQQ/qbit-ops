@@ -157,15 +157,15 @@ def test_switching_back_to_a_password_drops_the_old_key(
     assert _KEY not in target.read_text()
 
 
-@pytest.mark.parametrize("value", ["a\nb", "a\rb"])
+@pytest.mark.parametrize("field", ["host", "username", "password"])
+@pytest.mark.parametrize("value", ["a\nb", "a\rb", "a\0b"])
 def test_build_connection_config_rejects_an_unrepresentable_value(
-    value: str,
+    field: str, value: str
 ) -> None:
     """A value the env-file loader would not read back unchanged."""
+    typed = {"host": "http://h:1", "username": "admin", "password": "secret"}
     with pytest.raises(InvalidInputError):
-        build_connection_config(
-            host="http://h:1", username="admin", password=value
-        )
+        build_connection_config(**{**typed, field: value})
 
 
 # --- rendering and the write/read round trip -----------------------------
