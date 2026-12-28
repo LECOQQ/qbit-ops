@@ -236,8 +236,6 @@ def _refused_login() -> Exception:
     [
         (APIConnectionError(f"{ADDRESS}:{PORT}"), True),
         (_refused_login(), True),
-        # A password session also gets one after a server error: the library
-        # sends the request again without the cookie.
         (Forbidden403Error("refused"), False),
         (InternalServerError500Error("one torrent"), False),
     ],

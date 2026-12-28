@@ -378,7 +378,7 @@ def _collect_synced_library(
 
     A full answer that was not asked for says the server no longer holds
     this client's cursor: another client uses the session, or the session
-    is new (a new login after a 403 or a transient 5xx). Either way the
+    is new (a new login after a 403). Either way the
     cache calls it `shared`. Every answer may then be a full one, heavier
     than `torrents_info()` since it also lists trackers, categories and
     tags, so `sync_maindata` is left alone until the next reread asks for
