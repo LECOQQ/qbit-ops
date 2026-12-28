@@ -12,7 +12,8 @@ aborting collection, mirroring `describe_tracker_url`'s own fallback.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -48,6 +49,7 @@ from qbit_core.shared.torrent_states import (
 
 __all__ = [
     "MAX_TRACKER_LOOKUPS",
+    "LentTrackerReads",
     "TRACKER_STATUS_CSV_FIELDNAMES",
     "TrackerSortField",
     "TrackerStatusReport",
@@ -374,6 +376,35 @@ def _compute_overall_health(
     ):
         return TrackerHealth.WARNING
     return TrackerHealth.HEALTHY
+
+
+class LentTrackerReads:
+    """The two reads `collect_tracker_status` makes, as a client of its
+    own: each call borrows a connection from `lend` for itself alone, so
+    that other reads go out between two, and keeps what it answered."""
+
+    def __init__(self, lend: Callable[[], AbstractContextManager[Any]]) -> None:
+        self._lend = lend
+        self._listed: list[Any] = []
+        self._looked_up: dict[str, list[Any]] = {}
+
+    def torrents_info(self, **kwargs: Any) -> list[Any]:
+        with self._lend() as client:
+            self._listed = list(client.torrents_info(**kwargs))
+        return self._listed
+
+    def torrents_trackers(self, torrent_hash: str) -> list[Any]:
+        with self._lend() as client:
+            found = list(client.torrents_trackers(torrent_hash))
+        self._looked_up[torrent_hash] = found
+        return found
+
+    def with_trackers(self) -> Iterator[Any]:
+        """The listed torrents whose trackers were read, carrying them."""
+        for item in self._listed:
+            found = self._looked_up.get(item.get("hash"), item.get("trackers"))
+            if found is not None:
+                yield {**item, "trackers": found}
 
 
 def collect_tracker_status(

@@ -7,12 +7,14 @@ read.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from typing import Any
 
 from qbit_core.features.history import library_reading
 from qbit_core.features.tracker_status import (
+    LentTrackerReads,
     TrackerStatusReport,
     collect_tracker_status,
 )
@@ -84,8 +86,6 @@ class TrackerReading:
     #: Whether each tracker host answers. A `False` is kept only when every
     #: torrent was read: one left unread may have had a reply.
     answers: Mapping[str, bool]
-    #: `torrents_trackers()` calls made, on a server that lists none.
-    lookups: int
 
     @property
     def partial(self) -> bool:
@@ -94,44 +94,19 @@ class TrackerReading:
         )
 
 
-class _Capture:
-    """Pass the two tracker reads through, keeping what they answer."""
-
-    def __init__(self, reader: Any) -> None:
-        self._reader = reader
-        self._listed: list[Any] = []
-        self._looked_up: dict[str, list[Any]] = {}
-        self.lookups = 0
-
-    def torrents_info(self, **kwargs: Any) -> list[Any]:
-        self._listed = self._reader.torrents_info(**kwargs)
-        return self._listed
-
-    def torrents_trackers(self, torrent_hash: str) -> list[Any]:
-        self.lookups += 1
-        found = self._reader.torrents_trackers(torrent_hash)
-        self._looked_up[torrent_hash] = found
-        return found
-
-    def with_trackers(self) -> Iterator[Any]:
-        """The listed torrents whose trackers were read, carrying them."""
-        for item in self._listed:
-            found = self._looked_up.get(item.get("hash"), item.get("trackers"))
-            if found is not None:
-                yield {**item, "trackers": found}
-
-
-def read_trackers(reader: Any) -> TrackerReading:
+def read_trackers(
+    lend: Callable[[], AbstractContextManager[Any]],
+) -> TrackerReading:
     """`trackers status` over the whole library.
 
     One `torrents_info()`, plus one `torrents_trackers()` per torrent on a
     server that embeds no list, within its own bound.
     """
-    capture = _Capture(reader)
-    report = collect_tracker_status(capture, TorrentFilter())
+    reads = LentTrackerReads(lend)
+    report = collect_tracker_status(reads, TorrentFilter())
     # History's own reading of that listing: the hosts it may write, and
     # the torrents its trackers no longer register.
-    listed = library_reading(capture.with_trackers(), at=report.generated_at)
+    listed = library_reading(reads.with_trackers(), at=report.generated_at)
     hosts = {host for each in listed.torrents or () for host in each.trackers}
     partial = bool(report.unread_torrents or report.collection_errors)
     return TrackerReading(
@@ -144,7 +119,6 @@ def read_trackers(reader: Any) -> TrackerReading:
             and tracker.identity in hosts
             and (tracker.answering or not partial)
         },
-        lookups=capture.lookups,
     )
 
 
