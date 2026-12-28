@@ -18,6 +18,9 @@ from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.config import (
+    ConfigError,
+    describe_config_error,
+    instance_host_variable,
     named_instance,
     selected_instance,
     selected_instances,
@@ -119,7 +122,27 @@ def register(app: typer.Typer) -> None:
         shown_under: dict[Path, str | None] = {}
 
         def _read() -> tuple[Path, RecordedHistory]:
-            path = history_path(error_boundary.load_qbit_config().host)
+            host = error_boundary.load_qbit_config().host
+            try:
+                path = history_path(host)
+            except ValueError:
+                # Not `CONFIGURATION` when several: that category stops the
+                # other instances from being read.
+                error_boundary.fail(
+                    describe_config_error(
+                        ConfigError(
+                            f"{instance_host_variable()} is not an address "
+                            "that can be read."
+                        )
+                    ),
+                    (
+                        ErrorCategory.UNAVAILABLE
+                        if several
+                        else ErrorCategory.CONFIGURATION
+                    ),
+                    code=ErrorCategory.CONFIGURATION.value,
+                    exit_code=ExitCode.INVALID_USAGE,
+                )
             try:
                 return path, load_history(path)
             except HistoryFileError as error:
