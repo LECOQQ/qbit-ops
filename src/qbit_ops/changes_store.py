@@ -35,6 +35,7 @@ from qbit_core.features.undo import (
     is_recordable_tracker,
     keep_applied,
     shown_name,
+    with_removal,
 )
 from qbit_core.instances import validate_instance_name
 from qbit_core.qbit.client import went_unanswered
@@ -163,7 +164,7 @@ def record_and_apply(
             _drop_entry(entry, warn)
         return False
     try:
-        apply_fn()
+        applied = apply_fn()
     except BaseException as error:
         if entry is None:
             raise
@@ -186,7 +187,10 @@ def record_and_apply(
     elif incomplete is not None and incomplete():
         _settle(client, entry, warn)
     else:
-        _close_entry(replace(entry, state="applied"), warn)
+        assert entry.record is not None
+        # A removal judges shared files again as it applies.
+        record = with_removal(entry.record, applied)
+        _close_entry(replace(entry, state="applied", record=record), warn)
     return True
 
 
@@ -374,6 +378,14 @@ def _dumps(entry: JournalEntry, record: ChangeRecord) -> str:
     }
     if entry.name:
         payload["name"] = entry.name
+    # Added keys, written only when they say something: an earlier
+    # qbit-ops reads the keys it knows and skips these.
+    if record.files:
+        payload["files"] = record.files
+    if record.freed_bytes is not None:
+        payload["freed_bytes"] = record.freed_bytes
+    if record.shared:
+        payload["shared"] = record.shared
     return json.dumps(payload, separators=(",", ":")) + "\n"
 
 
@@ -444,6 +456,9 @@ def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
         torrents=tuple(_torrent(item) for item in _list(found["torrents"])),
         count=count,
         kept=tuple(_recordable(note) for note in _list(found["kept"])),
+        files=_files_said(found.get("files", "")),
+        freed_bytes=_size(found.get("freed_bytes")),
+        shared=_counted(found.get("shared", 0)),
     )
     return replace(
         unreadable,
@@ -453,6 +468,23 @@ def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
         undone_at=undone_at,
         name=_instance_name(found.get("name", "")),
     )
+
+
+def _files_said(found: Any) -> str:
+    _expect(found in ("", "deleted", "kept"))
+    return str(found)
+
+
+def _size(found: Any) -> int | None:
+    if found is None:
+        return None
+    _expect(type(found) is int and 0 <= found <= _MAX_LIMIT)
+    return int(found)
+
+
+def _counted(found: Any) -> int:
+    _expect(type(found) is int and 0 <= found <= _MAX_COUNT)
+    return int(found)
 
 
 def _instance_name(found: Any) -> str:

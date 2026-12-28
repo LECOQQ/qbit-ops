@@ -73,7 +73,7 @@ def _status_after_apply(
 def _warned_and_journaled(
     operation: MutationOperation,
     record: tuple[Any, Any],
-    apply_fn: Callable[[], None],
+    apply_fn: Callable[[], object],
     incomplete: Callable[[], bool] | None,
     unanswered: Callable[[], bool] | None,
     recheck: Callable[[], None] | None,
@@ -109,7 +109,7 @@ def run_mutation(
     assume_yes: bool,
     matched: int,
     has_changes: bool,
-    apply_fn: Callable[[], None],
+    apply_fn: Callable[[], object],
     record: tuple[Any, Any],
     summary_rows: Callable[[MutationStatus], dict[str, Any]],
     confirmation_message: str | None = None,

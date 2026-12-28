@@ -44,6 +44,7 @@ __all__ = [
     "keep_applied",
     "plan_undo",
     "shown_name",
+    "with_removal",
 ]
 
 ValueKind = Literal[
@@ -117,12 +118,19 @@ class ChangeRecord:
     `count` is the number of torrents, which `torrents` may not list (an
     addition by URL has no hash yet). `kept` says what undoing will not
     bring back.
+
+    For a removal, `files` is `"deleted"` or `"kept"`, `freed_bytes` the
+    size the preview said it frees and `shared` how many torrents keep
+    files others use; `""`, `None` and `0` when nothing says.
     """
 
     action: str
     torrents: tuple[RecordedTorrent, ...]
     count: int
     kept: tuple[str, ...] = ()
+    files: str = ""
+    freed_bytes: int | None = None
+    shared: int = 0
 
 
 @dataclass(frozen=True)
@@ -457,7 +465,10 @@ def describe_change(
             _record_restore(client, plan, recorder)
         case _:
             _record_bulk_action(client, operation, plan, recorder)
-    return recorder.record(action, (*notes, *_creation_notes(operation, plan)))
+    record = recorder.record(
+        action, (*notes, *_creation_notes(operation, plan))
+    )
+    return with_removal(record, plan)
 
 
 def _creation_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
@@ -641,6 +652,38 @@ def keep_applied(client: Any, record: ChangeRecord) -> ChangeRecord | None:
         record,
         torrents=tuple(kept),
         count=len(kept) if record.torrents else record.count,
+        # Nothing says what a removal cut short did to the files.
+        files="",
+        freed_bytes=None,
+        shared=0,
+    )
+
+
+def with_removal(record: ChangeRecord, plan: object) -> ChangeRecord:
+    """`record` with what `plan`, previewed or applied, does with the
+    files of the torrents it removes. Unchanged for any other change."""
+    delete_files = getattr(plan, "delete_files", None)
+    if (
+        record.action != MutationOperation.TORRENTS_DELETE.value
+        or delete_files is None
+    ):
+        return record
+    if not delete_files:
+        return replace(record, files="kept")
+    report = getattr(plan, "files", None)
+    if report is None:
+        return record
+    staying: set[str] = set()
+    if not getattr(plan, "delete_shared_files", False):
+        staying = {entry.hash.lower() for entry in report.shared}
+    shared = sum(torrent.hash.lower() in staying for torrent in record.torrents)
+    if shared == len(record.torrents):
+        return replace(record, files="kept", freed_bytes=None, shared=shared)
+    return replace(
+        record,
+        files="deleted",
+        freed_bytes=None if report.freed_is_minimum else report.freed_bytes,
+        shared=shared,
     )
 
 
