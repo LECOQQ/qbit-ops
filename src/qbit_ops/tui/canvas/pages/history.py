@@ -17,7 +17,7 @@ from qbit_core.features.history import (
 )
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
-from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.frame import Frame, clipped, width_of, wrapped
 from qbit_ops.tui.canvas.listing import (
     Listing,
     View,
@@ -40,7 +40,6 @@ from qbit_ops.tui.canvas.pages.history_data import (
     sums_of,
     totals_of,
     why_nothing,
-    wrapped,
 )
 from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots, figure
@@ -538,7 +537,7 @@ def _draw_line(
         frame.write(16, y, fact.text, palette.faint)
         return
     frame.write(16, y, fact.clock, palette.soft if current else palette.faint)
-    # A change that did not finish never wears the sign of a success.
+    # A change not known to have succeeded never wears the sign of one.
     kind = Kind.PROBLEM if fact.unfinished else fact.kind
     sign_ink = {
         Kind.ARRIVED: palette.download[1],

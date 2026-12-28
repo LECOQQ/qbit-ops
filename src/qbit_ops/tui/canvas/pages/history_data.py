@@ -35,7 +35,7 @@ from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.tui.canvas.figures import counted, plural, rounded
-from qbit_ops.tui.canvas.frame import width_of
+from qbit_ops.tui.canvas.frame import wrapped
 from qbit_ops.tui.formatting import visible
 
 #: A year, today included.
@@ -170,7 +170,7 @@ class Fact:
     entry: JournalEntry | None = None
     key: str = ""
     torrent: TorrentSnapshot | None = None
-    #: A change that may not have been carried out whole.
+    #: A change not known to have been carried out whole.
     unfinished: bool = False
 
 
@@ -482,6 +482,7 @@ def _change(entry: JournalEntry, library: _Library) -> Fact | None:
             "A change that can't be read",
             phrase=cannot_undo(entry),
             entry=entry,
+            unfinished=True,
         )
     try:
         operation = MutationOperation(record.action)
@@ -672,41 +673,24 @@ def preview_of(entry: JournalEntry, plan: UndoPlan) -> tuple[Said, ...]:
 
 def left_behind(record: ChangeRecord, plan: UndoPlan) -> str:
     """What an undo just carried out put back and left, empty when it put
-    everything back."""
-    left = len({one.hash for one in plan.left})
+    everything back. A torrent with one value put back and another left is
+    counted once, as put back in part."""
+    changed = {one.hash for one in plan.changes}
+    left = {one.hash for one in plan.left}
     if not (record.kept or left or plan.gone):
         return ""
-    said = [f"{plural(len(plan.changes), 'torrent')} put back"]
-    if left:
-        said.append(f"{counted(left)} left as is")
+    whole, part = len(changed - left), len(changed & left)
+    said = []
+    if whole or not part:
+        said.append(f"{plural(whole, 'torrent')} put back")
+    if part:
+        many = counted(part) if said else plural(part, "torrent")
+        said.append(f"{many} put back in part")
+    if left := left - changed:
+        said.append(f"{counted(len(left))} left as is")
     if plan.gone:
         said.append(f"{counted(len(plan.gone))} no longer there")
     return f"Partly undone: {', '.join(said)}"
-
-
-def wrapped(text: str, width: int, first: int | None = None) -> list[str]:
-    """`text` in rows of `width` cells, cut between words, the `first` row
-    being shorter when it is given. A word longer than a row is cut
-    across."""
-    rows: list[str] = []
-    row = ""
-    room = width if first is None else first
-    for word in text.split():
-        longer = f"{row} {word}" if row else word
-        if width_of(longer) <= room:
-            row = longer
-            continue
-        if row or width_of(word) <= width:
-            rows.append(row)
-            row, room = "", width
-        for character in word:
-            if row and width_of(row + character) > room:
-                rows.append(row)
-                row, room = "", width
-            row += character
-    if row:
-        rows.append(row)
-    return rows
 
 
 def fitted(lines: Sequence[Said], width: int, room: int) -> Sequence[Said]:
