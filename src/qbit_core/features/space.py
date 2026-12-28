@@ -166,8 +166,7 @@ def _ask[Answer](
     unreadably, has no answer; one it did not answer also ends the reads.
     A refused credential and a defect are raised."""
     try:
-        # A request sent again goes out without the session cookie, and the
-        # 403 it gets reads as a refused credential.
+        # Sent again, a request that got no answer would be waited for twice.
         with send_once(client):
             return read(), True
     except Exception as error:
@@ -202,7 +201,7 @@ def read_free_space(
     A failed read leaves its figure unknown, and without the default path
     the others are still listed. Once a request gets no answer, no other is
     sent. A refused credential is raised. A failed request is never sent
-    again without the session cookie (see `send_once`).
+    again (see `send_once`).
     """
     answer, answering = _ask(client, client.app_default_save_path)
     default = _trimmed(answer or "")

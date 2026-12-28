@@ -3278,8 +3278,6 @@ def test_an_answer_that_is_no_peer_list_is_never_an_empty_one(
 def test_a_peer_list_that_fails_on_the_server_leaves_the_others_read(
     reading: _FakeQbit, runner: CliRunner
 ) -> None:
-    # The library sends a 5xx again without the session cookie, so what
-    # reaches the reading of a password session is a 403.
     _answer_200(reading, "app/version", b"v5.0.1")
     _answer_200(
         reading,

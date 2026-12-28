@@ -123,9 +123,8 @@ def send_once(client: Any) -> Iterator[None]:
     """Within the block, this thread's requests to `client` are sent once.
 
     The library sends a request again after a cut connection or an HTTP
-    5xx, which a mutation must not. It does so without the session cookie,
-    so a read on a password login then ends in a 403. A refused session is
-    still renewed: that request did nothing.
+    5xx, which a mutation must not. A refused session is still renewed:
+    that request did nothing.
     """
     request = getattr(client, "_request", None)
     if request is not None and not getattr(request, "_sends_once", False):
@@ -224,6 +223,7 @@ def create_qbit_client(
         _check_api_key(client, config)
         return client
 
+    _keep_the_session_cookie(client)
     _send_a_refused_login_once(client, config)
     try:
         client.auth_log_in()
@@ -231,6 +231,27 @@ def create_qbit_client(
         raise _connection_failure(error, config) from _shown_cause(error)
 
     return client
+
+
+def _keep_the_session_cookie(client: Any) -> None:
+    """Keep the session cookie when the library rebuilds its session.
+
+    It does so before sending a request again after a 5xx: without the
+    cookie, that second request is answered 403, and a server failure reads
+    as refused credentials.
+    """
+    # Asked of the class: asking the client would call a test double.
+    if not hasattr(type(client), "_trigger_session_initialization"):
+        return
+    reset = client._trigger_session_initialization
+
+    def kept() -> None:
+        session = client._http_session
+        reset()
+        if session is not None and session.cookies:
+            client._session.cookies.update(session.cookies)
+
+    client._trigger_session_initialization = kept
 
 
 def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
