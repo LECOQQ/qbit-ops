@@ -37,13 +37,13 @@ from qbit_ops.config import (
     collect_masking_sources,
     contradicting_host_variable,
     forget_failed_password_commands,
-    get_user_env_file,
     keep_other_lines,
     load_instance_config,
     load_qbit_config,
     plan_instance_rename,
     plan_instance_save,
     settings_for_a_try,
+    trusted_env_file,
 )
 
 _ADDRESS = re.compile(r"https?://[^/\s]+")
@@ -212,7 +212,8 @@ def save_tried(typed: Typed, config: QbitConfig, *, replacing: bool) -> Saved:
     if name is not None and typed.previous not in (None, name):
         plan_instance_rename(typed.previous, name).apply()
     if name is None:
-        target = get_user_env_file()
+        # The file the commands read: `QBIT_OPS_ENV_FILE`, else the user one.
+        target = trusted_env_file()
         warnings: list[str] = []
 
         def merge(existing: str, connection: str) -> str:

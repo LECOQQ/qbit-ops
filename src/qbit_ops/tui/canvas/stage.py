@@ -108,6 +108,8 @@ class Stage:
     """Put the instance `name` on screen."""
     look: Callable[[], None] = lambda: None
     """Read the list of instances again, and what each of them says."""
+    connected: Callable[..., None] = lambda typed, saved, version: None
+    """`connected(typed, saved, version)`: an instance was added or edited."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property
