@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from qbit_core.features.stats import LibraryStats, aggregate_library_stats
-from qbit_core.features.status import InstanceStats
-from qbit_core.shared.parsers import format_bytes
+from qbit_core.features.status import EngineLoad, InstanceStats
+from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted, days, ratio
@@ -30,13 +30,13 @@ class StatisticsWindow(Window):
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.title(frame, x, y, width, "Statistics")
         snapshots = self.stage.controller.library
+        top = y + 2
         if not snapshots:
             read = self.stage.state.status is not None
             said = "No torrent" if read else "Nothing read yet"
-            frame.write_centred(x, y + 2, width, said, frame.palette.faint)
-            end = y + 4
-        else:
-            end = self._draw_groups(frame, x + 2, y + 2, width - 4, snapshots)
+            frame.write_centred(x, top, width, said, frame.palette.faint)
+            top += 2
+        end = self._draw_groups(frame, x + 2, top, width - 4, snapshots)
         return self.buttons(
             frame, x + 2, end, width - 4, ("Done", self.stage.close)
         )
@@ -50,21 +50,29 @@ class StatisticsWindow(Window):
         snapshots: Sequence[TorrentSnapshot],
     ) -> int:
         half = (width - 2) // 2
-        library = aggregate_library_stats(snapshots, scanned=len(snapshots))
-        left = [
-            ("Library", _library_rows(library)),
-            ("Traffic", _traffic_rows(frame, library)),
-        ]
-        right = [("Categories", _category_rows(snapshots))]
+        left: list[tuple[str, list[Row]]] = []
+        right: list[tuple[str, list[Row]]] = []
+        if snapshots:
+            library = aggregate_library_stats(snapshots, scanned=len(snapshots))
+            left = [
+                ("Library", _library_rows(library)),
+                ("Traffic", _traffic_rows(frame, library)),
+            ]
+            right = [("Categories", _category_rows(snapshots))]
         instance = self.stage.state.instance_stats
         if instance is not None:
-            right.append(
+            column = right if snapshots else left
+            column.append(
                 (
                     "Instance, Deleted Torrents Included",
                     _instance_rows(frame, instance),
                 )
             )
-        ends = []
+            right.append(("Instance Settings", _setup_rows(frame, instance)))
+        load = self.stage.state.load
+        if load is not None and (rows := _load_rows(load)):
+            left.append(("Load", rows))
+        ends = [y]
         for column, groups in ((x, left), (x + half + 2, right)):
             line = y
             for title, rows in groups:
@@ -111,6 +119,35 @@ def _instance_rows(frame: Frame, instance: InstanceStats) -> list[Row]:
         ),
         Value("Ratio", ratio(instance.all_time_ratio)),
     ]
+
+
+def _setup_rows(frame: Frame, instance: InstanceStats) -> list[Row]:
+    """The limits and the queue of the instance, as it last told them."""
+    limited = instance.alternative_limits_enabled
+    ink = frame.palette.warning if limited else None
+    return [
+        Value("Alternative Limits", "On" if limited else "Off", ink),
+        Value("Upload Limit", _limit(instance.upload_rate_limit)),
+        Value("Download Limit", _limit(instance.download_rate_limit)),
+        Value("Queueing", "On" if instance.queueing_enabled else "Off"),
+    ]
+
+
+def _limit(rate: int) -> str:
+    """`0` is qBittorrent's way to say there is none."""
+    return format_byte_rate(rate) if rate > 0 else "Unlimited"
+
+
+def _load_rows(load: EngineLoad) -> list[Row]:
+    """What qBittorrent reports of its load, from Web API 2.16.0."""
+    queued = load.queued_tracker_announces
+    latency = load.request_latency_microseconds
+    rows: list[Row] = []
+    if queued is not None:
+        rows.append(Value("Tracker Announces Queued", counted(queued)))
+    if latency is not None:
+        rows.append(Value("Disk Read Latency", f"{latency / 1000:.1f} ms"))
+    return rows
 
 
 def _exchanged(frame: Frame, sent: int, received: int) -> list[Row]:
