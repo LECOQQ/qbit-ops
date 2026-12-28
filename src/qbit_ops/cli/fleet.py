@@ -400,7 +400,8 @@ def _confirm(
         if not machine_readable:
             rendering.print_cancelled()
         # An instance left out is a failure, whatever the answer.
-        raise typer.Exit(code=ExitCode.SUCCESS)
+        exit_code = ExitCode.ERROR if left_out else ExitCode.SUCCESS
+        raise typer.Exit(code=exit_code)
 
 
 def _mark_failed(batch: _Batch, name: str) -> None:
