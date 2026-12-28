@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_ops import app_services, config, connecting
+from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
@@ -52,6 +53,7 @@ from tests.canvas_library import (
 from tests.support import FakeQbitClient
 from tests.test_password_command import SECRET, FakeCommand
 from tests.test_qbit_client import _FakeQbit, _issue_test_certificates
+from tests.test_tui_canvas_trackers import client_of
 
 pytestmark = pytest.mark.tui
 
@@ -2009,3 +2011,69 @@ async def test_nothing_of_another_instance_leaves_while_a_try_runs(
         await pilot.pause(2.5)
 
         assert mute.logins == 1
+
+
+@pytest.mark.parametrize(
+    ("gesture", "recorded"),
+    [
+        ("switch", "nas"),
+        ("add", "attic"),
+        ("edit", "home"),
+        ("rename", "home2"),
+        ("one connection", ""),
+    ],
+)
+async def test_the_journal_names_the_instance_a_change_was_sent_to(
+    gesture: str,
+    recorded: str,
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    if gesture == "switch":
+        target.write_text(
+            target.read_text().replace("INSTANCES=home", "INSTANCES=home,nas")
+            + f"QBIT_NAS_HOST={_address(server)}\n"
+        )
+    if gesture == "one connection":
+        target.write_text(
+            target.read_text()
+            .replace("QBIT_INSTANCES=home\n", "")
+            .replace("QBIT_HOME_", "QBIT_")
+        )
+    else:
+        # The selection `qbit-ops tui` starts a session with.
+        monkeypatch.setattr(config, "_selected", "home")
+    app = CanvasApp(
+        client_factory=client_of,
+        connect=lambda name: (client_of, HOST),
+        refresh_interval=60.0,
+        host=HOST,
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: app.instances.value is not None)
+        if gesture == "switch":
+            await pilot.press("o", "down", "enter")
+        elif gesture == "add":
+            await pilot.press("o", "+")
+            app.canvas.post_message(events.Paste(_address(server)))
+            await pilot.press("down", "a", "t", "t", "i", "c")
+            await pilot.press("down", "down", "down")
+            app.canvas.post_message(events.Paste(PASSWORD))
+            await pilot.press("enter")
+        elif gesture == "edit":
+            await pilot.press("o", "e", "enter")
+        elif gesture == "rename":
+            await pilot.press("o", "e", "down", "2", "enter")
+        await _until(pilot, lambda: app.shell.stage.window is None)
+
+        await pilot.press("3")
+        await _until(pilot, lambda: "Not answering" in _screen(app))
+        await pilot.press("a", "d")
+        await _until(pilot, lambda: "None of them" in _screen(app))
+        await pilot.press("down", "enter")
+        await _until(pilot, lambda: bool(read_journal()))
+
+    assert [entry.name for entry in read_journal()] == [recorded]
