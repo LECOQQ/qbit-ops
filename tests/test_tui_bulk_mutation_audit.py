@@ -859,17 +859,20 @@ async def test_late_mutation_result_after_shutdown_never_touches_the_ui() -> (
         assert client.paused_hashes == []
 
 
-def test_tui_imports_no_mutation_surface_beyond_the_two_allowed_names() -> None:
+def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
     """Rule-based companion to `tests/test_tui_security.py`: that module
     intersects imports with a *fixed* forbidden list, so a mutation
     function that does not exist yet would be invisible to it. This
     checks the *shape* of every imported name instead -- anything that
-    looks like a planner or an applier must be one of the two sanctioned
-    LOW-risk functions. `inspected` is asserted non-zero so a module
-    filter that stops matching anything cannot pass this vacuously."""
+    looks like a planner or an applier must be one of the sanctioned
+    functions: the bulk pair, and the pair that adds a torrent.
+    `inspected` is asserted non-zero so a module filter that stops
+    matching anything cannot pass this vacuously."""
     allowed = {
-        "apply_bulk_torrent_action",
-        "build_bulk_action_plan_from_snapshot",
+        "qbit_core.features.torrents.apply_bulk_torrent_action",
+        "qbit_core.features.torrents.build_bulk_action_plan_from_snapshot",
+        "qbit_core.features.torrent_import.apply_torrent_add",
+        "qbit_core.features.torrent_import.plan_torrent_add",
     }
     prefixes = ("plan_", "apply_", "delete_", "remove_", "edit_", "set_")
     offenders: set[str] = set()
@@ -887,11 +890,11 @@ def test_tui_imports_no_mutation_surface_beyond_the_two_allowed_names() -> None:
                 continue
             for alias in node.names:
                 inspected += 1
-                name = alias.name
+                name = f"{node.module}.{alias.name}"
                 if name in allowed:
                     continue
-                if name.startswith(prefixes):
-                    offenders.add(f"{node.module}.{name}")
+                if alias.name.startswith(prefixes):
+                    offenders.add(name)
 
     assert inspected, (
         "no `from qbit_core... import ...` was inspected at all -- the "
@@ -899,8 +902,8 @@ def test_tui_imports_no_mutation_surface_beyond_the_two_allowed_names() -> None:
         "vacuous and would pass whatever the TUI imports"
     )
     assert not offenders, (
-        "TUI modules import mutation-shaped names beyond the two "
-        f"sanctioned LOW-risk functions: {sorted(offenders)}"
+        "TUI modules import mutation-shaped names beyond the "
+        f"sanctioned functions: {sorted(offenders)}"
     )
 
 
