@@ -28,7 +28,3 @@ class TrackersPage(_PendingPage):
 
 class SpacePage(_PendingPage):
     title = "Space"
-
-
-class HistoryPage(_PendingPage):
-    title = "History"
