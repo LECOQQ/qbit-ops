@@ -17,6 +17,7 @@ from qbit_ops.history_store import history_path
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.pages.overview_data import short_paths
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.data import Reading
 from qbit_ops.tui_preferences import (
     TuiPreferences,
@@ -206,7 +207,7 @@ def test_settings_that_cannot_be_written_are_said_and_not_applied(
 
     assert (retimed, chosen) == ([], [])
     assert shell.stage.peers_by_country is True
-    assert shell.stage.window is not None
+    assert isinstance(shell.stage.window, SettingsWindow)
     (said, _), *others = shell.stage.window.notes()
     assert not others and said in screen(shell)
 
@@ -221,7 +222,7 @@ def test_a_shorter_history_is_warned_about(moves: str, warned: bool) -> None:
 
     _press(shell, f", down {moves}")
 
-    assert shell.stage.window is not None
+    assert isinstance(shell.stage.window, SettingsWindow)
     assert bool(shell.stage.window.notes()) is warned
 
 
