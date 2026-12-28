@@ -49,7 +49,11 @@ class TextField(Field):
     def __init__(self, label: str = "", *, placeholder: str = "") -> None:
         super().__init__(label)
         self.value = ""
-        self._placeholder = placeholder
+        self.placeholder = placeholder
+
+    def said(self, room: int) -> str:
+        """What the sheet shows of the value."""
+        return tail_of(typed(self.value), room)
 
     def draw(
         self, frame: Frame, x: int, y: int, width: int, *, here: bool
@@ -57,8 +61,8 @@ class TextField(Field):
         super().draw(frame, x, y, width, here=here)
         palette, end = frame.palette, x + width - 1
         room = width - 2 - (width_of(self.label) + 2 if self.label else 0)
-        text = tail_of(typed(self.value), room)
-        said, ink = text or self._placeholder, palette.text
+        text = self.said(room)
+        said, ink = text or self.placeholder, palette.text
         if not text:
             ink = palette.faint
         if self.label:
@@ -156,7 +160,7 @@ class SwitchField(Field):
 class SheetWindow(Window):
     """`enter` does what the right button says, from any field."""
 
-    heading: ClassVar[str]
+    heading: str
     #: Lines kept for the notes, so that the sheet stays where it is.
     note_lines: ClassVar[int] = 0
     note_width: ClassVar[int] = Window.width - 10
@@ -193,6 +197,14 @@ class SheetWindow(Window):
         it: a note alone takes all the lines."""
         return ()
 
+    @property
+    def way_out(self) -> str:
+        """The word of the left button, which `esc` presses too."""
+        return "Close" if self.frozen else "Cancel"
+
+    def leave_sheet(self) -> None:
+        self.stage.close()
+
     # -- the image -----------------------------------------------------------
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
@@ -201,7 +213,7 @@ class SheetWindow(Window):
             y = self._draw_group(frame, x + 2, y, width - 4, group)
         y = self._draw_notes(frame, x + 5, y)
         action = (self.action, self._press_action)
-        cancel = ("Close" if self.frozen else "Cancel", self.stage.close)
+        cancel = (self.way_out, self.leave_sheet)
         ready = self.ready() and not self.frozen
         return self.buttons(
             frame, x + 2, y, width - 4, action, cancel, ready=ready
@@ -252,18 +264,18 @@ class SheetWindow(Window):
 
     def hints(self) -> Sequence[Hint | None]:
         if self.frozen:
-            return (Hint("esc", "Close"),)
+            return (Hint("esc", self.way_out),)
         return (
             *([self.field.hint] if self.field.hint else ()),
             Hint("↑↓", "Move"),
             *([Hint("enter", self.action)] if self.ready() else ()),
-            Hint("esc", "Cancel"),
+            Hint("esc", self.way_out),
         )
 
     def press_key(self, key: str) -> bool:
         """Every key stays here: nothing typed may quit, or be lost."""
         if key == "escape":
-            self.stage.close()
+            self.leave_sheet()
         elif self.frozen:
             pass
         elif key == "enter":

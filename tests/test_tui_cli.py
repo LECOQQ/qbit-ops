@@ -249,13 +249,19 @@ def test_the_preview_opens_on_the_configured_instance(
     assert settings["host"]
 
 
-def test_the_preview_needs_a_connection(
+def test_the_preview_without_a_connection_opens_on_the_welcome(
     monkeypatch: pytest.MonkeyPatch, runner: CliRunner
 ) -> None:
     for name in CONNECTION_VARIABLES:
         monkeypatch.delenv(name, raising=False)
+    opened: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **settings: opened.append(settings),
+    )
 
     result = runner.invoke(app, ["tui", "--canvas"])
 
-    assert result.exit_code == ExitCode.ERROR
-    assert "qbit-ops init" in result.stderr
+    assert result.exit_code == 0, result.output
+    (settings,) = opened
+    assert settings["first_run"] is True

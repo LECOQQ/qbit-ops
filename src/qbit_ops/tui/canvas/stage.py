@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
@@ -69,6 +70,10 @@ class Stage:
     """Read the library again, without waiting for the next time."""
     leaving: Callable[[], bool] = lambda: False
     """Whether the TUI is closing: what has not started must not."""
+    quit: Callable[[], None] = lambda: None
+    hold: Callable[[], AbstractContextManager[object]] = nullcontext
+    """Worker threads only: no request of any instance is under way, nor
+    starts, while this lasts."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property
