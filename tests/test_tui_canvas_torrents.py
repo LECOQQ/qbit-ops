@@ -605,6 +605,37 @@ def test_the_sheet_gives_back_every_filter_it_read() -> None:
     assert sorted(_page(shell).text.split()) == sorted(text.split())
 
 
+def test_the_sheet_takes_a_value_with_a_comma_as_one_value() -> None:
+    folder = "/data/Films, 2024"
+    client = library_client(
+        torrents=[
+            torrent(1, category="a,b", save_path=folder),
+            torrent(2, category="a,b", save_path=folder),
+            torrent(3, category="a", save_path=folder),
+            torrent(4, category="b", save_path="/data/Films"),
+        ]
+    )
+    shell = shell_on(client)
+    shell.press_key("2")
+
+    shell.press_key("f")
+    shell.press_key("right")
+    for _ in range(5):
+        shell.press_key("down")
+    shell.press_key("right")
+
+    written = 'category:"a,b" folder:"/data/Films, 2024"'
+    assert _page(shell).text == written
+    shell.press_key("enter")
+    assert sorted(_listed(shell)) == [1, 2]
+
+    # Read back, then a change and its opposite.
+    shell.press_key("f")
+    shell.press_key("right")
+    shell.press_key("left")
+    assert _page(shell).text == written
+
+
 # -- selection ---------------------------------------------------------------
 
 

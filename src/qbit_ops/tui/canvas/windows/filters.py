@@ -10,7 +10,15 @@ from collections.abc import Sequence
 from functools import partial
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
-from qbit_core.shared.query import STATES, UNREGISTERED, tokens, written
+from qbit_core.shared.query import (
+    STATES,
+    UNREGISTERED,
+    quoted,
+    split_values,
+    tokens,
+    unquoted,
+    written,
+)
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, width_of
@@ -131,7 +139,10 @@ class _Words(TextField):
     def __init__(self, line: _Line, choices: Sequence[str]) -> None:
         super().__init__(line.label, placeholder="Any")
         self.key = line.key
-        self.choices = tuple(choices)
+        #: Whether it takes several values: it then holds them as the text
+        #: of the search does, quotes included.
+        self.several = line.kind == "list"
+        self.choices = tuple(map(quoted, choices))
 
     @property
     def set(self) -> bool:
@@ -153,11 +164,12 @@ class _Words(TextField):
             return [self.value.strip()] if self.set else []
         sign = "-" if self.key.startswith("-") else ""
         key = self.key.strip("-+")
-        parts = [p.strip().replace('"', "") for p in self.value.split(",")]
-        parts = [part for part in parts if part]
+        if not self.several:
+            return [sign + written(key, self.value.strip())] if self.set else []
+        parts = split_values(self.value)
         if self.key.endswith("+"):
             return [written(key, part) for part in parts]
-        return [sign + written(key, ",".join(parts))] if parts else []
+        return [sign + written(key, *parts)] if parts else []
 
 
 class _Choosing(_Words):
@@ -307,14 +319,17 @@ class FiltersWindow(SheetWindow):
         }
         found = tokens(text)
         lone = sum(
-            token.key == "tag" and not token.excluded and "," not in token.value
+            token.key == "tag"
+            and not token.excluded
+            and len(split_values(token.value)) == 1
             for token in found
         )
         words, rest = [], []
         for token in found:
             key = f"-{token.key}" if token.excluded else token.key
             value = token.value
-            if key == "tag" and lone > 1 and "," not in value:
+            parts = split_values(value) if token.key else ()
+            if key == "tag" and lone > 1 and len(parts) == 1:
                 key = "tag+"
             field = fields.get(f"{key}:{value.casefold()}") or fields.get(key)
             side = -1
@@ -326,9 +341,14 @@ class FiltersWindow(SheetWindow):
             elif isinstance(field, _Switch) and not field.on:
                 field.on = True
             elif isinstance(field, _Words) and key == "tag+":
-                field.value = f"{field.value}, {value}".removeprefix(", ")
-            elif isinstance(field, _Words) and not field.set and value:
-                field.value = value.replace(",", ", ")
+                held = f"{field.value}, {quoted(parts[0])}"
+                field.value = held.removeprefix(", ")
+            elif isinstance(field, _Words) and not field.set and parts:
+                field.value = (
+                    ", ".join(map(quoted, parts))
+                    if field.several
+                    else unquoted(value)
+                )
             elif (
                 isinstance(field, _Yes)
                 and not field.set
