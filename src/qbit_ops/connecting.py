@@ -132,8 +132,9 @@ def masked_address(text: str) -> str:
     """A typed address with bullets for whatever may open an account."""
     read = unicodedata.normalize("NFKC", text)
     scheme, cut, rest = read.partition("://")
-    if not cut:
-        scheme, rest = "", read
+    # Anything else before "://" may be the start of a password.
+    if not cut or scheme.lower() not in ("http", "https"):
+        scheme, cut, rest = "", "", read
     userinfo = ""
     signs = [sign.start() for sign in AT_SIGN.finditer(rest)]
     if signs:

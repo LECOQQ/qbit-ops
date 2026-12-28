@@ -712,6 +712,26 @@ def test_no_form_of_an_address_shows_what_it_holds(
     assert "UNMISTAKABLE" not in screen(shell)
 
 
+@pytest.mark.parametrize("entered", ["typed", "pasted"])
+@pytest.mark.parametrize(
+    "head", ["", "//", "http:", "http:/", "http//", "https:", "https:/"]
+)
+def test_only_http_and_https_open_an_address(
+    target: Path, head: str, entered: str
+) -> None:
+    address = f"{head}admin:UNMISTAKABLE://x@h:1"
+    shell, _said = _welcome(run=lambda work, done: True)
+
+    if entered == "typed":
+        _type(shell, address)
+    else:
+        shell.paste(address)
+
+    assert "UNMISTAKABLE" not in screen(shell)
+    shell.press_key("enter")
+    assert "UNMISTAKABLE" not in screen(shell)
+
+
 def test_a_plain_address_is_shown_as_typed(target: Path) -> None:
     shell, _said = _welcome(run=lambda work, done: True)
     _type(shell, "http://[::1]:8080/base")
