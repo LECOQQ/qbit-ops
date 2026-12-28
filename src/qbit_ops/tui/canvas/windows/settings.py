@@ -63,6 +63,7 @@ class SettingsWindow(SheetWindow):
     note_lines = 1
     width = 58
     note_width = 48
+    cancel_button = False
 
     def __init__(self, stage: Stage) -> None:
         self._palette = stage.palette
