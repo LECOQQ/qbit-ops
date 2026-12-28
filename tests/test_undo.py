@@ -1,5 +1,6 @@
 """Undo: the record of each kind of change, and the way back."""
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -49,9 +50,9 @@ class LiveClient(FakeQbitClient):
 
     def _each(self, torrent_hashes: Any) -> list[dict[str, Any]]:
         wanted = (
-            [torrent_hashes]
+            {torrent_hashes}
             if isinstance(torrent_hashes, str)
-            else torrent_hashes
+            else set(torrent_hashes)
         )
         return [t for t in self.torrents if t["hash"] in wanted]
 
@@ -403,6 +404,8 @@ def test_a_bare_announce_url_may_be_recorded(url: str) -> None:
         "https://unmistakablepasskey000111.example.org/announce",
         "https://a1b2c3d4e5f6.example.org/announce",
         "https://t.example.org/a1b2",
+        "https://[0123456789abcdef0123456789abcdef]/announce",
+        "udp://[2001:db8:::1]:6969",
         "t.example.org/announce",
         "https://t.example.org/announce\nhttps://x/UNMISTAKABLE-KEY",
         "",
@@ -546,6 +549,106 @@ def test_a_keyed_tracker_is_not_recorded_and_it_is_said(
     assert [t.changes for t in record.torrents] == [()]
     assert len(foretold_notes(operation, plan)) == 1
     assert record.kept == foretold_notes(operation, plan)
+
+
+QUERY_KEYED = "https://target.example.com/announce?passkey=UNMISTAKABLE-KEY"
+PATH_KEYED = "https://target.example.com/announce/UNMISTAKABLEPASSKEY0002"
+ODD_SHAPE = "https://target.example.com/tracker/announce"
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        (SOURCE_TRACKER, QUERY_KEYED),
+        (SOURCE_TRACKER, PATH_KEYED),
+        (SOURCE_TRACKER, ODD_SHAPE),
+        (KEYED_TRACKER, TARGET_TRACKER),
+        (KEYED_TRACKER, QUERY_KEYED),
+    ],
+)
+def test_a_replacement_with_an_unwritten_url_is_not_recorded_by_half(
+    source: str, target: str
+) -> None:
+    client = tracked((source, 0), (PUBLIC_TRACKER, 1))
+    inspection = select_and_inspect(client, SelectionRequest())
+    plan = plan_tracker_replacement(inspection, source, target)
+
+    record = describe_change(client, MutationOperation.TRACKERS_REPLACE, plan)
+    apply_tracker_replacement(client, plan)
+    after = urls(client)
+    assert record is not None
+    undone = undo(client, record)
+
+    assert [t.changes for t in record.torrents] == [()]
+    assert undone.changes == ()
+    assert urls(client) == after
+    notes = foretold_notes(MutationOperation.TRACKERS_REPLACE, plan)
+    assert record.kept == notes
+    assert len(notes) == 1
+    assert "UNMISTAKABLE" not in repr(record)
+
+
+def test_a_batch_records_only_the_replacements_it_can_write_whole() -> None:
+    # `a` already has the new tracker: nothing unwritten goes in there.
+    client = LiveClient(
+        [torrent("a"), torrent("b")],
+        trackers_by_hash={
+            "a": [tracker(SOURCE_TRACKER), tracker(QUERY_KEYED, 1)],
+            "b": [tracker(SOURCE_TRACKER)],
+        },
+    )
+    inspection = select_and_inspect(client, SelectionRequest())
+    plan = plan_tracker_replacement(inspection, SOURCE_TRACKER, QUERY_KEYED)
+
+    record = describe_change(client, MutationOperation.TRACKERS_REPLACE, plan)
+    apply_tracker_replacement(client, plan)
+    assert record is not None
+    undo(client, record)
+
+    assert [e["url"] for e in client.trackers_by_hash["a"]] == [
+        QUERY_KEYED,
+        SOURCE_TRACKER,
+    ]
+    assert [e["url"] for e in client.trackers_by_hash["b"]] == [QUERY_KEYED]
+    assert [bool(t.changes) for t in record.torrents] == [True, False]
+    assert record.kept == foretold_notes(
+        MutationOperation.TRACKERS_REPLACE, plan
+    )
+    assert record.kept[0].startswith("1 torrent(s)")
+
+
+def test_a_record_without_names_takes_them_from_the_library() -> None:
+    client = LiveClient([torrent("a"), torrent("b")])
+    record = change(client, "pause", MutationOperation.TORRENTS_PAUSE)
+    nameless = replace(
+        record,
+        torrents=tuple(replace(t, name="") for t in record.torrents),
+    )
+    client.torrents[1]["name"] = "https://x.example.org/?passkey=UNMISTAKABLE"
+
+    plan = plan_undo(client, nameless)
+
+    assert [t.name for t in plan.changes] == ["name-a", "<redacted>"]
+
+
+def test_a_category_created_by_the_change_is_said_to_stay() -> None:
+    client = LiveClient([torrent("a", category="old")])
+    client.categories = {"old": {}}
+    plan = plan_bulk_torrent_action(
+        client,
+        "category_set",
+        select_all=True,
+        category="new",
+        category_needs_creation=True,
+    )
+
+    record = describe_change(
+        client, MutationOperation.TORRENTS_CATEGORY_SET, plan
+    )
+
+    assert plan.category_needs_creation
+    assert record is not None
+    assert len(record.kept) == 1
 
 
 def test_a_restore_is_undone_category_tags_and_trackers() -> None:

@@ -324,6 +324,36 @@ def test_undoing_reads_the_library_and_categories_once(torrents: int) -> None:
     ]
 
 
+def test_an_applied_undo_reads_the_library_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once for the preview, once after the question, so that nothing
+    changed in between is overwritten."""
+    client = _client("category_clear", torrents=60)
+    client.host = "http://localhost:8080"  # type: ignore[attr-defined]
+    # The category to restore has to exist.
+    before = client.torrents[0]["category"]
+    client.categories = {before: {"name": before}}
+    monkeypatch.setattr(
+        error_boundary, "create_qbit_client", lambda **_: client
+    )
+    runner = CliRunner()
+    applied = runner.invoke(
+        app, ["torrents", "category", "clear", "--all", "--no-dry-run"]
+    )
+    assert applied.exit_code == 0, applied.output
+    # The fake records a mutation without carrying it out.
+    for torrent in client.torrents:
+        torrent["category"] = ""
+    client.calls.clear()
+
+    undone = runner.invoke(app, ["undo", "--yes", "--no-dry-run"])
+
+    assert undone.exit_code == 0, undone.output
+    reads = [name for name, _, _ in client.calls if name in _READ_ONLY_METHODS]
+    assert reads == ["torrents_info", "torrents_categories"] * 2
+
+
 @pytest.mark.parametrize("action", ALL_ACTIONS)
 def test_applying_batches_rather_than_calling_once_per_torrent(
     action: TorrentBulkAction,

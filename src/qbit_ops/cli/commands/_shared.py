@@ -29,7 +29,11 @@ from qbit_core.shared.selection import (
     UnknownListedHashError,
     validate_selection_request,
 )
-from qbit_ops.changes_store import record_and_apply
+from qbit_ops.changes_store import (
+    TOO_LARGE,
+    foretold_too_large,
+    record_and_apply,
+)
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.wording import CONFIRM_REMEDY, cli_message
@@ -75,13 +79,16 @@ def _warned_and_journaled(
     record: tuple[Any, Any],
     apply_fn: Callable[[], None],
     incomplete: Callable[[], bool] | None,
+    recheck: Callable[[], None] | None,
 ) -> Callable[[], None]:
     """Warn of what cannot be undone, and return `apply_fn` as recorded in
-    the change journal."""
+    the change journal, `recheck()` run first."""
     client, plan = record
     for note in foretold_notes(operation, plan):
         rendering.print_warning(note)
-    return partial(
+    if foretold_too_large(operation, plan):
+        rendering.print_warning(TOO_LARGE)
+    journaled = partial(
         record_and_apply,
         client,
         operation,
@@ -90,6 +97,14 @@ def _warned_and_journaled(
         warn=rendering.print_warning,
         incomplete=incomplete,
     )
+    if recheck is None:
+        return journaled
+
+    def _checked() -> None:
+        recheck()
+        journaled()
+
+    return _checked
 
 
 def run_mutation(
@@ -106,6 +121,7 @@ def run_mutation(
     quiet: bool = False,
     details: Callable[[bool], None] | None = None,
     incomplete: Callable[[], bool] | None = None,
+    recheck: Callable[[], None] | None = None,
 ) -> bool:
     """Run the shared confirm/apply/refuse flow for an already-built plan.
 
@@ -123,6 +139,8 @@ def run_mutation(
     that the server did not take them all: the summary then reads
     `INCOMPLETE` and nothing says "Applied.". `record` is the client and
     the plan the change journal reads before `apply_fn` runs.
+    `recheck()` runs just before, after any question, and exits when the
+    plan no longer holds.
     """
     policy = ExecutionPolicy(
         dry_run=dry_run,
@@ -157,7 +175,9 @@ def run_mutation(
             )
         )
 
-    apply = _warned_and_journaled(operation, record, apply_fn, incomplete)
+    apply = _warned_and_journaled(
+        operation, record, apply_fn, incomplete, recheck
+    )
 
     if decision is ExecutionDecision.APPLY_WITHOUT_PROMPT:
         apply()
