@@ -924,6 +924,8 @@ class _FakeQbit:
         self.logins = 0
         self.cut_by_close = False
         """A cut answer ends by closing the connection, not by a silence."""
+        self.broken: bytes | None = None
+        """A request naming it is answered 500, and 403 without a session."""
         fake = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -941,7 +943,11 @@ class _FakeQbit:
                     )
                 )
                 fake.seen.append((self.path, body, self.headers.get("Cookie")))
-                answered = fake.answers.get((self.command, self.path))
+                answered = fake._answer_to(
+                    (self.command, self.path),
+                    body,
+                    self.headers.get("Cookie"),
+                )
                 if fake.revoked and self.command != "HEAD":
                     answered = (403, b"Forbidden")
                 if fake.forbid_gets and self.command == "GET":
@@ -1030,6 +1036,13 @@ class _FakeQbit:
 
     def url(self, scheme: str, path: str = _LOGIN) -> str:
         return f"{scheme}://127.0.0.1:{self.port}{path}"
+
+    def _answer_to(
+        self, request: tuple[str, str], body: bytes, cookie: str | None
+    ) -> tuple[int, bytes] | None:
+        if self.broken is None or self.broken not in body:
+            return self.answers.get(request)
+        return (500 if cookie else 403, b"")
 
     def close(self) -> None:
         self._server.shutdown()
@@ -3260,6 +3273,28 @@ def test_an_answer_that_is_no_peer_list_is_never_an_empty_one(
     else:
         assert result.exit_code != 0, result.output
         assert result.stdout == ""
+
+
+def test_a_peer_list_that_fails_on_the_server_leaves_the_others_read(
+    reading: _FakeQbit, runner: CliRunner
+) -> None:
+    # The library sends a 5xx again without the session cookie, so what
+    # reaches the reading of a password session is a 403.
+    _answer_200(reading, "app/version", b"v5.0.1")
+    _answer_200(
+        reading,
+        "torrents/info",
+        b'[{"hash": "' + b"a" * 40 + b'", "upspeed": 2},'
+        b' {"hash": "' + b"b" * 40 + b'", "upspeed": 1}]',
+    )
+    _answer_200(reading, "sync/torrentPeers", b'{"peers": {}, "rid": 1}')
+    reading.broken = b"a" * 40
+
+    result = runner.invoke(app, ["peers", "--format", "json"])
+
+    assert result.exit_code == 0, result.output
+    torrents = json.loads(result.stdout)["torrents"]
+    assert (torrents["read"], torrents["failed"]) == (1, 1)
 
 
 @pytest.mark.parametrize(
