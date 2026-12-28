@@ -114,7 +114,8 @@ def save_tui_preferences(preferences: TuiPreferences) -> bool:
 def _read_file() -> Mapping[str, Any] | None:
     """What the file holds, `None` when it cannot be read as an object."""
     try:
-        text = tui_preferences_path().read_text(encoding="utf-8")
+        # An editor may open the file it saves on a byte order mark.
+        text = tui_preferences_path().read_text(encoding="utf-8-sig")
         found = json.loads(text) if text.strip() else {}
     except (FileNotFoundError, NotADirectoryError):
         return {}
