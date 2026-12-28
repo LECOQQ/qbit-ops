@@ -1,0 +1,319 @@
+"""The connection sheet: one instance to reach, tried before it is saved."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Sequence
+from functools import partial
+
+from qbit_core.errors import InvalidInputError
+from qbit_ops.config import ConfigError
+from qbit_ops.connecting import (
+    Current,
+    Outcome,
+    Saved,
+    Tried,
+    Typed,
+    already_there,
+    reads_as_address,
+    save_tried,
+    shown_address,
+    try_typed,
+)
+from qbit_ops.tui.canvas.frame import Frame, tail_of, width_of
+from qbit_ops.tui.canvas.sheet import (
+    ChoiceField,
+    Field,
+    Note,
+    SheetWindow,
+    TextField,
+)
+from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.formatting import visible
+
+_METHODS = ("User and Password", "API Key")
+
+Connected = Callable[[Typed, Saved, str], None]
+"""Told what was typed, what was written and the version that answered."""
+
+
+class AddressField(TextField):
+    """An address, without what it may hold to open an account."""
+
+    def shown(self) -> str:
+        scheme, cut, rest = self.value.rpartition("://")
+        authority, slash, path = rest.partition("/")
+        user, at, host = authority.rpartition("@")
+        if at:
+            authority = f"{'•' * len(user)}@{host}"
+        elif not authority.startswith("["):
+            name, colon, port = authority.partition(":")
+            if port and not port.isdecimal():
+                authority = f"{name}:{'•' * len(port)}"
+        return visible(f"{scheme}{cut}{authority}{slash}{path}")
+
+
+class SecretField(TextField):
+    """Typed as dots, one per character."""
+
+    def shown(self) -> str:
+        return "•" * len(self.value)
+
+    def paste(self, text: str) -> None:
+        self.value += text.partition("\n")[0].rstrip("\r")
+
+
+class UserField(TextField):
+    """Faint, and passed over, when a key signs in."""
+
+    off = False
+
+    def draw(
+        self, frame: Frame, x: int, y: int, width: int, *, here: bool
+    ) -> None:
+        if not self.off:
+            super().draw(frame, x, y, width, here=here)
+            return
+        faint = frame.palette.faint
+        frame.write(x, y, self.label, faint)
+        room = width - 2 - width_of(self.label) - 2
+        frame.write_right(x + width - 1, y, tail_of(self.shown(), room), faint)
+
+
+class ConnectWindow(SheetWindow):
+    """A first install, a new instance, or the connection of one.
+
+    Nothing is written before a try succeeded, unless nothing answered and
+    the button says so; `esc` writes nothing.
+    """
+
+    width = 62
+    note_lines = 3
+    note_width = 52
+
+    def __init__(
+        self,
+        stage: Stage,
+        *,
+        connected: Connected,
+        first_run: bool = False,
+        editing: str | None = None,
+        saved: Current | None = None,
+        names: Collection[str] = (),
+    ) -> None:
+        self._first_run = first_run
+        self._editing = editing
+        self._saved = saved or Current()
+        self._names = frozenset(names) - {editing}
+        self._connected = connected
+        self._testing = False
+        #: What was typed for the last try, and what it left to say and do.
+        self._last: tuple[Typed, Tried | None] | None = None
+        self._outcome: tuple[Note, ...] = ()
+        self._offer: str | None = None
+        self.address = AddressField("Address", placeholder="https://host:8080")
+        self.address.value = self._saved.address
+        self.name = TextField("Name", placeholder="home, seedbox…")
+        self.name.value = editing or ""
+        self.method = ChoiceField("Sign In With", _METHODS)
+        self.method.chosen = int(self._saved.with_key)
+        self.user = UserField("User")
+        self.user.value = self._saved.user if editing else "admin"
+        self.secret = SecretField("Password")
+        self._with_key = self._saved.with_key
+        first: list[Field] = [self.address]
+        if not first_run:
+            first.append(self.name)
+        super().__init__(stage, [first, [self.method, self.user, self.secret]])
+        self.heading = "Edit Connection" if editing else "Add an Instance"
+        if first_run:
+            self.heading = "Connect to qBittorrent"
+        self._follow_method()
+
+    # -- what the sheet says ------------------------------------------------
+
+    def _typed(self) -> Typed:
+        with_key = self.method.chosen == 1
+        return Typed(
+            address=self.address.value.strip(),
+            user=self.user.value.strip(),
+            password="" if with_key else self.secret.value,
+            api_key=self.secret.value if with_key else "",
+            with_key=with_key,
+            name=None if self._first_run else self.name.value.strip(),
+            previous=self._editing,
+        )
+
+    @property
+    def _current(self) -> bool:
+        """Whether the last try was of what the fields hold now."""
+        return self._last is not None and self._last[0] == self._typed()
+
+    @property
+    def action(self) -> str:
+        return (self._offer if self._current else None) or "Connect"
+
+    @property
+    def frozen(self) -> bool:
+        return self._testing
+
+    @property
+    def way_out(self) -> str:
+        return "Quit" if self._first_run else "Cancel"
+
+    def cancel(self) -> None:
+        if self._first_run:
+            self.stage.quit()
+        else:
+            self.stage.close()
+
+    @property
+    def _taken(self) -> bool:
+        return self.name.value.strip() in self._names
+
+    def ready(self) -> bool:
+        if not reads_as_address(self.address.value) or self._testing:
+            return False
+        return self._first_run or bool(
+            self.name.value.strip() and not self._taken
+        )
+
+    def notes(self) -> Sequence[Note]:
+        palette = self.stage.palette
+        if self._testing:
+            where = shown_address(self.address.value.strip())
+            return ((f"Reaching {visible(where)}…", palette.soft),)
+        if not self._first_run and self._taken:
+            name = self.name.value.strip()
+            said = f"There is already an instance named {name}."
+            return ((visible(said), palette.warning),)
+        if self.address.value and not reads_as_address(self.address.value):
+            said = "Use a full address, like https://host:8080."
+            return ((said, palette.soft),)
+        return self._outcome if self._current else ()
+
+    # -- the image -----------------------------------------------------------
+
+    def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
+        x, y = super().place(frame, width, height)
+        if self._first_run:
+            x = frame.width - width - 4
+        return x, y
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        self._follow_method()
+        return super().body(frame, x, y, width)
+
+    # -- keys ------------------------------------------------------------------
+
+    def press_key(self, key: str) -> bool:
+        super().press_key(key)
+        self._follow_method()
+        if self.field is self.user and self.user.off:
+            self.field = self.method if key == "up" else self.secret
+        return True
+
+    def _follow_method(self) -> None:
+        """The secret field is the one of the way to sign in; what was typed
+        for the other is dropped."""
+        with_key = self.method.chosen == 1
+        if with_key != self._with_key:
+            self._with_key = with_key
+            self.secret.value = ""
+        self.user.off = with_key
+        self.secret.label = "API Key" if with_key else "Password"
+        unchanged = self._editing and with_key == self._saved.with_key
+        placeholder = "from qBittorrent 5.2" if with_key else ""
+        self.secret.placeholder = "unchanged" if unchanged else placeholder
+
+    # -- the try and the writing ---------------------------------------------
+
+    def confirm(self) -> None:
+        typed = self._typed()
+        if self.action != "Connect" and self._last and self._last[1]:
+            tried = self._last[1]
+            self._save(typed, tried, replacing=self.action == "Replace")
+            return
+        self._last, self._offer = (typed, None), None
+        hold = self.stage.hold
+        self._testing = True
+        work, done = lambda: try_typed(typed, hold), partial(self._take, typed)
+        if not self.stage.run(work, done):
+            self._testing = False
+            said = "An earlier connection test is still running."
+            self._outcome = ((said, self.stage.palette.warning),)
+
+    def _take(
+        self, typed: Typed, tried: Tried | None, error: Exception | None
+    ) -> None:
+        self._testing = False
+        if self.stage.window is not self or self.stage.leaving():
+            return
+        palette = self.stage.palette
+        self._last = (typed, tried)
+        if tried is None:
+            said = (
+                str(error)
+                if isinstance(error, ConfigError | InvalidInputError | OSError)
+                else f"Unexpected error: {type(error).__name__}."
+            )
+            self._outcome = ((visible(said), palette.warning),)
+        elif tried.outcome is Outcome.CONNECTED:
+            self._save(typed, tried, replacing=False)
+        elif tried.outcome is Outcome.UNANSWERED:
+            self._offer = "Save Anyway"
+            self._outcome = (
+                ("No answer. Is qBittorrent running,", palette.warning),
+                ("and the port right?", palette.warning),
+                ("You can save it and connect later.", palette.soft),
+            )
+        elif tried.outcome is Outcome.REFUSED:
+            self._outcome = self._refusal(typed, tried.why)
+        else:
+            said = f"{tried.why} Nothing was saved."
+            self._outcome = ((visible(said), palette.warning),)
+
+    def _refusal(self, typed: Typed, why: str) -> tuple[Note, ...]:
+        palette = self.stage.palette
+        if "banned" in why:
+            return (
+                ("qBittorrent has banned this address.", palette.error),
+                ("Nothing was saved. Wait an hour, or", palette.soft),
+                ("restart qBittorrent.", palette.soft),
+            )
+        if "does not take an API key" in why:
+            return (
+                ("This qBittorrent is older than 5.2,", palette.warning),
+                ("which API keys need. Sign in with a user", palette.soft),
+                ("and a password instead.", palette.soft),
+            )
+        if typed.with_key:
+            return (("Wrong API key. Nothing was saved.", palette.error),)
+        return (
+            ("Wrong user or password. Nothing was saved.", palette.error),
+            ("After a few refusals, qBittorrent blocks", palette.soft),
+            ("your address.", palette.soft),
+        )
+
+    def _save(self, typed: Typed, tried: Tried, *, replacing: bool) -> None:
+        palette = self.stage.palette
+        try:
+            written = save_tried(typed, tried.config, replacing=replacing)
+        except Exception as error:
+            there = already_there(error)
+            if there is not None and not replacing:
+                self._offer = "Replace"
+                self._outcome = ((visible(there), palette.warning),)
+                return
+            said = (
+                str(error)
+                if isinstance(error, ConfigError | InvalidInputError | OSError)
+                else type(error).__name__
+            )
+            self._offer = None
+            self._outcome = (
+                (visible(f"Nothing was saved. {said}"), palette.error),
+            )
+            return
+        self.stage.close()
+        version = tried.version if tried.outcome is Outcome.CONNECTED else ""
+        self._connected(typed, written, version)

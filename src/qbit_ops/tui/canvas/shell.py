@@ -7,6 +7,7 @@ back, so everything but `app.py` is tested without Textual.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 
 from qbit_ops.tui.canvas.chrome import (
     Corner,
@@ -23,10 +24,12 @@ from qbit_ops.tui.canvas.pages.overview import OverviewPage
 from qbit_ops.tui.canvas.pages.space import SpacePage
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
+from qbit_ops.tui.canvas.pages.welcome import WelcomePage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from qbit_ops.tui.canvas.stage import MOVING, Page, Stage, run_now
 from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.canvas.windows.add import AddWindow, as_source
+from qbit_ops.tui.canvas.windows.connection import Connected, ConnectWindow
 from qbit_ops.tui.canvas.windows.help import HelpWindow
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.canvas.windows.star import StarWindow
@@ -84,6 +87,8 @@ class Shell:
         retime: Callable[[float], None] = lambda seconds: None,
         choose_history: Callable[[bool], None] = lambda recording: None,
         forget_peers: Callable[[], None] | None = None,
+        hold: Callable[[], AbstractContextManager[object]] = nullcontext,
+        first_run: Connected | None = None,
     ) -> None:
         kept = load_tui_preferences()
         self.stage = Stage(
@@ -103,6 +108,8 @@ class Shell:
             choose_history=choose_history,
             peers_by_country=kept.peers_by_country is not False,
             forget_peers=forget_peers or controller.forget_peers,
+            quit=self._finish,
+            hold=hold,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),
@@ -120,6 +127,14 @@ class Shell:
             ),
             0,
         )
+        #: In place of the tabs while an install has no connection.
+        self.welcome: WelcomePage | None = None
+        if first_run is not None:
+            self.welcome = WelcomePage(self.stage)
+            sheet = ConnectWindow(
+                self.stage, connected=first_run, first_run=True
+            )
+            self.stage.show(sheet)
         self.page.shown = True
         self.finished = False
         #: Whether the last image was drawn. Nothing acts unseen.
@@ -131,7 +146,10 @@ class Shell:
 
     @property
     def page(self) -> Page:
-        return self.pages[self.current]
+        return self.welcome or self.pages[self.current]
+
+    def _finish(self) -> None:
+        self.finished = True
 
     # -- time ----------------------------------------------------------------
 
@@ -139,7 +157,7 @@ class Shell:
         """Bring everything to `now`, a monotonic reading in seconds."""
         dt = max(0.0, min(_LONGEST_STEP, now - self.stage.now))
         self.stage.now = now
-        for page in self.pages:
+        for page in (*self.pages, *([self.welcome] if self.welcome else ())):
             page.advance(dt)
         if self.stage.window is not None:
             self.stage.window.advance()
@@ -173,12 +191,14 @@ class Shell:
             frame.write_centred(0, height // 2, width, said)
             return frame
         self._zones += self.page.draw(frame)
-        self._draw_loss(frame)
+        if self.welcome is None:
+            self._draw_loss(frame)
         self._draw_notice(frame)
-        starts = draw_tabs(
-            frame, [page.title for page in self.pages], self.current
-        )
-        draw_corner(frame, self._corner(), starts[-1])
+        starts: list[int] = []
+        if self.welcome is None:
+            titles = [page.title for page in self.pages]
+            starts = draw_tabs(frame, titles, self.current)
+            draw_corner(frame, self._corner(), starts[-1])
         window = self.stage.window
         hints = self.page.hints()
         if window is not None:

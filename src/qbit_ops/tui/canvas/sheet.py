@@ -54,7 +54,7 @@ class TextField(Field):
     def __init__(self, label: str = "", *, placeholder: str = "") -> None:
         super().__init__(label)
         self.value = ""
-        self._placeholder = placeholder
+        self.placeholder = placeholder
 
     def shown(self) -> str:
         """The value as the screen may show it."""
@@ -67,7 +67,7 @@ class TextField(Field):
         palette, end = frame.palette, x + width - 1
         room = width - 2 - (width_of(self.label) + 2 if self.label else 0)
         text = tail_of(self.shown(), room)
-        said, ink = text or self._placeholder, palette.text
+        said, ink = text or self.placeholder, palette.text
         if not text:
             ink = palette.faint
         if self.label:
@@ -165,7 +165,7 @@ class SwitchField(Field):
 class SheetWindow(Window):
     """`enter` does what the right button says, from any field."""
 
-    heading: ClassVar[str]
+    heading: str
     #: Lines kept for the notes, so that the sheet stays where it is.
     note_lines: ClassVar[int] = 0
     note_width: ClassVar[int] = Window.width - 10
@@ -204,6 +204,11 @@ class SheetWindow(Window):
         it: a note alone takes all the lines."""
         return ()
 
+    @property
+    def way_out(self) -> str:
+        """The word of the left button, which `esc` presses too."""
+        return "Close" if self.frozen else "Cancel"
+
     # -- the image -----------------------------------------------------------
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
@@ -214,7 +219,7 @@ class SheetWindow(Window):
         action = (self.action, self._press_action)
         cancel = None
         if self.cancel_button:
-            cancel = ("Close" if self.frozen else "Cancel", self.cancel)
+            cancel = (self.way_out, self.cancel)
         ready = self.ready() and not self.frozen
         return self.buttons(
             frame, x + 2, y, width - 4, action, cancel, ready=ready
@@ -271,12 +276,12 @@ class SheetWindow(Window):
 
     def hints(self) -> Sequence[Hint | None]:
         if self.frozen:
-            return (Hint("esc", "Close"),)
+            return (Hint("esc", self.way_out),)
         return (
             *([self.field.hint] if self.field.hint else ()),
             Hint("↑↓", "Move"),
             *([Hint("enter", self.action)] if self.ready() else ()),
-            Hint("esc", "Cancel"),
+            Hint("esc", self.way_out),
         )
 
     def press_key(self, key: str) -> bool:

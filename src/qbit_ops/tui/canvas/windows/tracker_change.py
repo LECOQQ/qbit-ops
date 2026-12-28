@@ -271,7 +271,7 @@ class _KeyField(TextField):
     def draw(
         self, frame: Frame, x: int, y: int, width: int, *, here: bool
     ) -> None:
-        self._placeholder = "" if self._needed() else "not needed"
+        self.placeholder = "" if self._needed() else "not needed"
         super().draw(frame, x, y, width, here=here)
 
     def press_key(self, key: str) -> None:
