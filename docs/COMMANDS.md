@@ -1083,7 +1083,9 @@ nothing. The history is a local file, one per instance, under
 - 🕳️ What was sent while nothing was read belongs to no day. It counts in
   the totals and is shown apart as "while not recording". With `--since`,
   it is left out when part of it may be older than that day. A day touched
-  by such a gap is shown `at least` (`partial` in JSON and CSV).
+  by such a gap is shown `at least` (`partial` in JSON and CSV). A CSV
+  table has no line for what its days or rows leave out: `report` says it
+  on stderr.
 - 🌙 Two readings at most 5 minutes apart that straddle midnight count on
   the later day.
 - 🪄 Daily detail per torrent is kept for 31 days, then by month. A month

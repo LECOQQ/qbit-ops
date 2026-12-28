@@ -1806,10 +1806,11 @@ def render_history_report(
 
     if output_format == OutputFormat.csv:
         print_csv_rows(*history_report_to_csv(report))
+        _warn_history_csv(report)
         return
 
     print_line(
-        f"Recorded days: {report.days_known} of {len(report.days)} "
+        f"Recorded days:{report.days_known} of {len(report.days)} "
         f"({report.since} to {report.until})"
     )
     print_line(f"Sent: {_history_bytes(report.sent)}")
@@ -1843,6 +1844,21 @@ def _history_bytes(byte_count: int | None, partial: bool = False) -> str:
         return "unknown"
     amount = format_bytes(byte_count)
     return f"at least {amount}" if partial else amount
+
+
+def _warn_history_csv(report: HistoryReport) -> None:
+    """Say on stderr what the one table of a CSV leaves out of the total."""
+    if report.by is None:
+        sent, received = report.away_sent, report.away_received
+        left_out = "Not in any day, moved while nothing was recorded"
+    else:
+        sent, received = report.unlisted_sent, report.unlisted_received
+        left_out = "Not in any row, detail no longer kept"
+    if sent or received:
+        print_warning(
+            f"{left_out}: {format_bytes(sent)} sent, "
+            f"{format_bytes(received)} received."
+        )
 
 
 def _print_history_rows(report: HistoryReport, by: HistoryGrouping) -> None:
