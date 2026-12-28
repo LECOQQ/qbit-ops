@@ -480,15 +480,13 @@ class FiltersWindow(SheetWindow):
         self.groups, self.fields = (fields,), list(fields)
         self.field = fields[0]
 
-    def _cancel(self) -> None:
+    def cancel(self) -> None:
         self._page.search(self._before, pause=0)
-        self.stage.close()
+        super().cancel()
 
     def press_key(self, key: str) -> bool:
         if key in ("tab", "shift+tab"):
             self._open_section(self._section + (1 if key == "tab" else -1))
-        elif key == "escape":
-            self._cancel()
         elif key == "ctrl+r":
             self._clear()
         else:
