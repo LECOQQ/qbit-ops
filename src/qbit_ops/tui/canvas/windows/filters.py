@@ -366,8 +366,8 @@ class FiltersWindow(SheetWindow):
             elif isinstance(field, _Switch) and not field.on:
                 field.on = True
             elif isinstance(field, _Words) and key == "tag+":
-                held = f"{field.value}, {quoted(parts[0])}"
-                field.value = held.removeprefix(", ")
+                held = (field.value, *map(quoted, parts))
+                field.value = ", ".join(filter(None, held))
             elif isinstance(field, _Words) and not field.set and parts:
                 field.value = (
                     ", ".join(map(quoted, parts))

@@ -296,7 +296,8 @@ def test_a_written_value_keeps_what_the_command_keeps(
     for value in values:
         wanted = held.format(value)
         query = _read(sign + written(key, wanted))
-        command = build_torrent_filter(**{argument: (wanted,)})
+        selector: dict[str, Any] = {argument: (wanted,)}
+        command = build_torrent_filter(**selector)
 
         assert not query.ignored, wanted
         assert [
