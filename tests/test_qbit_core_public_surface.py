@@ -101,7 +101,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         CountryTraffic PeerTraffic TorrentTraffic merge_peer_traffic
         read_torrent_traffic torrents_worth_reading MAX_PEER_LOOKUPS
         PeerBreakdown PeerGroup PeerGrouping collect_peer_breakdown
-        peer_breakdown_to_dict
+        peer_breakdown_to_dict ConnectedPeer
     """,
     "qbit_core.features.stats": """
         LibraryStats TorrentStatsReport aggregate_library_stats
