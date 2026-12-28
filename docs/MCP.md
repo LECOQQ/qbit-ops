@@ -45,6 +45,11 @@ Each step returns enough to choose the next one.
 None of these changes anything. With `--allow-changes`, two more are
 offered: `preview_action` and `apply_action`.
 
+`aggregate_peers` keeps no peer address or port: a peer connected on three
+torrents counts as three peers. A client name is written by the peer: one
+that is not of the form in [COMMANDS.md](COMMANDS.md#-peers) counts as
+unknown.
+
 ## 🔑 A new passkey, a tracker that moved
 
 Tell the agent that your passkey changed, or that a tracker moved.

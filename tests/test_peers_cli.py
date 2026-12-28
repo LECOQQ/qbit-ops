@@ -7,10 +7,16 @@ import json
 from typing import Any
 
 import pytest
-from qbittorrentapi import NotFound404Error
+from qbittorrentapi import (
+    APIConnectionError,
+    Forbidden403Error,
+    InternalServerError500Error,
+    NotFound404Error,
+)
 from typer.testing import CliRunner, Result
 
 import qbit_ops.app_services as app_services
+from qbit_core.errors import QbitAuthenticationError
 from qbit_core.features import peers as peers_feature
 from qbit_core.features.peers import PeerGrouping, collect_peer_breakdown
 from qbit_core.shared.selection import SelectionRequest
@@ -23,7 +29,33 @@ ADDRESS = "203.0.113.7"
 ADDRESS_V6 = "2001:db8::7"
 HOST_NAME = "peer.example.net"
 PORT = 51413
-SECRETS = (ADDRESS, ADDRESS_V6, HOST_NAME, str(PORT))
+# A piece of an address is one too.
+SECRETS = (
+    ADDRESS,
+    "203.0.113",
+    "203-0-113",
+    "203%2E0",
+    ADDRESS_V6,
+    "2001:db",
+    HOST_NAME,
+    str(PORT),
+)
+# Client names a peer can write around an address, a port or a host name.
+HOSTILE_NAMES = (
+    f"Spy@{ADDRESS}:{PORT}",
+    f"Spy [{ADDRESS_V6}]",
+    f"[{ADDRESS_V6}]",
+    "A" * 30 + ADDRESS,
+    "Some Very Long Client Name Here (203.0.113.77)",
+    "A" * 33 + "2001:db8:1:2:3:4:5:6",
+    "203-0-113-7",
+    "203%2E0%2E113%2E7",
+    "203.0\u200b.113.7",
+    "203\uff0e0\uff0e113\uff0e7",
+    HOST_NAME,
+    f"cli:{PORT}",
+    "Unknown [2d5554333535]",
+)
 
 
 def _hash(number: int) -> str:
@@ -139,14 +171,9 @@ def test_no_output_carries_an_address(
     monkeypatch: pytest.MonkeyPatch, by: PeerGrouping, output_format: str
 ) -> None:
     # A client name is written by the peer itself: it can hold an address.
-    client = _client(
-        [
-            _peer(up=1),
-            _peer(f"Spy {ADDRESS}"),
-            _peer(f"Spy@{ADDRESS}:{PORT}"),
-            _peer(f"Spy [{ADDRESS_V6}]"),
-        ]
-    )
+    # The last one is cut at what reads as a version, address included.
+    names = (*HOSTILE_NAMES, f"Spy {ADDRESS}")
+    client = _client([_peer(up=1), *(_peer(name) for name in names)])
 
     result = _run(
         client,
@@ -195,6 +222,64 @@ def test_a_read_that_fails_is_counted_without_its_message(
     assert (torrents["read"], torrents["failed"], torrents["gone"]) == (1, 1, 1)
     assert result.stderr.count("torrent(s)") == 2
     assert [secret for secret in SECRETS if secret in result.output] == []
+
+
+def _refused_login() -> Exception:
+    """A refused login as the client raises it, mark included."""
+    error = QbitAuthenticationError("refused")
+    vars(error)["refused_login"] = True
+    return error
+
+
+@pytest.mark.parametrize(
+    ("error", "stops"),
+    [
+        (APIConnectionError(f"{ADDRESS}:{PORT}"), True),
+        (_refused_login(), True),
+        (Forbidden403Error("refused"), True),
+        (InternalServerError500Error("one torrent"), False),
+    ],
+)
+def test_a_lost_or_refused_connection_stops_the_reading(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, stops: bool
+) -> None:
+    client = _client([_peer(up=1)], [_peer(up=1)], [_peer(up=1)])
+    read = client.sync_torrent_peers
+    asked: list[str] = []
+
+    def fail(*, torrent_hash: str) -> Any:
+        asked.append(torrent_hash)
+        if torrent_hash == _hash(1):
+            raise error
+        return read(torrent_hash=torrent_hash)
+
+    monkeypatch.setattr(client, "sync_torrent_peers", fail)
+
+    result = _run(client, monkeypatch, "--format", "json")
+
+    assert [secret for secret in SECRETS if secret in result.output] == []
+    if stops:
+        assert result.exit_code != 0
+        assert result.stdout == ""
+        assert asked == [_hash(0), _hash(1)]
+    else:
+        assert result.exit_code == 0, result.output
+        torrents = json.loads(result.stdout)["torrents"]
+        assert (torrents["read"], torrents["failed"]) == (2, 1)
+
+
+def test_the_torrents_beyond_the_bound_are_said_on_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(*[[_peer()]] * (peers_feature.MAX_PEER_LOOKUPS + 1))
+    for torrent in client.torrents:
+        torrent["upspeed"] = 1
+
+    result = _run(client, monkeypatch, "--format", "json")
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["torrents"]["unread"] == 1
+    assert result.stderr.count("\n") == 1
 
 
 def test_peers_nobody_could_read_are_a_failure(
@@ -300,6 +385,15 @@ def test_resolved_countries_are_not_reported_as_disabled(
 @pytest.mark.parametrize(
     ("raw", "name"),
     [
+        ("qBittorrent Enhanced/4.6.3.10", "qBittorrent Enhanced"),
+        ("libtorrent (Rasterbar) 2.0.9", "libtorrent (Rasterbar)"),
+        ("\u03bcTorrent 3.5.5", "\u03bcTorrent"),
+        ("WebTorrent Desktop/0.24.0", "WebTorrent Desktop"),
+        ("Free Download Manager 6.19", "Free Download Manager"),
+        ("BT-Torrent 1.0", "BT-Torrent"),
+        ("hk_penguin", "hk_penguin"),
+        ("Spy 203.0.113.7", "Spy"),
+        ("BitTorrent 7.10.5", "BitTorrent"),
         ("qBittorrent/5.0.0beta1", "qBittorrent"),
         ("qBittorrent v4.1.0", "qBittorrent"),
         ("Transmission 3.00", "Transmission"),
@@ -309,7 +403,7 @@ def test_resolved_countries_are_not_reported_as_disabled(
         ("aria2/1.36.0", "aria2"),
         ("Azureus 4", "Azureus"),
         ("  Tixati \t\n 2.89 ", "Tixati"),
-        ("x" * 500, "x" * 40),
+        ("x" * 40, "x" * 40),
     ],
 )
 def test_a_client_is_named_by_its_software_bounded(raw: str, name: str) -> None:
@@ -320,17 +414,34 @@ def test_a_client_is_named_by_its_software_bounded(raw: str, name: str) -> None:
     assert [group.name for group in report.groups] == [name]
 
 
-@pytest.mark.parametrize("raw", ["", "   ", "Unknown", "1.2.3.4", None, 7])
-def test_a_client_that_names_nothing_is_unknown(raw: Any) -> None:
+@pytest.mark.parametrize(
+    "raw",
+    [
+        *["", "   ", "Unknown", "unknown/1.0", "1.2.3.4", None, 7],
+        *HOSTILE_NAMES,
+        "x" * 41,
+        "x" * 500,
+        # Three digits, spaced or not.
+        "203 0 113 7",
+        "cli-51413",
+        "ab1c2d3",
+        # Invisible or full-width characters.
+        "Trans\u200bmission",
+        "Spy\u3164Spy",
+        "Spy\u3000Spy",
+        "Spy\u00a0Spy",
+        "Spy\x1cSpy",
+        "\uff33py",
+        "Spy\uff12\uff10\uff13",
+    ],
+)
+def test_a_client_name_of_another_form_is_unknown(raw: Any) -> None:
     report = collect_peer_breakdown(
         _client([_peer(raw)]), SelectionRequest(), PeerGrouping.client
     )
 
-    if raw == 7:
-        assert [group.name for group in report.groups] == ["7"]
-    else:
-        assert report.groups == ()
-        assert report.unknown is not None
+    assert report.groups == ()
+    assert report.unknown is not None
 
 
 @pytest.mark.parametrize(
@@ -351,7 +462,7 @@ def test_a_garbled_answer_does_not_stop_the_report(
     assert report.torrents_read == 1
 
 
-def test_a_client_name_reaches_the_terminal_escaped(
+def test_a_hostile_client_name_never_reaches_the_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = _client([_peer("[red]Evil\x1b]0;title\x07")])
@@ -360,7 +471,7 @@ def test_a_client_name_reaches_the_terminal_escaped(
 
     assert result.exit_code == 0, result.output
     assert "\x1b" not in result.stdout
-    assert "[red]Evil" in result.stdout
+    assert "Evil" not in result.stdout
 
 
 def test_the_unknown_line_stands_last_in_csv(
@@ -440,9 +551,7 @@ def test_the_mcp_tool_answers_with_the_command_report(
 def test_the_mcp_answer_carries_no_address(
     monkeypatch: pytest.MonkeyPatch, by: PeerGrouping
 ) -> None:
-    client = _client(
-        [_peer(up=1), _peer(f"Spy {ADDRESS}"), _peer(f"[{ADDRESS_V6}]")]
-    )
+    client = _client([_peer(up=1), *(_peer(name) for name in HOSTILE_NAMES)])
 
     is_error, text, answer = _ask(client, monkeypatch, {"by": by})
 

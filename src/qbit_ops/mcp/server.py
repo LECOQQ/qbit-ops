@@ -401,7 +401,7 @@ def aggregate_peers(
     filters, with the same meaning. One request per torrent with a rate
     above zero, the 500 fastest at most. Peers whose group is not known are
     counted in `unknown`. No peer address is returned. A client name is what
-    the peer says of itself.
+    the peer says of itself; one that is not a short plain name is unknown.
     """
     if by not in tuple(PeerGrouping):
         supported = ", ".join(PeerGrouping)
