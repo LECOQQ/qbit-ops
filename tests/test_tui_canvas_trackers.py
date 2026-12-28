@@ -1330,7 +1330,7 @@ def test_another_tracker_that_has_the_new_key_already_is_counted() -> None:
     assert "1 other tracker" in _in_window(shell)
 
 
-#: Long and mixed enough to be a key: shown only when written with a scheme.
+#: Written with no scheme, a host shaped like a key is never shown.
 _HIDDEN = ("trackernode0001/announce", "trackernode0002/announce")
 
 
@@ -1569,7 +1569,7 @@ def _field(shell: Shell, label: str) -> str:
     return found.group(1)
 
 
-#: Cut up and all letters: nothing tells it from a part of a name.
+#: A key glued after a host reaches neither the screen nor the instance.
 _GLUED_KEY = "UNMISTAKABLE-KEY"
 
 
