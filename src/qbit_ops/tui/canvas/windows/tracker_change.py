@@ -374,6 +374,9 @@ class AddressSheet(_TrackerSheet):
         heading = f"Replace {tracker.name}"
         said = _announced(stage, tracker)
         subtitle = f"{said} announce to it"
+        if off := tracker.announces.off:
+            addresses = "1 address" if off == 1 else f"{counted(off)} addresses"
+            subtitle = f"{said} list it, {addresses} off"
         if kind == "add":
             heading = "Add a Second Tracker"
             subtitle = f"Next to {tracker.name}, on {said}"
