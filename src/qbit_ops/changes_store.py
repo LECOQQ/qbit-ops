@@ -141,7 +141,8 @@ def record_and_apply(
     warn: Callable[[str], None],
     incomplete: Callable[[], bool] | None = None,
     unanswered: Callable[[], bool] | None = None,
-) -> None:
+    still_wanted: Callable[[], bool] = lambda: True,
+) -> bool:
     """Apply a change and keep what it altered.
 
     The values are read and written down before `apply_fn` runs, so that
@@ -150,8 +151,15 @@ def record_and_apply(
     A change that fails without raising says so through `incomplete`, and
     through `unanswered` whether a call was left so. A journal that cannot
     be written is said through `warn`, and never stops the change.
+
+    `still_wanted` is asked again once the values are read, however long
+    that took: on no, nothing is sent or kept, and the result is `False`.
     """
     entry = _open_entry(client, operation, plan, warn)
+    if not still_wanted():
+        if entry is not None:
+            _drop_entry(entry, warn)
+        return False
     try:
         apply_fn()
     except BaseException as error:
@@ -170,13 +178,14 @@ def record_and_apply(
             _settle(client, entry, warn)
         raise
     if entry is None:
-        return
+        return True
     if unanswered is not None and unanswered():
         _close_entry(replace(entry, state="unconfirmed"), warn)
     elif incomplete is not None and incomplete():
         _settle(client, entry, warn)
     else:
         _close_entry(replace(entry, state="applied"), warn)
+    return True
 
 
 def foretold_too_large(operation: MutationOperation, plan: Any) -> bool:
@@ -257,13 +266,17 @@ def _settle(
         if noted.kept and final is None:
             _close_entry(replace(entry, state="unconfirmed"), warn)
             return
-        try:
-            entry.path.unlink(missing_ok=True)
-        except OSError:
-            warn(NOT_UPDATED)
+        _drop_entry(entry, warn)
         return
     state = "partial" if record.torrents else "unconfirmed"
     _close_entry(replace(entry, state=state, record=record), warn)
+
+
+def _drop_entry(entry: JournalEntry, warn: Callable[[str], None]) -> None:
+    try:
+        entry.path.unlink(missing_ok=True)
+    except OSError:
+        warn(NOT_UPDATED)
 
 
 def _close_entry(entry: JournalEntry, warn: Callable[[str], None]) -> None:
