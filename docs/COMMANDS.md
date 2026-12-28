@@ -1274,7 +1274,7 @@ two together.
   whose label an older file did not keep is in no row. A day whose amounts by
   label were let go for size is unknown. The events listed stay those of the
   whole library.
-- 📋 Torrents added and removed between two readings are listed by name.
+- 📋 Torrents added or removed between two readings are listed by name.
 - ⚙️ `keep_history` (`off`, `3months`, `1year` by default, `3years`) and
   `history_max_megabytes` (20 by default) live in `tui.json`, next to the
   other preferences. `off` records nothing more; what was recorded stays.
