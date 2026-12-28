@@ -9,7 +9,7 @@ instead of moving into `features/` or `shared/`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from qbit_core.config import QbitConfig
@@ -26,6 +26,7 @@ from qbit_core.qbit.client import (
     classify_recoverable_qbit_failure,
 )
 from qbit_core.qbit.client import create_qbit_client as _create_qbit_client
+from qbit_core.qbit.fields import get_optional_int
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
@@ -176,6 +177,11 @@ def collect_tui_refresh(
         host=host,
         snapshots=snapshots,
     )
+    wasted = get_optional_int(
+        library.server.server_state, "total_wasted_session"
+    )
+    if wasted is not None and wasted >= 0:
+        status = replace(status, total_wasted_session=wasted)
 
     return TuiRefreshResult(
         status=status,
