@@ -1256,8 +1256,8 @@ two together.
 - 🧯 With nothing recorded yet, `report` says what to do on stderr and
   exits `0`. A damaged file, or one written by a later version, exits `1`
   and is not changed by `report`. The next recording sets a damaged file
-  aside and starts a new one; the two oldest set aside and the latest are
-  kept.
+  aside with its journal and starts a new one; the two oldest set aside and
+  the latest are kept.
 
 ## 👥 Peers
 
