@@ -9,6 +9,9 @@ instead of moving into `features/` or `shared/`.
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -34,6 +37,7 @@ from qbit_core.shared.torrent_states import (
 from qbit_ops.config import load_qbit_config, with_password
 
 __all__ = [
+    "bounded_clients",
     "create_qbit_client",
     "RecoverableFailure",
     "classify_recoverable_qbit_failure",
@@ -41,6 +45,25 @@ __all__ = [
     "TuiRefreshResult",
     "collect_tui_refresh",
 ]
+
+
+_bounds = threading.local()
+
+
+@contextmanager
+def bounded_clients(
+    *, send_while: Callable[[], bool], sign_in_timeout: float
+) -> Iterator[None]:
+    """Within the block, the clients this thread creates keep to these, as
+    `qbit_core.qbit.client.create_qbit_client` takes them."""
+    _bounds.given = {
+        "send_while": send_while,
+        "sign_in_timeout": sign_in_timeout,
+    }
+    try:
+        yield
+    finally:
+        del _bounds.given
 
 
 def create_qbit_client(
@@ -51,9 +74,9 @@ def create_qbit_client(
 
     A caller that shows the host passes the `config` it read it from.
     """
-    bound = (
-        {} if request_timeout is None else {"request_timeout": request_timeout}
-    )
+    bound: dict[str, Any] = dict(getattr(_bounds, "given", {}))
+    if request_timeout is not None:
+        bound["request_timeout"] = request_timeout
     return _create_qbit_client(
         with_password(config or load_qbit_config()), **bound
     )

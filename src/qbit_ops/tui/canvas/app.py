@@ -22,10 +22,14 @@ from textual.app import ComposeResult
 from textual.timer import Timer
 from textual.worker import Worker, WorkerState
 
-from qbit_core.errors import AppError, ErrorCategory
+from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
-from qbit_ops.app_services import TuiRefreshResult, create_qbit_client
+from qbit_ops.app_services import (
+    TuiRefreshResult,
+    bounded_clients,
+    create_qbit_client,
+)
 from qbit_ops.config import (
     ConfigError,
     InstanceSummary,
@@ -62,6 +66,11 @@ SAMPLE_SECONDS = 1.0
 #: unfinished: the file stays as it was, and the amounts it misses are read
 #: again from the counters of qBittorrent.
 CLOSE_SECONDS = 0.5
+#: The longest a sign-in waits for one answer; twice that after it started,
+#: no more of it is sent.
+SIGN_IN_SECONDS = 5.0
+#: How long a try waits for the reads under way before it goes on beside them.
+LEFT_SECONDS = 1.0
 
 _HISTORY_NOT_WRITTEN = {
     HistoryWrite.UNWRITABLE: "History not recorded: it cannot be written.",
@@ -134,8 +143,12 @@ class CanvasApp(SafeTraceApp):
         super().__init__()
         self._system_copy = system_copy
         self._first_run = first_run
+        # Cleared while a connection is tried: the environment is then the
+        # try's, and nothing of an instance is sent.
+        self._may_send = threading.Event()
+        self._may_send.set()
         self.controller = TuiController(
-            client_factory=client_factory, host=host
+            client_factory=self._bounded(client_factory), host=host
         )
         self.instance = selected_instance()
         """The name of the instance on screen, `None` when none is named."""
@@ -248,9 +261,47 @@ class CanvasApp(SafeTraceApp):
         controller = self._controllers.get(name)
         if controller is None:
             factory, host = self._connect(name)
-            controller = TuiController(client_factory=factory, host=host)
+            controller = TuiController(
+                client_factory=self._bounded(factory), host=host
+            )
             self._controllers[name] = controller
         return controller
+
+    def _bounded(self, factory: Callable[[], Any]) -> Callable[[], Any]:
+        """`factory`, whose client sends nothing while a connection is tried,
+        and gives up a sign-in nobody answers."""
+
+        def connect() -> Any:
+            deadline = math.inf
+            signed_in = False
+
+            def wanted() -> bool:
+                nonlocal deadline
+                held = time.monotonic()
+                self._may_send.wait()
+                now = time.monotonic()
+                if deadline == math.inf:
+                    # From the first request: a password command came before.
+                    deadline = now + 2 * SIGN_IN_SECONDS
+                else:
+                    deadline += now - held
+                return signed_in or now < deadline
+
+            try:
+                with bounded_clients(
+                    send_while=wanted, sign_in_timeout=SIGN_IN_SECONDS
+                ):
+                    client = factory()
+            except QbitConnectionError:
+                if time.monotonic() < deadline:
+                    raise
+                raise QbitConnectionError(
+                    "No answer in time from qBittorrent."
+                ) from None
+            signed_in = True
+            return client
+
+        return connect
 
     def _instance_rows(self) -> list[Instance]:
         listed = self.instances.value
@@ -345,10 +396,24 @@ class CanvasApp(SafeTraceApp):
     @contextmanager
     def _hold(self, waiting: Callable[[], bool]) -> Iterator[None]:
         """No request of any instance, while a connection is being tried."""
-        with ExitStack() as stack:
-            for controller in tuple(self._controllers.values()):
-                stack.enter_context(controller.requests_held_back(waiting))
-            yield
+        until = time.monotonic() + LEFT_SECONDS
+
+        def reading() -> bool:
+            return waiting() and time.monotonic() < until
+
+        self._may_send.clear()
+        try:
+            with ExitStack() as stack:
+                for controller in tuple(self._controllers.values()):
+                    # A read nobody answers is left behind: what it would
+                    # send next waits for the try to end.
+                    with suppress(TimeoutError):
+                        stack.enter_context(
+                            controller.requests_held_back(reading)
+                        )
+                yield
+        finally:
+            self._may_send.set()
 
     # -- workers -------------------------------------------------------------
 

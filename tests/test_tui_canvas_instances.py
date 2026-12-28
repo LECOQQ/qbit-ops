@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import ssl
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -23,6 +24,7 @@ from qbit_ops.config import (
     get_user_env_file,
 )
 from qbit_ops.connecting import Current, Saved, Typed
+from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.shell import Shell
@@ -42,7 +44,7 @@ from tests.canvas_library import (
 )
 from tests.support import FakeQbitClient
 from tests.test_password_command import SECRET, FakeCommand
-from tests.test_qbit_client import _FakeQbit
+from tests.test_qbit_client import _FakeQbit, _issue_test_certificates
 
 pytestmark = pytest.mark.tui
 
@@ -480,30 +482,133 @@ def test_nothing_more_is_sent_once_the_try_is_escaped(
     assert not said and not target.exists()
 
 
-def test_another_instance_that_does_not_answer_does_not_hold_the_try(
-    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+class _Slow:
+    """A loopback server over TLS that is slow to shake hands, or a proxy
+    that opens the tunnel to it drop by drop."""
+
+    DELAY = 1.0
+    _OPENED = b"HTTP/1.1 200 Connection established\r\n\r\n"
+
+    def __init__(self, context: ssl.SSLContext, *, proxy: bool) -> None:
+        self.received = bytearray()
+        self.shaken = threading.Event()
+        self._context = context
+        self._proxy = proxy
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self._listener.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        with suppress(OSError):
+            while True:
+                taken = self._listener.accept()[0]
+                threading.Thread(
+                    target=self._answer, args=(taken,), daemon=True
+                ).start()
+
+    def _answer(self, taken: socket.socket) -> None:
+        with suppress(OSError), taken:
+            if self._proxy:
+                while b"\r\n\r\n" not in taken.recv(65536):
+                    pass
+                for byte in self._OPENED:
+                    time.sleep(self.DELAY / len(self._OPENED))
+                    taken.sendall(bytes([byte]))
+            else:
+                time.sleep(self.DELAY)
+            with self._context.wrap_socket(taken, server_side=True) as under:
+                self.shaken.set()
+                while asked := under.recv(65536):
+                    self.received += asked
+                    under.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nOk."
+                    )
+
+    def close(self) -> None:
+        self._listener.close()
+
+
+@pytest.fixture
+def slow(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[tuple[_Slow, str]]:
+    """A server slow to be reached over TLS, and its address."""
+    ca, certificate, key = _issue_test_certificates(tmp_path)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    for variable in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(ca))
+    proxy = request.param == "tunnel"
+    fake = _Slow(context, proxy=proxy)
+    if proxy:
+        monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{fake.port}")
+    yield fake, f"https://127.0.0.1:{8443 if proxy else fake.port}"
+    fake.close()
+
+
+@pytest.mark.parametrize(
+    "slow, ended",
+    [
+        ("handshake", "escaped"),
+        ("tunnel", "escaped"),
+        # A tunnel that opens drop by drop is under no single time limit.
+        ("tunnel", "out of time"),
+    ],
+    indirect=["slow"],
+)
+def test_nothing_is_sent_once_the_connection_comes_too_late(
+    target: Path,
+    slow: tuple[_Slow, str],
+    monkeypatch: pytest.MonkeyPatch,
+    ended: str,
 ) -> None:
-    monkeypatch.setattr(connecting, "TRY_SECONDS", 0.4)
-    other = TuiController(client_factory=library_client, host=HOST)
-    busy, over = threading.Event(), threading.Event()
-
-    def reading() -> None:
-        with other.requests_held_back():
-            busy.set()
-            over.wait(3)
-
-    threading.Thread(target=reading, daemon=True).start()
-    assert busy.wait(5)
-    shell, _said = _welcome(hold=other.requests_held_back)
-    _fill(shell, _address(server), PASSWORD)
-    started = time.monotonic()
-
+    fake, address = slow
+    if ended == "out of time":
+        monkeypatch.setattr(connecting, "TRY_SECONDS", 0.6)
+    later, under_way = _held_work()
+    shell, said = _welcome(run=later)
+    _fill(shell, address, PASSWORD)
     shell.press_key("enter")
+    worker = threading.Thread(target=under_way.pop(), daemon=True)
+    worker.start()
+    time.sleep(0.3)
 
-    assert time.monotonic() - started < 2
-    assert "still being asked" in screen(shell)
-    assert not server.requests and not target.exists()
-    over.set()
+    if ended == "escaped":
+        shell.press_key("escape")
+
+    worker.join(3)
+    assert not worker.is_alive()
+    assert fake.shaken.wait(3)
+    time.sleep(0.5)
+    assert PASSWORD.encode() not in fake.received
+    assert not said and not target.exists()
+
+
+def test_no_new_connection_is_opened_once_the_try_is_escaped(
+    target: Path, mute: _Mute
+) -> None:
+    # The first question is cut at once; its one retry below the client is
+    # held, then cut, after which the other scheme would be tried.
+    mute.holds = [0.0, 1.0]
+    later, under_way = _held_work()
+    shell, said = _welcome(run=later)
+    _fill(shell, mute.address, PASSWORD)
+    shell.press_key("enter")
+    worker = threading.Thread(target=under_way.pop(), daemon=True)
+    worker.start()
+    until = time.monotonic() + 5
+    while mute.asked < 2 and time.monotonic() < until:
+        time.sleep(0.01)
+
+    shell.press_key("escape")
+
+    worker.join(3)
+    time.sleep(2)
+    assert len(mute.taken) == 2
+    assert not said and not target.exists()
 
 
 @pytest.mark.parametrize("folder", [1, 60, 200])
@@ -1446,3 +1551,161 @@ async def test_every_warning_of_a_rename_is_counted(
         await pilot.press("enter")
 
         await _until(pilot, lambda: "2 warnings" in _screen(app))
+
+
+class _Mute:
+    """A loopback server that takes a connection and never answers, or only
+    the first question of a client when `head` is set. With `holds`, a
+    connection is cut that long after its question."""
+
+    def __init__(self) -> None:
+        self.head = False
+        self.holds: list[float] = []
+        self.taken: list[socket.socket] = []
+        self.asked = 0
+        self.logins = 0
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.address = f"http://127.0.0.1:{self._listener.getsockname()[1]}"
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        with suppress(OSError):
+            while True:
+                taken = self._listener.accept()[0]
+                self.taken.append(taken)
+                threading.Thread(
+                    target=self._hear, args=(taken,), daemon=True
+                ).start()
+
+    def _hear(self, taken: socket.socket) -> None:
+        with suppress(OSError):
+            while asked := taken.recv(65536):
+                self.asked += 1
+                if self.holds:
+                    time.sleep(self.holds.pop(0))
+                    taken.shutdown(socket.SHUT_RDWR)
+                    return
+                self.logins += asked.count(b"POST /api/v2/auth/login")
+                if self.head and asked.startswith(b"HEAD "):
+                    taken.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+                    )
+
+    def close(self) -> None:
+        self._listener.close()
+        for each in self.taken:
+            each.close()
+
+
+@pytest.fixture
+def mute() -> Iterator[_Mute]:
+    silent = _Mute()
+    yield silent
+    silent.close()
+
+
+def _beside_a_mute_one(
+    target: Path,
+    server: _FakeQbit,
+    mute: _Mute,
+    monkeypatch: pytest.MonkeyPatch,
+) -> CanvasApp:
+    """`home` answers, `nas` never does: both saved."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    for variable in ("HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    _saved_home(target, _address(server))
+    target.write_text(
+        target.read_text().replace("INSTANCES=home", "INSTANCES=home,nas")
+        + f"QBIT_NAS_HOST={mute.address}\n"
+        + "QBIT_NAS_USER=admin\n"
+        + f"QBIT_NAS_PASSWORD={PASSWORD}\n"
+    )
+    return CanvasApp(
+        client_factory=library_client, host=HOST, refresh_interval=60.0
+    )
+
+
+@pytest.mark.parametrize("gesture", ["add", "edit its own"])
+async def test_an_instance_is_saved_while_another_never_answers(
+    target: Path,
+    server: _FakeQbit,
+    mute: _Mute,
+    monkeypatch: pytest.MonkeyPatch,
+    gesture: str,
+) -> None:
+    app = _beside_a_mute_one(target, server, mute, monkeypatch)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: app.instances.value is not None)
+        await pilot.press("2", "o")
+        # Its login waits for an answer.
+        await _until(pilot, lambda: bool(mute.taken))
+        # The menu, then the window that manages the instances.
+        await pilot.press("o")
+        if gesture == "add":
+            await pilot.press("+")
+            app.canvas.post_message(events.Paste(_address(server)))
+            await pilot.press("down", "a", "t", "t", "i", "c")
+            name = "attic"
+        else:
+            await pilot.press("down", "e")
+            await pilot.press(*["backspace"] * len(mute.address))
+            app.canvas.post_message(events.Paste(_address(server)))
+            await pilot.press("down")
+            name = "nas"
+        await pilot.press("down", "down", "down")
+        app.canvas.post_message(events.Paste(PASSWORD))
+        await pilot.pause()
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: app.instance == name)
+    saved = config.load_instance_config(name)
+    assert saved.host == _address(server)
+    assert _LOGIN in server.requests
+
+
+async def test_an_instance_that_never_answers_is_said_so_shortly(
+    target: Path,
+    server: _FakeQbit,
+    mute: _Mute,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(canvas_app, "SIGN_IN_SECONDS", 1.0)
+    app = _beside_a_mute_one(target, server, mute, monkeypatch)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: app.instances.value is not None)
+
+        await pilot.press("2", "o")
+
+        await _until(pilot, lambda: "no answer" in _screen(app))
+
+
+async def test_nothing_of_another_instance_leaves_while_a_try_runs(
+    target: Path,
+    server: _FakeQbit,
+    mute: _Mute,
+    dripping: _Dripping,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(canvas_app, "SIGN_IN_SECONDS", 1.5)
+    monkeypatch.setattr(connecting, "TRY_SECONDS", 4.0)
+    mute.head = True
+    app = _beside_a_mute_one(target, server, mute, monkeypatch)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: app.instances.value is not None)
+        await pilot.press("2", "o")
+        await _until(pilot, lambda: mute.logins == 1)
+        await pilot.press("o", "+")
+        app.canvas.post_message(events.Paste(dripping.address))
+        await pilot.press("down", "a", "t", "t", "i", "c")
+        await pilot.press("down", "down", "down")
+        app.canvas.post_message(events.Paste(PASSWORD))
+        await pilot.pause()
+        await pilot.press("enter")
+        await _until(pilot, dripping.asked.is_set)
+
+        # Past the answer the other login waits for.
+        await pilot.pause(2.5)
+
+        assert mute.logins == 1

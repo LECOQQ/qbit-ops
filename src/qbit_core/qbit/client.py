@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import re
 import ssl
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cache
 from http.client import responses
 from typing import Any
 from urllib.parse import urlsplit
@@ -162,11 +164,45 @@ def _never_resent(request: Callable[..., Any]) -> Callable[..., Any]:
     return send
 
 
+# `check` of the client whose request this thread is making.
+_writing = threading.local()
+
+
+def _check_a_write(event: str, _: Any) -> None:
+    # Raised by `http.client` once connected, right before each write: the
+    # one moment past a slow handshake or proxy tunnel.
+    if event == "http.client.send":
+        check = getattr(_writing, "check", None)
+        if check is not None:
+            check()
+
+
+@cache
+def _hear_writes() -> None:
+    """Once per process: an audit hook cannot be removed."""
+    sys.addaudithook(_check_a_write)
+
+
+def _checked_at_each_write(
+    request: Callable[..., Any], check: Callable[[], None]
+) -> Callable[..., Any]:
+    def send(*args: Any, **kwargs: Any) -> Any:
+        outer = getattr(_writing, "check", None)
+        _writing.check = check
+        try:
+            return request(*args, **kwargs)
+        finally:
+            _writing.check = outer
+
+    return send
+
+
 def create_qbit_client(
     config: QbitConfig,
     *,
     request_timeout: float | None = None,
     send_while: Callable[[], bool] | None = None,
+    sign_in_timeout: float | None = None,
 ) -> Any:
     """Create and authenticate a qBittorrent API client from `config`.
 
@@ -176,8 +212,11 @@ def create_qbit_client(
 
     `request_timeout` (seconds, applied to every request including the
     login) keeps a frozen qBittorrent from blocking a long-running
-    consumer; `None` keeps the library default (15.1 s per read). Once
-    `send_while` returns False, no request of this client leaves any more.
+    consumer; `None` keeps the library default (15.1 s per read).
+    `sign_in_timeout` sets it for the first sign-in alone. `send_while` is
+    asked before a request leaves, and again once connected, before it is
+    written: once it returns False, none of this client does any more, and
+    it may make the request wait.
 
     The redirect guard is a response hook set here; a caller that passes
     its own `requests_args={"hooks": ...}` to a request replaces it, by its
@@ -233,15 +272,21 @@ def create_qbit_client(
             )
     client._api_key = config.api_key
     _send_the_probe_bare(client)
+    if send_while is not None:
+        _hear_writes()
+        client._request = _checked_at_each_write(client._request, gate.check)
+    sign_in: dict[str, Any] = {}
+    if sign_in_timeout is not None:
+        sign_in["requests_args"] = {"timeout": sign_in_timeout}
 
     if config.api_key:
-        _check_api_key(client, config, guard)
+        _check_api_key(client, config, guard, sign_in)
         return client
 
     _keep_the_session_cookie(client)
     _send_a_refused_login_once(client, config)
     try:
-        client.auth_log_in()
+        client.auth_log_in(**sign_in)
     except _LOGIN_ERRORS as error:
         raise _connection_failure(
             error, config, guard.probe_refusal
@@ -520,7 +565,10 @@ class _SentWhile(AuthBase):
 
 
 def _check_api_key(
-    client: Any, config: QbitConfig, guard: _RedirectGuard
+    client: Any,
+    config: QbitConfig,
+    guard: _RedirectGuard,
+    sign_in: dict[str, Any],
 ) -> None:
     """Prove the key with one authenticated request; a key has no login.
 
@@ -530,7 +578,7 @@ def _check_api_key(
     dispenses the login; neither falls back to the password.
     """
     try:
-        version = client.app_web_api_version()
+        version = client.app_web_api_version(**sign_in)
     except _LOGIN_ERRORS as error:
         if isinstance(
             error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
