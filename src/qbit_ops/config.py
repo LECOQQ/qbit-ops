@@ -173,6 +173,7 @@ __all__ = [
     "get_user_env_file",
     "xdg_base_directory",
     "collect_masking_sources",
+    "instance_masking_sources",
     "describe_connection_config_source",
     "load_small_caps_titles_preference",
     "shell_host_contradicts",
@@ -2406,6 +2407,15 @@ def describe_connection_config_source() -> Path | None:
     shell, even when a complete file exists.
     """
     return _resolve().source
+
+
+@_one_pass()
+def instance_masking_sources(
+    name: str, target: Path
+) -> tuple[MaskingSource, ...]:
+    """`collect_masking_sources` as the instance `name` reads."""
+    with reading_instance(name):
+        return collect_masking_sources(target)
 
 
 def collect_masking_sources(target: Path) -> tuple[MaskingSource, ...]:

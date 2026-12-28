@@ -332,7 +332,11 @@ class CanvasApp(SafeTraceApp):
         stage = self.shell.stage
         name = visible(typed.name or shown_address(saved.host))
         if saved.warnings:
-            stage.warn(visible(saved.warnings[0]))
+            said, count = saved.warnings[0], len(saved.warnings)
+            if count > 1:
+                # The count first: a long line is clipped at its end.
+                said = f"{count} warnings, first: {said}"
+            stage.warn(visible(said))
         elif version:
             stage.tell(f"Connected to {name}, qBittorrent {visible(version)}")
         else:
