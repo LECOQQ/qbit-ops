@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import NamedTuple
 
-from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import stepped
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.stage import Stage
@@ -25,7 +25,7 @@ class Entry(NamedTuple):
     label: str
     press: Callable[[], object]
     off: str = ""
-    #: What cannot be taken back: in red, and marked.
+    #: What cannot be taken back: in red.
     danger: bool = False
 
 
@@ -99,8 +99,6 @@ class Menu(Window):
         ink = palette.error if entry.danger else palette.text
         if entry.off:
             ink = palette.faint
-        elif entry.danger:
-            frame.write(x + 1, line, "!", ink, bold=True)
         end = frame.write(x + 3, line, entry.label, ink, bold=here)
         key_end = x + width - 3
         key = "enter" if entry.key == "enter" else entry.key
@@ -113,7 +111,8 @@ class Menu(Window):
         self.zones.append(Zone(x, line, x + width, line + 1, press))
 
     def hints(self) -> Sequence[Hint | None]:
-        live = (Hint("↑↓", "Move"), Hint("enter", "Choose"))
+        moves = (Hint("↑↓", "Move"), Hint(BOTH_TABS, "Move"))
+        live = (*moves, Hint("enter", "Choose"))
         return (*(live if self.chosen else ()), Hint("esc", "Close"))
 
     def press_key(self, key: str) -> bool:
