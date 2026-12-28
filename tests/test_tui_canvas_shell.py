@@ -216,6 +216,12 @@ def test_every_key_the_footer_announces_does_something(opened: str) -> None:
             shell.press_key(key)
             after = _colours(shell.draw(120, 36))
             assert shell.finished or before != after, (opened, key)
+    # A key announced alone never has a twin that acts unannounced.
+    if "tab" in announced:
+        shell = fresh()
+        before = _colours(shell.draw(120, 36))
+        shell.press_key("shift+tab")
+        assert _colours(shell.draw(120, 36)) == before, (opened, "shift+tab")
 
 
 @pytest.mark.parametrize("key", WINDOWS.values())
