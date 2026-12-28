@@ -613,6 +613,17 @@ def test_settings_announce_that_tab_walks_the_fields() -> None:
     assert "tab/shift tab Field" in screen(shell).split("\n")[-1]
 
 
+def test_settings_have_the_one_button_and_the_footer_says_esc() -> None:
+    shell = shell_on(library_client())
+    shell.press_key(",")
+
+    *window, footer = screen(shell).split("\n")
+
+    assert any("Done" in line for line in window)
+    assert not any("Cancel" in line for line in window)
+    assert "esc Cancel" in footer
+
+
 def _offered(shell: Shell) -> list[str]:
     """Every value of "Open On", as the arrow goes round them."""
     _press(shell, ", down down")

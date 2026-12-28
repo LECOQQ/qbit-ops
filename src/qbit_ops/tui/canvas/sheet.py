@@ -160,6 +160,8 @@ class SheetWindow(Window):
     #: Lines kept for the notes, so that the sheet stays where it is.
     note_lines: ClassVar[int] = 0
     note_width: ClassVar[int] = Window.width - 10
+    #: Without it, `esc` and the footer are the way out.
+    cancel_button: ClassVar[bool] = True
 
     def __init__(self, stage: Stage, groups: Sequence[Sequence[Field]]) -> None:
         super().__init__(stage)
@@ -201,7 +203,9 @@ class SheetWindow(Window):
             y = self._draw_group(frame, x + 2, y, width - 4, group)
         y = self._draw_notes(frame, x + 5, y)
         action = (self.action, self._press_action)
-        cancel = ("Close" if self.frozen else "Cancel", self.cancel)
+        cancel = None
+        if self.cancel_button:
+            cancel = ("Close" if self.frozen else "Cancel", self.cancel)
         ready = self.ready() and not self.frozen
         return self.buttons(
             frame, x + 2, y, width - 4, action, cancel, ready=ready
