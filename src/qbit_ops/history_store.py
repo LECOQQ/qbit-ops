@@ -72,7 +72,7 @@ class HistoryWrite(StrEnum):
     """What became of one write."""
 
     WRITTEN = "written"
-    #: Another qbit-ops is writing: the next reading will carry the amount.
+    #: Another qbit-ops is writing: a later reading will carry the amount.
     BUSY = "busy"
     #: A newer reading is already in the file.
     STALE = "stale"
@@ -164,7 +164,8 @@ class HistoryRecorder:
 
     `observe` reads nothing and calls no API. It writes the file at most
     once a minute, and at once when a tracker or the instance changes
-    state or a day ends. `close` writes what is still pending.
+    state or a day ends; a write that failed waits the minute. `close`
+    writes what is still pending.
     """
 
     def __init__(
@@ -183,6 +184,7 @@ class HistoryRecorder:
         self.outcome: HistoryWrite | None = None
         self._latest: LibraryReading | None = None
         self._written: LibraryReading | None = None
+        self._tried: LibraryReading | None = None
 
     def observe(self, reading: LibraryReading) -> None:
         if not self.keep_days:
@@ -207,20 +209,24 @@ class HistoryRecorder:
         return local_day(reading.at.timestamp(), self.zone)
 
     def _is_due(self, reading: LibraryReading) -> bool:
-        written = self._written
-        if written is None:
+        tried = self._tried
+        if tried is None:
             return True
-        return (
-            reading.at - written.at >= WRITE_EVERY
-            or (reading.torrents is None) != (written.torrents is None)
-            or reading.tracker_answers != written.tracker_answers
+        # A clock put back must not wait for the time it once showed.
+        if not timedelta() <= reading.at - tried.at < WRITE_EVERY:
+            return True
+        # A write that failed is tried again no sooner for a change.
+        return tried is self._written and (
+            (reading.torrents is None) != (tried.torrents is None)
+            or reading.tracker_answers != tried.tracker_answers
             or (
                 reading.unregistered is not None
-                and reading.unregistered != written.unregistered
+                and reading.unregistered != tried.unregistered
             )
         )
 
     def _write(self, reading: LibraryReading) -> None:
+        self._tried = reading
         self.outcome = _apply(
             self.path,
             reading,
