@@ -15,8 +15,13 @@ from typing import Any
 import pytest
 from qbittorrentapi import APIConnectionError
 
-from qbit_core.features.history import RecordedHistory
-from qbit_ops.history_store import HistoryWrite, history_path, load_history
+from qbit_core.features.history import LibraryReading, RecordedHistory
+from qbit_ops.history_store import (
+    HistoryRecorder,
+    HistoryWrite,
+    history_path,
+    load_history,
+)
 from qbit_ops.tui.state import TuiController
 from tests.support import FakeQbitClient, make_torrent
 
@@ -215,6 +220,49 @@ def test_the_history_follows_the_address_the_tui_reconnects_to(
     assert _listed(load_history(history_path("http://y"))) == set(hashes[1:])
     assert _listed(controller.state.history.value) == set(hashes[1:])
     assert _listed(controller.collect_history()[0].value) == set(hashes[1:])
+
+
+def test_a_history_choice_keeps_the_address_that_last_answered(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = FakeQbitClient(torrents=_TORRENTS[1:])
+    monkeypatch.setattr(other, "host", "http://y", raising=False)
+    clients = [FakeQbitClient(torrents=_TORRENTS[:1]), other]
+    controller = TuiController(client_factory=lambda: clients.pop(0), host=HOST)
+    _record(controller, later=-120)
+    controller.apply_refresh_failure(APIConnectionError("down"))
+    moved = _record(controller, later=-60)
+    former = history_path(HOST).read_bytes()
+
+    controller.choose_history(True)
+    controller.apply_recorded(controller.history_job()())
+    controller.close_history()
+
+    assert history_path(HOST).read_bytes() == former
+    state = load_history(history_path("http://y")).state
+    assert state is not None and state.seen_at > moved.timestamp()
+
+
+def test_a_history_choice_made_during_a_write_loses_no_reading(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = FakeQbitClient(torrents=_TORRENTS)
+    controller = TuiController(client_factory=lambda: client, host=HOST)
+    observe = HistoryRecorder.observe
+
+    def chosen_meanwhile(
+        recorder: HistoryRecorder, reading: LibraryReading
+    ) -> None:
+        controller.choose_history(True)
+        observe(recorder, reading)
+
+    monkeypatch.setattr(HistoryRecorder, "observe", chosen_meanwhile)
+
+    at = _record(controller)
+
+    assert controller.state.history_write is HistoryWrite.WRITTEN
+    state = load_history(history_path(HOST)).state
+    assert state is not None and state.seen_at == int(at.timestamp())
 
 
 def test_what_the_trackers_said_is_dropped_by_a_failed_refresh(
