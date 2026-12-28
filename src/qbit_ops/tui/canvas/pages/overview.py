@@ -33,6 +33,7 @@ from qbit_ops.tui.canvas.pages.overview_data import (
 )
 from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, draw_name, figure, wave
+from qbit_ops.tui.canvas.windows.peers import PeersWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
 from qbit_ops.tui.formatting import visible
 
@@ -547,6 +548,7 @@ class OverviewPage(Page):
             Hint("←→", "Turn"),
             Hint(BOTH_TABS, "Section"),
             *([Hint("enter", "Open")] if inside else ()),
+            *([Hint("enter", "Peers")] if self._peers_of() else ()),
             *([Hint("esc", "Back")] if away else ()),
             None,
             Hint("?", "Help"),
@@ -563,12 +565,20 @@ class OverviewPage(Page):
         elif key == "enter" and self._line is not None:
             entries = self._entries()
             entries[self._cursor(entries) or 0].press()
+        elif key == "enter" and (code := self._peers_of()):
+            name = self._world.name(code)
+            self.stage.show(PeersWindow(self.stage, code, name))
         elif key == "escape":
             self._line = None
             self._camera.follow_traffic()
         else:
             return False
         return True
+
+    def _peers_of(self) -> str | None:
+        """The country `enter` lists the peers of: the one chosen, unless a
+        line of the right column is."""
+        return None if self._line is not None else self._camera.country
 
     def _move(self, step: int) -> None:
         entries = self._entries()

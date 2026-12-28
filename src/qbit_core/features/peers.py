@@ -60,6 +60,7 @@ class TorrentTraffic:
     peers: int
     upload_rate: int
     download_rate: int
+    clients: tuple[PeerGroup, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,23 @@ class CountryTraffic:
     upload_rate: int
     download_rate: int
     torrents: tuple[TorrentTraffic, ...]
+
+    @property
+    def clients(self) -> tuple[PeerGroup, ...]:
+        """Its peers by client software, the busiest first and those whose
+        software is not known (`""`) last."""
+        totals: dict[str, list[int]] = {}
+        for torrent in self.torrents:
+            for group in torrent.clients:
+                total = totals.setdefault(group.name, [0, 0, 0, 0])
+                total[0] += group.peers
+                total[1] += group.torrents
+                total[2] += group.upload_rate
+                total[3] += group.download_rate
+        groups = (PeerGroup(name, *total) for name, total in totals.items())
+        return tuple(
+            sorted(groups, key=lambda group: (not group.name, *_rank(group)))
+        )
 
 
 @dataclass(frozen=True)
@@ -183,16 +201,23 @@ def read_torrent_traffic(
     answer = _read_peers(client, torrent_hash)
     if answer is None:
         return ()
-    totals: dict[str, list[int]] = {}
+    by_country: dict[str, list[tuple[str, _Peer]]] = {}
     for peer in answer[1]:
-        total = totals.setdefault(peer.country, [0, 0, 0])
-        total[0] += 1
-        total[1] += peer.upload_rate
-        total[2] += peer.download_rate
-    return tuple(
-        TorrentTraffic(torrent_hash, country, *total)
-        for country, total in totals.items()
-    )
+        by_country.setdefault(peer.country, []).append((torrent_hash, peer))
+    readings = []
+    for country, peers in by_country.items():
+        named, unknown = _group(peers, PeerGrouping.client)
+        readings.append(
+            TorrentTraffic(
+                torrent_hash,
+                country,
+                len(peers),
+                sum(peer.upload_rate for _, peer in peers),
+                sum(peer.download_rate for _, peer in peers),
+                named if unknown is None else (*named, unknown),
+            )
+        )
+    return tuple(readings)
 
 
 def _read_peers(
@@ -357,15 +382,16 @@ def _group(
         for name, (count, up, down) in totals.items()
     }
     unknown = groups.pop("", None)
-    ranked = sorted(
-        groups.values(),
-        key=lambda group: (
-            -group.upload_rate - group.download_rate,
-            -group.peers,
-            group.name,
-        ),
+    return tuple(sorted(groups.values(), key=_rank)), unknown
+
+
+def _rank(group: PeerGroup) -> tuple[int, int, str]:
+    """The busiest group first."""
+    return (
+        -group.upload_rate - group.download_rate,
+        -group.peers,
+        group.name,
     )
-    return tuple(ranked), unknown
 
 
 def peer_breakdown_to_dict(breakdown: PeerBreakdown) -> dict[str, Any]:

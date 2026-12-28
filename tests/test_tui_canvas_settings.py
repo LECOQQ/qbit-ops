@@ -332,6 +332,98 @@ async def test_no_peer_is_read_while_peers_by_country_is_off() -> None:
         await _until(pilot, lambda: peers_read() > 0)
 
 
+# -- The peers of a country ---------------------------------------------------
+
+#: Addresses kept for documentation: none may be read back from anywhere.
+ADDRESSES = ("203.0.113.41", "198.51.100.23", "2001:db8::41")
+
+
+def _french_client(*peers: tuple[str, int, int]) -> Any:
+    """Every peer of torrent 4 in France, as (client, up, down)."""
+    client = library_client()
+    client.peers_by_hash = {
+        f"{4:040x}": [
+            {
+                "ip": ADDRESSES[number % len(ADDRESSES)],
+                "country_code": "fr",
+                "client": name,
+                "up_speed": up,
+                "dl_speed": down,
+            }
+            for number, (name, up, down) in enumerate(peers)
+        ]
+    }
+    return client
+
+
+def _cells(shown: str, name: str) -> list[str]:
+    """What stands after `name` on its line of the window, column by column."""
+    line = next(line for line in shown.split("\n") if name in line)
+    return re.split(r"\s{2,}", line.split(name)[1].split("│")[0].strip())
+
+
+def test_enter_lists_the_peers_of_the_chosen_country_by_client() -> None:
+    client = _french_client(
+        ("qBittorrent/5.1.0", 100_000, 0),
+        ("qBittorrent/4.6.0", 200_000, 0),
+        ("Transmission 4.0.6", 0, 50_000),
+        ("", 0, 0),
+    )
+    shell = shell_on(client)
+    shell.press_key("down")
+    assert re.search(r"enter\s+Peers", screen(shell))
+
+    shell.press_key("enter")
+    shown = screen(shell)
+
+    assert "Peers in France" in shown and "4 connected" in shown
+    assert _cells(shown, "qBittorrent") == ["2", "1", "293.0 KiB/s", "0 B/s"]
+    assert _cells(shown, "Transmission") == ["1", "1", "0 B/s", "48.8 KiB/s"]
+    assert _cells(shown, "Unknown") == ["1", "1", "0 B/s", "0 B/s"]
+    shell.press_key("enter")
+    assert shell.stage.window is None
+
+
+def test_no_address_of_a_peer_is_shown_or_kept() -> None:
+    client = _french_client(
+        ("qBittorrent/5.1.0", 100_000, 0),
+        (ADDRESSES[1], 1_000, 0),
+        (f"client {ADDRESSES[0]}", 500, 0),
+    )
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    _press(shell, "down enter")
+    assert "Peers in France" in screen(shell)
+
+    def said() -> str:
+        return screen(shell) + repr(controller.state)
+
+    listed = said()
+    client.peers_error = ConnectionError(f"no answer from {ADDRESSES[0]}")
+    with pytest.raises(ConnectionError):
+        controller.collect_peer_traffic()
+    controller.apply_peer_failure()
+
+    assert "Peers could not be read" in screen(shell)
+    for address in ADDRESSES:
+        assert address not in listed + said()
+
+
+def test_more_clients_than_the_window_holds_are_scrolled() -> None:
+    names = [f"Client {a}{b}" for a in "ABC" for b in "ABCDEFGHIJ"]
+    shell = shell_on(_french_client(*[(name, 1000, 0) for name in names]))
+
+    _press(shell, "down enter")
+
+    assert "1 to 22 of 30" in screen(shell)
+    assert names[-1] not in screen(shell)
+    _press(shell, "down " * 40)
+    assert "9 to 30 of 30" in screen(shell)
+    assert names[-1] in screen(shell)
+    shell.press_key("escape")
+    assert shell.stage.window is None
+
+
 # -- Statistics ---------------------------------------------------------------
 
 
