@@ -222,11 +222,12 @@ def test_shown_command_runs_as_written(
         assert (
             result.exit_code == ExitCode.SUCCESS
         ), f"{command}\n{result.output}"
+        written = mutating_client_methods() & {c[0] for c in client.calls}
         if words[:2] in _INSTANCE_CHANGES:
             changed = instances.read_text() != before
             assert changed == ("--no-dry-run" in words), command
+            assert not written, command
             continue
-        written = mutating_client_methods() & {c[0] for c in client.calls}
         assert bool(written) == ("--no-dry-run" in words), command
         if words[:2] == ["trackers", "replace"] and "--no-dry-run" in words:
             assert [new for *_, new in client.edited_trackers] == [
