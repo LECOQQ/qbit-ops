@@ -1103,7 +1103,7 @@ def replace(
                 error_boundary.fail(cli_message(error))
 
     def _apply() -> None:
-        if assume_yes:
+        if assume_yes and not fleet.planning():
             # No preview ran: say it before a change that may fail halfway.
             rendering.print_replacement_key_warning(plan, applied=False)
         try:

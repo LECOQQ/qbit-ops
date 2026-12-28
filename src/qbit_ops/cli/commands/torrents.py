@@ -456,6 +456,11 @@ def _run_bulk_torrent_action(
             if action == "delete"
             else None
         ),
+        question_start=(
+            rendering.bulk_delete_question_start(plan)
+            if action == "delete"
+            else "Apply to"
+        ),
         details=(
             _delete_details
             if action == "delete"

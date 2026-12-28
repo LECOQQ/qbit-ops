@@ -12,7 +12,7 @@ from qbit_core.features.trackers import (
     PASSKEY_PLACEHOLDER,
     fill_passkey_template,
 )
-from qbit_core.features.undo import foretold_notes
+from qbit_core.features.undo import foretold_notes, irreversible_reason
 from qbit_core.shared.execution import (
     MUTATION_RISK,
     ExecutionDecision,
@@ -120,6 +120,7 @@ def run_mutation(
     record: tuple[Any, Any],
     summary_rows: Callable[[MutationStatus], dict[str, Any]],
     confirmation_message: str | None = None,
+    question_start: str = "Apply to",
     quiet: bool = False,
     details: Callable[[bool], None] | None = None,
     incomplete: Callable[[], bool] | None = None,
@@ -149,7 +150,7 @@ def run_mutation(
     plan no longer holds. `then(applied)` is what the command does once the
     plan is settled. Over several instances nothing is applied here: the
     step is kept, `targets` saying how many torrents it would change, for
-    one confirmation of them all.
+    one confirmation of them all, which `question_start` opens.
     """
     policy = ExecutionPolicy(
         dry_run=dry_run,
@@ -179,6 +180,8 @@ def run_mutation(
         details=None if quiet else details,
         then=then,
         question=confirmation_message,
+        question_start=question_start,
+        lasting=irreversible_reason(operation) or "",
     )
     status = MutationStatus.PREVIEW
     if matched == 0:

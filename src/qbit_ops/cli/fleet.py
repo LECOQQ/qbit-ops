@@ -53,6 +53,10 @@ class Step:
     apply: Callable[[], None] | None = None  # `None`: nothing to change
     instance: str = ""
     applied: bool = False
+    # For the one question over several instances: how it starts, and what
+    # the change cannot take back.
+    question_start: str = "Apply to"
+    lasting: str = ""
 
 
 @dataclass
@@ -306,15 +310,20 @@ def _run_batch(
             exit_code=ExitCode.INVALID_USAGE,
         )
     _refuse_unreadable(names)
+    machine_readable = (
+        arguments.get("output_format") == rendering.OutputFormat.json
+    )
     batch = _batch = _Batch()
     try:
-        for name in names:
-            batch.instance = name
-            _plan(batch, name, plan_one)
-        _apply(batch)
+        with rendering.change_of_several(names) as start:
+            for name in names:
+                start(name)
+                batch.instance = name
+                _plan(batch, name, plan_one)
+        _apply(batch, names, machine_readable)
     finally:
         _batch = None
-    if arguments.get("output_format") == rendering.OutputFormat.json:
+    if machine_readable:
         told = {payload["instance"] for payload in batch.payloads}
         rendering.print_json_output(
             {
@@ -348,39 +357,49 @@ def _plan(batch: _Batch, name: str, plan_one: Callable[[], None]) -> None:
             batch.failed.append(name)
 
 
-def _apply(batch: _Batch) -> None:
+def _apply(
+    batch: _Batch, names: tuple[str, ...], machine_readable: bool
+) -> None:
     ready = [step for step in batch.steps if step.apply is not None]
     decision = ready[0].policy.decide() if ready else None
     if decision is ExecutionDecision.REFUSE_NON_INTERACTIVE:
         error_boundary.fail(ready[0].refusal)
     if decision is ExecutionDecision.APPLY_WITH_PROMPT:
-        _confirm(ready, batch.failed)
-    if decision not in (None, ExecutionDecision.PREVIEW_ONLY):
-        _apply_each(batch, ready)
-    for step in batch.steps:
-        # A failed instance is not told as previewed: it is named failed.
-        if step.then is None or step.instance in batch.failed:
-            continue
-        with _one_of_several(step.instance):
-            try:
-                step.then(step.applied)
-            except typer.Exit as stop:
-                if stop.exit_code != ExitCode.NO_MATCH:
-                    _mark_failed(batch, step.instance)
+        _confirm(ready, batch.failed, machine_readable)
+    with rendering.change_of_several(names) as start:
+        if decision not in (None, ExecutionDecision.PREVIEW_ONLY):
+            _apply_each(batch, ready, start)
+        for step in batch.steps:
+            # A failed instance is not told as previewed: it is named failed.
+            if step.then is None or step.instance in batch.failed:
+                continue
+            start(step.instance)
+            with _one_of_several(step.instance):
+                try:
+                    step.then(step.applied)
+                except typer.Exit as stop:
+                    if stop.exit_code != ExitCode.NO_MATCH:
+                        _mark_failed(batch, step.instance)
 
 
-def _confirm(ready: list[Step], left_out: list[str]) -> None:
+def _confirm(
+    ready: list[Step], left_out: list[str], machine_readable: bool
+) -> None:
     for step in ready:
         if step.question is not None:
-            rendering.print_line(f"{step.instance}: {step.question}")
+            rendering.print_before_question(f"{step.instance}: {step.question}")
     counts = ", ".join(
         f"{step.instance} ({step.targets} "
         f"torrent{'' if step.targets == 1 else 's'})"
         for step in ready
     )
-    without = f" Nothing is sent to {', '.join(left_out)}." if left_out else ""
-    if not rendering.confirm(f"Apply to {counts}?{without}"):
-        rendering.print_cancelled()
+    question = [f"{ready[0].question_start} {counts}?", ready[0].lasting]
+    if left_out:
+        question.append(f"Nothing is sent to {', '.join(left_out)}.")
+    if not rendering.confirm(" ".join(filter(None, question))):
+        if not machine_readable:
+            rendering.print_cancelled()
+        # An instance left out is a failure, whatever the answer.
         raise typer.Exit(code=ExitCode.SUCCESS)
 
 
@@ -389,12 +408,15 @@ def _mark_failed(batch: _Batch, name: str) -> None:
         batch.failed.append(name)
 
 
-def _apply_each(batch: _Batch, ready: list[Step]) -> None:
+def _apply_each(
+    batch: _Batch, ready: list[Step], start: Callable[[str], None]
+) -> None:
     """Apply each plan in turn. A failure is named and the next instance
     still receives its own plan; an interruption stops there."""
     done: list[str] = []
     for position, step in enumerate(ready):
         assert step.apply is not None
+        start(step.instance)
         with _one_of_several(step.instance):
             try:
                 with error_boundary.qbit_error_boundary():
