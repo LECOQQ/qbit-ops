@@ -2731,6 +2731,83 @@ def _two_files(
             {("QBIT_API_KEY", "user", "its line cannot be read")},
             id="unread line",
         ),
+        pytest.param(
+            _ONE + 'HTTP_PROXY "UNMISTAKABLE-proxy"\n'
+            'export https_proxy "UNMISTAKABLE-proxy"\n'
+            'REQUESTS_CA_BUNDLE "x"\n'
+            'NETRC "x"\n'
+            "UNMISTAKABLE_HALF of a secret\n",
+            "",
+            {},
+            {
+                (name, "user", "its line cannot be read")
+                for name in (
+                    "HTTP_PROXY",
+                    "https_proxy",
+                    "REQUESTS_CA_BUNDLE",
+                    "NETRC",
+                )
+            },
+            id="unread proxy and certificate lines",
+        ),
+        pytest.param(
+            _ONE + "QBIT_API_KEY=UNMISTAKABLE-key\n"
+            "QBIT_PASSWORD_COMMAND=UNMISTAKABLE-run\n",
+            "",
+            {},
+            {
+                (name, "user", "QBIT_API_KEY is used instead")
+                for name in (
+                    "QBIT_USER",
+                    "QBIT_PASSWORD",
+                    "QBIT_PASSWORD_COMMAND",
+                )
+            },
+            id="credentials beside a key",
+        ),
+        pytest.param(
+            _ONE + "QBIT_PASSWORD_COMMAND=UNMISTAKABLE-run\n",
+            "",
+            {},
+            {
+                (
+                    "QBIT_PASSWORD",
+                    "user",
+                    "QBIT_PASSWORD_COMMAND is used instead",
+                )
+            },
+            id="password beside a command",
+        ),
+        pytest.param(
+            _ONE + "QBIT_PASSWORD_COMMAND=UNMISTAKABLE-run\n",
+            "",
+            {"QBIT_PASSWORD": "UNMISTAKABLE-shell"},
+            {
+                (
+                    "QBIT_PASSWORD",
+                    "user",
+                    "the shell sets it, and what the shell sets wins over a "
+                    "file",
+                ),
+                (
+                    "QBIT_PASSWORD_COMMAND",
+                    "user",
+                    "QBIT_PASSWORD is used instead",
+                ),
+            },
+            id="command beside the shell's password",
+        ),
+        pytest.param(
+            _MAIN + "QBIT_MAIN_USER=someone\n"
+            "QBIT_MAIN_PASSWORD=UNMISTAKABLE-pass\n",
+            "",
+            {},
+            {
+                (name, "user", "QBIT_MAIN_API_KEY is used instead")
+                for name in ("QBIT_MAIN_USER", "QBIT_MAIN_PASSWORD")
+            },
+            id="a named instance with a key",
+        ),
     ],
 )
 def test_connection_list_says_each_settings_line_it_ignores(
