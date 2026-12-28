@@ -28,7 +28,7 @@ from dataclasses import astuple, dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from qbit_core.features.history import (
@@ -215,26 +215,45 @@ def chosen_keep_history() -> str:
     return load_tui_preferences().keep_history or DEFAULT_KEEP_HISTORY
 
 
-def read_visit(host: str) -> int | None:
-    """When the history of `host` was last looked at, `None` when not
-    known."""
+class Visit(NamedTuple):
+    """Up to when each source was read the last time the history was looked
+    at, `None` for one never read: a fact dated later was not shown.
+
+    `arrived` is the last reading that counted the library, `events` the
+    last reading of any kind, `changes` the reading of the journal.
+    """
+
+    arrived: int | None = None
+    events: int | None = None
+    changes: int | None = None
+
+
+def read_visit(host: str) -> Visit | None:
+    """The last visit of the history of `host`, `None` when not known."""
     try:
         with history_path(host).with_suffix(".visit").open("rb") as kept:
-            at = int(kept.read(32))
+            words = kept.read(64).split()
+        arrived, events, changes = (
+            None if word == b"-" else int(word) for word in words
+        )
     except (OSError, ValueError):
         return None
-    return at if 0 <= at <= 32_503_680_000 else None
+    visit = Visit(arrived, events, changes)
+    if not all(at is None or 0 <= at <= 32_503_680_000 for at in visit):
+        return None
+    return visit
 
 
-def note_visit(host: str, at: int) -> None:
-    """Keep when the history of `host` was last looked at, unless no history
-    is kept. A place that cannot be written costs the mark alone."""
+def note_visit(host: str, visit: Visit) -> None:
+    """Keep what was last looked at in the history of `host`, unless no
+    history is kept. A place that cannot be written costs the mark alone."""
     if chosen_keep_history() == "off":
         return
     path = history_path(host).with_suffix(".visit")
+    words = " ".join("-" if at is None else str(at) for at in visit)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        write_private_text(path, f"{at}\n", temp_prefix=".visit-")
+        write_private_text(path, f"{words}\n", temp_prefix=".visit-")
     except OSError:
         return
 

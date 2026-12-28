@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cache, partial
-from typing import Any, Literal, assert_never, get_args
+from typing import Any, Literal, NamedTuple, assert_never, get_args
 
 from qbit_core.errors import (
     AppError,
@@ -157,6 +157,7 @@ from qbit_ops.history_store import (
     HistoryFileError,
     HistoryRecorder,
     HistoryWrite,
+    Visit,
     chosen_keep_history,
     history_path,
     load_history,
@@ -745,10 +746,13 @@ class TuiState:
     """`False` when "Keep History" is off."""
     history_misread: tuple[str, ...] = ()
     """The history settings that are not understood."""
-    history_seen: int | None = None
-    """When the History page of this instance was last left."""
+    history_seen: Visit | None = None
+    """What had been read when the History page of this instance was last
+    left."""
     changes: Reading[tuple[JournalEntry, ...]] = Reading()
     """The changes `undo` knows for this instance, newest first."""
+    changes_read_at: float | None = None
+    """When `changes` was read."""
     journal_failure: str | None = None
     """Why the last change is not in the undo journal, if it is not."""
     trackers: Reading[TrackerReading] = Reading()
@@ -852,6 +856,13 @@ class FreshUndoPlan:
     client_identity: int
 
 
+class ChangesRead(NamedTuple):
+    """The undo journal as it was at `at`."""
+
+    at: float
+    entries: tuple[JournalEntry, ...]
+
+
 @dataclass(frozen=True)
 class UndoOutcome:
     """What an undo sent, or `changed` when nothing was: the instance or
@@ -860,7 +871,7 @@ class UndoOutcome:
     changed: bool = False
     warnings: tuple[str, ...] = ()
     #: The journal as it stands after the undo.
-    changes: tuple[JournalEntry, ...] = ()
+    changes: ChangesRead | None = None
 
 
 class _AbandonedReadError(Exception):
@@ -977,7 +988,9 @@ class TuiController:
         self.state.history_write = None
         self.state.history_recording = None
         self.state.history_misread = ()
+        self.state.history_seen = None
         self.state.changes = Reading()
+        self.state.changes_read_at = None
         self.state.journal_failure = None
         self.state.trackers = Reading()
         self.state.space = Reading()
@@ -1396,23 +1409,25 @@ class TuiController:
         self.apply_read_failure("freed", error)
         self.state.freed_failed = hashes
 
-    def collect_changes(self) -> tuple[JournalEntry, ...] | None:
+    def collect_changes(self) -> ChangesRead | None:
         """The undo journal of this instance: no API call."""
         client = self._client
         if client is None:
             return None
-        return read_changes(instance_key(client))
+        # Timed before the read: a change written during it is then later.
+        return ChangesRead(time.time(), read_changes(instance_key(client)))
 
-    def apply_changes(self, entries: tuple[JournalEntry, ...] | None) -> None:
-        if entries is not None:
-            self.state.changes = Reading(entries)
+    def apply_changes(self, read: ChangesRead | None) -> None:
+        if read is not None:
+            self.state.changes = Reading(read.entries)
+            self.state.changes_read_at = read.at
 
     def collect_history(
         self,
-    ) -> tuple[Reading[RecordedHistory], bool, tuple[str, ...], int | None]:
+    ) -> tuple[Reading[RecordedHistory], bool, tuple[str, ...], Visit | None]:
         """The history file as it is, whether it is being recorded, the
-        settings that are not understood and when the History page was last
-        left: no API call."""
+        settings that are not understood and the last visit of the History
+        page: no API call."""
         history: Reading[RecordedHistory] = Reading()
         seen = None
         host = self._recorder_host or self._host
@@ -1432,7 +1447,7 @@ class TuiController:
     def apply_history(
         self,
         read: tuple[
-            Reading[RecordedHistory], bool, tuple[str, ...], int | None
+            Reading[RecordedHistory], bool, tuple[str, ...], Visit | None
         ],
     ) -> None:
         history, recording, misread, seen = read
@@ -1444,12 +1459,20 @@ class TuiController:
         if self.state.history_seen is None:
             self.state.history_seen = seen
 
-    def note_history_visit(self, at: float) -> None:
-        """The History page, its facts last read at `at`, is left."""
-        self.state.history_seen = int(at)
+    def note_history_visit(self, read: Visit) -> None:
+        """The History page is left, having shown what was `read`. A source
+        it did not read keeps the mark it had."""
+        before = self.state.history_seen or Visit()
+        visit = Visit(
+            *(
+                old if new is None else new
+                for new, old in zip(read, before, strict=True)
+            )
+        )
+        self.state.history_seen = visit
         host = self._recorder_host or self._host
         if host is not None:
-            note_visit(host, int(at))
+            note_visit(host, visit)
 
     def history_job(
         self, result: TuiRefreshResult | None = None
@@ -2161,7 +2184,9 @@ class TuiController:
                 )
                 return UndoOutcome(
                     warnings=tuple(warnings),
-                    changes=read_changes(instance_key(client)),
+                    changes=ChangesRead(
+                        time.time(), read_changes(instance_key(client))
+                    ),
                 )
         except _AbandonedReadError:
             return None

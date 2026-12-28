@@ -731,7 +731,8 @@ def own_journal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 def _journal(shell: Shell) -> list[str]:
-    entries = shell.stage.controller.collect_changes() or ()
+    read = shell.stage.controller.collect_changes()
+    entries = read.entries if read else ()
     return [entry.record.action for entry in entries if entry.record]
 
 
@@ -1098,7 +1099,8 @@ def test_a_bulk_action_given_up_while_recorded_sends_nothing() -> None:
 
     assert given_up and not sent
     assert client.paused_hashes == []
-    assert controller.collect_changes() in (None, (), [])
+    read = controller.collect_changes()
+    assert read is None or not read.entries
 
 
 @pytest.mark.parametrize(

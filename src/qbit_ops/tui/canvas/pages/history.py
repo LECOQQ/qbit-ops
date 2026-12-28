@@ -15,6 +15,7 @@ from qbit_core.features.history import (
     HistoryReport,
     RecordedHistory,
 )
+from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of, wrapped
@@ -34,7 +35,9 @@ from qbit_ops.tui.canvas.pages.history_data import (
     day_name,
     detailed,
     facts_of,
+    is_new,
     nothing_on,
+    read_up_to,
     report_of,
     shown_facts,
     sums_of,
@@ -95,14 +98,14 @@ class HistoryPage(Page):
         self._marks: Counter[date] = Counter()
         self._shown: tuple[Fact, ...] = ()
         self._lines: tuple[Fact, ...] = ()
-        #: When the facts were last read, for what is new at the next visit.
-        self._read_at: float | None = None
+        #: What the facts below were read up to, for what is new next time.
+        self._read_to: Visit | None = None
 
     def gone(self) -> None:
-        """What arrives from here on is new: a fact that came while the
-        page was open, and was not read, stays so."""
-        if self._read_at is not None:
-            self.stage.controller.note_history_visit(self._read_at)
+        """What was not read is new next time: a fact that came while the
+        page was open, and is not shown yet, stays so."""
+        if self._read_to is not None:
+            self.stage.controller.note_history_visit(self._read_to)
 
     # -- what is shown -------------------------------------------------------
 
@@ -115,15 +118,17 @@ class HistoryPage(Page):
             return
         self._seen, self._today = seen, today
         history = state.history.value
+        now = time.time()
+        if history is None and state.history.failure is None:
+            self._report, self._shown = None, ()
+            self._read_to = None
+            return
+        self._read_to = read_up_to(history, state.changes_read_at, now)
         if history is None:
-            if state.history.failure is None:
-                self._report, self._shown = None, ()
-                return
             history = RecordedHistory()
         report = self._report = report_of(history, today)
         library = self.stage.controller.library
         changes = state.changes.value or ()
-        now = self._read_at = time.time()
         self._facts = facts_of(report, history.state, changes, library, now)
         kinds = [fact.kind for fact in self._facts]
         self._counts = [sum(map(kinds.count, view.kinds)) for view in VIEWS]
@@ -428,7 +433,7 @@ class HistoryPage(Page):
                 here = fact.day == chosen
                 ink = palette.text if here else palette.soft
                 frame.write(2, y, name, ink, bold=here)
-            new = seen is not None and bool(fact.clock) and fact.at > seen
+            new = seen is not None and is_new(fact, seen)
             _draw_line(frame, y, detailed(fact), current, large, new)
             zones.append(
                 Zone(
