@@ -202,7 +202,7 @@ class TorrentsPage(Page):
                 self._match()
             if self._status is not None:
                 self._arrange()
-        if self.stage.now >= self._search_at:
+        if self.shown and self.stage.now >= self._search_at:
             self._search_at = float("inf")
             self._apply()
             self._listing.reset()
