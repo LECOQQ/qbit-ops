@@ -675,7 +675,7 @@ def advance(
     transfers: list[Transfer] = []
     for torrent in torrents:
         before = previous.counters.get(torrent.hash)
-        if _arrived(before, torrent, counted_at, newest):
+        if _arrived(before, torrent, at, counted_at, newest):
             # Added since the last reading: its counters started at zero.
             added_at = torrent.added_at or at
             events.append(
@@ -758,6 +758,7 @@ def _with_known_trackers(
 def _arrived(
     before: Counter | None,
     torrent: TorrentReading,
+    at: int,
     counted_at: int | None,
     newest_added: int | None,
 ) -> bool:
@@ -769,10 +770,20 @@ def _arrived(
     """
     if counted_at is None or torrent.added_at is None:
         return False
-    if before is None:
-        since = counted_at if newest_added is None else newest_added
-        return torrent.added_at > since
-    return before.added_at is not None and torrent.added_at > before.added_at
+    if before is not None:
+        return (
+            before.added_at is not None and torrent.added_at > before.added_at
+        )
+    newest = counted_at if newest_added is None else newest_added
+    if torrent.added_at > newest:
+        return True
+    # A date the last reading was too early for: the server clock was ahead,
+    # and later additions may never pass it. Then this machine's clock tells.
+    return (
+        not _close(counted_at, newest)
+        and counted_at < torrent.added_at
+        and _close(at, torrent.added_at)
+    )
 
 
 def _heard(silence: Silence, at: int) -> Silence:
