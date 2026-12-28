@@ -187,6 +187,9 @@ class CanvasApp(SafeTraceApp):
         # that reads the peers or the trackers of many torrents.
         self._leaving = True
         stop_password_commands()
+        shell = getattr(self, "shell", None)  # none before the first image
+        if shell is not None:
+            shell.page.gone()
         super().exit(*args, **kwargs)
 
     def close_history(self, seconds: float = CLOSE_SECONDS) -> None:
@@ -213,6 +216,7 @@ class CanvasApp(SafeTraceApp):
         self.instance, self.controller = name, controller
         # What its window has not started must not be, once out of sight.
         self.shell.stage.close()
+        self.shell.page.gone()
         shell = self._new_shell()
         shell.current = self.shell.current
         shell.stage.palette = self.shell.stage.palette

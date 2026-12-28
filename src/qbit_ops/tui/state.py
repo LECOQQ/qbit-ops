@@ -160,6 +160,8 @@ from qbit_ops.history_store import (
     chosen_keep_history,
     history_path,
     load_history,
+    note_visit,
+    read_visit,
     recorder_for,
 )
 from qbit_ops.tui.data import (
@@ -743,6 +745,8 @@ class TuiState:
     """`False` when "Keep History" is off."""
     history_misread: tuple[str, ...] = ()
     """The history settings that are not understood."""
+    history_seen: int | None = None
+    """When the History page of this instance was last left."""
     changes: Reading[tuple[JournalEntry, ...]] = Reading()
     """The changes `undo` knows for this instance, newest first."""
     journal_failure: str | None = None
@@ -1405,12 +1409,15 @@ class TuiController:
 
     def collect_history(
         self,
-    ) -> tuple[Reading[RecordedHistory], bool, tuple[str, ...]]:
-        """The history file as it is, whether it is being recorded, and the
-        settings that are not understood: no API call."""
+    ) -> tuple[Reading[RecordedHistory], bool, tuple[str, ...], int | None]:
+        """The history file as it is, whether it is being recorded, the
+        settings that are not understood and when the History page was last
+        left: no API call."""
         history: Reading[RecordedHistory] = Reading()
+        seen = None
         host = self._recorder_host or self._host
         if host is not None:
+            seen = read_visit(host)
             try:
                 history = Reading(load_history(history_path(host)))
             except HistoryFileError as error:
@@ -1419,18 +1426,30 @@ class TuiController:
             history,
             chosen_keep_history() != "off",
             misread_history_choices(),
+            seen,
         )
 
     def apply_history(
         self,
-        read: tuple[Reading[RecordedHistory], bool, tuple[str, ...]],
+        read: tuple[
+            Reading[RecordedHistory], bool, tuple[str, ...], int | None
+        ],
     ) -> None:
-        history, recording, misread = read
+        history, recording, misread, seen = read
         # A write may have landed first, with a newer history.
         if self.state.history.value is None:
             self.state.history = history
         self.state.history_recording = recording
         self.state.history_misread = misread
+        if self.state.history_seen is None:
+            self.state.history_seen = seen
+
+    def note_history_visit(self, at: float) -> None:
+        """The History page, its facts last read at `at`, is left."""
+        self.state.history_seen = int(at)
+        host = self._recorder_host or self._host
+        if host is not None:
+            note_visit(host, int(at))
 
     def history_job(
         self, result: TuiRefreshResult | None = None

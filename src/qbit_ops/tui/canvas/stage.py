@@ -136,6 +136,10 @@ class Page:
     def leave(self) -> None:
         """Another tab opens."""
 
+    def gone(self) -> None:
+        """Nobody looks at it any more: another tab, another instance or
+        the end of the program."""
+
     def pace(self) -> float:
         """Seconds until this page may look different with nothing done."""
         return STILL
