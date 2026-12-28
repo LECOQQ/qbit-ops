@@ -1,3 +1,8 @@
+---
+interface:
+  - src/qbit_ops/tui/canvas/
+---
+
 # Design
 
 How qbit-ops looks, wherever it has a face: the project site today, the
