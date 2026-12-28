@@ -195,6 +195,21 @@ def _build(typed: Typed) -> tuple[QbitConfig, bool]:
     return saved, True
 
 
+def _plan_write(typed: Typed, config: QbitConfig, kept: bool) -> None:
+    """Plan the write of an instance as `save_tried` will make it, and drop
+    it: what it would refuse is raised before anything is sent."""
+    if typed.name is None:
+        return
+    rename = None
+    if typed.previous not in (None, typed.name):
+        rename = plan_instance_rename(typed.previous, typed.name)
+    if not kept:
+        replacing = typed.previous is not None
+        plan_instance_save(
+            typed.name, config, replacing=replacing, after=rename
+        )
+
+
 class _GivenUp(Exception):
     """A wait that is no longer wanted."""
 
@@ -250,6 +265,7 @@ def try_typed(
     if typed.name is not None and typed.name != typed.previous:
         check_instance_save(typed.name, replacing=False)
     config, kept = _build(typed)
+    _plan_write(typed, config, kept)
     # A sheet without a name writes the default instance of a list.
     name = typed.previous or typed.name or named_instance() or "default"
     exported = contradicting_host_variable(name, config.host)
