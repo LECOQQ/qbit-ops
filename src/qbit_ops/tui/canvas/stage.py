@@ -107,6 +107,9 @@ class Stage:
     """Put the instance `name` on screen."""
     look: Callable[[], None] = lambda: None
     """Read the list of instances again, and what each of them says."""
+    leave: Callable[..., None] = lambda typed: None
+    """`leave(typed)`: an edit of an instance is written; what it was
+    connected with sends nothing more."""
     connected: Callable[..., None] = lambda typed, saved, version: None
     """`connected(typed, saved, version)`: an instance was added or edited."""
     _said: Notice = Notice("", 0.0, good=True)

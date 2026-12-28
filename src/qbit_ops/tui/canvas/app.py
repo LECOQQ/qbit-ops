@@ -147,13 +147,18 @@ class CanvasApp(SafeTraceApp):
         # try's, and nothing of an instance is sent.
         self._may_send = threading.Event()
         self._may_send.set()
+        left = threading.Event()
         self.controller = TuiController(
-            client_factory=self._bounded(client_factory, selected_instance()),
+            client_factory=self._bounded(
+                client_factory, selected_instance(), left
+            ),
             host=host,
             # A session started on one connection: the default name, once
             # its file lists instances.
             name=selected_instance() or DEFAULT_INSTANCE_NAME,
         )
+        #: Set once the settings a controller connected with are replaced.
+        self._left = {self.controller: left}
         self.instance = selected_instance()
         """The name of the instance on screen, `None` when none is named."""
         self.instances: Reading[tuple[InstanceSummary, ...]] = Reading()
@@ -193,6 +198,7 @@ class CanvasApp(SafeTraceApp):
             instances=self._instance_rows,
             show_instance=self.show_instance,
             look=self._look,
+            leave=self._leave,
             connected=self._connected,
         )
 
@@ -243,20 +249,26 @@ class CanvasApp(SafeTraceApp):
         controller = self._controllers.get(name)
         if controller is None:
             factory, host = self._connect(name)
+            left = threading.Event()
             controller = TuiController(
-                client_factory=self._bounded(factory, name),
+                client_factory=self._bounded(factory, name, left),
                 host=host,
                 name=name,
             )
             self._controllers[name] = controller
+            self._left[controller] = left
         return controller
 
     def _bounded(
-        self, factory: Callable[[], Any], name: str | None
+        self,
+        factory: Callable[[], Any],
+        name: str | None,
+        left: threading.Event,
     ) -> Callable[[], Any]:
-        """`factory`, whose client sends nothing while a connection is tried.
-        A sign-in nobody answers is given up early, unless `name` is the
-        instance on screen: that one keeps the usual wait."""
+        """`factory`, whose client sends nothing while a connection is tried,
+        nor once `left` is set. A sign-in nobody answers is given up early,
+        unless `name` is the instance on screen: that one keeps the usual
+        wait."""
 
         def connect() -> Any:
             limit = math.inf if name == self.instance else SIGN_IN_SECONDS
@@ -273,7 +285,7 @@ class CanvasApp(SafeTraceApp):
                     deadline = now + 2 * limit
                 else:
                     deadline += now - held
-                return signed_in or now < deadline
+                return not left.is_set() and (signed_in or now < deadline)
 
             try:
                 with bounded_clients(
@@ -354,6 +366,17 @@ class CanvasApp(SafeTraceApp):
         self._replace_shell()
         self._say_connected(typed, saved, version)
         self._start("instances", describe_instances, None)
+
+    def _leave(self, typed: Typed) -> None:
+        """What the former settings connected sends nothing more: the
+        session then takes those just written."""
+        # The first connection of an install is kept, and only reset.
+        if self._first_run:
+            return
+        name = typed.name or DEFAULT_INSTANCE_NAME
+        for each in {typed.previous or name, name}:
+            if (controller := self._controllers.get(each)) is not None:
+                self._left[controller].set()
 
     def _connected(self, typed: Typed, saved: Saved, version: str) -> None:
         """An instance was added or edited: show it, on a connection made
