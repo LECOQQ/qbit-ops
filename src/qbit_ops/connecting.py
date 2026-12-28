@@ -10,6 +10,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ from qbit_core.features.connection_setup import (
     write_connection_env_file,
 )
 from qbit_core.features.status import read_server_versions, redact_host
+from qbit_core.qbit.address import AT_SIGN
 from qbit_core.qbit.client import create_qbit_client, failure_text
 from qbit_ops.config import (
     ConfigError,
@@ -50,6 +52,9 @@ from qbit_ops.config import (
 )
 
 _ADDRESS = re.compile(r"https?://[^/\s]+")
+_QUERY = re.compile(r"[?#]")
+# The ":" of an address whose port is not a number.
+_ODD_PORT = re.compile(r"\A@?(?:\[[^\]/]*\]|[^:/?#\[]*):(?!\d*(?:[/?#]|\Z))")
 # What `failure_text` and the client say when nothing answered at all.
 _UNANSWERED = ("No answer in time", "Unable to connect to qBittorrent")
 # The whole of a try, however slowly it is answered.
@@ -72,7 +77,7 @@ class Outcome(StrEnum):
 class Typed:
     """What a connection sheet holds when it is confirmed."""
 
-    address: str
+    address: str = field(repr=False)
     user: str = field(default="", repr=False)
     password: str = field(default="", repr=False)
     api_key: str = field(default="", repr=False)
@@ -97,7 +102,7 @@ class Tried:
 class Current:
     """What a sheet may show of a saved connection: no secret."""
 
-    address: str = ""
+    address: str = field(default="", repr=False)
     user: str = ""
     with_key: bool = False
 
@@ -108,7 +113,7 @@ class Saved:
 
     path: Path
     #: The address the commands will use, another source may outrank the file.
-    host: str
+    host: str = field(repr=False)
     warnings: tuple[str, ...] = ()
 
 
@@ -118,9 +123,30 @@ def reads_as_address(text: str) -> bool:
     return _ADDRESS.match(text.strip()) is not None
 
 
+def masked_address(text: str) -> str:
+    """A typed address with bullets for whatever may open an account."""
+    read = unicodedata.normalize("NFKC", text)
+    scheme, cut, rest = read.partition("://")
+    if not cut:
+        scheme, rest = "", read
+    userinfo = ""
+    signs = [sign.start() for sign in AT_SIGN.finditer(rest)]
+    if signs:
+        userinfo, rest = rest[: signs[-1]], rest[signs[-1] :]
+        # No userinfo holds these: what stands around may all be secret.
+        if any(mark in userinfo for mark in "/?#"):
+            userinfo, rest = userinfo + rest, ""
+    for opening in (_QUERY, _ODD_PORT):
+        found = opening.search(rest)
+        if found:
+            rest = rest[: found.end()] + "•" * len(rest[found.end() :])
+    return f"{scheme}{cut}{'•' * len(userinfo)}{rest}"
+
+
 def shown_address(host: str) -> str:
     """An address without what may name or open an account."""
-    return redact_host(host).partition("://")[2].rstrip("/") or "…"
+    shown = masked_address(redact_host(host))
+    return shown.partition("://")[2].rstrip("/") or "…"
 
 
 def current_connection(name: str) -> Current:
