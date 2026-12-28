@@ -383,6 +383,17 @@ def test_a_large_library_is_searched_once_the_typing_pauses(
     assert (searches[-1], len(_listed(shell))) == ("", 22)
 
 
+def test_enter_applies_a_search_still_waiting() -> None:
+    client = library_client(torrents=[torrent(k) for k in range(2_000)])
+    shell = shell_on(client)
+    shell.press_key("2")
+
+    _type(shell, "/example-1999")
+    shell.press_key("enter")
+
+    assert _listed(shell) == [1999]
+
+
 def test_a_long_search_is_applied_whole(shell: Shell) -> None:
     shell.press_key("/")
     shell.paste("-name:absent " * 30 + "3")
