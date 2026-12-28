@@ -11,6 +11,7 @@ import typer
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import ErrorCategory
+from qbit_core.instances import DEFAULT_INSTANCE_NAME
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
 from qbit_ops.cli.help_text import with_examples
@@ -20,6 +21,7 @@ from qbit_ops.config import (
     load_small_caps_titles_preference,
     named_instance,
     select_instance,
+    selected_instance,
 )
 from qbit_ops.tui_preferences import (
     TuiPreferences,
@@ -134,6 +136,9 @@ def register(app: typer.Typer) -> None:
             select_instance(launched)
 
         def client_factory() -> Any:
+            # The one connection of the start is the default name of a list.
+            if launched is None and named_instance() is not None:
+                select_instance(selected_instance() or DEFAULT_INSTANCE_NAME)
             return error_boundary.create_qbit_client(
                 config=unused.pop() if unused else None
             )
