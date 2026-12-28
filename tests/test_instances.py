@@ -28,6 +28,7 @@ from qbit_ops.config import (
     MissingVariablesError,
     UnknownInstanceError,
     _forget_project_env_history,
+    check_instance_save,
     describe_instances,
     keep_other_lines,
     listed_instances,
@@ -1440,3 +1441,100 @@ def test_a_missing_setting_names_the_file_init_would_write(
 
     assert str(named) in str(error.value)
     assert str(user_file) not in str(error.value)
+
+
+# A password command of one instance that another takes by reference, and
+# that itself reads a setting of the first.
+
+_RO_TAKES_THE_COMMAND = (
+    "QBIT_RO_HOST=http://ro:3\nQBIT_RO_USER=ro-user\n"
+    "QBIT_RO_PASSWORD_COMMAND=${QBIT_BOX_PASSWORD_COMMAND}\n"
+)
+_COMMANDS_READING_A_SETTING = {
+    "its user": "never-run ${QBIT_BOX_USER}",
+    "its host": "never-run ${QBIT_BOX_HOST}",
+    "a default": "never-run ${QBIT_BOX_API_KEY:-b}",
+    "a line in between": "never-run ${STORE}",
+}
+_REPLACEMENTS = {
+    "another login": QbitConfig(
+        "http://box:2", "new-user", "UNMISTAKABLE-NEW-PASS"
+    ),
+    "an API key": QbitConfig("http://box:2", api_key="qbt_new"),
+}
+
+
+def _read_by(name: str) -> tuple[object, ...]:
+    """The connection of `name`, its password command included."""
+    select_instance(name)
+    config = load_qbit_config()
+    select_instance(None)
+    return (
+        config.host,
+        config.username,
+        config.password,
+        config.api_key,
+        getattr(config, "command", ""),
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement", list(_REPLACEMENTS.values()), ids=list(_REPLACEMENTS)
+)
+@pytest.mark.parametrize(
+    "command",
+    list(_COMMANDS_READING_A_SETTING.values()),
+    ids=list(_COMMANDS_READING_A_SETTING),
+)
+def test_no_save_changes_a_shared_command_that_reads_the_instance(
+    user_file: Path, command: str, replacement: QbitConfig
+) -> None:
+    content = (
+        _TWO.replace("default,box", "default,box,ro")
+        + ("STORE=${QBIT_BOX_USER}\n" if "STORE" in command else "")
+        + f"QBIT_BOX_PASSWORD_COMMAND={command}\n"
+        + _RO_TAKES_THE_COMMAND
+    )
+    user_file.write_text(content)
+    before = _read_by("ro")
+
+    try:
+        plan_instance_save("box", replacement, replacing=True).apply()
+    except ConfigError as error:
+        assert "takes its value" in str(error)
+
+    assert _read_by("ro") == before
+    assert user_file.read_text() == content
+
+
+def test_no_save_changes_the_shared_command_of_the_default_instance(
+    user_file: Path,
+) -> None:
+    content = (
+        "QBIT_INSTANCES=default,ro\n"
+        + _DEFAULT_LINES
+        + "QBIT_PASSWORD_COMMAND=never-run ${QBIT_USER}\n"
+        + _RO_TAKES_THE_COMMAND.replace("QBIT_BOX_", "QBIT_")
+    )
+    user_file.write_text(content)
+
+    with pytest.raises(ConfigError, match="takes its value"):
+        check_instance_save("default", replacing=True)
+
+
+def test_a_command_of_its_own_that_reads_the_instance_is_saved(
+    user_file: Path,
+) -> None:
+    user_file.write_text(
+        _TWO.replace("default,box", "default,box,ro")
+        + "QBIT_BOX_PASSWORD_COMMAND=never-run ${QBIT_BOX_USER}\n"
+        + "QBIT_RO_HOST=http://ro:3\nQBIT_RO_USER=ro-user\n"
+        + "QBIT_RO_PASSWORD_COMMAND=never-run ro\n"
+    )
+    before = [_read_by("default"), _read_by("ro")]
+
+    plan_instance_save(
+        "box", _REPLACEMENTS["another login"], replacing=True
+    ).apply()
+
+    assert [_read_by("default"), _read_by("ro")] == before

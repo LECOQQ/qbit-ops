@@ -960,6 +960,14 @@ def _set_line(text: str, variable: str, value: str) -> str:
     return new
 
 
+def _takes_from(value: str, variables: Collection[str]) -> bool:
+    """Whether `value`, as written, reads one of `variables`."""
+    return any(
+        isinstance(atom, Variable) and atom.name in variables
+        for atom in parse_variables(value)
+    )
+
+
 def _refuse_references(
     text: str, touched: Collection[str], own: Collection[str] = ()
 ) -> None:
@@ -970,10 +978,7 @@ def _refuse_references(
             continue
         if _environment_name(binding.key) in own:
             continue
-        if any(
-            isinstance(atom, Variable) and atom.name in touched
-            for atom in parse_variables(binding.value)
-        ):
+        if _takes_from(binding.value, touched):
             written = binding.original.string
             blank = written[: len(written) - len(written.lstrip())]
             line = binding.original.line + blank.count("\n")
@@ -1675,10 +1680,18 @@ def _refuse_shared_references(
 ) -> None:
     """Refuse to save the connection of `names`, one instance of several, when
     a line of another reads a setting the save changes. `host` is `None`
-    before it is asked, and then the password command is left out."""
+    before it is asked, and then the removal of the password command is
+    left out."""
     touched = set(names.connection)
     command = names.password_command
-    if (
+    # A command that reads one of these settings changes with them.
+    reads_them = any(
+        binding.key is not None
+        and _environment_name(binding.key) == command
+        and _takes_from(binding.value or "", touched)
+        for binding in parse_stream(StringIO(text))
+    )
+    if reads_them or (
         host is not None
         and command in values
         and _command_removed(text, values, names, host)
