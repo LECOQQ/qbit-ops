@@ -779,15 +779,16 @@ class TorrentsPage(Page):
         self.typing = False
 
     def _type(self, key: str) -> None:
+        if key in ("enter", "tab") and self._search_at < float("inf"):
+            # What is kept or offered is about the text as it stands.
+            self._search_at = self.stage.now
+            self.advance(0)
         if key == "enter":
             self.typing = False
         elif key == "escape":
             self.typing = False
             self.search("", pause=0)
         elif key == "tab":
-            if self._search_at < float("inf"):
-                # What is offered must be about the text as it stands.
-                self.search(self._text, pause=0)
             found = self._suggestions()
             if found:
                 self._complete(found[0])
