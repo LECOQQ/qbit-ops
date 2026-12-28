@@ -203,6 +203,23 @@ def test_a_connection_is_saved_once_it_answered(
         assert "UNMISTAKABLE" not in shown
 
 
+def test_a_server_cannot_make_its_version_long(
+    target: Path, server: _FakeQbit
+) -> None:
+    for method in ("GET", "POST"):
+        server.answers[(method, "/api/v2/app/version")] = (
+            200,
+            b"v5." + b"9" * 4000,
+        )
+    shell, said = _welcome()
+    _fill(shell, _address(server), PASSWORD)
+
+    shell.press_key("enter")
+
+    ((_typed, _saved, version),) = said
+    assert 0 < len(version) <= 32
+
+
 def test_a_connection_is_saved_in_the_file_the_commands_read(
     target: Path,
     server: _FakeQbit,
