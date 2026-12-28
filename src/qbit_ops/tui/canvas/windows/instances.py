@@ -339,7 +339,8 @@ class InstancesWindow(_Listing):
     def hints(self) -> Sequence[Hint | None]:
         close = Hint("esc", "Close")
         if self._cursor() == _ENTRY:
-            return (Hint("↑↓", "Move"), Hint("enter", "Add"), None, close)
+            add = Hint("+", "Add")
+            return (Hint("↑↓", "Move"), Hint("enter", "Add"), None, add, close)
         return (
             Hint("↑↓", "Move"),
             Hint("enter", "Show"),
