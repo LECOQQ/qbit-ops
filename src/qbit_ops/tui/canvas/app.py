@@ -1,13 +1,17 @@
 """The Textual application of the canvas: its timers and its workers.
 
-Every call to qBittorrent runs on a thread worker started here; its result
-is applied to the state on the UI thread, never from the worker.
+Every call to qBittorrent runs on a thread started here; its result is
+applied to the state on the UI thread, never from that thread.
 """
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
+from functools import partial
 from typing import Any
 
 from textual.app import ComposeResult
@@ -32,6 +36,30 @@ from qbit_ops.tui.state import (
 SAMPLE_SECONDS = 1.0
 
 type Outcome = tuple[int, Any, Exception | None]
+
+
+async def _on_daemon_thread[T](call: Callable[[], T]) -> T:
+    """Await `call` on a thread that does not hold the process back.
+
+    A thread worker runs on the executor of the event loop, which is joined
+    at exit: a read the instance never answers would keep the terminal for
+    its whole timeout. `call` must not raise.
+    """
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[T] = loop.create_future()
+
+    def settle(outcome: T) -> None:
+        if not done.done():
+            done.set_result(outcome)
+
+    def run() -> None:
+        outcome = call()
+        # The loop is closed once the application has left.
+        with suppress(RuntimeError):
+            loop.call_soon_threadsafe(settle, outcome)
+
+    threading.Thread(target=run, daemon=True).start()
+    return await done
 
 
 class CanvasApp(SafeTraceApp):
@@ -104,7 +132,10 @@ class CanvasApp(SafeTraceApp):
                 return generation, None, error
 
         self._reads[name] = self.run_worker(
-            body, name=name, group=name, thread=True, exit_on_error=False
+            partial(_on_daemon_thread, body),
+            name=name,
+            group=name,
+            exit_on_error=False,
         )
         return True
 
