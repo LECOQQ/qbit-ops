@@ -2221,7 +2221,10 @@ class QbitOpsTuiApp(SafeTraceApp):
             written = write_connection_env_file(
                 target, config, force=force, merge=merge
             )
-        except (ConfigError, EnvFileExistsError, OSError) as error:
+        except ConfigError as error:
+            screen.show_message(str(error))
+            return
+        except (EnvFileExistsError, OSError) as error:
             screen.show_message(str(error))
             return
 
