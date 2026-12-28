@@ -223,6 +223,13 @@ canvas/frame.py    # the grid of cells everything draws into
   1.5 seconds. `qbit_core.features.peers`, which `qbit-ops peers` and the
   MCP tool read too, keeps no address: a peer is reduced as it is read to its
   country, client software, source and rates.
+- `tui/data.py` holds what is read besides the library, each datum known,
+  not read yet or unreadable, from the function the matching command uses.
+  Trackers are read every 4 minutes, one call per torrent on a server that
+  lists none with the library, free space every 5 minutes. The undo journal,
+  the space by path and the history file cost no call.
+- A read still under way on quit runs on a thread that does not hold the
+  process back.
 - `canvas/data/` is the map, built by `scripts/build_world_map.py` from
   Natural Earth, which is in the public domain.
 

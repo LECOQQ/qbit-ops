@@ -1152,6 +1152,11 @@ qbit-ops report --calendar --format csv                # one line per day
 nothing. The history is a local file, one per instance, under
 `$XDG_STATE_HOME/qbit-ops/history/` (`~/.local/state` by default).
 
+- ⏺️ `qbit-ops tui --canvas`, the preview of the next interface, records it
+  while it is open; `qbit-ops tui` does not yet. It writes once a minute,
+  sooner when a tracker or the instance changes, and on quit. A write on
+  quit that takes over half a second is given up: the file keeps what the
+  previous one wrote.
 - ❔ An amount is what a counter gained between two readings. A day with no
   reading is **unknown** (`unknown`, `null` in JSON, an empty CSV cell),
   never zero.
