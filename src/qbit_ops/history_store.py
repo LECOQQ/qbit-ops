@@ -374,7 +374,12 @@ class HistoryRecorder:
                 return outcome, history
         if kept is not None:
             # What is kept has been shown: change a fresh read instead.
-            history = load_history(self.path)
+            try:
+                history = load_history(self.path)
+            except HistoryFileError:
+                # Again without what is kept: the read above says why.
+                self._kept = None
+                return self._add(reading)
         record(history, step)
         self._write_whole(history, today, self.max_bytes - allowance)
         return outcome, history
