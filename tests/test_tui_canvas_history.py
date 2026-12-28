@@ -54,6 +54,7 @@ from qbit_ops.changes_store import (
     record_and_apply,
 )
 from qbit_ops.history_store import Visit, history_path, load_history
+from qbit_ops.tui import state as tui_state
 from qbit_ops.tui.canvas.frame import width_of, wrapped
 from qbit_ops.tui.canvas.pages import history as history_page
 from qbit_ops.tui.canvas.pages import history_data
@@ -1210,6 +1211,57 @@ def test_what_an_undo_wrote_is_read_again(
     assert client.torrents_info_calls == reads + 1
     # The list of trackers does not wait its turn when the undo touched it.
     assert controller.trackers_owed is trackers_too
+
+
+@pytest.mark.usefixtures("journal")
+def test_what_a_failed_undo_may_have_written_is_read_again() -> None:
+    client = _changed_by("pause")
+    shell = _on_the_history(client)
+    controller = shell.stage.controller
+    controller.refresh()
+
+    def fail_halfway(torrent_hashes: Any) -> None:
+        raise RuntimeError("no answer")
+
+    client.torrents_start = fail_halfway  # type: ignore[method-assign]
+    _press(shell, "u")
+    assert "Failed to undo" in _press(shell, "enter")
+    reads = client.torrents_info_calls
+
+    controller.refresh()
+
+    assert client.torrents_info_calls == reads + 1
+    assert controller.trackers_owed
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_change_written_while_the_journal_is_read_is_new(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, real = _live(), time.time
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.state.history = Reading(RecordedHistory())
+    # The read begins ten seconds before the change and ends after it.
+    monkeypatch.setattr(time, "time", lambda: real() - 10)
+
+    def read_then_change(key: str) -> tuple[JournalEntry, ...]:
+        entries = read_changes(key)
+        monkeypatch.setattr(time, "time", real)
+        _changed(client)
+        return entries
+
+    monkeypatch.setattr(tui_state, "read_changes", read_then_change)
+    controller.apply_changes(controller.collect_changes())
+    monkeypatch.setattr(tui_state, "read_changes", read_changes)
+    shell.press_key("5")
+    screen(shell)
+
+    shell.press_key("1")
+    controller.apply_changes(controller.collect_changes())
+    shell.press_key("5")
+
+    assert len(_new_lines(shell)) == 1
 
 
 @pytest.mark.usefixtures("journal")
