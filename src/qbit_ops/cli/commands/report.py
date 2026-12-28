@@ -139,12 +139,13 @@ def _nothing_yet(recording: bool, read_once: bool) -> str:
         )
     if not read_once:
         return (
-            "No history yet for this instance. It is recorded while the TUI "
-            "is open: run `qbit-ops tui`."
+            "No history yet for this instance. `qbit-ops tui --canvas`, the "
+            "preview of the next interface, records it while it is open; "
+            "`qbit-ops tui` does not yet."
         )
     return (
         "Nothing measured yet: an amount takes two readings. Keep "
-        "`qbit-ops tui` open a little longer."
+        "`qbit-ops tui --canvas` open a little longer."
     )
 
 
