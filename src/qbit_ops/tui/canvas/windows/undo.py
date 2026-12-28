@@ -10,6 +10,7 @@ from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.pages.history_data import (
     Said,
+    fitted,
     left_behind,
     preview_of,
 )
@@ -168,11 +169,9 @@ class UndoWindow(Window):
         y = self.title(frame, x, y, width, "Undo") + 1
         frame.write(x + 2, y, clipped(self._title, width - 4), palette.text)
         y += 2
-        room = max(1, frame.height - y - 8)
-        lines = self._lines()
-        if len(lines) > room:
-            lines = (*lines[: room - 1], Said("…", True))
-        for line in lines:
+        # Not from `y`: the window is measured before it is placed.
+        room = max(1, frame.height - 12)
+        for line in fitted(self._lines(), width - 4, room):
             ink = palette.warning if line.warns else palette.soft
             frame.write(x + 2, y, clipped(line.text, width - 4), ink)
             y += 1
