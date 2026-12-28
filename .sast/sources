@@ -12,5 +12,5 @@
 # renovate: branch=develop
 semgrep/semgrep-rules bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3 python/lang/security python/lang/correctness python/requests python/cryptography python/sh python/docker dockerfile/security dockerfile/correctness yaml/github-actions/security
 # renovate: branch=main
-trailofbits/semgrep-rules 31390b3a99c04c81522d1b37c8d1900aa2dd4094 python yaml/github-actions
+trailofbits/semgrep-rules 8297d55f4249fb8e16941303931aa839c45b8ce8 python yaml/github-actions
 exclude semgrep/semgrep-rules python/lang/correctness/common-mistakes/string-concat-in-list.yaml
