@@ -7,6 +7,7 @@ read.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
@@ -19,6 +20,7 @@ from qbit_core.features.tracker_status import (
     collect_tracker_status,
 )
 from qbit_core.features.trackers import (
+    compared_and_shown_host,
     sanitize_tracker_text,
     tracker_host_or_none,
 )
@@ -97,6 +99,9 @@ class TrackerReading:
     #: The active announce addresses of each torrent read, for a filter to
     #: judge. They hold passkeys: nothing shows them.
     active: Mapping[str, list[str]] = field(default_factory=dict, repr=False)
+    #: How many torrents have such an address on each host, as a filter
+    #: compares hosts: never shown, a host may hold a key.
+    announcing: Mapping[str, int] = field(default_factory=dict, repr=False)
 
     @property
     def partial(self) -> bool:
@@ -157,7 +162,16 @@ def read_trackers(
             for key, known in complete.items()
         },
         active=active,
+        announcing=Counter(
+            host for urls in active.values() for host in _compared_hosts(urls)
+        ),
     )
+
+
+def _compared_hosts(urls: list[str]) -> set[str]:
+    """The hosts of the addresses, as a filter compares them."""
+    pairs = map(compared_and_shown_host, urls)
+    return {pair[0] for pair in pairs if pair}
 
 
 def read_changes(instance: str) -> tuple[JournalEntry, ...]:

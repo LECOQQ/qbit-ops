@@ -10,10 +10,7 @@ from itertools import chain
 from operator import is_
 from typing import Literal
 
-from qbit_core.features.trackers import (
-    has_tracker_host,
-    normalize_tracker_host,
-)
+from qbit_core.features.trackers import normalize_tracker_host
 from qbit_core.shared.parsers import format_byte_rate
 from qbit_core.shared.query import parse_query
 from qbit_core.shared.selection import TorrentFilter
@@ -649,11 +646,8 @@ class TrackersPage(Page):
         host = tracker.identity
         if tracker.condition is Condition.OFF:
             return "off"
-        # The filter keeps the torrents that announce there, none turned off.
-        if not all(
-            has_tracker_host(reading.active.get(one, []), host)
-            for one in tracker.figures.torrent_hashes
-        ):
+        # The filter keeps those with an address there that is not turned off.
+        if reading.announcing.get(host, 0) != tracker.figures.torrent_count:
             return "some off"
         query = parse_query(
             f"tracker:{host}",
