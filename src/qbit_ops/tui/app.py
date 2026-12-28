@@ -75,6 +75,7 @@ from qbit_ops.config import (
     PROJECT_ENV_FILE,
     ConfigError,
     WithheldCredentialsError,
+    check_instance_list,
     collect_masking_sources,
     describe_connection_config_source,
     forget_failed_password_commands,
@@ -2208,14 +2209,19 @@ class QbitOpsTuiApp(SafeTraceApp):
             return
         target = get_user_env_file()
         warnings: list[str] = []
+
+        def merge(existing: str, connection: str) -> str:
+            # What would be left as it is was not written: refused here.
+            check_instance_list(target, existing, config.host)
+            return keep_other_lines(
+                config.host, existing, connection, warnings=warnings
+            )
+
         try:
             written = write_connection_env_file(
-                target,
-                config,
-                force=force,
-                merge=partial(keep_other_lines, config.host, warnings=warnings),
+                target, config, force=force, merge=merge
             )
-        except (EnvFileExistsError, OSError) as error:
+        except (ConfigError, EnvFileExistsError, OSError) as error:
             screen.show_message(str(error))
             return
 

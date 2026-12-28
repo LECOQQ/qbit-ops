@@ -591,6 +591,44 @@ async def test_saving_the_same_instance_keeps_the_other_lines_of_its_file(
     assert PASSWORD in text
 
 
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (
+            "QBIT_INSTANCES=default,ro\n"
+            f"QBIT_HOST={HOST}\nQBIT_RO_HOST=${{QBIT_HOST}}\n",
+            "takes its value",
+        ),
+        (f'QBIT_INSTANCES="default,ro\nQBIT_HOST={HOST}\n', "cannot be read"),
+    ],
+    ids=["a line reads this instance", "an unread list"],
+)
+async def test_a_form_that_saves_nothing_does_not_say_it_wrote(
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    reason: str,
+) -> None:
+    _connection(monkeypatch)
+    isolated_target.parent.mkdir(parents=True, exist_ok=True)
+    isolated_target.write_text(content, encoding="utf-8")
+    app = _app(needs_setup=True)
+    notifications: list[str] = []
+    monkeypatch.setattr(
+        app, "notify", lambda message, **kwargs: notifications.append(message)
+    )
+
+    async with app.run_test() as pilot:
+        await _fill_form(app, pilot)
+        await _press_save(app, pilot)
+        await _press_save(app, pilot)  # the file exists: confirm
+        status = str(_form(app).query_one("#setup-status", Static).content)
+
+    assert reason in " ".join(status.split())
+    assert notifications == []
+    assert isolated_target.read_text(encoding="utf-8") == content
+
+
 async def test_a_rate_sample_never_sends_a_login_of_its_own() -> None:
     logins: list[None] = []
 
