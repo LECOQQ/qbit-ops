@@ -38,6 +38,7 @@ __all__ = [
     "describe_undo",
     "foretold_notes",
     "irreversible_reason",
+    "is_recordable_text",
     "is_recordable_tracker",
     "keep_applied",
     "plan_undo",
@@ -177,12 +178,13 @@ def is_recordable_tracker(url: str) -> bool:
     return True
 
 
-def _is_recordable_text(text: str) -> bool:
+def is_recordable_text(text: str) -> bool:
+    """Whether `text` reads as neither an address nor a secret."""
     return sanitize_tracker_text(text) == text.strip()
 
 
 def _shown_name(name: str) -> str:
-    return name if _is_recordable_text(name) else "<redacted>"
+    return name if is_recordable_text(name) else "<redacted>"
 
 
 def irreversible_reason(operation: MutationOperation) -> str | None:
@@ -365,7 +367,7 @@ class _Recorder:
             if not all(map(is_recordable_tracker, urls)):
                 return
         elif not all(
-            _is_recordable_text(value)
+            is_recordable_text(value)
             for value in (change.before, change.after, change.key)
             if isinstance(value, str)
         ):

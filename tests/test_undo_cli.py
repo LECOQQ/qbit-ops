@@ -362,6 +362,19 @@ def test_no_passkey_nor_password_reaches_the_journal(
         '"tracker", "before": true, "after": false, "key": '
         '"https://t.example/announce", "tier": 0, "into": '
         '"https://t.example/abc/announce"}]}]',
+        # A text qbit-ops would not have written is not shown either.
+        '{entry}kept=["https://t.example/announce?passkey=x"]',
+        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
+        '"tag", "before": false, "after": true, "key": '
+        '"https://t.example/announce?passkey=x", "tier": 0, "into": ""}]}]',
+        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
+        '"category", "before": "passkey: UNMISTAKABLE-0123", "after": "", '
+        '"key": "", '
+        '"tier": 0, "into": ""}]}]',
+        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
+        '"category", "before": "", "after": '
+        '"https://t.example/announce?passkey=x", "key": "", "tier": 0, '
+        '"into": ""}]}]',
     ],
 )
 def test_a_damaged_or_later_entry_is_listed_as_unreadable(
