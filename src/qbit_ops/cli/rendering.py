@@ -423,6 +423,11 @@ def print_notice(message: str) -> None:
     console.print(literal(message))
 
 
+def print_command(line: str) -> None:
+    """Print a line holding a command to copy, which a wrap would cut."""
+    console.print(literal(line), soft_wrap=True)
+
+
 def print_warning(message: str) -> None:
     """Print a non-fatal warning on stderr.
 

@@ -1,6 +1,5 @@
 """`qbit-ops undo`: preview, then put back what a change altered."""
 
-from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from typing import Annotated, Any
@@ -51,6 +50,10 @@ CHANGED_SINCE_PREVIEW = (
     "restored. Run undo again."
 )
 PARTLY_UNDONE = "Partly undone since."
+CONFIGURATION_UNREAD = (
+    "This change was applied to instance {name}, whose configuration cannot "
+    "be read."
+)
 NOT_FINISHED = (
     "This change did not finish and may not have been made: a value set "
     "since to the same thing would be put back too."
@@ -80,6 +83,7 @@ class _Reader:
     key: str
     name: str | None  # `None` without a list
     listed: dict[str, str]
+    unread: frozenset[str] = frozenset()  # listed, configuration unreadable
 
     def owner(self, entry: JournalEntry) -> str | None:
         """The listed instance `entry` is to be undone on: the one of its
@@ -95,13 +99,17 @@ class _Reader:
 def _reader(key: str) -> _Reader:
     name = named_instance()
     listed: dict[str, str] = {}
+    unread: set[str] = set()
     if name is not None:
         for other in listed_instances()[0]:
-            # One that cannot be read holds no change to point to.
-            with suppress(ConfigError), reading_instance(other):
-                host = load_qbit_config(apply_settings=False).host
-                listed[other] = address_key(host)
-    return _Reader(key, name, listed)
+            try:
+                with reading_instance(other):
+                    host = load_qbit_config(apply_settings=False).host
+            except ConfigError:
+                unread.add(other)
+                continue
+            listed[other] = address_key(host)
+    return _Reader(key, name, listed, frozenset(unread))
 
 
 def _refusal(entry: JournalEntry, reader: _Reader) -> str | None:
@@ -111,6 +119,8 @@ def _refusal(entry: JournalEntry, reader: _Reader) -> str | None:
         return reason
     owner = reader.owner(entry)
     if owner is None:
+        if entry.name in reader.unread:
+            return CONFIGURATION_UNREAD.format(name=entry.name)
         if entry.name and entry.instance != reader.key:
             return (
                 f"This change was applied to instance {entry.name}, which is "
@@ -138,7 +148,7 @@ def _note(entry: JournalEntry, reader: _Reader) -> str:
 def _list_changes(
     entries: list[JournalEntry], reader: _Reader, output_format: OutputFormat
 ) -> None:
-    named = any(entry.name for entry in entries)
+    named = reader.name is not None or any(entry.name for entry in entries)
     rows = [
         {
             "id": entry.id,
@@ -147,7 +157,12 @@ def _list_changes(
             "torrents": entry.record.count if entry.record else None,
             "note": _note(entry, reader),
         }
-        | ({"instance": entry.name or None} if named else {})
+        # By its name now, else the one it was recorded under.
+        | (
+            {"instance": reader.owner(entry) or entry.name or None}
+            if named
+            else {}
+        )
         for entry in entries
     ]
     if output_format == OutputFormat.json:
@@ -291,7 +306,7 @@ def _print_restores(
     entry: JournalEntry, plan: UndoPlan, *, applied: bool, verbose: bool
 ) -> None:
     """List the restores when asked, and end a preview with its command."""
-    if verbose:
+    if verbose and plan.changes:
         rendering.print_table(
             "Restored" if applied else "Would restore",
             ["Name", "Hash", "Info"],
@@ -303,7 +318,7 @@ def _print_restores(
         )
     if not applied and plan.changes:
         command = _undo_command(f"{entry.id} --no-dry-run")
-        rendering.print_notice(f"Apply with: {command}")
+        rendering.print_command(f"Apply with: {command}")
 
 
 def _warn_before_restoring(

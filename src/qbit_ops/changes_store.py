@@ -28,6 +28,7 @@ from qbit_core.features.undo import (
     RecordedTorrent,
     ValueChange,
     describe_change,
+    forget_uncreated,
     irreversible_reason,
     is_recordable_text,
     is_recordable_tracker,
@@ -156,22 +157,24 @@ def record_and_apply(
     except BaseException as error:
         if entry is None:
             raise
-        # Reading again after a refused login would send one more request
-        # with the credentials qBittorrent just refused.
-        if went_unanswered(error) or isinstance(
-            error.__cause__, QbitAuthenticationError
+        # A call cut by Ctrl-C may still be carried out, as an unanswered
+        # one. Reading again after a refused login would send one more
+        # request with the credentials qBittorrent just refused.
+        if (
+            not isinstance(error, Exception)
+            or went_unanswered(error)
+            or isinstance(error.__cause__, QbitAuthenticationError)
         ):
             _close_entry(replace(entry, state="unconfirmed"), warn)
         else:
-            interrupted = not isinstance(error, Exception)
-            _settle(client, entry, warn, in_doubt=interrupted)
+            _settle(client, entry, warn)
         raise
     if entry is None:
         return
     if unanswered is not None and unanswered():
         _close_entry(replace(entry, state="unconfirmed"), warn)
     elif incomplete is not None and incomplete():
-        _settle(client, entry, warn, in_doubt=False)
+        _settle(client, entry, warn)
     else:
         _close_entry(replace(entry, state="applied"), warn)
 
@@ -234,27 +237,24 @@ def _open_entry(
 
 
 def _settle(
-    client: Any,
-    entry: JournalEntry,
-    warn: Callable[[str], None],
-    *,
-    in_doubt: bool,
+    client: Any, entry: JournalEntry, warn: Callable[[str], None]
 ) -> None:
-    """Keep what a change that did not finish altered.
+    """Keep what a refused change altered.
 
-    An entry that shows nothing altered is kept whole when a call may
-    still be carried out (`in_doubt`), or when the change can be undone
-    and has a note: what it names may stay, and no value shows it.
+    An entry that shows nothing altered is kept whole when the change can
+    be undone and has a note: what it names may stay, and no value shows
+    it.
     """
     assert entry.record is not None
     try:
-        record = keep_applied(client, entry.record)
+        noted = forget_uncreated(client, entry.record)
+        record = keep_applied(client, noted)
     except Exception:
         _close_entry(replace(entry, state="unconfirmed"), warn)
         return
     if record is None:
-        final = irreversible_reason(MutationOperation(entry.record.action))
-        if in_doubt or (entry.record.kept and final is None):
+        final = irreversible_reason(MutationOperation(noted.action))
+        if noted.kept and final is None:
             _close_entry(replace(entry, state="unconfirmed"), warn)
             return
         try:
