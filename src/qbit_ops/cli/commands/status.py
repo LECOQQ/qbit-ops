@@ -28,6 +28,7 @@ from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat, StatusFormat
+from qbit_ops.cli.wording import in_instance_terms
 from qbit_ops.config import (
     ConfigError,
     describe_config_error,
@@ -80,10 +81,11 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
         failure = _classify_recoverable_qbit_failure(error)
         if failure is None:
             raise
-        rendering.print_error(error_boundary.about(failure.message))
+        message = in_instance_terms(failure.message)
+        rendering.print_error(error_boundary.about(message))
         return build_unavailable_snapshot(
             code=failure.code,
-            message=failure.message,
+            message=message,
             host=host,
         )
 
@@ -160,7 +162,7 @@ def _collect_status_snapshot_for_watch(
         cache.drop()
         return build_unavailable_snapshot(
             code=failure.code,
-            message=failure.message,
+            message=in_instance_terms(failure.message),
             host=cache.host,
         )
 
