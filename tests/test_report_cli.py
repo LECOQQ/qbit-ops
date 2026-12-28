@@ -457,6 +457,18 @@ def test_a_torrent_moved_since_is_not_said_to_have_lost_its_detail() -> None:
     assert causes[0] != causes[1]
 
 
+def test_a_removed_torrent_is_told_by_name_first_like_an_arrival() -> None:
+    _record(
+        (_at(TODAY, 12), [_torrent(1)]),
+        (_at(TODAY, 13), [_torrent(2)]),
+    )
+
+    facts = _unwrapped(_run().stdout)
+
+    assert [e["kind"] for e in _json()["events"]] == ["removed"]
+    assert "Torrent1" in facts and "removedTorrent1" not in facts
+
+
 def test_the_advice_names_the_instance_asked_for(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

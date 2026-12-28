@@ -2091,6 +2091,7 @@ def _describe_history_event(event: HistoryEvent) -> str:
         lasted += " (not watched all along)"
     texts = {
         "arrived": f"{event.subject} arrived",
+        "removed": f"{event.subject} removed",
         "unregistered": f"{event.subject} is no longer registered",
         "tracker_silent": (
             f"{event.subject} stopped answering ({event.torrents} torrents)"
