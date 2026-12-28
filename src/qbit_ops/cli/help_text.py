@@ -9,7 +9,7 @@ from typer.core import TyperCommand, TyperGroup
 
 from qbit_core.features.trackers import make_control_characters_visible
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.instance_option import instance_option
+from qbit_ops.cli.instance_option import instance_option, reads_several
 
 # "--help" first: usage errors name the first one.
 HELP_OPTIONS = {"help_option_names": ["--help", "-h"]}
@@ -66,7 +66,7 @@ class ExamplesCommand(TyperCommand):
         if self.reads_an_instance and not any(
             param.name == "instance" for param in self.params
         ):
-            self.params.append(instance_option())
+            self.params.append(instance_option(reads_several(self)))
 
     def format_help(self, ctx: Any, formatter: Any) -> None:
         _help_then_epilog(self, super().format_help, ctx, formatter)

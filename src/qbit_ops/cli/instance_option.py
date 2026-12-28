@@ -79,8 +79,12 @@ def _select_several(ctx: typer.Context, value: str) -> None:
 
 
 @lru_cache
-def instance_option() -> Any:
-    """The option, as a parameter to add to a command."""
+def instance_option(several: bool = False) -> Any:
+    """The option, as a parameter to add to a command. `several` says that
+    the command reads instances together, and its help how to name them."""
+    wording = "Use this instance instead of the default one"
+    if several:
+        wording += ", 'all', or names separated by commas"
 
     def declare(
         instance: str = typer.Option(
@@ -89,7 +93,7 @@ def instance_option() -> Any:
             metavar="NAME",
             callback=_select,
             expose_value=False,
-            help="Use this instance instead of the default one.",
+            help=f"{wording}.",
         ),
     ) -> None:
         """Only its option is used."""
