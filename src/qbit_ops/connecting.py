@@ -43,6 +43,7 @@ from qbit_ops.config import (
     collect_masking_sources,
     contradicting_host_variable,
     forget_failed_password_commands,
+    instance_masking_sources,
     keep_other_lines,
     load_instance_config,
     load_qbit_config,
@@ -325,8 +326,11 @@ def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
     `ConfigError` or `OSError` when nothing could be written.
     """
     name, config = typed.name, tried.config
+    renamed: list[str] = []
     if name is not None and typed.previous not in (None, name):
-        plan_instance_rename(typed.previous, name).apply()
+        rename = plan_instance_rename(typed.previous, name)
+        rename.apply()
+        renamed = list(rename.warnings)
     if tried.kept:
         path, warnings = trusted_env_file(), []
     elif name is None:
@@ -350,7 +354,12 @@ def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
         path, warnings = edit.apply(), list(edit.warnings)
     # Saving is how the user asks again, a failed password command with it.
     forget_failed_password_commands()
-    warnings += [source.message for source in collect_masking_sources(path)]
+    sources = (
+        collect_masking_sources(path)
+        if name is None
+        else instance_masking_sources(name, path)
+    )
+    warnings = renamed + warnings + [source.message for source in sources]
     host = config.host
     with suppress(ConfigError, InvalidInputError, OSError):
         host = (

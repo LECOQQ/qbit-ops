@@ -666,6 +666,19 @@ def test_a_host_exported_for_the_new_instance_is_heeded(
     assert not server.requests and not said
 
 
+def test_an_added_instance_is_warned_of_what_outranks_it(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _saved_home(target, "http://home.invalid:8080")
+    monkeypatch.setenv("QBIT_ATTIC_USER", "other")
+    shell, said = _add(_address(server), "attic", PASSWORD)
+
+    shell.press_key("enter")
+
+    ((_typed, saved, _version),) = said
+    assert "QBIT_ATTIC_USER" in " ".join(saved.warnings)
+
+
 def _edit(
     address: str, **fields: Any
 ) -> tuple[Shell, list[tuple[Typed, Saved, str]]]:
@@ -1319,3 +1332,20 @@ async def test_an_edited_instance_is_read_from_its_new_settings(
         await _until(pilot, lambda: "example-8.iso" in _screen(app))
         assert app.controller is not before and app.shell.stage.window is None
     assert made == ["home"]
+
+
+async def test_every_warning_of_a_rename_is_counted(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    monkeypatch.setenv("QBIT_HOME_USER", "admin")
+    monkeypatch.setenv("QBIT_HOME_PASSWORD", PASSWORD)
+    app = _saving_app([], _other_library())
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: app.instances.value is not None)
+        await pilot.press("2", "o", "e", "down", "2")
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: "2 warnings" in _screen(app))
