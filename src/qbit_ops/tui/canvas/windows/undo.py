@@ -1,0 +1,200 @@
+"""The preview of an undo: what would be put back, read from the instance,
+before anything is sent."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from qbit_ops.changes_store import JournalEntry
+from qbit_ops.tui.canvas.chrome import Hint
+from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.pages.history_data import Said, preview_of
+from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
+from qbit_ops.tui.canvas.window import Window
+from qbit_ops.tui.formatting import visible
+from qbit_ops.tui.state import FreshUndoPlan, TuiController, UndoOutcome
+
+#: Wait after a request another one held back.
+_PAUSE = 0.3
+
+
+class UndoWindow(Window):
+    """Only what was read and is on screen can be put back. A failure is
+    said, and a second try reads again first."""
+
+    width = 76
+
+    def __init__(self, stage: Stage, entry: JournalEntry, title: str) -> None:
+        super().__init__(stage)
+        self._entry, self._title = entry, title
+        self._fresh: FreshUndoPlan | None = None
+        self._refusal = ""
+        self._again = False
+        self._reading = self._sending = False
+        self._listing = 0
+        self._ask_at = stage.now
+
+    # -- what would be put back ----------------------------------------------
+
+    def advance(self) -> None:
+        if self._reading or self._sending or self._refusal:
+            return
+        if self._is_left_behind():
+            self._fresh = None
+        if self._fresh is None and self.stage.now >= self._ask_at:
+            self._read()
+
+    def _is_left_behind(self) -> bool:
+        """Whether the page was read by another client since: the one of
+        the plan will not come back."""
+        controller, fresh = self.stage.controller, self._fresh
+        if fresh is None or controller.lists_client_of(fresh):
+            return False
+        return controller.listed_client_identity != self._listing
+
+    def _read(self) -> None:
+        controller, entry = self.stage.controller, self._entry
+
+        def take(
+            read: FreshUndoPlan | str | None, error: Exception | None
+        ) -> None:
+            self._reading = False
+            if error is not None:
+                self._refuse(reason(error))
+            elif isinstance(read, str):
+                self._refusal = read
+            elif read is not None:
+                self._fresh = read
+                if not controller.lists_client_of(read):
+                    self.stage.refresh()
+
+        self._listing = controller.listed_client_identity
+        self._reading = True
+        if not self.stage.run(
+            lambda: controller.collect_undo_plan(entry), take
+        ):
+            self._reading = False
+            self._ask_at = self.stage.now + _PAUSE
+
+    def _ready(self) -> bool:
+        if self._again:
+            return True
+        fresh = self._fresh
+        if fresh is None or self._sending or not fresh.plan.changes:
+            return False
+        return self.stage.controller.lists_client_of(fresh)
+
+    def pace(self) -> float:
+        waits = self._fresh is None and not self._refusal
+        return MOVING if waits else min(STILL, super().pace())
+
+    # -- sending -------------------------------------------------------------
+
+    def _confirm(self) -> None:
+        if self._sending or not self._ready():
+            return
+        if self._again:
+            self._fresh, self._refusal, self._again = None, "", False
+            return
+        fresh, stage = self._fresh, self.stage
+        assert fresh is not None
+        controller = stage.controller
+        self._sending = True
+        if not stage.run(
+            lambda: controller.apply_undo_plan(
+                fresh,
+                still_wanted=lambda: (
+                    stage.window is self and not stage.leaving()
+                ),
+            ),
+            lambda outcome, error: self._take_outcome(
+                controller, outcome, error
+            ),
+        ):
+            self._sending = False
+            self._refuse("not undone, another request is not over")
+
+    def _take_outcome(
+        self,
+        controller: TuiController,
+        outcome: UndoOutcome | None,
+        error: Exception | None,
+    ) -> None:
+        self._sending = False
+        self.stage.refresh()
+        shows = self.stage.window is self
+        if outcome is not None and not outcome.changed:
+            controller.apply_changes(outcome.changes)
+            if outcome.warnings:
+                self.stage.warn(visible(outcome.warnings[0]))
+            else:
+                title = self._title[:1].lower() + self._title[1:]
+                self.stage.tell(f"Undone: {title}")
+            if shows:
+                self.stage.close()
+            return
+        said = "not undone"
+        if error is not None:
+            said = reason(error)
+        elif outcome is not None:
+            said = "it changed since it was read, nothing was sent"
+        elif shows:
+            said = "not undone, the connection changed"
+        if shows:
+            self._refuse(said)
+        else:
+            self.stage.warn(f"Undo: {said}")
+
+    def _refuse(self, said: str) -> None:
+        self._refusal = said[:1].upper() + said[1:]
+        self._fresh, self._again = None, True
+
+    # -- the image and the keys ----------------------------------------------
+
+    def _lines(self) -> Sequence[Said]:
+        if self._refusal:
+            return (Said(self._refusal, True),)
+        if self._fresh is None:
+            return (Said("Reading what would be put back…"),)
+        return preview_of(self._fresh.entry, self._fresh.plan)
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        palette = frame.palette
+        y = self.title(frame, x, y, width, "Undo") + 1
+        frame.write(x + 2, y, clipped(self._title, width - 4), palette.text)
+        y += 2
+        room = max(1, frame.height - y - 8)
+        lines = self._lines()
+        if len(lines) > room:
+            lines = (*lines[: room - 1], Said("…", True))
+        for line in lines:
+            ink = palette.warning if line.warns else palette.soft
+            frame.write(x + 2, y, clipped(line.text, width - 4), ink)
+            y += 1
+        action = "Try Again" if self._again else "Undo"
+        return self.buttons(
+            frame,
+            x + 2,
+            y + 1,
+            width - 4,
+            (action, self._confirm),
+            ("Cancel", self.stage.close),
+            ready=self._ready(),
+        )
+
+    def hints(self) -> Sequence[Hint | None]:
+        if self._sending:
+            return (Hint("esc", "Close"),)
+        action = "Try Again" if self._again else "Undo"
+        return (
+            *([Hint("enter", action)] if self._ready() else ()),
+            Hint("esc", "Cancel"),
+        )
+
+    def press_key(self, key: str) -> bool:
+        """Every key stays here: nothing may quit, or act behind."""
+        if key == "escape":
+            self.stage.close()
+        elif key == "enter":
+            self._confirm()
+        return True

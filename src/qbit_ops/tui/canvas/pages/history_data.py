@@ -1,22 +1,40 @@
-"""What the History page says of its days and its totals.
+"""What the History page says of its days, its totals and its facts.
 
-The days are those `qbit-ops report` gives: nothing is summed again here.
-A day without a reading is unknown, never zero.
+The days and the events are those `qbit-ops report` gives, the changes
+those `qbit-ops undo --list` gives: nothing is summed again here. A day
+without a reading is unknown, never zero.
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from enum import Enum
+from functools import cached_property
 from typing import NamedTuple
 
 from qbit_core.features.history import (
     HistoryDay,
+    HistoryEvent,
     HistoryReport,
     RecordedHistory,
+    RecorderState,
     report_history,
 )
-from qbit_core.shared.parsers import format_bytes
-from qbit_ops.tui.canvas.figures import rounded
+from qbit_core.features.trackers import tracker_host_or_none
+from qbit_core.features.undo import (
+    ChangeRecord,
+    RecordedTorrent,
+    UndoPlan,
+    irreversible_reason,
+)
+from qbit_core.shared.execution import MutationOperation
+from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.changes_store import JournalEntry
+from qbit_ops.tui.canvas.figures import counted, plural, rounded
+from qbit_ops.tui.formatting import visible
 
 #: A year, today included.
 DAYS = 365
@@ -41,6 +59,17 @@ def day_name(day: date, today: date, *, short: bool = False) -> str:
     if short:
         return f"{day:%a} {day.day} {day:%b}"
     return f"{day:%A} {day.day} {day:%B}"
+
+
+def span(seconds: float) -> str:
+    """`14 min`, `3 hours`, `2 days`."""
+    minutes = max(1, round(seconds / 60))
+    if minutes < 60:
+        return f"{minutes} min"
+    hours = round(seconds / 3600)
+    if hours < 48:
+        return plural(hours, "hour")
+    return plural(round(seconds / 86400), "day")
 
 
 class Total(NamedTuple):
@@ -86,4 +115,571 @@ def sums_of(day: HistoryDay) -> DaySums:
             (gain, amount(abs(net))),
         ),
         note,
+    )
+
+
+# -- the facts ---------------------------------------------------------------
+
+
+class Kind(Enum):
+    """What a fact is, by the sign it shows."""
+
+    ARRIVED = "↓"
+    CHANGE = "✓"
+    REMOVED = "−"
+    PROBLEM = "!"
+
+
+class ViewOfFacts(NamedTuple):
+    title: str
+    kinds: tuple[Kind, ...]
+    #: What the calendar counts in this view.
+    counts: str
+
+
+VIEWS = (
+    ViewOfFacts("All", tuple(Kind), "Sent per day"),
+    ViewOfFacts("Arrived", (Kind.ARRIVED,), "Arrived per day"),
+    ViewOfFacts("Changes", (Kind.CHANGE, Kind.REMOVED), "Days with a change"),
+    ViewOfFacts("Problems", (Kind.PROBLEM,), "Days with a problem"),
+)
+
+
+@dataclass(slots=True)
+class Fact:
+    """One line of what happened.
+
+    `key` names it from one reading to the next. `target` is the tab that
+    Enter opens, on the line `line`. `entry` is its change in the journal.
+    `torrent` is the one an arrival brought and that is still there: its
+    figures are written by `detailed`, for the lines that are drawn.
+    """
+
+    at: int
+    day: date
+    clock: str
+    kind: Kind
+    text: str
+    value: str = ""
+    phrase: str = ""
+    figures: tuple[tuple[str, str], ...] = ()
+    target: str = ""
+    line: str = ""
+    entry: JournalEntry | None = None
+    key: str = ""
+    torrent: TorrentSnapshot | None = None
+
+
+def detailed(fact: Fact) -> Fact:
+    """`fact` with the figures of the torrent it brought."""
+    torrent = fact.torrent
+    if torrent is not None and not fact.figures:
+        size = amount(torrent.size) if torrent.size > 0 else ""
+        figures = [("Size", size)] if size else []
+        figures.append(("Ratio", f"{torrent.ratio:.2f}"))
+        figures.append(("Category", visible(torrent.category) or "none"))
+        fact.value, fact.figures = size, tuple(figures)
+    return fact
+
+
+def _fact(at: int, kind: Kind, text: str, **more: object) -> Fact:
+    moment = datetime.fromtimestamp(at)
+    clock = f"{moment.hour:02}:{moment.minute:02}"
+    return Fact(at, moment.date(), clock, kind, text, **more)  # type: ignore[arg-type]
+
+
+class _Library:
+    """The torrents there now, found by what a fact kept of them."""
+
+    def __init__(self, torrents: Iterable[TorrentSnapshot]) -> None:
+        self._torrents = tuple(torrents)
+
+    @cached_property
+    def hashes(self) -> dict[str, TorrentSnapshot]:
+        return {torrent.hash: torrent for torrent in self._torrents}
+
+    @cached_property
+    def added(self) -> dict[tuple[str, int], TorrentSnapshot]:
+        return {
+            (torrent.name, int(torrent.added_at.timestamp())): torrent
+            for torrent in self._torrents
+            if torrent.added_at is not None
+        }
+
+    @cached_property
+    def named(self) -> dict[str, list[TorrentSnapshot]]:
+        named: dict[str, list[TorrentSnapshot]] = {}
+        for torrent in self._torrents:
+            named.setdefault(torrent.name, []).append(torrent)
+        return named
+
+
+def facts_of(
+    report: HistoryReport,
+    state: RecorderState | None,
+    journal: Sequence[JournalEntry],
+    torrents: Iterable[TorrentSnapshot],
+    now: float,
+) -> tuple[Fact, ...]:
+    """Everything dated within the year of `report`, newest first."""
+    library = _Library(torrents)
+    facts = [
+        *_events(report.events, state, library, now),
+        *(
+            fact
+            for entry in journal
+            if (fact := _change(entry, library)) is not None
+            and report.since <= fact.day <= report.until
+        ),
+    ]
+    facts.sort(key=lambda fact: fact.at, reverse=True)
+    seen: dict[str, int] = {}
+    for fact in facts:
+        key = fact.entry.id if fact.entry else f"{fact.at} {fact.text}"
+        number = seen[key] = seen.get(key, 0) + 1
+        fact.key = f"{key} {number}"
+    return tuple(facts)
+
+
+def _events(
+    events: Sequence[HistoryEvent],
+    state: RecorderState | None,
+    library: _Library,
+    now: float,
+) -> Iterable[Fact]:
+    # A silence that ended is one fact, told where it began.
+    ended = {
+        (event.kind.split("_")[0], event.subject, event.at - event.seconds)
+        for event in events
+        if event.kind.endswith("_back") and event.seconds is not None
+    }
+    unregistered: dict[int, list[str]] = {}
+    for event in events:
+        match event.kind:
+            case "arrived":
+                yield _arrival(event, library)
+            case "unregistered":
+                unregistered.setdefault(event.at, []).append(event.subject)
+            case "tracker_back" | "instance_back":
+                yield _ended(event)
+            case "tracker_silent" | "instance_silent":
+                source = event.kind.split("_")[0]
+                if (source, event.subject, event.at) not in ended:
+                    yield _silent(event, state, now)
+    for at, names in unregistered.items():
+        yield _gone(at, names, library)
+
+
+def _arrival(event: HistoryEvent, library: _Library) -> Fact:
+    torrent = library.added.get((event.subject, event.at))
+    name = visible(event.subject)
+    if torrent is None:
+        return _fact(event.at, Kind.ARRIVED, name)
+    return _fact(
+        event.at,
+        Kind.ARRIVED,
+        name,
+        target="Torrents",
+        line=torrent.hash,
+        torrent=torrent,
+    )
+
+
+def _subject(event: HistoryEvent) -> str:
+    if event.kind.startswith("instance"):
+        return "qBittorrent"
+    return visible(event.subject)
+
+
+def _tracker_link(event: HistoryEvent) -> dict[str, object]:
+    if event.kind.startswith("instance"):
+        return {}
+    value = plural(event.torrents, "torrent") if event.torrents else ""
+    return {"value": value, "target": "Trackers", "line": event.subject}
+
+
+def _ended(event: HistoryEvent) -> Fact:
+    lasted = span(event.seconds or 0)
+    at = event.at - (event.seconds or 0)
+    phrase = "It came back by itself."
+    if not event.observed:
+        phrase = "It came back. qbit-ops did not watch all of it."
+    return _fact(
+        at,
+        Kind.PROBLEM,
+        f"{_subject(event)} did not answer for {lasted}",
+        phrase=phrase,
+        figures=(
+            ("Lasted", lasted),
+            ("Back At", f"{datetime.fromtimestamp(event.at):%H:%M}"),
+        ),
+        **_tracker_link(event),
+    )
+
+
+def _silent(
+    event: HistoryEvent, state: RecorderState | None, now: float
+) -> Fact:
+    silence = None
+    if state is not None:
+        silence = (
+            state.silence
+            if event.kind == "instance_silent"
+            else state.silent_trackers.get(event.subject)
+        )
+    still = silence is not None and silence.since == event.at
+    figures = []
+    if event.torrents:
+        figures.append(("Torrents", counted(event.torrents)))
+    if still:
+        figures.append(("Lasting", span(now - event.at)))
+    return _fact(
+        event.at,
+        Kind.PROBLEM,
+        f"{_subject(event)} stopped answering",
+        phrase="It still does not answer." if still else "",
+        figures=tuple(figures),
+        **_tracker_link(event),
+    )
+
+
+def _gone(at: int, names: Sequence[str], library: _Library) -> Fact:
+    said = [visible(name) for name in names]
+    found = library.named.get(names[0], [])
+    line = found[0].hash if len(found) == 1 else ""
+    text = f"{said[0]} is no longer registered on its tracker"
+    if len(names) > 1:
+        text = f"{plural(len(names), 'torrent')} are no longer registered"
+    return _fact(
+        at,
+        Kind.PROBLEM,
+        text,
+        phrase=", ".join(said[:5]) if len(said) > 1 else "",
+        figures=(("Torrents", counted(len(names))),),
+        target="Torrents" if line else "",
+        line=line,
+    )
+
+
+#: What each change did, `{}` standing for what it did it to.
+_DONE = {
+    MutationOperation.TORRENTS_PAUSE: "Paused {}",
+    MutationOperation.TORRENTS_RESUME: "Resumed {}",
+    MutationOperation.TORRENTS_START: "Started {}",
+    MutationOperation.TORRENTS_DELETE: "Deleted {}",
+    MutationOperation.TORRENTS_IMPORT: "Imported {}",
+    MutationOperation.TORRENTS_ADD: "Added {}",
+    MutationOperation.TORRENTS_CATEGORY_SET: "Set the category of {}",
+    MutationOperation.TORRENTS_CATEGORY_CLEAR: "Cleared the category of {}",
+    MutationOperation.TORRENTS_TAG_ADD: "Tags added to {}",
+    MutationOperation.TORRENTS_TAG_REMOVE: "Tags removed from {}",
+    MutationOperation.TORRENTS_THROTTLE: "Limits set on {}",
+    MutationOperation.BACKUP_RESTORE: "Restored a backup over {}",
+    MutationOperation.TRACKERS_ADD_IF_PRESENT: "Added a tracker to {}",
+    MutationOperation.TRACKERS_REMOVE: "Removed a tracker from {}",
+    MutationOperation.TRACKERS_REPLACE: "Replaced a tracker on {}",
+    MutationOperation.TRACKERS_REPLACE_PASSKEY: "Passkey changed on {}",
+    MutationOperation.UNDO: "Undid a change on {}",
+}
+
+
+def moment_of(entry: JournalEntry) -> int | None:
+    try:
+        return int(datetime.fromisoformat(entry.at).timestamp())
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _change(entry: JournalEntry, library: _Library) -> Fact | None:
+    at = moment_of(entry)
+    if at is None:
+        return None
+    record = entry.record
+    if record is None:
+        return _fact(
+            at,
+            Kind.CHANGE,
+            "A change that can't be read",
+            phrase=cannot_undo(entry),
+            entry=entry,
+        )
+    try:
+        operation = MutationOperation(record.action)
+    except ValueError:
+        operation = None
+    who = plural(record.count, "torrent")
+    if record.count == 1 and len(record.torrents) == 1:
+        who = visible(record.torrents[0].name) or who
+    text = (
+        _DONE.get(operation, "Changed {}").format(who)
+        if operation
+        else (f"Changed {who}")
+    )
+    moved = _values(record, "category")
+    if operation is MutationOperation.TORRENTS_CATEGORY_SET and moved:
+        text = f"Moved {who} to {moved[1]}"
+    value = ""
+    if operation is MutationOperation.TRACKERS_REPLACE:
+        if hosts := _hosts(record):
+            text = f"Replaced {hosts[0]} with {hosts[1]}"
+            value = plural(record.count, "torrent")
+    if entry.undone_at is not None:
+        value = "partly undone" if record.kept else "undone"
+    there = next(
+        (one.hash for one in record.torrents if one.hash in library.hashes),
+        "",
+    )
+    removed = operation is MutationOperation.TORRENTS_DELETE
+    return _fact(
+        at,
+        Kind.REMOVED if removed else Kind.CHANGE,
+        text,
+        value=value,
+        phrase=_note(entry),
+        figures=_figures(record),
+        target="Torrents" if there else "",
+        line=there,
+        entry=entry,
+    )
+
+
+UNDOABLE = "Press u to put it back as it was."
+UNFINISHED = "Did not finish."
+
+
+def cannot_undo(entry: JournalEntry) -> str:
+    """Why `entry` is not offered for undoing, empty when it is."""
+    record = entry.record
+    if record is None:
+        return "This entry cannot be read."
+    if entry.undone_at is not None:
+        return "Partly undone since." if record.kept else "Undone since."
+    try:
+        operation = MutationOperation(record.action)
+    except ValueError:
+        return "This change can't be undone."
+    return irreversible_reason(operation) or ""
+
+
+def _note(entry: JournalEntry) -> str:
+    """What is to know about a change now."""
+    if reason := cannot_undo(entry):
+        return reason
+    if entry.state == "applied":
+        return UNDOABLE
+    return f"{UNFINISHED} {UNDOABLE}"
+
+
+def change_words(torrent: RecordedTorrent) -> str:
+    """What undoing puts back on one torrent, in a few words."""
+    said = []
+    for change in torrent.changes:
+        match change.kind:
+            case "run":
+                said.append("start it" if change.after else "stop it")
+            case "category":
+                said.append(f"category {_category(change.after)}")
+            case "tag":
+                verb = "add" if change.after else "remove"
+                said.append(f"{verb} tag {visible(change.key)}")
+            case "download_limit":
+                said.append(f"download {_limit(change.after)}")
+            case "upload_limit":
+                said.append(f"upload {_limit(change.after)}")
+            case "tracker":
+                # A recorded URL is bare, and still never shown.
+                said.append("its tracker")
+            case "present":
+                pass
+    return ", ".join(said)
+
+
+class Said(NamedTuple):
+    """A line of the preview of an undo, and whether it warns."""
+
+    text: str
+    warns: bool = False
+
+
+def _by(words: Iterable[tuple[str, str]]) -> Iterable[tuple[str, str]]:
+    """`(what, name)` pairs as one line a `what`, with its first names."""
+    groups: dict[str, list[str]] = {}
+    for what, name in words:
+        groups.setdefault(what, []).append(visible(name))
+    for number, (what, names) in enumerate(groups.items()):
+        if number == _GROUPS:
+            rest = list(groups.values())[number:]
+            count = plural(sum(map(len, rest)), "other torrent")
+            yield f"And {count}, with other values", ""
+            return
+        named = ", ".join(names[:_NAMES])
+        if len(names) > _NAMES:
+            named += f" and {counted(len(names) - _NAMES)} more"
+        yield f"{what}: {plural(len(names), 'torrent')}", named
+
+
+_GROUPS, _NAMES = 4, 3
+
+
+def preview_of(entry: JournalEntry, plan: UndoPlan) -> tuple[Said, ...]:
+    """What undoing `entry` would send, and what it would leave."""
+    record = entry.record
+    assert record is not None
+    said = []
+    if entry.state != "applied":
+        said.append(Said(UNFINISHED, True))
+    said += [Said(visible(kept), True) for kept in record.kept]
+    if any(c.kind == "category" for t in plan.changes for c in t.changes):
+        said.append(Said(_CATEGORY_MOVES, True))
+        said.append(Said(_CATEGORY_MOVES_END, True))
+    if not plan.changes:
+        said.append(Said("Nothing to put back."))
+    for head, names in _by((change_words(t), t.name) for t in plan.changes):
+        said.append(Said(head[:1].upper() + head[1:]))
+        if names:
+            said.append(Said(f"  {names}"))
+    left = ((f"Left as is, {one.reason}", one.name) for one in plan.left)
+    for head, names in _by(left):
+        said.append(Said(visible(head), True))
+        if names:
+            said.append(Said(f"  {names}"))
+    if plan.gone:
+        said.append(Said(f"{counted(len(plan.gone))} no longer there.", True))
+    if plan.already:
+        said.append(Said(f"{counted(plan.already)} already as before."))
+    return tuple(said)
+
+
+_CATEGORY_MOVES = "Restoring a category may move files"
+_CATEGORY_MOVES_END = "under Automatic Torrent Management."
+
+
+def _limit(rate: object) -> str:
+    if not isinstance(rate, int) or rate <= 0:
+        return "no limit"
+    return rounded(format_byte_rate(rate))
+
+
+def _hosts(record: ChangeRecord) -> tuple[str, str] | None:
+    """The tracker a replacement took off and the one it put in, when the
+    journal names one host of each for all its torrents."""
+    old: set[str] = set()
+    new: set[str] = set()
+    for torrent in record.torrents:
+        changes = [one for one in torrent.changes if one.kind == "tracker"]
+        if not changes:
+            return None
+        old.update(one.key for one in changes)
+        new.update(one.into for one in changes if one.into)
+    before = set(map(tracker_host_or_none, old))
+    after = set(map(tracker_host_or_none, new))
+    if len(record.torrents) != record.count or before == after:
+        return None
+    if len(before) != 1 or len(after) != 1:
+        return None
+    first, second = before.pop(), after.pop()
+    if first is None or second is None:
+        return None
+    return visible(first), visible(second)
+
+
+def _values(record: ChangeRecord, kind: str) -> tuple[str, str] | None:
+    """Before and after of `kind`, when one pair says it for every torrent.
+    `before` is empty when the torrents did not all have the same.
+    """
+    befores: set[object] = set()
+    afters: set[object] = set()
+    for torrent in record.torrents:
+        for change in torrent.changes:
+            if change.kind == kind:
+                befores.add(change.before)
+                afters.add(change.after)
+    if len(afters) != 1:
+        return None
+    say = _limit if kind.endswith("limit") else _category
+    before = say(befores.pop()) if len(befores) == 1 else ""
+    return before, say(afters.pop())
+
+
+def _category(name: object) -> str:
+    return visible(str(name)) if name else "none"
+
+
+def _tags(torrents: Sequence[RecordedTorrent]) -> str:
+    keys = {
+        change.key
+        for torrent in torrents
+        for change in torrent.changes
+        if change.kind == "tag"
+    }
+    return ", ".join(sorted(map(visible, keys)))
+
+
+def _figures(record: ChangeRecord) -> tuple[tuple[str, str], ...]:
+    figures = [("Torrents", counted(record.count))]
+    for kind, title in (
+        ("category", "Category"),
+        ("upload_limit", "Upload"),
+        ("download_limit", "Download"),
+    ):
+        pair = _values(record, kind)
+        if pair is not None:
+            before, after = pair
+            figures.append((title, f"{before} → {after}" if before else after))
+    if tags := _tags(record.torrents):
+        figures.append(("Tags", tags))
+    return tuple(figures)
+
+
+NOTHING_THAT_DAY = "Nothing recorded that day"
+
+
+def nothing_on(day: date) -> Fact:
+    """The line a chosen day keeps with nothing to tell: it has no clock."""
+    text = f"{NOTHING_THAT_DAY}."
+    return Fact(0, day, "", Kind.CHANGE, text, key=f"nothing {day}")
+
+
+def why_nothing(day: HistoryDay, view: int) -> str:
+    if day.sent is None:
+        return "qbit-ops was not recording, or nothing happened."
+    return "Nothing of this kind." if view else "Nothing arrived or changed."
+
+
+def shown_facts(facts: Sequence[Fact], view: int) -> tuple[Fact, ...]:
+    """The facts of a view. In the first one, the arrivals of a day take
+    one line."""
+    if view:
+        kinds = VIEWS[view].kinds
+        return tuple(fact for fact in facts if fact.kind in kinds)
+    arrivals: dict[date, list[Fact]] = {}
+    for fact in facts:
+        if fact.kind is Kind.ARRIVED:
+            arrivals.setdefault(fact.day, []).append(fact)
+    shown: list[Fact] = []
+    for fact in facts:
+        if fact.kind is not Kind.ARRIVED or len(arrivals[fact.day]) < 2:
+            shown.append(fact)
+        elif fact is arrivals[fact.day][0]:
+            shown.append(_together(arrivals[fact.day]))
+    return tuple(shown)
+
+
+def _together(arrivals: Sequence[Fact]) -> Fact:
+    """Several arrivals as one, at the time of the latest."""
+    latest = arrivals[0]
+    number = counted(len(arrivals))
+    found = [one.torrent.size for one in arrivals if one.torrent]
+    size = amount(sum(found)) if len(found) == len(arrivals) else ""
+    figures = [("Torrents", number), *([("Size", size)] if size else [])]
+    return replace(
+        latest,
+        text=f"{number} torrents arrived",
+        value=size,
+        phrase=", ".join(one.text for one in arrivals[:5]),
+        figures=tuple(figures),
+        target="Torrents" if found else "",
+        line=next((one.line for one in arrivals if one.line), ""),
+        key=f"arrived {latest.day}",
+        torrent=None,
     )
