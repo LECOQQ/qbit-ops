@@ -370,10 +370,7 @@ class AddressSheet(_TrackerSheet):
         self._address = _AddressField(
             "Address", placeholder="https://new.example/announce/{passkey}"
         )
-        self._key = _KeyField(
-            "Passkey",
-            needed=lambda: PASSKEY_PLACEHOLDER in self._address.value,
-        )
+        self._key = _KeyField("Passkey", needed=self._takes_key)
         heading = f"Replace {tracker.name}"
         said = _announced(stage, tracker)
         subtitle = f"{said} announce to it"
@@ -381,6 +378,9 @@ class AddressSheet(_TrackerSheet):
             heading = "Add a Second Tracker"
             subtitle = f"Next to {tracker.name}, on {said}"
         super().__init__(stage, (self._address, self._key), heading, subtitle)
+
+    def _takes_key(self) -> bool:
+        return PASSKEY_PLACEHOLDER in self._address.value
 
     def _mistake(self) -> str:
         value = self._address.value.strip()

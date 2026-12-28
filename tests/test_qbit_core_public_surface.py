@@ -142,8 +142,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.features.tracker_status": """
         LentTrackerReads MAX_TRACKER_LOOKUPS
-        TRACKER_STATUS_CSV_FIELDNAMES TrackerSortField TrackerStatusReport
-        collect_tracker_status parse_tracker_sort_field
+        TRACKER_STATUS_CSV_FIELDNAMES TrackerAggregate TrackerSortField
+        TrackerStatusReport collect_tracker_status parse_tracker_sort_field
         sort_tracker_aggregates tracker_status_exit_code
         tracker_status_report_to_csv_rows tracker_status_report_to_dict
     """,
