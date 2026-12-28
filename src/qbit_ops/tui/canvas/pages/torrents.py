@@ -61,8 +61,9 @@ _TOP = 5
 #: The rate that fills the wave of a torrent hardly moving.
 _QUIET_RATE = 128 * 1024
 _SEARCH_WIDTH = 42
-#: As long as the name of a file can be.
-_LONGEST_SEARCH = 255
+#: Far past any search written by hand. A longer text is refused whole: a
+#: filter cut short keeps other torrents than the one asked for.
+_LONGEST_SEARCH = 4_096
 #: From so many torrents, a search waits until the typing pauses.
 _LARGE, _PAUSE = 2_000, 0.15
 
@@ -151,6 +152,7 @@ class TorrentsPage(Page):
         self._counts = [0] * len(VIEWS)
         self._trails = Trails()
         self._text = ""
+        self._refused = False
         self._search_at = float("inf")
         #: The text in force, and the torrents its filters keep.
         self._query = Query()
@@ -356,6 +358,8 @@ class TorrentsPage(Page):
     @property
     def notice(self) -> str:
         """What the search does not do, empty when it does all it says."""
+        if self._refused:
+            return "! Too long: not applied"
         if self._query.ignored:
             return visible(f"! Not understood: {' '.join(self._query.ignored)}")
         if self._query.needs_trackers and self._trackers is None:
@@ -367,10 +371,14 @@ class TorrentsPage(Page):
 
     def search(self, text: str, *, pause: float | None = None) -> None:
         """Replace the text. A large library waits for the typing to
-        pause, unless `pause` says otherwise."""
+        pause, unless `pause` says otherwise. A text too long changes
+        nothing, and `notice` says it."""
+        self._refused = len(text) > _LONGEST_SEARCH
+        if self._refused:
+            return
         if pause is None:
             pause = _PAUSE if len(self._views) >= _LARGE else 0.0
-        self._text = text[:_LONGEST_SEARCH]
+        self._text = text
         self._search_at = self.stage.now + pause
         self.advance(0)
 
