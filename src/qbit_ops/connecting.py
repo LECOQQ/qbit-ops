@@ -47,6 +47,7 @@ from qbit_ops.config import (
     keep_other_lines,
     load_instance_config,
     load_qbit_config,
+    named_instance,
     plan_instance_rename,
     plan_instance_save,
     settings_for_a_try,
@@ -249,7 +250,8 @@ def try_typed(
     if typed.name is not None and typed.name != typed.previous:
         check_instance_save(typed.name, replacing=False)
     config, kept = _build(typed)
-    name = typed.previous or typed.name or "default"
+    # A sheet without a name writes the default instance of a list.
+    name = typed.previous or typed.name or named_instance() or "default"
     exported = contradicting_host_variable(name, config.host)
     if exported:
         raise ConfigError(
