@@ -40,7 +40,11 @@ from qbit_core.features.history import (
 )
 from qbit_core.shared.private_file import write_private_text
 from qbit_ops.config import xdg_base_directory
-from qbit_ops.tui_preferences import load_tui_preferences
+from qbit_ops.tui_preferences import (
+    MAX_HISTORY_MEGABYTES,
+    load_tui_preferences,
+    misread_history_choices,
+)
 
 __all__ = [
     "DEFAULT_KEEP_HISTORY",
@@ -149,12 +153,20 @@ def chosen_keep_history() -> str:
 
 
 def recorder_for(host: str) -> HistoryRecorder:
-    """The recorder of the instance at `host`, with the settings chosen."""
+    """The recorder of the instance at `host`, with the settings chosen.
+
+    A setting that is not understood must not cost what was recorded: it
+    drops nothing by age, or by size short of the largest limit.
+    """
     preferences = load_tui_preferences()
+    misread = misread_history_choices()
+    keep = preferences.keep_history or DEFAULT_KEEP_HISTORY
     megabytes = preferences.history_max_megabytes or DEFAULT_MAX_MEGABYTES
+    if "history_max_megabytes" in misread:
+        megabytes = MAX_HISTORY_MEGABYTES
     return HistoryRecorder(
         history_path(host),
-        keep=preferences.keep_history or DEFAULT_KEEP_HISTORY,
+        keep=None if "keep_history" in misread else keep,
         max_bytes=megabytes * 1_000_000,
     )
 
@@ -165,19 +177,19 @@ class HistoryRecorder:
     `observe` reads nothing and calls no API. It writes the file at most
     once a minute, and at once when a tracker or the instance changes
     state or a day ends; a write that failed waits the minute. `close`
-    writes what is still pending.
+    writes what is still pending. `keep=None` drops nothing by age.
     """
 
     def __init__(
         self,
         path: Path,
         *,
-        keep: str = "1year",
+        keep: str | None = "1year",
         max_bytes: int = DEFAULT_MAX_MEGABYTES * 1_000_000,
         zone: tzinfo | None = None,
     ) -> None:
         self.path = path
-        self.keep_days = KEEP_HISTORY_DAYS[keep]
+        self.keep_days = None if keep is None else KEEP_HISTORY_DAYS[keep]
         self.max_bytes = max_bytes
         self.zone = zone
         #: The outcome of the last write, for the caller to report.
@@ -187,7 +199,7 @@ class HistoryRecorder:
         self._tried: LibraryReading | None = None
 
     def observe(self, reading: LibraryReading) -> None:
-        if not self.keep_days:
+        if self.keep_days == 0:
             return
         previous = self._latest
         self._latest = reading
@@ -242,7 +254,7 @@ def _apply(
     path: Path,
     reading: LibraryReading,
     *,
-    keep_days: int,
+    keep_days: int | None,
     max_bytes: int,
     zone: tzinfo | None,
 ) -> HistoryWrite:
@@ -271,7 +283,9 @@ def _apply(
                 state = None
             record(history, advance(state, reading, zone=zone))
             today = local_day(at, zone)
-            _forget(history, today - timedelta(days=keep_days - 1), zone)
+            if keep_days is not None:
+                first = today - timedelta(days=keep_days - 1)
+                _forget(history, first, zone)
             _fold(history, today - timedelta(days=DETAIL_DAYS - 1))
             write_private_text(
                 path,

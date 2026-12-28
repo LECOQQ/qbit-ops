@@ -17,7 +17,10 @@ from qbit_ops.history_store import (
     history_path,
     load_history,
 )
-from qbit_ops.tui_preferences import tui_preferences_path
+from qbit_ops.tui_preferences import (
+    misread_history_choices,
+    tui_preferences_path,
+)
 
 
 def _today() -> date:
@@ -116,6 +119,13 @@ def register(app: typer.Typer) -> None:
         elif not recording:
             rendering.print_warning(
                 "History is off: nothing is added to what was recorded."
+            )
+        misread = misread_history_choices()
+        if misread:
+            rendering.print_warning(
+                f"Not understood in {tui_preferences_path()}: "
+                f"{', '.join(misread)}. Recording goes on and drops nothing "
+                "for it."
             )
         rendering.render_history_report(found, output_format)
 

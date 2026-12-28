@@ -1099,7 +1099,9 @@ nothing. The history is a local file, one per instance, under
 - ⚙️ `keep_history` (`off`, `3months`, `1year` by default, `3years`) and
   `history_max_megabytes` (20 by default) live in `tui.json`, next to the
   other preferences. `off` records nothing more; what was recorded stays.
-  At the size limit the oldest detail goes first, daily totals last.
+  At the size limit the oldest detail goes first, daily totals last. A
+  value that is not understood is named by `report`, and never drops
+  anything: recording goes on, without that limit.
 - 🧯 With nothing recorded yet, `report` says what to do on stderr and
   exits `0`. A damaged file, or one written by a later version, exits `1`
   and is not changed by `report`. The next recording sets a damaged file
