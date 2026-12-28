@@ -285,7 +285,14 @@ def try_typed(
         attempts.append(try_connection(config, client_factory=factory))
 
     try:
-        with hold(going), settings_for_a_try(config.host, name):
+        renamed = typed.previous is not None and typed.name not in (
+            None,
+            typed.previous,
+        )
+        with (
+            hold(going),
+            settings_for_a_try(config.host, name, renamed=renamed),
+        ):
             _aside(sign_in, going)
     except _GivenUp:
         if not signed_in.is_set():
