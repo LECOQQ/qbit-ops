@@ -646,6 +646,9 @@ class TrackersPage(Page):
         host = tracker.identity
         if tracker.condition is Condition.OFF:
             return "off"
+        # A search shows the host it holds: only one the list shows whole.
+        if tracker.name != tracker.identity:
+            return "hidden"
         # The filter keeps those with an address there that is not turned off.
         if reading.announcing.get(host, 0) != tracker.figures.torrent_count:
             return "some off"
