@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
@@ -85,6 +86,10 @@ class Stage:
     """Drop what was read of the peers, on every instance."""
     openable: tuple[str, ...] = ()
     """The titles of the pages the TUI can open on, as the tabs list them."""
+    quit: Callable[[], None] = lambda: None
+    hold: Callable[[], AbstractContextManager[object]] = nullcontext
+    """Worker threads only: no request of any instance is under way, nor
+    starts, while this lasts."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property

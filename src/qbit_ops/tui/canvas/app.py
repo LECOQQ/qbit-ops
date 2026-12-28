@@ -13,8 +13,8 @@ import asyncio
 import math
 import threading
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from typing import Any
 
@@ -34,6 +34,7 @@ from qbit_ops.config import (
     selected_instance,
     stop_password_commands,
 )
+from qbit_ops.connecting import Saved, Typed, shown_address
 from qbit_ops.history_store import HistoryWrite
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE
 from qbit_ops.tui.canvas.screen import CanvasScreen
@@ -48,6 +49,7 @@ from qbit_ops.tui.data import (
     Reading,
     read_failure,
 )
+from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.safe_trace import SafeTraceApp
 from qbit_ops.tui.state import (
     ConnectionState,
@@ -127,9 +129,11 @@ class CanvasApp(SafeTraceApp):
         clock: Callable[[], float] = time.monotonic,
         connect: Connect = connect_instance,
         system_copy: Callable[[str], bool] = copy_to_system_clipboard,
+        first_run: bool = False,
     ) -> None:
         super().__init__()
         self._system_copy = system_copy
+        self._first_run = first_run
         self.controller = TuiController(
             client_factory=client_factory, host=host
         )
@@ -172,6 +176,8 @@ class CanvasApp(SafeTraceApp):
             retime=self._retime,
             choose_history=self._choose_history,
             forget_peers=self._forget_peers,
+            hold=self._hold,
+            first_run=self._connected_first if self._first_run else None,
         )
 
     def _retime(self, seconds: float) -> None:
@@ -236,6 +242,9 @@ class CanvasApp(SafeTraceApp):
         self.instance, self.controller = name, controller
         # What its window has not started must not be, once out of sight.
         self.shell.stage.close()
+        self._replace_shell()
+
+    def _replace_shell(self) -> None:
         self.shell.page.gone()
         shell = self._new_shell()
         shell.current = self.shell.current
@@ -244,6 +253,36 @@ class CanvasApp(SafeTraceApp):
         self.shell = self.canvas.shell = shell
         self._refresh_library()
         self.canvas.paint()
+
+    def _connected_first(
+        self, typed: Typed, saved: Saved, version: str
+    ) -> None:
+        """The install has its connection: read it and show the tabs."""
+        self._first_run = False
+        self.controller.reset_connection(saved.host)
+        self.instance = selected_instance()
+        self._controllers = {self.instance: self.controller}
+        self._replace_shell()
+        self._say_connected(typed, saved, version)
+        self._start("instances", describe_instances, None)
+
+    def _say_connected(self, typed: Typed, saved: Saved, version: str) -> None:
+        stage = self.shell.stage
+        name = visible(typed.name or shown_address(saved.host))
+        if saved.warnings:
+            stage.warn(visible(saved.warnings[0]))
+        elif version:
+            stage.tell(f"Connected to {name}, qBittorrent {visible(version)}")
+        else:
+            stage.tell(f"Saved {name}. It will connect when it answers")
+
+    @contextmanager
+    def _hold(self) -> Iterator[None]:
+        """No request of any instance, while a connection is being tried."""
+        with ExitStack() as stack:
+            for controller in tuple(self._controllers.values()):
+                stack.enter_context(controller.requests_held_back())
+            yield
 
     # -- workers -------------------------------------------------------------
 
@@ -384,6 +423,8 @@ class CanvasApp(SafeTraceApp):
             self._controllers = {self.instance: self.controller}
 
     def _refresh_library(self) -> None:
+        if self._first_run:
+            return
         controller = self.controller
         policy = connection_policy(controller.state.connection)
         if policy.logs_in or controller.login_owed:
@@ -627,6 +668,7 @@ def run_canvas(
     refresh_interval: float,
     theme: str = DEFAULT_PALETTE,
     keep_theme: Callable[[str], bool] = lambda name: True,
+    first_run: bool = False,
 ) -> None:
     """Run the canvas TUI until the operator quits."""
     app = CanvasApp(
@@ -635,6 +677,7 @@ def run_canvas(
         refresh_interval=refresh_interval,
         theme=theme,
         keep_theme=keep_theme,
+        first_run=first_run,
     )
     try:
         app.run()

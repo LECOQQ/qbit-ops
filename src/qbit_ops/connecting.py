@@ -1,0 +1,260 @@
+"""Try a connection typed in the TUI, then save it as `init` saves it.
+
+What reads or writes the configuration for the canvas is here: nothing under
+`tui/` opens a file. No function returns a secret, and no message quotes one.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Callable
+from contextlib import AbstractContextManager, suppress
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from qbit_core.config import HOST_VARIABLE, QbitConfig
+from qbit_core.errors import (
+    InvalidInputError,
+    QbitAuthenticationError,
+    QbitConnectionError,
+)
+from qbit_core.features.connection_setup import (
+    EnvFileExistsError,
+    build_connection_config,
+    try_connection,
+    write_connection_env_file,
+)
+from qbit_core.features.status import redact_host
+from qbit_core.qbit.client import create_qbit_client, failure_text
+from qbit_ops.config import (
+    ConfigError,
+    InstanceExistsError,
+    check_instance_list,
+    check_instance_save,
+    collect_masking_sources,
+    forget_failed_password_commands,
+    get_user_env_file,
+    instance_host_variable,
+    keep_other_lines,
+    load_instance_config,
+    load_qbit_config,
+    plan_instance_rename,
+    plan_instance_save,
+    reading_instance,
+    settings_for_a_try,
+    shell_host_contradicts,
+)
+
+_ADDRESS = re.compile(r"https?://[^/\s]+")
+# What `failure_text` and the client say when nothing answered at all.
+_UNANSWERED = ("No answer in time", "Unable to connect to qBittorrent")
+
+
+class Outcome(StrEnum):
+    """How a try of a connection ended."""
+
+    CONNECTED = "connected"
+    REFUSED = "refused"
+    UNANSWERED = "unanswered"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class Typed:
+    """What a connection sheet holds when it is confirmed."""
+
+    address: str
+    user: str = field(default="", repr=False)
+    password: str = field(default="", repr=False)
+    api_key: str = field(default="", repr=False)
+    with_key: bool = False
+    #: The instance to save it as, `None` without a list of instances.
+    name: str | None = None
+    #: The instance being edited, `None` for one being added.
+    previous: str | None = None
+
+
+@dataclass(frozen=True)
+class Tried:
+    """A try, and the settings to write if it is to be saved."""
+
+    outcome: Outcome
+    config: QbitConfig
+    why: str = ""
+    version: str = ""
+
+
+@dataclass(frozen=True)
+class Current:
+    """What a sheet may show of a saved connection: no secret."""
+
+    address: str = ""
+    user: str = ""
+    with_key: bool = False
+
+
+@dataclass(frozen=True)
+class Saved:
+    """A connection once written."""
+
+    path: Path
+    #: The address the commands will use, another source may outrank the file.
+    host: str
+    warnings: tuple[str, ...] = ()
+
+
+def reads_as_address(text: str) -> bool:
+    """Whether `text` says its scheme: nothing is guessed, and nothing is
+    sent to an address the user did not write whole."""
+    return _ADDRESS.match(text.strip()) is not None
+
+
+def shown_address(host: str) -> str:
+    """An address without what may name or open an account."""
+    return redact_host(host).partition("://")[2].rstrip("/") or "…"
+
+
+def current_connection(name: str) -> Current:
+    """The saved settings of `name`, as far as they may be shown; empty when
+    they cannot be read."""
+    try:
+        config = load_instance_config(name)
+    except (ConfigError, InvalidInputError, OSError):
+        return Current()
+    return Current(config.host, config.username, bool(config.api_key))
+
+
+def _build(typed: Typed) -> QbitConfig:
+    """The settings to try. A secret left empty is the saved one, only for
+    the address and the user it was saved with: it is never sent elsewhere."""
+    password, api_key = typed.password, typed.api_key
+    secret = api_key if typed.with_key else password
+    if not secret.strip() and typed.previous is not None:
+        saved = load_instance_config(typed.previous)
+        same = saved.host.rstrip("/") == typed.address.strip().rstrip("/")
+        if same and typed.with_key:
+            api_key = saved.api_key
+        elif same and saved.username == typed.user.strip():
+            password = saved.password
+        if not (api_key if typed.with_key else password):
+            raise InvalidInputError(
+                f"Type the {'API key' if typed.with_key else 'password'} "
+                "again: the saved one is for the saved address and user."
+            )
+    if typed.with_key and not api_key.strip():
+        raise InvalidInputError("Type the API key.")
+    return build_connection_config(
+        host=typed.address,
+        username=typed.user,
+        password=password,
+        api_key=api_key if typed.with_key else "",
+    )
+
+
+def try_typed(
+    typed: Typed, hold: Callable[[], AbstractContextManager[object]]
+) -> Tried:
+    """Sign in once with what was typed. Writes nothing.
+
+    `hold` keeps the requests of the instances in use back meanwhile: the
+    settings of a try are those of the whole process. Raises `ConfigError` or
+    `InvalidInputError` for what cannot be saved, before anything is sent.
+    """
+    if typed.name is not None and typed.name != typed.previous:
+        check_instance_save(typed.name, replacing=False)
+    config = _build(typed)
+    with reading_instance(typed.previous or typed.name or "default"):
+        if shell_host_contradicts(config.host):
+            raise ConfigError(
+                f"{instance_host_variable()} is exported by this shell and "
+                "names another instance. Unset it, then start qbit-ops again."
+            )
+    caught: list[Exception] = []
+    version: list[str] = []
+
+    def factory(settings: QbitConfig) -> Any:
+        try:
+            client = create_qbit_client(settings)
+        except Exception as error:
+            caught.append(error)
+            raise
+        with suppress(Exception):
+            version.append(str(client.app_version()).strip().lstrip("v"))
+        return client
+
+    with hold(), settings_for_a_try(config.host):
+        attempt = try_connection(config, client_factory=factory)
+    if attempt.ok:
+        return Tried(
+            Outcome.CONNECTED, config, version=version[0] if version else ""
+        )
+    error = caught[-1] if caught else None
+    why = failure_text(error) if error else attempt.detail or ""
+    why = why.replace(f" at {redact_host(config.host)}", "")
+    outcome = Outcome.FAILED
+    if isinstance(error, QbitAuthenticationError):
+        outcome = Outcome.REFUSED
+    elif isinstance(error, QbitConnectionError) and why.startswith(_UNANSWERED):
+        outcome = Outcome.UNANSWERED
+    return Tried(outcome, config, why=why.replace(HOST_VARIABLE, "Address"))
+
+
+def save_tried(typed: Typed, config: QbitConfig, *, replacing: bool) -> Saved:
+    """Write `config` as `qbit-ops init` does, after the rename when the
+    sheet changed the name.
+
+    Raises `EnvFileExistsError` or `InstanceExistsError` unless `replacing`,
+    `ConfigError` or `OSError` when nothing could be written.
+    """
+    name = typed.name
+    if name is not None and typed.previous not in (None, name):
+        plan_instance_rename(typed.previous, name).apply()
+    if name is None:
+        target = get_user_env_file()
+        warnings: list[str] = []
+
+        def merge(existing: str, connection: str) -> str:
+            check_instance_list(target, existing, config.host)
+            return keep_other_lines(
+                config.host, existing, connection, warnings=warnings
+            )
+
+        path = write_connection_env_file(
+            target, config, force=replacing, merge=merge
+        )
+    else:
+        edit = plan_instance_save(
+            name, config, replacing=replacing or typed.previous is not None
+        )
+        path, warnings = edit.apply(), list(edit.warnings)
+    # Saving is how the user asks again, a failed password command with it.
+    forget_failed_password_commands()
+    warnings += [source.message for source in collect_masking_sources(path)]
+    host = config.host
+    with suppress(ConfigError, InvalidInputError, OSError):
+        host = (
+            load_instance_config(name)
+            if name is not None
+            else load_qbit_config(apply_settings=False)
+        ).host
+    return Saved(path, host, tuple(warnings))
+
+
+def home_path(path: Path) -> str:
+    """`path` with the home folder written `~`."""
+    home = os.path.expanduser("~")
+    text = str(path)
+    return f"~{text[len(home):]}" if text.startswith(home + os.sep) else text
+
+
+def already_there(error: Exception) -> str | None:
+    """What to say when saving stopped on settings already there, `None`
+    for another failure."""
+    if isinstance(error, EnvFileExistsError):
+        return f"{home_path(error.path)} already exists."
+    if isinstance(error, InstanceExistsError):
+        return "These settings already exist."
+    return None
