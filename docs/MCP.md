@@ -37,6 +37,7 @@ Each step returns enough to choose the next one.
 | `library_summary` | counts, health and alerts, in fixed size |
 | `find_torrents` | the torrents matching the filters, sorted on request, one page at a time |
 | `aggregate_stats` | totals over the same filters, so nobody adds bytes by hand |
+| `aggregate_peers` | the peers of the torrents exchanging data, counted by country, client or source |
 | `inspect_torrent` | the fields of one torrent, by full infohash |
 | `explain_torrent` | why it is in that state, with its evidence and limitations |
 | `prepare_tracker_change` | the command for a new passkey, or for a tracker that moved |
@@ -70,8 +71,8 @@ does not need it.
 
 ## 🔎 Selecting
 
-`find_torrents` and `aggregate_stats` take the same filters, and every
-filter given must match:
+`find_torrents`, `aggregate_stats` and `aggregate_peers` take the same
+filters, and every filter given must match:
 
 - `state_group`, `category`, `tag`, `name_contains`, `tracker` (`host[:port]`:
   the port counts when the announce address writes one);

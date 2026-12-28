@@ -57,6 +57,12 @@ from qbit_core.features.history import (
     history_report_to_csv,
     history_report_to_dict,
 )
+from qbit_core.features.peers import (
+    MAX_PEER_LOOKUPS,
+    PeerBreakdown,
+    PeerGrouping,
+    peer_breakdown_to_dict,
+)
 from qbit_core.features.shared_files import (
     MAX_FILE_LIST_READS,
     FreedEstimate,
@@ -1955,6 +1961,102 @@ def render_torrent_stats(
         print_line(f"Filter: {describe_torrent_filter(filters)}")
 
     console.print(build_torrent_stats_renderable(report))
+
+
+_PEER_SOURCE_LABELS = {
+    "dht": "DHT",
+    "peer_exchange": "Peer Exchange",
+    "local_discovery": "Local Discovery",
+    "incoming": "Incoming",
+}
+
+
+def render_peer_breakdown(
+    breakdown: PeerBreakdown,
+    output_format: OutputFormat,
+) -> None:
+    """Render a `peers` report; what was left out goes to stderr."""
+    by_country = breakdown.by is PeerGrouping.country
+    if by_country and breakdown.countries_resolved is False:
+        print_warning(
+            "qBittorrent does not resolve peer countries: every peer is "
+            "counted as unknown."
+        )
+    if breakdown.torrents_gone:
+        print_warning(
+            f"{breakdown.torrents_gone} torrent(s) removed since the listing."
+        )
+    if breakdown.torrents_failed:
+        print_warning(
+            f"The peers of {breakdown.torrents_failed} torrent(s) could not "
+            "be read."
+        )
+    if breakdown.torrents_unread:
+        print_warning(
+            f"{breakdown.torrents_unread} torrent(s) not read: only the "
+            f"{MAX_PEER_LOOKUPS} fastest are."
+        )
+
+    if output_format == OutputFormat.json:
+        print_json_output(peer_breakdown_to_dict(breakdown))
+        return
+
+    if output_format == OutputFormat.jsonl:
+        print_jsonl_output(peer_breakdown_to_dict(breakdown))
+        return
+
+    # The unknown peers keep a line of their own, last and unnamed in CSV.
+    groups = [*breakdown.groups]
+    if breakdown.unknown is not None:
+        groups.append(breakdown.unknown)
+
+    if output_format == OutputFormat.csv:
+        print_csv_rows(
+            [
+                breakdown.by.value,
+                "peers",
+                "torrents",
+                "upload_rate",
+                "download_rate",
+            ],
+            [
+                (
+                    group.name,
+                    str(group.peers),
+                    str(group.torrents),
+                    str(group.upload_rate),
+                    str(group.download_rate),
+                )
+                for group in groups
+            ],
+        )
+        return
+
+    if not breakdown.torrents_exchanging:
+        print_notice("No torrent is exchanging data.")
+        return
+    if not groups:
+        print_notice("No peer connected.")
+        return
+
+    labels = _PEER_SOURCE_LABELS if breakdown.by is PeerGrouping.source else {}
+    print_table(
+        f"Peers by {breakdown.by.value}",
+        [breakdown.by.value.title(), "Peers", "Torrents", "Up", "Down"],
+        [
+            (
+                labels.get(group.name, group.name) or "Unknown",
+                str(group.peers),
+                str(group.torrents),
+                format_byte_rate(group.upload_rate),
+                format_byte_rate(group.download_rate),
+            )
+            for group in groups
+        ],
+    )
+    print_line(
+        f"{breakdown.peers} peer(s) on {breakdown.torrents_read} torrent(s)."
+    )
 
 
 TRACKER_INVENTORY_CSV_FIELDNAMES = [

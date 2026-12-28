@@ -45,6 +45,7 @@ from qbit_core.errors import (
     QbitConnectionError,
     RefusalCode,
 )
+from qbit_core.features.peers import PeerGrouping
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.selection import STATE_FILTER_VALUES
 from qbit_core.shared.sorting import TorrentSortField
@@ -388,6 +389,27 @@ def aggregate_stats(**filters: Any) -> dict[str, Any]:
     return _answer(tools.aggregate_stats, **filters)
 
 
+@_taking_filters
+def aggregate_peers(
+    by: str = PeerGrouping.country.value,
+    limit: int | None = None,
+    **filters: Any,
+) -> dict[str, Any]:
+    """Who the torrents exchanging data are connected to, counted in groups.
+
+    `by` is `country`, `client` or `source`. Takes the find_torrents
+    filters, with the same meaning. One request per torrent with a rate
+    above zero, the 500 fastest at most. Peers whose group is not known are
+    counted in `unknown`. No peer address is returned. A client name is what
+    the peer says of itself.
+    """
+    if by not in tuple(PeerGrouping):
+        supported = ", ".join(PeerGrouping)
+        raise ToolError(f"Unknown by value. Supported values: {supported}.")
+    _check_arguments(filters)
+    return _answer(tools.aggregate_peers, by=by, limit=limit, **filters)
+
+
 def inspect_torrent(torrent_hash: str) -> dict[str, Any] | None:
     """One torrent's state, sizes, rates, limits and tags, by full infohash.
 
@@ -579,6 +601,7 @@ def build_server(*, allow_changes: bool = False) -> _Server:
     )
     for reader in (
         aggregate_stats,
+        aggregate_peers,
         inspect_torrent,
         explain_torrent,
         prepare_tracker_change,

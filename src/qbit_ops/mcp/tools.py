@@ -20,6 +20,11 @@ from qbit_core.features.explain import (
     NextStep,
     explain_torrent_by_hash,
 )
+from qbit_core.features.peers import (
+    PeerGrouping,
+    collect_peer_breakdown,
+    peer_breakdown_to_dict,
+)
 from qbit_core.features.shared_files import (
     FreedEstimate,
     estimate_freed_bytes,
@@ -53,9 +58,10 @@ MAX_LIMIT = 50
 
 @dataclass(frozen=True)
 class Filters:
-    """The filters `find_torrents` and `aggregate_stats` share.
+    """The filters `find_torrents`, `aggregate_stats` and `aggregate_peers`
+    share.
 
-    Each field is a parameter of both tools. `None` does not restrict.
+    Each field is a parameter of the three tools. `None` does not restrict.
     """
 
     state_group: str | None = None
@@ -284,6 +290,46 @@ def find_torrents(
     }
 
 
+def _request(filters: dict[str, Any]) -> SelectionRequest:
+    """The selection a total is taken over: the whole library without a
+    filter.
+    """
+    selector = torrent_filter(**filters)
+    # `select_all` means "no filter at all" in the domain, and refuses to
+    # combine with one -- so the request carries either the filter or the
+    # flag, never both.
+    return (
+        SelectionRequest(filters=selector)
+        if not selector.is_empty
+        else SelectionRequest(select_all=True, filters=selector)
+    )
+
+
+def aggregate_peers(
+    client: Any,
+    *,
+    by: str = PeerGrouping.country,
+    limit: int | None = None,
+    **filters: Any,
+) -> dict[str, Any]:
+    """The peers of a selection, counted by country, client or source.
+
+    The same report as `qbit-ops peers`, with the groups capped. `filters`
+    are the `Filters` fields.
+    """
+    report = collect_peer_breakdown(client, _request(filters), PeerGrouping(by))
+    answer = peer_breakdown_to_dict(report)
+    del answer["schema_version"], answer["generated_at"]
+    bound = _bounded(limit)
+    groups = answer["groups"]
+    return {
+        **answer,
+        "groups": groups[:bound],
+        "groups_total": len(groups),
+        "limit": bound,
+    }
+
+
 def aggregate_stats(client: Any, **filters: Any) -> dict[str, Any]:
     """Totals over a selection: sizes, transfer, ratio, seeding time.
 
@@ -296,16 +342,7 @@ def aggregate_stats(client: Any, **filters: Any) -> dict[str, Any]:
     `torrents stats` can never disagree. Fixed size whatever the
     selection. `filters` are the `Filters` fields.
     """
-    selector = torrent_filter(**filters)
-    # `select_all` means "no filter at all" in the domain, and refuses to
-    # combine with one -- so the request carries either the filter or the
-    # flag, never both.
-    request = (
-        SelectionRequest(filters=selector)
-        if not selector.is_empty
-        else SelectionRequest(select_all=True, filters=selector)
-    )
-    report = collect_torrent_stats(client, request)
+    report = collect_torrent_stats(client, _request(filters))
     library = report.library
     return {
         "torrents": library.torrents,

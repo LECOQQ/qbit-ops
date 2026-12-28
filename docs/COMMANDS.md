@@ -63,6 +63,7 @@ qbit-ops
 │   ├── remove
 │   ├── replace
 │   └── replace-passkey
+├── peers
 └── explain
     ├── torrent
     └── tracker
@@ -387,6 +388,7 @@ Machine-readable output contains only serialized data on stdout and no ANSI deco
 | `undo` | ✅ | ✅ | -- | -- |
 | `explain torrent` | ✅ | ✅ | ✅ | -- |
 | `explain tracker` | ✅ | ✅ | ✅ | -- |
+| `peers` | ✅ | ✅ | ✅ | ✅ |
 
 `status` alone also takes `bar`, `waybar` and `xbar` (see
 [Status line for bars and prompts](#status-line-for-bars-and-prompts)).
@@ -728,14 +730,14 @@ after every torrent with a real value, at the end regardless of `--desc`.
 
 Everywhere a command acts on a set of torrents: `torrents list`,
 `torrents stats`, `torrents inspect`, `torrents search`,
-`trackers list`, `trackers status`, the torrent-level mutations
+`trackers list`, `trackers status`, `peers`, the torrent-level mutations
 (`pause`, `resume`, `start`, `reannounce`, `delete`, `throttle`,
 `category set`, `category clear`, `tag add`, `tag remove`), and the
 tracker operations (`add-if-present`, `remove`, `replace`,
 `replace-passkey`).
 
 `--tracker-health` is the one exception to "everywhere": it is offered
-on `torrents list`, `torrents stats`, `trackers list` and every
+on `torrents list`, `torrents stats`, `trackers list`, `peers` and every
 torrent-level mutation above. The tracker operations do not take it --
 selecting torrents by the health of their trackers in order to act on
 those same trackers would be circular. `torrents inspect` does not
@@ -747,7 +749,7 @@ before any qBittorrent call rather than applied -- see "Finding a
 torrent by name" below.
 
 `--unregistered` is offered on `torrents list`, `torrents stats`,
-`torrents inspect`, `trackers list`, `trackers status` and every
+`torrents inspect`, `trackers list`, `trackers status`, `peers` and every
 torrent-level mutation above. The tracker operations do not take it, and
 `torrents search` refuses it like the other tracker filters. It also
 refuses `--seeds-min` and `--seeds-max`, which read the trackers too.
@@ -1180,6 +1182,42 @@ nothing. The history is a local file, one per instance, under
   and is not changed by `report`. The next recording sets a damaged file
   aside and starts a new one; the two oldest set aside and the latest are
   kept.
+
+## 👥 Peers
+
+`peers` counts who your torrents are connected to right now, grouped by
+country, client software or source. It is read-only.
+
+```bash
+qbit-ops peers
+qbit-ops peers --by client
+qbit-ops peers --by source --category films --format json
+```
+
+It takes the same selectors as `torrents stats`, and no selector means the
+whole library. Only the torrents with a download or upload rate above zero
+are read, one request each, the 500 fastest at most.
+
+| `--by` | A peer is counted under |
+| --- | --- |
+| `country` (default) | the two-letter country code qBittorrent reports |
+| `client` | the name of its software without the version, as the peer says it |
+| `source` | how it was found: `DHT`, `Peer Exchange`, `Local Discovery` or `Incoming` |
+
+- A peer found in several ways is counted once, under the first of that
+  list. qBittorrent does not report which peers a tracker gave, so they are
+  `Unknown` when none of the four applies.
+- A peer whose country, software or source is not known is counted on the
+  `Unknown` line, never with another group.
+- When qBittorrent does not resolve peer countries, `--by country` says so.
+- A torrent removed since the listing, or whose peers cannot be read, is
+  counted and reported on stderr, and the others are still read. The
+  command fails only when none could be read.
+- No peer address, port or host name is shown, in any format.
+
+In `json`, `groups` holds the known groups with their `peers`, `torrents`
+and rates in bytes per second, and `unknown` the rest. In `csv`, the unknown
+line comes last, with an empty name.
 
 ## 🔑 Rotating a passkey
 

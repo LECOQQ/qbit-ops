@@ -8,6 +8,7 @@ from qbit_core.features.trackers import make_control_characters_visible
 from qbit_ops import __version__
 from qbit_ops.cli.commands import doctor as doctor_commands
 from qbit_ops.cli.commands import init as init_commands
+from qbit_ops.cli.commands import peers as peers_commands
 from qbit_ops.cli.commands import report as report_commands
 from qbit_ops.cli.commands import tui as tui_commands
 from qbit_ops.cli.commands import undo as undo_commands
@@ -77,6 +78,7 @@ tui_commands.register(app)
 undo_commands.register(app)
 version_commands.register(app)
 report_commands.register(app)
+peers_commands.register(app)
 
 
 def _print_version(ctx: typer.Context, value: bool) -> None:

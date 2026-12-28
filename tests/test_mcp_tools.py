@@ -291,6 +291,7 @@ def test_registered_mcp_tools_are_exactly_the_read_only_set() -> None:
         "library_summary",
         "find_torrents",
         "aggregate_stats",
+        "aggregate_peers",
         "inspect_torrent",
         "explain_torrent",
         "prepare_tracker_change",

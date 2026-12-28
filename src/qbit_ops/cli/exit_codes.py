@@ -128,4 +128,5 @@ EXIT_CODE_TABLE: dict[str, type[IntEnum]] = {
     "trackers remove": ExitCode,
     "explain torrent": ExplainExitCode,
     "explain tracker": ExplainExitCode,
+    "peers": ExitCode,
 }
