@@ -1837,8 +1837,7 @@ def test_a_list_written_elsewhere_does_not_part_the_name_from_the_server(
 ) -> None:
     target.parent.mkdir(parents=True)
     target.write_text(
-        "QBIT_HOST=http://main:1\nQBIT_USER=admin\n"
-        f"QBIT_PASSWORD={PASSWORD}\n"
+        f"QBIT_HOST=http://main:1\nQBIT_USER=admin\nQBIT_PASSWORD={PASSWORD}\n"
     )
     asked: list[str] = []
 
@@ -2455,9 +2454,7 @@ async def test_a_save_takes_the_settings_every_instance_reads(
         async with app.run_test(size=SIZE) as pilot:
             await _until(pilot, lambda: app.instances.value is not None)
             # A proxy is written by hand, then `home` saved from the canvas.
-            target.write_text(
-                f"{connections}HTTP_PROXY={_address(proxy)}\n"
-            )
+            target.write_text(f"{connections}HTTP_PROXY={_address(proxy)}\n")
             await pilot.press("o", "o", "e", "enter")
             await _until(pilot, lambda: bool(saves))
 
@@ -2528,9 +2525,7 @@ async def test_a_replaced_connection_sends_nothing_more(
 
             answer.set()
 
-            await _until(
-                pilot, lambda: not app._under_way("refresh", former)
-            )
+            await _until(pilot, lambda: not app._under_way("refresh", former))
             # Nothing reaches the former address but through its proxy.
             assert not server.requests
             assert (len(proxy.requests) > behind) is not written
