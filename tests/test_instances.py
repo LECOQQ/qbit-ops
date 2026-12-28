@@ -619,6 +619,42 @@ def test_the_tui_reads_the_instance_named_for_as_long_as_it_runs(
     assert asked == [_BOX, _BOX]
 
 
+@pytest.mark.parametrize(
+    ("flags", "launcher"),
+    [
+        ([], "qbit_ops.tui.app.run_tui"),
+        (["--canvas"], "qbit_ops.tui.canvas.app.run_canvas"),
+    ],
+    ids=["current", "canvas"],
+)
+def test_a_tui_session_keeps_the_instance_it_started_with(
+    runner: CliRunner,
+    user_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    launcher: str,
+) -> None:
+    user_file.write_text(_TWO)
+    asked: list[QbitConfig] = []
+    monkeypatch.setattr(
+        app_services,
+        "_create_qbit_client",
+        lambda config, **_: asked.append(config),
+    )
+
+    def launch(*, client_factory: Callable[[], object], **_: object) -> None:
+        client_factory()
+        user_file.write_text(f"{_TWO}QBIT_DEFAULT_INSTANCE=box\n")
+        client_factory()
+
+    monkeypatch.setattr(launcher, launch)
+
+    result = runner.invoke(app, ["tui", *flags])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert asked == [_MAIN, _MAIN]
+
+
 def test_completion_follows_the_default_instance(user_file: Path) -> None:
     user_file.write_text(_TWO)
     command = _COMMANDS["connection", "check"]
