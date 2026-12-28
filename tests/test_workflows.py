@@ -12,10 +12,12 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from tests import conftest
 from tests.support import without_comments
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1289,8 +1291,78 @@ def test_ci_keeps_the_four_checks_the_ruleset_requires() -> None:
     """The ruleset of `main` names these jobs: one per supported Python."""
     check = _jobs(_read("ci.yml"))["check"]
 
-    assert "name: Check CI (Python ${{ matrix.python-version }})" in check
+    assert "name: Check CI (Python ${{ matrix.python-version }}, " in check
     assert '["3.12", "3.13", "3.14", "3.15"]' in check
+
+
+def test_the_jobs_that_share_the_suite_play_all_of_it() -> None:
+    """The gates, then every part of the tests: none is left out."""
+    check = _jobs(_read("ci.yml"))["check"]
+    listed = re.search(r"^        part: \[(.+)\]$", check, re.MULTILINE)
+    assert listed
+    gates, *parts = listed.group(1).split(", ")
+    total = len(parts)
+
+    assert gates == "gates"
+    assert parts == [f"tests {n}/{total}" for n in range(1, total + 1)]
+    assert (
+        "if: ${{ matrix.part == 'gates' }}\n        run: make ci-gates\n"
+        in check
+    )
+    assert "if: ${{ matrix.part != 'gates' }}\n" in check
+    assert 'run: make ci-tests TEST_SLICE="${PART#tests }"\n' in check
+
+
+def test_the_two_halves_of_make_ci_are_make_ci() -> None:
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+
+    def recipe(target: str) -> list[str]:
+        found = re.search(
+            rf"^{target}:.*\n((?:\t.+\n)+)", makefile, re.MULTILINE
+        )
+        assert found, target
+        return found.group(1).splitlines()
+
+    install, check, entrypoint = recipe("ci")
+    assert check == "\t@$(MAKE) check"
+    assert re.search(r"^check: \$\(CHECK_TARGETS\) test ##", makefile, re.M)
+    assert recipe("ci-gates") == [
+        install,
+        "\t@$(MAKE) $(CHECK_TARGETS)",
+        entrypoint,
+    ]
+    assert recipe("ci-tests") == [install, "\t@$(MAKE) test"]
+
+
+@pytest.mark.parametrize("total", [1, 2, 3])
+def test_the_parts_of_the_suite_make_the_whole_suite_once(
+    pytestconfig: pytest.Config, total: int
+) -> None:
+    suite = [f"test_{n}" for n in range(11)]
+    dropped: list[list[str]] = []
+    parts = []
+    for number in range(1, total + 1):
+        config: Any = SimpleNamespace(
+            getoption=lambda _, n=number: f"{n}/{total}",
+            hook=SimpleNamespace(
+                pytest_deselected=lambda items: dropped.append(items)
+            ),
+        )
+        kept: Any = list(suite)
+        conftest.pytest_collection_modifyitems(config, kept)
+        parts.append(kept)
+        assert sorted(kept + dropped[-1]) == sorted(suite)
+
+    assert sorted(t for part in parts for t in part) == sorted(suite)
+    assert max(map(len, parts)) - min(map(len, parts)) <= 1
+
+
+@pytest.mark.parametrize("wanted", ["0/2", "3/2"])
+def test_a_part_that_does_not_exist_is_refused(wanted: str) -> None:
+    config: Any = SimpleNamespace(getoption=lambda _: wanted)
+
+    with pytest.raises(pytest.UsageError, match="no such part"):
+        conftest.pytest_collection_modifyitems(config, [])
 
 
 def test_the_installer_check_runs_wherever_the_image_check_runs() -> None:
@@ -1451,7 +1523,8 @@ def test_ci_takes_gitleaks_from_the_image_the_makefile_pins(
     assert calls[0] == f"create zricethezav/gitleaks:{pin.group(1)}"
     tools = Path((tmp_path / "path").read_text().strip())
     assert (tools / "gitleaks").exists()
-    assert job.index("- name: Install gitleaks") < job.index("- name: Run CI")
+    shown = job.index("- name: Show that the gitleaks tests ran")
+    assert job.index("- name: Install gitleaks") < shown
 
 
 @pytest.mark.parametrize(
@@ -1785,9 +1858,10 @@ def test_the_gitleaks_steps_of_ci_cannot_be_switched_off(
     step = check.split(f"- name: {step_name}\n", 1)[1]
     step = step.split("      - name:", 1)[0]
 
-    assert not re.search(
-        r"^        (if|continue-on-error):", step, re.MULTILINE
-    )
+    # Off in the jobs that play the tests, and on wherever the gates run.
+    assert re.findall(r"^        (?:if|continue-on-error):.*$", step, re.M) == [
+        "        if: ${{ matrix.part == 'gates' }}"
+    ]
 
 
 def test_the_alert_request_is_bounded_and_follows_no_redirect(
