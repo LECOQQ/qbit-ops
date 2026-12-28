@@ -140,6 +140,8 @@ _SECTIONS = (
 class _Words(TextField):
     """A value typed, or one of those the library has, `←` `→`."""
 
+    hint = Hint("type", "Its Text")
+
     def __init__(self, line: _Line, choices: Sequence[str]) -> None:
         super().__init__(line.label, placeholder=_ANY)
         self.key = line.key

@@ -814,6 +814,18 @@ def test_the_footer_says_what_the_arrows_of_a_range_do() -> None:
     assert "←→" not in screen(shell).split("\n")[-1]
 
 
+def test_the_footer_says_a_free_field_takes_its_text() -> None:
+    shell, _ = _sorted_out()
+    shell.press_key("f")
+    assert "type Its Text" not in screen(shell)
+
+    shell.press_key("tab")
+
+    assert "type Its Text" in screen(shell)
+    _type(shell, "abc")
+    assert _page(shell).text == "abc"
+
+
 def test_a_field_with_known_values_shows_any_between_its_arrows() -> None:
     shell, _ = _sorted_out()
     shell.press_key("f")
