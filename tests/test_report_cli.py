@@ -220,6 +220,17 @@ def test_a_period_with_nothing_known_has_no_amount() -> None:
     assert payload["rows"] == []
 
 
+@pytest.mark.parametrize("view", [[], ["--calendar"], ["--by", "tracker"]])
+def test_the_table_opens_on_the_recorded_days(view: list[str]) -> None:
+    _record(*_session(TODAY, {1: 0}, {1: 7}))
+
+    result = _run(*view)
+
+    assert result.stdout.splitlines()[0] == (
+        "Recorded days: 1 of 1 (2026-06-20 to 2026-06-20)"
+    )
+
+
 def _unwrapped(text: str) -> str:
     return "".join(text.split())
 

@@ -1816,7 +1816,7 @@ def render_history_report(
         return
 
     print_line(
-        f"Recorded days:{report.days_known} of {len(report.days)} "
+        f"Recorded days: {report.days_known} of {len(report.days)} "
         f"({report.since} to {report.until})"
     )
     print_line(f"Sent: {_history_bytes(report.sent)}")
