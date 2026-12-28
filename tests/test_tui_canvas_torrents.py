@@ -718,6 +718,19 @@ def test_the_sheet_writes_the_search_and_cancel_gives_it_back() -> None:
     assert sorted(_listed(shell)) == [1, 2]
 
 
+def test_a_field_with_known_values_shows_any_between_its_arrows() -> None:
+    shell, _ = _sorted_out()
+    shell.press_key("f")
+
+    said = screen(shell)
+    assert "‹▏any ›" in said
+    assert "←→ Known Values" in said
+    assert "  any " in said
+
+    shell.press_key("right")
+    assert "‹ films▏ ›" in screen(shell)
+
+
 def test_the_sheet_takes_a_bound_and_clears_it() -> None:
     shell, _ = _sorted_out()
     shell.press_key("f")
