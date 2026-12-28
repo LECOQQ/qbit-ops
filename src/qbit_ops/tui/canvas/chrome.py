@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
 from qbit_ops.tui.canvas.colours import Colour, across, mix
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.palettes import Palette
+from qbit_ops.tui.state import ConnectionState, TuiState
 
 BOTH_TABS = "tab/shift tab"
 
 #: What gives way first in a footer too narrow: everyone knows the arrows,
 #: and the help keeps every key.
 _GIVE_WAY = ("↑↓", "↑↓←→", "q", BOTH_TABS, "+", "←→", "space")
+
+#: The states in which an instance gives nothing, said as the page says them.
+LOST: Mapping[ConnectionState, str] = {
+    ConnectionState.RECONNECTING: "No answer from qBittorrent",
+    ConnectionState.AUTH_FAILED: "Login refused",
+    ConnectionState.CONFIG_FAILED: "Not configured",
+    ConnectionState.HALTED: "Internal error",
+}
 
 
 class Hint(NamedTuple):
@@ -43,6 +53,23 @@ class Corner(NamedTuple):
     colour: Colour
 
 
+def health(state: TuiState | None, palette: Palette) -> tuple[str, Colour]:
+    """The sign of an instance and its colour. What waits in its library is
+    said by the pages: this is whether the instance itself works.
+
+    `None` or a first connection under way is not known yet.
+    """
+    if state is None:
+        return "○", palette.faint
+    if state.connection in LOST:
+        return "×", palette.error
+    if state.connection is ConnectionState.CONNECTING:
+        return "○", palette.faint
+    stats = state.instance_stats
+    reachable = stats is None or stats.connection_status == "connected"
+    return "●", palette.ok if reachable else palette.warning
+
+
 def draw_tabs(frame: Frame, titles: Sequence[str], current: int) -> list[int]:
     """The tabs and the line under them. Returns where each one starts, and
     where the last one ends."""
@@ -64,17 +91,22 @@ def draw_tabs(frame: Frame, titles: Sequence[str], current: int) -> list[int]:
     return [*starts, x]
 
 
-def draw_corner(frame: Frame, corner: Corner, after: int) -> None:
-    """The instance, at the far right, its health underlining its name."""
+def draw_corner(frame: Frame, corner: Corner, after: int) -> int:
+    """The instance, at the far right, after the key that changes it, its
+    health underlining its name. Returns where it starts."""
     palette = frame.palette
-    name = clipped(corner.name, max(1, frame.width - after - 8))
-    end = frame.width - 2
+    name = clipped(corner.name, max(1, frame.width - after - 10))
+    end = frame.width - 4
     start = end - width_of(name) - 2
+    left = start - 2
+    frame.write(left, 0, "o", palette.soft, bold=True)
     frame.write(start, 0, corner.sign, corner.colour, bold=True)
     frame.write(start + 2, 0, name, palette.text, bold=True)
+    frame.write(end + 1, 0, "▾", palette.soft)
     for column in range(start, end):
         part = 0.9 * (column - start + 1) / (end - start)
         frame.put(column, 1, "━", mix(palette.rule, corner.colour, part))
+    return left
 
 
 def draw_footer(

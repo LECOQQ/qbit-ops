@@ -642,6 +642,17 @@ def shell_host_contradicts(host: str) -> bool:
     return bool(exported) and _instance(exported) != _instance(host)
 
 
+@_one_pass()
+def contradicting_host_variable(name: str, host: str) -> str | None:
+    """The variable by which the shell names another server than `host` for
+    the instance `name`, `None` when it does not. No other reader of the
+    settings sees `name` as the selection meanwhile."""
+    with reading_instance(name):
+        if shell_host_contradicts(host):
+            return instance_host_variable()
+    return None
+
+
 def instance_host_variable() -> str:
     """The host variable of the instance read or being set up; `QBIT_HOST`
     when the instances cannot be told."""

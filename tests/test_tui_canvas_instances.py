@@ -3,21 +3,36 @@
 from __future__ import annotations
 
 import socket
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
+from textual import events
+from textual.pilot import Pilot
 
+from qbit_ops import config
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     CONNECTION_VARIABLES,
     get_user_env_file,
 )
 from qbit_ops.connecting import Current, Saved, Typed
+from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.stage import Instance
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
-from tests.canvas_library import library_client, screen, shell_on
+from qbit_ops.tui.state import ConnectionState, TuiController
+from tests.canvas_library import (
+    HOST,
+    library_client,
+    screen,
+    shell_on,
+    torrent,
+)
+from tests.support import FakeQbitClient
 from tests.test_qbit_client import _FakeQbit
 
 pytestmark = pytest.mark.tui
@@ -394,3 +409,309 @@ def test_a_saved_password_never_goes_to_another_address(
     assert "again" in screen(shell)
     assert not server.requests and not said
     assert "home.example" in target.read_text()
+
+
+def test_no_other_reader_sees_the_instance_that_is_being_compared(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waited: list[bool] = []
+    readers: list[threading.Thread] = []
+
+    def compare(host: str) -> bool:
+        reader = threading.Thread(target=config.listed_instances)
+        reader.start()
+        reader.join(0.2)
+        waited.append(reader.is_alive())
+        readers.append(reader)
+        return False
+
+    monkeypatch.setattr(config, "shell_host_contradicts", compare)
+
+    config.contradicting_host_variable("default", "http://127.0.0.1:1")
+
+    readers[0].join(5)
+    assert waited == [True] and not readers[0].is_alive()
+
+
+# -- the corner and its menu ---------------------------------------------------
+
+
+def _row(
+    name: str,
+    connection: ConnectionState | None = ConnectionState.CONNECTED,
+    *,
+    current: bool = False,
+) -> Instance:
+    """A configured instance, never asked when `connection` is None."""
+    if connection is None:
+        return Instance(name, "127.0.0.1:1", None, current)
+    state = TuiController(client_factory=library_client, host=HOST).state
+    state.connection = connection
+    return Instance(name, "127.0.0.1:1", state, current)
+
+
+def _listed_shell(*rows: Instance) -> tuple[Shell, list[str], list[None]]:
+    shown: list[str] = []
+    looked: list[None] = []
+    shell = shell_on(
+        library_client(),
+        instances=lambda: rows,
+        show_instance=shown.append,
+        look=lambda: looked.append(None),
+    )
+    return shell, shown, looked
+
+
+def _three() -> tuple[Instance, ...]:
+    return (
+        _row("home", current=True),
+        _row("attic", ConnectionState.RECONNECTING),
+        _row("cellar", None),
+    )
+
+
+def test_the_corner_of_a_lone_unnamed_instance_keeps_its_address() -> None:
+    shell, _shown, _looked = _listed_shell(_row("default", current=True))
+
+    top = screen(shell).split("\n")[0]
+
+    assert "default" not in top and "▾" in top
+
+
+def test_the_corner_names_the_instance_once_there_are_several() -> None:
+    shell, _shown, _looked = _listed_shell(*_three())
+
+    assert "home ▾" in screen(shell).split("\n")[0]
+
+
+@pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
+def test_the_menu_lists_every_instance_and_names_the_muted_one(
+    size: tuple[int, int],
+) -> None:
+    shell, _shown, looked = _listed_shell(*_three())
+
+    shell.press_key("o")
+    lines = screen(shell, *size).split("\n")
+
+    said = {
+        name: next(line for line in lines[1:] if f" {name}" in line)
+        for name in ("home", "attic", "cellar")
+    }
+    assert "✓" in said["home"] and "●" in said["home"]
+    assert "×" in said["attic"] and "no answer" in said["attic"]
+    assert "○" in said["cellar"] and "✓" not in said["cellar"]
+    for hint in ("Move", "Show", "Close"):
+        assert hint in lines[-1]
+    assert len(looked) == 1
+    assert all(len(line) <= size[0] for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("keys", "chosen"),
+    [
+        (("down", "enter"), ["attic"]),
+        (("up", "enter"), ["cellar"]),
+        (("tab", "tab", "shift+tab", "enter"), ["attic"]),
+        (("down", "escape"), []),
+    ],
+)
+def test_the_menu_shows_the_instance_under_its_cursor_and_no_other(
+    keys: tuple[str, ...], chosen: list[str]
+) -> None:
+    shell, shown, _looked = _listed_shell(*_three())
+    shell.press_key("o")
+
+    for key in keys:
+        shell.press_key(key)
+
+    assert shown == chosen
+    assert shell.stage.window is None and not shell.finished
+
+
+def test_q_still_quits_from_the_menu() -> None:
+    shell, shown, _looked = _listed_shell(*_three())
+    shell.press_key("o")
+
+    shell.press_key("q")
+
+    assert shell.finished and not shown
+
+
+def test_the_corner_opens_the_menu_and_a_row_shows_its_instance() -> None:
+    shell, shown, _looked = _listed_shell(*_three())
+    top = screen(shell).split("\n")[0]
+
+    shell.press(top.index("home ▾"), 0)
+    lines = screen(shell).split("\n")
+    row = next(number for number, line in enumerate(lines) if "attic" in line)
+    shell.press(lines[row].index("attic"), row)
+
+    assert shown == ["attic"]
+
+
+def test_the_help_says_how_to_reach_the_instances() -> None:
+    shell, _shown, _looked = _listed_shell(*_three())
+    shell.press_key("?")
+
+    said = screen(shell)
+
+    assert any(
+        "Instances" in line and " o " in line for line in said.split("\n")
+    )
+
+
+# -- in the application --------------------------------------------------------
+
+SIZE = (120, 36)
+
+
+@pytest.fixture
+def listed(target: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three instances listed, and nothing written outside the test."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    monkeypatch.setenv("QBIT_INSTANCES", "home,nas,attic")
+    for name in ("HOME", "NAS", "ATTIC"):
+        monkeypatch.setenv(f"QBIT_{name}_HOST", HOST)
+
+
+def _other_library() -> FakeQbitClient:
+    return library_client(
+        torrents=[
+            torrent(8, state="uploading", upspeed=10),
+            torrent(9, state="stalledUP"),
+        ]
+    )
+
+
+def _muted_library() -> FakeQbitClient:
+    client = library_client()
+
+    def silent(rid: str | int = 0) -> dict[str, Any]:
+        raise qbittorrentapi.APIConnectionError("refused")
+
+    client.sync_maindata = silent  # type: ignore[method-assign]
+    return client
+
+
+def _app(home: FakeQbitClient, nas: FakeQbitClient, **fields: Any) -> CanvasApp:
+    others = {"nas": nas, "attic": _muted_library()}
+    settings = {"refresh_interval": 60.0, "host": HOST, **fields}
+    return CanvasApp(
+        client_factory=lambda: home,
+        connect=lambda name: (lambda: others[name], HOST),
+        **settings,
+    )
+
+
+def _screen(app: CanvasApp) -> str:
+    return "\n".join(
+        app.canvas.render_line(row).text for row in range(app.size.height)
+    )
+
+
+async def _until(pilot: Pilot[None], reached: Callable[[], bool]) -> None:
+    for _ in range(300):
+        if reached():
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("never reached")
+
+
+async def _ready(app: CanvasApp, pilot: Pilot[None]) -> None:
+    await _until(pilot, lambda: app.instances.value is not None)
+    await _until(pilot, lambda: "home ▾" in _screen(app))
+
+
+async def _switch_to_nas(app: CanvasApp, pilot: Pilot[None]) -> None:
+    await pilot.press("o", "down", "enter")
+    assert app.instance == "nas"
+
+
+async def test_the_other_instances_are_read_only_while_the_menu_shows_them(
+    listed: None,
+) -> None:
+    home, nas = library_client(), _other_library()
+    app = _app(home, nas, refresh_interval=0.05)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.pause(0.2)
+        assert nas.sync_maindata_calls == 0
+
+        await pilot.press("o")
+        await _until(pilot, lambda: "● nas" in _screen(app))
+        await _until(pilot, lambda: "no answer" in _screen(app))
+        assert "● home" in _screen(app)
+
+        await pilot.press("escape")
+        await pilot.pause(0.2)
+        read, at = nas.sync_maindata_calls, home.sync_maindata_calls
+        await _until(pilot, lambda: home.sync_maindata_calls > at + 3)
+        assert nas.sync_maindata_calls == read
+
+
+async def test_another_instance_keeps_the_view_and_the_search(
+    listed: None,
+) -> None:
+    nas = _other_library()
+    app = _app(library_client(), nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("2", "/", "8", "enter")
+        await _until(pilot, lambda: "example-1.iso" not in _screen(app))
+
+        await _switch_to_nas(app, pilot)
+
+        await _until(pilot, lambda: "example-8.iso" in _screen(app))
+        assert app.shell.page.title == "Torrents"
+        await pilot.pause(0.4)
+        assert "example-9.iso" not in _screen(app)
+        assert "nas ▾" in _screen(app)
+
+
+async def test_an_addition_goes_to_the_instance_on_screen(
+    listed: None,
+) -> None:
+    home, nas = library_client(), _other_library()
+    app = _app(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await _switch_to_nas(app, pilot)
+        await _until(pilot, lambda: nas.sync_maindata_calls > 0)
+        magnet = f"magnet:?xt=urn:btih:{'ab' * 20}&dn=Demo"
+        app.canvas.post_message(events.Paste(magnet))
+        await _until(pilot, lambda: "Demo" in _screen(app))
+
+        await pilot.press("enter", "enter")
+        await _until(pilot, lambda: "Added Demo" in _screen(app))
+
+    assert [name for name, *_ in nas.calls].count("torrents_add") == 1
+    assert "torrents_add" not in [name for name, *_ in home.calls]
+
+
+async def test_what_was_sent_before_leaving_is_said_with_its_instance(
+    listed: None,
+) -> None:
+    home, nas = library_client(), _other_library()
+    answer, sent, add = threading.Event(), threading.Event(), home.torrents_add
+
+    def slow(**kwargs: Any) -> Any:
+        sent.set()
+        answer.wait(30)
+        return add(**kwargs)
+
+    home.torrents_add = slow  # type: ignore[method-assign]
+    app = _app(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        magnet = f"magnet:?xt=urn:btih:{'ab' * 20}&dn=Demo"
+        app.canvas.post_message(events.Paste(magnet))
+        await _until(pilot, lambda: "Demo" in _screen(app))
+        await pilot.press("enter", "enter")
+        await _until(pilot, sent.is_set)
+
+        await pilot.press("escape")
+        await _switch_to_nas(app, pilot)
+        answer.set()
+
+        await _until(pilot, lambda: "home: Added Demo" in _screen(app))
+    assert "torrents_add" not in [name for name, *_ in nas.calls]

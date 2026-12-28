@@ -132,6 +132,13 @@ class TorrentsPage(Page):
         self._text = ""
         self._search_at = float("inf")
 
+    def carry(self, previous: Page) -> None:
+        assert isinstance(previous, TorrentsPage)
+        self.order, self.reverse = previous.order, previous.reverse
+        self._view, self._text = previous._view, previous._text
+        # The search is held by the controller, which is another one.
+        self._search_at = self.stage.now
+
     # -- the list ------------------------------------------------------------
 
     def advance(self, dt: float) -> None:

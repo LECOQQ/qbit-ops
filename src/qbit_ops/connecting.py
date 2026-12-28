@@ -35,17 +35,15 @@ from qbit_ops.config import (
     check_instance_list,
     check_instance_save,
     collect_masking_sources,
+    contradicting_host_variable,
     forget_failed_password_commands,
     get_user_env_file,
-    instance_host_variable,
     keep_other_lines,
     load_instance_config,
     load_qbit_config,
     plan_instance_rename,
     plan_instance_save,
-    reading_instance,
     settings_for_a_try,
-    shell_host_contradicts,
 )
 
 _ADDRESS = re.compile(r"https?://[^/\s]+")
@@ -166,12 +164,13 @@ def try_typed(
     if typed.name is not None and typed.name != typed.previous:
         check_instance_save(typed.name, replacing=False)
     config = _build(typed)
-    with reading_instance(typed.previous or typed.name or "default"):
-        if shell_host_contradicts(config.host):
-            raise ConfigError(
-                f"{instance_host_variable()} is exported by this shell and "
-                "names another instance. Unset it, then start qbit-ops again."
-            )
+    name = typed.previous or typed.name or "default"
+    exported = contradicting_host_variable(name, config.host)
+    if exported:
+        raise ConfigError(
+            f"{exported} is exported by this shell and names another "
+            "instance. Unset it, then start qbit-ops again."
+        )
     caught: list[Exception] = []
     version: list[str] = []
 
