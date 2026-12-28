@@ -101,6 +101,7 @@ class Shell:
             HistoryPage(self.stage),
         )
         self.current = 0
+        self.page.shown = True
         self.finished = False
         #: Whether the last image was drawn. Nothing acts unseen.
         self._fits = True
@@ -311,7 +312,11 @@ class Shell:
     def _show(self, number: int) -> None:
         self.stage.close()
         self.page.leave()
+        self.page.shown = False
         self.current = number
+        self.page.shown = True
+        # What it left aside while hidden, before it is drawn.
+        self.page.advance(0)
 
     def press(self, x: int, y: int) -> None:
         """The button went down."""

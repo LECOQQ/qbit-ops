@@ -117,6 +117,8 @@ class Page:
     shows_peers: ClassVar[bool] = False
     #: While true, every key is a character for the page.
     typing: bool = False
+    #: Whether it is the tab on screen.
+    shown: bool = False
 
     def __init__(self, stage: Stage) -> None:
         self.stage = stage
