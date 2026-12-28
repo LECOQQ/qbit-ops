@@ -1092,3 +1092,94 @@ def test_the_commands_that_repair_the_list_still_run(
 
     assert listed.exit_code == changed.exit_code == ExitCode.SUCCESS
     assert "UNMISTAKABLE" not in listed.output + changed.output
+
+
+# A list that cannot be read is told by position: its text may be a secret.
+
+_LOGIN = "QBIT_HOST=http://main:1\nQBIT_USER=main-user\n"
+_BADLY_WRITTEN = {
+    "no final newline": _LOGIN
+    + "QBIT_INSTANCES=default,boxQBIT_BOX_PASSWORD=UNMISTAKABLE-pw",
+    "two on a line": "QBIT_INSTANCES=default,box QBIT_PASSWORD=UNMISTAKABLE"
+    "-pw\n" + _LOGIN,
+    "quote closed lower": 'QBIT_INSTANCES="default,box\n'
+    'QBIT_BOX_PASSWORD=UNMISTAKABLE-pw\nQBIT_BOX_USER=admin"\n' + _LOGIN,
+    "quote closed by a hash": 'QBIT_INSTANCES="default,box\n'
+    "QBIT_PASSWORD=UNMISTAKABLE-pw\n"
+    'QBIT_BOX_PASSWORD="#UNMISTAKABLE-hash"\n' + _LOGIN,
+}
+_ON_A_BAD_LIST = [
+    ["status"],
+    ["torrents", "list"],
+    ["torrents", "list", "--instance", "box"],
+    ["doctor", "--format", "json"],
+    ["connection", "list"],
+    ["connection", "default", "box", "--no-dry-run"],
+    ["connection", "rename", "box", "nas", "--no-dry-run"],
+    ["connection", "remove", "box", "--no-dry-run"],
+    ["init", "--instance", "box"],
+    ["init", "--force"],
+]
+
+
+def _everything(error: BaseException | None) -> str:
+    """The `repr` of `error` and of every exception behind it."""
+    if error is None:
+        return ""
+    behind = _everything(error.__cause__) + _everything(error.__context__)
+    return repr(error) + behind
+
+
+@pytest.mark.parametrize("command", _ON_A_BAD_LIST, ids=" ".join)
+@pytest.mark.parametrize("written", list(_BADLY_WRITTEN))
+def test_a_badly_written_list_is_told_by_position_only(
+    runner: CliRunner,
+    user_file: Path,
+    clients: list[QbitConfig],
+    wizard: list[str],
+    written: str,
+    command: list[str],
+) -> None:
+    user_file.write_text(_BADLY_WRITTEN[written])
+
+    result = runner.invoke(app, command)
+
+    said = result.output + result.stderr + _everything(result.exception)
+    assert result.exit_code != ExitCode.SUCCESS
+    assert "UNMISTAKABLE-pw" not in said and "UNMISTAKABLE-hash" not in said
+    assert "QBIT_INSTANCES, entry 2" in _said(result.output)
+    assert user_file.read_text() == _BADLY_WRITTEN[written]
+    assert clients == []
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        *_BADLY_WRITTEN.values(),
+        "QBIT_INSTANCES=unmistakable-pw,unmistakable-pw\n" + _LOGIN,
+        "QBIT_INSTANCES=unmistakable-pw_,unmistakable-pw-,"
+        "unmistakable-pw_\n" + _LOGIN,
+        'QBIT_INSTANCES=default,box\nQBIT_DEFAULT_INSTANCE="box\n'
+        'QBIT_PASSWORD=UNMISTAKABLE-pw"\n' + _LOGIN,
+    ],
+)
+def test_no_error_on_the_list_quotes_the_file(
+    user_file: Path, lines: str
+) -> None:
+    user_file.write_text(lines)
+
+    for read in (load_qbit_config, listed_instances, describe_instances):
+        with pytest.raises(ConfigError) as error:
+            read()
+        assert "unmistakable-pw" not in _everything(error.value).lower()
+
+
+def test_a_badly_exported_list_is_told_by_position_only(
+    user_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "default,UNMISTAKABLE-pw")
+
+    with pytest.raises(ConfigError, match="entry 2") as error:
+        load_qbit_config()
+
+    assert "UNMISTAKABLE" not in _everything(error.value)

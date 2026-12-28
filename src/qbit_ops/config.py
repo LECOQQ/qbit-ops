@@ -882,12 +882,16 @@ def validate_new_instance_name(name: str) -> str:
     return name
 
 
-def _check_together(names: tuple[str, ...]) -> None:
-    """Refuse two names that would be read from the same variables."""
+def _check_together(names: tuple[str, ...], typed: str) -> None:
+    """Refuse `names` when two of them would be read from the same variables,
+    which the one `typed` on the command line brought about."""
     try:
         declared_instances({INSTANCES_VARIABLE: ",".join(names)})
-    except InvalidInputError as error:
-        raise ConfigError(str(error)) from None
+    except InvalidInputError:
+        raise ConfigError(
+            f"The name {typed!r} reads the same variables as another "
+            "instance; names must be unique."
+        ) from None
 
 
 def _rewrite(text: str, keys: dict[str, str | None]) -> str:
@@ -964,7 +968,7 @@ def _instance_to_save(name: str, replacing: bool) -> _Editable:
             f"{file.path} already holds the instance {name!r}."
         )
     if name not in file.names:
-        _check_together((*file.names, name))
+        _check_together((*file.names, name), name)
     return file
 
 
@@ -1018,8 +1022,8 @@ def plan_instance_rename(old: str, new: str) -> InstanceEdit:
     if new in file.names:
         raise ConfigError(f"There is already an instance {new!r}.")
     names = tuple(new if name == old else name for name in file.names)
-    _check_together(names)
-    source = instance_variables(old, file.values).every
+    _check_together(names, new)
+    source =instance_variables(old, file.values).every
     target = instance_variables(new, {INSTANCES_VARIABLE: new}).every
     taken = (*target, *instance_variables(new, file.values).every)
     if new == DEFAULT_INSTANCE_NAME:
