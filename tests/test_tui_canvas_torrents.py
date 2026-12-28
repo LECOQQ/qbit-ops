@@ -800,6 +800,20 @@ def test_the_line_under_the_open_section_takes_the_two_colours() -> None:
     ]
 
 
+def test_the_footer_says_what_the_arrows_of_a_range_do() -> None:
+    shell, _ = _sorted_out()
+    shell.press_key("f")
+    shell.press_key("tab")
+    shell.press_key("tab")
+
+    assert "←→ Other Bound" in screen(shell)
+
+    # "Wasted" has one bound only: the arrows have nowhere to go.
+    for _field in range(5):
+        shell.press_key("down")
+    assert "←→" not in screen(shell).split("\n")[-1]
+
+
 def test_a_field_with_known_values_shows_any_between_its_arrows() -> None:
     shell, _ = _sorted_out()
     shell.press_key("f")
