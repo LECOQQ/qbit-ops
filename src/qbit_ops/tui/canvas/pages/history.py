@@ -16,7 +16,7 @@ from qbit_core.features.history import (
     RecordedHistory,
 )
 from qbit_ops.history_store import Visit
-from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of, wrapped
 from qbit_ops.tui.canvas.listing import (
@@ -259,7 +259,7 @@ class HistoryPage(Page):
         hints = [
             Hint("↑↓", "Move"),
             Hint("←→", "Day"),
-            Hint("tab/shift tab", "View"),
+            Hint(BOTH_TABS, "View"),
         ]
         fact = self._current
         if fact is not None and fact.target:
