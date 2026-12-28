@@ -110,7 +110,6 @@ def _holds(
         ("state:stalled", True),
         ("state:downloading", False),
         ("-state:stalled", False),
-        ("state:nonsense", False),
         ("size:>1GiB", True),
         ("size:<1GiB", False),
         ("size:>1GiB size:<10GiB", True),
@@ -337,6 +336,28 @@ def test_an_unknown_value_answers_no_bound(
     torrent = _torrent(**missing)
 
     assert not _holds(text, torrent)
+
+
+@pytest.mark.parametrize(
+    ("text", "ignored"),
+    [
+        ("state:nonsense", ("state:nonsense",)),
+        ("state:seeding,stalld", ("state:stalld",)),
+        ("-state:nonsense", ("-state:nonsense",)),
+        ("-state:stalled,unregistered", ("-state:unregistered",)),
+        ("state:stalled,unregistered", ()),
+    ],
+)
+def test_a_state_that_does_not_exist_is_said(
+    text: str, ignored: tuple[str, ...]
+) -> None:
+    assert _read(text).ignored == ignored
+
+
+def test_a_state_that_does_not_exist_never_widens_the_list() -> None:
+    query = _read("state:nonsense")
+
+    assert not query.matches(_torrent(), has_host=None, unregistered=False)
 
 
 @pytest.mark.parametrize(

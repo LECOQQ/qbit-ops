@@ -223,12 +223,30 @@ def parse_query(
             read = _read(token, known, now, tracker_host, prefixed)
             if read:
                 filters.append(read)
+                if token.key == "state":
+                    ignored.extend(_unknown_states(token))
             elif token.key == "tracker":
                 # An address may hold a passkey: it is never said back.
                 ignored.append(f"{'-' if token.excluded else ''}tracker:…")
             else:
                 ignored.append(token.text)
     return Query(tuple(words), tuple(filters), tuple(ignored), tuple(prefixed))
+
+
+def _unknown_states(token: Token) -> list[str]:
+    """The part of a state filter that names no state, to be said."""
+    values = split_values(token.value)
+    if token.excluded:
+        groups = get_args(TorrentStateGroup)
+        unknown = [one for one in values if one.casefold() not in groups]
+    else:
+        unknown = [
+            one
+            for one in values
+            if not any(state.startswith(one.casefold()) for state in STATES)
+        ]
+    sign = "-" if token.excluded else ""
+    return [sign + written("state", *unknown)] if unknown else []
 
 
 def _read(
