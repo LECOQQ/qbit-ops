@@ -1605,6 +1605,7 @@ _UNREAD_LISTS = {
     "quoted name": "'QBIT_INSTANCES' box,default",
     "the default one": '  export  QBIT_DEFAULT_INSTANCE="box',
     "no value": "QBIT_INSTANCES",
+    "no value, the default one": "QBIT_DEFAULT_INSTANCE",
     "colon": "QBIT_INSTANCES:box,default",
 }
 _BOX_LINES = (
