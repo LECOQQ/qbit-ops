@@ -7,12 +7,16 @@ the canvas reads them.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from qbittorrentapi import APIConnectionError
 
-from qbit_ops.history_store import HistoryWrite, history_path
+from qbit_core.features.history import RecordedHistory
+from qbit_ops.history_store import HistoryWrite, history_path, load_history
 from qbit_ops.tui.state import TuiController
 from tests.support import FakeQbitClient, make_torrent
 
@@ -170,6 +174,63 @@ def test_what_the_trackers_say_reaches_the_history(own_state: Path) -> None:
     history = controller.state.history.value
     assert history is not None and history.state is not None
     assert history.state.unregistered == {_TORRENTS[0]["hash"]}
+
+
+def _record(controller: TuiController, later: float = 0.0) -> datetime:
+    """One refresh that answers, recorded `later` seconds after it."""
+    result = controller.collect_refresh()
+    controller.apply_refresh_success(result)
+    at = result.status.generated_at + timedelta(seconds=later)
+    result = replace(result, status=replace(result.status, generated_at=at))
+    controller.apply_recorded(controller.history_job(result)())
+    return at
+
+
+def _listed(history: RecordedHistory | None) -> set[str]:
+    assert history is not None and history.state is not None
+    return set(history.state.counters)
+
+
+def test_the_history_follows_the_address_the_tui_reconnects_to(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    former = FakeQbitClient(torrents=_TORRENTS[:1])
+    other = FakeQbitClient(torrents=_TORRENTS[1:])
+    monkeypatch.setattr(other, "host", "http://y", raising=False)
+    clients = [former, other]
+    controller = TuiController(client_factory=lambda: clients.pop(0), host=HOST)
+    _record(controller)
+    # Held back by the recorder: less than a minute after the write.
+    last = _record(controller, later=5)
+
+    controller.apply_refresh_failure(APIConnectionError("down"))
+    _record(controller, later=10)
+    controller.close_history()
+
+    hashes = [torrent["hash"] for torrent in _TORRENTS]
+    old = load_history(history_path(HOST))
+    assert _listed(old) == set(hashes[:1])
+    assert old.state is not None
+    assert old.state.seen_at == int(last.timestamp())
+    assert _listed(load_history(history_path("http://y"))) == set(hashes[1:])
+    assert _listed(controller.state.history.value) == set(hashes[1:])
+    assert _listed(controller.collect_history()[0].value) == set(hashes[1:])
+
+
+def test_what_the_trackers_said_is_dropped_by_a_failed_refresh(
+    own_state: Path,
+) -> None:
+    client = _with_trackers(_REFUSED, _WORKING)
+    controller = _controller(client)
+    controller.apply_refresh_success(controller.collect_refresh())
+    controller.apply_trackers(controller.collect_trackers())
+
+    controller.apply_refresh_failure(APIConnectionError("down"))
+    _record(controller)
+
+    history = controller.state.history.value
+    assert history is not None and history.state is not None
+    assert history.state.unregistered == frozenset()
 
 
 def test_a_new_configuration_drops_everything_read_of_the_former(
