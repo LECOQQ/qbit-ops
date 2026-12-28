@@ -2813,3 +2813,65 @@ def test_doctor_says_each_settings_line_it_ignores(
     at = checks.index(check)
     assert set(sections[: at + 1]) == {"configuration"}
     assert "configuration" not in sections[at + 1 :]
+
+
+# --- a settings file that cannot even be looked at -------------------------
+
+
+def _out_of_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reach: str
+) -> Path:
+    """Leave the trusted env file where even `stat` fails; return the folder
+    to open again."""
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=False
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    if reach == "name-too-long":
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(tmp_path / ("n" * 300)))
+        return tmp_path
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("root enters every folder")
+    target = user_file
+    if reach == "named-in-closed-folder":
+        target = tmp_path / "closed" / "named.env"
+        monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(target))
+    _write_env_file(target)
+    target.parent.chmod(0o000)
+    return target.parent
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX modes")
+@pytest.mark.parametrize(
+    "reach", ["closed-folder", "named-in-closed-folder", "name-too-long"]
+)
+@pytest.mark.parametrize(
+    ("arguments", "code"),
+    [
+        (["doctor"], 2),
+        (["doctor", "--format", "json"], 2),
+        (["connection", "list"], 4),
+        (["connection", "list", "--format", "json"], 4),
+        (["status", "--instance", "box"], 4),
+        (["status", "--instance", "all"], 4),
+    ],
+    ids=lambda value: " ".join(value) if isinstance(value, list) else "",
+)
+def test_a_file_out_of_reach_is_a_configuration_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+    code: int,
+    reach: str,
+) -> None:
+    folder = _out_of_reach(tmp_path, monkeypatch, reach)
+
+    try:
+        result = CliRunner().invoke(app, arguments)
+    finally:
+        folder.chmod(0o700)
+
+    # 4 and not 70 or a trace; `doctor` reports it as its failed check.
+    assert result.exit_code == code, result.output
+    if arguments[0] == "doctor":
+        assert "CFG001" in result.stdout

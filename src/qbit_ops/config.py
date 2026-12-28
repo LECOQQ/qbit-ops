@@ -650,7 +650,7 @@ def instance_host_variable() -> str:
     """The host variable of the instance read or being set up; `QBIT_HOST`
     when the instances cannot be told."""
     with suppress(ConfigError, OSError):
-        if not trusted_env_file().is_fifo():
+        if not _trusted_is_pipe():
             return _chosen(_trusted_listing())[1].host
     return HOST_VARIABLE
 
@@ -674,7 +674,7 @@ def select_instances(value: str) -> None:
     given twice, or a list that cannot be read.
     """
     global _selected, _selected_is_new, _several
-    if trusted_env_file().is_fifo():
+    if _trusted_is_pipe():
         raise ConfigError(
             f"{trusted_env_file()} is a pipe, which gives its content once: "
             "it serves one instance at a time."
@@ -714,7 +714,7 @@ def named_instance() -> str | None:
     """The instance a command reads, by name, once the configuration lists
     instances; `None` without a list, or when it cannot be told."""
     with suppress(ConfigError, OSError):
-        if not trusted_env_file().is_fifo():
+        if not _trusted_is_pipe():
             listing = _trusted_listing()
             if declared_instances(listing):
                 return _selected or default_instance(listing)
@@ -825,7 +825,7 @@ def check_selected_instance() -> None:
     A pipe gives its content once: it is left to the load, which raises the
     same.
     """
-    if _selected is None or trusted_env_file().is_fifo():
+    if _selected is None or _trusted_is_pipe():
         return
     names, _ = listed_instances()
     _require_listed(_selected, names)
@@ -863,7 +863,7 @@ def _port_reads(host: str) -> bool:
 def describe_instances() -> tuple[InstanceSummary, ...]:
     """Every instance, with what a command reading it would use."""
     global _selected, _selected_is_new
-    if trusted_env_file().is_fifo():
+    if _trusted_is_pipe():
         raise ConfigError(
             f"{trusted_env_file()} is a pipe, which gives its content once: "
             "its instances cannot be listed."
@@ -1819,7 +1819,7 @@ def describe_ignored_lines() -> tuple[IgnoredLine, ...]:
     a name in a badly written file can be half of a secret.
     """
     # A pipe gives its content once, to the command that connects.
-    if trusted_env_file().is_fifo():
+    if _trusted_is_pipe():
         return ()
     resolution = _resolve()
     files = _read_files()
@@ -2157,6 +2157,14 @@ def _file_mode(env_file: Path) -> int:
         return env_file.stat().st_mode
     except (FileNotFoundError, NotADirectoryError):
         return 0
+
+
+def _trusted_is_pipe() -> bool:
+    """Whether the trusted env file is a pipe. One that cannot even be looked
+    at raises `ConfigError`, as one that cannot be read."""
+    env_file = trusted_env_file()
+    with _readable(env_file):
+        return stat.S_ISFIFO(_file_mode(env_file))
 
 
 def _file_text(env_file: Path) -> str:
