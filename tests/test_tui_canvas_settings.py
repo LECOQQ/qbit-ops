@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 from qbit_ops.cli.app import app
 from qbit_ops.history_store import history_path
 from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.pages.overview_data import short_paths
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
@@ -143,6 +144,16 @@ def test_the_message_line_stays_clear_of_the_disks() -> None:
         ("D:\\Torrents\\Films", "E:\\Torrents\\Films"),
         ("/data", "/data"),
         ("",),
+        # Two cells to a character.
+        ("/data", "/data/映画映画映画映画A", "/data/映画映画映画映画B"),
+        ("/mnt/甲/映画映画映画映画", "/mnt/乙/映画映画映画映画"),
+        ("/映画映画A映画映画", "/映画映画B映画映画"),
+        ("映" * 40 + "a", "映" * 40 + "b"),
+        # A mark takes no cell, and none is drawn.
+        ("/data/cafe\u0301-films-a", "/data/cafe\u0301-films-b"),
+        ("/data/e\u0301", "/data/e\u0300"),
+        ("/data/" + "e\u0301" * 20 + "/a", "/data/" + "e\u0301" * 20 + "/b"),
+        ("/data/films", "/data/films\u200b"),
     ],
 )
 @pytest.mark.parametrize("room", [8, 12, 26])
@@ -151,9 +162,41 @@ def test_a_cut_path_keeps_what_tells_it_apart(
 ) -> None:
     labels = short_paths(paths, room)
 
+    drawn = ["".join(filter(width_of, label)) for label in labels]
     assert len(labels) == len(paths)
-    assert len(set(labels)) == len(set(paths))
-    assert all(len(label) <= room for label in labels)
+    assert len(set(drawn)) == len(set(paths))
+    assert all(width_of(label) <= room for label in labels)
+
+
+def test_a_path_that_fits_in_cells_is_not_cut() -> None:
+    path = "/" + "e\u0301" * 11
+
+    (label,) = short_paths((path,), 12)
+
+    assert "…" not in label and width_of(label) == 12
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("/data", "/data/映画映画映画映画A", "/data/映画映画映画映画B"),
+        ("/data", "/data/e\u0301", "/data/e\u0300"),
+    ],
+    ids=["wide", "marked"],
+)
+def test_the_disks_read_apart_beside_their_free_space(
+    paths: tuple[str, ...],
+) -> None:
+    shell = _disks_shell({path: TIB for path in paths})
+
+    frame = shell.draw(120, 36)
+    lines = ["".join(cell.glyph for cell in row[-28:-2]) for row in frame.rows]
+    disks = [line for line in lines if line.endswith("TiB free")]
+
+    assert len(disks) == len(paths)
+    assert len(set(disks)) == len(paths)
+    # A space between the name and its free space: none goes under it.
+    assert all(line.removesuffix("1.0 TiB free")[-1] == " " for line in disks)
 
 
 # -- Settings ----------------------------------------------------------------

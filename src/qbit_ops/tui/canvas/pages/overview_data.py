@@ -11,7 +11,7 @@ from qbit_core.features.space import DiskFreeSpace
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, plural
-from qbit_ops.tui.canvas.frame import clipped
+from qbit_ops.tui.canvas.frame import clipped, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import seconds_left, seeds_of
 from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.formatting import visible
@@ -206,6 +206,21 @@ def _disks(
     return (Disk("Main disk", instance.free_space_bytes),)
 
 
+def _first(path: str, cells: int) -> str:
+    """The longest start of `path` within `cells`."""
+    for number, character in enumerate(path):
+        cells -= width_of(character)
+        if cells < 0:
+            return path[:number]
+    return path
+
+
+def _last(path: str, cells: int) -> str:
+    """The longest end of `path` within `cells`."""
+    end = path[max(0, len(path) - cells) :]
+    return _first(end[::-1], cells)[::-1]
+
+
 @lru_cache(maxsize=64)
 def short_paths(paths: tuple[str, ...], room: int) -> tuple[str, ...]:
     """`paths` in `room` cells, no two different ones reading alike.
@@ -214,21 +229,26 @@ def short_paths(paths: tuple[str, ...], room: int) -> tuple[str, ...]:
     they differ. Paths no single cut tells apart are numbered.
     """
     distinct = len(set(paths))
+    # The frame draws no character that takes no cell.
+    paths = tuple("".join(filter(width_of, path)) for path in paths)
     longest = max(map(len, paths), default=0)
 
+    def whole(path: str) -> bool:
+        return len(path) <= room and width_of(path) <= room
+
     def cut(path: str, head: int) -> str:
-        if len(path) <= room:
+        if whole(path):
             return path
-        tail = room - 1 - head
-        return f"{path[:head]}…{path[len(path) - tail :]}"
+        start = _first(path, head)
+        return f"{start}…{_last(path, room - 1 - width_of(start))}"
 
     def middle(path: str, start: int) -> str:
-        if len(path) <= room:
+        if whole(path):
             return path
-        start = min(start, len(path) - room + 1)
-        if start == len(path) - room + 1:
-            return f"…{path[start:]}"
-        return f"…{path[start : start + room - 2]}…"
+        end = _last(path, room - 1)
+        if start >= len(path) - len(end):
+            return f"…{end}"
+        return f"…{_first(path[start : start + room], room - 2)}…"
 
     for shape, choices in ((cut, range(room)), (middle, range(1, longest))):
         for choice in choices:
