@@ -26,6 +26,7 @@ from qbit_core.features.trackers import (
     TrackerRemovalPlan,
     TrackerReplacementPlan,
     check_passkey_pair,
+    has_tracker_host,
     tracker_host_or_none,
 )
 from qbit_core.features.undo import is_recordable_tracker
@@ -423,7 +424,7 @@ class AddressSheet(_TrackerSheet):
         if not _names_a_host(value):
             command = _CHOOSING[self._kind]
             return f"This host cannot be shown: use {command}."
-        if tracker_host_or_none(probe) == self._tracker.identity:
+        if has_tracker_host([probe], self._tracker.identity):
             return "Choose another tracker: they already announce to this one."
         return ""
 

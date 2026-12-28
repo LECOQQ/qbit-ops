@@ -104,7 +104,6 @@ from qbit_core.features.trackers import (
     plan_tracker_removal,
     plan_tracker_replacement,
     sanitize_tracker_text,
-    tracker_host_or_none,
 )
 from qbit_core.features.undo import irreversible_reason
 from qbit_core.qbit.client import (
@@ -1978,13 +1977,14 @@ class TuiController:
             everywhere = _plan_tracker_change(inspection, change)
             assert isinstance(everywhere, PasskeyReplacementPlan)
             hosts = {
-                tracker_host_or_none(url)
+                both[0]
                 for one in everywhere.changes
                 # An old address is removed where the new one is there.
                 for url in (
                     *(old for old, _ in one.stale_urls),
                     *one.remove_urls,
                 )
+                if (both := compared_and_shown_host(url))
             }
             elsewhere = len(hosts - {change.tracker})
             inspection = _announcing_to(inspection, change.tracker)
@@ -2356,8 +2356,9 @@ def _announcing_to(inspection: Inspection, host: str) -> Inspection:
                 raw_trackers=tuple(
                     entry
                     for entry in one.raw_trackers
-                    if tracker_host_or_none(get_field_as_string(entry, "url"))
-                    == host
+                    if has_tracker_host(
+                        [get_field_as_string(entry, "url")], host
+                    )
                 ),
             )
             for one in inspection.torrents
