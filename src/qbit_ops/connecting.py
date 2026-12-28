@@ -235,7 +235,7 @@ def try_typed(
         attempts.append(try_connection(config, client_factory=factory))
 
     try:
-        with hold(going), settings_for_a_try(config.host):
+        with hold(going), settings_for_a_try(config.host, name):
             _aside(sign_in, going)
     except TimeoutError:
         return Tried(
