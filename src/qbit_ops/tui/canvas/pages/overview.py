@@ -157,6 +157,8 @@ class OverviewPage(Page):
 
     def _rank_countries(self) -> None:
         countries, chosen = self._flow.countries, self._camera.country
+        if not self.stage.peers_by_country:
+            countries = {}  # the globe's arcs still fade: none is chosen
         if chosen is not None and chosen not in countries:
             self._camera.choose(chosen := None)
         ranked = sorted(
@@ -263,6 +265,7 @@ class OverviewPage(Page):
         layout, palette = self._layout, frame.palette
         top, end = layout.countries_top, 2 + layout.left
         if not self.stage.peers_by_country:
+            frame.write(2, top, "Countries are off", palette.faint)
             return
         flows = [
             self._flow.countries[code]
@@ -545,8 +548,10 @@ class OverviewPage(Page):
         camera = self._camera
         inside = self._line is not None
         away = camera.country or camera.by_hand or inside
+        # With no country to choose, the arrows only move in the right column.
+        arrows = inside or self.stage.peers_by_country
         return (
-            Hint("↑↓", "Move" if inside else "Country"),
+            *([Hint("↑↓", "Move" if inside else "Country")] if arrows else ()),
             Hint("←→", "Turn"),
             Hint(BOTH_TABS, "Section"),
             *([Hint("enter", "Open")] if inside else ()),
