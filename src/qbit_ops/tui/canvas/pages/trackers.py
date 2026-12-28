@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
+from operator import is_
 
 from qbit_core.shared.parsers import format_byte_rate
 from qbit_core.shared.torrent_states import TorrentSnapshot
@@ -26,18 +27,44 @@ from qbit_ops.tui.canvas.pages.trackers_data import (
     ORDERS,
     VIEWS,
     Condition,
+    Mark,
+    Marks,
     Order,
     Sums,
     Tracker,
     arranged,
+    fit_marks,
+    marked,
+    seeding_time,
     signed_size,
+    size,
     trackers_of,
+    verdict,
 )
+from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.strokes import figure, wave
+from qbit_ops.tui.canvas.window import Value, draw_box
 from qbit_ops.tui.formatting import visible
 
 _QUIET_RATE = 1024**2
+#: Columns the legend takes on the left of the marks.
+_LEGEND = 28
+
+
+#: How many torrents of each kind, and their grid.
+type _Laid = tuple[list[tuple[Mark, int]], Marks]
+
+
+def _mark_inks(palette: Palette) -> dict[str, Colour]:
+    return {
+        "error": palette.error,
+        "warning": palette.warning,
+        "upload": palette.upload[1],
+        "download": palette.download[1],
+        "faint": mix(palette.background, palette.faint, 0.75),
+        "line": mix(palette.background, palette.faint, 0.6),
+    }
 
 
 @dataclass(frozen=True)
@@ -146,6 +173,10 @@ class TrackersPage(Page):
         self._torrents: dict[str, TorrentSnapshot] = {}
         self._listing = Listing()
         self._sums = Sums()
+        #: The marks last laid out, from what, and in what room.
+        self._marks: (
+            tuple[tuple[object, object], tuple[int, int], _Laid] | None
+        ) = None
 
     # -- the list ------------------------------------------------------------
 
@@ -238,8 +269,11 @@ class TrackersPage(Page):
             fade_end(frame, listing, 5, frame.width)
         end = 5 + step * rows + 1
         draw_position(frame, listing, end, frame.width)
-        if self.current is None:
+        current = self.current
+        if current is None:
             self._draw_no_line(frame)
+        else:
+            self._draw_detail(frame, current, end + 2)
         return zones
 
     def _draw_nothing(self, frame: Frame) -> None:
@@ -364,6 +398,150 @@ class TrackersPage(Page):
         glow = min(1.0, 0.45 + 0.8 * strength(rate, 9 * 1024**2))
         said = rounded(format_byte_rate(int(rate)).replace("iB/s", ""))
         figure(frame, columns.rate_end, y, said, mix(faint, ramp[1], glow))
+
+    # -- the tracker under the cursor ----------------------------------------
+
+    def _draw_detail(self, frame: Frame, tracker: Tracker, y: int) -> None:
+        """What happens and what to do, the figures and the torrents, then
+        the flow."""
+        palette = frame.palette
+        sign, phrase, advice = verdict(tracker)
+        frame.write(2, y, tracker.name, palette.text, bold=True)
+        x = 2
+        if sign:
+            ink = palette.warning
+            if tracker.condition is Condition.SILENT:
+                ink = palette.error
+            x = frame.write(x, y + 1, sign, ink, bold=True) + 1
+        frame.write(x, y + 1, phrase, palette.text if sign else palette.soft)
+        frame.write(x, y + 2, advice, palette.faint)
+        # Two boxes of one height, then the wave in what is left.
+        lines = max(5, min(10, (frame.height - 11 - y) // 3))
+        top = y + 5
+        if top + lines + 2 > frame.height - 2:
+            return
+        left = 36 + min(10, (frame.width - 120) // 6)
+        self._draw_figures(frame, tracker, top, left, lines)
+        self._draw_marks(frame, tracker, top, 4 + left, lines)
+        self._draw_wave(frame, tracker, top + lines + 2)
+
+    def _draw_figures(
+        self,
+        frame: Frame,
+        tracker: Tracker,
+        top: int,
+        width: int,
+        lines: int,
+    ) -> None:
+        palette, figures = frame.palette, tracker.figures
+        frame.write(3, top - 1, "Details", palette.faint)
+        draw_box(frame, 2, top, width, lines, palette.line)
+        alone = counted(figures.exclusive_torrent_count)
+        seeded = seeding_time(figures.seeding_time_total_seconds)
+        for row, value in enumerate(
+            (
+                Value("Only on This Tracker", alone),
+                Value("Size", size(figures.total_size_bytes)),
+                Value("Sent", size(figures.uploaded_bytes), palette.upload[1]),
+                Value(
+                    "Received",
+                    size(figures.downloaded_bytes),
+                    palette.download[1],
+                ),
+                Value("Total Seeding Time", seeded),
+            ),
+            start=top + 1,
+        ):
+            value.draw(frame, 5, row, width - 6)
+
+    def _draw_marks(
+        self,
+        frame: Frame,
+        tracker: Tracker,
+        top: int,
+        x: int,
+        lines: int,
+    ) -> None:
+        palette = frame.palette
+        width = frame.width - 2 - x
+        frame.write(x + 1, top - 1, "Torrents", palette.faint)
+        draw_box(frame, x, top, width, lines, palette.line)
+        grid, room = x + _LEGEND, width - _LEGEND - 3
+        if room < 2:
+            return
+        counts, marks = self._laid(tracker, room, lines)
+        said = "One mark per torrent"
+        if marks.per_mark > 1:
+            said = f"One mark for {counted(marks.per_mark)} torrents"
+        frame.write(grid, top - 1, said, palette.faint)
+        inks = _mark_inks(palette)
+        for row, (mark, count) in enumerate(counts, start=top + 1):
+            frame.write(x + 3, row, mark.sign, inks[mark.ink], bold=True)
+            frame.write(x + 5, row, mark.title, palette.soft)
+            frame.write_right(x + 24, row, counted(count), palette.text)
+        shown = marks.cells[: marks.columns * lines]
+        for number, (glyph, mark, moved) in enumerate(shown):
+            ink = inks[mark.ink]
+            if moved:
+                glow = 0.55 + 0.45 * strength(moved, 9 * 1024**2)
+                ink = mix(palette.faint, ink, glow)
+            row, column = divmod(number, marks.columns)
+            frame.write(grid + marks.step * column, top + 1 + row, glyph, ink)
+
+    def _laid(self, tracker: Tracker, width: int, lines: int) -> _Laid:
+        """Sorting a large library is done once per reading, not per image."""
+        source, fitted = (tracker, self._torrents), (width, lines)
+        if self._marks is not None:
+            held, held_fitted, laid = self._marks
+            if all(map(is_, held, source)) and held_fitted == fitted:
+                return laid
+        kinds = marked(tracker, self._torrents)
+        laid = (
+            [(mark, len(torrents)) for mark, torrents in kinds],
+            fit_marks(kinds, width, lines),
+        )
+        self._marks = source, fitted, laid
+        return laid
+
+    def _draw_wave(self, frame: Frame, tracker: Tracker, y: int) -> None:
+        """What is sent above the axis, what is received under it."""
+        palette = frame.palette
+        height = min(14, frame.height - 4 - y)
+        if height < 1:
+            return
+        x = frame.write(3, y, "Flow", palette.faint) + 3
+        width = frame.width - 4
+        trail = self._sums.of(tracker.identity)[-2 * width :]
+        sent = max((up for up, _ in trail), default=0.0)
+        received = max((down for _, down in trail), default=0.0)
+        if max(sent, received) < 1:
+            frame.write(x, y, "Nothing is moving", palette.soft)
+            for column in range(2, 2 + width):
+                frame.put(column, y + height, "─", palette.line)
+            return
+        up, down = self._sums.now(tracker.identity)
+        for arrow, ramp, rate, peak in (
+            ("↑", palette.upload, up, sent),
+            ("↓", palette.download, down, received),
+        ):
+            if peak >= 1:
+                said = f"{arrow} {format_byte_rate(int(rate))}"
+                x = frame.write(x, y, said, ramp[1], bold=True) + 3
+        said = f"Peak {format_byte_rate(int(max(sent, received)))}"
+        frame.write_right(frame.width - 3, y, said, palette.faint)
+        below = 0
+        if received >= 1:
+            below = height if sent < 1 else max(1, height // 3)
+        wave(
+            frame,
+            2,
+            y + 1,
+            width,
+            trail,
+            above=height - below,
+            below=below,
+            floor=_QUIET_RATE,
+        )
 
     # -- keys ----------------------------------------------------------------
 

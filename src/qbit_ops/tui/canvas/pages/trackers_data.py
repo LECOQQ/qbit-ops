@@ -269,6 +269,57 @@ def marked(
     ]
 
 
+#: Torrents a cell holds, columns it takes, and the braille dots it fills:
+#: a sign each while there is room, then dots.
+_DENSITIES: tuple[tuple[int, int, tuple[int, ...]], ...] = (
+    (1, 2, ()),
+    (2, 1, (1, 4)),
+    (4, 1, (1, 16, 4, 128)),
+    (8, 1, (1, 8, 2, 16, 4, 32, 64, 128)),
+)
+
+
+class Marks(NamedTuple):
+    """The torrents of a tracker as a grid of cells, `step` columns each."""
+
+    #: Torrents one sign, or one dot, stands for.
+    per_mark: int
+    columns: int
+    step: int
+    #: Glyph, kind, and what its torrents move.
+    cells: list[tuple[str, Mark, int]]
+
+
+def fit_marks(
+    kinds: Sequence[tuple[Mark, Sequence[TorrentSnapshot]]],
+    width: int,
+    lines: int,
+) -> Marks:
+    """Each kind starts on a new cell: a cell has one colour."""
+    for each, step, dots in _DENSITIES:
+        columns = width // step
+        needed = sum(-(-len(torrents) // each) for _, torrents in kinds)
+        if needed <= columns * lines:
+            per_mark = 1
+            break
+    else:
+        total = sum(len(torrents) for _, torrents in kinds)
+        room = max(1, width * lines - len(kinds))
+        per_mark = -(-total // (each * room))
+    cells = []
+    for mark, torrents in kinds:
+        size = each * per_mark
+        for start in range(0, len(torrents), size):
+            held = torrents[start : start + size]
+            glyph = mark.sign
+            if dots:
+                filled = -(-len(held) // per_mark)
+                glyph = chr(0x2800 + sum(dots[:filled]))
+            moved = sum(t.download_rate or t.upload_rate for t in held)
+            cells.append((glyph, mark, moved))
+    return Marks(per_mark, columns, step, cells)
+
+
 class Sums:
     """The rates of each tracker's torrents, added up, reading by reading."""
 
