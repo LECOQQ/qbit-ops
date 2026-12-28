@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -425,13 +427,13 @@ def test_a_write_that_fails_waits_the_minute_too(
     elif failure == "unreadable":
         path.mkdir()
     attempts: list[LibraryReading] = []
-    apply = history_store._apply
+    apply = history_store.HistoryRecorder._apply
 
-    def counted(where: Path, reading: LibraryReading, **options: Any) -> Any:
+    def counted(recorder: HistoryRecorder, reading: LibraryReading) -> Any:
         attempts.append(reading)
-        return apply(where, reading, **options)
+        return apply(recorder, reading)
 
-    monkeypatch.setattr(history_store, "_apply", counted)
+    monkeypatch.setattr(history_store.HistoryRecorder, "_apply", counted)
     recorder = _recorder()
     held = history_store._locked(path.with_suffix(".lock"))
     if failure == "locked":
@@ -672,3 +674,273 @@ def test_picking_a_theme_keeps_the_settings_that_cannot_be_read() -> None:
 
     assert not save_tui_preferences(TuiPreferences("Dusk"))
     assert path.read_text() == text
+
+
+#: Written by the code that knew no journal.
+BEFORE_JOURNAL = (
+    Path(__file__).parent / "fixtures" / "history_without_journal.json"
+)
+
+
+def _journal() -> Path:
+    return history_path(HOST).with_suffix(".journal")
+
+
+def _sent(path: Path) -> int:
+    history = load_history(path)
+    return sum(
+        bucket.sent
+        for bucket in (*history.days.values(), *history.away.values())
+    )
+
+
+def _see(recorder: HistoryRecorder, minute: int) -> None:
+    """A reading `minute` after noon, the torrent having sent ten a minute."""
+    recorder.observe(
+        _read(NOON + timedelta(minutes=minute), _torrent(uploaded=10 * minute))
+    )
+
+
+def test_a_file_written_before_the_journal_is_read_without_loss() -> None:
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True)
+    before = BEFORE_JOURNAL.read_text()
+    path.write_text(before)
+
+    history = load_history(path)
+
+    assert json.loads(history_store._encode(history)) == json.loads(before)
+    sent = _sent(path)
+    recorder = _recorder(keep=None)
+    for minute, uploaded in ((6, 1900), (7, 1950)):
+        recorder.observe(
+            _read(NOON + timedelta(minutes=minute), _torrent(uploaded=uploaded))
+        )
+    after = load_history(path)
+    assert _sent(path) == sent + 150
+    assert history.months == after.months
+    assert history.events == after.events[: len(history.events)]
+    assert history.days.keys() == after.days.keys()
+    assert history.away == after.away
+
+
+def test_a_write_adds_a_line_and_leaves_the_file_as_it_is() -> None:
+    path = history_path(HOST)
+    recorder = _recorder()
+    _see(recorder, 0)
+    whole = path.read_bytes()
+
+    for minute in (1, 2, 3):
+        _see(recorder, minute)
+
+    assert path.read_bytes() == whole
+    assert _journal().read_bytes().count(b"\n") == 3
+    assert _journal().stat().st_mode & 0o777 == 0o600
+    assert load_history(path) == recorder.history
+    assert _sent(path) == 30
+
+
+def _eventful_readings() -> list[LibraryReading]:
+    """Arrivals, a removal, silences, a relabel and a stretch with nothing
+    read, over two days.
+    """
+
+    def at(minute: int, *items: Any, **facts: Any) -> LibraryReading:
+        when = NOON + timedelta(minutes=minute)
+        listing = list(items) if items != (None,) else None
+        unregistered = facts.pop("unregistered", None)
+        reading = library_reading(listing, at=when, **facts)
+        if unregistered is None:
+            return reading
+        return replace(reading, unregistered=frozenset(unregistered))
+
+    new = int((NOON + timedelta(minutes=2)).timestamp())
+    return [
+        at(0, _torrent(1), _torrent(2)),
+        at(
+            1,
+            _torrent(1, uploaded=5),
+            _torrent(2, downloaded=7),
+            tracker_answers={"one.example": False},
+        ),
+        at(3, None),
+        at(
+            4,
+            _torrent(1, uploaded=9, category="films", tags="a"),
+            _torrent(3, uploaded=4, added_on=new),
+            tracker_answers={"one.example": True},
+            unregistered=[f"{1:040x}"],
+        ),
+        at(5, _torrent(1, uploaded=20), _torrent(3, uploaded=6)),
+        at(60 * 24, _torrent(1, uploaded=70), _torrent(3, uploaded=16)),
+        at(60 * 24 + 1, _torrent(1, uploaded=75), _torrent(3, uploaded=18)),
+        at(60 * 24 + 2, _torrent(1, uploaded=90), _torrent(2)),
+    ]
+
+
+def test_the_journal_says_what_whole_writes_would_have() -> None:
+    journaled = _recorder()
+    whole = HistoryRecorder(
+        history_path("http://other.example"), zone=PARIS, keep="1year"
+    )
+
+    for reading in _eventful_readings():
+        journaled.observe(reading)
+        # A recorder that has written nothing yet writes the file whole.
+        whole = HistoryRecorder(whole.path, zone=PARIS)
+        whole.observe(reading)
+
+        assert load_history(journaled.path) == load_history(whole.path)
+        assert journaled.history == load_history(journaled.path)
+
+    assert _journal().read_bytes()
+    assert not whole.path.with_suffix(".journal").exists()
+
+
+def test_a_history_already_shown_is_not_changed_by_the_next_write() -> None:
+    recorder = _recorder()
+    _see(recorder, 0)
+    _see(recorder, 1)
+    shown = recorder.history
+    assert shown is not None
+    said = history_store._encode(shown)
+
+    _see(recorder, 2)
+    _see(recorder, 3)
+
+    assert history_store._encode(shown) == said
+
+
+@pytest.mark.parametrize("cut", [1, 2, 40, 200])
+@pytest.mark.parametrize("next_session", [False, True])
+def test_a_line_cut_off_loses_only_what_it_said(
+    cut: int, next_session: bool
+) -> None:
+    path = history_path(HOST)
+    recorder = _recorder()
+    for minute in (0, 1, 2, 3):
+        _see(recorder, minute)
+    os.truncate(_journal(), _journal().stat().st_size - cut)
+
+    # One byte short is the end of line alone: the line still reads.
+    assert _sent(path) == (30 if cut == 1 else 20)
+
+    if next_session:
+        recorder = _recorder()
+    _see(recorder, 4)
+    _see(recorder, 5)
+
+    assert recorder.outcome is HistoryWrite.WRITTEN
+    assert _sent(path) == 50
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        b"not json",
+        b"\xff\xfe",
+        b"[]",
+        b"null",
+        b'"of"',
+        b"[" * 100_000,
+        b'{"of": MARK}',
+        b'{"of": MARK, "gone": [], "state": null}',
+        b'{"of": MARK, "gone": "x", "measured": null}',
+        b'{"of": MARK, "gone": [], "measured": null, "transfers": 3}',
+        b'{"of": MARK, "gone": [], "measured": [1, 2, 3]}',
+    ],
+    ids=lambda line: line[:40].decode("ascii", "replace"),
+)
+def test_a_line_that_cannot_be_read_is_skipped(line: bytes) -> None:
+    path = history_path(HOST)
+    recorder = _recorder()
+    _see(recorder, 0)
+    _see(recorder, 1)
+    mark = json.dumps(json.loads(path.read_text())["journal"]).encode()
+    with _journal().open("ab") as journal:
+        journal.write(line.replace(b"MARK", mark) + b"\n")
+
+    _see(recorder, 2)
+
+    assert recorder.outcome is HistoryWrite.WRITTEN
+    assert _sent(path) == 20
+
+
+def test_a_journal_left_by_an_older_file_is_not_counted_again() -> None:
+    path = history_path(HOST)
+    recorder = _recorder()
+    for minute in (0, 1, 2):
+        _see(recorder, minute)
+    left = _journal().read_bytes()
+    _see(_recorder(), 3)
+    assert not _journal().exists()
+
+    # As a write cut off between the file and its journal leaves it.
+    _journal().write_bytes(left)
+
+    assert _sent(path) == 30
+
+
+def test_two_recorders_taking_turns_count_each_amount_once() -> None:
+    path = history_path(HOST)
+    first, second = _recorder(), _recorder()
+
+    for minute, recorder in enumerate(
+        (first, first, second, second, first, second, first)
+    ):
+        _see(recorder, minute)
+        assert load_history(path) == recorder.history
+
+    assert _sent(path) == 60
+
+
+def test_a_full_journal_is_written_into_the_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(history_store, "JOURNAL_BYTES", 2000)
+    path = history_path(HOST)
+    recorder = _recorder()
+    files: set[int] = set()
+
+    for minute in range(20):
+        _see(recorder, minute)
+        files.add(path.stat().st_ino)
+        assert history_store._size(_journal()) <= 2000
+
+    assert len(files) > 1
+    assert _sent(path) == 190
+
+
+def test_the_file_and_its_journal_hold_within_the_size_limit() -> None:
+    limit = 20_000
+    recorder = _recorder(max_bytes=limit)
+    _every_day(recorder, 60, 20)
+    path = history_path(HOST)
+
+    for minute in range(2, 40):
+        recorder.observe(
+            _read(
+                NOON + timedelta(days=59, minutes=minute),
+                *(
+                    _torrent(number, uploaded=5900 + minute)
+                    for number in range(20)
+                ),
+            )
+        )
+        assert path.stat().st_size + history_store._size(_journal()) <= limit
+
+
+def test_a_journal_that_cannot_be_read_is_not_written_over() -> None:
+    path = history_path(HOST)
+    _see(_recorder(), 0)
+    whole = path.read_bytes()
+    _journal().mkdir()
+
+    recorder = _recorder()
+    _see(recorder, 1)
+
+    assert recorder.outcome is HistoryWrite.UNREADABLE
+    assert path.read_bytes() == whole
+    with pytest.raises(HistoryFileError) as found:
+        load_history(path)
+    assert found.value.reason == "unreadable"
