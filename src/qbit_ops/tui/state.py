@@ -106,6 +106,7 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
     tracker_host_or_none,
 )
+from qbit_core.features.undo import irreversible_reason
 from qbit_core.qbit.client import (
     failure_text,
     is_refused_login,
@@ -140,6 +141,7 @@ from qbit_ops.app_services import (
 )
 from qbit_ops.changes_store import (
     JournalEntry,
+    foretold,
     instance_key,
     record_and_apply,
 )
@@ -818,6 +820,8 @@ class FreshTrackerPlan:
     #: Other trackers that hold the old passkey too: a change asked from
     #: one tracker leaves them.
     elsewhere: int = 0
+    #: What undo will not give back, as the commands say it.
+    notes: tuple[str, ...] = field(default=(), repr=False)
 
     def says_the_same(self, other: FreshTrackerPlan) -> bool:
         """Whether both would write the same, to the same torrents."""
@@ -1989,7 +1993,15 @@ class TuiController:
             bare = sum(
                 announced[one.hash] <= set(one.urls) for one in plan.changes
             )
-        return FreshTrackerPlan(plan, self._client_identity, bare, elsewhere)
+        notes: tuple[str, ...] = ()
+        if plan.changes:
+            operation = _TRACKER_OPERATIONS[type(plan)]
+            lasting = irreversible_reason(operation)
+            before = (lasting,) if lasting else ()
+            notes = (*before, *foretold(operation, plan))
+        return FreshTrackerPlan(
+            plan, self._client_identity, bare, elsewhere, notes
+        )
 
     def apply_tracker_plan(
         self,
@@ -2022,12 +2034,11 @@ class TuiController:
                 self._reread_library = True
                 self.trackers_owed = True
                 self.state.journal_failure = None
-                operation, apply = _tracker_apply(client, fresh.plan)
                 sent = record_and_apply(
                     client,
-                    operation,
+                    _TRACKER_OPERATIONS[type(fresh.plan)],
                     fresh.plan,
-                    apply,
+                    _tracker_apply(client, fresh.plan),
                     warn=self._keep_journal_failure,
                     still_wanted=still_wanted,
                 )
@@ -2373,27 +2384,26 @@ def _plan_tracker_change(
     )
 
 
-def _tracker_apply(
-    client: QbitClient, plan: TrackerPlan
-) -> tuple[MutationOperation, Callable[[], None]]:
-    """The operation the journal knows `plan` by, and how it is written."""
+#: The operation the journal and the commands know a tracker plan by.
+_TRACKER_OPERATIONS: dict[type[TrackerPlan], MutationOperation] = {
+    TrackerReplacementPlan: MutationOperation.TRACKERS_REPLACE,
+    TrackerAdditionPlan: MutationOperation.TRACKERS_ADD_IF_PRESENT,
+    TrackerRemovalPlan: MutationOperation.TRACKERS_REMOVE,
+    PasskeyReplacementPlan: MutationOperation.TRACKERS_REPLACE_PASSKEY,
+}
+
+
+def _tracker_apply(client: QbitClient, plan: TrackerPlan) -> Callable[[], None]:
+    """How `plan` is written."""
     match plan:
         case TrackerReplacementPlan():
-            return MutationOperation.TRACKERS_REPLACE, partial(
-                apply_tracker_replacement, client, plan
-            )
+            return partial(apply_tracker_replacement, client, plan)
         case TrackerAdditionPlan():
-            return MutationOperation.TRACKERS_ADD_IF_PRESENT, partial(
-                apply_tracker_addition, client, plan
-            )
+            return partial(apply_tracker_addition, client, plan)
         case TrackerRemovalPlan():
-            return MutationOperation.TRACKERS_REMOVE, partial(
-                apply_tracker_removal, client, plan
-            )
+            return partial(apply_tracker_removal, client, plan)
         case PasskeyReplacementPlan():
-            return MutationOperation.TRACKERS_REPLACE_PASSKEY, partial(
-                apply_tracker_passkey_replacement, client, plan
-            )
+            return partial(apply_tracker_passkey_replacement, client, plan)
     assert_never(plan)
 
 

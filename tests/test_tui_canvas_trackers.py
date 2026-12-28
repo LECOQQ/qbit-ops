@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -10,7 +11,11 @@ from typing import Any
 import pytest
 import qbittorrentapi
 
+from qbit_core.features.undo import foretold_notes, irreversible_reason
+from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate
+from qbit_ops import changes_store
+from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
@@ -912,6 +917,104 @@ def test_a_passkey_the_tracker_does_not_hold_changes_nothing() -> None:
 
     assert "No address of charlie.example holds the old key" in text
     assert client.edited_trackers == []
+
+
+def _in_window(shell: Shell) -> str:
+    """The words of the open window, its wrapped lines joined."""
+    lines = screen(shell).splitlines()
+    assert shell.stage.window is not None
+    zones = shell.stage.window.zones
+    left = min(zone.left for zone in zones)
+    right = max(zone.right for zone in zones)
+    inside = " ".join(line[left:right] for line in lines)
+    return " ".join(re.sub("[│╭╮╰╯─]", " ", inside).split())
+
+
+_BRAVO_KEYED = ((f"{BRAVO}/{OLD_KEY}", _FAILING),)
+
+
+@pytest.mark.parametrize(
+    ("library", "steps", "operation"),
+    [
+        (
+            _BRAVO_KEYED,
+            [(("r",), NEW)],
+            MutationOperation.TRACKERS_REPLACE,
+        ),
+        (
+            _LIBRARY,
+            [(("a", "s"), f"{NEW}/{OLD_KEY}")],
+            MutationOperation.TRACKERS_ADD_IF_PRESENT,
+        ),
+        (
+            _BRAVO_KEYED,
+            [(("a", "d"), "")],
+            MutationOperation.TRACKERS_REMOVE,
+        ),
+        (
+            _BRAVO_KEYED,
+            [(("a", "k"), OLD_KEY), (("down",), NEW_KEY)],
+            MutationOperation.TRACKERS_REPLACE_PASSKEY,
+        ),
+    ],
+    ids=["replace", "add", "remove", "passkey"],
+)
+def test_a_preview_says_what_undo_will_not_give_back(
+    library: tuple[tuple[str, dict[str, Any]], ...],
+    steps: list[tuple[tuple[str, ...], str]],
+    operation: MutationOperation,
+) -> None:
+    shell = shell_with(client_of(library))
+    for keys, paste in steps:
+        _ask(shell, *keys, paste=paste)
+
+    window: Any = shell.stage.window
+    plan = window._change.shown.plan
+    lasting = irreversible_reason(operation)
+    foretold = foretold_notes(operation, plan)
+    notes = (lasting,) if lasting else foretold
+
+    assert notes
+    said = _in_window(shell)
+    assert [note for note in notes if note not in said] == []
+
+
+@pytest.mark.parametrize(
+    ("keys", "paste"),
+    [(("r",), NEW), (("a", "d"), "")],
+    ids=["replace", "remove"],
+)
+def test_a_preview_says_a_change_may_be_too_large_to_record(
+    monkeypatch: pytest.MonkeyPatch, keys: tuple[str, ...], paste: str
+) -> None:
+    monkeypatch.setattr(changes_store, "MAX_ENTRY_BYTES", 1)
+    shell = shell_with(client_of())
+
+    _ask(shell, *keys, paste=paste)
+
+    assert changes_store.MAY_BE_TOO_LARGE in _in_window(shell)
+
+
+_TWO_PATHS = ((BRAVO, _FAILING), ("https://bravo.example/other", _FAILING))
+
+
+@pytest.mark.parametrize(
+    ("keys", "operation"),
+    [
+        (("r",), MutationOperation.TRACKERS_REPLACE),
+        (("a", "s"), MutationOperation.TRACKERS_ADD_IF_PRESENT),
+    ],
+    ids=["replace", "add"],
+)
+def test_an_ambiguous_address_sends_to_the_command_that_takes_it(
+    keys: tuple[str, ...], operation: MutationOperation
+) -> None:
+    shell = shell_with(client_of(_TWO_PATHS))
+
+    _ask(shell, *keys, paste=NEW)
+
+    said = _in_window(shell)
+    assert f"{CLI_COMMAND_PATH[operation]} --source-index" in said
 
 
 #: A part of a name shorter than a key is a name like another: only a
