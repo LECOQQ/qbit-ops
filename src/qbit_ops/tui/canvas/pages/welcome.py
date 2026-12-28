@@ -9,12 +9,16 @@ from qbit_ops.tui.canvas.camera import Camera
 from qbit_ops.tui.canvas.chrome import Zone
 from qbit_ops.tui.canvas.colours import eased
 from qbit_ops.tui.canvas.frame import Frame
-from qbit_ops.tui.canvas.globe import STEP, Sphere
+from qbit_ops.tui.canvas.globe import STEP, Glow, Sphere
 from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import draw_name
 
 _FADE = 0.6
-_ARRIVED = 2.0
+#: Lit one after the other on this screen only, without a colour: no traffic
+#: is known yet.
+_COUNTRIES = "FR NL DE US CA SE GB ES BE CH PL BR JP AU MA".split()
+_LIGHTS_AT, _APART, _LIGHTING = 1.9, 0.13, 0.9
+_ARRIVED = _LIGHTS_AT + _APART * (len(_COUNTRIES) - 1) + _LIGHTING
 
 
 class WelcomePage(Page):
@@ -46,11 +50,18 @@ class WelcomePage(Page):
             self._sphere = Sphere(radius, frame.width, inside + 8, load_atlas())
         assert self._sphere is not None
         age = 60.0 if self.stage.calm else self._age
+        glows = {
+            code: Glow(
+                reveal=eased((age - _LIGHTS_AT - _APART * turn) / _LIGHTING),
+                traffic=0.0,
+            )
+            for turn, code in enumerate(_COUNTRIES)
+        }
         self._sphere.draw(
             frame,
             self._camera.latitude,
             self._camera.longitude,
-            {},
+            glows,
             daylight=round(12 * eased((age - 0.1) / 1.6)) / 12,
         )
         draw_name(frame, 2, 3, age)

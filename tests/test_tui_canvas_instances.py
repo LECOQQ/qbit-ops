@@ -24,6 +24,7 @@ from qbit_ops.config import (
 )
 from qbit_ops.connecting import Current, Saved, Typed
 from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance, run_now
 from qbit_ops.tui.canvas.windows import instances
@@ -37,6 +38,7 @@ from tests.canvas_library import (
     screen,
     shell_on,
     torrent,
+    wait,
 )
 from tests.support import FakeQbitClient
 from tests.test_password_command import SECRET, FakeCommand
@@ -159,6 +161,35 @@ def test_the_first_sheet_leaves_the_welcome_lit_behind_it(
     alone = shell.draw(120, 36).rows[:12]
 
     assert [row[:30] for row in behind] == [row[:30] for row in alone]
+
+
+def test_the_welcome_lights_its_countries_without_a_colour(
+    target: Path,
+) -> None:
+    shell, _said = _welcome()
+    wait(shell, 8)
+
+    frame = shell.draw(120, 36)
+
+    palette, page = frame.palette, shell.welcome
+    assert page is not None and page._sphere is not None
+    white = {
+        mix(palette.background, palette.peer, 0.55 + 0.45 * step / 20)
+        for step in range(21)
+    }
+    listed = set("FR NL DE US CA SE GB ES BE CH PL BR JP AU MA".split())
+    seen: set[str] = set()
+    for row, cells in enumerate(frame.rows):
+        for column, cell in enumerate(cells):
+            if cell.ink not in white:
+                continue
+            here = page._sphere.countries_at(
+                column, row, page._camera.latitude, page._camera.longitude
+            )
+            if "\u2800" <= cell.glyph <= "\u28ff" and here:
+                assert listed & set(here), (column, row, here)
+                seen.update(listed & set(here))
+    assert {"FR", "US"} <= seen
 
 
 def test_leaving_the_welcome_quits_and_writes_nothing(target: Path) -> None:
