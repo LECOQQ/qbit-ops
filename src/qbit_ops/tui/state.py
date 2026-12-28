@@ -45,6 +45,8 @@ from qbit_core.features.peers import (
 )
 from qbit_core.features.shared_files import (
     DeleteFilesReport,
+    SharedFiles,
+    judge_delete_files,
     judge_delete_files_lent,
     judgement_basis,
 )
@@ -1971,6 +1973,17 @@ class TuiController:
         """
         with self._remote_operation() as client:
             return read_torrent_trackers(client, torrent_hash)
+
+    def collect_torrent_detail(
+        self, torrent_hash: str
+    ) -> tuple[list[dict[str, Any]], tuple[SharedFiles, ...]]:
+        """One torrent's trackers, safe to show, and whether other
+        torrents use its files. Blocking, no state mutation."""
+        listed = self._raw_torrents
+        with self._remote_operation() as client:
+            trackers = read_torrent_trackers(client, torrent_hash)
+            files = judge_delete_files(client, listed, (torrent_hash,))
+        return get_safe_tracker_details(trackers), files.shared
 
     def apply_tracker_details_success(
         self,

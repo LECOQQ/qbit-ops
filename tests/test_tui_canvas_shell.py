@@ -186,6 +186,7 @@ _SPELLED = {
         "",
         "2 down",
         "2 space",
+        "2 down enter z z",
         "2 s",
         "2 / e down",
         "+",
