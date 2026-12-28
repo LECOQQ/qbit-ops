@@ -504,12 +504,20 @@ def test_the_trim_keeps_the_entry_just_written(
     pause_one(live())
     older = read_journal()[0].id
     monkeypatch.setattr(changes_store, "MAX_JOURNAL_BYTES", 10)
+    while_applying: list[changes_store.JournalEntry] = []
 
-    pause_one(live())
+    # A process killed during the change leaves what is on disk then.
+    record_and_apply(
+        live(),
+        MutationOperation.TORRENTS_ADD,
+        type("Plan", (), {"sources": ("one",)})(),
+        lambda: while_applying.extend(read_journal()),
+        warn=pytest.fail,
+    )
 
-    (kept,) = read_journal()
+    (kept,) = while_applying
     assert kept.id != older
-    assert kept.record is not None
+    assert kept.state == "applying"
 
 
 def test_an_oversized_change_is_recorded_without_its_torrents(
