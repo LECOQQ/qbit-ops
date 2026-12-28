@@ -1833,6 +1833,9 @@ class TuiController:
                     or plan_undo(client, record) != fresh.plan
                 ):
                     return UndoOutcome(changed=True)
+                # The reading took time: it may have been given up meanwhile.
+                if not still_wanted():
+                    return None
                 record_and_apply(
                     client,
                     MutationOperation.UNDO,

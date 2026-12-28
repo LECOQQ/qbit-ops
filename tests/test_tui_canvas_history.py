@@ -613,15 +613,40 @@ def test_a_refused_undo_is_said_and_read_again_before_a_second_try() -> None:
 
 
 @pytest.mark.usefixtures("journal")
-def test_a_window_closed_while_sending_leaves_it_unsent() -> None:
-    later = Later()
-    client, shell = _with_a_change(run=later)
+@pytest.mark.parametrize(
+    ("leaves", "when"),
+    [
+        ("esc", "before the call"),
+        ("esc", "during the reading"),
+        ("quit", "during the reading"),
+    ],
+)
+def test_an_undo_given_up_before_it_is_sent_stays_unsent(
+    leaves: str, when: str
+) -> None:
+    later, quitting = Later(), list[str]()
+    client, shell = _with_a_change(run=later, leaving=lambda: bool(quitting))
     shell.press_key("u")
     wait(shell, 0.2)
     later.end()
     shell.press_key("enter")
 
-    shell.press_key("escape")
+    def leave() -> None:
+        if leaves == "quit":
+            quitting.append(leaves)
+        else:
+            shell.press_key("escape")
+
+    if when == "before the call":
+        leave()
+    else:
+        read = client.torrents_info
+
+        def leave_and_read(**kwargs: Any) -> Any:
+            leave()
+            return read(**kwargs)
+
+        client.torrents_info = leave_and_read  # type: ignore[method-assign]
     later.end()
 
     assert client.set_categories == []
