@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+__all__ = ["AT_SIGN", "split_host"]
+
 # The schemes the library reads at the head of an address. It reads no
 # other: in "x://y" the host it would reach is "x".
 _SCHEME = re.compile(r"\Ahttps?://", re.IGNORECASE)

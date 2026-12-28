@@ -195,6 +195,9 @@ _FROZEN_SURFACE: dict[str, str] = {
         is_request_refused is_unreadable_answer UNREADABLE_ANSWER_MESSAGE
         UNENCODABLE_VALUE_MESSAGE send_once is_error_answer went_unanswered
     """,
+    "qbit_core.qbit.address": """
+        AT_SIGN split_host
+    """,
     "qbit_core.qbit.fields": """
         get_active_tracker_urls get_field_as_int get_field_as_string
         get_field_as_tag_list get_optional_int get_transfer_rates
