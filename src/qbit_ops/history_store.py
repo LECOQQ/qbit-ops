@@ -22,7 +22,7 @@ import hashlib
 import json
 import os
 import secrets
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
@@ -457,6 +457,7 @@ def _fork(history: RecordedHistory, step: Step) -> RecordedHistory:
         days=dict(history.days),
         away=dict(history.away),
         names=dict(history.names),
+        labels=dict(history.labels),
         events=list(history.events),
     )
     if step.day is not None:
@@ -728,6 +729,12 @@ def _encode(history: RecordedHistory, mark: str | None = None) -> str:
         named.update(bucket.torrents)
     for amounts in history.months.values():
         named.update(amounts)
+    carried = {
+        key: labels.setdefault(label, len(labels))
+        for key, label in history.labels.items()
+        if key in named
+    }
+    names = {key: name for key, name in history.names.items() if key in named}
     state = history.state
     return json.dumps(
         {
@@ -736,18 +743,26 @@ def _encode(history: RecordedHistory, mark: str | None = None) -> str:
             "away": away,
             "months": history.months,
             "labels": list(labels),
-            "names": {
-                key: name for key, name in history.names.items() if key in named
-            },
+            "names": names,
             "events": [list(astuple(event)) for event in history.events],
-            "state": None if state is None else _state_shape(state),
+            "state": None if state is None else _state_shape(state, names),
         }
+        | ({"carried": carried} if carried else {})
         | ({} if mark is None else {"journal": mark}),
         separators=(",", ":"),
     )
 
 
-def _state_shape(state: RecorderState) -> dict[str, Any]:
+def _state_shape(
+    state: RecorderState, names: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """`names` are those written beside the state, not repeated in it."""
+    written = names or {}
+    titles = {
+        key: c.name
+        for key, c in state.counters.items()
+        if c.name != written.get(key, "")
+    }
     return {
         "seen_at": state.seen_at,
         "counted_at": state.counted_at,
@@ -761,7 +776,7 @@ def _state_shape(state: RecorderState) -> dict[str, Any]:
         "unregistered": sorted(state.unregistered),
         "silence": state.silence and astuple(state.silence),
         "newest_added": state.newest_added,
-    }
+    } | ({"titles": titles} if titles else {})
 
 
 def _decode(found: Any) -> RecordedHistory:
@@ -782,8 +797,9 @@ def _decode(found: Any) -> RecordedHistory:
             torrents=_amounts(torrents),
         )
 
+    names = {key: _text(name) for key, name in found["names"].items()}
     saved = found["state"]
-    state = None if saved is None else _decode_state(saved)
+    state = None if saved is None else _decode_state(saved, names)
     return RecordedHistory(
         state=state,
         days={
@@ -801,12 +817,20 @@ def _decode(found: Any) -> RecordedHistory:
             _month(key): _amounts(amounts)
             for key, amounts in found["months"].items()
         },
-        names={key: _text(name) for key, name in found["names"].items()},
+        names=names,
+        labels={
+            key: labels[_number(index)]
+            for key, index in found.get("carried", {}).items()
+        },
         events=[_event(*event) for event in found["events"]],
     )
 
 
-def _decode_state(saved: Any) -> RecorderState:
+def _decode_state(
+    saved: Any, names: Mapping[str, str] | None = None
+) -> RecorderState:
+    written = names or {}
+    titles = saved.get("titles", {})
     return RecorderState(
         seen_at=_moment(saved["seen_at"]),
         counted_at=(
@@ -820,6 +844,7 @@ def _decode_state(saved: Any) -> RecorderState:
                 _optional(down),
                 _optional(added),
                 _texts(trackers),
+                _text(titles.get(key, written.get(key, ""))),
             )
             for key, (up, down, added, trackers) in saved["counters"].items()
         },
