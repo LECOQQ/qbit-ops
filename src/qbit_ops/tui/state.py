@@ -1980,7 +1980,11 @@ class TuiController:
             hosts = {
                 tracker_host_or_none(url)
                 for one in everywhere.changes
-                for url, _ in one.stale_urls
+                # An old address is removed where the new one is there.
+                for url in (
+                    *(old for old, _ in one.stale_urls),
+                    *one.remove_urls,
+                )
             }
             elsewhere = len(hosts - {change.tracker})
             inspection = _announcing_to(inspection, change.tracker)
@@ -2397,14 +2401,34 @@ def _tracker_apply(client: QbitClient, plan: TrackerPlan) -> Callable[[], None]:
     """How `plan` is written."""
     match plan:
         case TrackerReplacementPlan():
-            return partial(apply_tracker_replacement, client, plan)
+            return partial(_counted, apply_tracker_replacement, client, plan)
         case TrackerAdditionPlan():
-            return partial(apply_tracker_addition, client, plan)
+            return partial(_counted, apply_tracker_addition, client, plan)
         case TrackerRemovalPlan():
-            return partial(apply_tracker_removal, client, plan)
+            return partial(_counted, apply_tracker_removal, client, plan)
         case PasskeyReplacementPlan():
+            # Its own failure says how far it went.
             return partial(apply_tracker_passkey_replacement, client, plan)
     assert_never(plan)
+
+
+def _counted[
+    Plan: (TrackerReplacementPlan, TrackerAdditionPlan, TrackerRemovalPlan)
+](
+    apply: Callable[[QbitClient, Plan], None],
+    client: QbitClient,
+    plan: Plan,
+) -> None:
+    """Write `plan` one torrent at a time, so a failure says how many are
+    done."""
+    for done, change in enumerate(plan.changes):
+        try:
+            apply(client, replace(plan, changes=(change,)))
+        except RuntimeError as error:
+            total = len(plan.changes)
+            said = f"{done} of {total} torrent(s) done before this one."
+            # The same cause: it tells whether the call may still be done.
+            raise RuntimeError(f"{said} {error}") from error.__cause__
 
 
 def _count_stopped_torrents(raw_torrents: list[Any]) -> int:

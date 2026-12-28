@@ -1017,6 +1017,95 @@ def test_an_ambiguous_address_sends_to_the_command_that_takes_it(
     assert f"{CLI_COMMAND_PATH[operation]} --source-index" in said
 
 
+def test_a_removal_that_grew_is_chosen_again() -> None:
+    client = client_of()
+    shell = shell_with(client)
+    _ask(shell, "a", "d")
+    client.trackers_by_hash[_hash(0)] = [{"url": BRAVO, **_FAILING}]
+
+    shell.press_key("down")
+    shell.press_key("enter")
+    wait(shell, 1)
+    assert "Remove From 2 Torrents" in screen(shell)
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert client.removed_trackers == []
+
+
+def test_a_removal_tried_again_is_chosen_again() -> None:
+    client = client_of(_LIBRARY)
+    remove, calls = client.torrents_remove_trackers, []
+
+    def refused_once(**kwargs: Any) -> None:
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise RuntimeError("Refused")
+        remove(**kwargs)
+
+    client.torrents_remove_trackers = refused_once  # type: ignore[method-assign]
+    shell = shell_with(client)
+
+    # Chosen and sent, then "Try Again", then `enter` on the new preview.
+    for keys in (("a", "d", "down"), ("enter",), ("enter",), ("enter",)):
+        _ask(shell, *keys)
+
+    assert len(calls) == 1
+
+
+def test_another_tracker_that_has_the_new_key_already_is_counted() -> None:
+    client = client_of(((f"{BRAVO}/{OLD_KEY}", _FAILING), (CHARLIE, _WORKING)))
+    client.trackers_by_hash[_hash(1)] = [
+        {"url": f"{CHARLIE}/{OLD_KEY}", **_WORKING},
+        {"url": f"{CHARLIE}/{NEW_KEY}", **_WORKING},
+    ]
+    shell = shell_with(client)
+
+    _ask(shell, "a", "k", paste=OLD_KEY)
+    _ask(shell, "down", paste=NEW_KEY)
+
+    assert "1 other tracker" in _in_window(shell)
+
+
+@pytest.mark.parametrize(
+    ("steps", "call", "keyed"),
+    [
+        ([(("r",), NEW)], "torrents_edit_tracker", False),
+        ([(("a", "s"), NEW)], "torrents_add_trackers", False),
+        ([(("a", "d", "down"), "")], "torrents_remove_trackers", False),
+        (
+            [(("a", "k"), OLD_KEY), (("down",), NEW_KEY)],
+            "torrents_edit_tracker",
+            True,
+        ),
+    ],
+    ids=["replace", "add", "remove", "passkey"],
+)
+def test_a_change_failing_halfway_says_how_many_are_done(
+    steps: list[tuple[tuple[str, ...], str]], call: str, keyed: bool
+) -> None:
+    url = f"{BRAVO}/{OLD_KEY}" if keyed else BRAVO
+    client = client_of(((url, _FAILING), (url, _FAILING), (url, _FAILING)))
+    written, calls = getattr(client, call), []
+
+    def refuse_the_second(*args: Any, **kwargs: Any) -> None:
+        calls.append(True)
+        if len(calls) == 2:
+            raise RuntimeError("refused")
+        written(*args, **kwargs)
+
+    setattr(client, call, refuse_the_second)
+    shell = shell_with(client)
+    for keys, paste in steps:
+        _ask(shell, *keys, paste=paste)
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert "1 of 3" in _in_window(shell)
+    assert len(calls) == 2
+
+
 #: A part of a name shorter than a key is a name like another: only a
 #: whole one says it is a key, where nothing else does.
 _AS_LONG_AS_A_KEY = OLD_KEY.lower()[:-2]
