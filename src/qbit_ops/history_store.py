@@ -6,8 +6,14 @@ address of a peer is ever written to it.
 
 `HistoryRecorder` only keeps the latest reading and writes it from time
 to time: qBittorrent's counters are cumulative, so the readings in
-between add nothing. The file holds the counters the next amount starts
+between add nothing. The files hold the counters the next amount starts
 from, which is why two recorders cannot count the same amount twice.
+
+A write adds one line to the `.journal` beside the file: what that
+reading changed. The file itself is written whole by the first write of
+a recorder, the first of a day, and once the journal is full. Each line
+carries the mark of the file it follows, so a journal left by an older
+file is never counted again, and a line cut off is skipped.
 """
 
 from __future__ import annotations
@@ -15,9 +21,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import astuple
+from dataclasses import astuple, dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
 from pathlib import Path
@@ -33,6 +40,9 @@ from qbit_core.features.history import (
     RecordedHistory,
     RecorderState,
     Silence,
+    Step,
+    TorrentReading,
+    Transfer,
     add_amount,
     advance,
     local_day,
@@ -70,6 +80,19 @@ DETAIL_DAYS = 31
 WRITE_EVERY = timedelta(seconds=60)
 #: A file ahead of the clock by more than this was written by a wrong one.
 CLOCK_TOLERANCE_SECONDS = 86400
+#: What the journal may hold before the file is written whole again; a
+#: fifth of the size limit when that is less.
+JOURNAL_BYTES = 4_000_000
+#: What a file or a journal line of another shape raises.
+_MALFORMED = (
+    AttributeError,
+    IndexError,
+    KeyError,
+    OverflowError,
+    RecursionError,
+    TypeError,
+    ValueError,
+)
 
 
 class HistoryWrite(StrEnum):
@@ -115,15 +138,28 @@ def history_path(host: str) -> Path:
 
 
 def load_history(path: Path) -> RecordedHistory:
-    """Read `path`; an empty history when there is no file.
+    """Read `path` and its journal; an empty history when there is no file.
 
     Raises `HistoryFileError` for a file this version must not rewrite as
     it is.
     """
+    return _load(path)[0]
+
+
+def _load(path: Path) -> tuple[RecordedHistory, str | None]:
+    """The history, and the mark the lines of its journal carry."""
+    # The journal first: were the file rewritten in between, its new mark
+    # sets these lines aside, and it holds what they said.
+    try:
+        journal = _journal(path).read_bytes()
+    except FileNotFoundError:
+        journal = b""
+    except OSError:
+        raise HistoryFileError("unreadable", path) from None
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return RecordedHistory()
+        return RecordedHistory(), None
     except UnicodeDecodeError:
         raise HistoryFileError("damaged", path) from None
     except OSError:
@@ -135,17 +171,43 @@ def load_history(path: Path) -> RecordedHistory:
             raise HistoryFileError("damaged", path)
         if version > FORMAT_VERSION:
             raise HistoryFileError("newer", path)
-        return _decode(found)
-    except (
-        AttributeError,
-        IndexError,
-        KeyError,
-        OverflowError,
-        RecursionError,
-        TypeError,
-        ValueError,
-    ):
+        history = _decode(found)
+        mark = found.get("journal")
+        if mark is not None:
+            _replay(history, journal, _text(mark))
+    except _MALFORMED:
         raise HistoryFileError("damaged", path) from None
+    return history, mark
+
+
+def _journal(path: Path) -> Path:
+    return path.with_suffix(".journal")
+
+
+def _replay(history: RecordedHistory, journal: bytes, mark: str) -> None:
+    """Add to `history` what the lines of the journal marked `mark` say.
+
+    A line that cannot be read, one cut off above all, loses only what it
+    said: the next write counted from the files without it.
+    """
+    state = history.state
+    counters = {} if state is None else dict(state.counters)
+    for line in journal.split(b"\n"):
+        try:
+            found = json.loads(line)
+            if found["of"] != mark:
+                continue
+            gone = _texts(found["gone"])
+            step = _decode_step(found)
+        except _MALFORMED:
+            continue
+        record(history, step)
+        state = step.state
+        counters.update(state.counters)
+        for key in gone:
+            counters.pop(key, None)
+    if state is not None:
+        history.state = replace(state, counters=counters)
 
 
 def chosen_keep_history() -> str:
@@ -199,6 +261,10 @@ class HistoryRecorder:
         self._latest: LibraryReading | None = None
         self._written: LibraryReading | None = None
         self._tried: LibraryReading | None = None
+        #: What the last write left, so the next need not read it again.
+        self._kept: _Kept | None = None
+        #: The day this recorder last wrote the file whole.
+        self._whole_on: date | None = None
 
     def observe(self, reading: LibraryReading) -> None:
         if self.keep_days == 0:
@@ -241,72 +307,248 @@ class HistoryRecorder:
 
     def _write(self, reading: LibraryReading) -> None:
         self._tried = reading
-        self.outcome, history = _apply(
-            self.path,
-            reading,
-            keep_days=self.keep_days,
-            max_bytes=self.max_bytes,
-            zone=self.zone,
-        )
+        self.outcome, history = self._apply(reading)
         if history is not None:
             self.history = history
         if self.outcome in (HistoryWrite.WRITTEN, HistoryWrite.RESTARTED):
             self._written = reading
 
+    def _apply(
+        self, reading: LibraryReading
+    ) -> tuple[HistoryWrite, RecordedHistory | None]:
+        """Add `reading` to the files, one writer at a time.
 
-def _apply(
-    path: Path,
-    reading: LibraryReading,
-    *,
-    keep_days: int | None,
-    max_bytes: int,
-    zone: tzinfo | None,
-) -> tuple[HistoryWrite, RecordedHistory | None]:
-    """Read the file, add `reading` and replace it, one writer at a time.
+        Returns what became of it and what they hold, when they were read.
+        """
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with _locked(self.path.with_suffix(".lock")) as held:
+                if not held:
+                    return HistoryWrite.BUSY, None
+                return self._add(reading)
+        except OSError:
+            return HistoryWrite.UNWRITABLE, None
 
-    Returns what became of it and what the file holds, when it was read.
-    """
+    def _add(
+        self, reading: LibraryReading
+    ) -> tuple[HistoryWrite, RecordedHistory | None]:
+        """What `_apply` does, the lock held."""
+        outcome = HistoryWrite.WRITTEN
+        kept = self._kept
+        if kept is not None and kept.files != _files(self.path):
+            # Another writer's: read it again.
+            kept = None
+        try:
+            if kept is None:
+                history, mark = _load(self.path)
+            else:
+                history, mark = kept.history, kept.mark
+        except HistoryFileError as error:
+            if error.reason == "newer":
+                return HistoryWrite.NEWER, None
+            if error.reason != "damaged":
+                return HistoryWrite.UNREADABLE, None
+            os.replace(self.path, _aside(self.path))
+            history, mark = RecordedHistory(), None
+            outcome = HistoryWrite.RESTARTED
+        state = history.state
+        at = int(reading.at.timestamp())
+        if state is not None and at <= state.seen_at:
+            if state.seen_at - at <= CLOCK_TOLERANCE_SECONDS:
+                return HistoryWrite.STALE, history
+            state = None
+        step = advance(state, reading, zone=self.zone)
+        today = local_day(at, self.zone)
+        allowance = min(JOURNAL_BYTES, self.max_bytes // 5)
+        if mark is not None and state is not None and self._whole_on == today:
+            line = _line(mark, state, step)
+            if _size(_journal(self.path)) + len(line) <= allowance:
+                history = _fork(history, step)
+                record(history, step)
+                _append(_journal(self.path), line)
+                self._kept = _Kept(history, mark, _files(self.path))
+                return outcome, history
+        if kept is not None:
+            # What is kept has been shown: change a fresh read instead.
+            history = load_history(self.path)
+        record(history, step)
+        self._write_whole(history, today, self.max_bytes - allowance)
+        return outcome, history
+
+    def _write_whole(
+        self, history: RecordedHistory, today: date, limit: int
+    ) -> None:
+        """Replace the file with `history`, and start its journal again."""
+        if self.keep_days is not None:
+            first = today - timedelta(days=self.keep_days - 1)
+            _forget(history, first, self.zone)
+        _fold(history, today - timedelta(days=DETAIL_DAYS - 1))
+        # A write cut off by a quit leaves its temporary file: the lock
+        # says no writer of this instance owns one now.
+        temp_prefix = f".history-{self.path.stem}-"
+        for left in self.path.parent.glob(f"{temp_prefix}*.tmp"):
+            left.unlink(missing_ok=True)
+        mark = secrets.token_hex(8)
+        write_private_text(
+            self.path,
+            _bounded(history, limit, mark),
+            temp_prefix=temp_prefix,
+        )
+        # Its lines carry the mark just replaced: a cut here counts nothing
+        # twice.
+        _journal(self.path).unlink(missing_ok=True)
+        self._whole_on = today
+        self._kept = _Kept(history, mark, _files(self.path))
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """The history the files hold, while `files` says they have not changed."""
+
+    history: RecordedHistory
+    mark: str
+    files: tuple[tuple[int, int, int] | None, ...]
+
+
+def _files(path: Path) -> tuple[tuple[int, int, int] | None, ...]:
+    """What tells the file and its journal apart from others."""
+    found: list[tuple[int, int, int] | None] = []
+    for one in (path, _journal(path)):
+        try:
+            stat = one.stat()
+        except FileNotFoundError:
+            found.append(None)
+        else:
+            found.append((stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    return tuple(found)
+
+
+def _size(path: Path) -> int:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with _locked(path.with_suffix(".lock")) as held:
-            if not held:
-                return HistoryWrite.BUSY, None
-            outcome = HistoryWrite.WRITTEN
-            try:
-                history = load_history(path)
-            except HistoryFileError as error:
-                if error.reason == "newer":
-                    return HistoryWrite.NEWER, None
-                if error.reason != "damaged":
-                    return HistoryWrite.UNREADABLE, None
-                os.replace(path, _aside(path))
-                history = RecordedHistory()
-                outcome = HistoryWrite.RESTARTED
-            state = history.state
-            at = int(reading.at.timestamp())
-            if state is not None and at <= state.seen_at:
-                if state.seen_at - at <= CLOCK_TOLERANCE_SECONDS:
-                    return HistoryWrite.STALE, history
-                state = None
-            record(history, advance(state, reading, zone=zone))
-            today = local_day(at, zone)
-            if keep_days is not None:
-                first = today - timedelta(days=keep_days - 1)
-                _forget(history, first, zone)
-            _fold(history, today - timedelta(days=DETAIL_DAYS - 1))
-            # A write cut off by a quit leaves its temporary file: the
-            # lock says no writer of this instance owns one now.
-            temp_prefix = f".history-{path.stem}-"
-            for left in path.parent.glob(f"{temp_prefix}*.tmp"):
-                left.unlink(missing_ok=True)
-            write_private_text(
-                path,
-                _bounded(history, max_bytes),
-                temp_prefix=temp_prefix,
-            )
-            return outcome, history
-    except OSError:
-        return HistoryWrite.UNWRITABLE, None
+        return path.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
+def _append(path: Path, line: bytes) -> None:
+    """Add `line` to the journal, readable by its owner only."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT
+    # No translation of line ends on Windows, and no link followed.
+    flags |= getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        size = os.fstat(descriptor).st_size
+        if size:
+            os.lseek(descriptor, size - 1, os.SEEK_SET)
+            # After a line cut off, start on a new one.
+            if os.read(descriptor, 1) != b"\n":
+                line = b"\n" + line
+        rest = memoryview(line)
+        while rest:
+            rest = rest[os.write(descriptor, rest) :]
+    finally:
+        os.close(descriptor)
+
+
+def _fork(history: RecordedHistory, step: Step) -> RecordedHistory:
+    """A copy `record` can add `step` to without changing `history`."""
+    forked = replace(
+        history,
+        days=dict(history.days),
+        away=dict(history.away),
+        names=dict(history.names),
+        events=list(history.events),
+    )
+    if step.day is not None:
+        if step.day in forked.days:
+            forked.days[step.day] = _copied(forked.days[step.day])
+    elif step.since is not None and step.until is not None:
+        span = (step.since, step.until)
+        if span in forked.away:
+            forked.away[span] = _copied(forked.away[span])
+    return forked
+
+
+def _copied(bucket: Bucket) -> Bucket:
+    return Bucket(
+        sent=bucket.sent,
+        received=bucket.received,
+        groups={key: list(amount) for key, amount in bucket.groups.items()},
+        torrents={key: list(amount) for key, amount in bucket.torrents.items()},
+    )
+
+
+def _line(mark: str, before: RecorderState, step: Step) -> bytes:
+    """One journal line: what `step` changed in `before`."""
+    counters = step.state.counters
+    old = before.counters
+    changed = {
+        key: counter
+        for key, counter in counters.items()
+        if old.get(key) != counter
+    }
+    measured = None
+    if step.measured and step.since is not None and step.until is not None:
+        day = None if step.day is None else step.day.isoformat()
+        measured = [day, step.since.isoformat(), step.until.isoformat()]
+    line = json.dumps(
+        {
+            "of": mark,
+            "state": _state_shape(replace(step.state, counters=changed)),
+            "gone": [key for key in old if key not in counters],
+            "measured": measured,
+            "transfers": [
+                [
+                    moved.torrent.hash,
+                    moved.torrent.name,
+                    moved.torrent.trackers,
+                    moved.torrent.category,
+                    moved.torrent.tags,
+                    moved.sent,
+                    moved.received,
+                ]
+                for moved in step.transfers
+            ],
+            "events": [list(astuple(event)) for event in step.events],
+        },
+        separators=(",", ":"),
+    )
+    return f"{line}\n".encode("ascii")
+
+
+def _decode_step(found: Any) -> Step:
+    """Rebuild what `_line` wrote; any other shape raises."""
+    measured = found["measured"]
+    day = since = until = None
+    if measured is not None:
+        day_text, since_text, until_text = measured
+        day = None if day_text is None else date.fromisoformat(day_text)
+        since = date.fromisoformat(since_text)
+        until = date.fromisoformat(until_text)
+    transfers = []
+    for key, name, trackers, category, tags, sent, received in found[
+        "transfers"
+    ]:
+        torrent = TorrentReading(
+            hash=_text(key),
+            name=_text(name),
+            uploaded=None,
+            downloaded=None,
+            added_at=None,
+            trackers=_texts(trackers),
+            category=_text(category),
+            tags=_texts(tags),
+        )
+        transfers.append(Transfer(torrent, _number(sent), _number(received)))
+    return Step(
+        state=_decode_state(found["state"]),
+        measured=measured is not None,
+        day=day,
+        since=since,
+        until=until,
+        transfers=tuple(transfers),
+        events=tuple(_event(*event) for event in found["events"]),
+    )
 
 
 def _aside(path: Path) -> Path:
@@ -389,13 +631,13 @@ def _fold(history: RecordedHistory, first: date) -> None:
             bucket.torrents = {}
 
 
-def _bounded(history: RecordedHistory, max_bytes: int) -> str:
+def _bounded(history: RecordedHistory, max_bytes: int, mark: str) -> str:
     """Serialize `history`, letting the oldest detail go until it fits.
 
     Daily totals go last. The counters the next amount starts from are
     never let go, so a limit smaller than them is exceeded.
     """
-    text = _encode(history)
+    text = _encode(history, mark)
     steps = [_fold_all, _drop_months, _drop_torrents, _drop_groups]
     steps += [_drop_events, _drop_days]
     step = 0
@@ -403,7 +645,7 @@ def _bounded(history: RecordedHistory, max_bytes: int) -> str:
         if not steps[step](history):
             step += 1
             continue
-        text = _encode(history)
+        text = _encode(history, mark)
     return text
 
 
@@ -466,7 +708,7 @@ def _drop_days(history: RecordedHistory) -> bool:
     return bool(old)
 
 
-def _encode(history: RecordedHistory) -> str:
+def _encode(history: RecordedHistory, mark: str | None = None) -> str:
     labels: dict[Label, int] = {}
 
     def bucket_of(bucket: Bucket) -> list[Any]:
@@ -498,28 +740,28 @@ def _encode(history: RecordedHistory) -> str:
                 key: name for key, name in history.names.items() if key in named
             },
             "events": [list(astuple(event)) for event in history.events],
-            "state": (
-                None
-                if state is None
-                else {
-                    "seen_at": state.seen_at,
-                    "counted_at": state.counted_at,
-                    "counters": {
-                        key: [c.uploaded, c.downloaded, c.added_at, c.trackers]
-                        for key, c in state.counters.items()
-                    },
-                    "silent_trackers": {
-                        key: astuple(value)
-                        for key, value in state.silent_trackers.items()
-                    },
-                    "unregistered": sorted(state.unregistered),
-                    "silence": state.silence and astuple(state.silence),
-                    "newest_added": state.newest_added,
-                }
-            ),
-        },
+            "state": None if state is None else _state_shape(state),
+        }
+        | ({} if mark is None else {"journal": mark}),
         separators=(",", ":"),
     )
+
+
+def _state_shape(state: RecorderState) -> dict[str, Any]:
+    return {
+        "seen_at": state.seen_at,
+        "counted_at": state.counted_at,
+        "counters": {
+            key: [c.uploaded, c.downloaded, c.added_at, c.trackers]
+            for key, c in state.counters.items()
+        },
+        "silent_trackers": {
+            key: astuple(value) for key, value in state.silent_trackers.items()
+        },
+        "unregistered": sorted(state.unregistered),
+        "silence": state.silence and astuple(state.silence),
+        "newest_added": state.newest_added,
+    }
 
 
 def _decode(found: Any) -> RecordedHistory:
@@ -541,36 +783,7 @@ def _decode(found: Any) -> RecordedHistory:
         )
 
     saved = found["state"]
-    state = None
-    if saved is not None:
-        state = RecorderState(
-            seen_at=_moment(saved["seen_at"]),
-            counted_at=(
-                None
-                if saved["counted_at"] is None
-                else _moment(saved["counted_at"])
-            ),
-            counters={
-                key: Counter(
-                    _optional(up),
-                    _optional(down),
-                    _optional(added),
-                    _texts(trackers),
-                )
-                for key, (up, down, added, trackers) in saved[
-                    "counters"
-                ].items()
-            },
-            silent_trackers={
-                key: _silence(value)
-                for key, value in saved["silent_trackers"].items()
-            },
-            unregistered=frozenset(_texts(saved["unregistered"])),
-            silence=(
-                None if saved["silence"] is None else _silence(saved["silence"])
-            ),
-            newest_added=_optional(saved["newest_added"]),
-        )
+    state = None if saved is None else _decode_state(saved)
     return RecordedHistory(
         state=state,
         days={
@@ -589,19 +802,54 @@ def _decode(found: Any) -> RecordedHistory:
             for key, amounts in found["months"].items()
         },
         names={key: _text(name) for key, name in found["names"].items()},
-        events=[
-            HistoryEvent(
-                at=_moment(at),
-                kind=_text(kind),
-                subject=_text(subject),
-                torrents=_number(torrents),
-                seconds=_optional(seconds),
-                observed=observed is True,
+        events=[_event(*event) for event in found["events"]],
+    )
+
+
+def _decode_state(saved: Any) -> RecorderState:
+    return RecorderState(
+        seen_at=_moment(saved["seen_at"]),
+        counted_at=(
+            None
+            if saved["counted_at"] is None
+            else _moment(saved["counted_at"])
+        ),
+        counters={
+            key: Counter(
+                _optional(up),
+                _optional(down),
+                _optional(added),
+                _texts(trackers),
             )
-            for at, kind, subject, torrents, seconds, observed in found[
-                "events"
-            ]
-        ],
+            for key, (up, down, added, trackers) in saved["counters"].items()
+        },
+        silent_trackers={
+            key: _silence(value)
+            for key, value in saved["silent_trackers"].items()
+        },
+        unregistered=frozenset(_texts(saved["unregistered"])),
+        silence=(
+            None if saved["silence"] is None else _silence(saved["silence"])
+        ),
+        newest_added=_optional(saved["newest_added"]),
+    )
+
+
+def _event(
+    at: Any,
+    kind: Any,
+    subject: Any,
+    torrents: Any,
+    seconds: Any,
+    observed: Any,
+) -> HistoryEvent:
+    return HistoryEvent(
+        at=_moment(at),
+        kind=_text(kind),
+        subject=_text(subject),
+        torrents=_number(torrents),
+        seconds=_optional(seconds),
+        observed=observed is True,
     )
 
 
