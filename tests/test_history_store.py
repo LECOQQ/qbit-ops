@@ -310,6 +310,91 @@ def test_a_place_that_cannot_be_written_stops_nothing(tmp_path: Path) -> None:
     assert recorder.outcome is HistoryWrite.UNWRITABLE
 
 
+@pytest.mark.parametrize(
+    "failure",
+    ["disk full", "read-only", "damaged", "newer", "unreadable", "locked"],
+)
+def test_a_write_that_fails_waits_the_minute_too(
+    failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True)
+    path.with_suffix(".lock").touch()
+    if failure == "disk full":
+        monkeypatch.setattr(history_store, "write_private_text", _full)
+    elif failure == "damaged":
+        path.write_bytes(b"not json")
+    elif failure == "newer":
+        path.write_text('{"version": 2}')
+    elif failure == "unreadable":
+        path.mkdir()
+    attempts: list[LibraryReading] = []
+    apply = history_store._apply
+
+    def counted(where: Path, reading: LibraryReading, **options: Any) -> Any:
+        attempts.append(reading)
+        return apply(where, reading, **options)
+
+    monkeypatch.setattr(history_store, "_apply", counted)
+    recorder = _recorder()
+    held = history_store._locked(path.with_suffix(".lock"))
+    if failure == "locked":
+        assert held.__enter__()
+    if failure in ("read-only", "damaged"):
+        path.parent.chmod(0o500)
+
+    try:
+        for second in range(0, 90, 2):
+            # A tracker changes state at every reading: no reason to retry.
+            recorder.observe(
+                library_reading(
+                    [_torrent(uploaded=second)],
+                    at=NOON + timedelta(seconds=second),
+                    tracker_answers={"one.example": second % 4 == 0},
+                )
+            )
+        first_tries = len(attempts)
+        recorder.close()
+    finally:
+        path.parent.chmod(0o700)
+        if failure == "locked":
+            held.__exit__(None, None, None)
+
+    # One at the first reading, one a minute later, and the pending one.
+    assert (first_tries, len(attempts)) == (2, 3)
+    assert attempts[-1].at == NOON + timedelta(seconds=88)
+
+
+def _full(*args: Any, **options: Any) -> None:
+    raise OSError(28, "No space left on device")
+
+
+def test_the_reading_a_failed_write_missed_is_written_on_closing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorder = _recorder()
+    recorder.observe(_read(NOON, _torrent()))
+    with monkeypatch.context() as full:
+        full.setattr(history_store, "write_private_text", _full)
+        recorder.observe(
+            _read(NOON + timedelta(minutes=2), _torrent(uploaded=7))
+        )
+
+    recorder.close()
+
+    assert _sent_per_day(history_path(HOST)) == {date(2026, 3, 10): 7}
+
+
+def test_a_clock_put_back_does_not_wait_for_the_time_it_showed() -> None:
+    recorder = _recorder()
+    recorder.observe(_read(NOON + timedelta(days=30), _torrent()))
+
+    recorder.observe(_read(NOON, _torrent()))
+    recorder.observe(_read(NOON + timedelta(minutes=2), _torrent(uploaded=7)))
+
+    assert _sent_per_day(history_path(HOST)) == {date(2026, 3, 10): 7}
+
+
 def test_a_clock_once_ahead_does_not_stop_recording_for_good() -> None:
     _minutes(_recorder(), NOON + timedelta(days=30), 2)
 
