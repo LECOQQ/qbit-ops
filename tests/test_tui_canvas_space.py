@@ -266,7 +266,12 @@ def test_a_block_fails_exactly_when_torrents_says_an_error(state: str) -> None:
 def test_sending_is_drawn_orange_and_receiving_blue_in_every_theme(
     theme: str,
 ) -> None:
-    shell = _space(_client())
+    client = _client()
+    # At full speed a block takes the colour itself.
+    for torrent_ in client.torrents:
+        torrent_["upspeed"] = 10 * 1024**2 if torrent_["upspeed"] else 0
+        torrent_["dlspeed"] = 10 * 1024**2 if torrent_["dlspeed"] else 0
+    shell = _space(client)
     shell.stage.palette = palette = PALETTES[theme]
 
     rows = shell.draw(120, 36).rows
@@ -277,6 +282,30 @@ def test_sending_is_drawn_orange_and_receiving_blue_in_every_theme(
     for sign, ramp in (("↑", palette.upload), ("↓", palette.download)):
         assert {c.ink for c in legend if c.glyph == sign} == {ramp[1]}
         assert ramp[1] in blocks
+
+
+@pytest.mark.parametrize(
+    "state, rate",
+    [("uploading", "upspeed"), ("downloading", "dlspeed")],
+)
+def test_a_faster_block_shines_brighter(state: str, rate: str) -> None:
+    held = [
+        _held(1, 600),
+        _held(2, 400, state=state, **{rate: 10 * 1024**2}),
+        _held(3, 400, state=state, **{rate: 1024}),
+    ]
+    shell = _space(library_client(torrents=held))
+    paper = shell.stage.palette.background
+
+    inks = []
+    for number in (2, 3):
+        tile = _block_of(shell, number).tile
+        inks.append(shell.draw(120, 36).rows[tile.y][tile.x + 1].ink)
+
+    fast, slow = (
+        sum(abs(a - b) for a, b in zip(ink, paper, strict=True)) for ink in inks
+    )
+    assert slow < fast
 
 
 def test_the_tabs_are_the_folders_largest_first() -> None:

@@ -11,6 +11,7 @@ from qbit_core.features.space import SpaceUsage
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, across, mix
 from qbit_ops.tui.canvas.figures import counted, plural
+from qbit_ops.tui.canvas.flow import strength
 from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
 from qbit_ops.tui.canvas.mosaic import Tile
 from qbit_ops.tui.canvas.pages.space_data import (
@@ -55,6 +56,8 @@ _NAMED, _NAMED_ALONE = 8, 16
 _GAUGE = 10
 #: Above so many cells, a brighter cursor would dazzle.
 _LARGE_BLOCK = 80
+#: From this rate a moving block takes its colour whole.
+_FULL_RATE = 9 * 1024**2
 
 _FolderKey = tuple[str | None, str]
 
@@ -85,6 +88,8 @@ class SpacePage(Page):
         self._library: Library | None = None
         self._read: tuple[object, ...] = ()
         self._kinds: list[Kind] = []
+        #: Up and down, of each block that is one torrent.
+        self._rates: list[tuple[int, int]] = []
         self._legend: list[tuple[Kind, str]] = []
         #: A block of the map does not say what it holds on disk.
         self._unread = False
@@ -151,7 +156,7 @@ class SpacePage(Page):
         if library is None or marked == self._marked:
             return
         self._marked = marked
-        self._kinds = []
+        self._kinds, self._rates = [], []
         sums: dict[Kind, int] = {}
         short: set[Kind] = set()
         for block in self._plan.blocks:
@@ -170,6 +175,14 @@ class SpacePage(Page):
             # drawn nowhere else, so their block says their state.
             shown = unsized if block.rest else kinds
             self._kinds.append(min(shown, default=Kind.QUIET))
+            alone = None
+            if not block.rest:
+                alone = library.torrents.get(block.torrents[0].hash)
+            self._rates.append(
+                (0, 0)
+                if alone is None
+                else (alone.upload_rate, alone.download_rate)
+            )
         self._legend = [
             (
                 kind,
@@ -316,7 +329,8 @@ class SpacePage(Page):
             # A torrent Torrents hides is never selected: the others count.
             held = block.hashes & offered
             chosen = bool(held) and held <= selected
-            self._draw_block(frame, block, self._kinds[number], moi, chosen)
+            look = self._kinds[number], self._rates[number]
+            self._draw_block(frame, block, *look, moi, chosen)
             name = named.get(number)
             if block.rest or name is not None or moi:
                 said = self._draw_name(
@@ -368,6 +382,7 @@ class SpacePage(Page):
         frame: Frame,
         block: Block,
         kind: Kind,
+        rates: tuple[int, int],
         moi: bool,
         chosen: bool,
     ) -> None:
@@ -383,6 +398,11 @@ class SpacePage(Page):
         }[kind]
         if block.rest and kind is Kind.QUIET:
             colour = mix(palette.background, palette.faint, 0.4)
+        elif not block.rest and kind in (Kind.SENDING, Kind.RECEIVING):
+            # Brighter the faster it goes, as on the Torrents page.
+            rate = rates[kind is Kind.RECEIVING]
+            idle = mix(palette.background, palette.faint, 0.7)
+            colour = mix(idle, colour, 0.5 + 0.5 * strength(rate, _FULL_RATE))
         if moi or chosen:
             small = width * height <= _LARGE_BLOCK
             part = 0.85 if moi and small else 0.55
