@@ -28,11 +28,13 @@ from qbit_ops.tui.canvas.stage import MOVING, Page, Stage, run_now
 from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.canvas.windows.add import AddWindow, as_source
 from qbit_ops.tui.canvas.windows.help import HelpWindow
+from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.canvas.windows.star import StarWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
 from qbit_ops.tui.canvas.windows.theme import ThemeWindow
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ConnectionState, TuiController
+from qbit_ops.tui_preferences import load_tui_preferences
 
 MIN_WIDTH, MIN_HEIGHT = 120, 36
 
@@ -78,7 +80,11 @@ class Shell:
         leaving: Callable[[], bool] = lambda: False,
         read: Callable[..., bool] = run_now,
         copy: Callable[[str], bool] = lambda text: False,
+        interval: float = 5.0,
+        retime: Callable[[float], None] = lambda seconds: None,
+        choose_history: Callable[[bool], None] = lambda recording: None,
     ) -> None:
+        peers = load_tui_preferences().peers_by_country is not False
         self.stage = Stage(
             controller=controller,
             calm=calm,
@@ -90,6 +96,10 @@ class Shell:
             leaving=leaving,
             read=read,
             copy=copy,
+            interval=interval,
+            retime=retime,
+            choose_history=choose_history,
+            peers_by_country=peers,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),
@@ -296,6 +306,7 @@ class Shell:
         windows: Mapping[str, Callable[[], Window]] = {
             "+": lambda: AddWindow(stage),
             "i": lambda: StatisticsWindow(stage),
+            ",": lambda: SettingsWindow(stage),
             "t": lambda: ThemeWindow(stage),
             "*": lambda: StarWindow(stage),
             "?": lambda: HelpWindow(stage, self.pages, self.current),

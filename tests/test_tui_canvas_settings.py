@@ -3,15 +3,52 @@
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
+from textual.pilot import Pilot
+from typer.testing import CliRunner
 
+from qbit_ops.cli.app import app
+from qbit_ops.history_store import history_path
+from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.pages.overview_data import short_paths
 from qbit_ops.tui.canvas.shell import Shell
-from tests.canvas_library import library_client, screen, shell_on, torrent, wait
+from qbit_ops.tui.data import Reading
+from qbit_ops.tui_preferences import (
+    TuiPreferences,
+    load_tui_preferences,
+    save_tui_preferences,
+    tui_preferences_path,
+)
+from tests.canvas_library import (
+    HOST,
+    library_client,
+    read_again,
+    screen,
+    shell_on,
+    torrent,
+    wait,
+)
 
 pytestmark = pytest.mark.tui
+
+
+@pytest.fixture(autouse=True)
+def settings_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Each test has its own settings and history: the suite shares one."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    return tmp_path
+
+
+def _press(shell: Shell, keys: str) -> None:
+    for key in keys.split():
+        shell.press_key(key)
+
 
 TIB = 2**40
 PATHS = ("/data", "/mnt/disk1/torrents", "/mnt/disk2/torrents", "/ssd")
@@ -95,9 +132,7 @@ def test_the_message_line_stays_clear_of_the_disks() -> None:
         ("/mnt/pool-a/downloads/films", "/mnt/pool-b/downloads/films"),
         ("/media/library/films-a", "/media/library/films-b"),
         ("/a" * 40 + "/1" + "/b" * 40, "/a" * 40 + "/2" + "/b" * 40),
-        tuple(
-            f"/x{a}/common/common/common/y{b}" for a in "12" for b in "12"
-        ),
+        tuple(f"/x{a}/common/common/common/y{b}" for a in "12" for b in "12"),
         ("/q" * 30 + "1" + "/r" * 30, "/q" * 30 + "2" + "/r" * 30),
         (
             "/" + "k" * 30 + "1" + "m" * 30 + "1" + "n" * 30,
@@ -118,3 +153,180 @@ def test_a_cut_path_keeps_what_tells_it_apart(
     assert len(labels) == len(paths)
     assert len(set(labels)) == len(set(paths))
     assert all(len(label) <= room for label in labels)
+
+
+# -- Settings ----------------------------------------------------------------
+
+#: Refresh Every, Keep History and Peers by Country, each changed once.
+_CHANGES = ", right down right down space"
+
+
+def _listening_shell() -> tuple[Shell, list[float], list[bool]]:
+    retimed: list[float] = []
+    chosen: list[bool] = []
+    shell = shell_on(
+        library_client(), retime=retimed.append, choose_history=chosen.append
+    )
+    return shell, retimed, chosen
+
+
+def test_done_saves_the_settings_and_applies_them() -> None:
+    shell, retimed, chosen = _listening_shell()
+    _press(shell, _CHANGES)
+    assert not tui_preferences_path().exists()
+
+    shell.press_key("enter")
+
+    assert load_tui_preferences() == TuiPreferences(
+        refresh_seconds=10, keep_history="3years", peers_by_country=False
+    )
+    assert (retimed, chosen) == ([10.0], [True])
+    assert shell.stage.peers_by_country is False
+    assert shell.stage.window is None
+
+
+def test_escape_leaves_the_settings_as_they_were() -> None:
+    shell, retimed, chosen = _listening_shell()
+
+    _press(shell, f"{_CHANGES} escape")
+
+    assert not tui_preferences_path().exists()
+    assert (retimed, chosen) == ([], [])
+    assert shell.stage.peers_by_country is True
+    assert shell.stage.window is None
+
+
+def test_settings_that_cannot_be_written_are_said_and_not_applied(
+    settings_home: Path,
+) -> None:
+    (settings_home / "qbit-ops").write_text("a file where a folder goes")
+    shell, retimed, chosen = _listening_shell()
+
+    _press(shell, f"{_CHANGES} enter")
+
+    assert (retimed, chosen) == ([], [])
+    assert shell.stage.peers_by_country is True
+    assert shell.stage.window is not None
+    (said, _), *others = shell.stage.window.notes()
+    assert not others and said in screen(shell)
+
+
+@pytest.mark.parametrize(
+    ("moves", "warned"),
+    [("left", True), ("right", False), ("left left", False)],
+    ids=["shorter", "longer", "off"],
+)
+def test_a_shorter_history_is_warned_about(moves: str, warned: bool) -> None:
+    shell, _, _ = _listening_shell()
+
+    _press(shell, f", down {moves}")
+
+    assert shell.stage.window is not None
+    assert bool(shell.stage.window.notes()) is warned
+
+
+def test_turning_the_history_off_erases_nothing() -> None:
+    controller = shell_on(library_client()).stage.controller
+    controller.history_job(controller.collect_refresh())()
+    path = history_path(HOST)
+    written = path.read_bytes()
+    # A second reading within the minute is held, not yet written. It needs
+    # a later second: the file takes an earlier one for a reading it has.
+    time.sleep(1.1)
+    controller.history_job(controller.collect_refresh())()
+    save_tui_preferences(TuiPreferences(keep_history="off"))
+
+    controller.choose_history(False)
+    controller.close_history()
+    # What was read before the choice does not undo it.
+    controller.apply_history((Reading(), True, ()))
+
+    assert path.read_bytes() == written
+    assert controller.state.history_recording is False
+
+
+def test_a_history_turned_back_on_is_recorded_with_the_new_choice() -> None:
+    save_tui_preferences(TuiPreferences(keep_history="off"))
+    controller = shell_on(library_client()).stage.controller
+    controller.history_job(controller.collect_refresh())()
+    assert not history_path(HOST).exists()
+    save_tui_preferences(TuiPreferences(keep_history="1year"))
+
+    controller.choose_history(True)
+    controller.history_job(controller.collect_refresh())()
+
+    assert history_path(HOST).exists()
+
+
+def test_peers_by_country_off_shows_no_country() -> None:
+    def countries(shell: Shell) -> bool:
+        read_again(shell)
+        wait(shell, 6)
+        return " countries" in screen(shell)
+
+    assert countries(shell_on(library_client()))
+    save_tui_preferences(TuiPreferences(peers_by_country=False))
+
+    assert not countries(shell_on(library_client()))
+
+
+@pytest.mark.parametrize(
+    ("asked", "seconds"),
+    [([], 10), (["--interval", "7"], 7), (["--interval", "5"], 5)],
+)
+def test_a_refresh_asked_on_the_command_line_comes_first(
+    asked: list[str], seconds: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save_tui_preferences(TuiPreferences(refresh_seconds=10))
+    opened: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **settings: opened.append(settings),
+    )
+
+    result = CliRunner().invoke(app, ["tui", "--canvas", *asked])
+
+    assert result.exit_code == 0, result.output
+    assert [each["refresh_interval"] for each in opened] == [seconds]
+
+
+async def _until(pilot: Pilot[None], reached: Callable[[], bool]) -> None:
+    for _ in range(300):
+        if reached():
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("never reached")
+
+
+async def test_another_refresh_takes_effect_at_once() -> None:
+    client = library_client()
+    canvas = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=60.0
+    )
+    async with canvas.run_test(size=(120, 36)) as pilot:
+        await _until(pilot, lambda: client.sync_maindata_calls > 0)
+        before = client.sync_maindata_calls
+
+        # Past 60 s the values start again, at one second.
+        await pilot.press("comma", "right", "enter")
+
+        await _until(pilot, lambda: client.sync_maindata_calls > before)
+
+
+async def test_no_peer_is_read_while_peers_by_country_is_off() -> None:
+    save_tui_preferences(TuiPreferences(peers_by_country=False))
+    client = library_client()
+    canvas = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=0.05
+    )
+
+    def peers_read() -> int:
+        return sum(name == "sync_torrent_peers" for name, *_ in client.calls)
+
+    async with canvas.run_test(size=(120, 36)) as pilot:
+        await _until(pilot, lambda: client.sync_maindata_calls > 4)
+        assert peers_read() == 0
+
+        await pilot.press("comma", "down", "down", "space", "enter")
+
+        await _until(pilot, lambda: peers_read() > 0)
