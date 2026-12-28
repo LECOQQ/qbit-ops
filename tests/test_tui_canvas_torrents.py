@@ -22,6 +22,7 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     since,
 )
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.formatting import visible
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -991,6 +992,82 @@ def test_what_the_trackers_say_is_told_once_they_are_read() -> None:
     drawn = screen(shell)
     assert re.search(r"example-2\.iso .* ! Unregistered ", drawn)
     assert re.search(r"example-3\.iso .* × Tracker silent ", drawn)
+
+
+#: What opens each of the states the page adds to its list.
+_OPENED = {
+    "detail": ["enter"],
+    "sheet": ["f", "right"],
+    "suggestions": list("/category:"),
+}
+_HOSTILE = "\x1b[2J\x1b]52;c;ZXZpbA==\x07\r\n\x9b31m\u202eevil"
+
+
+def _open(client: FakeQbitClient, opened: str) -> Shell:
+    shell = shell_on(client)
+    for key in ("2", *_OPENED[opened]):
+        shell.press_key(key)
+    wait(shell, 1)
+    return shell
+
+
+@pytest.mark.parametrize("size", [(120, 36), (140, 40), (190, 52), (260, 80)])
+@pytest.mark.parametrize("opened", _OPENED)
+def test_every_state_of_the_page_keeps_its_shape(
+    client: FakeQbitClient, opened: str, size: tuple[int, int]
+) -> None:
+    frame = _open(client, opened).draw(*size)
+
+    assert [len(row) for row in frame.rows] == [size[0]] * size[1]
+
+
+@pytest.mark.parametrize("opened", _OPENED)
+def test_every_state_of_the_page_takes_an_empty_library(opened: str) -> None:
+    shell = _open(library_client(torrents=[]), opened)
+
+    assert "Torrents" in screen(shell)
+
+
+@pytest.mark.parametrize("opened", _OPENED)
+def test_every_state_of_the_page_brings_no_control_character(
+    opened: str,
+) -> None:
+    client = library_client(
+        torrents=[
+            {
+                **torrent(1),
+                "name": _HOSTILE,
+                "category": _HOSTILE,
+                "tags": _HOSTILE,
+                "save_path": _HOSTILE,
+            }
+        ]
+    )
+    client.trackers_by_hash = {torrent(1)["hash"]: _tracked(_HOSTILE, msg="")}
+    shell = _open(client, opened)
+    _read_trackers(shell)
+
+    frame = shell.draw(120, 36)
+
+    assert visible(_HOSTILE)[:6] in frame.text()
+    for cell in (cell for row in frame.rows for cell in row):
+        assert cell.glyph == "" or cell.glyph.isprintable()
+
+
+@pytest.mark.parametrize("opened", _OPENED)
+def test_every_state_of_the_page_says_a_lost_instance(
+    client: FakeQbitClient, opened: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell = _open(client, opened)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(client, "sync_maindata", fail)
+    shell.stage.controller.refresh()
+    wait(shell, 1)
+
+    assert "×" in screen(shell).split("\n")[0]
 
 
 def test_a_download_is_never_said_to_be_over_too_early() -> None:
