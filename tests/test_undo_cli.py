@@ -498,6 +498,20 @@ def test_the_journal_drops_its_oldest_entries(
         assert sum(p.stat().st_size for p in journal.iterdir()) <= value
 
 
+def test_the_trim_keeps_the_entry_just_written(
+    journal: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pause_one(live())
+    older = read_journal()[0].id
+    monkeypatch.setattr(changes_store, "MAX_JOURNAL_BYTES", 10)
+
+    pause_one(live())
+
+    (kept,) = read_journal()
+    assert kept.id != older
+    assert kept.record is not None
+
+
 def test_an_oversized_change_is_recorded_without_its_torrents(
     runner: CliRunner,
     configure_qbit_backend: ConfigureQbitBackend,
