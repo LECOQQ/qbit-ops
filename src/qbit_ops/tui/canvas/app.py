@@ -39,7 +39,7 @@ from qbit_ops.history_store import HistoryWrite
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.canvas.stage import MOVING
+from qbit_ops.tui.canvas.stage import MOVING, Instance
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.data import (
     CHANGES_SECONDS,
@@ -178,6 +178,9 @@ class CanvasApp(SafeTraceApp):
             forget_peers=self._forget_peers,
             hold=self._hold,
             first_run=self._connected_first if self._first_run else None,
+            instances=self._instance_rows,
+            show_instance=self.show_instance,
+            look=self._look,
         )
 
     def _retime(self, seconds: float) -> None:
@@ -234,22 +237,68 @@ class CanvasApp(SafeTraceApp):
         each one read stays with it."""
         if name == self.instance:
             return
+        self.instance, self.controller = name, self._member(name)
+        # What its window has not started must not be, once out of sight.
+        self.shell.stage.close()
+        self._replace_shell()
+
+    def _member(self, name: str) -> TuiController:
+        """The connection of the instance `name`, made on first use."""
         controller = self._controllers.get(name)
         if controller is None:
             factory, host = self._connect(name)
             controller = TuiController(client_factory=factory, host=host)
             self._controllers[name] = controller
-        self.instance, self.controller = name, controller
-        # What its window has not started must not be, once out of sight.
-        self.shell.stage.close()
-        self._replace_shell()
+        return controller
+
+    def _instance_rows(self) -> list[Instance]:
+        listed = self.instances.value
+        if listed is None:
+            if self.instances.failure is None:
+                return []
+            # What cannot be listed leaves the one on screen.
+            name = self.instance or "default"
+            return [Instance(name, "", self.controller.state, True)]
+        rows = []
+        for each in listed:
+            controller = self._controllers.get(each.name)
+            rows.append(
+                Instance(
+                    each.name,
+                    each.host.partition("://")[2] or each.host,
+                    None if controller is None else controller.state,
+                    each.name == self.instance,
+                )
+            )
+        return rows
+
+    def _look(self) -> None:
+        self._start("instances", describe_instances, None)
+        self._refresh_library()
+
+    def _watched(self) -> tuple[TuiController, ...]:
+        """The instance on screen, and every other one while a window shows
+        them all."""
+        window = self.shell.stage.window
+        if window is None or not window.watches_instances:
+            return (self.controller,)
+        others = (
+            self._member(each.name)
+            for each in self.instances.value or ()
+            if each.name != self.instance
+        )
+        return (self.controller, *others)
 
     def _replace_shell(self) -> None:
         self.shell.page.gone()
         shell = self._new_shell()
         shell.current = self.shell.current
+        for number, page in enumerate(shell.pages):
+            page.shown = number == shell.current
         shell.stage.palette = self.shell.stage.palette
         shell.stage.now = self.shell.stage.now
+        for new, previous in zip(shell.pages, self.shell.pages, strict=True):
+            new.carry(previous)
         self.shell = self.canvas.shell = shell
         self._refresh_library()
         self.canvas.paint()
@@ -330,6 +379,7 @@ class CanvasApp(SafeTraceApp):
         name = event.worker.name
         if controller is None:
             self._apply_instances(result, error)
+            self.canvas.paint()
             return
         # Whoever asked for some work waits for its end, whatever happened
         # to the connection since.
@@ -363,7 +413,21 @@ class CanvasApp(SafeTraceApp):
             "work", work, self.controller
         ):
             return False
-        self._work_done = done
+        asked, name = self.shell.stage, self.instance or "default"
+
+        def settle(result: Any, error: Exception | None) -> None:
+            before = asked.notice
+            done(result, error)
+            said = asked.notice
+            # Another instance came on screen while this one was answering.
+            if (
+                asked is not self.shell.stage
+                and said is not None
+                and said is not before
+            ):
+                self.shell.stage.relay(said, name)
+
+        self._work_done = settle
         return True
 
     def _run_read(
@@ -421,14 +485,17 @@ class CanvasApp(SafeTraceApp):
                 (each.name for each in result if each.default), None
             )
             self._controllers = {self.instance: self.controller}
+        # A window waits for the list to read them all.
+        if len(self._watched()) > 1:
+            self._refresh_library()
 
     def _refresh_library(self) -> None:
         if self._first_run:
             return
-        controller = self.controller
-        policy = connection_policy(controller.state.connection)
-        if policy.logs_in or controller.login_owed:
-            self._start("refresh", controller.collect_refresh, controller)
+        for controller in self._watched():
+            policy = connection_policy(controller.state.connection)
+            if policy.logs_in or controller.login_owed:
+                self._start("refresh", controller.collect_refresh, controller)
 
     def _apply_refresh(
         self,
@@ -632,13 +699,17 @@ class CanvasApp(SafeTraceApp):
             controller.apply_peer_failure()
 
     def _sample_rates(self) -> None:
-        controller = self.controller
-        if controller.state.connection is not ConnectionState.CONNECTED:
-            return
-        # Back on a page that shows them, the peers are read without waiting
-        # for the next refresh.
-        self._read_peers()
-        self._read_data()
+        for controller in self._watched():
+            if controller.state.connection is not ConnectionState.CONNECTED:
+                continue
+            if controller is self.controller:
+                # Back on a page that shows them, the peers are read without
+                # waiting for the next refresh.
+                self._read_peers()
+                self._read_data()
+            self._sample(controller)
+
+    def _sample(self, controller: TuiController) -> None:
         tick = controller.open_rate_slot()
         if self._start(
             "rates",
