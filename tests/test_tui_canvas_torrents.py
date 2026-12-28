@@ -383,12 +383,26 @@ def test_a_large_library_is_searched_once_the_typing_pauses(
     assert (searches[-1], len(_listed(shell))) == ("", 22)
 
 
-def test_a_long_text_pasted_by_mistake_is_cut(shell: Shell) -> None:
+def test_a_long_search_is_applied_whole(shell: Shell) -> None:
     shell.press_key("/")
+    shell.paste("-name:absent " * 30 + "3")
+
+    assert _listed(shell) == [3]
+
+
+@pytest.mark.parametrize("where", ["search", "sheet"])
+def test_a_text_too_long_is_refused_and_said(shell: Shell, where: str) -> None:
+    before = _listed(shell)
+
+    shell.press_key("/" if where == "search" else "f")
     shell.paste("word " * 5_000)
 
-    assert len(shell.stage.state.search) <= 255
-    assert "Nothing matches" in screen(shell)
+    assert shell.stage.state.search == ""
+    assert _listed(shell) == before
+    assert "! Too long: not applied" in screen(shell)
+
+    shell.press_key("escape")
+    assert "Too long" not in screen(shell)
 
 
 def test_a_search_opens_from_any_tab_and_ends_with_the_page(
