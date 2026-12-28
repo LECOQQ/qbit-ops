@@ -1334,8 +1334,8 @@ async def test_normal_queue_behind_refresh_dispatches_exactly_once() -> None:
         await _await_flag(probe.returned, "the mutation worker to return")
         await _settle(app, pilot)
 
-        # The guard was reached and allowed the dispatch.
-        assert probe.verdicts == [True], probe.log
+        # Asked after the lock and again before the send, allowed both times.
+        assert probe.verdicts == [True, True], probe.log
         # Exactly once, with exactly the frozen plan.
         assert client.pause_calls == 1
         assert client.paused_hashes == [plan_hashes]
@@ -1385,7 +1385,7 @@ async def test_normal_queue_behind_details_dispatches_exactly_once() -> None:
         await _await_flag(probe.returned, "the mutation worker to return")
         await _settle(app, pilot)
 
-        assert probe.verdicts == [True], probe.log
+        assert probe.verdicts == [True, True], probe.log
         assert client.pause_calls == 1
         assert client.paused_hashes == [plan_hashes]
         _assert_serialized_after(client.log, "trackers")

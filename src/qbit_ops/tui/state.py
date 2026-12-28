@@ -1853,11 +1853,11 @@ class TuiController:
         Mutates exactly `plan.changes`; never rescans or re-reads
         `selected_hashes`. Returns whether the mutation was actually
         dispatched. `should_proceed` is checked *inside*
-        `_remote_operation()`, right before the qBittorrent call, since
-        a mutation can sit queued behind a blocked read for an
-        unbounded time -- an earlier check would prove nothing. When
-        false: nothing is called, and `False` signals a
-        cancelled-before-dispatch outcome.
+        `_remote_operation()`, since a mutation can sit queued behind a
+        blocked read for an unbounded time, and asked again right before
+        the qBittorrent call, the journal's own reads done. When false:
+        nothing is sent, and `False` signals a cancelled-before-dispatch
+        outcome.
 
         Raises `ValueError`, before any call, for a plan whose action
         the TUI never builds (`delete`): the LOW-only boundary holds on
@@ -1874,14 +1874,14 @@ class TuiController:
             # Set first: a call failing halfway has still changed things.
             self._reread_library = True
             self.state.journal_failure = None
-            record_and_apply(
+            return record_and_apply(
                 client,
                 MutationOperation(f"torrents_{plan.action}"),
                 plan,
                 lambda: apply_bulk_torrent_action(client, plan),
                 warn=self._keep_journal_failure,
+                still_wanted=should_proceed or (lambda: True),
             )
-            return True
 
     def _keep_journal_failure(self, message: str) -> None:
         self.state.journal_failure = message
@@ -2023,14 +2023,15 @@ class TuiController:
                 self.trackers_owed = True
                 self.state.journal_failure = None
                 operation, apply = _tracker_apply(client, fresh.plan)
-                record_and_apply(
+                sent = record_and_apply(
                     client,
                     operation,
                     fresh.plan,
                     apply,
                     warn=self._keep_journal_failure,
+                    still_wanted=still_wanted,
                 )
-                return True, fresh
+                return (True, fresh) if sent else None
         except _AbandonedReadError:
             return None
 

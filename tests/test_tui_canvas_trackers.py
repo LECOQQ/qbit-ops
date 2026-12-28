@@ -775,6 +775,81 @@ def test_a_change_given_up_while_read_again_sends_nothing(
     assert _journal(shell) == []
 
 
+@pytest.mark.parametrize("quits", [True, False], ids=["quit", "close"])
+@pytest.mark.parametrize(
+    ("library", "keys", "paste"),
+    [
+        (_LIBRARY, ("r",), NEW),
+        (_LIBRARY, ("a", "d", "down"), ""),
+        (_KEYED, ("a", "d", "down"), ""),
+    ],
+    ids=["replace", "remove", "remove-keyed"],
+)
+def test_a_change_given_up_before_its_first_send_leaves_nothing(
+    library: tuple[tuple[str, dict[str, Any]], ...],
+    keys: tuple[str, ...],
+    paste: str,
+    quits: bool,
+) -> None:
+    """Given up on each lookup in turn, until none is left to cut at."""
+    for cut in range(1, 40):
+        reached, sent, journal = _cut_at(cut, library, keys, paste, quits)
+        if not reached:
+            break
+        assert (cut, sent, journal) == (cut, [], [])
+
+    assert cut > len(library) and sent and journal
+
+
+def _cut_at(
+    cut: int,
+    library: tuple[tuple[str, dict[str, Any]], ...],
+    keys: tuple[str, ...],
+    paste: str,
+    quits: bool,
+) -> tuple[bool, list[Any], list[str]]:
+    """Confirm, given up on lookup number `cut`: whether it was reached,
+    what was sent, and what the journal holds."""
+    client, leaving = client_of(library), []
+    shell = shell_with(client, leaving=lambda: bool(leaving))
+    _ask(shell, *keys, paste=paste)
+    lookup, asked = client.torrents_trackers, []
+
+    def give_up(torrent_hash: str) -> list[dict[str, Any]]:
+        asked.append(torrent_hash)
+        if len(asked) == cut:
+            if quits:
+                leaving.append(True)
+            else:
+                shell.press_key("escape")
+        return lookup(torrent_hash)
+
+    client.torrents_trackers = give_up  # type: ignore[method-assign]
+    shell.press_key("enter")
+    wait(shell, 1)
+    sent = [*client.edited_trackers, *client.removed_trackers]
+    return len(asked) >= cut, sent, _journal(shell)
+
+
+def test_a_bulk_action_given_up_while_recorded_sends_nothing() -> None:
+    client, given_up = client_of(), []
+    controller = shell_with(client).stage.controller
+    read = controller.collect_aim_read()
+    plan = controller.build_bulk_plan("pause", (_hash(0),), read=read)
+    listing = client.torrents_info
+
+    def give_up(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        given_up.append(True)
+        return listing(*args, **kwargs)
+
+    client.torrents_info = give_up  # type: ignore[method-assign]
+    sent = controller.apply_bulk_plan(plan, should_proceed=lambda: not given_up)
+
+    assert given_up and not sent
+    assert client.paused_hashes == []
+    assert controller.collect_changes() in (None, (), [])
+
+
 @pytest.mark.parametrize(
     "keys", [("r",), ("a", "d")], ids=["replace", "remove"]
 )
