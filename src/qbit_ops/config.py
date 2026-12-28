@@ -802,6 +802,7 @@ class InstanceEdit:
     changes: tuple[str, ...] = ()  # names only, never a value
     warnings: tuple[str, ...] = ()
     text: str | None = field(default=None, repr=False)  # None: no change
+    newline: str = "\n"  # how the lines of the file end
 
     def apply(self) -> Path:
         """Replace the file at once, readable by its owner only; a failure
@@ -815,7 +816,9 @@ class InstanceEdit:
             if destination.is_symlink():
                 raise ConfigError(f"{self.path} is a loop of symbolic links.")
             write_private_text(
-                destination, self.text, temp_prefix=".qbit-ops-env-"
+                destination,
+                self.text.replace("\n", self.newline),
+                temp_prefix=".qbit-ops-env-",
             )
         except (OSError, RuntimeError) as error:
             reason = getattr(error, "strerror", None) or "the write failed"
@@ -834,6 +837,7 @@ class _Editable:
     values: dict[str, str | None] = field(repr=False)
     names: tuple[str, ...]
     default: str
+    newline: str = "\n"
 
     def has_settings(self, name: str) -> bool:
         return any(
@@ -859,6 +863,8 @@ def _editable() -> _Editable:
         if mode and not stat.S_ISREG(mode):
             raise ConfigError(f"{path} is not a regular file.")
         text = path.read_text(encoding="utf-8") if mode else ""
+        # Both were read as "\n"; under Windows the write puts "\r" itself.
+        crlf = mode and os.linesep == "\n" and b"\r\n" in path.read_bytes()
     bindings = list(parse_stream(StringIO(text)))
     for binding in bindings:
         if binding.error:
@@ -882,7 +888,8 @@ def _editable() -> _Editable:
             f"{INSTANCES_VARIABLE} lists {RESERVED_INSTANCE_NAME!r}, a name "
             f"kept for every instance at once: rename it in {path}."
         )
-    return _Editable(path, text, values, names, default)
+    newline = "\r\n" if crlf else "\n"
+    return _Editable(path, text, values, names, default, newline)
 
 
 def validate_new_instance_name(name: str) -> str:
@@ -938,10 +945,11 @@ def _set_line(text: str, variable: str, value: str) -> str:
             parts.append(written)
             continue
         found = True
-        blank = written[: len(written) - len(written.lstrip())]
+        # The blank lines, the indent and any `export` stay.
+        before = written[: written.index(binding.key)].removesuffix("'")
         comment = re.search(r"[ \t]+#[^\n]*", written.partition("=")[2])
         parts.append(
-            f'{blank}{variable}="{value}"'
+            f'{before}{variable}="{value}"'
             f"{comment.group() if comment else ''}\n"
         )
     new = "".join(parts)
@@ -1030,7 +1038,9 @@ def plan_instance_save(
         )
     finally:
         _selected, _selected_is_new = previous
-    return InstanceEdit(file.path, warnings=tuple(warnings), text=text)
+    return InstanceEdit(
+        file.path, warnings=tuple(warnings), text=text, newline=file.newline
+    )
 
 
 @_one_pass()
@@ -1078,6 +1088,7 @@ def plan_instance_rename(old: str, new: str) -> InstanceEdit:
             if a in os.environ and _set_by_the_shell(a)
         ),
         text=text,
+        newline=file.newline,
     )
 
 
@@ -1130,6 +1141,7 @@ def plan_instance_removal(name: str) -> InstanceEdit:
             else ()
         ),
         text=text,
+        newline=file.newline,
     )
 
 
@@ -1144,6 +1156,7 @@ def plan_default_instance(name: str) -> InstanceEdit:
         file.path,
         changes=(f"the default instance becomes {name}",),
         text=_set_line(file.text, DEFAULT_INSTANCE_VARIABLE, name),
+        newline=file.newline,
     )
 
 
