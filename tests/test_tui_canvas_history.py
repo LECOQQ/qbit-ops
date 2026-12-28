@@ -42,12 +42,15 @@ from qbit_ops.changes_store import (
     mark_undone,
     record_and_apply,
 )
+from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.pages import history as history_page
 from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.history_data import (
     Fact,
     Kind,
+    Said,
     facts_of,
+    fitted,
     preview_of,
     report_of,
     shown_facts,
@@ -754,6 +757,62 @@ def test_the_entry_is_read_again_when_u_is_pressed(why: str) -> None:
     assert client.set_categories == []
 
 
+def _in_window(image: str) -> str:
+    """What a window says, its rows joined."""
+    rows = (row.split("│") for row in image.split("\n"))
+    return " ".join(part[1].strip() for part in rows if len(part) > 2)
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize(
+    "error",
+    ["Torrent queueing must be enabled for this", "語" * 60],
+    ids=["long", "wide"],
+)
+def test_the_window_says_a_long_error_whole(error: str) -> None:
+    client, shell = _with_a_change()
+    client.set_category_error = RuntimeError(error)
+    _press(shell, "u")
+
+    said = _in_window(_press(shell, "enter"))
+
+    whole = (
+        f"Failed to undo: {error}. Run the same undo again to restore the "
+        "rest."
+    )
+    assert whole.replace(" ", "") in said.replace(" ", "")
+
+
+@pytest.mark.usefixtures("journal")
+def test_the_window_says_whole_what_will_not_come_back() -> None:
+    client = _added_a_tag("https://x.example/?passkey=UNMISTAKABLE-TAG", "seen")
+    shell = _on_the_history(client)
+
+    said = _in_window(_press(shell, "u"))
+
+    assert (
+        "1 value(s) that look like an address or a secret are not "
+        "recorded: undo will not restore them." in said
+    )
+
+
+def test_every_warning_keeps_its_rows_when_they_do_not_all_fit() -> None:
+    wide = "語" * 10
+    lines = (
+        Said(f"ab {wide} cd", True),
+        *(Said(f"name {number}") for number in range(10)),
+        Said("last words", True),
+    )
+
+    shown = fitted(lines, 8, 9)
+
+    texts = [line.text for line in shown]
+    assert len(shown) == 9 and texts[-1] == "…"
+    assert max(map(width_of, texts)) <= 8
+    warned = "".join(line.text for line in shown[:-1] if line.warns)
+    assert warned.replace(" ", "") == f"ab{wide}cdlastwords"
+
+
 def _as(action: MutationOperation, **fields: object) -> JournalEntry:
     entry = _moved(0)
     assert entry.record is not None
@@ -803,11 +862,11 @@ def _removed_a_keyed_tracker() -> LiveClient:
     return client
 
 
-def _added_a_tag(tag: str) -> LiveClient:
+def _added_a_tag(*tags: str) -> LiveClient:
     client = LiveClient([torrent(1, tags="keep")])
     client.host = HOST  # type: ignore[attr-defined]
     plan = plan_bulk_torrent_action(
-        client, "tag_add", torrent_hash=_HASH, tags=[tag]
+        client, "tag_add", torrent_hash=_HASH, tags=tags
     )
     record_and_apply(
         client,
