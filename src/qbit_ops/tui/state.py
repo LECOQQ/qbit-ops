@@ -1525,7 +1525,11 @@ class TuiController:
                     recorder.close()
                     recorder = self._recorder = None
                 if recorder is None:
-                    self._recorder_host = address or self._host
+                    # No answer after a new "Keep History" stays filed
+                    # under the address that last gave one.
+                    self._recorder_host = (
+                        address or self._recorder_host or self._host
+                    )
                     assert self._recorder_host is not None
                     recorder = self._recorder = recorder_for(
                         self._recorder_host
