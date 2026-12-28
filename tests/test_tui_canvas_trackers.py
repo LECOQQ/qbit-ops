@@ -17,6 +17,7 @@ from qbit_core.shared.parsers import format_byte_rate
 from qbit_ops import changes_store
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
 from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.shell import Shell
@@ -1105,6 +1106,33 @@ def test_a_change_failing_halfway_says_how_many_are_done(
 
     assert "1 of 3" in _in_window(shell)
     assert len(calls) == 2
+
+
+def _columns(line: str, sign: str) -> list[int]:
+    """The cells where `sign` stands: a wide character takes two."""
+    return [width_of(line[:at]) for at, one in enumerate(line) if one == sign]
+
+
+@pytest.mark.parametrize("before", ["", "x"], ids=["even", "odd"])
+def test_a_failure_in_wide_characters_stays_in_its_window(
+    before: str,
+) -> None:
+    client = client_of()
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError(before + "漢" * 200)
+
+    client.torrents_remove_trackers = refuse  # type: ignore[method-assign]
+    shell = shell_with(client)
+    _ask(shell, "a", "d", "down")
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    lines = screen(shell).splitlines()
+    (edge,) = next(_columns(one, "╮") for one in lines if "╮" in one)
+    rows = [one for one in lines if "漢" in one]
+    assert rows and all(edge in _columns(one, "│") for one in rows)
 
 
 #: A part of a name shorter than a key is a name like another: only a

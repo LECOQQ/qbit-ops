@@ -14,6 +14,8 @@ from textwrap import wrap
 from typing import Literal
 from urllib.parse import urlsplit
 
+from rich.cells import get_character_cell_size
+
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.trackers import (
     PASSKEY_MIN_LENGTH,
@@ -195,10 +197,25 @@ def _sentence(said: str) -> str:
 
 
 def _wrapped(text: str, width: int) -> list[str]:
-    # Ten lines hold a failure that names a torrent of any usual length.
-    return wrap(
-        text, width, break_on_hyphens=False, max_lines=10, placeholder="…"
+    """`text` in rows of at most `width` cells."""
+    # `wrap` counts characters: a wide one is given a second, dropped after.
+    twin = "\0"
+    spread = "".join(
+        (
+            character + twin
+            if get_character_cell_size(character) == 2
+            else character
+        )
+        for character in text
     )
+    # A row cut between a wide character and its twin holds one cell more.
+    if spread != text:
+        width -= 1
+    # Ten lines hold a failure that names a torrent of any usual length.
+    rows = wrap(
+        spread, width, break_on_hyphens=False, max_lines=10, placeholder="…"
+    )
+    return [row.replace(twin, "") for row in rows]
 
 
 def _agreed(count: int, one: str, many: str) -> str:
