@@ -1,26 +1,80 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+import time
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from functools import partial
+from pathlib import Path
+from typing import Any
 
 import pytest
 
-from qbit_core.features.history import Bucket, RecordedHistory
+from qbit_core.features.history import (
+    Bucket,
+    HistoryEvent,
+    RecordedHistory,
+    RecorderState,
+    Silence,
+)
+from qbit_core.features.torrents import (
+    apply_bulk_torrent_action,
+    plan_bulk_torrent_action,
+)
+from qbit_core.features.undo import (
+    ChangeRecord,
+    LeftUnchanged,
+    RecordedTorrent,
+    UndoPlan,
+    ValueChange,
+)
+from qbit_core.shared.execution import MutationOperation
+from qbit_ops.changes_store import (
+    JournalEntry,
+    instance_key,
+    mark_undone,
+    record_and_apply,
+)
 from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.history_data import (
+    Fact,
+    Kind,
+    facts_of,
+    preview_of,
     report_of,
+    shown_facts,
     sums_of,
     totals_of,
 )
+from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.data import Reading
-from tests.canvas_library import library_client, screen, shell_on
+from qbit_ops.tui.data import Reading, read_changes
+from qbit_ops.tui.state import TuiController
+from tests.canvas_library import (
+    HOST,
+    library_client,
+    screen,
+    shell_on,
+    torrent,
+    wait,
+)
+from tests.test_tui_canvas_add import Later
+from tests.test_undo import LiveClient
 
 _GIB = 1024**3
 _TODAY = date.today()
+_HASH = f"{1:040x}"
 
 
 def _ago(days: int) -> date:
     return _TODAY - timedelta(days=days)
+
+
+def _at(days: int, hour: int = 12, minute: int = 0) -> int:
+    """A moment of the day `days` ago, on the machine's clock."""
+    day = _ago(days)
+    moment = datetime(day.year, day.month, day.day, hour, minute)
+    return int(moment.timestamp())
 
 
 def _recorded(**sent: int) -> RecordedHistory:
@@ -33,10 +87,57 @@ def _recorded(**sent: int) -> RecordedHistory:
     )
 
 
-def _shell(history: RecordedHistory) -> Shell:
-    shell = shell_on(library_client())
+def _arrived(days: int, name: str, hour: int = 12) -> HistoryEvent:
+    return HistoryEvent(at=_at(days, hour), kind="arrived", subject=name)
+
+
+def _silent(days: int, host: str, torrents: int = 0) -> HistoryEvent:
+    return HistoryEvent(
+        at=_at(days, 10),
+        kind="tracker_silent",
+        subject=host,
+        torrents=torrents,
+    )
+
+
+def _moved(days: int, name: str = "example-1.iso") -> JournalEntry:
+    """A change of category, as the journal keeps it."""
+    change = ValueChange("category", "isos", "linux")
+    return JournalEntry(
+        id=f"change-{days}",
+        at=datetime.fromtimestamp(_at(days, 9)).astimezone().isoformat(),
+        path=Path("unused"),
+        state="applied",
+        record=ChangeRecord(
+            action=MutationOperation.TORRENTS_CATEGORY_SET.value,
+            torrents=(RecordedTorrent(_HASH, name, (change,)),),
+            count=1,
+        ),
+    )
+
+
+def _events() -> RecordedHistory:
+    """A tracker silent 3 days ago, one arrival of the library yesterday."""
+    history = _recorded(d0=4, d1=2, d5=1)
+    history.events = [
+        _silent(3, "tracker.example", torrents=12),
+        HistoryEvent(
+            at=_at(3, 11),
+            kind="tracker_back",
+            subject="tracker.example",
+            seconds=3600,
+        ),
+        _arrived(1, "example-1.iso"),
+    ]
+    return history
+
+
+def _shell(history: RecordedHistory, *changes: JournalEntry) -> Shell:
+    added = torrent(1, added_on=_at(1), size=3 * _GIB)
+    shell = shell_on(library_client(torrents=[torrent(2), added]))
     state = shell.stage.controller.state
     state.history = Reading(history)
+    state.changes = Reading(changes)
     state.history_recording = True
     shell.press_key("5")
     return shell
@@ -45,6 +146,18 @@ def _shell(history: RecordedHistory) -> Shell:
 def _page(shell: Shell) -> HistoryPage:
     assert isinstance(shell.page, HistoryPage)
     return shell.page
+
+
+def _current(shell: Shell) -> Fact:
+    screen(shell)
+    fact = _page(shell)._current
+    assert fact is not None
+    return fact
+
+
+def _facts(history: RecordedHistory, *changes: JournalEntry) -> list[Fact]:
+    report = report_of(history, _TODAY)
+    return list(facts_of(report, history.state, changes, (), time.time()))
 
 
 # -- the days ----------------------------------------------------------------
@@ -80,15 +193,15 @@ def test_the_day_chosen_says_what_it_moved() -> None:
     assert "Unknown: qbit-ops was not recording." in before
 
 
-def test_the_arrows_go_round_the_year_and_escape_comes_back() -> None:
+def test_the_arrows_stop_at_the_ends_of_the_year() -> None:
     shell = _shell(_recorded(d0=8))
     page = _page(shell)
 
     shell.press_key("right")
-    assert page._chosen == _ago(364)
-    shell.press_key("left")
     assert page._chosen == _TODAY
-    shell.press_key("left")
+    for _ in range(366):
+        shell.press_key("left")
+    assert page._chosen == _ago(364)
     shell.press_key("escape")
     assert page._chosen == _TODAY
 
@@ -141,18 +254,602 @@ def test_what_stops_the_days_is_said(
     assert said in screen(shell)
 
 
-def test_a_history_that_cannot_be_read_draws_no_year() -> None:
-    shell = _shell(RecordedHistory())
+def test_the_changes_stay_when_the_history_cannot_be_read() -> None:
+    shell = _shell(RecordedHistory(), _moved(0))
     shell.stage.controller.state.history = Reading(None, "\x1b[2Jdamaged")
 
     image = screen(shell)
 
     assert "The history can't be read" in image
     assert "\x1b" not in image
-    assert "Days Known" not in image
+    assert "Moved example-1.iso to linux" in image
+
+
+def test_a_change_journal_that_cannot_be_read_is_said() -> None:
+    shell = _shell(RecordedHistory())
+    shell.stage.controller.state.changes = Reading((), "permission denied")
+
+    assert "The changes can't be read: permission denied" in screen(shell)
+
+
+def test_nothing_is_drawn_before_the_history_is_read() -> None:
+    shell = _shell(RecordedHistory())
+    shell.stage.controller.state.history = Reading(None)
+
+    assert "Days Known" not in screen(shell)
+    assert not _page(shell).press_key("left")
+
+
+# -- the facts ---------------------------------------------------------------
+
+
+def test_a_silence_that_ended_is_one_fact_told_where_it_began() -> None:
+    [fact, *_] = [
+        fact for fact in _facts(_events()) if fact.kind is Kind.PROBLEM
+    ]
+
+    assert fact.text == "tracker.example did not answer for 1 hour"
+    assert (fact.day, fact.clock) == (_ago(3), "10:00")
+    assert (fact.target, fact.line) == ("Trackers", "tracker.example")
+    assert dict(fact.figures) == {"Lasted": "1 hour", "Back At": "11:00"}
+    assert len(_facts(_events())) == 2
+
+
+def test_a_silence_still_going_says_so() -> None:
+    history = RecordedHistory(events=[_silent(0, "tracker.example")])
+    silence = Silence(since=_at(0, 10), last=_at(0, 11))
+    history.state = RecorderState(
+        seen_at=_at(0, 11), silent_trackers={"tracker.example": silence}
+    )
+
+    [fact] = _facts(history)
+
+    assert fact.text == "tracker.example stopped answering"
+    assert fact.phrase == "It still does not answer."
+
+
+def test_arrivals_of_a_day_take_one_line_in_the_first_view_only() -> None:
+    history = RecordedHistory(
+        events=[_arrived(2, "one", 8), _arrived(2, "two", 9)]
+    )
+    facts = _facts(history)
+
+    [together] = shown_facts(facts, 0)
+    alone = shown_facts(facts, 1)
+
+    assert together.text == "2 torrents arrived"
+    assert [fact.text for fact in alone] == ["two", "one"]
+
+
+def test_a_change_of_the_journal_says_what_it_did() -> None:
+    [fact] = _facts(RecordedHistory(), _moved(2))
+
+    assert fact.text == "Moved example-1.iso to linux"
+    assert fact.day == _ago(2)
+    assert ("Category", "isos → linux") in fact.figures
+
+
+def test_up_and_down_go_from_fact_to_fact_over_the_empty_days() -> None:
+    shell = _shell(_events(), _moved(5))
+    page = _page(shell)
+
+    assert not _current(shell).clock
+    shell.press_key("down")
+    assert page._chosen == _ago(1)
+    shell.press_key("down")
+    assert page._chosen == _ago(3)
+    assert "did not answer" in _current(shell).text
+    shell.press_key("down")
+    assert page._chosen == _ago(5)
+    shell.press_key("up")
+    assert page._chosen == _ago(3)
+
+
+def test_a_chosen_day_with_nothing_keeps_a_line() -> None:
+    shell = _shell(_events())
+
+    shell.press_key("left")
+    shell.press_key("left")
+    image = screen(shell)
+
+    assert _current(shell).day == _ago(2)
+    assert "Nothing recorded that day" in image
+    assert "qbit-ops was not recording, or nothing happened." in image
+
+
+def test_another_view_keeps_the_day_chosen_by_hand() -> None:
+    shell = _shell(_events(), _moved(5))
+    page = _page(shell)
+    for _ in range(4):
+        shell.press_key("left")
+
+    shell.press_key("tab")  # arrivals: none that old, so the oldest one
+    assert page._chosen == _ago(1)
+    shell.press_key("tab")  # changes
+    assert page._chosen == _ago(5)
+    shell.press_key("tab")  # problems
+    assert page._chosen == _ago(3)
+    shell.press_key("tab")
+    assert page._chosen == _ago(4)
+
+
+def test_a_click_on_a_view_and_on_a_fact_choose_them() -> None:
+    shell = _shell(_events())
+    rows = screen(shell).split("\n")
+    y = next(n for n, row in enumerate(rows) if "did not answer" in row)
+
+    shell.press(30, y)
+    assert _page(shell)._chosen == _ago(3)
+
+    shell.press(rows[2].index("Problems"), 2)
+    assert "example-1.iso" not in screen(shell)
+
+
+def test_an_arrival_still_there_shows_its_size_and_its_ratio() -> None:
+    shell = _shell(_events())
+    shell.press_key("down")
+
+    image = screen(shell, 160, 45).split("\n")
+
+    [line] = [row for row in image[17:-9] if "example-1.iso" in row]
+    assert line.rstrip().endswith("3.0 GiB")
+    [titles] = [n for n, row in enumerate(image) if "Ratio" in row]
+    assert "Size" in image[titles] and "Category" in image[titles]
+    assert "3.0 GiB" in image[titles + 1]
+
+
+def test_enter_opens_the_torrent_of_an_arrival() -> None:
+    shell = _shell(_events())
+    shell.press_key("down")
+    assert "enter Torrents" in screen(shell)
+
+    shell.press_key("enter")
+
+    assert isinstance(shell.page, TorrentsPage)
+    assert shell.page._listing.current == _HASH
+
+
+def test_enter_opens_the_trackers_of_a_silence() -> None:
+    shell = _shell(_events())
+    shell.press_key("down")
+    shell.press_key("down")
+    assert "enter Trackers" in screen(shell)
+
+    shell.press_key("enter")
+
+    assert shell.page.title == "Trackers"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        *("up", "down", "pageup", "pagedown", "home", "end"),
+        *("left", "right", "tab", "shift+tab", "escape", "enter"),
+    ],
+)
+def test_every_key_of_the_page_acts(key: str) -> None:
+    shell = _shell(_events(), _moved(5))
+    for opened in ("down", "down"):
+        shell.press_key(opened)
+    before = screen(shell)
+    if key in ("end", "pagedown"):
+        shell.press_key("home")
+        before = screen(shell)
+
+    shell.press_key(key)
+
+    assert screen(shell) != before
+
+
+def test_the_footer_announces_enter_and_escape_only_when_they_act() -> None:
+    shell = _shell(_events())
+
+    footer = screen(shell).split("\n")[-1]
+
+    assert "↑↓ Move" in footer and "View" in footer
+    assert "enter" not in footer and "esc" not in footer
+
+
+@pytest.mark.parametrize("view", range(4))
+def test_names_from_elsewhere_are_shown_without_controls(view: int) -> None:
+    hostile = "\x1b[2J\x07bad‮name"
+    history = RecordedHistory(
+        events=[
+            _arrived(0, hostile),
+            _arrived(0, f"{hostile} too"),
+            _silent(0, hostile, torrents=1),
+            HistoryEvent(at=_at(0), kind="unregistered", subject=hostile),
+        ]
+    )
+    shell = _shell(history, _moved(0, hostile))
+    for _ in range(view):
+        shell.press_key("tab")
+
+    images = []
+    for _ in range(5):
+        images.append(screen(shell))
+        shell.press_key("down")
+
+    assert not {"\x1b", "\x07", "‮"} & set("".join(images))
+
+
+def test_an_emptied_library_still_tells_what_happened() -> None:
+    shell = shell_on(library_client(torrents=[]))
+    state = shell.stage.controller.state
+    state.history = Reading(_events())
+    state.history_recording = True
+    shell.press_key("5")
+
+    image = screen(shell)
+
+    assert "did not answer for 1 hour" in image
+    assert "example-1.iso" in image
+
+
+# -- undoing -----------------------------------------------------------------
+
+
+@pytest.fixture
+def journal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+
+def _live() -> LiveClient:
+    client = LiveClient(
+        [torrent(1, category="isos"), torrent(2)],
+        categories={"isos": {"name": "isos"}, "linux": {"name": "linux"}},
+    )
+    client.host = HOST  # type: ignore[attr-defined]
+    return client
+
+
+def _changed(client: LiveClient) -> None:
+    """A change of category, really applied and so in the journal."""
+    plan = plan_bulk_torrent_action(
+        client, "category_set", torrent_hash=_HASH, category="linux"
+    )
+    record_and_apply(
+        client,
+        MutationOperation.TORRENTS_CATEGORY_SET,
+        plan,
+        partial(apply_bulk_torrent_action, client, plan),
+        warn=pytest.fail,
+    )
+    client.set_categories.clear()
+
+
+def _with_a_change(**fields: Any) -> tuple[LiveClient, Shell]:
+    client = _live()
+    _changed(client)
+    shell = shell_on(client, **fields)
+    controller = shell.stage.controller
+    controller.state.history = Reading(RecordedHistory())
+    controller.apply_changes(controller.collect_changes())
+    shell.press_key("5")
+    return client, shell
+
+
+def _press(shell: Shell, key: str) -> str:
+    shell.press_key(key)
+    wait(shell, 0.2)
+    return screen(shell)
+
+
+@pytest.mark.usefixtures("journal")
+def test_u_shows_what_would_be_put_back_and_sends_nothing() -> None:
+    client, shell = _with_a_change()
+    assert "u Undo" in screen(shell).split("\n")[-1]
+
+    image = _press(shell, "u")
+
+    assert "Category isos: 1 torrent" in image
+    assert "example-1.iso" in image
+    assert "may move files" in image
+    assert "enter Undo" in image.split("\n")[-1]
+    _press(shell, "q")
+    assert shell.stage.window is not None
+    _press(shell, "escape")
+    assert shell.stage.window is None
+    assert client.set_categories == []
+
+
+@pytest.mark.usefixtures("journal")
+def test_enter_puts_the_change_back_and_the_journal_says_so() -> None:
+    client, shell = _with_a_change()
+
+    _press(shell, "u")
+    image = _press(shell, "enter")
+
+    assert client.torrents[0]["category"] == "isos"
+    assert len(client.set_categories) == 1
+    assert shell.stage.window is None
+    changes = read_changes(instance_key(client))
+    assert [entry.undone_at is not None for entry in changes] == [False, True]
+    assert "Undone since." in image or "Undid a change" in image
+    assert "u Undo" not in image.split("\n")[-1]
+    _press(shell, "u")
+    assert shell.stage.window is None
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_value_changed_since_it_was_read_is_not_overwritten() -> None:
+    client, shell = _with_a_change()
+    _press(shell, "u")
+    client.torrents[0]["category"] = "other"
+
+    refused = _press(shell, "enter")
+
+    assert "It changed since it was read, nothing was sent" in refused
+    again = _press(shell, "enter")
+    assert "Left as is" in again
+    assert "Nothing to put back." in again
+    assert "enter Undo" not in again.split("\n")[-1]
+    _press(shell, "enter")
+    assert client.set_categories == []
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_refused_undo_is_said_and_read_again_before_a_second_try() -> None:
+    client, shell = _with_a_change()
+    client.set_category_error = RuntimeError("no room")
+    _press(shell, "u")
+
+    failed = _press(shell, "enter")
+
+    assert "Failed to undo" in failed
+    assert "enter Try Again" in failed.split("\n")[-1]
+    client.set_category_error = None
+    assert "Category isos: 1 torrent" in _press(shell, "enter")
+    assert client.torrents[0]["category"] == "linux"
+    _press(shell, "enter")
+    assert client.torrents[0]["category"] == "isos"
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_window_closed_while_sending_leaves_it_unsent() -> None:
+    later = Later()
+    client, shell = _with_a_change(run=later)
+    shell.press_key("u")
+    wait(shell, 0.2)
+    later.end()
+    shell.press_key("enter")
+
+    shell.press_key("escape")
+    later.end()
+
+    assert client.set_categories == []
+    assert client.torrents[0]["category"] == "linux"
+
+
+@pytest.mark.usefixtures("journal")
+def test_an_undo_is_never_sent_to_another_client() -> None:
+    first, second = _live(), _live()
+    _changed(first)
+    # The same values as the first: only the identity tells them apart.
+    second.torrents[0]["category"] = "linux"
+    clients = iter([first, second])
+    controller = TuiController(client_factory=lambda: next(clients), host=HOST)
+    controller.refresh()
+    [entry] = read_changes(instance_key(first))
+    fresh = controller.collect_undo_plan(entry)
+    assert not isinstance(fresh, str)
+    controller.reset_connection(HOST)
+    controller.collect_instance_lists()
+
+    outcome = controller.apply_undo_plan(fresh, still_wanted=lambda: True)
+
+    assert outcome is None
+    assert first.set_categories == second.set_categories == []
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize("why", ["another instance", "already"])
+def test_the_entry_is_read_again_when_u_is_pressed(why: str) -> None:
+    client, shell = _with_a_change()
+    if why == "already":
+        [entry] = read_changes(instance_key(client))
+        mark_undone(entry, pytest.fail)
+    else:
+        client.host = "https://other.example"  # type: ignore[attr-defined]
+
+    image = _press(shell, "u")
+
+    assert why in image.lower()
+    assert "enter Undo" not in image.split("\n")[-1]
+    _press(shell, "enter")
+    assert client.set_categories == []
+
+
+def _as(action: MutationOperation, **fields: object) -> JournalEntry:
+    entry = _moved(0)
+    assert entry.record is not None
+    record = replace(entry.record, action=action.value)
+    return replace(entry, record=record, **fields)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("entry", "said"),
+    [
+        (_as(MutationOperation.TORRENTS_DELETE), "A deletion can't be undone."),
+        (_as(MutationOperation.UNDO), "An undo can't be undone."),
+        (
+            _as(MutationOperation.TORRENTS_CATEGORY_SET, undone_at="2026"),
+            "Undone since.",
+        ),
+        (replace(_moved(0), record=None), "This entry cannot be read."),
+    ],
+    ids=["deletion", "undo", "undone", "unreadable"],
+)
+def test_what_cannot_be_undone_does_not_offer_u_and_says_why(
+    entry: JournalEntry, said: str
+) -> None:
+    shell = _shell(RecordedHistory(), entry)
+
+    image = screen(shell)
+
+    assert said in image
+    assert "u Undo" not in image.split("\n")[-1]
+    assert not _page(shell).press_key("u")
+    assert shell.stage.window is None
+
+
+_OLD = "https://old.example/announce?passkey=UNMISTAKABLE-OLD"
+_NEW = "https://UNMISTAKABLE-USER:x@library.example/UNMISTAKABLE-NEW"
+
+
+def _replaced(*urls: tuple[str, str], count: int = 0) -> JournalEntry:
+    """A replacement of trackers: one torrent for each `(old, new)` pair."""
+    torrents = tuple(
+        RecordedTorrent(
+            f"{number}",
+            f"example-{number}.iso",
+            (
+                (ValueChange("tracker", True, False, key=old, into=new),)
+                if old
+                else ()
+            ),
+        )
+        for number, (old, new) in enumerate(urls)
+    )
+    record = ChangeRecord(
+        action=MutationOperation.TRACKERS_REPLACE.value,
+        torrents=torrents,
+        count=count or len(torrents),
+    )
+    return replace(_moved(0), record=record)
+
+
+def test_a_replaced_tracker_is_named_by_its_hosts_never_by_its_url() -> None:
+    # The second torrent had the new tracker already: nothing was put in.
+    shell = _shell(RecordedHistory(), _replaced((_OLD, _NEW), (_OLD, "")))
+
+    image = screen(shell, 160, 45).split("\n")
+
+    assert "UNMISTAKABLE" not in "\n".join(image)
+    said = "Replaced old.example with library.example"
+    [line] = [row for row in image[17:-9] if said in row]
+    assert line.rstrip().endswith("2 torrents")
+    assert any(said in row for row in image[-9:])
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _replaced((_OLD, ""), (_OLD, "")),
+        _replaced((_OLD, _NEW), ("", "")),
+        _replaced((_OLD, _NEW), ("https://other.example", _NEW)),
+        _replaced((_OLD, _NEW), (_OLD, "https://other.example")),
+        _replaced((_OLD, _OLD), (_OLD, _OLD)),
+        _replaced(("** [DHT] **", _NEW), ("** [DHT] **", _NEW)),
+        _replaced((_OLD, _NEW), (_OLD, _NEW), count=3),
+    ],
+    ids=[
+        "new unknown",
+        "one torrent unrecorded",
+        "two old hosts",
+        "two new hosts",
+        "same host",
+        "not a host",
+        "list cut short",
+    ],
+)
+def test_a_replacement_without_both_hosts_keeps_its_count(
+    entry: JournalEntry,
+) -> None:
+    assert entry.record is not None
+    [fact] = _facts(RecordedHistory(), entry)
+
+    assert fact.text == f"Replaced a tracker on {entry.record.count} torrents"
+    assert fact.value == ""
+
+
+@pytest.mark.parametrize(
+    ("kept", "word"), [((), "undone"), (("Some left.",), "partly undone")]
+)
+def test_an_undone_change_says_so_at_the_end_of_its_line(
+    kept: tuple[str, ...], word: str
+) -> None:
+    entry = replace(_moved(0), undone_at="2026")
+    assert entry.record is not None
+    entry = replace(entry, record=replace(entry.record, kept=kept))
+    shell = _shell(RecordedHistory(), entry)
+
+    image = screen(shell, 160, 45).split("\n")
+
+    [line] = [row for row in image[17:-9] if "Moved" in row]
+    assert line.rstrip().endswith(word)
+    assert ("partly" in line) == bool(kept)
+
+
+def test_a_change_that_did_not_finish_says_so_and_offers_u() -> None:
+    shell = _shell(RecordedHistory(), replace(_moved(0), state="applying"))
+
+    image = screen(shell)
+
+    assert "Did not finish. Press u to put it back as it was." in image
+    assert "u Undo" in image.split("\n")[-1]
+
+
+def test_the_preview_bounds_its_names_and_never_shows_a_tracker() -> None:
+    keyed = "https://tracker.example/announce?passkey=UNMISTAKABLE-KEY"
+    tracker = ValueChange("tracker", keyed, keyed)
+    moved = ValueChange("category", "linux", "isos")
+    changes = [RecordedTorrent("a", "\x1b[2Jbad", (tracker,))]
+    changes += [RecordedTorrent(f"{n}", f"n{n}", (moved,)) for n in range(5)]
+    plan = UndoPlan(
+        changes=tuple(changes),
+        left=(LeftUnchanged("b", "b.iso", "changed since"),),
+        gone=(RecordedTorrent("c", "c.iso", ()),),
+        already=2,
+        scanned=9,
+    )
+
+    lines = [line.text for line in preview_of(_moved(0), plan)]
+    said = "\n".join(lines)
+
+    assert "n0, n1, n2 and 2 more" in said
+    assert "Left as is, changed since: 1 torrent" in said
+    assert "1 no longer there." in said and "2 already as before." in said
+    assert "UNMISTAKABLE" not in said and "\x1b" not in said
 
 
 # -- the figures -------------------------------------------------------------
+
+
+@pytest.fixture
+def paris(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs tzset")
+@pytest.mark.parametrize(
+    "day", [date(2026, 3, 29), date(2026, 10, 25)], ids=["23h", "25h"]
+)
+def test_a_day_is_a_local_day_when_the_clocks_change(
+    paris: None, day: date
+) -> None:
+    moments = [
+        datetime(day.year, day.month, day.day, hour, 30) for hour in (0, 23)
+    ]
+    history = RecordedHistory(
+        events=[
+            HistoryEvent(at=int(m.timestamp()), kind="arrived", subject="x")
+            for m in moments
+        ]
+    )
+    report = report_of(history, day)
+
+    facts = facts_of(report, None, (), (), time.time())
+
+    assert [(fact.day, fact.clock) for fact in facts] == [
+        (day, "23:30"),
+        (day, "00:30"),
+    ]
+    assert len(report.days) == 365
 
 
 @pytest.mark.parametrize(

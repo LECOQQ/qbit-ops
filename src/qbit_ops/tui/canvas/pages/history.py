@@ -1,31 +1,59 @@
-"""The fifth tab: a year of sharing, one sign a day."""
+"""The fifth tab: a year of sharing one sign a day, and what happened under
+it, newest first."""
 
 from __future__ import annotations
 
+import time
+from collections import Counter
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from math import sqrt
+from operator import is_
 
-from qbit_core.features.history import HistoryDay, HistoryReport
+from qbit_core.features.history import (
+    HistoryDay,
+    HistoryReport,
+    RecordedHistory,
+)
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.listing import (
+    Listing,
+    View,
+    draw_cursor,
+    draw_views,
+    fade_end,
+)
 from qbit_ops.tui.canvas.pages.history_data import (
+    NOTHING_THAT_DAY,
+    VIEWS,
+    Fact,
+    Kind,
+    cannot_undo,
     day_name,
+    detailed,
+    facts_of,
+    nothing_on,
     report_of,
+    shown_facts,
     sums_of,
     totals_of,
+    why_nothing,
 )
 from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots, figure
+from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.formatting import visible
 
-#: The row of the month names, and those of the totals and the rule under.
-_MONTHS, _TOTALS, _UPPER_RULE = 4, 13, 15
+#: The row of the month names, those of the totals and the rule under, and
+#: the first one of the facts.
+_MONTHS, _TOTALS, _UPPER_RULE, _FEED = 4, 13, 15, 17
 #: How high a day stands, from a little to the most.
 _LEVELS = (4 | 32, 2 | 4 | 16 | 32, 63)
 _FULL = dots(63)
 _UNKNOWN, _NOTHING = "·", "○"
+_MOVES = ("up", "down", "pageup", "pagedown", "home", "end")
 
 
 def _today() -> date:
@@ -35,30 +63,64 @@ def _today() -> date:
 class HistoryPage(Page):
     title = "History"
     keys = (
+        ("Move", "↑ ↓"),
+        ("Page by Page", "pgup pgdn"),
+        ("First, Last", "home end"),
         ("Day Before, Day After", "← →"),
+        ("Next View", "tab"),
+        ("Previous View", "shift tab"),
+        ("Open Its Torrents or Tracker", "enter"),
+        ("Undo the Change", "u"),
         ("Back to Today", "esc"),
     )
 
     def __init__(self, stage: Stage) -> None:
         super().__init__(stage)
+        self._listing = Listing()
+        self._view = 0
         #: The day chosen, `None` for today, which moves at midnight.
         self._day: date | None = None
-        self._seen: tuple[object, date] | None = None
+        #: The fact chosen in that day, `None` for its first one.
+        self._fact: str | None = None
+        #: The day last chosen by hand: another view goes back to it.
+        self._wanted: date | None = None
+        #: What the facts below were read from, and on which day.
+        self._seen: tuple[object, ...] = ()
+        self._today: date | None = None
         self._report: HistoryReport | None = None
         self._peak = 0
+        #: How many facts each view has, and on which days this one does.
+        self._counts: list[int] = []
+        self._marks: Counter[date] = Counter()
+        self._shown: tuple[Fact, ...] = ()
+        self._lines: tuple[Fact, ...] = ()
 
     # -- what is shown -------------------------------------------------------
 
     def advance(self, dt: float) -> None:
-        reading, today = self.stage.state.history, _today()
-        seen = self._seen
-        if seen is not None and seen[0] is reading and seen[1] == today:
+        state, today = self.stage.state, _today()
+        seen = (state.history, state.changes, state.status)
+        if today == self._today and all(map(is_, seen, self._seen)):
             return
-        self._seen = (reading, today)
-        history = reading.value
-        self._report = None if history is None else report_of(history, today)
-        days = self._report.days if self._report else ()
-        self._peak = max((day.sent or 0 for day in days), default=0)
+        self._seen, self._today = seen, today
+        history = state.history.value
+        if history is None:
+            if state.history.failure is None:
+                self._report, self._shown = None, ()
+                return
+            history = RecordedHistory()
+        report = self._report = report_of(history, today)
+        library = self.stage.controller.library
+        changes = state.changes.value or ()
+        facts = facts_of(report, history.state, changes, library, time.time())
+        kinds = [fact.kind for fact in facts]
+        self._counts = [sum(map(kinds.count, view.kinds)) for view in VIEWS]
+        self._shown = shown_facts(facts, self._view)
+        if self._view:
+            self._marks = Counter(fact.day for fact in self._shown)
+            self._peak = max(self._marks.values(), default=0)
+        else:
+            self._peak = max((d.sent or 0 for d in report.days), default=0)
 
     @property
     def _chosen(self) -> date:
@@ -67,35 +129,120 @@ class HistoryPage(Page):
             return today
         return min(today, max(self._report.since, self._day))
 
-    def _go_to(self, day: date) -> None:
-        today = self._report.until if self._report else _today()
-        self._day = None if day >= today else day
-
-    def _step(self, days: int) -> None:
-        """One day over. Past one end of the year comes the other."""
+    def _sync(self) -> None:
+        """One line a fact, one more for a chosen day without any, and the
+        cursor on the line of the fact chosen."""
         if self._report is None:
             return
-        since, count = self._report.since, len(self._report.days)
-        offset = ((self._chosen - since).days + days) % count
-        self._go_to(since + timedelta(days=offset))
+        day, lines = self._chosen, self._shown
+        first = next(
+            (n for n, fact in enumerate(lines) if fact.day <= day), len(lines)
+        )
+        if first == len(lines) or lines[first].day != day:
+            lines = (*lines[:first], nothing_on(day), *lines[first:])
+        cursor = next(
+            (
+                n
+                for n, fact in enumerate(lines)
+                if fact.key == self._fact and fact.day == day
+            ),
+            first,
+        )
+        self._lines = lines
+        self._listing.show([fact.key for fact in lines])
+        self._listing.go_to(cursor)
+
+    @property
+    def _current(self) -> Fact | None:
+        if self._report is None or not self._lines:
+            return None
+        return self._lines[self._listing.cursor]
+
+    @property
+    def _undoable(self) -> Fact | None:
+        """The fact under the cursor, when its change can be put back."""
+        fact = self._current
+        if fact is None or fact.entry is None or cannot_undo(fact.entry):
+            return None
+        return fact
+
+    @property
+    def _moved(self) -> bool:
+        return bool(self._view or self._day or self._listing.cursor)
+
+    def _choose(self, day: date, fact: str | None = None) -> None:
+        today = self._report.until if self._report else _today()
+        self._day = None if day >= today else day
+        self._fact, self._wanted = fact, self._day
+
+    def _step(self, days: int) -> None:
+        """One day over, as far as the ends of the year."""
+        if self._report is not None:
+            day = self._chosen + timedelta(days=days)
+            self._choose(max(self._report.since, day))
+
+    def _show_view(self, number: int) -> None:
+        """Another view keeps the day chosen by hand, or takes the nearest
+        one before it that has something to show."""
+        self._view, self._today, self._fact = number, None, None
+        self.advance(0)
+        today = _today()
+        day = self._wanted or today
+        if number and self._shown:
+            day = next(
+                (fact.day for fact in self._shown if fact.day <= day),
+                self._shown[-1].day,
+            )
+        self._day = None if day >= today else day
+        self._listing.reset()
 
     # -- keys ----------------------------------------------------------------
 
     def press_key(self, key: str) -> bool:
         self.advance(0)
+        if self._report is None:
+            return False
+        self._sync()
+        fact = self._current
         if key in ("left", "right"):
             self._step(-1 if key == "left" else 1)
-        elif key == "escape" and self._day is not None:
-            self._day = None
+        elif key in _MOVES:
+            self._listing.press_key(key)
+            line = self._lines[self._listing.cursor]
+            self._choose(line.day, line.key)
+        elif key in ("tab", "shift+tab"):
+            step = 1 if key == "tab" else -1
+            self._show_view((self._view + step) % len(VIEWS))
+        elif key == "escape" and self._moved:
+            self._wanted = None
+            self._show_view(0)
+        elif key == "enter" and fact is not None and fact.target:
+            self.stage.go_to(fact.target, fact.line)
+        elif key == "u" and (undone := self._undoable) and undone.entry:
+            window = UndoWindow(self.stage, undone.entry, undone.text)
+            self.stage.show(window)
         else:
             return False
+        self._sync()
         return True
 
     def hints(self) -> Sequence[Hint | None]:
+        self.advance(0)
         if self._report is None:
             return (Hint("?", "Help"),)
-        back = (Hint("esc", "Back"),) if self._day is not None else ()
-        return (Hint("←→", "Day"), *back, None, Hint("?", "Help"))
+        self._sync()
+        hints = [
+            Hint("↑↓", "Move"),
+            Hint("←→", "Day"),
+            Hint("tab/shift tab", "View"),
+        ]
+        fact = self._current
+        if fact is not None and fact.target:
+            hints.append(Hint("enter", fact.target))
+        if self._moved:
+            hints.append(Hint("esc", "Back"))
+        undo = (None, Hint("u", "Undo")) if self._undoable else ()
+        return (*hints, *undo, None, Hint("?", "Help"))
 
     # -- the image -----------------------------------------------------------
 
@@ -103,31 +250,33 @@ class HistoryPage(Page):
         self.advance(0)
         report = self._report
         if report is None:
-            self._draw_unread(frame)
             return []
+        self._listing.fit(frame.height - 9 - _FEED)
+        self._sync()
         chosen = self._chosen
         day = report.days[(chosen - report.since).days]
-        zones = self._draw_calendar(frame, report, chosen)
-        self._draw_legend(frame)
+        views = [
+            View(view.title, count, Kind.PROBLEM in view.kinds and number > 0)
+            for number, (view, count) in enumerate(
+                zip(VIEWS, self._counts, strict=True)
+            )
+        ]
+        zones = draw_views(frame, 2, views, self._view, self._show_view)
+        self._draw_legend(frame, zones[-1].right)
+        zones += self._draw_calendar(frame, report, chosen)
         self._draw_totals(frame, report)
         _rule(frame, _UPPER_RULE)
+        zones += self._draw_feed(frame, report, chosen)
         _rule(frame, frame.height - 9)
+        self._draw_fact(frame, report, day)
         self._draw_day(frame, report, day)
         return zones
 
-    def _draw_unread(self, frame: Frame) -> None:
-        failure = self.stage.state.history.failure
-        if failure is None:
-            return
-        said = f"! The history can't be read: {visible(failure)}"
-        frame.write(
-            2, _MONTHS, clipped(said, frame.width - 4), frame.palette.warning
-        )
-
     def _ink(self, frame: Frame, part: float) -> Colour:
-        ramp = frame.palette.upload
+        palette = frame.palette
+        ramp = palette.download if self._view else palette.upload
         colour = along(ramp, 0.22 + 0.34 * part)
-        return mix(frame.palette.background, colour, 0.4 + 0.6 * part)
+        return mix(palette.background, colour, 0.4 + 0.6 * part)
 
     def _draw_calendar(
         self, frame: Frame, report: HistoryReport, chosen: date
@@ -158,7 +307,7 @@ class HistoryPage(Page):
                     y,
                     x + step,
                     y + 1,
-                    lambda when=day.day: self._go_to(when),
+                    lambda when=day.day: self._choose(when),
                 )
             )
         return zones
@@ -166,29 +315,48 @@ class HistoryPage(Page):
     def _cell(
         self, frame: Frame, day: HistoryDay, chosen: bool
     ) -> tuple[str, Colour]:
+        """The sign of a day: what it sent, or in another view how many
+        facts of that view it has."""
         palette = frame.palette
-        if not day.sent:
-            sign = _UNKNOWN if day.sent is None else _NOTHING
+        value = self._marks[day.day] if self._view else day.sent
+        if not value:
+            sign = _NOTHING if value == 0 and not self._view else _UNKNOWN
             if chosen:
                 return "•", palette.text
             return sign, mix(palette.background, palette.faint, 0.75)
-        part = sqrt(day.sent / self._peak)
         if chosen:
             return _FULL, palette.text
+        kinds = VIEWS[self._view].kinds
+        if self._view and Kind.ARRIVED not in kinds:
+            ink = palette.warning if Kind.PROBLEM in kinds else palette.soft
+            return _FULL, ink
+        part = sqrt(value / self._peak)
         level = _LEVELS[min(2, int(3 * part))]
         return dots(level), self._ink(frame, part)
 
-    def _draw_legend(self, frame: Frame) -> None:
+    def _draw_legend(self, frame: Frame, free: int) -> None:
+        """What the calendar counts, where the views leave room for it."""
         palette = frame.palette
-        title, ending = "Sent per day, less", f"{_UNKNOWN} unknown"
-        ending += f"  {_NOTHING} nothing"
-        x = frame.width - 2 - width_of(title) - width_of(ending) - 11
-        x = frame.write(x, 2, title, palette.faint) + 1
-        for number, level in enumerate(_LEVELS):
-            ink = self._ink(frame, (number + 1) / 3)
-            x = frame.write(x, 2, dots(level), ink)
-        x = frame.write(x + 1, 2, "more", palette.faint)
-        frame.write(x + 2, 2, ending, palette.faint)
+        faint, kinds = palette.faint, VIEWS[self._view].kinds
+        counts = VIEWS[self._view].counts
+        levels = [
+            (dots(level), self._ink(frame, (number + 1) / 3))
+            for number, level in enumerate(_LEVELS)
+        ]
+        ending = f"{_UNKNOWN} unknown  {_NOTHING} nothing"
+        if self._view:
+            ending = f"{_UNKNOWN} none recorded"
+        if self._view and Kind.ARRIVED not in kinds:
+            ink = palette.warning if Kind.PROBLEM in kinds else palette.soft
+            said = [(f"{counts} ", faint), (_FULL, ink), ("  ", faint)]
+        else:
+            said = [(f"{counts}, less ", faint), *levels, (" more  ", faint)]
+        said.append((ending, faint))
+        x = frame.width - 2 - sum(width_of(text) for text, _ in said)
+        if x < free + 2:
+            return
+        for text, ink in said:
+            x = frame.write(x, 2, text, ink)
 
     def _draw_totals(self, frame: Frame, report: HistoryReport) -> None:
         palette, x = frame.palette, 2
@@ -208,15 +376,87 @@ class HistoryPage(Page):
             frame.write(2, _TOTALS + 1, said, palette.warning)
 
     def _trouble(self) -> str:
-        """Why the days shown may stop short of today."""
+        """Why the days or the facts shown may not be all of them."""
         state = self.stage.state
         if state.history.failure is not None:
             return (
                 f"The history can't be read: {visible(state.history.failure)}"
             )
+        if state.changes.failure is not None:
+            return (
+                f"The changes can't be read: {visible(state.changes.failure)}"
+            )
         if state.history_recording is False:
             return "Keep History is off: days are not recorded."
         return ""
+
+    def _draw_feed(
+        self, frame: Frame, report: HistoryReport, chosen: date
+    ) -> list[Zone]:
+        """The facts, the day written once before the first of its own."""
+        palette, listing = frame.palette, self._listing
+        large, zones = min(frame.width, 140), []
+        for row, number in enumerate(listing.shown):
+            fact, y = self._lines[number], _FEED + row
+            current = number == listing.cursor
+            if current:
+                draw_cursor(frame, y, large)
+            if not row or self._lines[number - 1].day != fact.day:
+                name = day_name(fact.day, report.until, short=True)
+                here = fact.day == chosen
+                ink = palette.text if here else palette.soft
+                frame.write(2, y, name, ink, bold=here)
+            _draw_line(frame, y, detailed(fact), current, large)
+            zones.append(
+                Zone(
+                    0,
+                    y,
+                    large,
+                    y + 1,
+                    lambda line=fact: self._choose(line.day, line.key),
+                )
+            )
+        fade_end(frame, listing, _FEED, large)
+        return zones
+
+    def _draw_fact(
+        self, frame: Frame, report: HistoryReport, day: HistoryDay
+    ) -> None:
+        """What the line under the cursor is about, left of its day."""
+        palette, y = frame.palette, frame.height - 8
+        large = frame.width - 8 - _day_width(frame)
+        fact = self._current
+        if fact is None:
+            return
+        if not fact.clock:
+            said = clipped(NOTHING_THAT_DAY, large)
+            frame.write(2, y, said, palette.text, bold=True)
+            said = clipped(why_nothing(day, self._view), large)
+            frame.write(2, y + 1, said, palette.soft)
+            return
+        frame.write(2, y, clipped(fact.text, large), palette.text, bold=True)
+        fact = detailed(fact)
+        when = f"{day_name(fact.day, report.until)} at {fact.clock}."
+        x = frame.write(2, y + 1, when, palette.soft)
+        figures = dict(fact.figures)
+        if fact.phrase:
+            ink = palette.warning if "Lasting" in figures else palette.soft
+            said = clipped(fact.phrase, large - width_of(when) - 1)
+            frame.write(x + 1, y + 1, said, ink)
+        x = 2
+        for title, value in fact.figures:
+            width, room = max(width_of(title), width_of(value)), 2 + large - x
+            if width > room and x > 2:
+                return
+            frame.write(x, y + 3, title, palette.faint)
+            value = clipped(value, room)
+            before, arrow, after = value.partition(" → ")
+            if arrow:
+                end = frame.write(x, y + 4, before + arrow, palette.faint)
+                frame.write(end, y + 4, after, palette.text)
+            else:
+                frame.write(x, y + 4, value, palette.text)
+            x += width + 4
 
     def _draw_day(
         self, frame: Frame, report: HistoryReport, day: HistoryDay
@@ -224,7 +464,7 @@ class HistoryPage(Page):
         """The day under the cursor: sent, less received, is what the
         buffer gained. The stroke compares it with the best day."""
         palette, y = frame.palette, frame.height - 8
-        width = 36 + min(24, max(0, frame.width - 120) // 3)
+        width = _day_width(frame)
         x = frame.width - 2 - width
         name = day_name(day.day, report.until, short=True)
         after = frame.write(x, y, name, palette.faint) + 2
@@ -234,7 +474,8 @@ class HistoryPage(Page):
             frame.write(after, y, "─" * room, palette.rule)
             frame.write(x, y + 2, sums.note, palette.faint)
             return
-        part = (day.sent or 0) / self._peak if self._peak else 0.0
+        best = max((other.sent or 0 for other in report.days), default=0)
+        part = (day.sent or 0) / best if best else 0.0
         bar(frame, after, y, room, part, palette.upload)
         inks = (palette.upload[1], palette.download[1], palette.text)
         for line, ((label, value), ink) in enumerate(
@@ -248,10 +489,38 @@ class HistoryPage(Page):
                 palette.text if total else palette.faint,
                 bold=total,
             )
-            figure(frame, frame.width - 2, y + 2 + line, value, ink)
+            start = figure(frame, frame.width - 2, y + 2 + line, value, ink)
+            if line == 1:  # received, taken off what was sent
+                frame.write_right(start - 1, y + 3, "−", palette.faint)
         if sums.note:
             said = clipped(f"! {sums.note}", width)
             frame.write(x, y + 5, said, palette.warning)
+
+
+def _day_width(frame: Frame) -> int:
+    return 36 + min(24, max(0, frame.width - 120) // 3)
+
+
+def _draw_line(
+    frame: Frame, y: int, fact: Fact, current: bool, large: int
+) -> None:
+    """One fact: its time, its sign, its words and its figure."""
+    palette = frame.palette
+    if not fact.clock:
+        frame.write(16, y, fact.text, palette.faint)
+        return
+    frame.write(16, y, fact.clock, palette.soft if current else palette.faint)
+    sign_ink = {
+        Kind.ARRIVED: palette.download[1],
+        Kind.PROBLEM: palette.warning,
+    }.get(fact.kind, palette.soft)
+    frame.write(23, y, fact.kind.value, sign_ink, bold=True)
+    loud = current or fact.kind is Kind.PROBLEM
+    said = clipped(fact.text, large - 29 - width_of(fact.value))
+    ink = palette.text if loud else palette.soft
+    frame.write(25, y, said, ink, bold=current)
+    ink = palette.soft if current else palette.faint
+    frame.write_right(large - 2, y, fact.value, ink)
 
 
 def _rule(frame: Frame, y: int) -> None:
