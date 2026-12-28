@@ -2,11 +2,12 @@
 
 import os
 import secrets
+import stat
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-__all__ = ["private_mode_note", "write_private_text"]
+__all__ = ["close_to_others", "private_mode_note", "write_private_text"]
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,17 @@ def private_mode_note() -> str:
     Empty on Windows, where the mode restricts nobody.
     """
     return "" if os.name == "nt" else " (0600)"
+
+
+def close_to_others(directory: Path) -> None:
+    """Take group and other permissions off `directory`, if it is one.
+
+    Owner permissions are never added: a read-only directory stays so.
+    """
+    with suppress(OSError):
+        mode = directory.stat().st_mode
+        if stat.S_ISDIR(mode) and mode & 0o077:
+            directory.chmod(stat.S_IMODE(mode) & ~0o077)
 
 
 def write_private_text(path: Path, text: str, *, temp_prefix: str) -> None:

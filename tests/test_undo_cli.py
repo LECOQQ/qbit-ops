@@ -1,6 +1,7 @@
 """The change journal, and `qbit-ops undo`, through the CLI."""
 
 import json
+import os
 import re
 import shlex
 import threading
@@ -347,6 +348,14 @@ def test_no_passkey_nor_password_reaches_the_journal(
         "{entry}state=lost",
         "{entry}count=-1",
         "{entry}count=true",
+        "{entry}count=1000000000000",
+        "{entry}version=true",
+        "{entry}version=1.0",
+        '{entry}torrents=[{"hash": "https://t.example/announce?passkey=x", '
+        '"name": "n", "changes": []}]',
+        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
+        '"download_limit", "before": 9223372036854775808, "after": 0, '
+        '"key": "", "tier": 0, "into": ""}]}]',
         "{entry}torrents={}",
         '{entry}torrents=[{"hash": "all", "name": "n", "changes": []}]',
         '{entry}torrents=[{"hash": "a|b", "name": "n", "changes": []}]',
@@ -423,6 +432,55 @@ def test_a_damaged_or_later_entry_is_listed_as_unreadable(
 
     assert read.record is None
     assert read.id == "0" * 8
+
+
+def test_a_name_put_in_the_file_by_hand_is_not_shown(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = live(torrent("a"))
+    configure_qbit_backend(client=client)
+    runner.invoke(app, ["torrents", "pause", "--all", *APPLY[:1]])
+    path = entry_of(journal).path
+    held = json.loads(path.read_text(encoding="utf-8"))
+    held["torrents"][0]["name"] = OLD_KEYED
+    path.write_text(json.dumps(held), encoding="utf-8")
+    client.torrents.clear()
+
+    result = runner.invoke(app, ["undo", "--format", "json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["gone"] == [
+        {"hash": "a", "name": "<redacted>"}
+    ]
+    assert "UNMISTAKABLE" not in result.output
+
+
+def test_a_journal_directory_open_to_others_is_closed_when_read(
+    journal: Path,
+) -> None:
+    journal.mkdir(parents=True)
+    journal.chmod(0o755)
+
+    assert read_journal() == []
+
+    assert journal.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_pipe_named_like_an_entry_is_not_waited_on(journal: Path) -> None:
+    journal.mkdir(parents=True)
+    os.mkfifo(journal / f"{1:019d}-{'0' * 8}.json")
+    read: list[changes_store.JournalEntry] = []
+    reader = threading.Thread(
+        target=lambda: read.extend(read_journal()), daemon=True
+    )
+
+    reader.start()
+    reader.join(timeout=10)
+
+    assert not reader.is_alive()
+    assert [entry.record for entry in read] == [None]
 
 
 @pytest.mark.parametrize("writable", [True, False])

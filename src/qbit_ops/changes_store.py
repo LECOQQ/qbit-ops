@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import secrets
+import stat
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
@@ -31,11 +32,12 @@ from qbit_core.features.undo import (
     is_recordable_text,
     is_recordable_tracker,
     keep_applied,
+    shown_name,
 )
 from qbit_core.instances import validate_instance_name
 from qbit_core.qbit.client import went_unanswered
 from qbit_core.shared.execution import MutationOperation
-from qbit_core.shared.private_file import write_private_text
+from qbit_core.shared.private_file import close_to_others, write_private_text
 from qbit_ops.config import named_instance, xdg_base_directory
 
 __all__ = [
@@ -78,6 +80,10 @@ MAY_BE_TOO_LARGE = (
 _SOME_LEFT = "Some torrents were left as they were."
 
 _FILE_NAME = re.compile(r"(?P<at>[0-9]{19})-(?P<id>[0-9a-f]{8})\.json")
+# A torrent hash, never "all", a list or an address.
+_HASH = re.compile(r"[0-9a-fA-F]{1,64}")
+_MAX_COUNT = 10**9
+_MAX_LIMIT = 2**63 - 1  # what qBittorrent reads a limit into
 _STATES = ("applying", "applied", "partial", "unconfirmed")
 
 
@@ -307,6 +313,7 @@ def _write(entry: JournalEntry) -> bool:
     assert entry.record is not None
     text, too_large = _fit(entry, entry.record)
     entry.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    close_to_others(entry.path.parent)
     write_private_text(entry.path, text, temp_prefix=".change-")
     return too_large
 
@@ -348,8 +355,10 @@ def _dumps(entry: JournalEntry, record: ChangeRecord) -> str:
 
 def _files() -> list[tuple[Path, re.Match[str]]]:
     """The entry files, newest first."""
+    directory = changes_directory()
+    close_to_others(directory)
     try:
-        found = list(changes_directory().iterdir())
+        found = list(directory.iterdir())
     except OSError:
         return []
     named = [(path, _FILE_NAME.fullmatch(path.name)) for path in found]
@@ -383,7 +392,11 @@ def read_journal() -> list[JournalEntry]:
 def _read_entry(path: Path, identifier: str, at: str) -> JournalEntry:
     unreadable = JournalEntry(id=identifier, at=at, path=path)
     try:
-        if path.stat().st_size > 2 * MAX_ENTRY_BYTES:
+        status = path.stat()
+        # A pipe or a device never ends, whatever size it says.
+        if not stat.S_ISREG(status.st_mode):
+            return unreadable
+        if status.st_size > 2 * MAX_ENTRY_BYTES:
             return unreadable
         found = json.loads(path.read_text(encoding="utf-8"))
         return _parse(found, unreadable)
@@ -394,12 +407,13 @@ def _read_entry(path: Path, identifier: str, at: str) -> JournalEntry:
 def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
     """Raise `ValueError`, `TypeError` or `KeyError` for another shape."""
     _expect(isinstance(found, Mapping))
-    _expect(found["version"] == FORMAT_VERSION)
+    version = found["version"]
+    _expect(type(version) is int and version == FORMAT_VERSION)
     _expect(found["state"] in _STATES)
     undone_at = found["undone_at"]
     _expect(undone_at is None or isinstance(undone_at, str))
     count = found["count"]
-    _expect(type(count) is int and count >= 0)
+    _expect(type(count) is int and 0 <= count <= _MAX_COUNT)
     record = ChangeRecord(
         # An action this version does not know is not guessed at.
         action=MutationOperation(found["action"]).value,
@@ -428,11 +442,12 @@ def _instance_name(found: Any) -> str:
 
 def _torrent(found: Any) -> RecordedTorrent:
     torrent_hash = _text(found["hash"])
-    # qBittorrent reads "all" and a "|" as more than one torrent.
-    _expect(torrent_hash not in ("", "all") and "|" not in torrent_hash)
+    # Shown and sent back: qBittorrent reads "all" and a "|" as more than
+    # one torrent.
+    _expect(_HASH.fullmatch(torrent_hash) is not None)
     return RecordedTorrent(
         hash=torrent_hash,
-        name=_text(found["name"]),
+        name=shown_name(_text(found["name"])),
         changes=tuple(_change(item) for item in _list(found["changes"])),
     )
 
@@ -448,7 +463,7 @@ def _change(found: Any) -> ValueChange:
             case "category":
                 _expect(isinstance(value, str))
             case "download_limit" | "upload_limit":
-                _expect(type(value) is int and value >= 0)
+                _expect(type(value) is int and 0 <= value <= _MAX_LIMIT)
             case _:
                 _expect(type(value) is bool)
     tier = found["tier"]
