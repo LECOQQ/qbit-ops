@@ -8,9 +8,11 @@ red when the guard is removed or loosened, not when a comment changes.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1298,6 +1300,13 @@ def test_the_installer_check_runs_wherever_the_image_check_runs() -> None:
 
     assert condition
     assert condition.group(0) in jobs["installer"]
+    # `check` is skipped on a push to main whose tree is verified, and the
+    # registry holds nothing about these two.
+    assert (
+        "!cancelled() && github.event_name != 'pull_request'"
+        in condition.group(0)
+    )
+    assert """fromJSON('["success", "skipped"]')""" in condition.group(0)
     assert "run: make check-image" in jobs["image"]
     assert "run: make check-install-script" in jobs["installer"]
 
@@ -1570,17 +1579,185 @@ def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:
     aggregate = _jobs(_read("ci.yml"))["check-required"]
 
     assert "name: Check\n" in aggregate
-    assert "needs: [check, windows, workflows, secrets, site]" in aggregate
+    assert (
+        "needs: [verified, check, windows, workflows, secrets, site]"
+        in aggregate
+    )
 
 
-def test_the_aggregate_check_fails_unless_every_job_succeeded() -> None:
-    aggregate = _jobs(_read("ci.yml"))["check-required"]
-    script = _run_script(aggregate, "Require every job to pass")
+def _aggregate(verified: str = "", **results: str) -> int:
+    """Run the aggregate check on job results, all green unless given."""
+    jobs = dict.fromkeys(
+        ("check", "windows", "workflows", "secrets", "site"), "success"
+    )
+    needs: dict[str, Any] = {
+        job: {"result": result, "outputs": {}}
+        for job, result in (jobs | results).items()
+    }
+    needs["verified"] = {
+        "result": "success" if verified else "skipped",
+        "outputs": {"verified": verified} if verified else {},
+    }
+    script = _run_script(
+        _jobs(_read("ci.yml"))["check-required"], "Require every job to pass"
+    )
+    return _run(script, NEEDS=json.dumps(needs)).returncode
 
-    assert _run(script, RESULTS="success success success").returncode == 0
-    assert _run(script, RESULTS="success failure success").returncode == 1
-    assert _run(script, RESULTS="success cancelled success").returncode == 1
-    assert _run(script, RESULTS="success skipped success").returncode == 1
+
+@pytest.mark.parametrize("verified", ["", "false", "true"])
+def test_the_aggregate_check_fails_unless_every_job_succeeded(
+    verified: str,
+) -> None:
+    assert _aggregate(verified) == 0
+    for job in ("check", "windows", "workflows", "secrets", "site"):
+        assert _aggregate(verified, **{job: "failure"}) == 1
+        assert _aggregate(verified, **{job: "cancelled"}) == 1
+
+
+def test_only_a_verified_tree_lets_the_suite_be_skipped() -> None:
+    assert _aggregate("true", check="skipped", windows="skipped") == 0
+    assert _aggregate("true", check="skipped", windows="failure") == 1
+    for verified in ("", "false"):
+        assert _aggregate(verified, check="skipped") == 1
+        assert _aggregate(verified, windows="skipped") == 1
+    for job in ("workflows", "secrets", "site"):
+        assert _aggregate("true", **{job: "skipped"}) == 1
+
+
+def test_the_aggregate_check_fails_on_results_it_cannot_read() -> None:
+    script = _run_script(
+        _jobs(_read("ci.yml"))["check-required"], "Require every job to pass"
+    )
+
+    assert _run(script, NEEDS="not json").returncode != 0
+
+
+def _registry(folder: Path) -> tuple[Path, Path]:
+    """Return a forge and a clone of it that holds one pushed commit."""
+    forge, clone = folder / "forge.git", folder / "clone"
+    _git(folder, "init", "--quiet", "--bare", str(forge))
+    _git(folder, "clone", "--quiet", str(forge), str(clone))
+    _git(clone, "commit", "--quiet", "--allow-empty", "-m", "one")
+    _git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+    return forge, clone
+
+
+def _git(folder: Path, *args: str) -> str:
+    identity = ["-c", "user.name=CI", "-c", "user.email=ci@example.invalid"]
+    return subprocess.run(
+        ["git", *identity, *args],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _look_up(clone: Path) -> str:
+    """Run the step that reads the registry; return the output it sets."""
+    output = clone.parent / "output"
+    output.write_text("", encoding="utf-8")
+    script = _step_script("ci.yml", "Look the tree up in the registry")
+    done = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=clone,
+        env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return output.read_text(encoding="utf-8")
+
+
+def test_a_tree_the_record_job_wrote_down_is_read_back_as_verified(
+    tmp_path: Path,
+) -> None:
+    _, clone = _registry(tmp_path)
+    assert _look_up(clone) == "verified=false\n"
+
+    record = _step_script("ci.yml", "Record and push the verification")
+    subprocess.run(
+        ["bash", "-e", "-c", record],
+        cwd=clone,
+        env={
+            "PATH": os.environ["PATH"],
+            "RUN_ID": "42",
+            "GIT_AUTHOR_NAME": "CI",
+            "GIT_AUTHOR_EMAIL": "ci@example.invalid",
+            "GIT_COMMITTER_NAME": "CI",
+            "GIT_COMMITTER_EMAIL": "ci@example.invalid",
+        },
+        capture_output=True,
+        check=True,
+    )
+
+    _git(clone, "update-ref", "-d", "refs/notes/verified")
+    assert _look_up(clone) == "verified=true\n"
+
+    (clone / "file").write_text("another tree", encoding="utf-8")
+    _git(clone, "add", "file")
+    _git(clone, "commit", "--quiet", "-m", "two")
+    assert _look_up(clone) == "verified=false\n"
+
+
+def test_a_note_that_is_no_green_ci_run_verifies_nothing(
+    tmp_path: Path,
+) -> None:
+    _, clone = _registry(tmp_path)
+    tree = _git(clone, "rev-parse", "HEAD^{tree}")
+    for line in (
+        "suite=ci-full result=fail source=ci run=1",
+        "suite=ci-light result=pass source=ci run=1",
+        "suite=ci-full result=pass source=local run=1",
+        "reason='suite=ci-full result=pass source=ci run=1'",
+    ):
+        _git(clone, "notes", "--ref=verified", "add", "-f", "-m", line, tree)
+        _git(
+            clone, "push", "--quiet", "--force", "origin", "refs/notes/verified"
+        )
+        assert _look_up(clone) == "verified=false\n", line
+
+
+def test_a_registry_that_cannot_be_reached_verifies_nothing(
+    tmp_path: Path,
+) -> None:
+    forge, clone = _registry(tmp_path)
+    tree = _git(clone, "rev-parse", "HEAD^{tree}")
+    line = "suite=ci-full result=pass source=ci run=1"
+    _git(clone, "notes", "--ref=verified", "add", "-m", line, tree)
+    forge.rename(tmp_path / "gone.git")
+
+    assert _look_up(clone) == "verified=false\n"
+
+
+def test_the_suite_is_recorded_only_by_the_run_that_plays_every_version() -> (
+    None
+):
+    """A pull request plays two versions: its green run must verify nothing."""
+    jobs = _jobs(_read("ci.yml"))
+
+    assert "github.event_name == 'workflow_dispatch' &&" in jobs["record"]
+    assert "github.event_name == 'push'" not in jobs["record"]
+    assert (
+        "fromJSON((github.event_name == 'workflow_dispatch' ||" in jobs["check"]
+    )
+    assert "queue/current" not in _read("ci.yml")
+
+
+def test_only_a_push_to_main_may_skip_the_suite() -> None:
+    jobs = _jobs(_read("ci.yml"))
+    skip = (
+        "if: ${{ !cancelled() && needs.verified.outputs.verified != 'true' }}"
+    )
+
+    on_main = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+    assert f"if: ${{{{ {on_main} }}}}\n" in jobs["verified"]
+    assert [job for job, text in jobs.items() if skip in text] == [
+        "check",
+        "windows",
+    ]
 
 
 @pytest.mark.parametrize("job", ["check", "windows"])

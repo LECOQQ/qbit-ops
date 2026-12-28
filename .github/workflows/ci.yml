@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
+    # Not `queue/current`: the merge queue pushes it as a lock, on the tree of
+    # main, and starts its suite by hand on a branch of its own.
     branches:
       - main
-      # The head of the merge queue: its suite verifies the tree the queue merges.
-      - queue/current
   pull_request:
     branches:
       - main
@@ -19,8 +19,39 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # On a push to main only: has this exact tree already passed every version
+  # on the head of the merge queue? Then `check` and `windows` are not run
+  # again. A missing or unreadable registry means "not verified": they run.
+  verified:
+    name: Verified tree
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      verified: ${{ steps.lookup.outputs.verified }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The line the `record` job writes, for the tree of this commit.
+      - name: Look the tree up in the registry
+        id: lookup
+        run: |
+          tree="$(git rev-parse "HEAD^{tree}")"
+          verified=false
+          if git fetch --quiet origin +refs/notes/verified:refs/notes/verified &&
+            git notes --ref=verified show "${tree}" |
+              grep '^suite=ci-full result=pass source=ci '; then
+            verified=true
+          fi
+          echo "verified=${verified}" | tee -a "${GITHUB_OUTPUT}"
+
   check:
     name: Check CI (Python ${{ matrix.python-version }})
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # No skip for the release commit: its pull_request run waits for an
@@ -29,9 +60,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request and the merge queue check the two ends of the range
-        # pyproject.toml supports: the oldest Python, and the newest, which
-        # the image ships. A push to main or a manual run checks every
+        # A pull request checks the two ends of the range pyproject.toml
+        # supports: the oldest Python, and the newest, which the image ships.
+        # The merge queue, a manual run and a push to main check every
         # version. Renovate does not read matrix values: when it proposes a
         # new Python for the image, add it to the full list and make it the
         # newest end of the short one. The ruleset requires only `Check`, so
@@ -90,6 +121,8 @@ jobs:
   # links and shell scripts. ShellCheck and the agent checks stay on Linux.
   windows:
     name: Check CI (Windows)
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.verified != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -305,30 +338,38 @@ jobs:
 
   check-required:
     name: Check
-    needs: [check, windows, workflows, secrets, site]
+    needs: [verified, check, windows, workflows, secrets, site]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       # The one check the ruleset of main needs to require: a job added to the
-      # list above is required without touching the ruleset.
+      # list above is required without touching the ruleset. Only the two jobs
+      # a verified tree has already passed may be skipped, and only then.
       - name: Require every job to pass
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          for result in $RESULTS; do
-            [ "$result" = success ] || { echo "::error::A required job ended '$result'."; exit 1; }
-          done
+          set -euo pipefail
+          refused="$(jq -r '
+            (.verified.outputs.verified == "true") as $verified
+            | del(.verified) | to_entries[]
+            | select(.value.result != "success")
+            | select(($verified and .value.result == "skipped"
+                and (.key == "check" or .key == "windows")) | not)
+            | "::error::The required job \(.key) ended \(.value.result)."
+          ' <<< "$NEEDS")"
+          [ -z "$refused" ] || { echo "$refused"; exit 1; }
 
-  # After a green `Check` on the head of the merge queue (`queue/current`) or a
-  # manual run: write the verification of the checked-out tree to the registry
-  # (a Git note in `refs/notes/verified`, keyed by the tree), which the merge
-  # queue reads before it merges. The only job that can write, and it never
-  # runs on a pull request. A failure here never fails the run: it only costs
-  # a replay of the suite.
+  # After a green `Check` on a manual run, which is how the merge queue starts
+  # the suite of its head: write the verification of the checked-out tree to
+  # the registry (a Git note in `refs/notes/verified`, keyed by the tree). The
+  # merge queue reads it before it merges, the `verified` job after. The only
+  # job that can write, and it never runs on a pull request. A failure here
+  # never fails the run: it only costs a replay of the suite.
   record:
     name: Record the verified tree
     needs: check-required
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/queue/current')) && needs.check-required.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.check-required.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -365,11 +406,13 @@ jobs:
           done
           echo "::warning::The verification was not recorded; the queue will replay the suite."
 
+  # The registry says nothing of this job nor of the next: both still run on a
+  # push to main whose `check` was skipped for a verified tree.
   image:
     name: Image (not pushed)
     runs-on: ubuntu-latest
     needs: check
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && contains(fromJSON('["success", "skipped"]'), needs.check.result) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -405,7 +448,7 @@ jobs:
     name: Installer (disposable containers)
     runs-on: ubuntu-latest
     needs: check
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && contains(fromJSON('["success", "skipped"]'), needs.check.result) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
