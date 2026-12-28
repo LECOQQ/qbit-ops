@@ -199,8 +199,11 @@ is sent. `all`, or several names at once, is refused.
 - The instance listed as `default` reads `QBIT_HOST` and its neighbours,
   unless a `QBIT_DEFAULT_HOST`, or another setting under that prefix, is set.
 - Without `--instance`, a shell that exports one of those five settings without
-  a prefix, when the default instance does not read it, is refused (exit `4`)
-  and nothing is sent: unset it, or pass `--instance`.
+  a prefix, when the default instance does not read it, is refused (exit `4`,
+  `2` from `doctor`) and nothing is sent: unset it, or pass `--instance`.
+- A line that starts as `QBIT_INSTANCES` or `QBIT_DEFAULT_INSTANCE` and cannot
+  be read, an open quote for one, is a configuration error too: the file is
+  never read as if it listed nothing.
 - Every other setting, such as a proxy, a certificate authority or the
   certificate check opt-out, applies to all of them.
 - The [host rule](#-getting-connected) holds for each instance: an exported
@@ -229,7 +232,7 @@ qbit-ops connection remove seedbox --no-dry-run
   be read, when the shell exports `QBIT_INSTANCES` or
   `QBIT_DEFAULT_INSTANCE`, or when another line takes its value from a setting
   that would move or go. `init` refuses likewise to replace a setting that a
-  line of another instance reads.
+  line of another instance reads, directly or through a password command.
 - The file is replaced at once and is readable by its owner only.
 
 ## 🩺 Status and the TUI

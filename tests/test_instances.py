@@ -1540,6 +1540,92 @@ def test_a_command_of_its_own_that_reads_the_instance_is_saved(
     assert [_read_by("default"), _read_by("ro")] == before
 
 
+# A list of instances written so that it cannot be read.
+
+_UNREAD_LISTS = {
+    "open quote": 'QBIT_INSTANCES="box,default',
+    "open single quote": "QBIT_INSTANCES='box,default",
+    "export": 'export QBIT_INSTANCES="box,default',
+    "stray text": 'QBIT_INSTANCES="box,default" x',
+    "no equals": "QBIT_INSTANCES box,default",
+    "quoted name": "'QBIT_INSTANCES' box,default",
+    "the default one": '  export  QBIT_DEFAULT_INSTANCE="box',
+}
+_BOX_LINES = (
+    "QBIT_BOX_HOST=http://box:2\nQBIT_BOX_USER=box-user\n"
+    "QBIT_BOX_PASSWORD=UNMISTAKABLE-BOX-PASS\n"
+)
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["user file", "named"])
+@pytest.mark.parametrize(
+    "line", list(_UNREAD_LISTS.values()), ids=list(_UNREAD_LISTS)
+)
+def test_a_list_line_that_cannot_be_read_stops_everything(
+    runner: CliRunner,
+    user_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clients: list[QbitConfig],
+    line: str,
+    named: bool,
+) -> None:
+    path = tmp_path / "named.env" if named else user_file
+    if named:
+        monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(path))
+    path.write_text("# mine\n\n" + line + "\n" + _DEFAULT_LINES + _BOX_LINES)
+
+    paused = runner.invoke(app, _PAUSE)
+    listed = runner.invoke(app, ["connection", "list"])
+
+    for result in (paused, listed):
+        assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+        assert "Line 3 of" in _said(result.output)
+        assert "box,default" not in result.output
+    assert clients == []
+
+
+@pytest.mark.parametrize(
+    "line", list(_UNREAD_LISTS.values()), ids=list(_UNREAD_LISTS)
+)
+def test_nothing_is_saved_over_a_list_line_that_cannot_be_read(
+    runner: CliRunner, user_file: Path, wizard: list[str], line: str
+) -> None:
+    content = line + "\n" + _DEFAULT_LINES + _BOX_LINES
+    user_file.write_text(content)
+
+    result = _init(runner, "--force")
+    warnings: list[str] = []
+    saved = keep_other_lines(
+        _BOX.host, content, 'QBIT_HOST="http://new:9"\n', warnings=warnings
+    )
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "Wrote" not in result.output
+    assert user_file.read_text() == saved == content
+    assert len(warnings) == 1 and "Line 1" in warnings[0]
+    assert "box,default" not in result.output + warnings[0]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '# QBIT_INSTANCES="box',
+        'QBIT_INSTANCES_OLD="box',
+        'QBIT_PASSWORD_HINT="see QBIT_INSTANCES',
+        'OTHER="box',
+    ],
+)
+def test_another_unread_line_leaves_one_instance_as_it_was(
+    user_file: Path, tmp_path: Path, line: str
+) -> None:
+    user_file.write_text(_ONE + line + "\n")
+    # The `.env` of a folder never lists instances.
+    Path(".env").write_text('QBIT_INSTANCES="box\n')
+
+    assert load_qbit_config().host == "http://main:1"
+
+
 @pytest.mark.parametrize(
     "written",
     [
