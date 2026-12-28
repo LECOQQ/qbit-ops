@@ -8,11 +8,15 @@ from collections.abc import Sequence
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.frame import Frame, clipped
-from qbit_ops.tui.canvas.pages.history_data import Said, preview_of
+from qbit_ops.tui.canvas.pages.history_data import (
+    Said,
+    left_behind,
+    preview_of,
+)
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import FreshUndoPlan, TuiController, UndoOutcome
+from qbit_ops.tui.state import FreshUndoPlan, UndoOutcome
 
 #: Wait after a request another one held back.
 _PAUSE = 0.3
@@ -107,16 +111,14 @@ class UndoWindow(Window):
                     stage.window is self and not stage.leaving()
                 ),
             ),
-            lambda outcome, error: self._take_outcome(
-                controller, outcome, error
-            ),
+            lambda outcome, error: self._take_outcome(fresh, outcome, error),
         ):
             self._sending = False
             self._refuse("not undone, another request is not over")
 
     def _take_outcome(
         self,
-        controller: TuiController,
+        fresh: FreshUndoPlan,
         outcome: UndoOutcome | None,
         error: Exception | None,
     ) -> None:
@@ -124,12 +126,15 @@ class UndoWindow(Window):
         self.stage.refresh()
         shows = self.stage.window is self
         if outcome is not None and not outcome.changed:
-            controller.apply_changes(outcome.changes)
+            self.stage.controller.apply_changes(outcome.changes)
             if outcome.warnings:
                 self.stage.warn(visible(outcome.warnings[0]))
             else:
+                record = fresh.entry.record
+                assert record is not None
                 title = self._title[:1].lower() + self._title[1:]
-                self.stage.tell(f"Undone: {title}")
+                said = left_behind(record, fresh.plan)
+                self.stage.tell(said or f"Undone: {title}")
             if shows:
                 self.stage.close()
             return
