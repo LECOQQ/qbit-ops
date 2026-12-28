@@ -769,6 +769,9 @@ def describe_instances() -> tuple[InstanceSummary, ...]:
                 for variable in variables.every
             )
             shown = shown_host(host) if host else ""
+            # What is pasted on the line of a host may be a secret.
+            if " " in host or not host.isprintable():
+                shown = None
             if api_key:
                 credentials = "API key"
             elif user and password:
