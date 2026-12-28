@@ -556,6 +556,49 @@ def test_an_added_instance_leaves_the_other_one_as_it_was(
     assert "attic" in written and "QBIT_ATTIC_PASSWORD" in written
 
 
+def _add(
+    address: str, name: str, secret: str
+) -> tuple[Shell, list[tuple[Typed, Saved, str]]]:
+    """The sheet of a second instance, filled and not yet confirmed."""
+    shell, said = _sheet(names=("home",))
+    _type(shell, address)
+    shell.press_key("down")
+    _type(shell, name)
+    for _ in range(3):
+        shell.press_key("down")
+    _type(shell, secret)
+    return shell, said
+
+
+def test_a_new_instance_is_tried_through_the_proxy_it_will_use(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for variable in ("HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    _saved_home(target, "http://home.invalid:8080")
+    target.write_text(f"{target.read_text()}HTTP_PROXY={_address(server)}\n")
+    shell, said = _add("http://seedbox.invalid:8080", "seedbox", PASSWORD)
+
+    shell.press_key("enter")
+
+    assert said, screen(shell)
+    assert any(PASSWORD.encode() in body for _, body, _ in server.seen)
+    assert all("//seedbox.invalid:8080/" in path for _, path in server.requests)
+
+
+def test_a_host_exported_for_the_new_instance_is_heeded(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _saved_home(target, "http://home.invalid:8080")
+    monkeypatch.setenv("QBIT_SEEDBOX_HOST", "http://other.invalid:8080")
+    shell, said = _add(_address(server), "seedbox", PASSWORD)
+
+    shell.press_key("enter")
+
+    assert "QBIT_SEEDBOX_HOST" in screen(shell)
+    assert not server.requests and not said
+
+
 def _edit(address: str) -> tuple[Shell, list[tuple[Typed, Saved, str]]]:
     saved = Current(address=address, user="admin")
     return _sheet(editing="home", saved=saved, names=("home",))
