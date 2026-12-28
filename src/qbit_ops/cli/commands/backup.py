@@ -375,6 +375,10 @@ def restore_backup(
         ),
         quiet=output_format == OutputFormat.json,
         incomplete=lambda: result is not None and bool(result.failures),
+        unanswered=lambda: (
+            result is not None
+            and any(failure.unanswered for failure in result.failures)
+        ),
         details=_note_rules,
     )
 

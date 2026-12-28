@@ -79,6 +79,7 @@ def _warned_and_journaled(
     record: tuple[Any, Any],
     apply_fn: Callable[[], None],
     incomplete: Callable[[], bool] | None,
+    unanswered: Callable[[], bool] | None,
     recheck: Callable[[], None] | None,
 ) -> Callable[[], None]:
     """Warn of what cannot be undone, and return `apply_fn` as recorded in
@@ -96,6 +97,7 @@ def _warned_and_journaled(
         apply_fn,
         warn=rendering.print_warning,
         incomplete=incomplete,
+        unanswered=unanswered,
     )
     if recheck is None:
         return journaled
@@ -121,6 +123,7 @@ def run_mutation(
     quiet: bool = False,
     details: Callable[[bool], None] | None = None,
     incomplete: Callable[[], bool] | None = None,
+    unanswered: Callable[[], bool] | None = None,
     recheck: Callable[[], None] | None = None,
 ) -> bool:
     """Run the shared confirm/apply/refuse flow for an already-built plan.
@@ -137,7 +140,8 @@ def run_mutation(
     it is on screen before any question, and again after the changes
     were made. `incomplete()`, asked once the changes were made, says
     that the server did not take them all: the summary then reads
-    `INCOMPLETE` and nothing says "Applied.". `record` is the client and
+    `INCOMPLETE` and nothing says "Applied.". `unanswered()` says that one
+    of them was left without an answer. `record` is the client and
     the plan the change journal reads before `apply_fn` runs.
     `recheck()` runs just before, after any question, and exits when the
     plan no longer holds.
@@ -176,7 +180,7 @@ def run_mutation(
         )
 
     apply = _warned_and_journaled(
-        operation, record, apply_fn, incomplete, recheck
+        operation, record, apply_fn, incomplete, unanswered, recheck
     )
 
     if decision is ExecutionDecision.APPLY_WITHOUT_PROMPT:

@@ -1275,6 +1275,94 @@ def test_a_restore_that_shows_nothing_altered_stays_in_the_journal(
     assert entry_of(journal).state == "unconfirmed"
 
 
+def test_a_refused_restore_that_altered_nothing_leaves_no_entry(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    tmp_path: Path,
+) -> None:
+    client = live(torrent("a", tags="kept"))
+    configure_qbit_backend(client=client)
+    export = tmp_path / "export.json"
+    run(runner, "backup", "export", "--output", str(export))
+    client.torrents[0].update(tags="")
+    client.add_tags_error = answered(qbittorrentapi.Conflict409Error, 409)
+
+    restored = runner.invoke(app, ["backup", "restore", str(export), *APPLY])
+
+    assert restored.exit_code != 0
+    assert read_journal() == []
+
+
+class CutOnOne(LiveClient):
+    """Leave one call for the torrent `b` without an answer."""
+
+    cut = ""
+
+    def _lose(self, call: str, torrent_hash: Any) -> None:
+        if call == self.cut and torrent_hash == "b":
+            raise qbittorrentapi.APIConnectionError("cut")
+
+    def torrents_set_category(self, torrent_hashes: Any, category: str) -> None:
+        self._lose("set_category", torrent_hashes)
+        super().torrents_set_category(torrent_hashes, category)
+
+    def torrents_add_tags(self, torrent_hashes: Any, tags: Any) -> None:
+        self._lose("add_tags", torrent_hashes)
+        super().torrents_add_tags(torrent_hashes, tags)
+
+    def torrents_add_trackers(self, torrent_hash: str, urls: Any) -> None:
+        self._lose("add_trackers", torrent_hash)
+        super().torrents_add_trackers(torrent_hash, urls)
+
+
+@pytest.mark.parametrize("call", ["set_category", "add_tags", "add_trackers"])
+def test_a_restore_with_a_call_left_unanswered_keeps_every_value(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    tmp_path: Path,
+    call: str,
+) -> None:
+    client = CutOnOne(
+        [
+            torrent("a", category="films", tags="seen"),
+            torrent("b", category="tv", tags="seen"),
+        ],
+        trackers_by_hash={
+            name: [tracker(PUBLIC_TRACKER), tracker(OTHER_TRACKER, 1)]
+            for name in ("a", "b")
+        },
+    )
+    client.host = HOST  # type: ignore[attr-defined]
+    client.categories.update({name: {"name": name} for name in ("films", "tv")})
+    configure_qbit_backend(client=client)
+    export = tmp_path / "export.json"
+    run(runner, "backup", "export", "--output", str(export))
+    for item in client.torrents:
+        item.update(category="", tags="")
+    for entries in client.trackers_by_hash.values():
+        del entries[1]
+    lost = values(client)
+
+    client.cut = call
+    restored = runner.invoke(app, ["backup", "restore", str(export), *APPLY])
+    assert restored.exit_code != 0
+    assert entry_of(journal).state == "unconfirmed"
+
+    # qBittorrent carries the unanswered call out after all.
+    client.cut = ""
+    if call == "set_category":
+        client.torrents_set_category("b", "tv")
+    elif call == "add_tags":
+        client.torrents_add_tags("b", ["seen"])
+    else:
+        client.torrents_add_trackers("b", [OTHER_TRACKER])
+    run(runner, "undo", *APPLY)
+
+    assert values(client) == lost
+
+
 def test_the_list_says_what_undo_cannot_restore(
     runner: CliRunner,
     configure_qbit_backend: ConfigureQbitBackend,
