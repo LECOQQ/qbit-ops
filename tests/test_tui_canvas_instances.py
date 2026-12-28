@@ -13,6 +13,7 @@ from contextlib import nullcontext, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 import qbittorrentapi
@@ -71,7 +72,11 @@ def target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         monkeypatch.delenv(variable, raising=False)
     (tmp_path / "cwd").mkdir()
     monkeypatch.chdir(tmp_path / "cwd")
-    yield get_user_env_file()
+    # A save gives the process the settings of the file it wrote.
+    with mock.patch.dict(os.environ):
+        _forget_project_env_history()
+        yield get_user_env_file()
+        _forget_project_env_history()
 
 
 @pytest.fixture
@@ -2140,3 +2145,66 @@ async def test_the_journal_names_the_instance_a_change_was_sent_to(
         await _until(pilot, lambda: bool(read_journal()))
 
     assert [entry.name for entry in read_journal()] == [recorded]
+
+
+@pytest.mark.parametrize("gesture", ["add", "edit", "rename"])
+async def test_the_session_takes_the_settings_of_the_file_it_saved(
+    gesture: str,
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for variable in (
+        "HTTP_PROXY",
+        "http_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "REQUESTS_CA_BUNDLE",
+        "HTTPS_PROXY",
+    ):
+        # Recorded, so that what a load leaves is taken back.
+        monkeypatch.setenv(variable, "")
+        monkeypatch.delenv(variable)
+    monkeypatch.setenv("HTTPS_PROXY", "http://shell.invalid:3128")
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    connection = target.read_text()
+    target.write_text(f"{connection}HTTP_PROXY=http://old.invalid:3128\n")
+    _forget_project_env_history()
+    config.select_instance("home")
+    attic = _FakeQbit()
+    try:
+        # As the command does before the canvas opens.
+        config.load_qbit_config()
+        assert os.environ["HTTP_PROXY"] == "http://old.invalid:3128"
+        app = _saving_app([], _other_library())
+        async with app.run_test(size=SIZE) as pilot:
+            await _until(pilot, lambda: app.instances.value is not None)
+            # The file is changed by hand, then saved from the canvas.
+            bundle = str(target.parent / "bundle.pem")
+            target.write_text(
+                f"{connection}REQUESTS_CA_BUNDLE={bundle}\n"
+                "HTTPS_PROXY=http://file.invalid:3128\n"
+            )
+            if gesture == "add":
+                await pilot.press("o", "+")
+                # Another server: one at the address in use is tried with
+                # the settings in use.
+                app.canvas.post_message(events.Paste(_address(attic)))
+                await pilot.press("down", "a", "t", "t", "i", "c")
+                await pilot.press("down", "down", "down")
+                app.canvas.post_message(events.Paste(PASSWORD))
+                await pilot.press("enter")
+            elif gesture == "edit":
+                await pilot.press("o", "e", "enter")
+            else:
+                await pilot.press("o", "e", "down", "2", "enter")
+            await _until(pilot, lambda: app.shell.stage.window is None)
+
+            # One variable at a time: a failure must not print them all.
+            assert os.environ.get("HTTP_PROXY") is None
+            assert os.environ.get("REQUESTS_CA_BUNDLE") == bundle
+            assert os.environ.get("HTTPS_PROXY") == "http://shell.invalid:3128"
+    finally:
+        attic.close()
+        _forget_project_env_history()

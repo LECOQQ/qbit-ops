@@ -985,14 +985,17 @@ def describe_instances() -> tuple[InstanceSummary, ...]:
 
 
 @_one_pass()
-def load_instance_config(name: str) -> QbitConfig:
+def load_instance_config(
+    name: str, *, apply_settings: bool = False
+) -> QbitConfig:
     """The connection settings of the instance `name`, the selection left
-    as it is, and the settings of no other instance applied."""
+    as it is, and the settings of no other instance applied.
+    `apply_settings` is that of `load_qbit_config`."""
     global _selected, _selected_is_new
     previous = (_selected, _selected_is_new)
     _selected, _selected_is_new = name, False
     try:
-        return load_qbit_config(apply_settings=False)
+        return load_qbit_config(apply_settings=apply_settings)
     finally:
         _selected, _selected_is_new = previous
 
