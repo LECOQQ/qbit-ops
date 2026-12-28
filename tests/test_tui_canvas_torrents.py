@@ -1047,6 +1047,65 @@ def _tracked(
     return [{"url": url, "status": status, "msg": msg}]
 
 
+#: A host that could be a key reads as nothing a screen may write.
+_KEY_HOST = "host.example;UNMISTAKABLE-FAKE-KEY-0000"
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        f"https://{_KEY_HOST}/announce",
+        "UNMISTAKABLE-FAKE-KEY-0000/announce",
+    ],
+)
+@pytest.mark.parametrize("where", ["search", "sheet"])
+def test_no_screen_draws_a_host_that_could_be_a_key(
+    client: FakeQbitClient, where: str, pasted: str
+) -> None:
+    client.trackers_by_hash = {torrent(6)["hash"]: _tracked(_KEY_HOST)}
+    shell = shell_on(client)
+    shell.press_key("2")
+    _read_trackers(shell)
+    drawn = [screen(shell)]
+    _type(shell, "/tracker:")
+    drawn.append(screen(shell))
+    shell.press_key("escape")
+    shell.press_key("enter")
+    drawn.append(screen(shell))
+    assert "Tracker unknown" in " ".join(drawn[-1].split())
+    shell.press_key("enter")
+
+    if where == "search":
+        shell.press_key("/")
+        shell.paste(f"tracker:{pasted}")
+    else:
+        shell.press_key("f")
+        for _ in range(4):
+            shell.press_key("tab")
+        shell.paste(pasted)
+    drawn.append(screen(shell))
+
+    assert _page(shell).text == "tracker:?"
+    assert "unmistakable" not in "".join(drawn).lower()
+
+
+def test_a_torrent_with_an_unshown_tracker_is_not_said_silent() -> None:
+    client = library_client(torrents=[torrent(1), torrent(2)])
+    failing = _tracked("gone.example.org", status=4)
+    client.trackers_by_hash = {
+        torrent(1)["hash"]: failing,
+        torrent(2)["hash"]: [*failing, *_tracked(_KEY_HOST)],
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    _read_trackers(shell)
+
+    drawn = screen(shell)
+
+    assert re.search(r"example-1\.iso .* × Tracker silent ", drawn)
+    assert not re.search(r"example-2\.iso .* × Tracker silent ", drawn)
+
+
 def _opened(client: FakeQbitClient) -> Shell:
     """The detail of example-6, the torrent the list opens on."""
     client.trackers_by_hash = {
