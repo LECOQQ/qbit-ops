@@ -30,16 +30,14 @@ from __future__ import annotations
 
 import json
 import re
-import stat
 import unicodedata
 from collections.abc import Iterable
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from qbit_core.features.status import shown_host
-from qbit_core.shared.private_file import write_private_text
+from qbit_core.shared.private_file import close_to_others, write_private_text
 from qbit_ops.config import xdg_base_directory
 
 __all__ = [
@@ -282,7 +280,7 @@ def _write_cache_document(document: dict[str, Any]) -> None:
         try:
             path.parent.mkdir(parents=True, mode=0o700)
         except FileExistsError:
-            _close_to_others(path.parent)
+            close_to_others(path.parent)
         else:
             path.parent.chmod(0o700)
         write_private_text(
@@ -292,14 +290,3 @@ def _write_cache_document(document: dict[str, Any]) -> None:
         )
     except OSError:
         return
-
-
-def _close_to_others(directory: Path) -> None:
-    """Take group and other permissions off `directory`, if it is one.
-
-    Owner permissions are never added: a read-only directory stays so.
-    """
-    with suppress(OSError):
-        mode = directory.stat().st_mode
-        if stat.S_ISDIR(mode) and mode & 0o077:
-            directory.chmod(stat.S_IMODE(mode) & ~0o077)

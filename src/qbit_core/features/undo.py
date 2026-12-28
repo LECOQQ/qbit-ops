@@ -42,6 +42,7 @@ __all__ = [
     "is_recordable_tracker",
     "keep_applied",
     "plan_undo",
+    "shown_name",
 ]
 
 ValueKind = Literal[
@@ -183,7 +184,8 @@ def is_recordable_text(text: str) -> bool:
     return sanitize_tracker_text(text) == text.strip()
 
 
-def _shown_name(name: str) -> str:
+def shown_name(name: str) -> str:
+    """A torrent name as the journal holds and shows it."""
     return name if is_recordable_text(name) else "<redacted>"
 
 
@@ -353,9 +355,7 @@ class _Recorder:
         self.unread = unread
 
     def torrent(self, torrent_hash: str, name: str) -> list[ValueChange]:
-        return self.torrents.setdefault(torrent_hash, (_shown_name(name), []))[
-            1
-        ]
+        return self.torrents.setdefault(torrent_hash, (shown_name(name), []))[1]
 
     def add(self, torrent_hash: str, name: str, change: ValueChange) -> None:
         changes = self.torrent(torrent_hash, name)
@@ -707,7 +707,7 @@ def plan_undo(client: Any, record: ChangeRecord) -> UndoPlan:
             continue
         # A large record drops the names: the library gives them back.
         if not torrent.name:
-            torrent = replace(torrent, name=_shown_name(now.name))
+            torrent = replace(torrent, name=shown_name(now.name))
         restores: list[ValueChange] = []
         for change in torrent.changes:
             outcome = _inverse(now, change)
