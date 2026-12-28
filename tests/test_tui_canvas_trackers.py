@@ -22,6 +22,7 @@ from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.chrome import BOTH_TABS
 from qbit_ops.tui.canvas.frame import Cell, width_of
 from qbit_ops.tui.canvas.menu import Entry, Menu
+from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.pages.trackers_data import silent_since
 from qbit_ops.tui.canvas.shell import Shell
@@ -558,11 +559,12 @@ def test_a_row_without_a_name_is_read_and_never_acted_on() -> None:
 
     for _ in ("silent", "refusing"):
         text = screen(shell)
-        for said in ("Replace", "Actions", "If it has moved"):
+        for said in ("Replace", "Actions", "If it has moved", "enter Torrents"):
             assert said not in text
-        for key in ("a", "r"):
+        for key in ("a", "r", "enter"):
             shell.press_key(key)
             assert shell.stage.window is None
+            assert isinstance(shell.page, TrackersPage)
         shell.press_key("down")
 
     assert "Actions" in screen(shell)
@@ -695,9 +697,69 @@ def test_the_menu_of_a_tracker_offers_its_actions(shell: Shell) -> None:
         "Change Passkey…",
         "Remove…",
         "Reannounce",
-        "not yet",
+        "Show Torrents",
     ):
         assert said in text
+
+
+@pytest.mark.parametrize(
+    "by", [("enter",), ("a", "enter")], ids=["key", "menu"]
+)
+@pytest.mark.parametrize("row", [0, 1, 2])
+def test_enter_opens_the_torrents_of_the_line(
+    row: int, by: tuple[str, ...]
+) -> None:
+    client = client_of()
+    # A torrent of two trackers is counted on both lines, and found by both.
+    client.trackers_by_hash[_hash(0)] = [
+        {"url": ALPHA, **_WORKING},
+        {"url": CHARLIE, **_WORKING},
+    ]
+    shell = shell_with(client)
+    screen(shell)
+    for _ in range(row):
+        shell.press_key("down")
+    assert "enter Torrents" in screen(shell)
+    line = _page(shell).current
+    assert line is not None
+
+    _ask(shell, *by)
+
+    page = shell.page
+    assert isinstance(page, TorrentsPage)
+    assert page.text == f"tracker:{line.identity}"
+    assert page.found == line.figures.torrent_count
+
+
+@pytest.mark.parametrize(
+    ("library", "why"),
+    [
+        (((ALPHA, _OFF), (ALPHA, _OFF)), "off"),
+        (((ALPHA, _WORKING), (ALPHA, _OFF)), "some off"),
+        # Written with no scheme, its host is one the search knows only as
+        # the start of the other.
+        (
+            (
+                ("delta.example/announce", _WORKING),
+                ("https://delta.example.org/announce", _WORKING),
+            ),
+            "unlisted",
+        ),
+    ],
+    ids=["off", "partly", "namesake"],
+)
+def test_a_line_the_search_cannot_hold_offers_no_torrents(
+    library: tuple[tuple[str, dict[str, Any]], ...], why: str
+) -> None:
+    shell = shell_with(client_of(library))
+    screen(shell)
+    while _under_cursor(shell) == "delta.example.org":
+        shell.press_key("down")
+
+    assert "enter Torrents" not in screen(shell)
+    shell.press_key("enter")
+    assert isinstance(shell.page, TrackersPage)
+    assert why in _ask(shell, "a")
 
 
 def test_a_replacement_is_shown_then_written() -> None:

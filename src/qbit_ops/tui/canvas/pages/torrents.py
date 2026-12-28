@@ -351,8 +351,10 @@ class TorrentsPage(Page):
         self._arrange()
 
     def open_on(self, key: str) -> None:
+        """Every torrent, the cursor on the one of hash `key`, or what the
+        search `tracker:…` holds when `key` is one."""
         self._view = 0
-        self.search("", pause=0)
+        self.search(key if key.startswith("tracker:") else "", pause=0)
         if self._views.get(key, (False,))[-1]:
             self._show_view(VIEWS.index("Needs you"))
         if key in self._torrents:
