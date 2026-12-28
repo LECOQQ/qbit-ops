@@ -3228,6 +3228,41 @@ def test_a_rate_that_was_not_answered_is_unknown(
 
 
 @pytest.mark.parametrize(
+    ("body", "read"),
+    [
+        (
+            b'{"full_update":true,"peers":{},"rid":1,"show_flags":false}',
+            True,
+        ),
+        (b"{}", False),
+        (b"[]", False),
+        (b'{"peers": {}}', False),
+        (b"null", False),
+        (_PAGE, False),
+    ],
+)
+def test_an_answer_that_is_no_peer_list_is_never_an_empty_one(
+    reading: _FakeQbit, runner: CliRunner, body: bytes, read: bool
+) -> None:
+    _answer_200(reading, "app/version", b"v5.0.1")
+    _answer_200(
+        reading,
+        "torrents/info",
+        b'[{"hash": "' + b"a" * 40 + b'", "upspeed": 1}]',
+    )
+    _answer_200(reading, "sync/torrentPeers", body)
+
+    result = runner.invoke(app, ["peers", "--format", "json"])
+
+    if read:
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["torrents"]["read"] == 1
+    else:
+        assert result.exit_code != 0, result.output
+        assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
     ("body", "version"),
     [
         (b"v5.0.0", "v5.0.0"),

@@ -91,11 +91,12 @@ _BEFORE_A_PAGE = b"\xef\xbb\xbf \t\r\n"
 _LIST_OF_OBJECTS = re.compile(rb"(?:\xef\xbb\xbf)?\s*\[\s*[{\]]")
 _AN_OBJECT = re.compile(rb"(?:\xef\xbb\xbf)?\s*\{")
 # What an answer holds whatever the version: an object, with the cursor of a
-# `sync/maindata` answer and the two rates of `transfer/info`. The RSS rules
-# must be one too: read as none, a restore would write over them.
+# `sync` answer and the two rates of `transfer/info`. The RSS rules must be
+# one too: read as none, a restore would write over them.
 _ALWAYS_SENT = {
     "/rss/rules": (),
     "/sync/maindata": (re.compile(rb'"rid"\s*:\s*\d'),),
+    "/sync/torrentPeers": (re.compile(rb'"rid"\s*:\s*\d'),),
     "/transfer/info": (
         re.compile(rb'"dl_info_speed"\s*:\s*\d'),
         re.compile(rb'"up_info_speed"\s*:\s*\d'),
