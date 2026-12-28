@@ -41,6 +41,10 @@ CHANGED_SINCE_PREVIEW = (
     "restored. Run undo again."
 )
 PARTLY_UNDONE = "Partly undone since."
+NOT_FINISHED = (
+    "This change did not finish and may not have been made: a value set "
+    "since to the same thing would be put back too."
+)
 _ALREADY_UNDONE = "This change was already undone."
 # `undo` renders the formats `backup restore` does.
 _FORMATS_OF = "backup_restore"
@@ -288,6 +292,9 @@ def undo_command(
     with error_boundary.qbit_error_boundary():
         plan = plan_undo(client, record)
 
+    unfinished = entry.state in ("applying", "unconfirmed")
+    if unfinished:
+        rendering.print_warning(NOT_FINISHED)
     for kept in record.kept:
         rendering.print_warning(kept)
     if any(c.kind == "category" for t in plan.changes for c in t.changes):
@@ -363,6 +370,7 @@ def undo_command(
                 "gone": _gone(plan.gone),
                 "already_as_before": plan.already,
                 "not_restored": list(record.kept),
+                "unfinished": unfinished,
             }
         )
     else:

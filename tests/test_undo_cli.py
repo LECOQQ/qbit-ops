@@ -2,6 +2,7 @@
 
 import json
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import qbittorrentapi
 import requests
 from typer.testing import CliRunner
 
+from qbit_core.errors import QbitAuthenticationError, QbitBannedError
 from qbit_core.shared.execution import MutationOperation
 from qbit_ops import changes_store
 from qbit_ops.changes_store import (
@@ -21,7 +23,11 @@ from qbit_ops.changes_store import (
     record_and_apply,
 )
 from qbit_ops.cli.app import app
-from qbit_ops.cli.commands.undo import CHANGED_SINCE_PREVIEW, PARTLY_UNDONE
+from qbit_ops.cli.commands.undo import (
+    CHANGED_SINCE_PREVIEW,
+    NOT_FINISHED,
+    PARTLY_UNDONE,
+)
 from tests.conftest import ConfigureQbitBackend
 from tests.support import make_interactive
 from tests.test_tui_state import _aim, _controller
@@ -1362,3 +1368,127 @@ def test_the_instance_key_keeps_no_address() -> None:
     assert instance_key(client) != key
     client.host = HOST.replace("UNMISTAKABLE-HOSTPASS", "changed")  # type: ignore[attr-defined]
     assert instance_key(client) == key
+
+
+class Unanswering(LiveClient):
+    """Raise `failure` on a pause. A refused login refuses the reads too."""
+
+    failure: Exception | None = None
+    locked_out = False
+
+    def torrents_pause(self, torrent_hashes: Any) -> None:
+        if self.failure is None:
+            super().torrents_pause(torrent_hashes)
+            return
+        self.locked_out = isinstance(self.failure, QbitAuthenticationError)
+        raise self.failure
+
+    def torrents_info(
+        self,
+        torrent_hashes: list[str] | None = None,
+        include_trackers: bool | None = None,
+    ) -> list[dict[str, Any]]:
+        if self.locked_out and self.failure is not None:
+            raise self.failure
+        return super().torrents_info(torrent_hashes, include_trackers)
+
+
+def refused_login(error: type[QbitAuthenticationError]) -> Exception:
+    refusal = error("refused")
+    vars(refusal)["refused_login"] = True
+    return refusal
+
+
+FAILURES: dict[str, Exception | None] = {
+    "cut": qbittorrentapi.APIConnectionError("cut"),
+    "refused": refused_login(QbitAuthenticationError),
+    "banned": refused_login(QbitBannedError),
+    "restore": None,
+    "killed": None,
+}
+
+
+@pytest.mark.parametrize("kind", list(FAILURES))
+@pytest.mark.parametrize(
+    "extra",
+    [["--no-dry-run"], APPLY, [*APPLY, "--format", "json"]],
+    ids=["asked", "yes", "json"],
+)
+def test_undo_says_a_change_may_not_have_been_made(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    kind: str,
+    extra: list[str],
+) -> None:
+    client = Unanswering([torrent("a", tags="kept")])
+    client.host = HOST  # type: ignore[attr-defined]
+    configure_qbit_backend(client=client)
+    export = tmp_path / "export.json"
+    if kind == "restore":
+        run(runner, "backup", "export", "--output", str(export))
+        client.torrents[0]["tags"] = ""
+        client.add_tags_error = qbittorrentapi.APIConnectionError("cut")
+        runner.invoke(app, ["backup", "restore", str(export), *APPLY])
+        client.add_tags_error = None
+        client.torrents[0]["tags"] = "kept"
+    else:
+        client.failure = FAILURES[kind]
+        runner.invoke(app, ["torrents", "pause", "--all", "--no-dry-run"])
+        if kind == "killed":
+            entry = entry_of(journal)
+            changes_store._write(replace(entry, state="applying"))
+        client.failure, client.locked_out = None, False
+        # Set by hand: the change itself never reached qBittorrent.
+        client.torrents[0]["state"] = "stoppedUP"
+    assert entry_of(journal).state != "applied"
+
+    previewed = run(runner, "undo")
+    document = run(runner, "undo", "--format", "json")
+
+    for result in (previewed, document):
+        assert NOT_FINISHED in " ".join(result.stderr.split())
+    assert json.loads(document.stdout)["unfinished"] is True
+
+    events: list[str] = []
+
+    def asked(_message: str) -> bool:
+        events.append("question")
+        return True
+
+    if extra == ["--no-dry-run"]:
+        make_interactive(monkeypatch)
+        monkeypatch.setattr("qbit_ops.cli.rendering.confirm", asked)
+        monkeypatch.setattr(
+            "qbit_ops.cli.rendering.print_warning", events.append
+        )
+
+    applied = run(runner, "undo", *extra)
+
+    if extra == ["--no-dry-run"]:
+        assert events == [NOT_FINISHED, "question"]
+    else:
+        assert NOT_FINISHED in " ".join(applied.stderr.split())
+    if "json" in extra:
+        assert json.loads(applied.stdout)["unfinished"] is True
+
+
+@pytest.mark.parametrize("state", ["applied", "partial"])
+def test_undo_says_nothing_more_of_a_change_that_finished(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    state: str,
+) -> None:
+    configure_qbit_backend(client=live(torrent("a")))
+    run(runner, "torrents", "pause", "--all", "--no-dry-run")
+    changes_store._write(replace(entry_of(journal), state=state))
+
+    previewed = run(runner, "undo")
+    applied = run(runner, "undo", *APPLY, "--format", "json")
+
+    for result in (previewed, applied):
+        assert NOT_FINISHED not in " ".join(result.stderr.split())
+    assert json.loads(applied.stdout)["unfinished"] is False
