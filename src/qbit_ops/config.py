@@ -37,6 +37,7 @@ from qbit_core.features.connection_setup import (
     MaskingKind,
     MaskingSource,
     detect_masking_sources,
+    read_env_file_to_replace,
     render_env_file,
 )
 from qbit_core.features.status import shown_host
@@ -208,6 +209,7 @@ __all__ = [
     "plan_instance_removal",
     "plan_default_instance",
     "check_instance_list",
+    "check_env_file_replaceable",
     "common_settings_in_use",
 ]
 
@@ -1788,6 +1790,16 @@ def check_instance_list(path: Path, text: str, host: str | None = None) -> None:
         raise ConfigError(f"{error} Fix {path} first.") from None
     if several:
         _refuse_shared_references(text, values, names, host)
+
+
+@_one_pass()
+def check_env_file_replaceable(path: Path) -> None:
+    """Raise, before anything is asked or sent, what saving a connection over
+    `path` would refuse: `OSError` for a file it cannot keep, `ConfigError`
+    for an instance list it cannot read."""
+    text, _ = read_env_file_to_replace(path)
+    if text:
+        check_instance_list(path, text)
 
 
 def _command_removed(

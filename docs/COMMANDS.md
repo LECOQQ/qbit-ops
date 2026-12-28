@@ -82,6 +82,14 @@ against the instance, and writes them to
 `$XDG_CONFIG_HOME/qbit-ops/.env` (`~/.config/qbit-ops/.env` by default, and
 when `XDG_CONFIG_HOME` is not an absolute path, once a leading `~` is
 expanded) with `0600` permissions (not [on Windows](INSTALL.md#-on-windows)).
+When the shell sets `QBIT_OPS_ENV_FILE`, the commands read that file, and
+`init` writes it instead.
+
+With `--force`, the file is read before the first question. One that is not a
+regular file, cannot be read or is not UTF-8 text stops the command and stays
+as it is. A file with CRLF line endings keeps them. A password holding `${`
+is written as `${:-$}{`, which the commands read back as `${`; the `.env` of
+the current directory is not expanded, so do not copy such a line there.
 
 A file belongs to the host it names. When the shell exports a `QBIT_HOST` for
 another instance, nothing of that file is used, be it the user file,
@@ -143,8 +151,8 @@ instance, with no restart needed. Saving, there or with `init --force`,
 rewrites the connection lines of the file. Its other lines (a proxy, a
 `NO_PROXY`, a certificate authority, comments) stay when it already names
 the instance being saved, or none, and are removed when it names another.
-They are all removed too when the file is not UTF-8 text, or when its
-`QBIT_HOST` is empty or cannot be read. Any other line qbit-ops cannot read
+They are all removed too when its `QBIT_HOST` is empty or cannot be read. A
+file that is not UTF-8 text is not rewritten. Any other line qbit-ops cannot read
 is removed on its own. The connection test before saving follows the same
 rule: a proxy or a certificate authority of the file applies to it only when
 the save would keep that line.

@@ -27,17 +27,18 @@ from qbit_ops.cli.instance_option import new_instance_name
 from qbit_ops.cli.usage_errors import SecretReadingCommand
 from qbit_ops.config import (
     InstanceExistsError,
+    check_env_file_replaceable,
     check_instance_list,
     check_instance_save,
     collect_masking_sources,
     common_settings_in_use,
-    get_user_env_file,
     instance_host_variable,
     keep_other_lines,
     plan_instance_save,
     select_instance,
     settings_for_a_try,
     shell_host_contradicts,
+    trusted_env_file,
 )
 
 
@@ -76,7 +77,8 @@ def register(app: typer.Typer) -> None:
         terminal; for scripts, set QBIT_HOST with QBIT_API_KEY (or
         QBIT_USER and QBIT_PASSWORD) in the environment instead.
         """
-        target = get_user_env_file()
+        # The file the commands read: `QBIT_OPS_ENV_FILE`, else the user one.
+        target = trusted_env_file()
 
         if not rendering.is_interactive_terminal():
             error_boundary.fail(
@@ -89,8 +91,13 @@ def register(app: typer.Typer) -> None:
             select_instance(instance, new=True)
             _check_instance(instance, force=force)
             _name_shared_settings()
-        elif os.path.exists(target) and not force:
-            _fail_already_exists(target)
+        else:
+            if os.path.exists(target) and not force:
+                _fail_already_exists(target)
+            try:
+                check_env_file_replaceable(target)
+            except OSError as error:
+                _fail_not_written(target, error)
 
         config = _prompt_for_config()
         _refuse_contradicted_host(config.host)
@@ -110,6 +117,12 @@ def _fail_already_exists(path: Path) -> NoReturn:
     error_boundary.fail(
         f"{path} already exists. Use --force to overwrite it.",
         ErrorCategory.CONFIGURATION,
+    )
+
+
+def _fail_not_written(path: Path, error: OSError) -> NoReturn:
+    error_boundary.fail(
+        f"Could not write {path}: {error}", ErrorCategory.CONFIGURATION
     )
 
 
@@ -202,10 +215,7 @@ def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
     except EnvFileExistsError as error:
         _fail_already_exists(error.path)
     except OSError as error:
-        error_boundary.fail(
-            f"Could not write {target}: {error}",
-            ErrorCategory.CONFIGURATION,
-        )
+        _fail_not_written(target, error)
 
     _report_written(written, warnings)
 
