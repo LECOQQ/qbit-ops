@@ -677,7 +677,8 @@ def _destination(url: str) -> tuple[str, str, int] | None:
     except ValueError:
         return None
     scheme = split.scheme.lower()
-    host = (split.hostname or "").lower()
+    # Already lowercased, all but an IPv6 zone, which keeps its case.
+    host = split.hostname or ""
     if scheme not in _DEFAULT_PORTS or not host:
         return None
     return scheme, host, _DEFAULT_PORTS[scheme] if port is None else port

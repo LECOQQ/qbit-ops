@@ -1499,6 +1499,9 @@ _SAME_SERVER_OR_NOT = [
     ("http://qbit.example/login", "http://QBIT.Example/x", True),
     ("http://[2001:db8::a]:8080/login", "http://[2001:DB8::A]:8080/x", True),
     ("http://[2001:db8::a]/login", "https://[2001:db8::a]/x", True),
+    # An IPv6 zone keeps its case, and reads "%25" or "%".
+    ("http://[fe80::1%25eth0]/login", "http://[fe80::1%25eth0]/x", True),
+    ("http://[fe80::1%25eth0]/login", "http://[fe80::1%25ETH0]/x", False),
     # A reverse proxy: another path, no scheme, no host.
     ("http://qbit.example:8080/sub/login", "/other/login", True),
     ("http://qbit.example:8080/sub", "sub/", True),
