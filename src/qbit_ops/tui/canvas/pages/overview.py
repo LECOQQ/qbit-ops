@@ -31,6 +31,7 @@ from qbit_ops.tui.canvas.pages.overview_data import (
     OverviewData,
     Severity,
     client_rows,
+    rate_words,
     read_overview,
     short_paths,
 )
@@ -541,8 +542,8 @@ class OverviewPage(Page):
         for line, one in enumerate(moving, start=11):
             sends = one.upload_rate >= one.download_rate
             ramp = palette.upload if sends else palette.download
-            said = short_rate(max(one.upload_rate, one.download_rate))
-            start = figure(frame, end, line, f"{said[:-1]} {said[-1]}", ramp[1])
+            said = rate_words(max(one.upload_rate, one.download_rate))
+            start = figure(frame, end, line, said, ramp[1])
             name = visible(names.get(one.torrent_hash, "unknown"))
             frame.write(x, line, clipped(name, start - x - 1), palette.soft)
         if country:

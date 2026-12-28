@@ -684,26 +684,54 @@ def _cells(shown: str, name: str) -> list[str]:
     return re.split(r"\s{2,}", line.split(name)[1].split("│")[0].strip())
 
 
-def test_enter_lists_the_peers_of_the_chosen_country_by_client() -> None:
+@pytest.mark.parametrize("size", [(120, 36), (200, 50)])
+def test_enter_lists_the_peers_of_the_chosen_country_one_a_line(
+    size: tuple[int, int],
+) -> None:
     client = _french_client(
-        ("qBittorrent/5.1.0", 100_000, 0),
-        ("qBittorrent/4.6.0", 200_000, 0),
-        ("Transmission 4.0.6", 0, 50_000),
+        ("qBittorrent/5.1.0", 0, 0),
+        ("Transmission 4.0.6", 0, 51_200),
+        ("qBittorrent/4.6.0", 204_800, 1_024),
         ("", 0, 0),
     )
+    extras: list[dict[str, Any]] = [
+        {"progress": 0.999, "flags": "D H"},
+        {"progress": 1, "flags": "I"},
+        {"progress": 0.25},
+        {},
+    ]
+    for peer, extra in zip(
+        client.peers_by_hash[f"{4:040x}"], extras, strict=True
+    ):
+        peer.update(extra)
     shell = shell_on(client)
     shell.press_key("down")
-    assert re.search(r"enter\s+Peers", screen(shell))
+    assert re.search(r"enter\s+Peers", screen(shell, *size))
 
     shell.press_key("enter")
-    shown = screen(shell)
+    shown = screen(shell, *size)
 
     assert "Peers in France" in shown and "4 connected" in shown
-    assert _cells(shown, "qBittorrent") == ["2", "1", "293.0 KiB/s", "0 B/s"]
-    assert _cells(shown, "Transmission") == ["1", "1", "0 B/s", "48.8 KiB/s"]
-    assert _cells(shown, "Unknown") == ["1", "1", "0 B/s", "0 B/s"]
+    assert _cells(shown, "Has") == ["Found By", "Speed"]
+    # The window alone: a wide screen still shows the panel beside it.
+    left = (size[0] - 100) // 2
+    window = [line[left : left + 100] for line in shown.split("\n")]
+    assert [_peer_cells(line) for line in window if "example-4" in line] == [
+        ["qBittorrent", "25%", "Tracker/Other", "↑", "200", "K"],
+        ["Transmission", "100%", "Incoming", "↓", "50", "K"],
+        # Nothing moves: no rate is written. A share not told is not 0.
+        ["Unknown", "?", "Tracker/Other"],
+        ["qBittorrent", "99%", "DHT"],
+    ]
     shell.press_key("enter")
     assert shell.stage.window is None
+
+
+def _peer_cells(line: str) -> list[str]:
+    """A line of the window without its border and the torrent's name."""
+    client, rest = line.strip("│ ").split("example-4.iso")
+    has, *others = re.split(r"\s{2,}", rest.strip())
+    return [client.strip(), has, others[0], *" ".join(others[1:]).split()]
 
 
 def test_no_address_of_a_peer_is_shown_or_kept() -> None:
@@ -731,19 +759,66 @@ def test_no_address_of_a_peer_is_shown_or_kept() -> None:
         assert address not in listed + said()
 
 
-def test_more_clients_than_the_window_holds_are_scrolled() -> None:
-    names = [f"Client {a}{b}" for a in "ABC" for b in "ABCDEFGHIJ"]
-    shell = shell_on(_french_client(*[(name, 1000, 0) for name in names]))
+#: Thirty clients, each slower than the one before it.
+_THIRTY = [f"Client {a}{b}" for a in "ABC" for b in "ABCDEFGHIJ"]
 
+
+def _thirty_peers_shell() -> Shell:
+    peers = [(name, 99_000 - 1000 * k, 0) for k, name in enumerate(_THIRTY)]
+    shell = shell_on(_french_client(*peers))
     _press(shell, "down enter")
+    # Drawn once, as the app does: the window then knows how many lines fit.
+    screen(shell)
+    return shell
 
-    assert "1 to 22 of 30" in screen(shell)
-    assert names[-1] not in screen(shell)
-    _press(shell, "down " * 40)
-    assert "9 to 30 of 30" in screen(shell)
-    assert names[-1] in screen(shell)
+
+def test_more_peers_than_the_window_holds_are_scrolled() -> None:
+    shell = _thirty_peers_shell()
+
+    shown = screen(shell)
+    assert "1 to 14 of 30" in shown and re.search(r"↑↓\s+Scroll", shown)
+    assert _THIRTY[13] in shown and _THIRTY[14] not in shown
+    assert "1 to 19 of 30" in screen(shell, 160, 46)
+    for keys, said in (
+        ("up", "1 to 14"),
+        ("down down", "3 to 16"),
+        ("pagedown", "13 to 26"),
+        ("pagedown pagedown", "17 to 30"),
+        ("up", "16 to 29"),
+        ("pageup", "6 to 19"),
+    ):
+        # A key held down is read several times between two images.
+        _press(shell, keys)
+        assert f"{said} of 30" in screen(shell), keys
     shell.press_key("escape")
     assert shell.stage.window is None
+
+
+def test_a_refresh_leaves_the_list_of_peers_where_it_was() -> None:
+    shell = _thirty_peers_shell()
+    controller = shell.stage.controller
+    _press(shell, "pagedown")
+    assert "11 to 24 of 30" in screen(shell)
+
+    read_again(shell)
+    assert "11 to 24 of 30" in screen(shell)
+    controller.apply_peer_failure()
+    assert "Peers could not be read" in screen(shell)
+    assert "Scroll" not in screen(shell)
+    shell.press_key("down")
+    read_again(shell)
+
+    assert "11 to 24 of 30" in screen(shell)
+
+
+def test_peers_that_all_fit_announce_no_scroll() -> None:
+    shell = shell_on(_french_client(*[(name, 0, 0) for name in _THIRTY[:14]]))
+    _press(shell, "down enter down")
+
+    shown = screen(shell)
+
+    assert "14 connected" in shown and _THIRTY[13] in shown
+    assert "Scroll" not in shown and " of 14" not in shown
 
 
 # -- Statistics ---------------------------------------------------------------
