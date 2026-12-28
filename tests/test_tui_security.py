@@ -13,12 +13,16 @@ for the resulting blind spot.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
 from typing import get_args
 from unittest.mock import MagicMock
 
+import pytest
+
+import qbit_core.qbit.protocols
 import qbit_ops.tui
 import qbit_ops.tui.app
 import qbit_ops.tui.state
@@ -174,6 +178,91 @@ def test_a_riskier_change_passes_by_its_reread_preview_and_confirmation() -> (
     }
     asked = [f.name for f, _ in _tui_calls_to("apply_tracker_plan")]
     assert asked == ["confirm"]
+
+
+def _client_writes() -> set[str]:
+    """Every method of a client that writes, as the protocols name them."""
+    named: dict[bool, set[str]] = {True: set(), False: set()}
+    for name, protocol in vars(qbit_core.qbit.protocols).items():
+        if name.endswith(("Mutator", "Reader")):
+            named[name.endswith("Mutator")].update(
+                method
+                for method in vars(protocol)
+                if not method.startswith("_")
+            )
+    return named[True] - named[False]
+
+
+def _is_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+def _ways_around(source: str) -> set[str]:
+    """What reaches a write without importing it by its name, which the
+    scans above could not see.
+    """
+    writes = _client_writes()
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found.update(
+                alias.name
+                for alias in node.names
+                if alias.name.split(".")[0] == "qbit_core"
+            )
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                whole = f"{node.module}.{alias.name}"
+                if node.module.split(".")[0] == "qbit_core" and (
+                    alias.name == "*" or _is_module(whole)
+                ):
+                    found.add(whole)
+                if (
+                    alias.name in _FORBIDDEN_TRACKERS_NAMES
+                    and node.module != "qbit_core.features.trackers"
+                ):
+                    found.add(whole)
+        elif isinstance(node, ast.Attribute):
+            if node.attr in writes | _FORBIDDEN_TRACKERS_NAMES:
+                found.add(node.attr)
+        elif isinstance(node, ast.Constant):
+            if isinstance(node.value, str) and node.value in writes:
+                found.add(node.value)
+        elif isinstance(node, ast.Name):
+            if node.id in {"import_module", "__import__"}:
+                found.add(node.id)
+    return found
+
+
+def test_the_tui_reaches_no_write_around_its_imported_names() -> None:
+    for path in _tui_module_files():
+        found = _ways_around(path.read_text(encoding="utf-8"))
+        assert not found, f"{path} reaches a write by {found}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import qbit_core.features.trackers",
+        "import qbit_core.features.trackers as changes",
+        "from qbit_core.features import trackers",
+        "from qbit_core.features import trackers as changes",
+        "from qbit_core import features",
+        "from qbit_core.features.trackers import *",
+        "client.torrents_remove_trackers(torrent_hash, urls)",
+        "write = self.client.torrents_edit_tracker",
+        "getattr(client, 'torrents_add_trackers')(torrent_hash, url)",
+        "client.torrents_delete(delete_files=True, torrent_hashes=found)",
+        "state.apply_tracker_removal(client, plan)",
+        "from qbit_ops.tui.state import apply_tracker_removal",
+        "import_module('qbit_core.features.trackers')",
+    ],
+)
+def test_a_way_around_the_imported_names_is_seen(source: str) -> None:
+    assert _ways_around(source)
 
 
 def test_tui_modules_never_import_backup_module() -> None:

@@ -150,8 +150,7 @@ class QbitDiskSpaceReader(Protocol):
 class QbitTorrentMutator(Protocol):
     """LOW-risk torrent state mutations (see `shared.execution.MutationRisk`).
 
-    The only mutation surface the TUI is allowed to reach. Excludes
-    `torrents_delete`, the one HIGH-risk exception -- see
+    Excludes `torrents_delete`, the one HIGH-risk exception -- see
     `QbitDestructiveMutator`.
     """
 
@@ -220,9 +219,8 @@ class QbitTorrentContentReader(Protocol):
 class QbitDestructiveMutator(Protocol):
     """Irreversible torrent removal -- deliberately its own protocol.
 
-    Kept out of `QbitTorrentMutator` so the TUI's mutation surface stays
-    provably limited to LOW-risk state changes: a consumer typed against
-    that protocol cannot reach this method at all.
+    Kept out of `QbitTorrentMutator`: a consumer typed against that
+    protocol cannot reach this method at all.
     """
 
     def torrents_delete(
@@ -270,7 +268,8 @@ class QbitTorrentImportMutator(Protocol):
 
 @runtime_checkable
 class QbitTrackerMutator(Protocol):
-    """Tracker-list mutations -- never reachable from the TUI."""
+    """Tracker-list mutations -- the TUI writes them only through the core
+    appliers, after a preview and a confirmation."""
 
     def torrents_add_trackers(self, torrent_hash: str, urls: str) -> None: ...
 
