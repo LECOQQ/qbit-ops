@@ -266,6 +266,48 @@ def test_two_recorders_of_one_instance_count_an_amount_once() -> None:
     assert _sent_per_day(history_path(HOST)) == {date(2026, 3, 10): 100}
 
 
+def _later(milliseconds: int) -> datetime:
+    """An instant after noon, the first ones within the same second."""
+    return NOON + timedelta(milliseconds=milliseconds)
+
+
+def test_a_change_in_the_second_of_the_last_write_is_written() -> None:
+    recorder = _recorder()
+    recorder.observe(_read(NOON, _torrent()))
+
+    recorder.observe(library_reading(None, at=_later(200)))
+    recorder.observe(_read(_later(400), _torrent()))
+    told = _read(_later(600), _torrent())
+    recorder.observe(replace(told, unregistered=frozenset({f"{1:040x}"})))
+
+    kinds = [event.kind for event in load_history(history_path(HOST)).events]
+    assert kinds == ["instance_silent", "instance_back", "unregistered"]
+
+
+def test_closing_writes_a_reading_of_the_second_of_the_last_write() -> None:
+    recorder = _recorder()
+    recorder.observe(_read(NOON, _torrent()))
+    recorder.observe(_read(_later(500), _torrent(uploaded=7)))
+
+    recorder.close()
+
+    assert _sent(history_path(HOST)) == 7
+
+
+@pytest.mark.parametrize("seen_before", [False, True])
+def test_another_writer_of_the_same_second_is_not_written_over(
+    seen_before: bool,
+) -> None:
+    first, second = _recorder(), _recorder()
+    if seen_before:
+        first.observe(_read(NOON, _torrent()))
+    second.observe(_read(_later(120_100), _torrent(uploaded=7)))
+
+    first.observe(_read(_later(120_900), _torrent(uploaded=7)))
+
+    assert first.outcome is HistoryWrite.STALE
+
+
 def test_a_locked_file_is_left_to_its_writer() -> None:
     recorder = _recorder()
     path = history_path(HOST)
