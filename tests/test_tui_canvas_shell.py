@@ -178,6 +178,8 @@ _SPELLED = {
     "tab/shift tab": ("tab", "shift+tab"),
     "esc": ("escape",),
     "ctrl r": ("ctrl+r",),
+    # Not a key: any character does it.
+    "type": ("a",),
 }
 
 
