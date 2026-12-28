@@ -1084,3 +1084,91 @@ def test_a_file_no_longer_readable_is_said_and_left_as_it_is() -> None:
 
     assert recorder.outcome is HistoryWrite.UNREADABLE
     assert path.read_bytes() == before
+
+
+def _refused(minute: int, number: int) -> LibraryReading:
+    """`number` is no longer registered on its one tracker."""
+    torrent = _torrent(
+        number,
+        size=4096 * number,
+        trackers=[
+            {
+                "url": f"https://one.example/{PASSKEY}/announce",
+                "status": 4,
+                "msg": "Unregistered torrent",
+            }
+        ],
+    )
+    return _read(NOON + timedelta(minutes=minute), torrent)
+
+
+def _hosts_and_sizes(path: Path) -> list[tuple[str, int | None]]:
+    events = load_history(path).events
+    return [(e.host, e.size) for e in events if e.kind == "unregistered"]
+
+
+def test_the_host_and_size_of_a_refused_torrent_outlive_a_restart() -> None:
+    path = history_path(HOST)
+    recorder = _recorder()
+    recorder.observe(_read(NOON, _torrent(1)))
+    recorder.observe(_refused(1, 1))
+
+    # In the journal, then in the file the next recorder writes whole.
+    assert _journal().read_bytes()
+    assert _hosts_and_sizes(path) == [("one.example", 4096)]
+    _see(_recorder(), 2)
+
+    assert not _journal().exists()
+    assert _hosts_and_sizes(path) == [("one.example", 4096)]
+    assert PASSKEY.encode() not in path.read_bytes()
+
+
+def _with_gone_from(gone_from: list[Any]) -> Path:
+    path = history_path(HOST)
+    recorder = _recorder()
+    recorder.observe(_read(NOON, _torrent(1)))
+    recorder.observe(_refused(1, 1))
+    _see(_recorder(), 2)
+    found = json.loads(path.read_text())
+    found["gone_from"] = gone_from
+    path.write_text(json.dumps(found))
+    return path
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        f"one.example/{PASSKEY}",
+        "one.example\x1b[31m",
+        "user@one.example",
+        "a" * 300,
+    ],
+    ids=["a path", "a control", "a credential", "too long"],
+)
+def test_a_host_read_again_is_judged_like_one_written(host: str) -> None:
+    path = _with_gone_from([[0, host, 4096]])
+
+    assert _hosts_and_sizes(path) == [("", 4096)]
+
+
+@pytest.mark.parametrize(
+    "gone_from",
+    [
+        [[7, "one.example", 1]],
+        [[-1, "one.example", 1]],
+        [[0, 7, 1]],
+        [[0, "one.example", -1]],
+        [[0, "one.example", "1"]],
+        [[0, "one.example"]],
+        7,
+    ],
+)
+def test_what_is_out_of_shape_beside_the_events_damages_the_file(
+    gone_from: Any,
+) -> None:
+    path = _with_gone_from(gone_from)
+
+    with pytest.raises(HistoryFileError) as raised:
+        load_history(path)
+
+    assert raised.value.reason == "damaged"

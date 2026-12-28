@@ -22,7 +22,7 @@ import hashlib
 import json
 import os
 import secrets
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
@@ -45,6 +45,7 @@ from qbit_core.features.history import (
     Transfer,
     add_amount,
     advance,
+    kept_host,
     local_day,
     record,
 )
@@ -519,8 +520,8 @@ def _line(mark: str, before: RecorderState, step: Step) -> bytes:
                 ]
                 for moved in step.transfers
             ],
-            "events": [list(astuple(event)) for event in step.events],
-        },
+        }
+        | _events_shape(step.events),
         separators=(",", ":"),
     )
     return f"{line}\n".encode("ascii")
@@ -557,7 +558,7 @@ def _decode_step(found: Any) -> Step:
         since=since,
         until=until,
         transfers=tuple(transfers),
-        events=tuple(_event(*event) for event in found["events"]),
+        events=tuple(_events(found)),
     )
 
 
@@ -759,9 +760,9 @@ def _encode(history: RecordedHistory, mark: str | None = None) -> str:
             "months": history.months,
             "labels": list(labels),
             "names": names,
-            "events": [list(astuple(event)) for event in history.events],
             "state": None if state is None else _state_shape(state, names),
         }
+        | _events_shape(history.events)
         | ({"carried": carried} if carried else {})
         | ({} if mark is None else {"journal": mark}),
         separators=(",", ":"),
@@ -840,7 +841,7 @@ def _decode(found: Any) -> RecordedHistory:
             key: labels[_number(index)]
             for key, index in found.get("carried", {}).items()
         },
-        events=[_event(*event) for event in found["events"]],
+        events=_events(found),
     )
 
 
@@ -880,6 +881,44 @@ def _decode_state(
             for key, value in saved.get("answered", {}).items()
         },
     )
+
+
+def _events_shape(events: Sequence[HistoryEvent]) -> dict[str, Any]:
+    """The events as written: six values each, and what a later version
+    added beside them, which an earlier one leaves alone.
+    """
+    gone = [
+        [index, event.host, event.size]
+        for index, event in enumerate(events)
+        if event.host or event.size is not None
+    ]
+    return {
+        "events": [
+            [
+                event.at,
+                event.kind,
+                event.subject,
+                event.torrents,
+                event.seconds,
+                event.observed,
+            ]
+            for event in events
+        ]
+    } | ({"gone_from": gone} if gone else {})
+
+
+def _events(found: Any) -> list[HistoryEvent]:
+    events = [_event(*event) for event in found["events"]]
+    for index, host, size in found.get("gone_from", []):
+        if _number(index) < 0:
+            raise ValueError("not an event")
+        size = _optional(size)
+        if size is not None and size < 0:
+            raise ValueError("not a size")
+        events[index] = replace(
+            events[index], host=kept_host(_text(host)), size=size
+        )
+    return events
 
 
 def _event(

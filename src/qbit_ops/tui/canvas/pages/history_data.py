@@ -256,21 +256,22 @@ def _events(
         for event in events
         if event.kind.endswith("_back") and event.seconds is not None
     }
-    unregistered: dict[int, list[str]] = {}
+    unregistered: dict[tuple[int, str], list[HistoryEvent]] = {}
     for event in events:
         match event.kind:
             case "arrived":
                 yield _arrival(event, library)
             case "unregistered":
-                unregistered.setdefault(event.at, []).append(event.subject)
+                key = (event.at, event.host)
+                unregistered.setdefault(key, []).append(event)
             case "tracker_back" | "instance_back":
                 yield _ended(event)
             case "tracker_silent" | "instance_silent":
                 source = event.kind.split("_")[0]
                 if (source, event.subject, event.at) not in ended:
                     yield _silent(event, state, now)
-    for at, names in unregistered.items():
-        yield _gone(at, names, library)
+    for (at, host), gone in unregistered.items():
+        yield _gone(at, host, gone, library)
 
 
 def _arrival(event: HistoryEvent, library: _Library) -> Fact:
@@ -346,19 +347,35 @@ def _silent(
     )
 
 
-def _gone(at: int, names: Sequence[str], library: _Library) -> Fact:
-    said = [visible(name) for name in names]
-    found = library.named.get(names[0], [])
+def _gone(
+    at: int, host: str, gone: Sequence[HistoryEvent], library: _Library
+) -> Fact:
+    said = [visible(event.subject) for event in gone]
+    found = library.named.get(gone[0].subject, [])
     line = found[0].hash if len(found) == 1 else ""
+    many = plural(len(gone), "torrent")
     text = f"{said[0]} is no longer registered on its tracker"
-    if len(names) > 1:
-        text = f"{plural(len(names), 'torrent')} are no longer registered"
+    phrase = ""
+    if len(gone) > 1:
+        text = f"{many} are no longer registered"
+        phrase = ", ".join(said[:5])
+    if host:
+        text = f"{visible(host)} no longer knows {many}"
+        phrase = said[0]
+        if len(gone) > 1:
+            phrase = "Seeding them brings nothing there any more."
+    figures = [("Torrents", counted(len(gone)))]
+    sizes = [event.size for event in gone if event.size is not None]
+    size = amount(sum(sizes)) if len(sizes) == len(gone) else ""
+    if size:
+        figures.append(("Size", size))
     return _fact(
         at,
         Kind.PROBLEM,
         text,
-        phrase=", ".join(said[:5]) if len(said) > 1 else "",
-        figures=(("Torrents", counted(len(names))),),
+        value=size,
+        phrase=phrase,
+        figures=tuple(figures),
         target="Torrents" if line else "",
         line=line,
     )

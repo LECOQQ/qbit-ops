@@ -20,8 +20,16 @@ from typing import Any
 from urllib.parse import unquote
 
 from qbit_core.features.torrents import get_safe_tracker_details
-from qbit_core.features.trackers import tracker_host_or_none
+from qbit_core.features.trackers import (
+    TrackerHealth,
+    classify_raw_tracker_status,
+    tracker_host_or_none,
+)
 from qbit_core.features.unregistered import are_unregistered
+from qbit_core.qbit.fields import (
+    get_raw_tracker_status,
+    is_pseudo_tracker_marker,
+)
 from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
@@ -49,6 +57,7 @@ __all__ = [
     "advance",
     "history_report_to_csv",
     "history_report_to_dict",
+    "kept_host",
     "library_reading",
     "local_day",
     "record",
@@ -62,6 +71,8 @@ MIDNIGHT_SLACK_SECONDS = 300
 class TorrentReading:
     """One torrent at one instant. `trackers` are hosts, never URLs, and
     `every_tracker` is `False` when the listing may not name them all.
+    `refused_by` is the one tracker host that no longer registers it,
+    `""` otherwise.
     """
 
     hash: str
@@ -73,6 +84,8 @@ class TorrentReading:
     category: str = ""
     tags: tuple[str, ...] = ()
     every_tracker: bool = True
+    size: int | None = None
+    refused_by: str = ""
 
 
 @dataclass(frozen=True)
@@ -163,7 +176,9 @@ class HistoryEvent:
     `kind` is `arrived`, `removed`, `unregistered`, `tracker_silent`,
     `tracker_back`, `instance_silent` or `instance_back`. `seconds` is how
     long a silence lasted; `observed` is `False` when nothing was read
-    about it for part of that time.
+    about it for part of that time. An `unregistered` torrent also says
+    its `size` and the `host` of the tracker that no longer registers it,
+    when they are known.
     """
 
     at: int
@@ -172,6 +187,8 @@ class HistoryEvent:
     torrents: int = 0
     seconds: int | None = None
     observed: bool = True
+    host: str = ""
+    size: int | None = None
 
 
 @dataclass(frozen=True)
@@ -654,8 +671,12 @@ def library_reading(
             detailed = True
             urls = [endpoint.get("url") or "" for endpoint in endpoints]
             every_tracker = True
-            if are_unregistered(get_safe_tracker_details(endpoints)):
-                unregistered.add(snapshot.hash)
+        refused_by = ""
+        if endpoints is not None and are_unregistered(
+            get_safe_tracker_details(endpoints)
+        ):
+            unregistered.add(snapshot.hash)
+            refused_by = _only_host(endpoints)
         hosts = {_announce_host(url) for url in urls if url}
         added = snapshot.added_at
         torrents.append(
@@ -669,6 +690,8 @@ def library_reading(
                 category=_label(snapshot.category),
                 tags=tuple(_label(tag) for tag in snapshot.tags),
                 every_tracker=every_tracker,
+                size=snapshot.size if snapshot.size > 0 else None,
+                refused_by=refused_by,
             )
         )
     return LibraryReading(
@@ -685,6 +708,35 @@ def _announce_host(url: str) -> str | None:
     """
     host = tracker_host_or_none(url) if "://" in url else None
     return host if host and re.fullmatch(r"[\w.:-]+", host) else None
+
+
+def kept_host(host: str) -> str:
+    """`host` when the masking reads it back as itself, else `""`: what the
+    history keeps of a tracker, as written and as read again.
+    """
+    # A DNS name of 253 characters and its port.
+    if len(host) > 259 or _announce_host(f"https://{host}") != host:
+        return ""
+    return host
+
+
+def _only_host(endpoints: Iterable[Any]) -> str:
+    """The one host of the trackers in use, `""` when there are several or
+    one of them cannot be shown."""
+    hosts = set()
+    for endpoint in endpoints:
+        url = endpoint.get("url") or ""
+        health = classify_raw_tracker_status(get_raw_tracker_status(endpoint))[
+            0
+        ]
+        if (
+            url
+            and not is_pseudo_tracker_marker(url)
+            and health is not TrackerHealth.DISABLED
+        ):
+            hosts.add(_announce_host(url))
+    host = hosts.pop() if len(hosts) == 1 else None
+    return kept_host(host) if host else ""
 
 
 def _announce_urls(item: Any) -> tuple[list[str], bool]:
@@ -800,7 +852,12 @@ def advance(
         new = unregistered - previous.unregistered
         events.extend(
             HistoryEvent(
-                at=at, kind="unregistered", subject=torrent.name, torrents=1
+                at=at,
+                kind="unregistered",
+                subject=torrent.name,
+                torrents=1,
+                host=torrent.refused_by,
+                size=torrent.size,
             )
             for torrent in torrents
             if torrent.hash in new
