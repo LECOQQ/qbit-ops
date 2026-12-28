@@ -764,6 +764,26 @@ def test_the_filters_window_has_one_button() -> None:
     assert said.count("Cancel") == 1
 
 
+def test_the_filters_window_is_as_tall_for_each_section() -> None:
+    shell, _ = _sorted_out()
+    shell.press_key("f")
+
+    edges = set()
+    for _section in range(5):
+        lines = screen(shell).split("\n")[:-2]
+        edges.add(
+            tuple(
+                row
+                for row, line in enumerate(lines)
+                if any(mark in line for mark in ("Filters", "Done", "╰"))
+            )
+        )
+        shell.press_key("tab")
+
+    (rows,) = edges
+    assert len(rows) > 2
+
+
 def test_a_field_with_known_values_shows_any_between_its_arrows() -> None:
     shell, _ = _sorted_out()
     shell.press_key("f")

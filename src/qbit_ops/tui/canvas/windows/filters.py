@@ -430,7 +430,8 @@ class FiltersWindow(SheetWindow):
         ink = palette.soft if page.found else palette.warning
         frame.write_centred(x, y, width, said, ink)
         self._draw_sections(frame, x, y + 2, width)
-        y = self._draw_group(frame, x + 2, y + 4, width - 4, self.groups[0])
+        (section,) = self.groups
+        y = self._draw_group(frame, x + 2, y + 4, width - 4, section, _LINES)
         y = self._draw_notes(frame, x + 5, y)
         done = (self.action, self._press_action)
         return self.buttons(frame, x + 2, y, width - 4, done)
@@ -452,10 +453,6 @@ class FiltersWindow(SheetWindow):
             press = partial(self._open_section, number)
             self.zones.append(Zone(at - 1, y, end + 2, y + 2, press))
             at = end + 5
-
-    def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
-        short = _LINES - len(self.groups[0])
-        return super().place(frame, width, height + short)
 
     def hints(self) -> Sequence[Hint | None]:
         clear = (None, Hint("ctrl r", "Clear All"))
