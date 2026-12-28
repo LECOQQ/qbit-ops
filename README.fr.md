@@ -1,4 +1,4 @@
-<!-- translates: README.md d9393c2fb792 -->
+<!-- translates: README.md 4f8114869b86 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -209,7 +209,7 @@ exemples dans le [README anglais](https://github.com/LECOQQ/qbit-ops/blob/main/R
 - 🧊 **Plans figés.** La sélection prévisualisée est celle qui est appliquée.
 - 🚫 **Jamais « tout » par défaut.** Une action groupée exige un hash, `--all` ou un filtre explicite.
 - ❔ **L'inconnu ne correspond jamais.** Une valeur que qBittorrent n'a pas remontée n'élargit jamais une sélection.
-- 🔒 **Des sorties masquées.** Les URL d'annonce des trackers restent masquées dans la sortie normale ; l'hôte du tracker s'affiche tel quel.
+- 🔒 **Des sorties masquées.** Les URL d'annonce des trackers restent masquées dans la sortie normale ; l'hôte du tracker s'affiche.
 - ✅ **Des résultats honnêtes.** qbit-ops rapporte ce qui a été soumis ou observé, pas ce qu'il ne peut pas prouver.
 - ↩️ **Annulation.** `qbit-ops undo` remet ce qu'un changement de la CLI, de la TUI ou du serveur MCP a modifié. Une suppression ne s'annule pas, et son aperçu le dit.
 

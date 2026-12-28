@@ -8,6 +8,10 @@ entries are excluded from aggregation entirely, since they have no
 parseable host; a host that fails to parse for any other reason (e.g.
 an out-of-range port) is grouped under `"unknown"` rather than
 aborting collection, mirroring `describe_tracker_url`'s own fallback.
+
+Trackers are grouped and restricted on what a selection compares, which
+is never output: a host that could be a key is labelled `"unknown"` and
+keeps a row of its own.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from qbit_core.features.stats import aggregate_measure_totals
 from qbit_core.features.torrents import matches_tracker_health
 from qbit_core.features.trackers import (
     TrackerHealth,
+    _compared_tracker_host,
     classify_raw_tracker_status,
     compute_tracker_aggregate_health,
     tracker_host_or_none,
@@ -214,9 +219,12 @@ def _count_state_groups(
 
 @dataclass
 class _AggregateBuilder:
-    """Mutable accumulator for one tracker identity's observations."""
+    """Mutable accumulator for one tracker's observations."""
 
     identity: str
+    #: `False` for the addresses no host can be read in: no selection can
+    #: name that bucket.
+    selectable: bool
     torrent_hashes: set[str] = field(default_factory=set)
     torrents: list[TorrentSnapshot] = field(default_factory=list)
     exclusive_torrents: int = 0
@@ -235,8 +243,7 @@ class _AggregateBuilder:
         self, torrent: TorrentSnapshot, endpoints: list[dict[str, Any]]
     ) -> None:
         """Count one torrent, from its endpoints on this identity."""
-        # No selection can name the "unknown" bucket, so nothing is counted.
-        if self.identity == "unknown" or not are_unregistered(endpoints):
+        if not self.selectable or not are_unregistered(endpoints):
             return
         self.unregistered.append(torrent)
         if self.unregistered_message is None:
@@ -481,13 +488,14 @@ def collect_tracker_status(
             if url == "" or _is_pseudo_tracker_url(url):
                 continue
 
-            # `tracker_host_or_none`, not `normalize_tracker_host`: `url`
+            # `_compared_tracker_host`, not `normalize_tracker_host`: `url`
             # is qBittorrent-reported, not operator-supplied, and this
             # module's own contract (see docstring above) is that a
             # lookup failure is counted, never fatal. An unparsable host
             # (e.g. an out-of-range port) still needs counting somewhere,
             # so it joins the same "unknown" bucket
             # `describe_tracker_url` falls back to.
+            key = _compared_tracker_host(url) or "unknown"
             identity = tracker_host_or_none(url) or "unknown"
             raw_status = get_raw_tracker_status(raw_tracker)
             health, enabled = classify_raw_tracker_status(raw_status)
@@ -504,10 +512,10 @@ def collect_tracker_status(
             )
 
             builder = aggregates.setdefault(
-                identity, _AggregateBuilder(identity)
+                key, _AggregateBuilder(identity, selectable=key != "unknown")
             )
             builder.record(observation)
-            identities_for_torrent.setdefault(identity, []).append(
+            identities_for_torrent.setdefault(key, []).append(
                 {"health": health.value, "message": observation.message}
             )
 
@@ -515,8 +523,8 @@ def collect_tracker_status(
         # `identities_for_torrent` is built from every endpoint, disabled
         # ones included, so a torrent on an active X and a disabled Y is
         # exclusive to neither.
-        for identity, endpoints in identities_for_torrent.items():
-            builder = aggregates[identity]
+        for key, endpoints in identities_for_torrent.items():
+            builder = aggregates[key]
             builder.judge(torrent, endpoints)
             builder.torrent_hashes.add(torrent.hash)
             builder.torrents.append(torrent)
@@ -525,15 +533,17 @@ def collect_tracker_status(
 
     if filters.trackers:
         aggregates = {
-            identity: builder
-            for identity, builder in aggregates.items()
-            if identity in filters.trackers
+            key: builder
+            for key, builder in aggregates.items()
+            if key in filters.trackers
         }
 
+    # By label, then by key, so that rows of one label keep one order.
     trackers = tuple(
-        sorted(
-            (builder.finalize() for builder in aggregates.values()),
-            key=lambda aggregate: aggregate.identity,
+        builder.finalize()
+        for _, builder in sorted(
+            aggregates.items(),
+            key=lambda item: (item[1].identity, item[0]),
         )
     )
 
