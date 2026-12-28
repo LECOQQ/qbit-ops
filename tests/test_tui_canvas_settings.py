@@ -1000,6 +1000,28 @@ def test_statistics_tells_how_the_instance_is_set_up() -> None:
     assert "Done" in shown
 
 
+@pytest.mark.parametrize(
+    ("listed", "said"),
+    [
+        ((None, None), "unknown"),
+        ((0, 0), "nothing"),
+        ((0, 3 * 2**20), "3.0 MiB"),
+    ],
+    ids=["not listed", "none wasted", "wasted"],
+)
+def test_statistics_always_says_what_was_wasted(
+    listed: tuple[int | None, int | None], said: str
+) -> None:
+    torrents = [
+        torrent(number, **({} if count is None else {"total_wasted": count}))
+        for number, count in enumerate(listed, start=1)
+    ]
+
+    shown = _statistics(library_client(torrents=torrents))
+
+    assert _said(shown, "Wasted") == said
+
+
 def test_statistics_shows_no_load_that_is_not_reported() -> None:
     shown = _statistics(library_client())
 
