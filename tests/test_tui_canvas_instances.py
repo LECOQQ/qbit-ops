@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,7 +16,7 @@ import qbittorrentapi
 from textual import events
 from textual.pilot import Pilot
 
-from qbit_ops import config
+from qbit_ops import config, connecting
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     CONNECTION_VARIABLES,
@@ -319,6 +321,122 @@ def test_escaping_a_try_under_way_writes_nothing(
 
     assert shell.stage.window is None
     assert not opened and not target.exists()
+
+
+class _Dripping:
+    """A loopback server that answers every request one byte at a time."""
+
+    _ANSWER = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nOk."
+
+    def __init__(self) -> None:
+        self.asked = threading.Event()
+        self.received = bytearray()
+        self._over = threading.Event()
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.address = f"http://127.0.0.1:{self._listener.getsockname()[1]}"
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        with suppress(OSError):
+            while True:
+                taken, _ = self._listener.accept()
+                threading.Thread(
+                    target=self._answer, args=(taken,), daemon=True
+                ).start()
+
+    def _answer(self, taken: socket.socket) -> None:
+        with suppress(OSError), taken:
+            while asked := taken.recv(65536):
+                self.received += asked
+                self.asked.set()
+                for byte in self._ANSWER:
+                    if self._over.wait(0.04):
+                        return
+                    taken.sendall(bytes([byte]))
+
+    def close(self) -> None:
+        self._over.set()
+        self._listener.close()
+
+
+@pytest.fixture
+def dripping() -> Iterator[_Dripping]:
+    server = _Dripping()
+    yield server
+    server.close()
+
+
+def test_a_server_that_answers_drop_by_drop_is_given_up_on(
+    target: Path, dripping: _Dripping, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connecting, "TRY_SECONDS", 0.4)
+    shell, _said = _welcome()
+    _fill(shell, dripping.address, PASSWORD)
+    started = time.monotonic()
+
+    shell.press_key("enter")
+
+    assert time.monotonic() - started < 2
+    assert _window(shell).action == "Save Anyway"
+    assert not target.exists()
+
+
+def test_nothing_more_is_sent_once_the_try_is_escaped(
+    target: Path, dripping: _Dripping
+) -> None:
+    under_way: list[Callable[[], None]] = []
+
+    def later(work: Callable[[], Any], done: Callable[..., None]) -> bool:
+        def run() -> None:
+            try:
+                done(work(), None)
+            except Exception as error:
+                done(None, error)
+
+        under_way.append(run)
+        return True
+
+    shell, said = _welcome(run=later)
+    _fill(shell, dripping.address, PASSWORD)
+    shell.press_key("enter")
+    worker = threading.Thread(target=under_way.pop(), daemon=True)
+    worker.start()
+    assert dripping.asked.wait(5)
+
+    shell.press_key("escape")
+
+    worker.join(0.5)
+    assert not worker.is_alive()
+    # Long enough for the first answer to end, and a login to follow it.
+    time.sleep(2.5)
+    assert PASSWORD.encode() not in dripping.received
+    assert not said and not target.exists()
+
+
+def test_another_instance_that_does_not_answer_does_not_hold_the_try(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connecting, "TRY_SECONDS", 0.4)
+    other = TuiController(client_factory=library_client, host=HOST)
+    busy, over = threading.Event(), threading.Event()
+
+    def reading() -> None:
+        with other.requests_held_back():
+            busy.set()
+            over.wait(3)
+
+    threading.Thread(target=reading, daemon=True).start()
+    assert busy.wait(5)
+    shell, _said = _welcome(hold=other.requests_held_back)
+    _fill(shell, _address(server), PASSWORD)
+    started = time.monotonic()
+
+    shell.press_key("enter")
+
+    assert time.monotonic() - started < 2
+    assert "still being asked" in screen(shell)
+    assert not server.requests and not target.exists()
+    over.set()
 
 
 @pytest.mark.parametrize("folder", [1, 60, 200])

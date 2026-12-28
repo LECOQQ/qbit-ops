@@ -107,6 +107,7 @@ class ConnectWindow(SheetWindow):
         self._names = frozenset(names) - {editing}
         self._connected = connected
         self._testing = False
+        self._left = False
         #: What was typed for the last try, and what it left to say and do.
         self._last: tuple[Typed, Tried | None] | None = None
         self._outcome: tuple[Note, ...] = ()
@@ -164,6 +165,7 @@ class ConnectWindow(SheetWindow):
         return "Quit" if self._first_run else "Cancel"
 
     def cancel(self) -> None:
+        self._left = True
         if self._first_run:
             self.stage.quit()
         else:
@@ -239,17 +241,25 @@ class ConnectWindow(SheetWindow):
         self._last, self._offer = (typed, None), None
         hold = self.stage.hold
         self._testing = True
-        work, done = lambda: try_typed(typed, hold), partial(self._take, typed)
-        if not self.stage.run(work, done):
+
+        def work() -> Tried:
+            return try_typed(typed, hold, self._wanted)
+
+        if not self.stage.run(work, partial(self._take, typed)):
             self._testing = False
             said = "An earlier connection test is still running."
             self._outcome = ((said, self.stage.palette.warning),)
+
+    def _wanted(self) -> bool:
+        if self._left or self.stage.leaving():
+            return False
+        return self.stage.window is self
 
     def _take(
         self, typed: Typed, tried: Tried | None, error: Exception | None
     ) -> None:
         self._testing = False
-        if self.stage.window is not self or self.stage.leaving():
+        if not self._wanted():
             return
         palette = self.stage.palette
         self._last = (typed, tried)
