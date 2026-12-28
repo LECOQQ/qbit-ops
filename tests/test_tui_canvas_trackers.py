@@ -731,6 +731,32 @@ def test_enter_opens_the_torrents_of_the_line(
     assert page.found == line.figures.torrent_count
 
 
+def test_the_torrents_of_a_line_show_on_arrival_in_a_large_library() -> None:
+    client = client_of(
+        ((ALPHA, _WORKING),) * 2_099 + ((BRAVO, _WORKING),),
+        include_trackers_supported=True,
+    )
+    shell = shell_with(client)
+    # A search typed on the Torrents page, still waiting as the tab is left.
+    shell.go_to("Torrents")
+    for key in "/name":
+        shell.press_key(key)
+    shell.go_to("Trackers")
+    screen(shell)
+    line = _page(shell).current
+    assert line is not None
+    assert line.figures.torrent_count == 2_099
+
+    shell.press_key("enter")
+
+    page = shell.page
+    assert isinstance(page, TorrentsPage)
+    assert page.text == f"tracker:{line.identity}"
+    assert page.found == line.figures.torrent_count
+    wait(shell, 1)
+    assert page.found == line.figures.torrent_count
+
+
 @pytest.mark.parametrize(
     ("library", "why"),
     [
