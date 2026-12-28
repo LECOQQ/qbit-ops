@@ -185,9 +185,10 @@ class TorrentsPage(Page):
         read = trackers is not self._trackers
         if new or read:
             self._trackers, self._known = trackers, None
+            self._suggested = self._closest = None
             self._sort_into_views()
             if self._query.filters:
-                self._apply()
+                self._match()
             if self._status is not None:
                 self._arrange()
         if self.stage.now >= self._search_at:
@@ -210,15 +211,20 @@ class TorrentsPage(Page):
 
     def _apply(self) -> None:
         """Words go to the search of the state, filters are kept here."""
+        self._match()
+        self.stage.controller.set_search(" ".join(self._query.words))
+        self._suggested = self._closest = None
+
+    def _match(self) -> None:
+        """What the filters keep of the library as it now is. The words
+        need nothing: a refresh searches them again by itself."""
         query = self._parse(self._text.strip())
-        self.stage.controller.set_search(" ".join(query.words))
         self._query = query
         self._matching = (
             self.stage.controller.torrents_matching(query)
             if query.filters
             else None
         )
-        self._suggested = self._closest = None
 
     def _parse(self, text: str) -> Query:
         now = datetime.now().astimezone()
