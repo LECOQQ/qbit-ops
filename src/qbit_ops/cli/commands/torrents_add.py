@@ -14,7 +14,7 @@ from qbit_core.features.torrent_import import (
 )
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.execution import MutationOperation
-from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import (
     exit_if_no_targeted_matches,
     run_mutation,
@@ -181,7 +181,7 @@ def add_torrents(
     )
 
     if quiet:
-        rendering.print_json_output(
+        fleet.emit_json(
             rendering.torrent_add_to_dict(
                 plan,
                 outcomes,

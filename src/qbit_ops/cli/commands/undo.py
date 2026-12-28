@@ -1,6 +1,8 @@
 """`qbit-ops undo`: preview, then put back what a change altered."""
 
 import shlex
+from contextlib import suppress
+from dataclasses import dataclass
 from functools import partial
 from typing import Annotated, Any
 
@@ -18,13 +20,14 @@ from qbit_core.features.undo import (
 from qbit_core.shared.execution import MutationOperation, MutationStatus
 from qbit_ops.changes_store import (
     JournalEntry,
+    address_key,
     instance_key,
     mark_undone,
     read_journal,
     refusal,
     reread,
 )
-from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import (
     CLI_COMMAND_PATH,
     exit_if_no_targeted_matches,
@@ -36,7 +39,14 @@ from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import DryRunOption, VerboseOption
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 from qbit_ops.cli.wording import cli_message
-from qbit_ops.config import selected_instance
+from qbit_ops.config import (
+    ConfigError,
+    listed_instances,
+    load_qbit_config,
+    named_instance,
+    reading_instance,
+    selected_instance,
+)
 
 CHANGED_SINCE_PREVIEW = (
     "This change or its torrents changed since the preview: nothing was "
@@ -68,11 +78,62 @@ def _label(action: str) -> str:
     return CLI_COMMAND_PATH[MutationOperation(action)]
 
 
-def _note(entry: JournalEntry, instance: str) -> str:
+@dataclass(frozen=True)
+class _Reader:
+    """The instance undo reads, and the address key of each listed one."""
+
+    key: str
+    name: str | None  # `None` without a list
+    listed: dict[str, str]
+
+    def owner(self, entry: JournalEntry) -> str | None:
+        """The listed instance `entry` is to be undone on: the one of its
+        name at its address, else (a rename) any at that address."""
+        here = [n for n, key in self.listed.items() if key == entry.instance]
+        if entry.name in here:
+            return entry.name
+        if self.name in here:
+            return self.name
+        return here[0] if here else None
+
+
+def _reader(key: str) -> _Reader:
+    name = named_instance()
+    listed: dict[str, str] = {}
+    if name is not None:
+        for other in listed_instances()[0]:
+            # One that cannot be read holds no change to point to.
+            with suppress(ConfigError), reading_instance(other):
+                host = load_qbit_config(apply_settings=False).host
+                listed[other] = address_key(host)
+    return _Reader(key, name, listed)
+
+
+def _refusal(entry: JournalEntry, reader: _Reader) -> str | None:
+    """`changes_store.refusal`, saying which instance holds the change."""
+    reason = refusal(entry, reader.key)
+    if entry.record is None or reader.name is None:
+        return reason
+    owner = reader.owner(entry)
+    if owner is None:
+        if entry.name and entry.instance != reader.key:
+            return (
+                f"This change was applied to instance {entry.name}, which is "
+                "no longer configured at that address."
+            )
+    elif owner != reader.name:
+        return (
+            f"This change was applied to instance {owner}: give "
+            f"--instance {owner}."
+        )
+    return reason
+
+
+def _note(entry: JournalEntry, reader: _Reader) -> str:
     kept = entry.record.kept if entry.record else ()
     if entry.undone_at is not None:
         return PARTLY_UNDONE if kept else "Undone since."
-    reason = refusal(entry, instance)
+    reason = _refusal(entry, reader)
     if reason is not None:
         return reason
     unfinished = [] if entry.state == "applied" else ["Did not finish."]
@@ -80,16 +141,18 @@ def _note(entry: JournalEntry, instance: str) -> str:
 
 
 def _list_changes(
-    entries: list[JournalEntry], instance: str, output_format: OutputFormat
+    entries: list[JournalEntry], reader: _Reader, output_format: OutputFormat
 ) -> None:
+    named = any(entry.name for entry in entries)
     rows = [
         {
             "id": entry.id,
             "at": entry.at,
             "action": entry.record.action if entry.record else None,
             "torrents": entry.record.count if entry.record else None,
-            "note": _note(entry, instance),
+            "note": _note(entry, reader),
         }
+        | ({"instance": entry.name or None} if named else {})
         for entry in entries
     ]
     if output_format == OutputFormat.json:
@@ -98,25 +161,28 @@ def _list_changes(
     if not rows:
         rendering.print_notice("No change recorded.")
         return
-    rendering.print_table(
-        "Changes",
-        ["ID", "Applied (UTC)", "Action", "Torrents", "Note"],
+    columns = ["ID", "Applied (UTC)", "Action", "Torrents", "Note"]
+    cells = [
         [
-            [
-                str(row["id"]),
-                str(row["at"]),
-                "-" if row["action"] is None else _label(str(row["action"])),
-                "-" if row["torrents"] is None else str(row["torrents"]),
-                str(row["note"]),
-            ]
-            for row in rows
-        ],
-        fold_columns={"ID", "Note"},
+            str(row["id"]),
+            str(row["at"]),
+            "-" if row["action"] is None else _label(str(row["action"])),
+            "-" if row["torrents"] is None else str(row["torrents"]),
+            str(row["note"]),
+        ]
+        for row in rows
+    ]
+    if named:
+        columns.insert(-1, "Instance")
+        for line, row in zip(cells, rows, strict=True):
+            line.insert(-1, str(row["instance"] or "-"))
+    rendering.print_table(
+        "Changes", columns, cells, fold_columns={"ID", "Note"}
     )
 
 
 def _choose(
-    entries: list[JournalEntry], change_id: str | None, instance: str
+    entries: list[JournalEntry], change_id: str | None, reader: _Reader
 ) -> JournalEntry:
     """The entry to undo: the one named, or the latest still to be undone
     on this instance."""
@@ -129,7 +195,8 @@ def _choose(
                 for e in entries
                 if e.record is None
                 or (
-                    e.instance == instance
+                    e.instance == reader.key
+                    and reader.owner(e) in (None, reader.name)
                     and e.undone_at is None
                     and e.record.action != MutationOperation.UNDO.value
                 )
@@ -147,7 +214,7 @@ def _choose(
             ErrorCategory.NOT_FOUND,
             exit_code=ExitCode.NO_MATCH,
         )
-    reason = refusal(found, instance)
+    reason = _refusal(found, reader)
     if reason is not None:
         # An older change is never undone in the place of the latest one.
         if change_id is None:
@@ -299,18 +366,18 @@ def undo_command(
 
     with error_boundary.qbit_error_boundary():
         client = error_boundary.create_qbit_client()
-    instance = instance_key(client)
+    reader = _reader(instance_key(client))
     entries = read_journal()
     if list_changes:
-        _list_changes(entries, instance, output_format)
+        _list_changes(entries, reader, output_format)
         return
 
-    entry = _choose(entries, change_id, instance)
+    entry = _choose(entries, change_id, reader)
     record = entry.record
     assert record is not None
     if entry.undone_at is not None:
         if output_format == OutputFormat.json:
-            rendering.print_json_output(
+            fleet.emit_json(
                 {"change": entry.id, "status": MutationStatus.NO_CHANGES}
             )
         else:
@@ -378,7 +445,7 @@ def undo_command(
         )
 
     if output_format == OutputFormat.json:
-        rendering.print_json_output(
+        fleet.emit_json(
             {
                 "change": entry.id,
                 "action": record.action,
