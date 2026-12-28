@@ -290,13 +290,15 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
                 f"Export them with {names.host}, fix or remove that line, "
                 f"or unset {names.host} to go back to the files." + stand_in
             )
-        init = "qbit-ops init"
+        init, written = "qbit-ops init", get_user_env_file()
         if names.host != HOST_VARIABLE:
+            # With a name, `init` writes the file that lists the instances.
             init += f" --instance {resolution.name}"
+            written = trusted_env_file()
         raise MissingVariablesError(
             "Missing required environment variable(s): "
             f"{variables}. Run '{init}' to create "
-            f"{get_user_env_file()}, or set them in the environment."
+            f"{written}, or set them in the environment."
             + stand_in
             + (f" {resolution.key_note}" if resolution.key_note else "")
         )
