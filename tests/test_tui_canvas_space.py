@@ -992,3 +992,14 @@ def test_a_torrent_being_moved_is_not_said_shared() -> None:
     shell = _space(client)
 
     assert _figure(shell, "Deleting frees") == "nothing, kept"
+
+
+def test_no_share_is_drawn_from_a_total_that_is_only_a_minimum() -> None:
+    held = _held(1, 3)
+    known = _space(library_client(torrents=[held, _held(2, 1)]))
+    lost = _held(2, 1, state="missingFiles")
+
+    shell = _space(library_client(torrents=[held, lost]))
+
+    assert _fact(known, "Of Library") == "75.0%"
+    assert _fact(shell, "Of Library") == "unknown"
