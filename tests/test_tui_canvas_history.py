@@ -1100,6 +1100,22 @@ def test_an_undo_given_up_before_it_is_sent_stays_unsent(
 
 
 @pytest.mark.usefixtures("journal")
+def test_what_an_undo_wrote_is_read_again() -> None:
+    client, shell = _with_a_change()
+    controller = shell.stage.controller
+    controller.refresh()
+    _press(shell, "u")
+    _press(shell, "enter")
+    reads = client.torrents_info_calls
+
+    controller.refresh()
+
+    assert client.torrents_info_calls == reads + 1
+    # The list of trackers is read again too, without waiting its turn.
+    assert controller.trackers_owed
+
+
+@pytest.mark.usefixtures("journal")
 def test_an_undo_is_never_sent_to_another_client() -> None:
     first, second = _live(), _live()
     _changed(first)
