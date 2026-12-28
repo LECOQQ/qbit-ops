@@ -734,7 +734,7 @@ def test_a_field_with_known_values_shows_any_between_its_arrows() -> None:
     shell.press_key("f")
 
     said = screen(shell)
-    assert "‹▏any ›" in said
+    assert "‹▏any  ›" in said
     assert said.index("↑↓ Move") < said.index("←→ Known Values")
     assert "  any " in said
 
