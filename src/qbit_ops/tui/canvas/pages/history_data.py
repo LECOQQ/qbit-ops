@@ -426,25 +426,50 @@ def _change(entry: JournalEntry, library: _Library) -> Fact | None:
         if hosts := _hosts(record):
             text = f"Replaced {hosts[0]} with {hosts[1]}"
             value = plural(record.count, "torrent")
+    figures = _figures(record)
+    removed = operation is MutationOperation.TORRENTS_DELETE
+    # A removal that was not seen through says nothing about the files.
+    if removed and entry.state == "applied":
+        more, value, files = _removal(record)
+        text += more
+        figures += files
     if entry.undone_at is not None:
         value = "partly undone" if record.kept else "undone"
     there = next(
         (one.hash for one in record.torrents if one.hash in library.hashes),
         "",
     )
-    removed = operation is MutationOperation.TORRENTS_DELETE
     return _fact(
         at,
         Kind.REMOVED if removed else Kind.CHANGE,
         text,
         value=value,
         phrase=_note(entry),
-        figures=_figures(record),
+        figures=figures,
         target="Torrents" if there else "",
         line=there,
         entry=entry,
         unfinished=_unfinished(entry),
     )
+
+
+def _removal(
+    record: ChangeRecord,
+) -> tuple[str, str, tuple[tuple[str, str], ...]]:
+    """What a removal says of the files: the end of its line, its value and
+    its figures. Nothing for a record that does not know."""
+    if record.files == "kept":
+        return ", files kept", "", (("Files", "kept"),)
+    if record.files != "deleted":
+        return "", "", ()
+    more = " and its files" if record.count == 1 else " and their files"
+    value, figures = "", [("Files", "deleted")]
+    if record.freed_bytes:
+        value = f"{amount(record.freed_bytes)} freed"
+        figures = [("Freed", amount(record.freed_bytes))]
+    if record.shared:
+        figures.append(("Shared Files", f"{counted(record.shared)} kept"))
+    return more, value, tuple(figures)
 
 
 UNDOABLE = "Press u to put it back as it was."

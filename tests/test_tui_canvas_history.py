@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -18,6 +19,7 @@ from qbit_core.features.history import (
     Silence,
 )
 from qbit_core.features.torrents import (
+    PartialDeleteError,
     apply_bulk_torrent_action,
     plan_bulk_torrent_action,
 )
@@ -34,7 +36,7 @@ from qbit_core.features.undo import (
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import select_and_inspect
-from qbit_core.shared.selection import SelectionRequest
+from qbit_core.shared.selection import SelectionRequest, TorrentFilter
 from qbit_ops import changes_store
 from qbit_ops.changes_store import (
     JournalEntry,
@@ -49,6 +51,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
     Fact,
     Kind,
     Said,
+    amount,
     facts_of,
     fitted,
     preview_of,
@@ -1257,3 +1260,193 @@ def test_a_single_day() -> None:
     ]
     assert sums_of(report.days[-1]).lines[-1] == ("Buffer gained", "1.0 GiB")
     assert sums_of(report.days[-2]).lines == ()
+
+
+# -- what a removal did with the files ---------------------------------------
+
+
+class _Removing(LiveClient):
+    """Lists no longer what it removed, and may fail to remove the data."""
+
+    def __init__(
+        self, torrents: list[dict[str, Any]], *, fails: bool = False
+    ) -> None:
+        super().__init__(torrents)
+        self.host = HOST
+        self.fails = fails
+
+    def torrents_delete(self, delete_files: bool, torrent_hashes: Any) -> None:
+        if delete_files and self.fails:
+            raise RuntimeError("no answer")
+        gone = set(torrent_hashes)
+        self.torrents = [t for t in self.torrents if t["hash"] not in gone]
+
+
+def _on_disk(number: int, path: str, size: int = 3 * _GIB) -> dict[str, Any]:
+    return torrent(
+        number,
+        save_path="/data",
+        content_path=path,
+        completed=size,
+        size=size,
+    )
+
+
+def _removal_plan(
+    client: _Removing, *numbers: int, delete_files: bool = True
+) -> Any:
+    for one in client.torrents:
+        chosen = int(one["hash"], 16) in numbers
+        one["category"] = "go" if chosen else ""
+    return plan_bulk_torrent_action(
+        client,
+        "delete",
+        filters=TorrentFilter(categories=("go",)),
+        delete_files=delete_files,
+    )
+
+
+def _sent(client: _Removing, plan: Any) -> tuple[Fact, JournalEntry]:
+    """Remove as the program does, and read what it left."""
+    try:
+        record_and_apply(
+            client,
+            MutationOperation.TORRENTS_DELETE,
+            plan,
+            partial(apply_bulk_torrent_action, client, plan),
+            warn=pytest.fail,
+        )
+    except PartialDeleteError:
+        assert client.fails
+    [entry] = changes_store.read_journal()
+    [fact] = _facts(RecordedHistory(), entry)
+    return fact, entry
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_removal_says_the_files_went_and_what_it_freed() -> None:
+    client = _Removing(
+        [
+            _on_disk(1, "/data/a"),
+            _on_disk(2, "/data/c", 2 * _GIB),
+            _on_disk(3, "/data/c", 2 * _GIB),
+        ]
+    )
+
+    fact, _ = _sent(client, _removal_plan(client, 1, 2))
+
+    assert fact.text == "Deleted 2 torrents and their files"
+    assert fact.value == f"{amount(3 * _GIB)} freed"
+    assert fact.figures == (
+        ("Torrents", "2"),
+        ("Freed", amount(3 * _GIB)),
+        ("Shared Files", "1 kept"),
+    )
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize("why", ["asked", "all shared"])
+def test_a_removal_that_keeps_the_files_says_so(why: str) -> None:
+    client = _Removing([_on_disk(1, "/data/c"), _on_disk(2, "/data/c")])
+    plan = _removal_plan(client, 1, delete_files=why != "asked")
+
+    fact, entry = _sent(client, plan)
+
+    assert fact.text == "Deleted example-1.iso, files kept"
+    assert fact.value == ""
+    assert entry.record is not None
+    assert entry.record.freed_bytes is None
+
+
+@pytest.mark.usefixtures("journal")
+def test_what_a_removal_frees_is_not_said_when_it_is_a_minimum() -> None:
+    client = _Removing([_on_disk(1, "/data/a")])
+    plan = _removal_plan(client, 1)
+    plan = replace(plan, files=replace(plan.files, freed_is_minimum=True))
+
+    record_and_apply(
+        client,
+        MutationOperation.TORRENTS_DELETE,
+        plan,
+        lambda: plan,
+        warn=pytest.fail,
+    )
+
+    [fact] = _facts(RecordedHistory(), *changes_store.read_journal())
+    assert fact.text == "Deleted example-1.iso and its files"
+    assert fact.value == ""
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_removal_records_what_it_judged_as_it_applied() -> None:
+    client = _Removing([_on_disk(1, "/data/a"), _on_disk(2, "/data/b")])
+    plan = _removal_plan(client, 1, 2)
+    # Added since the preview, on the files of the second one.
+    client.torrents.append(_on_disk(3, "/data/b"))
+
+    fact, _ = _sent(client, plan)
+
+    assert fact.value == f"{amount(3 * _GIB)} freed"
+    assert ("Shared Files", "1 kept") in fact.figures
+
+
+@pytest.mark.usefixtures("journal")
+def test_a_removal_cut_short_says_nothing_of_the_files() -> None:
+    client = _Removing(
+        [
+            _on_disk(1, "/data/a"),
+            _on_disk(2, "/data/c"),
+            _on_disk(3, "/data/c"),
+        ],
+        fails=True,
+    )
+
+    fact, entry = _sent(client, _removal_plan(client, 1, 2))
+
+    assert entry.state == "partial"
+    assert entry.record is not None
+    assert (entry.record.files, entry.record.freed_bytes) == ("", None)
+    assert fact.text == "Deleted example-2.iso"
+    assert fact.value == ""
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize("state", ["applying", "unconfirmed"])
+def test_a_removal_not_seen_through_says_nothing_of_the_files(
+    state: str,
+) -> None:
+    client = _Removing([_on_disk(1, "/data/a")])
+    _, entry = _sent(client, _removal_plan(client, 1))
+
+    [fact] = _facts(RecordedHistory(), replace(entry, state=state))
+
+    assert fact.text == "Deleted example-1.iso"
+    assert fact.value == ""
+    assert fact.figures == (("Torrents", "1"),)
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("files", "shredded"),
+        ("files", ["deleted"]),
+        ("freed_bytes", -1),
+        ("freed_bytes", "12 GiB"),
+        ("freed_bytes", True),
+        ("freed_bytes", 2**63),
+        ("shared", -1),
+        ("shared", 1.5),
+    ],
+)
+def test_a_journal_entry_with_a_bad_value_is_not_believed(
+    key: str, value: object
+) -> None:
+    client = _Removing([_on_disk(1, "/data/a")])
+    _, entry = _sent(client, _removal_plan(client, 1))
+    found = json.loads(entry.path.read_text(encoding="utf-8"))
+    entry.path.write_text(json.dumps(found | {key: value}), encoding="utf-8")
+
+    [read] = changes_store.read_journal()
+
+    assert read.record is None

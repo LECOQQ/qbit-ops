@@ -401,7 +401,7 @@ def _run_bulk_torrent_action(
 
     machine_readable = output_format == OutputFormat.json
 
-    def _apply() -> None:
+    def _apply() -> object:
         nonlocal plan
         try:
             plan = apply_bulk_torrent_action(client, plan)
@@ -411,6 +411,7 @@ def _run_bulk_torrent_action(
             error_boundary.fail(cli_message(error))
         except RuntimeError as error:
             error_boundary.fail(cli_message(error))
+        return plan
 
     # `run_mutation` owns the status: it is the only thing that knows
     # whether a plan previewed, applied, or matched nothing. Capturing it
