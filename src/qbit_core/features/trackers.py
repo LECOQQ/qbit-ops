@@ -58,6 +58,7 @@ __all__ = [
     "apply_tracker_replacement",
     "check_passkey_pair",
     "check_passkey_template",
+    "compared_and_shown_host",
     "describe_tracker_url",
     "export_tracker_state",
     "fill_passkey_template",
@@ -914,6 +915,19 @@ def tracker_host_or_none(url: str) -> str | None:
     """
     host = _compared_tracker_host(url)
     return host if host and _reads_as_a_host(url, host) else None
+
+
+def compared_and_shown_host(url: str) -> tuple[str, str] | None:
+    """What tells the tracker of an address from the others, and what to show
+    for it, or `None` for an address that names no tracker.
+
+    The first is what a selection compares: never to be shown, it may hold a
+    key. The second reads `unknown` for a host that could be one.
+    """
+    compared = _compared_tracker_host(url)
+    if compared is None:
+        return None
+    return compared, tracker_host_or_none(url) or "unknown"
 
 
 def _reads_as_a_host(url: str, host: str) -> bool:

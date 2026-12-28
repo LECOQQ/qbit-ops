@@ -28,7 +28,9 @@ from qbit_core.features.shared_files import (
     judge_delete_files,
 )
 from qbit_core.features.trackers import (
+    SafeTrackerIdentity,
     TrackerHealth,
+    _read_tracker_url,
     classify_raw_tracker_status,
     compute_tracker_aggregate_health,
     describe_tracker_url,
@@ -1757,6 +1759,27 @@ def get_peer_discovery_details(trackers: Any) -> list[dict[str, Any]]:
     return mechanisms
 
 
+class _TrackerEntry(dict[str, Any]):
+    """An entry of `get_safe_tracker_details` that keeps the address as read.
+
+    `read` is no entry of the mapping, so it goes out with none of them. It
+    may hold a key.
+    """
+
+    read: SafeTrackerIdentity
+
+
+def _judged_tracker(endpoint: dict[str, Any]) -> tuple[str, str | None]:
+    """The identity and the scheme of an entry, as its address has them.
+
+    The shown ones can read alike for two trackers, or be left out: they are
+    not what tells a tracker from another. Never to be shown.
+    """
+    if isinstance(endpoint, _TrackerEntry):
+        return endpoint.read.identity, endpoint.read.scheme
+    return endpoint["tracker"], endpoint["scheme"]
+
+
 def get_safe_tracker_details(trackers: Any) -> list[dict[str, Any]]:
     """Extract structural tracker details for display.
 
@@ -1780,7 +1803,7 @@ def get_safe_tracker_details(trackers: Any) -> list[dict[str, Any]]:
         raw_message = get_field_as_string(tracker, "msg")
         message = sanitize(raw_message) if raw_message else None
 
-        tracker_details.append(
+        entry = _TrackerEntry(
             {
                 "tracker": safe_identity.identity,
                 "health": health.value,
@@ -1791,5 +1814,7 @@ def get_safe_tracker_details(trackers: Any) -> list[dict[str, Any]]:
                 "message": message,
             }
         )
+        entry.read = _read_tracker_url(tracker_url)
+        tracker_details.append(entry)
 
     return tracker_details

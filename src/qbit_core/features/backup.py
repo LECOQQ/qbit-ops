@@ -13,6 +13,7 @@ from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.torrents import list_torrents_with_trackers
 from qbit_core.features.trackers import (
     TrackerMatchMode,
+    _read_tracker_url,
     describe_tracker_url,
     is_pseudo_tracker_marker,
     normalize_tracker_url,
@@ -532,8 +533,16 @@ def _redact_name(name: Any) -> Any:
 
 
 def _redact_identity_list(urls: list[str]) -> list[str]:
-    """Reduce a list of raw tracker URLs to sorted, deduplicated identities."""
-    return sorted({describe_tracker_url(url).identity for url in urls})
+    """Reduce a list of raw tracker URLs to one sorted identity per tracker.
+
+    Two trackers can both read `unknown`: they are told apart on the address
+    as read, which is not returned.
+    """
+    shown = {
+        _read_tracker_url(url).identity: describe_tracker_url(url).identity
+        for url in urls
+    }
+    return sorted(shown.values())
 
 
 def _redact_usage_counts(usage: dict[str, int]) -> dict[str, int]:
@@ -549,22 +558,24 @@ def _redact_usage_counts(usage: dict[str, int]) -> dict[str, int]:
 def _redact_usage_changed(
     changed: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Re-key raw-URL `tracker_usage.changed` entries by identity."""
-    merged: dict[str, dict[str, int]] = {}
+    """Re-key raw-URL `tracker_usage.changed` entries by tracker, each named
+    by its identity.
+    """
+    merged: dict[str, dict[str, Any]] = {}
     for entry in changed:
-        identity = describe_tracker_url(entry["tracker"]).identity
-        bucket = merged.setdefault(identity, {"baseline": 0, "target": 0})
+        url = entry["tracker"]
+        bucket = merged.setdefault(
+            _read_tracker_url(url).identity,
+            {
+                "tracker": describe_tracker_url(url).identity,
+                "baseline": 0,
+                "target": 0,
+            },
+        )
         bucket["baseline"] += entry["baseline"]
         bucket["target"] += entry["target"]
 
-    return [
-        {
-            "tracker": identity,
-            "baseline": counts["baseline"],
-            "target": counts["target"],
-        }
-        for identity, counts in sorted(merged.items())
-    ]
+    return sorted(merged.values(), key=lambda bucket: bucket["tracker"])
 
 
 def _index_torrents_by_hash(
