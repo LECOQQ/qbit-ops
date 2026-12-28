@@ -151,9 +151,7 @@ def default_instance(environ: Mapping[str, str | None]) -> str:
 def validate_instance_name(name: str) -> str:
     """Return `name` when it is 1 to 32 of `a-z 0-9 - _`, else raise."""
     if _NAME_PATTERN.fullmatch(name) is None:
-        raise InvalidInputError(
-            f"Invalid instance name {name!r}: {_NAME_RULE}"
-        )
+        raise InvalidInputError(f"Invalid instance name {name!r}: {_NAME_RULE}")
     return name
 
 
