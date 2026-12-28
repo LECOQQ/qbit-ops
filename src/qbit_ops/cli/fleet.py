@@ -6,9 +6,11 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
+from urllib.parse import urlsplit
 
 import typer
 
+from qbit_core.config import QbitConfig
 from qbit_core.errors import ErrorCategory
 from qbit_core.features.shared_files import FreedEstimate, UnknownFreed
 from qbit_core.shared.execution import (
@@ -29,6 +31,7 @@ from qbit_ops.config import (
     reading_instance,
     selected_instances,
 )
+from qbit_ops.history_store import history_path
 
 # Faults of the command line or the files: no instance would answer them.
 _FOR_EVERY_INSTANCE = (
@@ -111,15 +114,44 @@ def emit_json(payload: dict[str, Any]) -> None:
         _batch.payloads.append(named(payload))
 
 
-def _refuse_unreadable(names: tuple[str, ...]) -> None:
+def _refuse_unreadable(names: tuple[str, ...]) -> dict[str, QbitConfig]:
     """A configuration fault of any instance is found before anything is
-    sent to one."""
+    sent to one. Returns each configuration."""
+    configs = {}
     for name in names:
         with reading_instance(name), error_boundary.about_instance(name):
             try:
-                load_qbit_config(apply_settings=False)
+                configs[name] = load_qbit_config(apply_settings=False)
             except ConfigError as error:
                 error_boundary.fail_configuration(error)
+    return configs
+
+
+def _reached(config: QbitConfig) -> tuple[object, ...]:
+    """What tells one instance from another: its address, the user that
+    address names, and the login or the key. Compared, never shown."""
+    host = config.host
+    try:
+        user = urlsplit(host if "://" in host else f"http://{host}").username
+        address: object = history_path(host)
+    except ValueError:
+        user, address = None, host
+    return (address, user, config.api_key, config.username)
+
+
+def _refuse_twins(configs: dict[str, QbitConfig]) -> None:
+    """Two names of one instance would send it the same change twice."""
+    seen: dict[tuple[object, ...], str] = {}
+    for name, config in configs.items():
+        first = seen.setdefault(_reached(config), name)
+        if first != name:
+            error_boundary.fail_configuration(
+                ConfigError(
+                    f"{first} and {name} are one instance, at the same "
+                    "address with the same login or key: give --instance "
+                    "only one of them."
+                )
+            )
 
 
 @contextmanager
@@ -309,7 +341,7 @@ def _run_batch(
             ErrorCategory.INVALID_INPUT,
             exit_code=ExitCode.INVALID_USAGE,
         )
-    _refuse_unreadable(names)
+    _refuse_twins(_refuse_unreadable(names))
     machine_readable = (
         arguments.get("output_format") == rendering.OutputFormat.json
     )
