@@ -4,14 +4,17 @@ keys."""
 from __future__ import annotations
 
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
 
 from qbit_core.features.space import build_space_usage
 from qbit_core.shared.torrent_states import build_torrent_snapshot
+from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas import frame as frame_module
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
@@ -723,3 +726,166 @@ async def test_the_application_sizes_up_the_block_under_the_cursor(
         await until(lambda: sized() != first)
 
     assert not [name for name, *_ in client.calls if "delete" in name]
+
+
+# -- what a delete frees, read list by list -----------------------------------
+
+_FOUR = (f"{1:040x}",)
+
+
+def _rootless(count: int) -> FakeQbitClient:
+    """Torrents without a root folder in one download folder: judging one of
+    them reads every list."""
+    numbers = range(1, count + 1)
+    client = library_client(
+        torrents=[_held(n, 4, content_path="/data") for n in numbers]
+    )
+    client.files_by_hash = {f"{n:040x}": [f"own-{n}.iso"] for n in numbers}
+    return client
+
+
+def _lists_read(client: FakeQbitClient) -> int:
+    return [name for name, *_ in client.calls].count("torrents_files")
+
+
+def test_each_file_list_is_read_on_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _rootless(4)
+    shell = shell_on(client)
+    _read(shell)
+    controller = shell.stage.controller
+    lend, listing = controller._remote_operation, client.torrents_files
+    # How many lists each borrowing of the client read.
+    turns: list[int] = []
+
+    @contextmanager
+    def lending(still_wanted: Callable[[], bool]) -> Iterator[Any]:
+        with lend(still_wanted) as lent:
+            turns.append(0)
+            yield lent
+
+    def listed(torrent_hash: str) -> list[dict[str, Any]]:
+        turns[-1] += 1
+        return listing(torrent_hash)
+
+    monkeypatch.setattr(controller, "_remote_operation", lending)
+    monkeypatch.setattr(client, "torrents_files", listed)
+
+    freed = controller.collect_freed(_FOUR)
+
+    assert turns == [1, 1, 1, 1]
+    assert freed is not None and freed[1].freed_bytes == 4 * GIB
+
+
+def test_no_list_is_read_once_nobody_wants_the_figure() -> None:
+    client = _rootless(4)
+    shell = shell_on(client)
+    _read(shell)
+
+    freed = shell.stage.controller.collect_freed(
+        _FOUR, lambda: not _lists_read(client)
+    )
+
+    assert freed is None
+    assert _lists_read(client) == 1
+
+
+@pytest.mark.parametrize(
+    "error, reads",
+    [
+        (qbittorrentapi.APIConnectionError("cut"), 1),
+        (qbittorrentapi.Forbidden403Error("refused"), 1),
+        # An answer, even a bad one, keeps those files and goes on.
+        (qbittorrentapi.NotFound404Error("gone"), 4),
+        (qbittorrentapi.InternalServerError500Error("no"), 4),
+    ],
+    ids=["no answer", "refused", "not found", "server error"],
+)
+def test_the_lists_stop_at_the_first_one_that_gets_no_answer(
+    error: Exception, reads: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _rootless(4)
+    shell = shell_on(client)
+    _read(shell)
+    asked: list[str] = []
+
+    def fail(torrent_hash: str) -> list[dict[str, Any]]:
+        asked.append(torrent_hash)
+        raise error
+
+    monkeypatch.setattr(client, "torrents_files", fail)
+    controller = shell.stage.controller
+
+    if reads == 1:
+        with pytest.raises(type(error)):
+            controller.collect_freed(_FOUR)
+    else:
+        assert controller.collect_freed(_FOUR) is not None
+
+    assert len(asked) == reads
+
+
+async def test_the_application_reads_the_lists_again_only_for_a_change(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(canvas_app, "SPACE_SECONDS", 0.05)
+    client = _rootless(3)
+    listing, cut = client.torrents_files, [True]
+
+    def listed(torrent_hash: str) -> list[dict[str, Any]]:
+        if cut:
+            cut.pop()
+            raise qbittorrentapi.APIConnectionError("cut")
+        return listing(torrent_hash)
+
+    monkeypatch.setattr(client, "torrents_files", listed)
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=0.05
+    )
+
+    async with app.run_test(size=(120, 36)) as pilot:
+
+        async def until(reached: Callable[[], bool]) -> None:
+            for _ in range(1500):
+                if reached():
+                    return
+                await pilot.pause(0.02)
+            raise AssertionError("never reached")
+
+        state = app.controller.state
+
+        async def listed_again() -> None:
+            """Until the library was sized up several times more."""
+            for _ in range(3):
+                seen = state.space.value
+                await until(lambda seen=seen: state.space.value is not seen)
+
+        await until(lambda: state.space.value is not None)
+        await pilot.press("4")
+        # The first list got no answer: the next reading asks again.
+        await until(
+            lambda: state.freed.value is not None
+            and state.freed.failure is None
+        )
+        await listed_again()
+        before = _lists_read(client)
+
+        for item in client.torrents:
+            item["upspeed"] = 5_000
+        await listed_again()
+        assert _lists_read(client) == before
+
+        assert state.freed.value is not None
+        (target,) = state.freed.value[0]
+        (item,) = [i for i in client.torrents if i["hash"] == target]
+        item["completed"] -= 1
+        await until(lambda: _lists_read(client) > before)
+        await listed_again()
+        before = _lists_read(client)
+
+        # Another torrent comes to use the same folder.
+        client.torrents.append(_held(9, 4, content_path="/data"))
+        await until(lambda: _lists_read(client) > before)

@@ -142,8 +142,11 @@ class CanvasApp(SafeTraceApp):
         self._due: dict[tuple[TuiController, str], float] = {}
         self._sample_ticks: dict[TuiController, int] = {}
         self._peers_owed: set[TuiController] = set()
-        #: The torrents last sized up for a delete, and the listing then.
-        self._freed_asked: dict[TuiController, tuple[object, object]] = {}
+        #: The torrents last sized up for a delete, the space reading seen
+        #: then, and what of the listing the answer rests on.
+        self._freed_asked: dict[
+            TuiController, tuple[object, object, object]
+        ] = {}
         self._work_done: Callable[[Any, Exception | None], None] | None = None
         self._leaving = False
 
@@ -422,7 +425,7 @@ class CanvasApp(SafeTraceApp):
 
     def _read_freed(self) -> None:
         """What a delete would free, when the page asks about other torrents
-        or the library has been listed again."""
+        or a new space reading finds that the answer may have changed."""
         controller = self.controller
         hashes = self.shell.page.wants_freed()
         if (
@@ -435,6 +438,17 @@ class CanvasApp(SafeTraceApp):
         asked = self._freed_asked.get(controller)
         if asked is not None and asked[0] == hashes and asked[1] is usage:
             return
+        basis = controller.freed_basis(hashes)
+        freed = controller.state.freed
+        if (
+            asked is not None
+            and (asked[0], asked[2]) == (hashes, basis)
+            and freed.value is not None
+            and freed.value[0] == hashes
+            and freed.failure is None
+        ):
+            self._freed_asked[controller] = (hashes, usage, basis)
+            return
 
         def wanted() -> bool:
             return not self._leaving and controller is self.controller
@@ -444,7 +458,7 @@ class CanvasApp(SafeTraceApp):
             partial(controller.collect_freed, hashes, wanted),
             controller,
         ):
-            self._freed_asked[controller] = (hashes, usage)
+            self._freed_asked[controller] = (hashes, usage, basis)
 
     def _apply_freed(
         self,

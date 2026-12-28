@@ -82,7 +82,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.features.shared_files": """
         DeleteFilesReport FreedEstimate MAX_FILE_LIST_READS MAX_USED_BY
         SharedFiles SharedReason TorrentRef UnknownFreed estimate_freed_bytes
-        judge_delete_files bytes_on_disk bytes_selected
+        judge_delete_files bytes_on_disk bytes_selected judgement_basis
+        judge_delete_files_lent
     """,
     "qbit_core.features.space": """
         MAX_FREE_SPACE_READS DiskFreeSpace

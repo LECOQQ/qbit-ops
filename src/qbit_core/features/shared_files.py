@@ -10,11 +10,18 @@ import heapq
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
+from qbit_core.qbit.client import (
+    classify_recoverable_qbit_failure,
+    is_error_answer,
+    is_unreadable_answer,
+    send_once,
+)
 from qbit_core.qbit.fields import get_field_as_string, get_optional_field
 from qbit_core.qbit.protocols import QbitTorrentContentReader
 from qbit_core.shared.torrent_states import is_checking_state
@@ -32,6 +39,8 @@ __all__ = [
     "bytes_selected",
     "estimate_freed_bytes",
     "judge_delete_files",
+    "judge_delete_files_lent",
+    "judgement_basis",
 ]
 
 # File lists one judgement may read; past it, the files are kept.
@@ -611,6 +620,88 @@ def estimate_freed_bytes(
         elif entry.partial:
             at_least.add(entry.key)
     return FreedEstimate(freed, frozenset(at_least), because)
+
+
+class _LentFileReads:
+    """The file lists `judge_delete_files` reads, each lent the client for
+    itself alone. Once one gets no answer or is refused, or once `lend`
+    raises, no other is sent: `stopped` says why."""
+
+    def __init__(self, lend: Callable[[], AbstractContextManager[Any]]) -> None:
+        self._lend = lend
+        self.stopped: Exception | None = None
+
+    def torrents_files(self, torrent_hash: str) -> list[Any]:
+        if self.stopped is not None:
+            raise self.stopped
+        lent = False
+        try:
+            with self._lend() as client:
+                lent = True
+                with send_once(client):
+                    return list(
+                        client.torrents_files(torrent_hash=torrent_hash)
+                    )
+        except Exception as error:
+            if not lent:
+                self.stopped = error
+                raise
+            # Sent once, a 5xx or a cut connection comes wrapped.
+            cause = error.__cause__
+            if not isinstance(cause, Exception):
+                cause = error
+            failure = classify_recoverable_qbit_failure(cause)
+            answered = is_error_answer(cause) or is_unreadable_answer(cause)
+            if failure is not None and not (
+                failure.code == "qbittorrent_unavailable" and answered
+            ):
+                self.stopped = cause
+            raise
+
+
+def judge_delete_files_lent(
+    lend: Callable[[], AbstractContextManager[Any]],
+    library: Iterable[Any],
+    selected_hashes: Iterable[str],
+) -> DeleteFilesReport:
+    """`judge_delete_files`, each file list lent a client from `lend` for
+    itself alone, so that other reads go out between two. A list that gets
+    no answer or is refused, and whatever `lend` raises, ends the reads and
+    is raised."""
+    files = _LentFileReads(lend)
+    report = judge_delete_files(
+        cast(QbitTorrentContentReader, files), library, selected_hashes
+    )
+    if files.stopped is not None:
+        raise files.stopped
+    return report
+
+
+def judgement_basis(
+    library: Iterable[Any], selected_hashes: Iterable[str]
+) -> object:
+    """What of `library` a `judge_delete_files` of `selected_hashes` rests
+    on. While it compares equal, a caller may keep the report it has: of the
+    other torrents, only where their files are counts, not how far they got.
+    """
+    selected = {value.lower() for value in selected_hashes}
+    facts: list[object] = []
+    for item in library:
+        torrent_hash = get_field_as_string(item, "hash")
+        if torrent_hash.lower() in selected:
+            facts.append(_entry(item))
+            continue
+        facts.append(
+            (
+                torrent_hash,
+                get_field_as_string(item, "name"),
+                _text(item, "content_path"),
+                _text(item, "save_path"),
+                _text(item, "download_path"),
+                _text(item, "state") in (None, "moving"),
+            )
+        )
+    return len(facts), frozenset(facts)
 
 
 def judge_delete_files(
