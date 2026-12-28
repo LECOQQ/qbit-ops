@@ -321,9 +321,16 @@ def test_escaping_a_try_under_way_writes_nothing(
     assert not opened and not target.exists()
 
 
+@pytest.mark.parametrize("folder", [1, 60, 200])
 def test_an_existing_file_is_replaced_only_on_a_second_word(
-    target: Path, server: _FakeQbit
+    target: Path,
+    server: _FakeQbit,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    folder: int,
 ) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ("c" * folder)))
+    target = get_user_env_file()
     target.parent.mkdir(parents=True)
     target.write_text("# mine\n")
     shell, said = _welcome()
@@ -332,6 +339,7 @@ def test_an_existing_file_is_replaced_only_on_a_second_word(
     shell.press_key("enter")
 
     assert "already exists" in screen(shell)
+    assert "qbit-ops/.env" in screen(shell)
     assert target.read_text() == "# mine\n"
 
     shell.press_key("enter")
