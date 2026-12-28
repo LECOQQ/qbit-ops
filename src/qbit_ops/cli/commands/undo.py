@@ -45,6 +45,10 @@ NOT_FINISHED = (
     "This change did not finish and may not have been made: a value set "
     "since to the same thing would be put back too."
 )
+NOTHING_IN_LATEST = (
+    "Nothing to restore in the latest change not undone yet: to reach an "
+    "earlier one, name its ID from `qbit-ops undo --list`."
+)
 _ALREADY_UNDONE = "This change was already undone."
 # `undo` renders the formats `backup restore` does.
 _FORMATS_OF = "backup_restore"
@@ -378,6 +382,9 @@ def undo_command(
         _details(applied)
         _print_restores(entry, plan, applied=applied, verbose=verbose)
 
+    # Without an ID, the same entry answers every time.
+    if change_id is None and not plan.changes:
+        rendering.print_warning(NOTHING_IN_LATEST)
     exit_if_no_targeted_matches(plan.scanned)
 
 

@@ -26,6 +26,7 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.commands.undo import (
     CHANGED_SINCE_PREVIEW,
     NOT_FINISHED,
+    NOTHING_IN_LATEST,
     PARTLY_UNDONE,
 )
 from tests.conftest import ConfigureQbitBackend
@@ -1561,6 +1562,56 @@ def test_undo_says_a_change_may_not_have_been_made(
         assert NOT_FINISHED in " ".join(applied.stderr.split())
     if "json" in extra:
         assert json.loads(applied.stdout)["unfinished"] is True
+
+
+@pytest.mark.parametrize("extra", [[], APPLY, ["--format", "json"]])
+def test_undo_blocked_by_an_empty_change_points_to_the_list(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    extra: list[str],
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "pause", "--all", *APPLY)
+    client.set_category_error = qbittorrentapi.APIConnectionError("cut")
+    runner.invoke(app, ["torrents", "category", "set", "new", "--all", *APPLY])
+    client.set_category_error = None
+    cut, paused = read_journal()
+
+    blocked = run(runner, "undo", *extra)
+    named = run(runner, "undo", cut.id, *extra)
+    useful = run(runner, "undo", paused.id, *extra)
+
+    assert NOTHING_IN_LATEST in " ".join(blocked.stderr.split())
+    if "json" in extra:
+        assert json.loads(blocked.stdout)["restores"] == []
+    for result in (named, useful):
+        assert NOTHING_IN_LATEST not in " ".join(result.stderr.split())
+
+
+def test_undo_blocked_by_an_unrecorded_change_points_to_the_list(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(
+        runner,
+        "trackers",
+        "replace",
+        "--source",
+        PUBLIC_TRACKER,
+        "--target",
+        REPLACE_TARGETS[0],
+        *APPLY,
+    )
+
+    blocked = runner.invoke(app, ["undo"])
+
+    assert blocked.exit_code == 2
+    assert NOTHING_IN_LATEST in " ".join(blocked.stderr.split())
 
 
 @pytest.mark.parametrize("state", ["applied", "partial"])
