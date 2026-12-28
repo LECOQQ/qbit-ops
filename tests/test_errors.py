@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -27,7 +28,14 @@ from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
-from qbit_core.qbit.client import create_qbit_client
+from qbit_core.qbit.client import (
+    classify_recoverable_qbit_failure,
+    create_qbit_client,
+    ends_the_reading,
+    failure_text,
+    is_connection_lost,
+    is_error_answer,
+)
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
 from tests.support import (
@@ -36,6 +44,13 @@ from tests.support import (
     make_torrent,
 )
 from tests.test_qbit_client import _FakeQbit
+from tests.test_space_session import (
+    _KEY,
+    _PATIENCE,
+    _TIMEOUT,
+    Answer,
+    _Server,
+)
 
 pytestmark = pytest.mark.usefixtures("configure_qbit_backend")
 
@@ -1239,3 +1254,82 @@ def test_a_server_failure_is_never_read_as_refused_credentials(
 
     assert getattr(raised.value, "http_status_code", None) == status
     assert failing_reads.logins == (1 if credential == "password" else 0)
+
+
+_REFUSED = "authentication_failed"
+_UNAVAILABLE = "qbittorrent_unavailable"
+
+# What a read gets; then its code, whether it got no answer at all, and
+# whether it ends a reading on a password session and with a key.
+_CLASSIFIED: dict[str, tuple[Answer, str, bool, bool, bool]] = {
+    "401": ((401, "no"), _REFUSED, False, False, True),
+    "403": ((403, "Forbidden"), _REFUSED, False, False, True),
+    "404": ((404, "no"), _UNAVAILABLE, False, False, False),
+    "409": ((409, "no"), _UNAVAILABLE, False, False, False),
+    "500": ((500, "no"), _UNAVAILABLE, False, False, False),
+    "502": ((502, "no"), _UNAVAILABLE, True, True, True),
+    "503": ((503, "no"), _UNAVAILABLE, True, True, True),
+    "504": ((504, "no"), _UNAVAILABLE, True, True, True),
+    "cut": ("cut", _UNAVAILABLE, True, True, True),
+    "timeout": ("slow", _UNAVAILABLE, True, True, True),
+    "unreadable": (
+        (200, "<html>a page</html>"),
+        _UNAVAILABLE,
+        False,
+        False,
+        False,
+    ),
+}
+
+
+@pytest.fixture
+def answering(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Server]:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    server = _Server()
+    thread = threading.Thread(
+        target=server.serve_forever, args=(0.01,), daemon=True
+    )
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("credential", ["password", "key"])
+@pytest.mark.parametrize("case", _CLASSIFIED)
+def test_a_failed_read_is_classified_one_way(
+    answering: _Server, case: str, credential: str
+) -> None:
+    answer, code, no_answer, ends_password, ends_key = _CLASSIFIED[case]
+    address = f"someone:UNMISTAKABLE-userinfo@127.0.0.1:{answering.server_port}"
+    config = (
+        QbitConfig(host=f"http://{address}", api_key=_KEY)
+        if credential == "key"
+        else QbitConfig(
+            host=f"http://{address}",
+            username="someone",
+            password="a-password",
+        )
+    )
+    client = create_qbit_client(
+        config, request_timeout=_TIMEOUT if answer == "slow" else _PATIENCE
+    )
+    answering.failing = {"torrents/info": answer}
+
+    with pytest.raises(qbittorrentapi.APIError) as raised:
+        client.torrents_info()
+
+    error = raised.value
+    failure = classify_recoverable_qbit_failure(error)
+    assert failure is not None
+    assert failure.code == code
+    assert is_connection_lost(error) is no_answer
+    answered = case.isdigit() and not no_answer
+    assert is_error_answer(error) is answered
+    ends = ends_key if credential == "key" else ends_password
+    assert ends_the_reading(error) is ends
+    said = f"{failure.message} {failure_text(error)}"
+    assert "UNMISTAKABLE" not in said
+    assert "127.0.0.1" not in said
