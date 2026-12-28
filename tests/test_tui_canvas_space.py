@@ -334,6 +334,22 @@ def test_a_torrent_is_as_large_as_its_size_whatever_it_holds() -> None:
     assert "↓ Receiving 400.0 GiB" in screen(shell, 160, 45)
 
 
+def test_deleting_frees_what_is_on_disk_and_the_card_says_so() -> None:
+    held = [_part(1, 400, 0.1, state="downloading"), _held(2, 100)]
+    shell = _space(library_client(torrents=held))
+
+    assert _fact(shell, "Size") == "400.0"
+    assert _fact(shell, "On Disk") == "40.0"
+    assert _fact(shell, "Of Library") == "80.0%"
+    assert _figure(shell, "Deleting frees") == "+ 40.0 GiB"
+
+    shell.press_key("right")
+    _sized(shell)
+
+    assert _cursor(shell) == 2
+    assert "On Disk" not in screen(shell)
+
+
 def test_what_is_not_on_disk_yet_is_drawn_hollow() -> None:
     held = [
         _part(1, 400, 0.25, category="films"),
