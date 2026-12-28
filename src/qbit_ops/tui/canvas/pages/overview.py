@@ -463,18 +463,19 @@ class OverviewPage(Page):
         if not disks:
             return
         self._draw_title(frame, x, top, "Disks", here)
+        # Every save path is a line: only those drawn are formatted.
+        shown = lines if lines == len(disks) else lines - 1
         said = [
             (
                 "unknown"
                 if disk.free_bytes is None
                 else f"{format_bytes(disk.free_bytes)} free"
             )
-            for disk in disks
+            for disk in disks[:shown]
         ]
         end = x + self._layout.right
-        room = self._layout.right - max(map(len, said)) - 2
-        labels = short_paths(tuple(disk.label for disk in disks), room)
-        shown = lines if lines == len(disks) else lines - 1
+        room = self._layout.right - max(map(len, said), default=0) - 2
+        labels = short_paths(tuple(disk.label for disk in disks[:shown]), room)
         for number, disk in enumerate(disks[:shown]):
             y, palette = top + 2 + number, frame.palette
             frame.write(x, y, labels[number], palette.soft)
