@@ -26,8 +26,10 @@ from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.globe import STEP, Sphere
 from qbit_ops.tui.canvas.pages.overview_data import (
+    FOUND_BY,
     OverviewData,
     Severity,
+    client_rows,
     read_overview,
     short_paths,
 )
@@ -502,7 +504,8 @@ class OverviewPage(Page):
         flow = self._flow.countries[code]
         traffic = self.stage.state.peer_traffic
         read = {one.code: one for one in traffic.countries} if traffic else {}
-        torrents = read[code].torrents if code in read else ()
+        country = read.get(code)
+        torrents = country.torrents if country else ()
         x, end = layout.right_start, layout.width - 2
         frame.write(
             x, 3, clipped(self._world.name(code), layout.right), bold=True
@@ -523,23 +526,56 @@ class OverviewPage(Page):
                 y += 1
         if y == 6:
             frame.write(x, y, "Nothing moving", palette.faint)
-        frame.write(x, 9, "Torrents", palette.faint)
+        moving = [
+            one for one in torrents if one.upload_rate + one.download_rate
+        ][:4]
+        if moving:
+            frame.write(x, 9, "Moving Now", palette.faint)
+        wanted = {one.torrent_hash for one in moving}
         names = {
             torrent.hash: torrent.name
             for torrent in self.stage.controller.library
+            if torrent.hash in wanted
         }
-        for line, one in enumerate(torrents[: layout.height - 15], start=11):
+        for line, one in enumerate(moving, start=11):
             sends = one.upload_rate >= one.download_rate
-            rate = one.upload_rate if sends else one.download_rate
             ramp = palette.upload if sends else palette.download
-            said = short_rate(rate)
-            frame.write_right(end, line, said, ramp[1])
+            said = short_rate(max(one.upload_rate, one.download_rate))
+            start = figure(frame, end, line, f"{said[:-1]} {said[-1]}", ramp[1])
             name = visible(names.get(one.torrent_hash, "unknown"))
-            room = layout.right - len(said) - 1
-            ink = palette.soft if rate else palette.faint
-            frame.write(x, line, clipped(name, room), ink)
+            frame.write(x, line, clipped(name, start - x - 1), palette.soft)
+        if country:
+            clients = client_rows(country.clients)
+            self._draw_shares(frame, 16, "Clients", clients, country.peers)
+            found = tuple(
+                (FOUND_BY[group.name], group.peers) for group in country.sources
+            )
+            self._draw_shares(
+                frame, 24, "How They Found You", found, country.peers
+            )
         part = 1.0 if self.stage.calm else (self._age - self._chosen_at) / 0.35
         frame.appear(x, 3, layout.right, layout.height - 6, part)
+
+    def _draw_shares(
+        self,
+        frame: Frame,
+        top: int,
+        title: str,
+        rows: Sequence[tuple[str, int]],
+        total: int,
+    ) -> None:
+        """A title, then a line per name: its share of `total` as a bar, and
+        its count."""
+        palette, layout = frame.palette, self._layout
+        x, end = layout.right_start, layout.width - 2
+        frame.write(x, top, title, palette.faint)
+        digits = max((len(str(count)) for _, count in rows), default=1)
+        width = min(layout.right - 20, layout.right - 17 - digits)
+        ramp = (palette.faint, palette.soft, palette.text)
+        for line, (name, count) in enumerate(rows, start=top + 2):
+            frame.write(x, line, clipped(name, 15), palette.soft)
+            bar(frame, x + 16, line, width, count / total, ramp)
+            frame.write_right(end, line, str(count), palette.text)
 
     # -- keys and pointer --------------------------------------------------
 

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 
+from qbit_core.features.peers import PeerGroup
 from qbit_core.features.space import DiskFreeSpace
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
@@ -96,6 +97,31 @@ def _is_seeding(torrent: TorrentSnapshot) -> bool:
     return torrent.progress >= 1 and not (
         torrent.is_paused or torrent.has_error
     )
+
+
+#: How a peer was found, by the source `qbit_core` names. qBittorrent says
+#: nothing of a tracker, nor of a peer kept from an earlier session or
+#: added by hand: the three share the words for "not said".
+FOUND_BY = {
+    "": "Tracker/Other",
+    "dht": "DHT",
+    "peer_exchange": "Peer Exchange",
+    "local_discovery": "Local Discovery",
+    "incoming": "Incoming",
+}
+
+_CLIENT_ROWS = 5
+
+
+def client_rows(groups: Sequence[PeerGroup]) -> tuple[tuple[str, int], ...]:
+    """Five clients at most and their peers: past that, the first four and
+    the rest together."""
+    named = [(group.name or "Unknown", group.peers) for group in groups]
+    shown = [row for row in named if row[0] != "Other"]
+    if len(named) > _CLIENT_ROWS:
+        shown = shown[: _CLIENT_ROWS - 1]
+    rest = sum(count for _, count in named) - sum(count for _, count in shown)
+    return (*shown, ("Other", rest)) if rest else tuple(shown)
 
 
 def _attention(

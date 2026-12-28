@@ -13,11 +13,12 @@ import pytest
 from textual.pilot import Pilot
 from typer.testing import CliRunner
 
+from qbit_core.features.peers import PeerGroup
 from qbit_ops.cli.app import app
 from qbit_ops.history_store import history_path
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
-from qbit_ops.tui.canvas.pages.overview_data import short_paths
+from qbit_ops.tui.canvas.pages.overview_data import client_rows, short_paths
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.data import Reading
@@ -526,6 +527,131 @@ async def test_no_peer_is_read_while_peers_by_country_is_off() -> None:
         await pilot.press("comma", "down", "down", "space", "enter")
 
         await _until(pilot, lambda: peers_read() > 0)
+
+
+# -- The panel of a country ---------------------------------------------------
+
+#: One client and one source per torrent, the source given by its flags.
+_SHARES = (
+    ("qBittorrent", ""),
+    ("Transmission", "D H"),
+    ("Deluge", "X"),
+    ("rTorrent", "U L"),
+    ("BiglyBT", "I E"),
+    ("Tixati", ""),
+)
+
+
+def _country_shell(*, moving: bool = True) -> Shell:
+    """France alone, on six torrents: torrent n has 7 - n peers, each at
+    n KB/s, sent when n is odd and received when it is even."""
+    client = library_client(
+        torrents=[
+            torrent(number, state="uploading", upspeed=1000, num_leechs=1)
+            for number in range(1, 7)
+        ]
+    )
+    client.peers_by_hash = {}
+    for number, (name, flags) in enumerate(_SHARES, start=1):
+        rate = number * 1024 if moving else 0
+        peer = {
+            "country_code": "fr",
+            "client": f"{name}/1.0",
+            "flags": flags,
+            "up_speed": rate if number % 2 else 0,
+            "dl_speed": 0 if number % 2 else rate,
+        }
+        client.peers_by_hash[f"{number:040x}"] = [peer] * (7 - number)
+    shell = shell_on(client)
+    shell.press_key("down")
+    wait(shell, 1)
+    return shell
+
+
+def _under(shown: str, title: str, rows: int) -> list[str]:
+    """The lines of the right column under `title` and its blank line."""
+    lines = shown.split("\n")
+    top = next(k for k, line in enumerate(lines) if title in line)
+    return [line.strip() for line in lines[top + 2 : top + 2 + rows]]
+
+
+def _shares(shown: str, title: str) -> list[tuple[str, int]]:
+    found = (
+        re.fullmatch(r"(.*?)\s+[━╾─]+\s+(\d+)", line)
+        for line in _under(shown, title, 5)
+    )
+    return [(row[1], int(row[2])) for row in found if row]
+
+
+@pytest.mark.parametrize("size", [(120, 36), (160, 45), (240, 60)])
+def test_the_panel_of_a_country_says_what_moves_and_who(
+    size: tuple[int, int],
+) -> None:
+    shell = _country_shell()
+
+    width, _ = size
+    column = width - 2 - (26 + min(14, (width - 120) // 6))
+    shown = "\n".join(
+        line[column:] for line in screen(shell, *size).split("\n")
+    )
+
+    assert "21 peers, 6 torrents" in shown
+    # The four torrents with the highest rates, the strongest direction.
+    assert [line.split() for line in _under(shown, "Moving Now", 4)] == [
+        ["example-3.iso", "12", "K"],
+        ["example-4.iso", "12", "K"],
+        ["example-2.iso", "10", "K"],
+        ["example-5.iso", "10", "K"],
+    ]
+    assert _shares(shown, "Clients") == [
+        ("qBittorrent", 6),
+        ("Transmission", 5),
+        ("Deluge", 4),
+        ("rTorrent", 3),
+        ("Other", 3),
+    ]
+    # Every source is counted, local discovery among them.
+    assert _shares(shown, "How They Found You") == [
+        ("Tracker/Other", 7),
+        ("DHT", 5),
+        ("Peer Exchange", 4),
+        ("Local Discovery", 3),
+        ("Incoming", 2),
+    ]
+
+
+def test_a_country_with_nothing_moving_still_says_who() -> None:
+    shell = _country_shell(moving=False)
+
+    shown = _right_column(shell)
+
+    assert "Nothing moving" in shown and "Moving Now" not in shown
+    assert _shares(shown, "Clients")[0] == ("qBittorrent", 6)
+
+
+@pytest.mark.parametrize(
+    ("clients", "rows"),
+    [
+        (("a", "b", "c", "d", "e"), "a b c d e"),
+        (("a", "b", "c", "d", "e", "f"), "a b c d Other"),
+        (("Other", "a", "b"), "a b Other"),
+        (("a", "Other", "b", "c", "d", "e"), "a b c d Other"),
+        (("", "a"), "Unknown a"),
+        ((), ""),
+    ],
+)
+def test_the_clients_fit_five_lines_and_count_every_peer(
+    clients: tuple[str, ...], rows: str
+) -> None:
+    groups = [
+        PeerGroup(name, len(clients) - number, 1, 0, 0)
+        for number, name in enumerate(clients)
+    ]
+
+    shown = client_rows(groups)
+
+    assert " ".join(name for name, _ in shown) == rows
+    assert sum(count for _, count in shown) == sum(g.peers for g in groups)
 
 
 # -- The peers of a country ---------------------------------------------------
