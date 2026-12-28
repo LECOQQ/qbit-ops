@@ -17,6 +17,7 @@ from qbit_core.shared.query import (
     KEYS,
     STATES,
     tokens,
+    unquoted,
     written,
 )
 from qbit_core.shared.sorting import (
@@ -333,7 +334,7 @@ def suggestions(
     if name not in keys:
         return ()
     choices = known.get(name) or _VALUES.get(name, ())
-    value = value.strip('"').casefold()
+    value = unquoted(value).casefold()
     folded = [one.casefold() for one in choices]
     if value in folded:
         # Already whole: `tab` goes on to the next one.

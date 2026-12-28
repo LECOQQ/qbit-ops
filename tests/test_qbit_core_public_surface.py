@@ -220,7 +220,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.shared.query": """
         EXCLUDABLE KEYS STATES UNREGISTERED Query Token parse_query
-        tokens written
+        quoted split_values tokens unquoted written
     """,
     "qbit_core.shared.search": """
         SearchHit SearchMode SearchResults search_snapshots

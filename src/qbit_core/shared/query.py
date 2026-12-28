@@ -30,7 +30,10 @@ __all__ = [
     "Query",
     "Token",
     "parse_query",
+    "quoted",
+    "split_values",
     "tokens",
+    "unquoted",
     "written",
 ]
 
@@ -85,11 +88,16 @@ KEYS = (
 #: The keys a leading `-` turns into an exclusion.
 EXCLUDABLE = ("category", "tag", "state", "tracker", "folder", "name")
 
-_TOKEN = re.compile(r'(?:"[^"]*"?|[^\s"])+')
+#: Between quotes, `""` is one quote and nothing else is special: a path
+#: keeps its backslashes.
+_TOKEN = re.compile(r'(?:"(?:[^"]|"")*"?|[^\s"])+')
+_VALUE = re.compile(r'(?:"(?:[^"]|"")*"?|[^,"])+')
+_QUOTED = re.compile(r'"((?:[^"]|"")*)"?')
 
 
 class Token(NamedTuple):
-    """One part of the text. `key` is empty for a word."""
+    """One part of the text. `key` is empty for a word. `value` is as typed,
+    its quotes included: see `split_values` and `unquoted`."""
 
     text: str
     key: str
@@ -105,16 +113,34 @@ def tokens(text: str) -> tuple[Token, ...]:
         excluded = name.startswith("-")
         key = name.removeprefix("-").casefold()
         if colon and key in (EXCLUDABLE if excluded else KEYS):
-            value = value.replace('"', "")
             found.append(Token(part, key, value, excluded))
         else:
             found.append(Token(part, "", part, False))
     return tuple(found)
 
 
-def written(key: str, value: str) -> str:
+def unquoted(value: str) -> str:
+    """A value as typed, its quotes read."""
+    return _QUOTED.sub(lambda found: found[1].replace('""', '"'), value)
+
+
+def split_values(value: str) -> tuple[str, ...]:
+    """The values of a comma-separated list: a quoted one is one value.
+    Each is stripped, as the command strips its arguments."""
+    parts = (unquoted(part).strip() for part in _VALUE.findall(value))
+    return tuple(part for part in parts if part)
+
+
+def quoted(value: str) -> str:
+    """One value as the text holds it."""
+    if not re.search(r'[\s,"]', value):
+        return value
+    return '"' + value.replace('"', '""') + '"'
+
+
+def written(key: str, *values: str) -> str:
     """One filter as the text holds it."""
-    return f'{key}:"{value}"' if re.search(r"\s", value) else f"{key}:{value}"
+    return f"{key}:{','.join(map(quoted, values))}"
 
 
 @dataclass(frozen=True)
@@ -217,6 +243,11 @@ def _read_single(
     key: str, value: str, excluded: bool
 ) -> tuple[TorrentFilter, ...]:
     """The keys that take one value, commas included."""
+    value = unquoted(value)
+    if key != "pattern":
+        value = value.strip()
+    if not value:
+        return ()
     if key in _BOOLEANS:
         said = {"yes": True, "no": False}.get(value.casefold())
         if said is None:
@@ -240,7 +271,7 @@ def _read_listed(
     known: Mapping[str, Sequence[str]],
 ) -> tuple[TorrentFilter, ...]:
     """The keys that take several values, comma-separated."""
-    values = tuple(one for one in value.split(",") if one)
+    values = split_values(value)
     if not excluded:
         choices = STATES if key == "state" else known.get(key, ())
         values = _completed(values, choices)
@@ -315,6 +346,7 @@ def _read_trackers(
 def _read_bound(
     key: str, value: str, now: datetime
 ) -> tuple[TorrentFilter, ...]:
+    value = unquoted(value)
     sign, figure = value[:1], value[1:]
     if sign not in ("<", ">") or not figure:
         return ()

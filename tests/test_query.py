@@ -11,9 +11,11 @@ from qbit_core.shared.query import (
     Query,
     parse_query,
     tokens,
+    unquoted,
     written,
 )
-from qbit_core.shared.selection import TorrentFilter
+from qbit_core.features.torrents import build_torrent_filter
+from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
 from tests.support import make_torrent
 
 NOW = datetime(2027, 1, 10, 12, 0).astimezone()
@@ -200,10 +202,65 @@ def test_a_value_with_spaces_is_quoted_and_read_back() -> None:
     text = written("category", "old films")
 
     assert text == 'category:"old films"'
-    assert [(t.key, t.value) for t in tokens(f"{text} x")] == [
+    assert [(t.key, unquoted(t.value)) for t in tokens(f"{text} x")] == [
         ("category", "old films"),
         ("", "x"),
     ]
+
+
+#: Values a library may hold, that the grammar of the search must carry.
+_HARD = (
+    "a,b",
+    "a",
+    "b",
+    "x, y",
+    "a:b",
+    "two words",
+    "Case",
+    "case",
+    "back\\slash",
+    'say "hi"',
+    'a"b',
+    '"',
+)
+
+
+@pytest.mark.parametrize("excluded", [False, True])
+@pytest.mark.parametrize(
+    ("key", "field", "kept", "left_out", "held"),
+    [
+        ("category", "category", "categories", "categories_excluded", "{}"),
+        ("tag", "tags", "tags_any", "tags_excluded", "{}"),
+        ("folder", "save_path", "save_paths", "save_paths_excluded", "/d/{}"),
+        ("name", "name", "name_contains", "name_excluded", "{}"),
+    ],
+)
+def test_a_written_value_keeps_what_the_command_keeps(
+    key: str, field: str, kept: str, left_out: str, held: str, excluded: bool
+) -> None:
+    # A tag never holds a comma: the listing separates the tags with one.
+    values = [v for v in _HARD if key != "tag" or "," not in v]
+    library = [_torrent(**{field: held.format(value)}) for value in values]
+    sign, argument = ("-", left_out) if excluded else ("", kept)
+    for value in values:
+        wanted = held.format(value)
+        query = _read(sign + written(key, wanted))
+        command = build_torrent_filter(**{argument: (wanted,)})
+
+        assert not query.ignored, wanted
+        assert [
+            query.matches(one, trackers=None, unregistered=False)
+            for one in library
+        ] == [matches_cheap_filters(one, command) for one in library], wanted
+
+
+def test_several_written_values_are_several_values() -> None:
+    query = _read('category:"a,b",films')
+    library = [_torrent(category=one) for one in ("a,b", "films", "a", "b")]
+
+    assert [
+        query.matches(one, trackers=None, unregistered=False) for one in library
+    ] == [True, True, False, False]
 
 
 @pytest.mark.parametrize(
