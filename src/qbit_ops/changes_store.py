@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from qbit_core.errors import InvalidInputError
 from qbit_core.features.status import shown_host
 from qbit_core.features.undo import (
     VALUE_KINDS,
@@ -30,6 +31,7 @@ from qbit_core.features.undo import (
     is_recordable_tracker,
     keep_applied,
 )
+from qbit_core.instances import validate_instance_name
 from qbit_core.qbit.client import went_unanswered
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import write_private_text
@@ -42,6 +44,7 @@ __all__ = [
     "MAY_BE_TOO_LARGE",
     "TOO_LARGE",
     "JournalEntry",
+    "address_key",
     "changes_directory",
     "foretold_too_large",
     "instance_key",
@@ -101,7 +104,12 @@ def instance_key(client: Any) -> str:
 
     Empty when the address cannot be read safely.
     """
-    shown = shown_host(str(getattr(client, "host", "")))
+    return address_key(str(getattr(client, "host", "")))
+
+
+def address_key(host: str) -> str:
+    """The `instance_key` of a client of `host`."""
+    shown = shown_host(host)
     if shown is None:
         return ""
     return hashlib.sha256(shown.rstrip("/").encode()).hexdigest()[:16]
@@ -391,8 +399,17 @@ def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
         state=found["state"],
         record=record,
         undone_at=undone_at,
-        name=_text(found.get("name", "")),
+        name=_instance_name(found.get("name", "")),
     )
+
+
+def _instance_name(found: Any) -> str:
+    """The recorded name, empty when it is none: a file changed by hand may
+    hold anything, and the name is shown."""
+    try:
+        return validate_instance_name(_text(found))
+    except InvalidInputError:
+        return ""
 
 
 def _torrent(found: Any) -> RecordedTorrent:

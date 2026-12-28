@@ -24,7 +24,7 @@ from qbit_core.features.status import read_server_versions
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import private_mode_note
 from qbit_ops import __version__
-from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import (
     exit_if_no_targeted_matches,
     run_mutation,
@@ -393,7 +393,7 @@ def restore_backup(
         )
 
     if output_format == OutputFormat.json:
-        rendering.print_json_output(
+        fleet.emit_json(
             rendering.backup_restore_result_to_dict(
                 plan, result, dry_run=not applied, source=str(export_file)
             )

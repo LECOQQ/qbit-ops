@@ -2838,7 +2838,7 @@ def import_torrents(
         rendering.print_existing_notice(len(plan.existing_hashes))
 
     if output_format == OutputFormat.json:
-        rendering.print_json_output(
+        fleet.emit_json(
             rendering.import_result_to_dict(
                 plan, result, dry_run=not applied, source=str(source)
             )

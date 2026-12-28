@@ -22,6 +22,7 @@ from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.config import _forget_project_env_history
 from qbit_ops.history_store import HistoryRecorder, history_path
 from tests.support import FakeQbitClient, make_interactive, make_torrent
+from tests.test_torrents_add_cli import _torrent
 
 _MAIN_PASS = "UNMISTAKABLE-MAIN-PASS"
 _BOX_PASS = "UNMISTAKABLE-BOX-PASS"
@@ -71,7 +72,9 @@ class _Servers:
         self.asked.append(config.host)
         if config.host in self.muted:
             raise OSError("no route")
-        return self.by_host[config.host]
+        server = self.by_host[config.host]
+        server.host = config.host  # type: ignore[attr-defined]
+        return server
 
     @property
     def main(self) -> FakeQbitClient:
@@ -250,6 +253,95 @@ def test_the_journal_names_the_instance_of_each_change(
     assert sorted(entry.name for entry in read_journal()) == ["box", "main"]
 
 
+def _paused_on_box(runner: CliRunner) -> str:
+    result = runner.invoke(
+        app,
+        ["torrents", "pause", "--category", "linux", "--instance", "box"]
+        + ["--no-dry-run"],
+    )
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    (entry,) = read_journal()
+    return entry.id
+
+
+def _renamed_to_nas(text: str) -> str:
+    return text.replace("main,box", "main,nas").replace("_BOX_", "_NAS_")
+
+
+def test_undo_follows_a_renamed_instance(
+    runner: CliRunner, servers: _Servers, user_file: Path
+) -> None:
+    change = _paused_on_box(runner)
+    user_file.write_text(_renamed_to_nas(_TWO))
+
+    elsewhere = runner.invoke(app, ["undo", change])
+    found = runner.invoke(
+        app, ["undo", change, "--instance", "nas", "--format", "json"]
+    )
+
+    assert elsewhere.exit_code == ExitCode.ERROR, elsewhere.output
+    assert "--instance nas" in elsewhere.stderr
+    assert found.exit_code == ExitCode.SUCCESS, found.output
+    assert json.loads(found.stdout)["instance"] == "nas"
+    again = [change, "--instance", "nas", "--format", "json"]
+    runner.invoke(app, ["undo", *again, "--no-dry-run", "--yes"])
+    assert (
+        json.loads(runner.invoke(app, ["undo", *again]).stdout)["instance"]
+        == "nas"
+    )
+
+
+def test_undo_refuses_a_change_of_a_removed_instance(
+    runner: CliRunner, servers: _Servers, user_file: Path
+) -> None:
+    change = _paused_on_box(runner)
+    user_file.write_text(
+        "".join(
+            line
+            for line in _TWO.replace("main,box", "main").splitlines(True)
+            if "_BOX_" not in line
+        )
+    )
+
+    result = runner.invoke(app, ["undo", change, "--no-dry-run", "--yes"])
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "box, which is no longer configured" in result.stderr
+    assert servers.main.resumed_hashes == [] == servers.main.started_hashes
+
+
+def test_two_names_at_one_address_keep_their_own_changes(
+    runner: CliRunner, servers: _Servers, user_file: Path
+) -> None:
+    # Two logins of one address may reach two servers.
+    user_file.write_text(_TWO.replace("http://box:2", "http://main:1"))
+    change = _paused_on_box(runner)
+
+    latest = runner.invoke(app, ["undo"])
+    named = runner.invoke(app, ["undo", change])
+    listed = runner.invoke(app, ["undo", "--list", "--format", "json"])
+
+    assert latest.exit_code == ExitCode.NO_MATCH, latest.output
+    assert named.exit_code == ExitCode.ERROR, named.output
+    assert "--instance box" in named.stderr
+    (row,) = json.loads(listed.stdout)["changes"]
+    assert row["instance"] == "box" and "--instance box" in row["note"]
+
+
+def test_a_journal_name_that_is_no_name_is_not_shown(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    _paused_on_box(runner)
+    (entry,) = read_journal()
+    text = entry.path.read_text()
+    entry.path.write_text(text.replace('"box"', '"UNMISTAKABLE PASTE"'))
+
+    result = runner.invoke(app, ["undo", "--list", "--instance", "box"])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert "UNMISTAKABLE" not in result.output
+
+
 def test_a_hash_list_is_refused_over_several_instances(
     runner: CliRunner, servers: _Servers, tmp_path: Path
 ) -> None:
@@ -344,6 +436,29 @@ def test_one_of_a_list_is_named_in_the_preview_and_the_result(
     )
 
     assert json.loads(result.stdout)["instance"] == "box"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["torrents", "add"], ["torrents", "import"], ["backup", "restore"]],
+)
+def test_a_command_of_one_instance_names_it_in_its_json(
+    runner: CliRunner,
+    servers: _Servers,
+    tmp_path: Path,
+    command: list[str],
+) -> None:
+    source = tmp_path / "given.torrent"
+    source.write_bytes(_torrent("one"))
+    if command[0] == "backup":
+        source = tmp_path / "export.json"
+        source.write_text(json.dumps({"torrents": []}))
+
+    result = runner.invoke(
+        app, [*command, str(source), "--instance", "box", "--format", "json"]
+    )
+
+    assert json.loads(result.stdout)["instance"] == "box", result.output
 
 
 @pytest.mark.parametrize(
