@@ -14,6 +14,10 @@ every file carrying the module-level `pytestmark = pytest.mark.tui`
 must appear in the `test-tui` recipe. It does not require the reverse
 -- the recipe may run extra, unmarked files -- only that a marked file
 can never again go silently missing the way five did.
+
+The recipe is read the way the shell splits it, on spaces: every
+`tests/...` word must be a file, since one that is not stops pytest
+before it runs anything.
 """
 
 from __future__ import annotations
@@ -27,7 +31,6 @@ MAKEFILE = TESTS_DIR.parent / "Makefile"
 TUI_PYTESTMARK = re.compile(r"^pytestmark\s*=\s*pytest\.mark\.tui\s*$", re.M)
 
 RECIPE_LINE = re.compile(r"^test-tui:.*\n(?:\t.*\n)*", re.M)
-FILE_TOKEN = re.compile(r"tests/test_\w+\.py")
 
 
 def _files_marked_tui() -> set[str]:
@@ -43,7 +46,17 @@ def _files_in_test_tui_recipe() -> set[str]:
     text = MAKEFILE.read_text(encoding="utf-8")
     match = RECIPE_LINE.search(text)
     assert match, "no `test-tui:` recipe found in the Makefile"
-    return set(FILE_TOKEN.findall(match.group(0)))
+    return {
+        word for word in match.group(0).split() if word.startswith("tests/")
+    }
+
+
+def test_every_file_the_recipe_names_exists() -> None:
+    named = _files_in_test_tui_recipe()
+
+    assert named
+    absent = {word for word in named if not (TESTS_DIR.parent / word).is_file()}
+    assert not absent, f"`make test-tui` names no such file: {sorted(absent)}"
 
 
 def test_every_tui_marked_file_is_covered_by_make_test_tui() -> None:
