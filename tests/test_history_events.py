@@ -265,3 +265,64 @@ def test_a_torrent_no_longer_registered_is_named_once() -> None:
     assert [event.kind for event in steps[1].events] == ["unregistered"]
     assert steps[2].events == ()
     assert steps[3].events == ()
+
+
+def _endpoint(url: str, status: int = 4) -> dict[str, Any]:
+    message = "Unregistered torrent" if status == 4 else ""
+    return {"url": url, "status": status, "msg": message}
+
+
+_ONE = "https://one.example/UNMISTAKABLE-PASSKEY/announce"
+
+
+@pytest.mark.parametrize(
+    ("endpoints", "host"),
+    [
+        ([_endpoint(_ONE)], "one.example"),
+        ([_endpoint(_ONE), _endpoint("https://one.example/b")], "one.example"),
+        (
+            [_endpoint(_ONE), _endpoint("https://two.example/a", status=0)],
+            "one.example",
+        ),
+        ([_endpoint("** [DHT] **", status=2), _endpoint(_ONE)], "one.example"),
+        ([_endpoint(_ONE), _endpoint("https://two.example/a")], ""),
+        ([_endpoint(_ONE), _endpoint("UNMISTAKABLE-PASSKEY")], ""),
+        ([_endpoint("udp://[2001:db8::1]:6969/announce")], ""),
+    ],
+    ids=[
+        "one tracker",
+        "one host twice",
+        "the other disabled",
+        "beside a pseudo tracker",
+        "two hosts",
+        "one that cannot be shown",
+        "a literal address",
+    ],
+)
+def test_a_torrent_no_longer_registered_says_its_size_and_one_host(
+    endpoints: list[dict[str, Any]], host: str
+) -> None:
+    _, second = _run(
+        _read(NOON, _torrent(size=4096)),
+        _read(
+            NOON + timedelta(minutes=1),
+            _torrent(size=4096, trackers=endpoints),
+        ),
+    )
+
+    (event,) = second.events
+    assert (event.kind, event.host, event.size) == ("unregistered", host, 4096)
+    assert "UNMISTAKABLE" not in repr(event)
+
+
+def test_a_torrent_of_no_known_size_says_none() -> None:
+    _, second = _run(
+        _read(NOON, _torrent(size=0)),
+        _read(
+            NOON + timedelta(minutes=1),
+            _torrent(size=0, trackers=[_endpoint(_ONE)]),
+        ),
+    )
+
+    (event,) = second.events
+    assert (event.host, event.size) == ("one.example", None)

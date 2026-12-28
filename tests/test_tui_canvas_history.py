@@ -501,6 +501,13 @@ def test_names_from_elsewhere_are_shown_without_controls(view: int) -> None:
             _arrived(0, f"{hostile} too"),
             _silent(0, hostile, torrents=1),
             HistoryEvent(at=_at(0), kind="unregistered", subject=hostile),
+            HistoryEvent(
+                at=_at(0),
+                kind="unregistered",
+                subject=hostile,
+                host=hostile,
+                size=1,
+            ),
         ]
     )
     shell = _shell(history, _moved(0, hostile))
@@ -513,6 +520,63 @@ def test_names_from_elsewhere_are_shown_without_controls(view: int) -> None:
         shell.press_key("down")
 
     assert not {"\x1b", "\x07", "‮"} & set("".join(images))
+
+
+def _refused(number: int, host: str, size: int | None) -> HistoryEvent:
+    return HistoryEvent(
+        at=_at(1),
+        kind="unregistered",
+        subject=f"example-{number}.iso",
+        torrents=1,
+        host=host,
+        size=size,
+    )
+
+
+def test_each_tracker_says_how_many_it_no_longer_knows_and_their_size() -> None:
+    facts = _facts(
+        RecordedHistory(
+            events=[
+                _refused(1, "one.example", _GIB),
+                _refused(2, "two.example", 5 * _GIB),
+                _refused(3, "one.example", 2 * _GIB),
+            ]
+        )
+    )
+
+    said = {fact.text: fact for fact in facts}
+    assert sorted(said) == [
+        "one.example no longer knows 2 torrents",
+        "two.example no longer knows 1 torrent",
+    ]
+    one = said["one.example no longer knows 2 torrents"]
+    assert one.value == "3.0 GiB"
+    assert one.figures == (("Torrents", "2"), ("Size", "3.0 GiB"))
+    assert "example-1.iso" not in one.phrase
+    assert said["two.example no longer knows 1 torrent"].phrase == (
+        "example-2.iso"
+    )
+
+
+@pytest.mark.parametrize("host", ["one.example", ""])
+def test_a_size_that_is_not_all_known_is_not_said(host: str) -> None:
+    (fact,) = _facts(
+        RecordedHistory(
+            events=[_refused(1, host, _GIB), _refused(2, host, None)]
+        )
+    )
+
+    assert fact.value == ""
+    assert fact.figures == (("Torrents", "2"),)
+
+
+def test_refused_torrents_without_a_host_are_named() -> None:
+    (fact,) = _facts(
+        RecordedHistory(events=[_refused(1, "", _GIB), _refused(2, "", _GIB)])
+    )
+
+    assert fact.text == "2 torrents are no longer registered"
+    assert fact.phrase == "example-1.iso, example-2.iso"
 
 
 def test_an_emptied_library_still_tells_what_happened() -> None:
