@@ -1209,7 +1209,9 @@ qbit-ops report --calendar --format csv                # one line per day
 
 `report` reads the history file of the configured instance and contacts
 nothing. The history is a local file, one per instance, under
-`$XDG_STATE_HOME/qbit-ops/history/` (`~/.local/state` by default).
+`$XDG_STATE_HOME/qbit-ops/history/` (`~/.local/state` by default), with a
+`.journal` file beside it that holds the latest writes: copy or remove the
+two together.
 
 - ⏺️ `qbit-ops tui --canvas`, the preview of the next interface, records it
   while it is open; `qbit-ops tui` does not yet. It writes once a minute,
