@@ -296,9 +296,12 @@ class SpacePage(Page):
         named = self._named()
         shared = shared_starts(list(named.values()))
         said_here = False
+        offered = self.stage.controller.visible_hashes() if selected else set()
         for number, block in enumerate(self._plan.blocks):
             moi = block is here
-            chosen = bool(selected) and block.hashes <= selected
+            # A torrent Torrents hides is never selected: the others count.
+            held = block.hashes & offered
+            chosen = bool(held) and held <= selected
             self._draw_block(frame, block, self._kinds[number], moi, chosen)
             name = named.get(number)
             if block.rest or name is not None or moi:
@@ -650,12 +653,13 @@ class SpacePage(Page):
         Torrents page hides: those are left out, and counted."""
         controller = self.stage.controller
         selected = self.stage.state.selected_hashes
-        if block.hashes <= selected:
-            for one in block.hashes:
+        visible_now = controller.visible_hashes()
+        offered = block.hashes & visible_now
+        if offered and offered <= selected:
+            for one in offered:
                 controller.toggle_selection(one)
             return
-        visible_now = controller.visible_hashes()
-        for one in (block.hashes & visible_now) - selected:
+        for one in offered - selected:
             controller.toggle_selection(one)
         hidden = len(block.hashes - visible_now)
         if hidden:

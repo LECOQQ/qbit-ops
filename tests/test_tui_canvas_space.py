@@ -889,3 +889,44 @@ async def test_the_application_reads_the_lists_again_only_for_a_change(
         # Another torrent comes to use the same folder.
         client.torrents.append(_held(9, 4, content_path="/data"))
         await until(lambda: _lists_read(client) > before)
+
+
+# -- a block that stands for several torrents ---------------------------------
+
+
+def _grouped() -> FakeQbitClient:
+    """One large torrent, and twenty too small to be drawn alone."""
+    small = [
+        {**_held(k, 0.01, category="films"), "name": f"keep-{k}"}
+        for k in range(100, 119)
+    ]
+    odd = {**_held(119, 0.01, category="films"), "name": "odd-119"}
+    large = _held(1, 600, category="films")
+    return library_client(torrents=[large, *small, odd])
+
+
+def _on_the_grouped_block(shell: Shell) -> frozenset[str]:
+    for key in ("right", "down") * 4:
+        if len(_page(shell).wants_freed()) > 1:
+            break
+        shell.press_key(key)
+    block = frozenset(_page(shell).wants_freed())
+    assert len(block) > 1
+    return block
+
+
+def test_space_twice_on_a_grouped_block_takes_back_what_it_put() -> None:
+    shell = _space(_grouped())
+    shell.stage.controller.set_search("keep")
+    block = _on_the_grouped_block(shell)
+    state = shell.stage.state
+
+    shell.press_key("space")
+
+    assert state.selected_hashes == block - {f"{119:040x}"}
+    assert "✓" in screen(shell)
+
+    shell.press_key("space")
+
+    assert state.selected_hashes == set()
+    assert "✓" not in screen(shell)
