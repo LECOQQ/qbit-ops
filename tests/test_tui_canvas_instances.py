@@ -30,6 +30,7 @@ from qbit_ops.tui.canvas.windows import instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
+from tests import test_status
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -495,6 +496,63 @@ def test_a_password_in_the_address_is_not_shown(
     _type(shell, address)
 
     assert "UNMISTAKABLE" not in screen(shell)
+
+
+_SHOWN_HOST_GRID = [
+    value[0] if isinstance(value, tuple) else value
+    for case in (
+        test_status.test_the_shown_host_keeps_only_the_address,
+        test_status.test_neither_a_query_nor_a_fragment_is_shown,
+        test_status.test_a_host_that_cannot_be_split_safely_is_not_quoted,
+    )
+    for mark in case.pytestmark  # type: ignore[attr-defined]
+    if mark.name == "parametrize" and mark.args[0] != "command"
+    for value in mark.args[1]
+]
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        *_SHOWN_HOST_GRID,
+        "http://admin:x/UNMISTAKABLE@h:1",
+        "http://admin:12/UNMISTAKABLE@h",
+        "http://h:1/?apikey=UNMISTAKABLE",
+        "http://admin:x://UNMISTAKABLE@h:1",
+        "http://admin:UNMISTAKABLE",
+        "http://[::1]:UNMISTAKABLE",
+    ],
+)
+def test_no_form_of_an_address_shows_what_it_holds(
+    target: Path, address: str
+) -> None:
+    shell, _said = _welcome(run=lambda work, done: True)
+    _type(shell, address)
+    assert "UNMISTAKABLE" not in screen(shell)
+
+    shell.press_key("enter")
+
+    assert "UNMISTAKABLE" not in screen(shell)
+
+
+def test_a_plain_address_is_shown_as_typed(target: Path) -> None:
+    shell, _said = _welcome(run=lambda work, done: True)
+    _type(shell, "http://[::1]:8080/base")
+    assert "http://[::1]:8080/base" in screen(shell)
+
+    shell.press_key("enter")
+
+    assert "Reaching [::1]:8080/base" in screen(shell)
+
+
+def test_no_record_of_a_connection_quotes_its_address(tmp_path: Path) -> None:
+    address = "http://admin:UNMISTAKABLE@h:1"
+    for record in (
+        Typed(address=address),
+        Current(address=address),
+        Saved(path=tmp_path, host=address),
+    ):
+        assert "UNMISTAKABLE" not in repr(record)
 
 
 # -- adding and editing -------------------------------------------------------

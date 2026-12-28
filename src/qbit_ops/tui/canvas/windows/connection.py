@@ -15,6 +15,7 @@ from qbit_ops.connecting import (
     Tried,
     Typed,
     already_there,
+    masked_address,
     reads_as_address,
     save_tried,
     shown_address,
@@ -41,16 +42,7 @@ class AddressField(TextField):
     """An address, without what it may hold to open an account."""
 
     def shown(self) -> str:
-        scheme, cut, rest = self.value.rpartition("://")
-        authority, slash, path = rest.partition("/")
-        user, at, host = authority.rpartition("@")
-        if at:
-            authority = f"{'•' * len(user)}@{host}"
-        elif not authority.startswith("["):
-            name, colon, port = authority.partition(":")
-            if port and not port.isdecimal():
-                authority = f"{name}:{'•' * len(port)}"
-        return visible(f"{scheme}{cut}{authority}{slash}{path}")
+        return visible(masked_address(self.value))
 
 
 class SecretField(TextField):
