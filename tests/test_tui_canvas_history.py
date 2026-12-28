@@ -445,6 +445,27 @@ def test_an_arrival_still_there_shows_its_size_and_its_ratio() -> None:
     assert "3.0 GiB" in image[titles + 1]
 
 
+def test_the_figures_of_the_frame_set_their_unit_back() -> None:
+    history = _events()
+    added = torrent(1, added_on=_at(1), size=3 * _GIB, category="2024 films")
+    shell = shell_on(library_client(torrents=[added]))
+    shell.stage.controller.state.history = Reading(history)
+    shell.press_key("5")
+    shell.press_key("down")
+
+    frame = shell.draw(160, 45)
+
+    palette = shell.stage.palette
+    lines = frame.text().split("\n")
+    [titles] = [n for n, line in enumerate(lines) if "Ratio" in line]
+    row, line = frame.rows[titles + 1], lines[titles + 1]
+    number, unit = row[line.index("3.0 GiB")], row[line.index("GiB")]
+    assert (number.ink, number.bold) == (palette.text, True)
+    assert (unit.ink, unit.bold) == (palette.faint, False)
+    # A name is not a measure, whatever it starts with.
+    assert row[line.index("films")].ink == palette.text
+
+
 def test_enter_opens_the_torrent_of_an_arrival() -> None:
     shell = _shell(_events())
     shell.press_key("down")

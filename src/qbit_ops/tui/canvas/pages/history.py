@@ -482,7 +482,14 @@ class HistoryPage(Page):
                 end = frame.write(x, y + 4, before + arrow, palette.faint)
                 frame.write(end, y + 4, after, palette.text)
             else:
-                frame.write(x, y + 4, value, palette.text)
+                # The number stands out, its unit steps back. A name that
+                # starts with a digit stays whole.
+                number, _, unit = value.partition(" ")
+                if title in ("Category", "Tags") or not number[:1].isdigit():
+                    number, unit = value, ""
+                end = frame.write(x, y + 4, number, palette.text, bold=x == 2)
+                if unit:
+                    frame.write(end + 1, y + 4, unit, palette.faint)
             x += width + 4
 
     def _draw_day(
