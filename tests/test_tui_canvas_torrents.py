@@ -415,6 +415,23 @@ def test_a_search_still_waiting_applies_back_on_its_tab(arrives: bool) -> None:
     assert page.found == 11 + arrives
 
 
+def test_done_applies_a_search_still_waiting() -> None:
+    client = library_client(
+        torrents=[
+            torrent(k, category="films" if k < 5 else "") for k in range(2_100)
+        ]
+    )
+    shell = shell_on(client)
+    shell.press_key("2")
+
+    _type(shell, "ffilms")
+    shell.press_key("enter")
+    shell.press_key("ctrl+a")
+
+    assert _page(shell).text == "category:films"
+    assert _page(shell).selected == {torrent(k)["hash"] for k in range(5)}
+
+
 def test_a_long_search_is_applied_whole(shell: Shell) -> None:
     shell.press_key("/")
     shell.paste("-name:absent " * 30 + "3")

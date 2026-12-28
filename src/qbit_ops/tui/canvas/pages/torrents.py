@@ -410,6 +410,13 @@ class TorrentsPage(Page):
         self._search_at = self.stage.now + pause
         self.advance(0)
 
+    def apply_pending(self) -> None:
+        """Apply a search still waiting: what is kept, offered or done
+        next is about the text as it stands."""
+        if self._search_at < float("inf"):
+            self._search_at = self.stage.now
+            self.advance(0)
+
     # -- the image -----------------------------------------------------------
 
     def draw(self, frame: Frame) -> list[Zone]:
@@ -782,10 +789,8 @@ class TorrentsPage(Page):
         self.typing = False
 
     def _type(self, key: str) -> None:
-        if key in ("enter", "tab") and self._search_at < float("inf"):
-            # What is kept or offered is about the text as it stands.
-            self._search_at = self.stage.now
-            self.advance(0)
+        if key in ("enter", "tab"):
+            self.apply_pending()
         if key == "enter":
             self.typing = False
         elif key == "escape":
