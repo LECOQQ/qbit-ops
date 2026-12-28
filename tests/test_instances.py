@@ -1338,3 +1338,48 @@ def test_removing_the_last_instance_says_which_lines_are_read_again(
     said = _said(preview.output)
     assert "QBIT_HOST, QBIT_USER, QBIT_PASSWORD" in said
     assert "main:1" not in said and "UNMISTAKABLE" not in said
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        (
+            "QBIT_BOX_HOST=http://new:1\nQBIT_BOX_USER=new\n"
+            "QBIT_BOX_PASSWORD=UNMISTAKABLE-NEW\n",
+            QbitConfig("http://new:1", "new", "UNMISTAKABLE-NEW"),
+        ),
+        (
+            "QBIT_BOX_HOST=http://new:1\n"
+            "QBIT_BOX_API_KEY=qbt_UNMISTAKABLEkey00000000000000\n",
+            QbitConfig(
+                "http://new:1",
+                "",
+                "",
+                api_key="qbt_UNMISTAKABLEkey00000000000000",
+            ),
+        ),
+        (
+            "QBIT_BOX_HOST=http://new:1\nQBIT_BOX_USER=new\n",
+            "QBIT_BOX_PASSWORD",
+        ),
+    ],
+    ids=["new values", "now an API key", "a line is gone"],
+)
+def test_a_second_read_takes_what_the_file_says_now(
+    user_file: Path, now: str, expected: QbitConfig | str
+) -> None:
+    user_file.write_text(
+        _DEFAULT_LINES + "QBIT_BOX_HOST=http://old:1\nQBIT_BOX_USER=old\n"
+        "QBIT_BOX_PASSWORD=UNMISTAKABLE-OLD\n"
+    )
+    load_qbit_config()  # `box` is not listed yet
+    user_file.write_text(
+        "QBIT_INSTANCES=default,box\n" + _DEFAULT_LINES + now
+    )
+    select_instance("box")
+
+    if isinstance(expected, str):
+        with pytest.raises(ConfigError, match=expected):
+            load_qbit_config()
+    else:
+        assert load_qbit_config() == expected

@@ -624,7 +624,7 @@ def shell_host_contradicts(host: str) -> bool:
     The shell wins over every file, so a connection to `host` could not be
     kept. An empty export names nothing.
     """
-    exported = normalize_value(os.environ.get(instance_host_variable(), ""))
+    exported = normalize_value(_exported(instance_host_variable()))
     return bool(exported) and _instance(exported) != _instance(host)
 
 
@@ -1241,7 +1241,7 @@ def _leaves_aside(
 ) -> bool:
     """Whether the exported host of the instance read, or the one being
     tried, rules a file out."""
-    exported = normalize_value(os.environ.get(variable, ""))
+    exported = normalize_value(_exported(variable))
     unread = _has_unread_host_line(text, variable)
     return any(
         _for_another_instance(values, unread, host, variable)
@@ -1351,7 +1351,7 @@ def _resolve(tried: str = "") -> _Resolution:
     shell_login = [
         variable
         for variable in (names.user, names.password, names.password_command)
-        if (os.environ.get(variable) or "").strip()
+        if _exported(variable).strip()
     ]
 
     def of_another_instance(variable: str) -> bool:
@@ -1401,7 +1401,7 @@ def _resolve(tried: str = "") -> _Resolution:
 
     claimed = False
     shell_provides_connection = any(
-        (os.environ.get(variable) or "").strip() for variable in names.every
+        _exported(variable).strip() for variable in names.every
     )
     for env_file, values, text in files.reads:
         # Before the project file's connection names are dropped, the host
@@ -1465,6 +1465,11 @@ def _set_by_the_shell(name: str) -> bool:
     return name in os.environ and os.environ[name] != given
 
 
+def _exported(name: str) -> str:
+    """What the shell gives `name`, "" for nothing or for a file's value."""
+    return os.environ[name] if _set_by_the_shell(name) else ""
+
+
 def _connection_values(resolution: _Resolution) -> dict[str, str]:
     """The settings of the instance read and the display preference, once
     every name and value a file gives has been found to be one an
@@ -1479,7 +1484,9 @@ def _connection_values(resolution: _Resolution) -> dict[str, str]:
             shown = name if known else "A variable"
             raise ConfigError(f"{shown} in {origin} holds a NUL byte.")
     kept = (*resolution.names.every, SMALL_CAPS_TITLES_VARIABLE)
-    values = {name: os.environ[name] for name in kept if name in os.environ}
+    values = {
+        name: os.environ[name] for name in kept if _set_by_the_shell(name)
+    }
     values.update(
         (name, value)
         for name, value in resolution.added.items()
