@@ -1538,3 +1538,30 @@ def test_a_command_of_its_own_that_reads_the_instance_is_saved(
     ).apply()
 
     assert [_read_by("default"), _read_by("ro")] == before
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "http://box:2 QBIT_BOX_PASSWORD=UNMISTAKABLE-PASTED",
+        r'"http://box:2\tUNMISTAKABLE-PASTED"',
+        r'"http://box:2\nQBIT_BOX_PASSWORD=UNMISTAKABLE-PASTED"',
+        "http://box:2\u00a0UNMISTAKABLE-PASTED",
+        "http://box:2\u200bUNMISTAKABLE-PASTED",
+    ],
+    ids=["space", "tab", "line break", "no-break space", "zero width"],
+)
+def test_the_list_does_not_show_what_is_pasted_after_a_host(
+    runner: CliRunner, user_file: Path, written: str
+) -> None:
+    user_file.write_text(
+        f"QBIT_INSTANCES=box\nQBIT_BOX_HOST={written}\n", encoding="utf-8"
+    )
+
+    table = runner.invoke(app, ["connection", "list"])
+    listed = runner.invoke(app, ["connection", "list", "--format", "json"])
+
+    assert table.exit_code == listed.exit_code == ExitCode.SUCCESS
+    assert json.loads(listed.stdout)["instances"][0]["host"] == "(not shown)"
+    assert "not shown" in table.output
+    assert "UNMISTAKABLE" not in table.output + listed.output
