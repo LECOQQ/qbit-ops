@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -26,6 +26,41 @@ def test_a_new_torrent_is_a_dated_arrival_and_counts_from_zero() -> None:
     assert (event.kind, event.subject) == ("arrived", "Torrent 1")
     assert event.at == int(added.timestamp())
     assert _amounts(second) == [(3, 0)]
+
+
+@pytest.mark.parametrize("offset", [-3600, -10, 0, 3600])
+def test_an_arrival_is_told_by_the_clock_of_the_server(offset: int) -> None:
+    def added(number: int, moment: datetime, **fields: Any) -> dict[str, Any]:
+        server = int(moment.timestamp()) + offset
+        return _torrent(number, added_on=server, **fields)
+
+    old = added(1, NOON - timedelta(days=1))
+    new = added(2, NOON + timedelta(seconds=5), uploaded=500)
+
+    _, second = _run(
+        _read(NOON, old),
+        _read(NOON + timedelta(minutes=1), old, new),
+    )
+
+    (event,) = second.events
+    assert (event.kind, event.subject) == ("arrived", "Torrent 2")
+    assert _amounts(second) == [(500, 0)]
+    assert 0 <= event.at - NOON.timestamp() <= 60
+
+
+def test_a_torrent_left_out_of_one_listing_does_not_arrive_again() -> None:
+    first = _torrent(1, added_on=int((NOON - timedelta(days=2)).timestamp()))
+    day = int((NOON - timedelta(days=1)).timestamp())
+    later = _torrent(2, added_on=day, uploaded=900)
+
+    *_, third = _run(
+        _read(NOON, first, later),
+        _read(NOON + timedelta(minutes=1), first),
+        _read(NOON + timedelta(minutes=2), first, later),
+    )
+
+    assert third.events == ()
+    assert _amounts(third) == []
 
 
 def test_a_tracker_that_stops_and_resumes_is_dated_with_its_duration() -> None:

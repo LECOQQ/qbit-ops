@@ -136,6 +136,19 @@ def test_the_trackers_known_outlive_a_restart() -> None:
     }
 
 
+def test_the_clock_of_the_server_outlives_a_restart() -> None:
+    # The server runs an hour behind the machine.
+    old = _torrent(1, added_on=int((NOON - timedelta(days=1)).timestamp()))
+    behind = int((NOON - timedelta(hours=1)).timestamp())
+    new = _torrent(2, added_on=behind, uploaded=500)
+    first = _recorder()
+    first.observe(_read(NOON, old))
+
+    _recorder().observe(_read(NOON + timedelta(minutes=2), old, new))
+
+    assert _sent_per_day(history_path(HOST)) == {NOON.date(): 500}
+
+
 def test_a_hole_in_a_silence_outlives_a_restart() -> None:
     # Down, closed for two days, down again, back five seconds later.
     for seconds, answers in ((0, False), (172_800, False), (172_805, True)):

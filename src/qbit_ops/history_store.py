@@ -488,6 +488,7 @@ def _encode(history: RecordedHistory) -> str:
                     },
                     "unregistered": sorted(state.unregistered),
                     "silence": state.silence and astuple(state.silence),
+                    "newest_added": state.newest_added,
                 }
             ),
         },
@@ -542,6 +543,7 @@ def _decode(found: Any) -> RecordedHistory:
             silence=(
                 None if saved["silence"] is None else _silence(saved["silence"])
             ),
+            newest_added=_optional(saved["newest_added"]),
         )
     return RecordedHistory(
         state=state,

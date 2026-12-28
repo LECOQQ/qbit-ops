@@ -117,6 +117,8 @@ class RecorderState:
 
     `counted_at` is the last reading the library answered, the start of
     the next amount; `seen_at` is the last reading of any kind.
+    `newest_added` is the latest addition ever listed, by the clock of the
+    server, which may not be this machine's.
     """
 
     seen_at: int
@@ -125,6 +127,7 @@ class RecorderState:
     silent_trackers: Mapping[str, Silence] = field(default_factory=dict)
     unregistered: frozenset[str] = frozenset()
     silence: Silence | None = None
+    newest_added: int | None = None
 
 
 @dataclass(frozen=True)
@@ -649,6 +652,7 @@ def advance(
                 silent_trackers=silent_trackers,
                 unregistered=previous.unregistered,
                 silence=silence,
+                newest_added=previous.newest_added,
             ),
             events=tuple(events),
         )
@@ -657,16 +661,17 @@ def advance(
         events.append(_back("instance_back", at, silence))
 
     counted_at = previous.counted_at
+    newest = previous.newest_added
     counters: dict[str, Counter] = {}
     transfers: list[Transfer] = []
     for torrent in torrents:
         before = previous.counters.get(torrent.hash)
-        if _arrived(before, torrent, counted_at):
+        if _arrived(before, torrent, counted_at, newest):
             # Added since the last reading: its counters started at zero.
-            added_at = torrent.added_at
+            added_at = torrent.added_at or at
             events.append(
                 HistoryEvent(
-                    at=at if added_at is None else min(at, added_at),
+                    at=max(counted_at or at, min(at, added_at)),
                     kind="arrived",
                     subject=torrent.name,
                     torrents=1,
@@ -704,6 +709,14 @@ def advance(
         counters=counters,
         silent_trackers=silent_trackers,
         unregistered=unregistered,
+        newest_added=max(
+            (
+                added
+                for added in (newest, *(t.added_at for t in torrents))
+                if added is not None
+            ),
+            default=None,
+        ),
     )
     if counted_at is None:
         return Step(state=after, events=tuple(events))
@@ -737,14 +750,19 @@ def _arrived(
     before: Counter | None,
     torrent: TorrentReading,
     counted_at: int | None,
+    newest_added: int | None,
 ) -> bool:
     """Whether `torrent` was added, or removed and added again, since the
     last reading.
+
+    A torrent never read is compared with the server's own clock, this
+    machine's only while no addition date has been seen.
     """
     if counted_at is None or torrent.added_at is None:
         return False
     if before is None:
-        return torrent.added_at > counted_at
+        since = counted_at if newest_added is None else newest_added
+        return torrent.added_at > since
     return before.added_at is not None and torrent.added_at > before.added_at
 
 
