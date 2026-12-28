@@ -20,6 +20,7 @@ from requests.auth import AuthBase
 from requests.exceptions import (
     ChunkedEncodingError,
     ContentDecodingError,
+    HTTPError,
     Timeout,
 )
 from requests.models import PreparedRequest, Response
@@ -61,6 +62,7 @@ __all__ = [
     "is_request_refused",
     "is_unreadable_answer",
     "send_once",
+    "went_unanswered",
 ]
 
 _BANNED_MESSAGE = (
@@ -771,6 +773,29 @@ def is_unreadable_answer(error: BaseException) -> bool:
     return type(error) is qbittorrentapi.APIError or isinstance(
         error, InvalidVersion
     )
+
+
+def went_unanswered(error: BaseException) -> bool:
+    """Return whether a failed call may still be carried out."""
+    seen: set[int] = set()
+    link: BaseException | None = error
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        if isinstance(link, HTTPError):
+            # A proxy gave up waiting; any other status is an answer.
+            status = getattr(link.response, "status_code", None)
+            return status in (502, 503, 504)
+        # A refused login sends nothing.
+        if type(link).__name__ == "LoginFailed" or (
+            isinstance(link, Exception) and is_refused_login(link)
+        ):
+            return False
+        if isinstance(
+            link, RequestException | TimeoutError | ConnectionError
+        ) or is_unreadable_answer(link):
+            return True
+        link = link.__cause__ or link.__context__
+    return False
 
 
 @dataclass(frozen=True)

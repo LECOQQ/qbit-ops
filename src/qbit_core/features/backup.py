@@ -19,7 +19,11 @@ from qbit_core.features.trackers import (
     redact_tracker_identity,
     sanitize_tracker_text,
 )
-from qbit_core.qbit.client import failure_text, is_qbit_error
+from qbit_core.qbit.client import (
+    failure_text,
+    is_qbit_error,
+    went_unanswered,
+)
 from qbit_core.qbit.fields import (
     get_field_as_string,
     get_field_as_tag_list,
@@ -805,6 +809,8 @@ class BackupRestoreFailure:
     name: str
     action: str
     message: str
+    # The call may still be carried out.
+    unanswered: bool = False
 
 
 @dataclass(frozen=True)
@@ -1045,6 +1051,7 @@ def apply_backup_restore(
                     name=change.name,
                     action="set_category",
                     message=failure_text(error),
+                    unanswered=went_unanswered(error),
                 )
             )
 
@@ -1062,6 +1069,7 @@ def apply_backup_restore(
                     name=change.name,
                     action="add_tags",
                     message=failure_text(error),
+                    unanswered=went_unanswered(error),
                 )
             )
 
@@ -1079,6 +1087,7 @@ def apply_backup_restore(
                     name=change.name,
                     action="add_trackers",
                     message=sanitize_tracker_text(failure_text(error)),
+                    unanswered=went_unanswered(error),
                 )
             )
 

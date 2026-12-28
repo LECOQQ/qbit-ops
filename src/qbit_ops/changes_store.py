@@ -18,8 +18,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import requests
-
 from qbit_core.features.status import shown_host
 from qbit_core.features.undo import (
     VALUE_KINDS,
@@ -31,7 +29,7 @@ from qbit_core.features.undo import (
     is_recordable_tracker,
     keep_applied,
 )
-from qbit_core.qbit.client import is_refused_login, is_unreadable_answer
+from qbit_core.qbit.client import went_unanswered
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import write_private_text
 from qbit_ops.config import xdg_base_directory
@@ -110,13 +108,16 @@ def record_and_apply(
     *,
     warn: Callable[[str], None],
     incomplete: Callable[[], bool] | None = None,
+    unanswered: Callable[[], bool] | None = None,
 ) -> None:
     """Apply a change and keep what it altered.
 
     The values are read and written down before `apply_fn` runs, so that
     a killed process leaves them. A refused change keeps only what it did
-    alter; one with a call left unanswered is kept whole. A journal that
-    cannot be written is said through `warn`, and never stops the change.
+    alter; one with a call left unanswered is kept whole. A change that
+    fails without raising says so through `incomplete`, and through
+    `unanswered` whether a call was left so. A journal that cannot be
+    written is said through `warn`, and never stops the change.
     """
     entry = _open_entry(client, operation, plan, warn)
     try:
@@ -124,7 +125,7 @@ def record_and_apply(
     except BaseException as error:
         if entry is None:
             raise
-        if _went_unanswered(error):
+        if went_unanswered(error):
             _close_entry(replace(entry, state="unconfirmed"), warn)
         else:
             interrupted = not isinstance(error, Exception)
@@ -132,9 +133,10 @@ def record_and_apply(
         raise
     if entry is None:
         return
-    if incomplete is not None and incomplete():
-        # The causes are lost as text: one may be a call left unanswered.
-        _settle(client, entry, warn, in_doubt=True)
+    if unanswered is not None and unanswered():
+        _close_entry(replace(entry, state="unconfirmed"), warn)
+    elif incomplete is not None and incomplete():
+        _settle(client, entry, warn, in_doubt=False)
     else:
         _close_entry(replace(entry, state="applied"), warn)
 
@@ -159,29 +161,6 @@ def foretold_too_large(operation: MutationOperation, plan: Any) -> bool:
     except Exception:
         # Only an early warning is at stake: the write says it again.
         return False
-
-
-def _went_unanswered(error: BaseException) -> bool:
-    """Whether a call of a failed change may still be carried out."""
-    seen: set[int] = set()
-    link: BaseException | None = error
-    while link is not None and id(link) not in seen:
-        seen.add(id(link))
-        if isinstance(link, requests.HTTPError):
-            # A proxy gave up waiting; any other status is an answer.
-            status = getattr(link.response, "status_code", None)
-            return status in (502, 503, 504)
-        # A refused login sends nothing.
-        if type(link).__name__ == "LoginFailed" or (
-            isinstance(link, Exception) and is_refused_login(link)
-        ):
-            return False
-        if isinstance(
-            link, requests.RequestException | TimeoutError | ConnectionError
-        ) or is_unreadable_answer(link):
-            return True
-        link = link.__cause__ or link.__context__
-    return False
 
 
 def _open_entry(
