@@ -163,7 +163,9 @@ def test_only_the_host_of_an_announce_url_reaches_the_file(
 
     path = history_path(HOST)
     assert b"unmistakable" not in path.read_bytes().lower()
-    (counter,) = load_history(path).state.counters.values()
+    state = load_history(path).state
+    assert state is not None
+    (counter,) = state.counters.values()
     assert counter.trackers == kept
 
 
