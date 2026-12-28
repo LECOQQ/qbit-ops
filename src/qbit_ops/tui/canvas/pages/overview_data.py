@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
 
+from qbit_core.features.space import DiskFreeSpace
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, plural
@@ -49,11 +51,10 @@ class Arrival:
 
 @dataclass(frozen=True)
 class Disk:
-    """`used` is the part taken, `None` when nothing tells it."""
+    """`free_bytes` is `None` when qBittorrent does not say."""
 
     label: str
-    free_bytes: int
-    used: float | None = None
+    free_bytes: int | None
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ def read_overview(
         limited=instance.alternative_limits_enabled,
         attention=_attention(library, instance, state.trackers.current),
         arrivals=_arrivals(library),
-        disks=_disks(instance),
+        disks=_disks(instance, state.free_space.current),
     )
 
 
@@ -193,7 +194,48 @@ def _arrivals(library: Sequence[TorrentSnapshot]) -> tuple[Arrival, ...]:
     return tuple(coming[:ARRIVALS_SHOWN])
 
 
-def _disks(instance: InstanceStats) -> tuple[Disk, ...]:
+def _disks(
+    instance: InstanceStats, read: tuple[DiskFreeSpace, ...] | None
+) -> tuple[Disk, ...]:
+    """A disk per save path, the default one first. Until they are read,
+    the one the refresh tells."""
+    if read:
+        return tuple(Disk(visible(one.path), one.free_bytes) for one in read)
     if instance.free_space_bytes is None:
         return ()
     return (Disk("Main disk", instance.free_space_bytes),)
+
+
+@lru_cache(maxsize=64)
+def short_paths(paths: tuple[str, ...], room: int) -> tuple[str, ...]:
+    """`paths` in `room` cells, no two different ones reading alike.
+
+    The end is kept when that tells them apart, else the cut moves to where
+    they differ. Paths no single cut tells apart are numbered.
+    """
+    distinct = len(set(paths))
+    longest = max(map(len, paths), default=0)
+
+    def cut(path: str, head: int) -> str:
+        if len(path) <= room:
+            return path
+        tail = room - 1 - head
+        return f"{path[:head]}…{path[len(path) - tail :]}"
+
+    def middle(path: str, start: int) -> str:
+        if len(path) <= room:
+            return path
+        start = min(start, len(path) - room + 1)
+        if start == len(path) - room + 1:
+            return f"…{path[start:]}"
+        return f"…{path[start : start + room - 2]}…"
+
+    for shape, choices in ((cut, range(room)), (middle, range(1, longest))):
+        for choice in choices:
+            labels = tuple(shape(path, choice) for path in paths)
+            if len(set(labels)) == distinct:
+                return labels
+    return tuple(
+        clipped(f"{number} {cut(path, 0)}", room)
+        for number, path in enumerate(paths, start=1)
+    )
