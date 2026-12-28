@@ -205,6 +205,7 @@ __all__ = [
     "IgnoredLine",
     "describe_ignored_lines",
     "load_instance_config",
+    "load_saved_instance",
     "InstanceEdit",
     "InstanceExistsError",
     "validate_new_instance_name",
@@ -1000,6 +1001,26 @@ def load_instance_config(
         _selected, _selected_is_new = previous
 
 
+@_one_pass()
+def load_saved_instance(name: str) -> tuple[QbitConfig, bool]:
+    """The connection settings of `name`, just saved, and whether the
+    process has the settings its file gives it beside them.
+
+    Those of the process serve every connection: they are taken only when
+    every instance reads the same from the files, as a restart would then
+    give. An exported host leaves a file aside for one instance and not for
+    another; nothing is then written to `os.environ`.
+    """
+    read: dict[str, dict[str, str]] = {}
+    for each in {name, *declared_instances(_trusted_listing())}:
+        with reading_instance(each, new=True):
+            given = _beside_the_connection(_resolve())
+        read[each] = {key: value for key, (_, value) in given.items()}
+    shared = all(other == read[name] for other in read.values())
+    config = load_instance_config(name, apply_settings=shared)
+    return config, shared or read[name] == _from_files
+
+
 class InstanceExistsError(ConfigError):
     """The instance to save already has settings in the file."""
 
@@ -1746,6 +1767,20 @@ def _connection_values(resolution: _Resolution) -> dict[str, str]:
     return values
 
 
+def _beside_the_connection(
+    resolution: _Resolution,
+) -> dict[str, tuple[str, str]]:
+    """What the files give beside the connection (a proxy, a certificate
+    bundle...): the name and value, by the name the environment gives each;
+    the first spelling of one wins."""
+    given: dict[str, tuple[str, str]] = {}
+    for name, value in resolution.added.items():
+        key = _environment_name(name)
+        if key not in (*resolution.names.every, SMALL_CAPS_TITLES_VARIABLE):
+            given.setdefault(key, (name, value))
+    return given
+
+
 @_one_pass()
 def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     """Resolve the configuration; return what `_connection_values` returns.
@@ -1764,12 +1799,7 @@ def _load_env_files(resolution: _Resolution | None = None) -> dict[str, str]:
     _left_out = resolution.left_out or _left_out
     _key_note = resolution.key_note or _key_note
     values = _connection_values(resolution)
-    # By the name the environment gives each; the first spelling of one wins.
-    given: dict[str, tuple[str, str]] = {}
-    for name, value in resolution.added.items():
-        key = _environment_name(name)
-        if key not in (*resolution.names.every, SMALL_CAPS_TITLES_VARIABLE):
-            given.setdefault(key, (name, value))
+    given = _beside_the_connection(resolution)
     for name, value in _from_files.items():
         if name not in given and os.environ.get(name) == value:
             del os.environ[name]

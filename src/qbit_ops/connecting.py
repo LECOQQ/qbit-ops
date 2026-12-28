@@ -47,6 +47,7 @@ from qbit_ops.config import (
     keep_other_lines,
     load_instance_config,
     load_qbit_config,
+    load_saved_instance,
     named_instance,
     plan_instance_rename,
     plan_instance_save,
@@ -393,13 +394,18 @@ def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
     warnings = renamed + warnings + [source.message for source in sources]
     host = config.host
     # The session takes the proxy and certificate of the file as written,
-    # and no longer those whose line is gone.
+    # and no longer those whose line is gone, unless its instances now read
+    # different ones.
     with suppress(ConfigError, InvalidInputError, OSError):
-        host = (
-            load_instance_config(name, apply_settings=True)
-            if name is not None
-            else load_qbit_config()
-        ).host
+        if name is None:
+            host = load_qbit_config().host
+        else:
+            saved, in_use = load_saved_instance(name)
+            host = saved.host
+            if not in_use:
+                warnings.append(
+                    "Proxy and certificate settings apply at the next launch."
+                )
     return Saved(path, host, tuple(warnings))
 
 
