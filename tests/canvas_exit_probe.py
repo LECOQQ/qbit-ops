@@ -3,8 +3,9 @@
 Run as a process of its own by the tests: it prints `quit` as it asks to
 leave, and the parent times what remains until the process is gone.
 
-The argument names what never answers: a method of the client, or one of
-`LOCAL`, the reads and writes of this machine.
+The argument names what never answers: a method of the client, the judging
+of a delete (it reads file lists), or one of `LOCAL`, the reads and writes of
+this machine.
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ def main(blocked: str) -> None:
 
     if blocked == "describe_instances":
         canvas_app.describe_instances = never
-    elif blocked in ("load_history", "read_changes"):
+    elif blocked in ("load_history", "read_changes", "judge_delete_files"):
         setattr(tui_state, blocked, never)
     elif blocked == "record":
         tui_state.recorder_for = recorder(observe=never, close=lambda: None)
@@ -64,6 +65,9 @@ def main(blocked: str) -> None:
     )
 
     async def quit_once_blocked(pilot: Pilot[object]) -> None:
+        if blocked == "judge_delete_files":
+            # Only the Space page asks what a delete would free.
+            await pilot.press("4")
         while not entered.is_set():
             await pilot.pause(0.02)
         # The application captures `print` while it runs.

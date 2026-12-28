@@ -646,6 +646,7 @@ def _seconds_to_leave(blocked: str, home: Path) -> float:
         "torrents_trackers",
         "app_default_save_path",
         "app_get_free_space_at_path",
+        "judge_delete_files",
         *LOCAL,
     ],
 )
