@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from qbit_core.features.history import library_reading
+import pytest
+
+from qbit_core.features.history import LibraryReading, library_reading
 from tests.test_history import NOON, _amounts, _read, _run, _torrent
 
 
@@ -62,6 +64,60 @@ def test_a_silence_that_spans_an_absence_says_so() -> None:
     (back,) = steps[1].events
     assert back.seconds == 2 * 86400
     assert not back.observed
+
+
+@pytest.mark.parametrize(
+    ("silent_at", "back_at", "watched"),
+    [
+        ((0, 172_800), 172_805, False),
+        ((0, 60, 3_660, 3_720), 3_780, False),
+        ((0, 60), 3_660, False),
+        ((0,), 301, False),
+        ((0,), 300, True),
+        ((0, 300, 600), 900, True),
+    ],
+)
+def test_a_silence_remembers_a_hole_however_many_readings_follow(
+    silent_at: tuple[int, ...], back_at: int, watched: bool
+) -> None:
+    def tracker(seconds: int, answers: bool) -> LibraryReading:
+        return _read(
+            NOON + timedelta(seconds=seconds),
+            _torrent(),
+            answers={"one.example": answers},
+        )
+
+    def instance(seconds: int, answers: bool) -> LibraryReading:
+        items = [_torrent()] if answers else None
+        return library_reading(items, at=NOON + timedelta(seconds=seconds))
+
+    for reading in (tracker, instance):
+        silences = (reading(seconds, False) for seconds in silent_at)
+        steps = _run(*silences, reading(back_at, True))
+
+        (back,) = steps[-1].events
+        assert (back.seconds, back.observed) == (back_at, watched)
+
+
+def test_a_tracker_nothing_is_said_about_is_not_watched() -> None:
+    down = {"one.example": False}
+    unknown = [
+        _read(NOON + timedelta(minutes=minute), _torrent())
+        for minute in (4, 8, 12)
+    ]
+
+    steps = _run(
+        _read(NOON, _torrent(), answers=down),
+        *unknown,
+        _read(
+            NOON + timedelta(minutes=13),
+            _torrent(),
+            answers={"one.example": True},
+        ),
+    )
+
+    (back,) = steps[-1].events
+    assert (back.seconds, back.observed) == (13 * 60, False)
 
 
 def test_a_silent_instance_is_dated_and_keeps_the_counters() -> None:
