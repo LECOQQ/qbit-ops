@@ -1809,9 +1809,7 @@ class IgnoredLine:
 
 
 # A setting's name at the start of a line `python-dotenv` cannot read.
-_UNREAD_SETTING = re.compile(
-    r"(?:export[ \t]+)?'?((?:PYTHON_)?QBIT[A-Z0-9_]*)(?![\w.-])"
-)
+_UNREAD_SETTING = re.compile(r"(?:export[ \t]+)?'?([A-Za-z_]\w*)(?![\w.-])")
 
 
 @_one_pass()
@@ -1834,6 +1832,7 @@ def describe_ignored_lines() -> tuple[IgnoredLine, ...]:
         for name in declared_instances(listing) or (DEFAULT_INSTANCE_NAME,)
         for variable in instance_variables(name, listing).every
     }
+    superseded = _superseded_credentials(resolution)
     found: dict[tuple[str, Path], str] = {}
     for env_file, _, text in files.reads:
         for binding in parse_stream(StringIO(text)):
@@ -1861,6 +1860,7 @@ def describe_ignored_lines() -> tuple[IgnoredLine, ...]:
                     in_project=env_file == files.project_file,
                     of_listed=of_listed,
                 )
+                or superseded.get(name)
             )
             if reason:
                 found[name, env_file] = reason
@@ -1868,6 +1868,22 @@ def describe_ignored_lines() -> tuple[IgnoredLine, ...]:
         IgnoredLine(name, env_file, reason)
         for (name, env_file), reason in found.items()
     )
+
+
+def _superseded_credentials(resolution: _Resolution) -> dict[str, str]:
+    """The credential variables of the instance read that another one
+    replaces, each with why."""
+    values = _connection_values(resolution)
+    names = resolution.names
+    unused: tuple[str, ...]
+    if normalize_value(values.get(names.api_key, "")):
+        used = names.api_key
+        unused = (names.user, names.password, names.password_command)
+    elif _password_command(resolution, values):
+        used, unused = names.password_command, (names.password,)
+    else:
+        used, unused = names.password, (names.password_command,)
+    return dict.fromkeys(unused, f"{used} is used instead")
 
 
 def _why_ignored(

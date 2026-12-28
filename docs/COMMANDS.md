@@ -239,12 +239,15 @@ qbit-ops connection default seedbox --no-dry-run
 qbit-ops connection remove seedbox --no-dry-run
 ```
 
-- `connection list` and `doctor` (check `CFG005`, which passes) name each
-  setting a file writes and nothing reads, with the file and the reason, never
-  the value: a folder's `.env` under a default instance that does not read
-  `QBIT_HOST`, the prefix of an instance nobody lists, a line the shell or
-  another file wins over, one that cannot be read. The lines another listed
-  instance reads are not named, nor is a misspelled name. `--format json` and
+- `connection list` and `doctor` (check `CFG005`, which passes) name the
+  settings that a file qbit-ops reads writes and the instance read does not
+  take, with the file and the reason, never the value: a folder's `.env` under
+  a default instance that does not read `QBIT_HOST`, the prefix of an instance
+  nobody lists, a line the shell or another file wins over, a login beside an
+  API key, a line that cannot be read. Only names qbit-ops knows are given, so
+  a misspelled one is not, and nor are the lines another listed instance reads.
+  With `QBIT_OPS_ENV_FILE` set, the user file and the `.env` of the current
+  directory are not read, and their lines are not named. `--format json` and
   `jsonl` give them as `ignored_lines`; CSV does not carry them.
 - Adding an instance to a file that holds one connection keeps it, as the
   instance `default`.
