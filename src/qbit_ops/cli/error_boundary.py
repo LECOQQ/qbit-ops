@@ -21,7 +21,7 @@ from qbit_core.errors import (
     QbitAuthenticationError,
     QbitConnectionError,
 )
-from qbit_core.qbit.client import failure_text, is_qbit_error
+from qbit_core.qbit.client import is_qbit_error
 from qbit_core.shared.selection import AmbiguousTorrentHashError
 from qbit_ops.app_services import create_qbit_client
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
@@ -30,7 +30,7 @@ from qbit_ops.cli.rendering import (
     print_error,
     print_warning,
 )
-from qbit_ops.cli.wording import cli_message
+from qbit_ops.cli.wording import cli_message, in_instance_terms
 from qbit_ops.config import (
     ConfigError,
     describe_config_error,
@@ -262,18 +262,18 @@ def qbit_error_boundary() -> Iterator[None]:
     except ConfigError as error:
         fail_configuration(error)
     except QbitAuthenticationError as error:
-        fail(str(error), ErrorCategory.AUTHENTICATION)
+        fail(in_instance_terms(str(error)), ErrorCategory.AUTHENTICATION)
     except QbitConnectionError as error:
-        fail(str(error), ErrorCategory.UNAVAILABLE)
+        fail(in_instance_terms(str(error)), ErrorCategory.UNAVAILABLE)
     except OSError as error:
         fail(
-            f"qBittorrent API error: {failure_text(error)}",
+            f"qBittorrent API error: {cli_message(error)}",
             ErrorCategory.UNAVAILABLE,
         )
     except Exception as error:
         if not is_qbit_error(error):
             raise
         fail(
-            f"qBittorrent API error: {failure_text(error)}",
+            f"qBittorrent API error: {cli_message(error)}",
             ErrorCategory.UNAVAILABLE,
         )

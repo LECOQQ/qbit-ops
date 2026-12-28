@@ -426,6 +426,20 @@ def test_a_tracker_removal_is_listed_once_per_instance(
     assert servers.box.removed_trackers == [("b" * 40, [url])]
 
 
+@pytest.mark.parametrize("command", [["torrents", "list"], ["doctor"]])
+def test_an_error_names_the_variables_of_the_instance_read(
+    runner: CliRunner, user_file: Path, command: list[str]
+) -> None:
+    # Refused before anything is sent, by the real client.
+    user_file.write_text(_TWO.replace("http://box:2", "http://[x"))
+
+    result = runner.invoke(app, [*command, "--instance", "box"])
+
+    assert result.exit_code != ExitCode.SUCCESS, result.output
+    assert "QBIT_BOX_HOST" in result.output
+    assert "QBIT_HOST" not in result.output
+
+
 def test_one_of_a_list_is_named_in_the_preview_and_the_result(
     runner: CliRunner, servers: _Servers
 ) -> None:
