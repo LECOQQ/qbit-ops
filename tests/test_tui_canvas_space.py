@@ -493,6 +493,59 @@ def test_a_tracker_that_does_not_answer_is_failing() -> None:
     assert "× Failing ≥ 600.0 GiB" in screen(shell, 160, 45)
 
 
+@pytest.mark.parametrize("lost", [1, 40])
+def test_a_folder_of_unknown_size_stays_on_the_whole_disk(lost: int) -> None:
+    client = library_client(
+        torrents=[
+            _held(1, 600, category="films"),
+            *(
+                _held(k, 1, category="books", state="missingFiles")
+                for k in range(2, 2 + lost)
+            ),
+        ]
+    )
+
+    shell = _space(client)
+
+    rows = shell.draw(160, 45).rows
+    assert "× Failing unknown" in screen(shell, 160, 45)
+    # The map is above the legend, and its block of them is drawn failing.
+    drawn = {c.ink for row in rows[:-11] for c in row if "⠁" <= c.glyph <= "⣿"}
+    assert shell.stage.palette.error in drawn
+
+
+def test_no_torrent_of_unknown_size_leaves_the_whole_disk() -> None:
+    chance = random.Random(29)
+    for trial in range(200):
+        # Folders of very different weights, some of nothing known.
+        folders = []
+        for number in range(chance.randrange(1, 30)):
+            state = chance.choice(["stalledUP", "stalledUP", "missingFiles"])
+            folders += [
+                _held(
+                    1000 * number + k,
+                    chance.paretovariate(0.4),
+                    category=f"c{number}",
+                    state=chance.choice([state, "stalledUP"]),
+                )
+                for k in range(chance.randrange(1, 5))
+            ]
+        found = folders_of(build_space_usage(folders))
+        area = Tile(2, 6, *chance.choice([(116, 18), (136, 22), (256, 62)]))
+
+        shown = {
+            h for block in plan(found, 0, area).blocks for h in block.hashes
+        }
+
+        unsized = {
+            torrent.hash
+            for folder in found
+            for torrent in folder.torrents
+            if torrent.on_disk is None
+        }
+        assert unsized <= shown, trial
+
+
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("keys", ["", "tab", "space", "tab tab", "down"])
 def test_every_image_of_space_keeps_its_shape(
