@@ -4,11 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
+from itertools import chain
 from operator import is_
 from typing import Literal
 
+from qbit_core.features.trackers import (
+    has_tracker_host,
+    normalize_tracker_host,
+)
 from qbit_core.shared.parsers import format_byte_rate
+from qbit_core.shared.query import parse_query
+from qbit_core.shared.selection import TorrentFilter
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
@@ -187,6 +195,10 @@ class TrackersPage(Page):
         self._torrents: dict[str, TorrentSnapshot] = {}
         self._listing = Listing()
         self._sums = Sums()
+        #: The hosts the search of the Torrents page knows, and why it cannot
+        #: show the torrents of a line, worked out once per reading.
+        self._hosts: tuple[str, ...] = ()
+        self._unsearchable: dict[str, str] = {}
         #: Another tab is open: nothing is worked out for this one.
         self._away = True
         #: Beside the line under the cursor, where its menu opens.
@@ -227,6 +239,9 @@ class TrackersPage(Page):
         if read:
             reading = state.trackers.current
             self._all = [] if reading is None else trackers_of(reading)
+            hosts = () if reading is None else reading.hosts.values()
+            self._hosts = tuple(dict.fromkeys(chain.from_iterable(hosts)))
+            self._unsearchable = {}
         unmeasured = not any(self._sums.of(one.key) for one in self._all)
         if listed or unmeasured:
             self._sums.record(self._all, self._torrents)
@@ -620,14 +635,51 @@ class TrackersPage(Page):
 
     # -- acting on it --------------------------------------------------------
 
+    def _no_search(self, tracker: Tracker) -> str:
+        """Why the search of the Torrents page cannot hold the torrents of a
+        line, no more and no less; empty when it can."""
+        why = self._unsearchable.get(tracker.key)
+        if why is None:
+            why = self._unsearchable[tracker.key] = self._judge_search(tracker)
+        return why
+
+    def _judge_search(self, tracker: Tracker) -> str:
+        reading = self.stage.state.trackers.current
+        assert reading is not None
+        host = tracker.identity
+        if tracker.condition is Condition.OFF:
+            return "off"
+        # The filter keeps the torrents that announce there, none turned off.
+        if not all(
+            has_tracker_host(reading.active.get(one, []), host)
+            for one in tracker.figures.torrent_hashes
+        ):
+            return "some off"
+        query = parse_query(
+            f"tracker:{host}",
+            known={"tracker": self._hosts},
+            now=datetime.now().astimezone(),
+            tracker_host=normalize_tracker_host,
+        )
+        # A host the search does not know may start the name of another.
+        whole = query.filters == ((TorrentFilter(trackers=(host,)),),)
+        return "" if whole else "unlisted"
+
+    def _show_torrents(self, tracker: Tracker) -> None:
+        self.stage.go_to("Torrents", f"tracker:{tracker.identity}")
+
     def _open_menu(self, tracker: Tracker) -> None:
         off = "off" if tracker.condition is Condition.OFF else ""
         replace = partial(self._change_address, tracker, "replace")
         add = partial(self._change_address, tracker, "add")
         groups = (
             (
-                # The search of the Torrents page does not take a tracker.
-                Entry("enter", "Show Torrents", lambda: None, off="not yet"),
+                Entry(
+                    "enter",
+                    "Show Torrents",
+                    partial(self._show_torrents, tracker),
+                    off=self._no_search(tracker),
+                ),
                 Entry(
                     "n",
                     "Reannounce",
@@ -736,6 +788,11 @@ class TrackersPage(Page):
         return (
             *(lines if self.current else ()),
             Hint(BOTH_TABS, "View"),
+            *(
+                [Hint("enter", "Torrents")]
+                if current and not self._no_search(current)
+                else ()
+            ),
             *([Hint("esc", "Back")] if self._view else ()),
             None,
             *([Hint("r", "Replace")] if silent else ()),
@@ -755,6 +812,8 @@ class TrackersPage(Page):
         current = self._actionable()
         if key == "a" and current:
             self._open_menu(current)
+        elif key == "enter" and current and not self._no_search(current):
+            self._show_torrents(current)
         elif key == "r" and current and current.condition is Condition.SILENT:
             self._change_address(current, "replace")
         elif key in ("tab", "shift+tab"):
