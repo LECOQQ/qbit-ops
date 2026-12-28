@@ -260,12 +260,11 @@ def _apply_now(
 
     apply()
     applied = _status_after_apply(step.incomplete)
-    if not quiet:
-        step.show(applied)
-        if applied is MutationStatus.APPLIED:
-            if step.details is not None:
-                step.details(True)
-            rendering.print_applied()
+    step.show(applied)  # when quiet too: the caller's JSON reads it
+    if applied is MutationStatus.APPLIED and not quiet:
+        if step.details is not None:
+            step.details(True)
+        rendering.print_applied()
     return True
 
 

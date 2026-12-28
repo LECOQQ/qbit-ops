@@ -199,6 +199,28 @@ def test_a_preview_with_nothing_to_restore_lists_no_table(
     assert "Would restore" not in result.stdout
 
 
+@pytest.mark.parametrize("command", ["torrents delete --all", "undo"])
+def test_a_change_confirmed_at_the_prompt_is_applied_in_its_json(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    monkeypatch: pytest.MonkeyPatch,
+    journal: Path,
+    command: str,
+) -> None:
+    client = live(torrent("a"))
+    configure_qbit_backend(client=client)
+    if command == "undo":
+        runner.invoke(app, ["torrents", "pause", "--all", *APPLY])
+    make_interactive(monkeypatch)
+    arguments = [*command.split(), "--no-dry-run", "--format", "json"]
+
+    result = runner.invoke(app, arguments, input="y\n")
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert (payload["status"], payload["dry_run"]) == ("applied", False)
+
+
 def test_the_command_to_apply_is_printed_on_one_line(
     runner: CliRunner,
     configure_qbit_backend: ConfigureQbitBackend,
