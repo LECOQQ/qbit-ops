@@ -222,6 +222,7 @@ def create_qbit_client(
                 "install the version qbit-ops requires."
             )
     client._api_key = config.api_key
+    _send_the_probe_bare(client)
 
     if config.api_key:
         _check_api_key(client, config, guard)
@@ -237,6 +238,35 @@ def create_qbit_client(
         ) from _shown_cause(error)
 
     return client
+
+
+def _send_the_probe_bare(client: Any) -> None:
+    """Send the library's `HEAD`, which tells HTTP from HTTPS, with no
+    `Authorization` header and no cookie, at every hop.
+
+    Set on each session: this one, and those the library builds again.
+    """
+    # Asked of the class: asking the client would call a test double.
+    if not hasattr(type(client), "_trigger_session_initialization"):
+        return
+    reset = client._trigger_session_initialization
+
+    def bare() -> None:
+        reset()
+        session = client._session
+        send = session.send
+
+        # `requests` sends every hop through here, with its headers set.
+        def stripped(request: PreparedRequest, **kwargs: Any) -> Any:
+            if request.method == "HEAD":
+                request.headers.pop("Authorization", None)
+                request.headers.pop("Cookie", None)
+            return send(request, **kwargs)
+
+        session.send = stripped
+
+    client._trigger_session_initialization = bare
+    bare()
 
 
 def _keep_the_session_cookie(client: Any) -> None:
@@ -699,11 +729,11 @@ def _stays_on_the_server(url: str, next_url: str) -> bool:
 class _RedirectGuard:
     """Refuse a redirect off the configured server before it is followed.
 
-    The library's `HEAD`, which tells HTTP from HTTPS, is not followed but
-    not refused either: the library reads a refusal there as a failed
-    connection and changes scheme. A redirect to HTTPS keeps HTTPS for the
-    configured server, and its refusal is kept, to be said if nothing
-    answers there. The request after it is judged like any other.
+    The library's `HEAD`, which tells HTTP from HTTPS, is the exception: it
+    carries nothing (`_send_the_probe_bare`), and the library keeps only the
+    scheme it ends on, for the configured server. So it is followed, but
+    never off HTTPS. Its first refusal is kept, to be said if the connection
+    fails. The requests after it are judged like any other.
 
     One instance per client.
     """
@@ -716,14 +746,22 @@ class _RedirectGuard:
         except _RedirectRefused as refusal:
             if getattr(response.request, "method", None) != "HEAD":
                 raise
-            location = response.headers.pop("Location", "")
-            # The library takes its scheme from the address of this answer.
-            if response.url.startswith("http:") and (
-                location.lower().startswith("https:")
+            self.probe_refusal = self.probe_refusal or refusal
+            if (
+                response.url.startswith("https:")
+                and response.is_redirect
+                and not _leads_to_https(response)
             ):
-                response.url = "https:" + response.url.removeprefix("http:")
-                self.probe_refusal = refusal
+                response.headers.pop("Location")
             return response
+
+
+def _leads_to_https(response: Any) -> bool:
+    """Whether the redirect in `response` can be read and stays on HTTPS."""
+    try:
+        return _next_request_url(response).startswith("https:")
+    except (RequestException, ValueError):
+        return False
 
 
 def _check_redirect(response: Any) -> Any:
