@@ -627,14 +627,16 @@ def test_the_tui_reads_the_instance_named_for_as_long_as_it_runs(
     ],
     ids=["current", "canvas"],
 )
+@pytest.mark.parametrize("started", [_TWO, _DEFAULT_LINES], ids=["two", "one"])
 def test_a_tui_session_keeps_the_instance_it_started_with(
     runner: CliRunner,
     user_file: Path,
     monkeypatch: pytest.MonkeyPatch,
     flags: list[str],
     launcher: str,
+    started: str,
 ) -> None:
-    user_file.write_text(_TWO)
+    user_file.write_text(started)
     asked: list[QbitConfig] = []
     monkeypatch.setattr(
         app_services,
@@ -644,7 +646,7 @@ def test_a_tui_session_keeps_the_instance_it_started_with(
 
     def launch(*, client_factory: Callable[[], object], **_: object) -> None:
         client_factory()
-        user_file.write_text(f"{_TWO}QBIT_DEFAULT_INSTANCE=box\n")
+        user_file.write_text(_BOX_BY_DEFAULT)
         client_factory()
 
     monkeypatch.setattr(launcher, launch)
