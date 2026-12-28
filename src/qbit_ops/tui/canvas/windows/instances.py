@@ -9,7 +9,7 @@ from functools import partial
 
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_ops.connecting import current_connection
-from qbit_ops.tui.canvas.chrome import LOST, Hint, Zone, health
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, LOST, Hint, Zone, health
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, time_left
 from qbit_ops.tui.canvas.frame import Frame, clipped
@@ -195,6 +195,7 @@ class InstanceMenu(_Listing):
         verb = "Open" if self._cursor() == _ENTRY else "Show"
         return (
             Hint("↑↓", "Move"),
+            Hint(BOTH_TABS, "Move"),
             Hint("enter", verb),
             None,
             Hint("o", "Manage"),
@@ -338,11 +339,12 @@ class InstancesWindow(_Listing):
 
     def hints(self) -> Sequence[Hint | None]:
         close = Hint("esc", "Close")
+        moves = (Hint("↑↓", "Move"), Hint(BOTH_TABS, "Move"))
         if self._cursor() == _ENTRY:
             add = Hint("+", "Add")
-            return (Hint("↑↓", "Move"), Hint("enter", "Add"), None, add, close)
+            return (*moves, Hint("enter", "Add"), None, add, close)
         return (
-            Hint("↑↓", "Move"),
+            *moves,
             Hint("enter", "Show"),
             None,
             Hint("e", "Edit"),

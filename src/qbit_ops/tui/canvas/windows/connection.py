@@ -21,6 +21,7 @@ from qbit_ops.connecting import (
     shown_address,
     try_typed,
 )
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint
 from qbit_ops.tui.canvas.frame import Frame, tail_of, width_of
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
@@ -201,6 +202,14 @@ class ConnectWindow(SheetWindow):
         return super().body(frame, x, y, width)
 
     # -- keys ------------------------------------------------------------------
+
+    def hints(self) -> Sequence[Hint | None]:
+        shown = list(super().hints())
+        # `tab` walks the fields as the arrows do.
+        if not self.frozen:
+            at = shown.index(Hint("↑↓", "Move")) + 1
+            shown.insert(at, Hint(BOTH_TABS, "Move"))
+        return shown
 
     def press_key(self, key: str) -> bool:
         super().press_key(key)
