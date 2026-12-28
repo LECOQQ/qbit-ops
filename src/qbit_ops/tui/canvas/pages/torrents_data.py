@@ -11,8 +11,7 @@ from enum import Enum
 from functools import partial
 from typing import NamedTuple
 
-from qbit_core.errors import InvalidInputError
-from qbit_core.features.trackers import normalize_tracker_host
+from qbit_core.features.trackers import tracker_host_or_none
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.query import (
     EXCLUDABLE,
@@ -294,13 +293,12 @@ class Suggestion(NamedTuple):
 
 def host_only(value: str) -> str:
     """A pasted tracker value without what may hold a passkey."""
-    if not any(sign in value for sign in "/?#@"):
+    shown = tracker_host_or_none(value)
+    if shown and not any(sign in value for sign in "/?#@"):
         return value
-    try:
-        return normalize_tracker_host(value)
-    except InvalidInputError:
-        # Kept as a filter that is not understood, never as the address.
-        return "?"
+    # A host that could be a key is left as a filter that is not
+    # understood, as an address that names no host is.
+    return shown or "?"
 
 
 def without_addresses(text: str) -> str:

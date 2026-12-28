@@ -149,6 +149,8 @@ def read_trackers(
             for key, announced in complete.items()
             if announced
             and all(answers.get(host) is False for host in announced)
+            # A tracker with no host here may answer: nothing is said then.
+            and announced_to.get(key, frozenset()).issubset(announced)
         ),
         hosts={
             key: tuple(h for h in known if h in announced_to.get(key, ()))
