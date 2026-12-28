@@ -37,8 +37,8 @@ from requests.adapters import BaseAdapter
 from requests.exceptions import InvalidURL
 from requests.models import Response
 from typer.testing import CliRunner
-import urllib3
 from urllib3.exceptions import LocationValueError, ProtocolError
+from urllib3.util import connection as urllib3_connection
 from urllib3.util import parse_url
 
 from qbit_core.config import HOST_VARIABLE, QbitConfig
@@ -60,8 +60,8 @@ from qbit_core.qbit.client import (
     _blank_login_error,
     _connection_failure,
     _masking_hook,
-    _RedirectRefused,
     _RedirectGuard,
+    _RedirectRefused,
     _refuse_unreadable_answer,
     classify_recoverable_qbit_failure,
     create_qbit_client,
@@ -1666,7 +1666,7 @@ def test_a_server_that_redirects_everything_is_named_by_the_error(
 def default_ports(fakes: _Fakes, monkeypatch: pytest.MonkeyPatch) -> None:
     """Ports 80 and 443 of the loopback lead to `plain_front` and `tls`, so
     an address written without a port names one server under both schemes."""
-    connect = urllib3.util.connection.create_connection
+    connect = urllib3_connection.create_connection
     ports = {80: fakes.plain_front.port, 443: fakes.tls.port}
 
     def mapped(
@@ -1677,7 +1677,7 @@ def default_ports(fakes: _Fakes, monkeypatch: pytest.MonkeyPatch) -> None:
             port = ports.get(port, port)
         return connect((host, port), *args, **kwargs)
 
-    monkeypatch.setattr("urllib3.util.connection.create_connection", mapped)
+    monkeypatch.setattr(urllib3_connection, "create_connection", mapped)
 
 
 def _probe_sent_to_another_https_server(
