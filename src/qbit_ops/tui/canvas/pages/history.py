@@ -88,6 +88,7 @@ class HistoryPage(Page):
         self._seen: tuple[object, ...] = ()
         self._today: date | None = None
         self._report: HistoryReport | None = None
+        self._facts: tuple[Fact, ...] = ()
         self._peak = 0
         #: How many facts each view has, and on which days this one does.
         self._counts: list[int] = []
@@ -97,7 +98,9 @@ class HistoryPage(Page):
 
     # -- what is shown -------------------------------------------------------
 
-    def advance(self, dt: float) -> None:
+    def _read(self) -> None:
+        """Read the facts again once what they come from, or the day, has
+        changed. Only drawing and keys ask: a hidden tab computes nothing."""
         state, today = self.stage.state, _today()
         seen = (state.history, state.changes, state.status)
         if today == self._today and all(map(is_, seen, self._seen)):
@@ -112,10 +115,19 @@ class HistoryPage(Page):
         report = self._report = report_of(history, today)
         library = self.stage.controller.library
         changes = state.changes.value or ()
-        facts = facts_of(report, history.state, changes, library, time.time())
-        kinds = [fact.kind for fact in facts]
+        self._facts = facts_of(
+            report, history.state, changes, library, time.time()
+        )
+        kinds = [fact.kind for fact in self._facts]
         self._counts = [sum(map(kinds.count, view.kinds)) for view in VIEWS]
-        self._shown = shown_facts(facts, self._view)
+        self._filter()
+
+    def _filter(self) -> None:
+        """What the chosen view shows of the facts read."""
+        report = self._report
+        if report is None:
+            return
+        self._shown = shown_facts(self._facts, self._view)
         if self._view:
             self._marks = Counter(fact.day for fact in self._shown)
             self._peak = max(self._marks.values(), default=0)
@@ -184,8 +196,9 @@ class HistoryPage(Page):
     def _show_view(self, number: int) -> None:
         """Another view keeps the day chosen by hand, or takes the nearest
         one before it that has something to show."""
-        self._view, self._today, self._fact = number, None, None
-        self.advance(0)
+        self._view, self._fact = number, None
+        self._read()
+        self._filter()
         today = _today()
         day = self._wanted or today
         if number and self._shown:
@@ -199,7 +212,7 @@ class HistoryPage(Page):
     # -- keys ----------------------------------------------------------------
 
     def press_key(self, key: str) -> bool:
-        self.advance(0)
+        self._read()
         if self._report is None:
             return False
         self._sync()
@@ -227,7 +240,7 @@ class HistoryPage(Page):
         return True
 
     def hints(self) -> Sequence[Hint | None]:
-        self.advance(0)
+        self._read()
         if self._report is None:
             return (Hint("?", "Help"),)
         self._sync()
@@ -247,7 +260,7 @@ class HistoryPage(Page):
     # -- the image -----------------------------------------------------------
 
     def draw(self, frame: Frame) -> list[Zone]:
-        self.advance(0)
+        self._read()
         report = self._report
         if report is None:
             return []

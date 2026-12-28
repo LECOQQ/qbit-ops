@@ -42,6 +42,7 @@ from qbit_ops.changes_store import (
     mark_undone,
     record_and_apply,
 )
+from qbit_ops.tui.canvas.pages import history as history_page
 from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.history_data import (
     Fact,
@@ -491,6 +492,37 @@ def test_an_emptied_library_still_tells_what_happened() -> None:
 
     assert "did not answer for 1 hour" in image
     assert "example-1.iso" in image
+
+
+def test_the_facts_are_read_for_the_tab_shown_and_not_again_for_a_view(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads: list[int] = []
+
+    def counting(*args: Any) -> tuple[Fact, ...]:
+        reads.append(1)
+        return facts_of(*args)
+
+    monkeypatch.setattr(history_page, "facts_of", counting)
+    shell = shell_on(library_client(torrents=[torrent(1)]))
+    state = shell.stage.controller.state
+    state.history = Reading(_events())
+
+    def shown(*keys: str) -> int:
+        for key in keys:
+            shell.press_key(key)
+        wait(shell, 0.2)
+        screen(shell)
+        return len(reads)
+
+    assert shown() == 0
+    assert shown("5") == 1
+    assert shown("tab") == shown("shift+tab") == 1
+    assert shown("tab", "escape") == 1
+    assert shown("1") == 1
+    state.history = Reading(_events())
+    assert shown() == 1
+    assert shown("5") == 2
 
 
 # -- undoing -----------------------------------------------------------------
