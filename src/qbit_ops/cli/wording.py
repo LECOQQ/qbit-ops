@@ -4,6 +4,7 @@ The core names no flag: it hands over a code and data, and this module
 is the one place the command line's vocabulary is put back.
 """
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
@@ -13,13 +14,17 @@ from qbit_core.features.doctor import DoctorCheck, DoctorReport
 from qbit_core.features.explain import ExplanationReport
 from qbit_core.qbit.client import failure_text
 from qbit_ops.command_lines import cli_command
+from qbit_ops.config import instance_host_variable
 
 __all__ = [
     "CONFIRM_REMEDY",
     "cli_message",
+    "in_instance_terms",
     "with_cli_commands",
     "with_cli_remediations",
 ]
+
+_CONNECTION_PREFIX = re.compile(r"QBIT_(?=HOST|USER|PASSWORD|API_KEY)")
 
 _Details = Mapping[str, object]
 
@@ -161,6 +166,13 @@ _REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
 }
 
 
+def in_instance_terms(text: str) -> str:
+    """`text` from the core, naming the connection variables of the instance
+    read and not the default's. A `ConfigError` already does."""
+    prefix = instance_host_variable().removesuffix("HOST")
+    return _CONNECTION_PREFIX.sub(prefix, text)
+
+
 def cli_message(error: BaseException) -> str:
     """Return `error`'s text in the CLI's terms.
 
@@ -168,7 +180,7 @@ def cli_message(error: BaseException) -> str:
     """
     code = getattr(error, "code", None)
     if not isinstance(code, RefusalCode):
-        return failure_text(error)
+        return in_instance_terms(failure_text(error))
     return _REFUSALS[code](getattr(error, "details", {}))
 
 
@@ -213,6 +225,19 @@ def _with_cli_remediation(check: DoctorCheck) -> DoctorCheck:
     return replace(check, remediation=_REMEDIATIONS[check.code])
 
 
+def _of_instance(check: DoctorCheck) -> DoctorCheck:
+    def said(text: str | None) -> str | None:
+        return None if text is None else in_instance_terms(text)
+
+    return replace(
+        check,
+        message=in_instance_terms(check.message),
+        remediation=said(check.remediation),
+        # The detail of CFG001 is a `ConfigError`.
+        detail=check.detail if check.code == "CFG001" else said(check.detail),
+    )
+
+
 def with_cli_remediations(
     report: DoctorReport, *, explained: str | None = None
 ) -> DoctorReport:
@@ -222,7 +247,9 @@ def with_cli_remediations(
     unset is not the whole story. It is then the remediation of CFG001, the
     table showing no detail and `init` having nothing to add.
     """
-    checks = tuple(map(_with_cli_remediation, report.checks))
+    checks = tuple(
+        _of_instance(_with_cli_remediation(check)) for check in report.checks
+    )
     if explained is not None:
         checks = tuple(
             (

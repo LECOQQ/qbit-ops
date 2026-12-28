@@ -324,6 +324,23 @@ async def test_the_form_says_why_the_credentials_of_a_file_are_left_out(
             assert value not in status
 
 
+async def test_the_export_that_outranks_a_named_instance_is_named(
+    isolated_target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    isolated_target.parent.mkdir(parents=True)
+    isolated_target.write_text('QBIT_INSTANCES="box"\n', encoding="utf-8")
+    monkeypatch.setenv("QBIT_BOX_HOST", "http://shell.example:8080")
+    app = _app(needs_setup=True)
+
+    async with app.run_test() as pilot:
+        await _settle(app, pilot)
+        await _fill_form(app, pilot)
+        await _press_save(app, pilot)
+
+        status = str(_form(app).query_one("#setup-status", Static).content)
+        assert "QBIT_BOX_HOST" in status
+
+
 async def test_escape_does_not_dismiss_the_form(isolated_target: Path) -> None:
     app = _app(needs_setup=True)
 

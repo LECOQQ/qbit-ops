@@ -80,6 +80,7 @@ from qbit_ops.config import (
     describe_connection_config_source,
     forget_failed_password_commands,
     get_user_env_file,
+    instance_host_variable,
     keep_other_lines,
     load_qbit_config,
     settings_for_a_try,
@@ -2114,8 +2115,8 @@ class QbitOpsTuiApp(SafeTraceApp):
         # launch too.
         if shell_host_contradicts(config.host):
             screen.show_message(
-                f"{HOST_VARIABLE} is exported by this shell and names another "
-                "instance. Unset it, then start qbit-ops again."
+                f"{instance_host_variable()} is exported by this shell and "
+                "names another instance. Unset it, then start qbit-ops again."
             )
             return
 
