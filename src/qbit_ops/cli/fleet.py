@@ -375,7 +375,6 @@ def _run_batch(
 
 
 def _plan(batch: _Batch, name: str, plan_one: Callable[[], None]) -> None:
-    before = len(batch.steps)
     with _one_of_several(name):
         error_boundary.last_app_error = None
         try:
@@ -386,7 +385,6 @@ def _plan(batch: _Batch, name: str, plan_one: Callable[[], None]) -> None:
             if batch.stopped or _for_every_instance():
                 raise
             # It receives nothing, even if it answers before the apply.
-            del batch.steps[before:]
             batch.failed.append(name)
 
 
