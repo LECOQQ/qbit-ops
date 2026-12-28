@@ -105,6 +105,12 @@ _SHOWN_NAMES = frozenset(
         "NETRC",
     }
 )
+# A line that says which instances there are, or starts as one.
+_LIST_LINE = re.compile(
+    rf"\s*(?:export\s+)?'?(?:{INSTANCES_VARIABLE}|{DEFAULT_INSTANCE_VARIABLE})"
+    r"(?![\w.-])",
+    re.IGNORECASE,
+)
 # The TLS and proxy settings among them: one for every instance.
 _SHARED_SETTINGS = tuple(sorted(_SHOWN_NAMES - set(_PROJECT_READ) - {"NETRC"}))
 
@@ -691,8 +697,31 @@ def _trusted_listing() -> dict[str, str | None]:
     skipped = os.environ.get(APP_ENV_FILE_VARIABLE) and _dotenv_off()
     with _readable(path):
         there = not skipped and _file_mode(path)
-        written = _read_env_file(path)[0] if there else {}
+        written, text = _read_env_file(path) if there else ({}, "")
+    _refuse_unread_list(path, text)
     return _listing(written)
+
+
+def _unread_list_line(text: str) -> int:
+    """The number of the first line of `text` that would say which instances
+    there are and that `dotenv` cannot read, 0 when there is none."""
+    for binding in parse_stream(StringIO(text)):
+        if binding.error:
+            lines = binding.original.string.split("\n")
+            for number, line in enumerate(lines, binding.original.line):
+                if _LIST_LINE.match(line):
+                    return number
+    return 0
+
+
+def _refuse_unread_list(path: Path, text: str) -> None:
+    """Never read a file as if it listed nothing when its list is unread: a
+    command would go to another instance. The line is not quoted."""
+    if line := _unread_list_line(text):
+        raise ConfigError(
+            f"Line {line} of {path} says which instances there are and cannot "
+            "be read: fix or remove it."
+        )
 
 
 @_one_pass()
@@ -1295,6 +1324,7 @@ def _read_files() -> _Files:
             if _dotenv_off()
             else _read_env_file(env_file, override=False)
         )
+        _refuse_unread_list(env_file, text)
         there = _file_mode(env_file) != 0
         return _Files(
             [(env_file, values, text)], values, there, None, None, True
@@ -1312,6 +1342,7 @@ def _read_files() -> _Files:
         if env_file == user_env_file:
             trusted_read = True
             values, text = _read_env_file(env_file)
+            _refuse_unread_list(env_file, text)
             trusted = values
         else:
             project_file = env_file
@@ -1634,10 +1665,16 @@ def settings_for_a_try(host: str) -> Iterator[None]:
 
 
 def _instance_read(
-    values: dict[str, str | None],
+    values: dict[str, str | None], text: str
 ) -> tuple[InstanceVariables, bool]:
     """The variables of the instance a file with `values` is read as, and
-    whether it holds several. Raises when its list cannot be read."""
+    whether it holds several. Raises when its list cannot be read, or a
+    line of `text` that would give it."""
+    if line := _unread_list_line(text):
+        raise ConfigError(
+            f"Line {line}, which says which instances there are, cannot be "
+            "read."
+        )
     listing = _listing(values)
     _, names = _chosen(listing)
     several = names.host != HOST_VARIABLE or bool(declared_instances(listing))
@@ -1653,7 +1690,7 @@ def check_instance_list(path: Path, text: str, host: str | None = None) -> None:
         ((b.key, b.value) for b in bindings if b.key is not None), True
     )
     try:
-        names, several = _instance_read(values)
+        names, several = _instance_read(values, text)
     except (ConfigError, InvalidInputError) as error:
         raise ConfigError(f"{error} Fix {path} first.") from None
     if several:
@@ -1726,7 +1763,7 @@ def keep_other_lines(
         ((b.key, b.value) for b in bindings if b.key is not None), True
     )
     try:
-        names, several = _instance_read(values)
+        names, several = _instance_read(values, existing)
         if several:
             _refuse_shared_references(existing, values, names, host)
     except (ConfigError, InvalidInputError) as error:
