@@ -35,7 +35,7 @@ from qbit_core.features.undo import (
     is_recordable_tracker,
     keep_applied,
     shown_name,
-    with_removal,
+    with_outcome,
 )
 from qbit_core.instances import validate_instance_name
 from qbit_core.qbit.client import went_unanswered
@@ -188,8 +188,9 @@ def record_and_apply(
         _settle(client, entry, warn)
     else:
         assert entry.record is not None
-        # A removal judges shared files again as it applies.
-        record = with_removal(entry.record, applied)
+        # A removal judges shared files again as it applies, and an import
+        # says only then how its torrents went in.
+        record = with_outcome(entry.record, applied)
         _close_entry(replace(entry, state="applied", record=record), warn)
     return True
 
@@ -386,6 +387,10 @@ def _dumps(entry: JournalEntry, record: ChangeRecord) -> str:
         payload["freed_bytes"] = record.freed_bytes
     if record.shared:
         payload["shared"] = record.shared
+    if record.size_bytes is not None:
+        payload["size_bytes"] = record.size_bytes
+    if record.stopped:
+        payload["stopped"] = True
     return json.dumps(payload, separators=(",", ":")) + "\n"
 
 
@@ -459,6 +464,8 @@ def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
         files=_files_said(found.get("files", "")),
         freed_bytes=_size(found.get("freed_bytes")),
         shared=_counted(found.get("shared", 0)),
+        size_bytes=_size(found.get("size_bytes")),
+        stopped=_flag(found.get("stopped", False)),
     )
     return replace(
         unreadable,
@@ -485,6 +492,11 @@ def _size(found: Any) -> int | None:
 def _counted(found: Any) -> int:
     _expect(type(found) is int and 0 <= found <= _MAX_COUNT)
     return int(found)
+
+
+def _flag(found: Any) -> bool:
+    _expect(type(found) is bool)
+    return bool(found)
 
 
 def _instance_name(found: Any) -> str:

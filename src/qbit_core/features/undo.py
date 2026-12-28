@@ -44,7 +44,7 @@ __all__ = [
     "keep_applied",
     "plan_undo",
     "shown_name",
-    "with_removal",
+    "with_outcome",
 ]
 
 ValueKind = Literal[
@@ -121,7 +121,9 @@ class ChangeRecord:
 
     For a removal, `files` is `"deleted"` or `"kept"`, `freed_bytes` the
     size the preview said it frees and `shared` how many torrents keep
-    files others use; `""`, `None` and `0` when nothing says.
+    files others use. For an import, `size_bytes` is the size of its
+    torrents and `stopped` says they were added stopped. Each is `""`,
+    `None`, `0` or `False` when nothing says.
     """
 
     action: str
@@ -131,6 +133,8 @@ class ChangeRecord:
     files: str = ""
     freed_bytes: int | None = None
     shared: int = 0
+    size_bytes: int | None = None
+    stopped: bool = False
 
 
 @dataclass(frozen=True)
@@ -468,7 +472,7 @@ def describe_change(
     record = recorder.record(
         action, (*notes, *_creation_notes(operation, plan))
     )
-    return with_removal(record, plan)
+    return with_outcome(record, plan)
 
 
 def _creation_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
@@ -652,21 +656,42 @@ def keep_applied(client: Any, record: ChangeRecord) -> ChangeRecord | None:
         record,
         torrents=tuple(kept),
         count=len(kept) if record.torrents else record.count,
-        # Nothing says what a removal cut short did to the files.
+        # Said of the whole change, not of the part that went.
         files="",
         freed_bytes=None,
         shared=0,
+        size_bytes=None,
+        stopped=False,
     )
 
 
-def with_removal(record: ChangeRecord, plan: object) -> ChangeRecord:
-    """`record` with what `plan`, previewed or applied, does with the
-    files of the torrents it removes. Unchanged for any other change."""
+def with_outcome(record: ChangeRecord, outcome: object) -> ChangeRecord:
+    """`record` with what a plan, or what applying it returned, says of a
+    removal or an import. Unchanged for anything else."""
+    match record.action:
+        case MutationOperation.TORRENTS_DELETE.value:
+            return _with_removal(record, outcome)
+        case MutationOperation.TORRENTS_IMPORT.value:
+            return _with_import(record, outcome)
+    return record
+
+
+def _with_import(record: ChangeRecord, outcome: object) -> ChangeRecord:
+    ready = getattr(outcome, "ready", None)
+    if ready is not None:
+        sizes = [candidate.size for candidate in ready]
+        # One unknown size leaves the total unknown, never counted as none.
+        total = None if None in sizes else sum(sizes)
+        if total is not None and total < 2**63:
+            record = replace(record, size_bytes=total)
+    if getattr(outcome, "paused", False):
+        record = replace(record, stopped=True)
+    return record
+
+
+def _with_removal(record: ChangeRecord, plan: object) -> ChangeRecord:
     delete_files = getattr(plan, "delete_files", None)
-    if (
-        record.action != MutationOperation.TORRENTS_DELETE.value
-        or delete_files is None
-    ):
+    if delete_files is None:
         return record
     if not delete_files:
         return replace(record, files="kept")

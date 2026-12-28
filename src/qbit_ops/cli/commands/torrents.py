@@ -2807,7 +2807,7 @@ def import_torrents(
 
     result: TorrentImportResult | None = None
 
-    def _apply() -> None:
+    def _apply() -> object:
         nonlocal result
         result = apply_torrent_import(
             client,
@@ -2817,6 +2817,7 @@ def import_torrents(
             tags=tags,
             paused=not start,
         )
+        return result
 
     applied = run_mutation(
         operation=MutationOperation.TORRENTS_IMPORT,

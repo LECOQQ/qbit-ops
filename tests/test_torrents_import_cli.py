@@ -10,6 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.shared.bencode import decode_torrent
+from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from tests.integration._bencode import bencode
@@ -40,6 +41,31 @@ def _torrents_add_calls(client: FakeQbitClient) -> list[dict[str, Any]]:
 
 
 # --- dry-run is the default, and never mutates ---------------------------
+
+
+@pytest.mark.parametrize("start", [False, True])
+def test_import_journals_the_size_and_whether_it_waits(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    start: bool,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    path = _write_torrent(tmp_path, "sample")
+    configure_qbit_backend(client=FakeQbitClient())
+
+    arguments = ["torrents", "import", str(path), "--no-dry-run", "--yes"]
+    result = runner.invoke(app, [*arguments, *(["--start"] * start)])
+
+    assert result.exit_code == ExitCode.SUCCESS
+    [entry] = read_journal()
+    assert entry.record is not None
+    info = decode_torrent(path.read_bytes()).root[b"info"]
+    assert (entry.record.size_bytes, entry.record.stopped) == (
+        info[b"length"],
+        not start,
+    )
 
 
 def test_import_defaults_to_dry_run_and_performs_no_mutation(

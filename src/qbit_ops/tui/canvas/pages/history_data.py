@@ -428,11 +428,18 @@ def _change(entry: JournalEntry, library: _Library) -> Fact | None:
             value = plural(record.count, "torrent")
     figures = _figures(record)
     removed = operation is MutationOperation.TORRENTS_DELETE
-    # A removal that was not seen through says nothing about the files.
-    if removed and entry.state == "applied":
-        more, value, files = _removal(record)
-        text += more
-        figures += files
+    # A change that was not seen through says nothing of the whole.
+    if entry.state == "applied":
+        if removed:
+            more, value, files = _removal(record)
+            text += more
+            figures += files
+        if operation is MutationOperation.TORRENTS_IMPORT:
+            if record.stopped:
+                text += ", stopped"
+            if record.size_bytes is not None:
+                value = amount(record.size_bytes)
+                figures += (("Size", value),)
     if entry.undone_at is not None:
         value = "partly undone" if record.kept else "undone"
     there = next(
