@@ -44,6 +44,8 @@ _CELLS_ALONE = 4
 #: A folder has its part of the whole disk from this many cells.
 _CELLS_FOLDER = 40
 _LABEL_WIDTH = 24
+#: A word this short is never cut in two.
+_PLAIN_WORD = 14
 #: The key of the block of the small ones: no hash holds a null.
 _REST = "\0"
 
@@ -379,31 +381,58 @@ def shared_starts(names: Sequence[str]) -> dict[str, str]:
     return found
 
 
+def _first_cells(text: str, cells: int) -> tuple[str, bool]:
+    """The start of `text` that takes `cells`, without what no cell shows, and
+    whether more follows."""
+    kept = []
+    for character in text:
+        size = width_of(character)
+        if size > cells:
+            return "".join(kept), True
+        if size:
+            kept.append(character)
+            cells -= size
+    return "".join(kept), False
+
+
 def wrapped(name: str, width: int, lines: int) -> list[str]:
     """`name` on at most `lines` lines of `width` cells, cut at spaces, dots,
     dashes and underscores; `…` says some is missing."""
     if width < 2 or lines < 1:
         return ["…"]
-    rows = [""]
-    for part in re.findall(r"[^ ._-]+[._-]* ?|[._-]+ ?", name):
+    # A name from the server has no length limit: only what the lines can
+    # hold is worked on, each character a fixed number of times.
+    # One line more, for the end of a long word, which goes down whole.
+    held, more = _first_cells(name, (lines + 1) * (width + 1) + _PLAIN_WORD)
+    parts = re.findall(r"[^ ._-]+[._-]* ?|[._-]+ ?", held)
+    # The cut may leave half a word, past anything the lines hold.
+    if more and len(parts) > 1 and width_of(parts[-1].rstrip()) <= _PLAIN_WORD:
+        parts.pop()
+    rows, used = [""], 0
+    for part in parts:
+        size, start = width_of(part.rstrip()), 0
         # A plain word is not cut: the name does not fit in so narrow a box.
-        if width < width_of(part.rstrip()) <= 14:
+        if width < size <= _PLAIN_WORD:
             return ["…"]
-        for character in part.rstrip():
-            if width_of(part.rstrip()) <= width:
-                break
-            if width_of(rows[-1] + character) > width:
+        while size > width:
+            cell = width_of(part[start])
+            if used + cell > width:
                 rows.append("")
-            rows[-1] += character
-            part = part[1:]
-        if width_of((rows[-1] + part).rstrip()) > width:
+                used = 0
+            rows[-1] += part[start]
+            used, size, start = used + cell, size - cell, start + 1
+        part = part[start:]
+        if used + width_of(part.rstrip()) > width:
             rows.append("")
+            used = 0
         rows[-1] += part
+        used += width_of(part)
     rows = [row.rstrip() for row in rows if row.strip()] or [""]
-    if len(rows) <= lines:
+    if len(rows) <= lines and not more:
         return rows
-    last = clipped(rows[lines - 1] + "……", width)
-    return [*rows[: lines - 1], last if last.endswith("…") else f"{last}…"]
+    kept = rows[:lines]
+    last = clipped(kept[-1] + "……", width)
+    return [*kept[:-1], last if last.endswith("…") else f"{last}…"]
 
 
 # -- the frame of the torrent ------------------------------------------------

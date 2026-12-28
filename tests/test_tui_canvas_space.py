@@ -12,6 +12,7 @@ import pytest
 
 from qbit_core.features.space import build_space_usage
 from qbit_core.shared.torrent_states import build_torrent_snapshot
+from qbit_ops.tui.canvas import frame as frame_module
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
@@ -23,6 +24,7 @@ from qbit_ops.tui.canvas.pages.space_data import (
     kind_of,
     neighbour,
     plan,
+    wrapped,
 )
 from qbit_ops.tui.canvas.pages.torrents_data import Mood, condition
 from qbit_ops.tui.canvas.palettes import PALETTES
@@ -544,6 +546,56 @@ def test_no_torrent_of_unknown_size_leaves_the_whole_disk() -> None:
             if torrent.on_disk is None
         }
         assert unsized <= shown, trial
+
+
+def _measured_characters(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every character the canvas asks the width of, as it asks."""
+    asked: list[str] = []
+    size = frame_module.get_character_cell_size
+
+    def counting(character: str) -> int:
+        asked.append(character)
+        return size(character)
+
+    monkeypatch.setattr(frame_module, "get_character_cell_size", counting)
+    return asked
+
+
+_LONG_NAMES = {
+    "one word": "x" * 3000,
+    "short words": "ab." * 1000,
+    "wide letters": "漢" * 3000,
+    "letters no cell shows": "a" + "\u0301" * 3000,
+    "spaces and marks": "- _ . " * 500,
+}
+
+
+@pytest.mark.parametrize("name", _LONG_NAMES.values(), ids=_LONG_NAMES)
+def test_wrapping_a_name_works_as_much_as_its_place(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _measured_characters(monkeypatch)
+
+    rows = wrapped(name, 20, 4)
+
+    # One look at the name, then a few at what its four lines can hold.
+    assert len(asked) <= len(name) + 1000
+    assert len(rows) <= 4
+    assert all(width_of(row) <= 20 for row in rows)
+
+
+def test_a_long_name_costs_an_image_a_few_reads_of_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "x" * 2000
+    held = {**_held(1, 600), "name": name}
+    shell = _space(library_client(torrents=[held]))
+    asked = _measured_characters(monkeypatch)
+
+    said = shell.draw(120, 36).text()
+
+    assert len(asked) <= 40 * len(name)
+    assert "xxxx…" in said
 
 
 @pytest.mark.parametrize("size", SIZES)
