@@ -34,6 +34,7 @@ from qbit_core.features.explain import (
     build_torrent_explanation,
     read_queue_preferences,
 )
+from qbit_core.features.history import RecordedHistory, library_reading
 from qbit_core.features.peers import (
     PeerTraffic,
     TorrentTraffic,
@@ -41,10 +42,18 @@ from qbit_core.features.peers import (
     read_torrent_traffic,
     torrents_worth_reading,
 )
+from qbit_core.features.space import (
+    DiskFreeSpace,
+    SpaceUsage,
+    build_space_usage,
+    read_free_space,
+)
 from qbit_core.features.status import (
+    EngineLoad,
     InstanceStats,
     StatusSnapshot,
     TransferRates,
+    read_engine_load,
     read_transfer_rates,
 )
 from qbit_core.features.torrents import (
@@ -94,9 +103,30 @@ from qbit_ops.app_services import (
     collect_tui_refresh,
     create_qbit_client,
 )
-from qbit_ops.changes_store import record_and_apply
+from qbit_ops.changes_store import (
+    JournalEntry,
+    instance_key,
+    record_and_apply,
+)
 from qbit_ops.config import ConfigError, describe_config_error
+from qbit_ops.history_store import (
+    HistoryFileError,
+    HistoryRecorder,
+    HistoryWrite,
+    chosen_keep_history,
+    history_path,
+    load_history,
+    recorder_for,
+)
+from qbit_ops.tui.data import (
+    Reading,
+    TrackerReading,
+    read_changes,
+    read_failure,
+    read_trackers,
+)
 from qbit_ops.tui.state_colours import CAUTION, FAILURE
+from qbit_ops.tui_preferences import misread_history_choices
 
 TuiBulkAction = Literal[
     "pause",
@@ -661,6 +691,23 @@ class TuiState:
     torrent currently carries -- read once per connection
     (`TuiController.collect_instance_lists`), again after our own
     category-creating/tag-adding mutations, never by a TTL."""
+    history: Reading[RecordedHistory] = Reading()
+    history_write: HistoryWrite | None = None
+    """What became of the last write of the history file."""
+    history_recording: bool | None = None
+    """`False` when "Keep History" is off."""
+    history_misread: tuple[str, ...] = ()
+    """The history settings that are not understood."""
+    changes: Reading[tuple[JournalEntry, ...]] = Reading()
+    """The changes `undo` knows for this instance, newest first."""
+    journal_failure: str | None = None
+    """Why the last change is not in the undo journal, if it is not."""
+    trackers: Reading[TrackerReading] = Reading()
+    space: Reading[SpaceUsage] = Reading()
+    """The library by save path and category."""
+    free_space: Reading[tuple[DiskFreeSpace, ...]] = Reading()
+    load: EngineLoad | None = None
+    """What waits on the trackers and the disks, from the last refresh."""
 
     def focused_torrent(self) -> TorrentSnapshot | None:
         """Look up the focused torrent's live fields from `visible`.
@@ -745,9 +792,14 @@ class TuiController:
         # Set by a mutation, under `_remote_lock`: a limit change reaches
         # no delta at once, so the next refresh reads the library again.
         self._reread_library = False
-        # Why the last change is not in the undo journal, if it is not.
-        self.journal_failure: str | None = None
         self.state = TuiState()
+        # The recorder is not thread-safe: one write or close at a time.
+        self._history_lock = threading.Lock()
+        self._recorder: HistoryRecorder | None = None
+        # What the last tracker read says, for the next history reading.
+        self._tracker_facts: (
+            tuple[Mapping[str, bool], frozenset[str] | None] | None
+        ) = None
 
     def reset_connection(self, host: str | None) -> None:
         """Point the controller at a freshly (re)configured instance.
@@ -792,6 +844,18 @@ class TuiController:
         self.state.focused_tracker_fetch_failed = False
         self.state.peer_traffic = None
         self.state.peers_unread = False
+        self.state.history = Reading()
+        self.state.history_write = None
+        self.state.history_recording = None
+        self.state.history_misread = ()
+        self.state.changes = Reading()
+        self.state.journal_failure = None
+        self.state.trackers = Reading()
+        self.state.space = Reading()
+        self.state.free_space = Reading()
+        self.state.load = None
+        self._recorder = None
+        self._tracker_facts = None
         if self.state.connection is not ConnectionState.HALTED:
             self.state.connection = ConnectionState.CONNECTING
             self.state.stale = self.state.status is not None
@@ -989,6 +1053,9 @@ class TuiController:
         self.state.stale = False
         self.state.last_error = None
         self.state.last_successful_refresh = result.status.generated_at
+        self.state.load = read_engine_load(
+            result.cache.library.server.server_state
+        )
         self._recompute_visible()
         self._reconcile_focus()
         self.reconcile_selection()
@@ -1078,6 +1145,184 @@ class TuiController:
         """Forget the last countries: their rates are not the current ones.
         UI thread only."""
         self.state.peer_traffic, self.state.peers_unread = None, True
+
+    # -- what the canvas reads besides the library ----------------------------
+    #
+    # Each `collect_*` is blocking and safe on a worker thread; its result
+    # goes to the `apply_*` of the same name, its failure to
+    # `apply_read_failure`, both on the UI thread. None of them logs in.
+
+    def may_read_data(self) -> bool:
+        """Whether a session is open, not refused, and listed the library
+        on screen."""
+        return (
+            self.has_client()
+            and self._current_refusal is None
+            and self._listed_client_identity == self._client_identity
+        )
+
+    def collect_trackers(
+        self, still_wanted: Callable[[], bool] = lambda: True
+    ) -> TrackerReading | None:
+        """Every torrent's trackers, each call on its own so that a refresh
+        or a sample goes out between two. `None` once `still_wanted` says
+        no, and no call starts after that."""
+        controller = self
+
+        def wanted() -> bool:
+            return controller.may_read_data() and still_wanted()
+
+        class Reader:
+            def torrents_info(self, **kwargs: Any) -> list[Any]:
+                with controller._remote_operation(wanted) as client:
+                    return list(client.torrents_info(**kwargs))
+
+            def torrents_trackers(self, torrent_hash: str) -> list[Any]:
+                with controller._remote_operation(wanted) as client:
+                    return list(client.torrents_trackers(torrent_hash))
+
+        try:
+            reading = read_trackers(Reader())
+        except _AbandonedReadError:
+            return None
+        # A lookup abandoned halfway is counted as a failure: that report
+        # is nobody's.
+        return reading if wanted() else None
+
+    def apply_trackers(self, reading: TrackerReading | None) -> None:
+        if reading is None:
+            return
+        self.state.trackers = Reading(reading)
+        self._tracker_facts = (
+            reading.answers,
+            None if reading.partial else reading.unregistered,
+        )
+
+    def collect_free_space(
+        self, still_wanted: Callable[[], bool] = lambda: True
+    ) -> tuple[DiskFreeSpace, ...] | None:
+        """The free space of each save path, as `status` reads it."""
+        torrents = self._raw_torrents
+        api_version = self._refresh_cache.api_version
+        stats = self.state.instance_stats
+        try:
+            with self._remote_operation(
+                lambda: self.may_read_data() and still_wanted()
+            ) as client:
+                return read_free_space(
+                    client,
+                    torrents,
+                    api_version=api_version,
+                    default_path_free=(
+                        None if stats is None else stats.free_space_bytes
+                    ),
+                )
+        except _AbandonedReadError:
+            return None
+
+    def apply_free_space(self, disks: tuple[DiskFreeSpace, ...] | None) -> None:
+        if disks is not None:
+            self.state.free_space = Reading(disks)
+
+    def collect_space(self) -> SpaceUsage:
+        """The listing on screen by save path: no API call."""
+        return build_space_usage(self._raw_torrents)
+
+    def apply_space(self, usage: SpaceUsage) -> None:
+        self.state.space = Reading(usage)
+
+    def collect_changes(self) -> tuple[JournalEntry, ...] | None:
+        """The undo journal of this instance: no API call."""
+        client = self._client
+        if client is None:
+            return None
+        return read_changes(instance_key(client))
+
+    def apply_changes(self, entries: tuple[JournalEntry, ...] | None) -> None:
+        if entries is not None:
+            self.state.changes = Reading(entries)
+
+    def collect_history(
+        self,
+    ) -> tuple[Reading[RecordedHistory], bool, tuple[str, ...]]:
+        """The history file as it is, whether it is being recorded, and the
+        settings that are not understood: no API call."""
+        history: Reading[RecordedHistory] = Reading()
+        if self._host is not None:
+            try:
+                history = Reading(load_history(history_path(self._host)))
+            except HistoryFileError as error:
+                history = history.failed(read_failure(error))
+        return (
+            history,
+            chosen_keep_history() != "off",
+            misread_history_choices(),
+        )
+
+    def apply_history(
+        self,
+        read: tuple[Reading[RecordedHistory], bool, tuple[str, ...]],
+    ) -> None:
+        history, recording, misread = read
+        # A write may have landed first, with a newer history.
+        if self.state.history.value is None:
+            self.state.history = history
+        self.state.history_recording = recording
+        self.state.history_misread = misread
+
+    def history_job(
+        self, result: TuiRefreshResult | None = None
+    ) -> Callable[[], tuple[HistoryWrite | None, RecordedHistory | None]]:
+        """Show the recorder one reading, on a worker thread: the listing of
+        `result`, or an instance that did not answer for `None`."""
+        at = datetime.now(UTC) if result is None else result.status.generated_at
+        facts = None
+        if result is not None:
+            facts, self._tracker_facts = self._tracker_facts, None
+
+        def record() -> tuple[HistoryWrite | None, RecordedHistory | None]:
+            answers, unregistered = facts if facts else ({}, None)
+            reading = library_reading(
+                None if result is None else result.raw_torrents,
+                at=at,
+                tracker_answers=answers,
+                snapshots=None if result is None else result.snapshots,
+            )
+            if unregistered is not None:
+                reading = replace(reading, unregistered=unregistered)
+            with self._history_lock:
+                if self._recorder is None:
+                    assert self._host is not None
+                    self._recorder = recorder_for(self._host)
+                self._recorder.observe(reading)
+                return self._recorder.outcome, self._recorder.history
+
+        return record
+
+    @property
+    def records_history(self) -> bool:
+        """Whether there is an address to keep a history for."""
+        return self._host is not None
+
+    def apply_recorded(
+        self,
+        written: tuple[HistoryWrite | None, RecordedHistory | None],
+    ) -> None:
+        outcome, history = written
+        self.state.history_write = outcome
+        if history is not None:
+            self.state.history = Reading(history)
+
+    def close_history(self) -> None:
+        """Write what the recorder still holds. Worker threads only."""
+        with self._history_lock:
+            if self._recorder is not None:
+                self._recorder.close()
+
+    def apply_read_failure(self, name: str, error: Exception) -> None:
+        """Say why the `name` of the state could not be read."""
+        reading: Reading[Any] = getattr(self.state, name)
+        setattr(self.state, name, reading.failed(read_failure(error)))
 
     def open_rate_slot(self) -> int:
         """Advance the graph one second. UI-thread only, zero API calls.
@@ -1443,7 +1688,7 @@ class TuiController:
                 return False
             # Set first: a call failing halfway has still changed things.
             self._reread_library = True
-            self.journal_failure = None
+            self.state.journal_failure = None
             record_and_apply(
                 client,
                 MutationOperation(f"torrents_{plan.action}"),
@@ -1454,7 +1699,12 @@ class TuiController:
             return True
 
     def _keep_journal_failure(self, message: str) -> None:
-        self.journal_failure = message
+        self.state.journal_failure = message
+
+    @property
+    def journal_failure(self) -> str | None:
+        """`state.journal_failure`."""
+        return self.state.journal_failure
 
     # -- focused torrent / tracker details ----------------------------------
 
