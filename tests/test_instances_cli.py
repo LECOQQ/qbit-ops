@@ -5,18 +5,23 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import defaultdict
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_core.features.history import library_reading
-from qbit_ops import app_services
-from qbit_ops.changes_store import read_journal
+from qbit_core.features.undo import irreversible_reason
+from qbit_core.shared.execution import MutationOperation
+from qbit_ops import app_services, changes_store
+from qbit_ops.changes_store import NOT_RECORDED, read_journal
+from qbit_ops.cli import fleet
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.config import _forget_project_env_history
@@ -725,3 +730,549 @@ def test_two_names_for_one_address_count_their_history_once(
     assert main["report"]["sent_bytes"] == 700
     assert box["report"] == {"same_history_as": "main"}
     assert "same address as main" in result.stderr
+
+
+_DELETE = ["torrents", "delete", "--category", "linux"]
+
+
+def _answering(
+    monkeypatch: pytest.MonkeyPatch, *, yes: bool = False
+) -> list[str]:
+    """Be at a terminal and answer each question; return what was asked."""
+    make_interactive(monkeypatch)
+    asked: list[str] = []
+
+    def answer(prompt: str) -> bool:
+        asked.append(prompt)
+        return yes
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.confirm", answer)
+    return asked
+
+
+@pytest.mark.parametrize("instances", ["main", "all"])
+@pytest.mark.parametrize("output", [["--format", "json"], []])
+def test_a_declined_question_stays_off_stdout(
+    runner: CliRunner,
+    servers: _Servers,
+    monkeypatch: pytest.MonkeyPatch,
+    instances: str,
+    output: list[str],
+) -> None:
+    asked = _answering(monkeypatch)
+
+    result = runner.invoke(
+        app, [*_DELETE, "--instance", instances, "--no-dry-run", *output]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert len(asked) == 1
+    assert "?" not in result.stdout
+    if output:
+        assert result.stdout == ""
+    assert servers.main.deleted_hashes == [] == servers.box.deleted_hashes
+
+
+def test_an_accepted_question_leaves_one_json_document(
+    runner: CliRunner, servers: _Servers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _answering(monkeypatch, yes=True)
+
+    result = runner.invoke(
+        app,
+        [*_DELETE, "--instance", "all", "--no-dry-run", "--format", "json"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    told = json.loads(result.stdout)["instances"]
+    assert [(one["instance"], one["applied"]) for one in told] == [
+        ("main", True),
+        ("box", True),
+    ]
+    assert servers.main.deleted_hashes == [([_SHARED], False)]
+
+
+def test_the_one_question_says_what_is_definitive(
+    runner: CliRunner, servers: _Servers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _answering(monkeypatch)
+    for server in (servers.main, servers.box):
+        server.trackers_by_hash = {
+            _SHARED: [{"url": "https://tracker.example/announce?passkey=old"}]
+        }
+    every = ["--instance", "all", "--no-dry-run"]
+
+    runner.invoke(app, [*_DELETE, *every])
+    runner.invoke(app, [*_DELETE, "--with-data", *every])
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.prompt_secret",
+        lambda _: "UNMISTAKABLE-NEW-KEY",
+    )
+    runner.invoke(
+        app,
+        ["trackers", "replace-passkey", *every]
+        + ["--tracker", "https://tracker.example/announce?passkey={passkey}"],
+    )
+
+    kept, with_data, rotation = asked
+    deletion = irreversible_reason(MutationOperation.TORRENTS_DELETE)
+    assert deletion and deletion in kept and deletion in with_data
+    assert kept != with_data
+    rotated = irreversible_reason(MutationOperation.TRACKERS_REPLACE_PASSKEY)
+    assert rotated and rotated in rotation
+    for prompt in asked:
+        assert "main (1 torrent), box (1 torrent)" in prompt
+
+
+@pytest.mark.parametrize("output", [["--format", "json"], []])
+def test_declining_after_a_silent_instance_is_a_failure(
+    runner: CliRunner,
+    servers: _Servers,
+    monkeypatch: pytest.MonkeyPatch,
+    output: list[str],
+) -> None:
+    asked = _answering(monkeypatch)
+    servers.muted.add("http://box:2")
+
+    result = runner.invoke(
+        app, [*_DELETE, "--instance", "all", "--no-dry-run", *output]
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert len(asked) == 1 and "box" in asked[0]
+    if output:
+        assert result.stdout == ""
+    assert servers.main.deleted_hashes == []
+
+
+@pytest.mark.parametrize("answered", [["--yes"], []])
+def test_a_failed_apply_leaves_one_json_document(
+    runner: CliRunner,
+    servers: _Servers,
+    monkeypatch: pytest.MonkeyPatch,
+    answered: list[str],
+) -> None:
+    _answering(monkeypatch, yes=True)
+
+    def refused(*_: object, **__: object) -> None:
+        raise OSError("session gone")
+
+    monkeypatch.setattr(servers.main, "torrents_pause", refused)
+
+    result = runner.invoke(
+        app,
+        ["torrents", "pause", "--category", "linux", "--instance", "all"]
+        + ["--no-dry-run", "--format", "json", *answered],
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    told = json.loads(result.stdout)["instances"]
+    assert {one["instance"] for one in told} == {"main", "box"}
+    assert "main: " in result.stderr
+    assert _writes(servers.box) == [[_SHARED]]
+
+
+def test_no_terminal_leaves_json_stdout_empty(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    result = runner.invoke(
+        app, [*_DELETE, "--instance", "all", "--no-dry-run", "--format", "json"]
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert result.stdout == ""
+    assert servers.main.deleted_hashes == [] == servers.box.deleted_hashes
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "pause", "--hash", "a" * 8],
+        ["torrents", "category", "set", "iso", "--category", "linux"],
+    ],
+)
+def test_a_refusal_of_one_instance_does_not_hold_the_others(
+    runner: CliRunner, servers: _Servers, command: list[str]
+) -> None:
+    # On box, the prefix is ambiguous and the category `iso` is not there.
+    servers.main.categories = {"iso": {"name": "iso"}}
+    servers.box.torrents.append(make_torrent(hash="a" * 39 + "b"))
+
+    result = runner.invoke(
+        app, [*command, "--instance", "all", "--no-dry-run", "--yes"]
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "box: " in result.stderr
+    assert (servers.main.paused_hashes or servers.main.set_categories) != []
+    assert servers.box.paused_hashes == [] == servers.box.set_categories
+
+
+_OLD = "https://old.example/announce"
+_NEW = "https://new.example/announce"
+_EACH_CHANGE = {
+    "delete": _DELETE,
+    "pause": ["torrents", "pause", "--category", "linux"],
+    "add": ["trackers", "add-if-present", "--source", _OLD, "--target", _NEW],
+    "remove": ["trackers", "remove", "--tracker", _OLD],
+    "replace": ["trackers", "replace", "--source", _OLD, "--target", _NEW],
+    "passkey": [
+        "trackers",
+        "replace-passkey",
+        "--passkey-stdin",
+        "--tracker",
+        "https://old.example/announce?passkey={passkey}",
+    ],
+}
+
+
+def _both_on_a_tracker(servers: _Servers, url: str = _OLD) -> None:
+    for server in (servers.main, servers.box):
+        server.trackers_by_hash = {_SHARED: [{"url": url}]}
+
+
+@pytest.mark.parametrize("apply", [[], ["--no-dry-run", "--yes"]])
+@pytest.mark.parametrize("command", _EACH_CHANGE)
+def test_every_detail_table_says_its_instance(
+    runner: CliRunner, servers: _Servers, command: str, apply: list[str]
+) -> None:
+    _both_on_a_tracker(
+        servers, _OLD + ("?passkey=old" if command == "passkey" else "")
+    )
+
+    result = runner.invoke(
+        app,
+        [*_EACH_CHANGE[command], "--instance", "all", "--verbose", *apply],
+        input="UNMISTAKABLE-NEW-KEY\n" if command == "passkey" else None,
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    cells = [
+        [cell.strip() for cell in line.split("│")[1:-1]]
+        for line in result.stdout.splitlines()
+        if "on-" in line
+    ]
+    assert cells, result.stdout
+    assert all(row[0] in ("main", "box") for row in cells), result.stdout
+    assert all(f"on-{row[0]}" in row for row in cells), result.stdout
+    # Every table but the summaries, those of the URL forms included.
+    headers = [
+        line.split("┃")[1].strip()
+        for line in result.stdout.splitlines()
+        if line.startswith("┃")
+    ]
+    assert set(headers) <= {"Instance", "Metric"}, result.stdout
+
+
+def test_one_instance_keeps_its_detail_table(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    result = runner.invoke(
+        app,
+        [*_DELETE, "--instance", "box", "--verbose"],
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert "┃ Instance" not in result.stdout
+
+
+def _warnings(stderr: str) -> list[str]:
+    return [
+        line.removeprefix("⚠ ")
+        for line in stderr.splitlines()
+        if line.startswith("⚠ ")
+    ]
+
+
+@pytest.mark.parametrize("apply", [[], ["--no-dry-run", "--yes"]])
+def test_a_warning_of_every_instance_is_said_once(
+    runner: CliRunner, servers: _Servers, apply: list[str]
+) -> None:
+    result = runner.invoke(app, [*_DELETE, "--instance", "all", *apply])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert _warnings(result.stderr) == [
+        irreversible_reason(MutationOperation.TORRENTS_DELETE)
+    ]
+
+
+def test_a_warning_of_one_instance_names_it(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    servers.box.torrents[0]["category"] = "other"
+
+    result = runner.invoke(app, [*_DELETE, "--instance", "all"])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    reason = irreversible_reason(MutationOperation.TORRENTS_DELETE)
+    assert _warnings(result.stderr) == [f"main: {reason}"]
+
+
+@pytest.mark.parametrize(
+    ("lost", "said"),
+    [
+        (("main", "box"), [NOT_RECORDED]),
+        (("box",), [f"box: {NOT_RECORDED}"]),
+    ],
+)
+def test_a_journal_warning_says_which_instances_it_is_about(
+    runner: CliRunner,
+    servers: _Servers,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: tuple[str, ...],
+    said: list[str],
+) -> None:
+    write = changes_store._write
+
+    def refused(entry: Any) -> Any:
+        if entry.name in lost:
+            raise OSError("disk full")
+        return write(entry)
+
+    monkeypatch.setattr(changes_store, "_write", refused)
+
+    result = runner.invoke(
+        app,
+        ["torrents", "pause", "--category", "linux", "--instance", "all"]
+        + ["--no-dry-run"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert _warnings(result.stderr) == said
+
+
+def test_a_figure_the_servers_do_not_give_is_said_once(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    result = runner.invoke(
+        app,
+        ["torrents", "pause", "--wasted-min", "1MiB", "--instance", "all"],
+    )
+
+    assert result.exit_code == ExitCode.NO_MATCH, result.output
+    (warning,) = _warnings(result.stderr)
+    assert not warning.startswith(("main:", "box:"))
+
+
+def test_equal_counts_on_two_instances_stay_two_warnings(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    _both_on_a_tracker(servers, f"{_OLD}/UNMISTAKABLEKEY0000000000000001")
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace", "--source", "old.example", "--target", _NEW]
+        + ["--instance", "all", "--no-dry-run", "--yes"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    counted = [w for w in _warnings(result.stderr) if "1 torrent(s)" in w]
+    assert counted and all(w.startswith(("main: ", "box: ")) for w in counted)
+    # Not recorded, would lose, lost: once each on each instance.
+    assert len(counted) == len(set(counted)) == 6, counted
+
+
+@pytest.mark.parametrize(
+    ("main", "box"),
+    [
+        ("http://main:1", "http://main:1"),
+        ("http://main:1", "HTTP://MAIN:1/"),
+        ("http://main:1", "main:1"),
+        ("http://gate@main:1/qb", "http://gate@main:1/qb/"),
+        ("http://gate:one@main:1", "http://gate:two@main:1"),
+    ],
+)
+@pytest.mark.parametrize(
+    "apply", [["--dry-run"], ["--no-dry-run", "--yes"]], ids=["dry", "apply"]
+)
+def test_one_instance_under_two_names_is_not_changed_twice(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    main: str,
+    box: str,
+    apply: list[str],
+) -> None:
+    user_file.write_text(
+        _TWO.replace("http://main:1", main)
+        .replace("http://box:2", box)
+        .replace("box-user", "main-user")
+    )
+    one = servers.main
+    servers.by_host = defaultdict(lambda: one, {"http://main:1": one})
+
+    result = runner.invoke(app, [*_DELETE, "--instance", "all", *apply])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert servers.asked == []
+    assert result.stdout == ""
+    assert "main" in result.stderr and "box" in result.stderr
+    assert "UNMISTAKABLE" not in result.output
+    assert "gate" not in result.output
+
+
+def test_one_key_under_two_names_is_not_changed_twice(
+    runner: CliRunner, servers: _Servers, user_file: Path
+) -> None:
+    key = "qbt_" + "UNMISTAKABLEKEY000000000001A"
+    user_file.write_text(
+        _TWO.replace("http://box:2", "http://main:1")
+        + f"QBIT_MAIN_API_KEY={key}\nQBIT_BOX_API_KEY={key}\n"
+    )
+
+    result = runner.invoke(app, [*_DELETE, "--instance", "main,box"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert servers.asked == []
+    assert "UNMISTAKABLE" not in result.output
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "QBIT_BOX_HOST=http://main:1\n",  # another login
+        "QBIT_BOX_HOST=http://main:2\nQBIT_BOX_USER=main-user\n",
+        "QBIT_BOX_HOST=https://main:1\nQBIT_BOX_USER=main-user\n",
+        "QBIT_BOX_HOST=http://main:1/other\nQBIT_BOX_USER=main-user\n",
+        "QBIT_BOX_HOST=http://gate@main:1\nQBIT_BOX_USER=main-user\n",
+        "QBIT_BOX_HOST=http://main:1\nQBIT_BOX_USER=main-user\n"
+        "QBIT_BOX_API_KEY=qbt_UNMISTAKABLEKEY000000000001A\n",
+    ],
+)
+def test_two_instances_that_differ_are_both_changed(
+    runner: CliRunner, servers: _Servers, user_file: Path, setting: str
+) -> None:
+    lines = {line.partition("=")[0]: line for line in setting.splitlines(True)}
+    user_file.write_text(
+        "".join(
+            lines.pop(line.partition("=")[0], line)
+            for line in _TWO.splitlines(True)
+        )
+        + "".join(lines.values())
+    )
+    servers.by_host = dict.fromkeys(
+        re.findall(r"_HOST=(\S+)", user_file.read_text()), servers.main
+    )
+
+    result = runner.invoke(app, [*_DELETE, "--instance", "all"])
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert len(servers.asked) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "list", "--instance", "all"],
+        [*_DELETE, "--instance", "box"],
+    ],
+)
+def test_two_names_of_one_instance_are_read_and_changed_one_at_a_time(
+    runner: CliRunner, servers: _Servers, user_file: Path, command: list[str]
+) -> None:
+    user_file.write_text(
+        _TWO.replace("http://box:2", "http://main:1").replace(
+            "box-user", "main-user"
+        )
+    )
+
+    result = runner.invoke(app, command)
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "list"],
+        ["torrents", "pause", "--category", "linux", "--no-dry-run"],
+    ],
+)
+def test_a_configuration_fault_stops_before_any_instance_is_called(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    command: list[str],
+) -> None:
+    user_file.write_text(_TWO.replace(f"QBIT_BOX_PASSWORD={_BOX_PASS}\n", ""))
+
+    result = runner.invoke(app, [*command, "--instance", "all"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert servers.asked == []
+    assert result.stdout == ""
+
+
+def test_each_instance_is_applied_under_its_own_proxy_settings(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The shell's box is not the file's: the file's proxy is for main only.
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.setenv("QBIT_BOX_HOST", "http://box:2")
+    monkeypatch.setenv("QBIT_BOX_USER", "box-user")
+    monkeypatch.setenv("QBIT_BOX_PASSWORD", _BOX_PASS)
+    user_file.write_text(
+        _TWO.replace("http://box:2", "http://not-this-box:9")
+        + "HTTPS_PROXY=http://proxy.example:3128\n"
+    )
+    used: dict[str, str | None] = {}
+    for name, server in (("main", servers.main), ("box", servers.box)):
+        monkeypatch.setattr(
+            server,
+            "torrents_pause",
+            lambda *_, name=name, **__: used.update(
+                {name: os.environ.get("HTTPS_PROXY")}
+            ),
+        )
+
+    result = runner.invoke(
+        app,
+        ["torrents", "pause", "--category", "linux", "--instance", "all"]
+        + ["--no-dry-run"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert used == {"main": "http://proxy.example:3128", "box": None}
+
+
+def test_a_passkey_asked_once_is_not_in_the_batch_repr(
+    runner: CliRunner, servers: _Servers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _both_on_a_tracker(servers, f"{_OLD}?passkey=old")
+    seen: list[str] = []
+    monkeypatch.setattr(
+        servers.main,
+        "torrents_edit_tracker",
+        lambda *_, **__: seen.append(repr(fleet._batch)),
+    )
+
+    result = runner.invoke(
+        app,
+        [*_EACH_CHANGE["passkey"], "--instance", "all"]
+        + ["--no-dry-run", "--yes"],
+        input="UNMISTAKABLE-NEW-KEY\n",
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert seen and "UNMISTAKABLE-NEW-KEY" not in seen[0]
+
+
+@pytest.mark.parametrize(
+    ("command", "several"),
+    [(["torrents", "pause"], True), (["torrents", "add"], False)],
+)
+def test_help_says_which_commands_take_several_instances(
+    command: list[str], several: bool
+) -> None:
+    found: Any = get_command(app)
+    for name in command:
+        found = found.commands[name]
+    (option,) = [one for one in found.params if one.name == "instance"]
+
+    assert ("all" in re.findall(r"\w+", option.help)) is several
+    assert ("comma" in option.help) is several
