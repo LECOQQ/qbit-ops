@@ -1,6 +1,8 @@
 """Register the root-level `init` command: guided connection setup."""
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -94,10 +96,8 @@ def register(app: typer.Typer) -> None:
         else:
             if os.path.exists(target) and not force:
                 _fail_already_exists(target)
-            try:
+            with _refusing_unwritable(target):
                 check_env_file_replaceable(target)
-            except OSError as error:
-                _fail_not_written(target, error)
 
         config = _prompt_for_config()
         _refuse_contradicted_host(config.host)
@@ -120,10 +120,15 @@ def _fail_already_exists(path: Path) -> NoReturn:
     )
 
 
-def _fail_not_written(path: Path, error: OSError) -> NoReturn:
-    error_boundary.fail(
-        f"Could not write {path}: {error}", ErrorCategory.CONFIGURATION
-    )
+@contextmanager
+def _refusing_unwritable(path: Path) -> Iterator[None]:
+    """A file that cannot be kept or replaced ends the command, said."""
+    try:
+        yield
+    except OSError as error:
+        error_boundary.fail(
+            f"Could not write {path}: {error}", ErrorCategory.CONFIGURATION
+        )
 
 
 def _refuse_contradicted_host(host: str) -> None:
@@ -209,13 +214,12 @@ def _write(target: Path, config: QbitConfig, *, force: bool) -> None:
         )
 
     try:
-        written = write_connection_env_file(
-            target, config, force=force, merge=merge
-        )
+        with _refusing_unwritable(target):
+            written = write_connection_env_file(
+                target, config, force=force, merge=merge
+            )
     except EnvFileExistsError as error:
         _fail_already_exists(error.path)
-    except OSError as error:
-        _fail_not_written(target, error)
 
     _report_written(written, warnings)
 
