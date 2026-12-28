@@ -431,11 +431,19 @@ def print_warning(message: str) -> None:
     a warning exists to name. Literal text for the same reason as
     `print_notice`.
     """
+    if _change is not None:
+        _change.warned.setdefault(message, {})[_change.instance] = None
+        return
     if _sections is not None:
         message = f"{_sections.instance}: {message}"
     err_console.print(
         Text.assemble(("⚠", "bold yellow"), " ", literal(message))
     )
+
+
+def print_before_question(line: str) -> None:
+    """Say on stderr, where the question is asked, what it is about."""
+    err_console.print(literal(line))
 
 
 def print_unreported_wasted(unreported: bool, instance: str = "") -> None:
@@ -750,9 +758,10 @@ def print_table(
     as a list is one line per item: each item is made literal, then the
     items are joined with qbit-ops's own line break.
     """
-    if _sections is not None:
+    section = _sections or _change
+    if section is not None:
         columns = ["Instance", *columns]
-        rows = [[_sections.instance, *row] for row in rows]
+        rows = [[section.instance, *row] for row in rows]
     table = Table(title=literal(title, "table.title"), show_lines=False)
     for column in columns:
         if column == "Hash" or (fold_columns and column in fold_columns):
@@ -1362,6 +1371,44 @@ class _InstanceSections:
 
 
 _sections: _InstanceSections | None = None
+
+
+@dataclass
+class _ChangeOfSeveral:
+    """The output of one change over several instances."""
+
+    instance: str = ""
+    # Each warning, and the instances it was said about, in order.
+    warned: dict[str, dict[str, None]] = field(default_factory=dict)
+
+
+_change: _ChangeOfSeveral | None = None
+
+
+@contextmanager
+def change_of_several(
+    names: Sequence[str],
+) -> Generator[Callable[[str], None]]:
+    """Until the block ends, a table says the instance named last, and
+    warnings are held. They are said on the way out: once when all `names`
+    raised the same one, else under the name of each instance that did."""
+    global _change
+    change = _change = _ChangeOfSeveral()
+
+    def _start(name: str) -> None:
+        change.instance = name
+
+    try:
+        yield _start
+    finally:
+        _change = None
+        for message, about in change.warned.items():
+            # A warning that opens with a count is that of one instance.
+            if len(about) == len(names) and not message[:1].isdigit():
+                print_warning(message)
+                continue
+            for name in about:
+                print_warning(f"{name}: {message}")
 
 
 def _in_section(payload: Any) -> dict[str, Any]:
@@ -3019,6 +3066,17 @@ def bulk_delete_confirmation_message(plan: BulkTorrentActionPlan) -> str:
         f"Permanently delete {len(plan.changes)} torrent(s) {scope}? "
         "This cannot be undone."
     )
+
+
+def bulk_delete_question_start(plan: BulkTorrentActionPlan) -> str:
+    """How the one question over several instances says what a delete takes."""
+    if not plan.delete_files:
+        taken = "(downloaded data is kept on disk)"
+    elif plan.delete_shared_files:
+        taken = "and their downloaded data, even files other torrents use,"
+    else:
+        taken = "and their downloaded data"
+    return f"Permanently delete torrents {taken} on"
 
 
 MAX_DISPLAYED_DELETE_NAMES = 10
