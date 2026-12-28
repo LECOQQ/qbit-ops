@@ -293,7 +293,7 @@ shows you the question.
 - 🧊 **Frozen plans.** The previewed selection is the selection that gets applied.
 - 🚫 **No silent “all”.** Bulk actions require a hash, `--all`, or an explicit filter.
 - ❔ **Unknown is never a match.** A value qBittorrent didn't report never widens a selection.
-- 🔒 **Redacted output.** Announce URLs stay redacted in normal output; the tracker host is shown as is.
+- 🔒 **Redacted output.** Announce URLs stay redacted in normal output; the tracker host is shown.
 - ✅ **Honest results.** qbit-ops reports what was submitted or observed, not what it cannot prove.
 - ↩️ **Undo.** `qbit-ops undo` puts back what a change of the CLI or the TUI altered. A deletion can't be undone, and its preview says so.
 

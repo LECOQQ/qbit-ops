@@ -15,7 +15,7 @@ import ipaddress
 import re
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import cache
 from typing import Any, Literal
@@ -61,6 +61,7 @@ __all__ = [
     "describe_tracker_url",
     "export_tracker_state",
     "fill_passkey_template",
+    "has_tracker_host",
     "inspect_tracker",
     "make_control_characters_visible",
     "normalize_tracker_host",
@@ -123,8 +124,8 @@ _WORD_PATTERN = re.compile(r"\S+")
 # A tracker key after its own name (`passkey:KEY`, `passkey is KEY`). Without
 # the name, a bare key cannot be told from an info hash or an ordinary word.
 _LABELLED_KEY_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9])((?:passkey|pass_key|rsskey|rss_key|authkey|torrent_pass)"
-    r"[\"']?(?:[ \t]{0,2}[:=][ \t]{0,2}"
+    r"(?<![A-Za-z0-9])((?:passkey|pass_key|rss[_-]?key|authkey|torrent_pass)"
+    r"[\"']?(?:[ \t]{0,2}(?:[:=]|%3D)[ \t]{0,2}"
     r"|[ \t]{1,2}(?:is(?::[ \t]{0,2}|[ \t]{1,2}))?)[\"']?)"
     r"(?=[\w~-]{0,64}\d)[\w~-]{8,}",
     re.IGNORECASE,
@@ -332,7 +333,7 @@ class SafeTrackerIdentity:
     reliably distinguish a fixed path element from a secret one.
     `query_keys` carries the parameter names it knows and those of three
     characters or fewer, never a value; any other name reads `<secret>`.
-    The host is kept as is.
+    A host or a scheme that could be a key is left out.
     """
 
     identity: str
@@ -349,7 +350,21 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
     Handles qBittorrent's DHT/PeX/LSD pseudo-tracker markers (e.g.
     `"** [DHT] **"`) specially. A malformed or unparsable value degrades
     to `identity="unknown"` with every other field `None`/empty, rather
-    than raising.
+    than raising. So does the identity of an address whose host could be a
+    key, which keeps the shape of its path and query. A scheme that could
+    be one is left out.
+    """
+    read = _read_tracker_url(url)
+    if read.scheme and _is_key_shaped(read.scheme):
+        read = replace(read, scheme=None)
+    if _reads_as_a_host(url, read.identity):
+        return read
+    return replace(read, identity="unknown", host=None, port=None)
+
+
+def _read_tracker_url(url: str) -> SafeTrackerIdentity:
+    """The structural fields of an announce URL, before anything that could
+    be a key is left out. Never shown as it is.
     """
     stripped = url.strip()
 
@@ -382,9 +397,6 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
             path_shape=None,
             query_keys=(),
         )
-
-    if identity and not _reads_as_a_host(stripped, identity):
-        identity, hostname, port = "unknown", None, None
 
     segments = [segment for segment in parsed.path.split("/") if segment]
     path_shape = (
@@ -878,8 +890,8 @@ def has_tracker_host(tracker_urls: list[str], normalized_host: str) -> bool:
     """Return whether any tracker URL's host[:port] matches a normalized host.
 
     `normalized_host` must already be `normalize_tracker_host`'s output.
-    Every comparison with a selection goes through here: it matches more
-    addresses than `tracker_host_or_none` shows.
+    It compares `_compared_tracker_host`, which matches more addresses than
+    `tracker_host_or_none` shows.
 
     Entries that cannot name a host -- qBittorrent's DHT/PeX/LSD markers,
     or anything unparsable -- simply do not match. They are skipped
@@ -897,28 +909,52 @@ def tracker_host_or_none(url: str) -> str | None:
     """The `host[:port]` to show for a tracker URL, or `None`.
 
     `None` covers a DHT/PeX/LSD pseudo-tracker marker, an unparsable
-    value, an empty result and what does not read as a host. To compare
+    value, an empty result and a host that could be a key. To compare
     with a selection, use `has_tracker_host`.
     """
     host = _compared_tracker_host(url)
-    return host if host and _reads_as_a_host(url.strip(), host) else None
+    return host if host and _reads_as_a_host(url, host) else None
 
 
 def _reads_as_a_host(url: str, host: str) -> bool:
-    """Say whether a reduced address can be shown as a `host[:port]`.
+    """Say whether a reduced address can be shown.
 
-    Without a scheme, it needs a dot or a port.
+    An ordinary one always can: an IPv6 address, or a name of host name
+    characters that has a scheme, a dot or a port. Any other one can unless
+    a word of what was written for the host is shaped like a key.
     """
     if _is_unbracketed_ipv6(host):
         return True
+    address = url.strip()
+    # The parser drops tabs and line breaks: they are read as written here.
+    if _SCHEME_PATTERN.match(_PARSER_DROPPED.sub("", address)):
+        schemed, address = True, address.partition(":")[2].lstrip("/\t\r\n")
+    else:
+        schemed = False
+    written = re.split(r"[/?#]", address, maxsplit=1)[0].rpartition("@")[2]
     name, separator, port = host.rpartition(":")
     if not separator:
         name = host
-    if not all(map(_is_host_character, name)):
-        return False
-    if _SCHEME_PATTERN.match(url):
+    if (
+        (schemed or port and separator or "." in name.strip("."))
+        and all(map(_is_host_character, name))
+        and not _PARSER_DROPPED.search(written)
+    ):
         return True
-    return bool(separator and port) or "." in name.rstrip(".")
+    words = "".join(
+        character if _is_host_character(character) else "."
+        for character in unquote(written)
+    ).split(".")
+    return not any(map(_is_key_shaped, words))
+
+
+def _is_key_shaped(word: str) -> bool:
+    """Say whether a word is long enough, and mixed enough, to be a key:
+    24 characters, or 12 with both letters and digits, `-` and `_` apart.
+    """
+    bare = word.replace("-", "").replace("_", "")
+    mixed = any(map(str.isdigit, bare)) and any(map(str.isalpha, bare))
+    return len(bare) >= (12 if mixed else 24)
 
 
 def _is_host_character(character: str) -> bool:
@@ -933,8 +969,8 @@ def _is_host_character(character: str) -> bool:
 def _compared_tracker_host(url: str) -> str | None:
     """Reduce a tracker URL to what a selection compares, or `None`.
 
-    Never raises, unlike `normalize_tracker_host`, which reads what an
-    operator typed.
+    Never to be shown: it may hold a key. Never raises, unlike
+    `normalize_tracker_host`, which reads what an operator typed.
     """
     if is_pseudo_tracker_marker(url):
         return None
@@ -1015,12 +1051,14 @@ def inspect_tracker(
             if url == "":
                 continue
 
-            safe_identity = describe_tracker_url(url)
-            if (
-                safe_identity.identity != normalized_identity
-                and not has_tracker_host([url], normalized_identity)
-            ):
+            identity = (
+                pseudo_tracker_label(url.strip())
+                or _compared_tracker_host(url)
+                or "unknown"
+            )
+            if identity != normalized_identity:
                 continue
+            safe_identity = describe_tracker_url(url)
 
             raw_status = get_raw_tracker_status(raw_tracker)
             health, enabled = classify_raw_tracker_status(raw_status)
@@ -1078,15 +1116,14 @@ def export_tracker_state(
     all_identities: set[str] = set()
 
     for inspected in inspection.torrents:
-        trackers = list(inspected.active_tracker_urls)
-        normalized_trackers = sorted(
-            {
-                safe.identity
-                for tracker_url in trackers
-                if (safe := describe_tracker_url(tracker_url)).host is not None
-            }
-        )
-        all_identities.update(normalized_trackers)
+        # Told apart by what a selection compares, listed as shown.
+        found = {
+            read.identity: describe_tracker_url(tracker_url).identity
+            for tracker_url in inspected.active_tracker_urls
+            if (read := _read_tracker_url(tracker_url)).host is not None
+        }
+        normalized_trackers = sorted(found.values())
+        all_identities.update(found)
         torrents.append(
             {
                 "hash": inspected.snapshot.hash,
@@ -1365,6 +1402,8 @@ _UNREADABLE_TRACKER_MESSAGE = (
 
 # A scheme, at the start of an address.
 _SCHEME_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://")
+# What `urlsplit` removes from an address before reading it.
+_PARSER_DROPPED = re.compile(r"[\t\r\n]")
 
 # What a lowercase IPv6 address and its zone are written with.
 _IPV6_CHARACTERS = re.compile(r"[0-9a-f:.]+(%[0-9a-z._-]+)?")
@@ -1708,7 +1747,7 @@ def _masked_url_form(url: str, passkeys: tuple[str, ...]) -> str:
     """Return a tracker URL's shape, fit for a preview.
 
     Cut by hand rather than by `urlsplit`, which refuses some addresses
-    qBittorrent holds. A host is shown, as on every tracker surface.
+    qBittorrent holds. A host is shown when well formed.
     """
     scheme, marker, rest = url.partition("://")
     if not marker or not _SHOWN_SCHEME.fullmatch(scheme):
