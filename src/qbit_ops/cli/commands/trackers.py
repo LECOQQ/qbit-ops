@@ -999,11 +999,15 @@ def replace(
         assume_yes=assume_yes,
         stdin_taken_by=_PASSKEY_ON_STDIN if passkey_stdin else None,
     )
-    target = resolve_tracker_target(
-        target,
-        passkey_stdin=passkey_stdin,
-        dry_run=dry_run,
-        assume_yes=assume_yes,
+    target = fleet.once(
+        "target",
+        partial(
+            resolve_tracker_target,
+            target,
+            passkey_stdin=passkey_stdin,
+            dry_run=dry_run,
+            assume_yes=assume_yes,
+        ),
     )
 
     try:

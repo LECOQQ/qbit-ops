@@ -286,6 +286,31 @@ def test_a_passkey_piped_once_serves_every_instance(
     assert "UNMISTAKABLE" not in result.output
 
 
+def test_a_target_passkey_piped_once_serves_every_instance(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    old = "https://old.example/announce"
+    for server in (servers.main, servers.box):
+        server.trackers_by_hash = {_SHARED: [{"url": old}]}
+
+    result = runner.invoke(
+        app,
+        ["trackers", "replace", "--passkey-stdin", "--instance", "all"]
+        + ["--source", old]
+        + ["--target", "https://new.example/announce?passkey={passkey}"]
+        + ["--no-dry-run", "--yes"],
+        input="UNMISTAKABLE-NEW-KEY\n",
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    for server in (servers.main, servers.box):
+        assert [
+            new.endswith("UNMISTAKABLE-NEW-KEY")
+            for _, _, new in server.edited_trackers
+        ] == [True]
+    assert "UNMISTAKABLE" not in result.output
+
+
 def test_a_tracker_removal_is_listed_once_per_instance(
     runner: CliRunner, servers: _Servers
 ) -> None:
