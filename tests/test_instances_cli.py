@@ -426,7 +426,9 @@ def test_a_tracker_removal_is_listed_once_per_instance(
     assert servers.box.removed_trackers == [("b" * 40, [url])]
 
 
-@pytest.mark.parametrize("command", [["torrents", "list"], ["doctor"]])
+@pytest.mark.parametrize(
+    "command", [["torrents", "list"], ["doctor"], ["status"]]
+)
 def test_an_error_names_the_variables_of_the_instance_read(
     runner: CliRunner, user_file: Path, command: list[str]
 ) -> None:
