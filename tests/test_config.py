@@ -2952,3 +2952,36 @@ def test_a_file_out_of_reach_is_a_configuration_failure(
     assert result.exit_code == code, result.output
     if arguments[0] == "doctor":
         assert "CFG001" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="guesses any home")
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        *_ENTRIES_THAT_CONNECT,
+        ["status", "--instance", "box"],
+        ["status", "--instance", "all"],
+        ["connection", "list"],
+        ["init"],
+        ["init", "--instance", "box"],
+        ["doctor"],
+    ],
+    ids=" ".join,
+)
+def test_a_named_file_in_the_home_of_nobody_is_a_configuration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]
+) -> None:
+    from qbit_ops.tui import app as tui_app
+
+    monkeypatch.setattr(tui_app, "run_tui", lambda **_: None)
+    _shell_names_an_instance(tmp_path, monkeypatch, credentials=False)
+    monkeypatch.delenv("QBIT_HOST")
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, "~qbit-ops-nobody/named.env")
+
+    result = CliRunner().invoke(app, arguments)
+
+    if arguments == ["doctor"]:
+        assert result.exit_code == 2, result.output
+        assert "CFG001" in result.stdout
+    else:
+        assert result.exit_code == 4, result.output
