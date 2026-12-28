@@ -177,7 +177,8 @@ def create_qbit_client(
     its own `requests_args={"hooks": ...}` to a request replaces it, by its
     own choice.
     """
-    hooks: list[Any] = [_refuse_redirect, _refuse_unreadable_answer]
+    guard = _RedirectGuard()
+    hooks: list[Any] = [guard, _refuse_unreadable_answer]
     requests_args: dict[str, Any] = {"hooks": {"response": hooks}}
     if request_timeout is not None:
         if request_timeout <= 0:
@@ -223,7 +224,7 @@ def create_qbit_client(
     client._api_key = config.api_key
 
     if config.api_key:
-        _check_api_key(client, config)
+        _check_api_key(client, config, guard)
         return client
 
     _keep_the_session_cookie(client)
@@ -231,7 +232,9 @@ def create_qbit_client(
     try:
         client.auth_log_in()
     except _LOGIN_ERRORS as error:
-        raise _connection_failure(error, config) from _shown_cause(error)
+        raise _connection_failure(
+            error, config, guard.probe_refusal
+        ) from _shown_cause(error)
 
     return client
 
@@ -445,7 +448,9 @@ class _ApiKeyAuth(AuthBase):
         return "_ApiKeyAuth()"
 
 
-def _check_api_key(client: Any, config: QbitConfig) -> None:
+def _check_api_key(
+    client: Any, config: QbitConfig, guard: _RedirectGuard
+) -> None:
     """Prove the key with one authenticated request; a key has no login.
 
     A refused key is `QbitAuthenticationError` and never a ban: a 401 or a
@@ -467,7 +472,9 @@ def _check_api_key(client: Any, config: QbitConfig) -> None:
                 said = f"{said} {_HOST_CHECK}"
             raise QbitAuthenticationError(said) from None
         if not is_unreadable_answer(error):
-            raise _connection_failure(error, config) from _shown_cause(error)
+            raise _connection_failure(
+                error, config, guard.probe_refusal
+            ) from _shown_cause(error)
         # A page: refused below, as any answer that is no version.
         version = ""
     found = _WEB_API_VERSION.fullmatch(str(version).strip())
@@ -491,9 +498,17 @@ class _InvalidAddress(QbitConnectionError):
     """The address cannot be read: another attempt changes nothing."""
 
 
-def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
+def _connection_failure(
+    error: Exception,
+    config: QbitConfig,
+    probe_refusal: _RedirectRefused | None = None,
+) -> Exception:
     """The exception that tells the caller why no answer came back, or the
-    programming error that the library reported as a connection error."""
+    programming error that the library reported as a connection error.
+
+    When no answer came after a refused probe, the refusal is what is said:
+    it names the address to set.
+    """
     if isinstance(error, _RedirectRefused):
         return QbitConnectionError(failure_text(error))
     # The library wraps whatever a request raised in a connection error.
@@ -516,6 +531,8 @@ def _connection_failure(error: Exception, config: QbitConfig) -> Exception:
         # It did answer, so it is not said unreachable.
         return QbitConnectionError(_answered_text(error, f" at {shown}"))
     if isinstance(error, qbittorrentapi.APIConnectionError):
+        if probe_refusal:
+            return QbitConnectionError(failure_text(probe_refusal))
         return QbitConnectionError(_unreachable_text(error, raised, shown))
     return QbitConnectionError(
         f"Unable to initialize qBittorrent client. Check {HOST_VARIABLE} and "
@@ -677,21 +694,35 @@ def _stays_on_the_server(url: str, next_url: str) -> bool:
     return asked[0] == "http"
 
 
-def _refuse_redirect(response: Any, *_: Any, **__: Any) -> Any:
+@dataclass
+class _RedirectGuard:
     """Refuse a redirect off the configured server before it is followed.
 
     The library's `HEAD`, which tells HTTP from HTTPS, is not followed but
     not refused either: the library reads a refusal there as a failed
-    connection and changes scheme. The request after it meets the same
-    redirect and reports it.
+    connection and changes scheme. A redirect to HTTPS keeps HTTPS for the
+    configured server, and its refusal is kept, to be said if nothing
+    answers there. The request after it is judged like any other.
+
+    One instance per client.
     """
-    try:
-        return _check_redirect(response)
-    except _RedirectRefused:
-        if getattr(response.request, "method", None) != "HEAD":
-            raise
-        response.headers.pop("Location", None)
-        return response
+
+    probe_refusal: _RedirectRefused | None = None
+
+    def __call__(self, response: Any, *_: Any, **__: Any) -> Any:
+        try:
+            return _check_redirect(response)
+        except _RedirectRefused as refusal:
+            if getattr(response.request, "method", None) != "HEAD":
+                raise
+            location = response.headers.pop("Location", "")
+            # The library takes its scheme from the address of this answer.
+            if response.url.startswith("http:") and (
+                location.lower().startswith("https:")
+            ):
+                response.url = "https:" + response.url.removeprefix("http:")
+                self.probe_refusal = refusal
+            return response
 
 
 def _check_redirect(response: Any) -> Any:
