@@ -398,8 +398,10 @@ def test_the_overview_says_the_countries_are_off() -> None:
 
 @pytest.mark.parametrize("fails", [False, True], ids=["read", "refused"])
 async def test_a_peer_read_under_way_is_dropped_once_they_are_off(
-    fails: bool,
+    fails: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # However slow the machine, only switching the peers off stops the read.
+    monkeypatch.setattr("qbit_ops.tui.state.PEER_READ_SECONDS", 60.0)
     client = library_client()
     read = client.sync_torrent_peers
     asked: list[str] = []
