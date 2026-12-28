@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -47,6 +47,7 @@ __all__ = [
     "MaskingSource",
     "build_connection_config",
     "detect_masking_sources",
+    "read_env_file_to_replace",
     "render_env_file",
     "try_connection",
     "write_connection_env_file",
@@ -58,14 +59,15 @@ DEFAULT_USERNAME = "admin"
 ENV_FILE_MODE = 0o600
 ENV_DIRECTORY_MODE = 0o700
 
-# `${` is expanded by the env-file loader when the file is read back, and
-# no escaping survives it -- a value carrying one would load as something
-# else, or as nothing. A line break would end the assignment outright.
+# A line break would end the assignment outright.
 _UNREPRESENTABLE_SUBSTRINGS: tuple[tuple[str, str], ...] = (
     ("\n", "a line break"),
     ("\r", "a line break"),
-    ("${", "'${'"),
 )
+
+# The env-file loader expands `${NAME}` whatever the quotes. No variable has
+# an empty name, so `${:-$}` always reads back as its default, a `$`.
+_LITERAL_DOLLAR_BRACE = "${:-$}{"
 
 
 class EnvFileExistsError(QbitCoreError):
@@ -163,7 +165,38 @@ def render_env_file(config: QbitConfig) -> str:
 def _encode_value(value: str) -> str:
     """Quote a value so the env-file loader reads it back unchanged."""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    return f'"{escaped.replace("${", _LITERAL_DOLLAR_BRACE)}"'
+
+
+def read_env_file_to_replace(path: Path) -> tuple[str, str]:
+    """The text of the env file a save is about to replace, its lines ended
+    by `\\n`, and the line ending to write them back with; empty when nothing
+    is there.
+
+    Raises `OSError` when something is there whose lines a save could not
+    keep: not a regular file, unreadable, or not UTF-8 text.
+    """
+    try:
+        mode = path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return "", "\n"
+    if not stat.S_ISREG(mode):
+        raise OSError(f"{path} is not a regular file, so it was not replaced.")
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise OSError(
+            f"{path} is not valid UTF-8 text, so it was not replaced."
+        ) from None
+    except OSError as error:
+        raise OSError(
+            f"{path} cannot be read ({error.strerror}), so it was not "
+            "replaced."
+        ) from None
+    # Under Windows the text write puts "\r\n" itself.
+    crlf = os.linesep == "\n" and "\r\n" in text
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text, "\r\n" if crlf else "\n"
 
 
 def write_connection_env_file(
@@ -182,8 +215,10 @@ def write_connection_env_file(
     written. On Windows the mode restricts nobody (`write_private_text`).
 
     `merge` gets the text of the file being replaced and that of the
-    connection, and returns what to write; without it the connection is
-    all the file holds.
+    connection, and returns what to write, with the line endings of that
+    file; without it the connection is all the file holds. A file `merge`
+    cannot be given (`read_env_file_to_replace`) raises `OSError` and stays
+    as it is.
 
     A write that the folder or a mount refuses raises an `OSError` of the
     same class that names the folder and a way out.
@@ -204,11 +239,16 @@ def write_connection_env_file(
         if destination.is_symlink():  # ... and resolves to a link from 3.13
             raise OSError("the connection file is a loop of symbolic links.")
         text = render_env_file(config)
-        if merge is not None and destination.is_file():
-            # A file that cannot be read has no line to keep.
-            with suppress(OSError, UnicodeDecodeError):
-                text = merge(destination.read_text(encoding="utf-8"), text)
-        write_private_text(destination, text, temp_prefix=".qbit-ops-env-")
+        newline = "\n"
+        if merge is not None:
+            existing, newline = read_env_file_to_replace(destination)
+            if existing:
+                text = merge(existing, text)
+        write_private_text(
+            destination,
+            text.replace("\n", newline),
+            temp_prefix=".qbit-ops-env-",
+        )
     except OSError as error:
         said = _why_not_written(error)
         if said is None:

@@ -157,7 +157,7 @@ def test_switching_back_to_a_password_drops_the_old_key(
     assert _KEY not in target.read_text()
 
 
-@pytest.mark.parametrize("value", ["a${HOME}b", "a\nb", "a\rb"])
+@pytest.mark.parametrize("value", ["a\nb", "a\rb"])
 def test_build_connection_config_rejects_an_unrepresentable_value(
     value: str,
 ) -> None:
@@ -191,6 +191,7 @@ def test_render_env_file_writes_exactly_the_three_variables() -> None:
         "dollar$sign",
         "=equals=",
         "'single'",
+        "a${HOME}b",
     ],
 )
 def test_a_written_value_is_read_back_unchanged(

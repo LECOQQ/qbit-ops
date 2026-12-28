@@ -23,7 +23,10 @@ from typer.testing import CliRunner
 
 from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
 from qbit_core.errors import QbitConnectionError
-from qbit_core.features.connection_setup import ENV_FILE_MODE
+from qbit_core.features.connection_setup import (
+    ENV_FILE_MODE,
+    write_connection_env_file,
+)
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
 from qbit_ops.app_services import create_qbit_client
 from qbit_ops.cli import rendering
@@ -34,6 +37,7 @@ from qbit_ops.config import (
     PROJECT_ENV_FILE,
     get_user_env_file,
     load_qbit_config,
+    select_instance,
 )
 from tests.support import make_interactive, use_windows_os
 
@@ -791,18 +795,22 @@ def test_a_bracketed_path_survives_in_the_warning(
     runner: CliRunner,
     isolated_target: Path,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """Rich reads `[...]` as markup: an unescaped path would lose the
     very segment the warning exists to name."""
+    folder = tmp_path / "[old]"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    project_env_file = folder / PROJECT_ENV_FILE
+    project_env_file.write_text("QBIT_HOST=http://local:1\n", encoding="utf-8")
     _answer_prompts(monkeypatch)
     _connection(monkeypatch)
-    override = "/srv/[old]/config/.env"
-    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, override)
 
     result = runner.invoke(app, ["init"])
 
     assert result.exit_code == ExitCode.SUCCESS
-    assert override in result.stderr
+    assert str(project_env_file) in result.stderr
 
 
 def test_a_project_env_file_is_named_as_taking_precedence(
@@ -887,3 +895,191 @@ def test_the_spinner_keeps_the_brackets_of_an_ipv6_host(
     assert result.exit_code == 0, result.output
     shown = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", spinner.getvalue())
     assert "Testing http://[fd00::1]:8080..." in shown
+
+
+# --- what the file held --------------------------------------------------
+
+
+def _latin_1(path: Path) -> None:
+    path.write_bytes(f"# caf\xe9\nQBIT_HOST={HOST}\n".encode("latin-1"))
+
+
+def _no_read_right(path: Path) -> None:
+    if not hasattr(os, "geteuid") or os.geteuid() == 0:
+        pytest.skip("this user reads any file")
+    path.write_text(f"QBIT_HOST={HOST}\nOTHER=kept\n", encoding="utf-8")
+    path.chmod(0)
+
+
+def _a_folder(path: Path) -> None:
+    path.mkdir()
+
+
+def _a_pipe(path: Path) -> None:
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("no named pipe here")
+    os.mkfifo(path)
+
+
+def _unread_instance_list(path: Path) -> None:
+    path.write_text(f'QBIT_INSTANCES=a,"\nQBIT_HOST={HOST}\n', "utf-8")
+
+
+def _held(path: Path) -> object:
+    mode = path.lstat().st_mode
+    if not stat.S_ISREG(mode):
+        return mode
+    path.chmod(0o600)
+    content = path.read_bytes()
+    path.chmod(mode)
+    return mode, content
+
+
+@pytest.mark.parametrize(
+    ("make", "code"),
+    [
+        (_latin_1, ExitCode.ERROR),
+        (_no_read_right, ExitCode.ERROR),
+        (_a_folder, ExitCode.ERROR),
+        (_a_pipe, ExitCode.ERROR),
+        (_unread_instance_list, ExitCode.INVALID_USAGE),
+    ],
+)
+def test_init_force_refuses_a_file_it_cannot_keep_before_any_question(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make: Any,
+    code: ExitCode,
+) -> None:
+    isolated_target.parent.mkdir(parents=True)
+    make(isolated_target)
+    before = _held(isolated_target)
+    _fail_if_prompted(monkeypatch)
+    attempts = _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init", "--force"])
+
+    assert result.exit_code == code, result.output
+    assert attempts == []
+    assert _held(isolated_target) == before
+
+
+@pytest.mark.parametrize("make", [_latin_1, _no_read_right, _a_pipe])
+def test_a_save_over_a_file_it_cannot_keep_leaves_it(
+    tmp_path: Path, make: Any
+) -> None:
+    """The write refuses by itself: the file may change after the check."""
+    target = tmp_path / ".env"
+    make(target)
+    before = _held(target)
+
+    with pytest.raises(OSError, match="not replaced"):
+        write_connection_env_file(
+            target,
+            QbitConfig(host=HOST, username=USER, password=PASSWORD),
+            force=True,
+            merge=lambda existing, connection: connection,
+        )
+
+    assert _held(target) == before
+
+
+def test_init_writes_the_file_the_commands_read(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    named = tmp_path / "named.env"
+    named.write_text("OTHER=kept\n", encoding="utf-8")
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(named))
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init", "--force"])
+
+    assert result.exit_code == 0, result.output
+    assert not isolated_target.exists()
+    assert "OTHER=kept\n" in named.read_text(encoding="utf-8")
+    assert load_qbit_config(apply_settings=False).password == PASSWORD
+
+
+def test_init_force_keeps_line_endings_foreign_lines_and_mode(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    isolated_target.parent.mkdir(parents=True)
+    isolated_target.write_bytes(
+        f"# mine\r\nQBIT_HOST={HOST}\r\nQBIT_PASSWORD=old\r\n"
+        'OTHER="a b"\r\n'.encode()
+    )
+    isolated_target.chmod(ENV_FILE_MODE)
+    _answer_prompts(monkeypatch)
+    _connection(monkeypatch)
+
+    result = runner.invoke(app, ["init", "--force"])
+
+    assert result.exit_code == 0, result.output
+    written = isolated_target.read_bytes()
+    assert written.startswith(b"# mine\r\n")
+    assert b'OTHER="a b"\r\n' in written
+    assert written.count(b"\n") == written.count(b"\r\n") == 5
+    assert b"\r\r" not in written
+    if os.name != "nt":
+        assert stat.S_IMODE(isolated_target.stat().st_mode) == ENV_FILE_MODE
+    assert load_qbit_config(apply_settings=False).password == PASSWORD
+
+
+@pytest.mark.parametrize("instance", [None, "seedbox"])
+@pytest.mark.parametrize(
+    "password",
+    [
+        "a$b",
+        "a${X}b",
+        "${HOME}",
+        "${X:-y}",
+        "$${X}",
+        "${",
+        "${:-$}{",
+        "open ${ and } close",
+        "\"double\" and 'single'",
+        "x # y",
+        "#leading",
+        "two  spaces",
+        "back\\slash",
+        "ends with\\",
+        "\\n is not a line break",
+        '\\"',
+        "\\${X}",
+        "a\u2028b\x0cc",
+    ],
+)
+def test_a_typed_password_is_read_back_by_the_commands(
+    runner: CliRunner,
+    isolated_target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    password: str,
+    instance: str | None,
+) -> None:
+    # The selection holds for the whole process.
+    request.addfinalizer(lambda: select_instance(None))
+    monkeypatch.setenv("X", "expanded")
+    isolated_target.parent.mkdir(parents=True)
+    # A quoted line after the password's: a value left open would take it.
+    isolated_target.write_text(
+        f'QBIT_HOST={HOST}\nQBIT_PASSWORD=old\nOTHER="quoted"\n', "utf-8"
+    )
+    _answer_prompts(monkeypatch, passwords=[password])
+    attempts = _connection(monkeypatch)
+    chosen = [] if instance is None else ["--instance", instance]
+
+    result = runner.invoke(app, ["init", "--force", *chosen])
+
+    assert result.exit_code == 0, result.output
+    assert attempts[0].password == password
+    select_instance(instance)
+    assert load_qbit_config(apply_settings=False).password == password
+    assert 'OTHER="quoted"\n' in isolated_target.read_text(encoding="utf-8")
