@@ -159,6 +159,7 @@ class CanvasApp(SafeTraceApp):
             interval=self._refresh_interval,
             retime=self._retime,
             choose_history=self._choose_history,
+            forget_peers=self._forget_peers,
         )
 
     def _retime(self, seconds: float) -> None:
@@ -170,6 +171,10 @@ class CanvasApp(SafeTraceApp):
     def _choose_history(self, recording: bool) -> None:
         for controller in self._controllers.values():
             controller.choose_history(recording)
+
+    def _forget_peers(self) -> None:
+        for controller in self._controllers.values():
+            controller.forget_peers()
 
     def compose(self) -> ComposeResult:
         self.shell = self._new_shell()
@@ -442,7 +447,11 @@ class CanvasApp(SafeTraceApp):
             return
 
         def wanted() -> bool:
-            return not self._leaving and controller is self.controller
+            return (
+                not self._leaving
+                and controller is self.controller
+                and self.shell.stage.peers_by_country
+            )
 
         if self._start(
             "peers",
@@ -457,6 +466,10 @@ class CanvasApp(SafeTraceApp):
         result: Any,
         error: Exception | None,
     ) -> None:
+        # What was under way when they were switched off is not kept: it
+        # would show as current once they are back on.
+        if not self.shell.stage.peers_by_country:
+            return
         # The refresh is what tells how the connection is.
         if error is None:
             controller.apply_peer_traffic(result)
