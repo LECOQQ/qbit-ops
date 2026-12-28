@@ -982,8 +982,14 @@ def test_what_the_trackers_say_is_told_once_they_are_read() -> None:
     shell.press_key("2")
     assert _listed(shell) == [4, 1, 2, 3, 5]
     assert "Tracker silent" not in screen(shell)
+    assert "fine.example.org" not in screen(shell)
 
     _read_trackers(shell)
+
+    # Its host, under the list. The passkey in the address stays out.
+    said = screen(shell)
+    assert "fine.example.org" in said
+    assert "UNMISTAKABLE" not in said
 
     # Above what rests, below what sends. A stopped torrent stays stopped.
     assert _listed(shell) == [4, 2, 3, 1, 5]
