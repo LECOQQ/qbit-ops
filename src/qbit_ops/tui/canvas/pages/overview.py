@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import NamedTuple
 
+from qbit_core.features.peers import PeerTraffic
 from qbit_core.features.status import StatusSnapshot
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_ops import __version__
@@ -25,7 +26,6 @@ from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.globe import STEP, Sphere
 from qbit_ops.tui.canvas.pages.overview_data import (
-    Disk,
     OverviewData,
     Severity,
     read_overview,
@@ -43,6 +43,8 @@ _RATES_HOLD = 5
 _FADE = 0.6
 
 _NEEDS, _ARRIVING, _LIBRARY, _DISKS = 3, 13, 20, 27
+
+_NO_PEERS = PeerTraffic()
 
 
 class _Entry(NamedTuple):
@@ -144,7 +146,10 @@ class OverviewPage(Page):
             self._data = read_overview(state, self.stage.controller.library)
             if self._told_at is None:
                 self._told_at = self._age
-        self._flow.advance(dt, state.peer_traffic)
+        traffic = state.peer_traffic
+        if not self.stage.peers_by_country:
+            traffic = _NO_PEERS
+        self._flow.advance(dt, traffic)
         self._camera.advance(dt, self._flow.traffic())
         self._rank_countries()
 
@@ -255,6 +260,8 @@ class OverviewPage(Page):
     def _draw_countries(self, frame: Frame) -> None:
         layout, palette = self._layout, frame.palette
         top, end = layout.countries_top, 2 + layout.left
+        if not self.stage.peers_by_country:
+            return
         flows = [
             self._flow.countries[code]
             for code in self._order
@@ -456,9 +463,11 @@ class OverviewPage(Page):
             return
         self._draw_title(frame, x, top, "Disks", here)
         said = [
-            "unknown"
-            if disk.free_bytes is None
-            else f"{format_bytes(disk.free_bytes)} free"
+            (
+                "unknown"
+                if disk.free_bytes is None
+                else f"{format_bytes(disk.free_bytes)} free"
+            )
             for disk in disks
         ]
         end = x + self._layout.right

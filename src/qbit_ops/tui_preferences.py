@@ -31,19 +31,24 @@ __all__ = [
 KEEP_HISTORY_CHOICES = ("off", "3months", "1year", "3years")
 #: A limit above this is read as none chosen.
 MAX_HISTORY_MEGABYTES = 1024
+#: So is a refresh further apart than this.
+MAX_REFRESH_SECONDS = 3600
 
 
 @dataclass(frozen=True)
 class TuiPreferences:
-    """A field is empty, or `0`, until one is chosen.
+    """A field is empty, `0` or `None` until one is chosen.
 
     `keep_history` is one of `KEEP_HISTORY_CHOICES`, `history_max_megabytes`
-    the size the history file of one instance stays under.
+    the size the history file of one instance stays under. `peers_by_country`
+    off, the TUI asks no torrent for its peers.
     """
 
     theme: str = ""
     keep_history: str = ""
     history_max_megabytes: int = 0
+    refresh_seconds: int = 0
+    peers_by_country: bool | None = None
 
 
 def tui_preferences_path() -> Path:
@@ -59,6 +64,8 @@ def load_tui_preferences() -> TuiPreferences:
         # Written by hand: "Off" and "3 Years" mean what they say.
         keep = "".join(keep.split()).lower()
     limit = found.get("history_max_megabytes")
+    refresh = found.get("refresh_seconds")
+    peers = found.get("peers_by_country")
     return TuiPreferences(
         theme=theme if isinstance(theme, str) else "",
         keep_history=keep if keep in KEEP_HISTORY_CHOICES else "",
@@ -67,6 +74,12 @@ def load_tui_preferences() -> TuiPreferences:
             if type(limit) is int and 0 < limit <= MAX_HISTORY_MEGABYTES
             else 0
         ),
+        refresh_seconds=(
+            refresh
+            if type(refresh) is int and 0 < refresh <= MAX_REFRESH_SECONDS
+            else 0
+        ),
+        peers_by_country=peers if isinstance(peers, bool) else None,
     )
 
 
@@ -96,11 +109,11 @@ def save_tui_preferences(preferences: TuiPreferences) -> bool:
     if found is None:
         return False
     path = tui_preferences_path()
-    # A caller that only chose a theme must not undo the history choices.
+    # A caller writes what it chose, and must not undo the other choices.
     chosen = {
         name: value
         for name, value in asdict(preferences).items()
-        if name == "theme" or value
+        if value or value is False
     }
     text = json.dumps({**found, **chosen}, indent=2)
     try:

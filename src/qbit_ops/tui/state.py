@@ -815,6 +815,8 @@ class TuiController:
         self._recorder: HistoryRecorder | None = None
         # The address the recorder files under.
         self._recorder_host: str | None = None
+        # "Keep History" as chosen since the start, on or off.
+        self._history_choice: bool | None = None
         # What the last tracker read says, for the next history reading.
         self._tracker_facts: (
             tuple[Mapping[str, bool], frozenset[str] | None] | None
@@ -1280,8 +1282,19 @@ class TuiController:
         # A write may have landed first, with a newer history.
         if self.state.history.value is None:
             self.state.history = history
-        self.state.history_recording = recording
+        # A choice made while the file was read is newer than what was read.
+        chosen = self._history_choice
+        self.state.history_recording = recording if chosen is None else chosen
         self.state.history_misread = misread
+
+    def choose_history(self, recording: bool) -> None:
+        """Take "Keep History" as just saved. A recorder holds the settings
+        it was made with: the next reading gets a new one, and the old one
+        is dropped unwritten, so turning the history off erases nothing."""
+        self._history_choice = recording
+        self.state.history_recording = recording
+        self.state.history_misread = misread_history_choices()
+        self._recorder = None
 
     def history_job(
         self, result: TuiRefreshResult | None = None
@@ -1309,16 +1322,20 @@ class TuiController:
             if unregistered is not None:
                 reading = replace(reading, unregistered=unregistered)
             with self._history_lock:
+                # `choose_history` may drop it meanwhile, without the lock.
+                recorder = self._recorder
                 moved = address not in (None, self._recorder_host)
-                if moved and self._recorder is not None:
-                    self._recorder.close()
-                    self._recorder = None
-                if self._recorder is None:
+                if moved and recorder is not None:
+                    recorder.close()
+                    recorder = self._recorder = None
+                if recorder is None:
                     self._recorder_host = address or self._host
                     assert self._recorder_host is not None
-                    self._recorder = recorder_for(self._recorder_host)
-                self._recorder.observe(reading)
-                return self._recorder.outcome, self._recorder.history
+                    recorder = self._recorder = recorder_for(
+                        self._recorder_host
+                    )
+                recorder.observe(reading)
+                return recorder.outcome, recorder.history
 
         return record
 
@@ -1339,8 +1356,9 @@ class TuiController:
     def close_history(self) -> None:
         """Write what the recorder still holds. Worker threads only."""
         with self._history_lock:
-            if self._recorder is not None:
-                self._recorder.close()
+            recorder = self._recorder
+            if recorder is not None:
+                recorder.close()
 
     def apply_read_failure(self, name: str, error: Exception) -> None:
         """Say why the `name` of the state could not be read."""

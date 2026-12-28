@@ -26,7 +26,13 @@ from tests.canvas_library import (
 pytestmark = pytest.mark.tui
 
 SIZES = [(120, 36), (140, 40), (190, 52), (260, 80)]
-WINDOWS = {"statistics": "i", "theme": "t", "star": "*", "help": "?"}
+WINDOWS = {
+    "statistics": "i",
+    "settings": ",",
+    "theme": "t",
+    "star": "*",
+    "help": "?",
+}
 
 
 @pytest.fixture
