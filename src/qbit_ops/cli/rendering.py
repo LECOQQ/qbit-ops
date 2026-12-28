@@ -14,7 +14,7 @@ import json
 import sys
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -431,20 +431,24 @@ def print_warning(message: str) -> None:
     a warning exists to name. Literal text for the same reason as
     `print_notice`.
     """
+    if _sections is not None:
+        message = f"{_sections.instance}: {message}"
     err_console.print(
         Text.assemble(("⚠", "bold yellow"), " ", literal(message))
     )
 
 
-def print_unreported_wasted(unreported: bool) -> None:
+def print_unreported_wasted(unreported: bool, instance: str = "") -> None:
     """Say why a wasted bound found nothing on this server.
 
     Every command that takes the bound calls this with what its result
     carries.
     """
     if unreported:
+        where = f"{instance}: " if instance else ""
         print_warning(
-            "The wasted bound matches nothing here: this server lists no "
+            f"{where}The wasted bound matches nothing here: this server "
+            "lists no "
             "wasted data. qBittorrent lists it from 5.2."
         )
 
@@ -577,6 +581,8 @@ def _build_summary_table(
     )
     table.add_column()
 
+    if _sections is not None:
+        rows = {"instance": _sections.instance, **rows}
     status = rows.get("status")
     written = status in _WRITTEN_STATUSES
     for key, value in rows.items():
@@ -744,6 +750,9 @@ def print_table(
     as a list is one line per item: each item is made literal, then the
     items are joined with qbit-ops's own line break.
     """
+    if _sections is not None:
+        columns = ["Instance", *columns]
+        rows = [[_sections.instance, *row] for row in rows]
     table = Table(title=literal(title, "table.title"), show_lines=False)
     for column in columns:
         if column == "Hash" or (fold_columns and column in fold_columns):
@@ -981,7 +990,7 @@ def render_status(
         return
 
     if output_format == OutputFormat.jsonl:
-        typer.echo(json.dumps(snapshot_to_json_dict(snapshot), sort_keys=True))
+        print_jsonl_output(snapshot_to_json_dict(snapshot))
         return
 
     print_csv_rows(["section", "key", "value"], snapshot_to_csv_rows(snapshot))
@@ -1324,11 +1333,18 @@ def print_csv_rows(fieldnames: list[str], rows: list[tuple[str, ...]]) -> None:
         if output_is_a_terminal()
         else spell_out_surrogates
     )
+    header = True
+    if _sections is not None:
+        fieldnames = [*fieldnames, "instance"]
+        rows = [(*row, _sections.instance) for row in rows]
+        header = not _sections.csv_header_written
+        _sections.csv_header_written = True
     buffer = io.StringIO()
     # Cells are neutralised by hand below, which defusedcsv would also do.
     # nosemgrep: use-defusedcsv
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(fieldnames)
+    if header:
+        writer.writerow(fieldnames)
     writer.writerows(
         tuple(shown(_neutralise_csv_cell(cell)) for cell in row) for row in rows
     )
@@ -1336,12 +1352,64 @@ def print_csv_rows(fieldnames: list[str], rows: list[tuple[str, ...]]) -> None:
     typer.echo(buffer.getvalue(), nl=False, color=True)
 
 
+@dataclass
+class _InstanceSections:
+    """One output made of a report per instance."""
+
+    instance: str = ""
+    documents: list[dict[str, Any]] = field(default_factory=list)
+    csv_header_written: bool = False
+
+
+_sections: _InstanceSections | None = None
+
+
+def _in_section(payload: Any) -> dict[str, Any]:
+    """A report under its instance: apart, a report has keys of its own."""
+    assert _sections is not None
+    return {"instance": _sections.instance, "read": True, "report": payload}
+
+
+@contextmanager
+def instance_sections(
+    output_format: OutputFormat, unread: Sequence[str]
+) -> Generator[Callable[[str], None]]:
+    """Several reports in one output, each under the instance named last.
+
+    Every table says the instance, CSV keeps one header, and JSON is one
+    document. The machine formats also list the instances left unread.
+    """
+    global _sections
+    sections = _sections = _InstanceSections()
+
+    def _start(name: str) -> None:
+        sections.instance = name
+        if output_format == OutputFormat.table:
+            print_line(f"Instance: {name}")
+
+    try:
+        yield _start
+    finally:
+        _sections = None
+    missing = [{"instance": name, "read": False} for name in unread]
+    if output_format == OutputFormat.json:
+        print_json_output({"instances": sections.documents + missing})
+    elif output_format == OutputFormat.jsonl:
+        for payload in missing:
+            print_jsonl_output(payload)
+
+
 def print_json_output(payload: Any) -> None:
+    if _sections is not None:
+        _sections.documents.append(_in_section(payload))
+        return
     typer.echo(json.dumps(payload, indent=2, sort_keys=True))
 
 
 def print_jsonl_output(payload: Any) -> None:
     """Print exactly one compact JSON document, followed by a newline."""
+    if _sections is not None:
+        payload = _in_section(payload)
     typer.echo(json.dumps(payload, sort_keys=True))
 
 
@@ -1482,6 +1550,68 @@ def torrent_snapshot_to_dict(
     }
 
 
+def at_instance(torrent_hash: str, instance: str) -> str:
+    """The key of a torrent in a list read from several instances: a torrent
+    is its instance and its hash."""
+    return f"{torrent_hash}/{instance}"
+
+
+def _with_instances(rows: list[dict[str, Any]]) -> None:
+    """Split each `at_instance` key of `rows` into hash and instance."""
+    for row in rows:
+        row["hash"], row["instance"] = row["hash"].rsplit("/", 1)
+
+
+def _print_listed_csv(
+    fields: Sequence[str],
+    lines: list[tuple[str, ...]],
+    listed: list[dict[str, Any]],
+    *,
+    several: bool,
+) -> None:
+    """CSV with one line per item of `listed`, its instance last when they
+    come from several."""
+    if several:
+        fields = [*fields, "instance"]
+        lines = [
+            (*line, row["instance"])
+            for line, row in zip(lines, listed, strict=True)
+        ]
+    print_csv_rows(list(fields), lines)
+
+
+def _add_metric_columns(
+    columns: list[str],
+    rows: list[list[str]],
+    torrents: list[dict[str, Any]],
+    *,
+    seeds: bool,
+    wasted: bool,
+) -> None:
+    """`Seeds` and `Wasted`, each when asked for or the terminal is wide."""
+    if seeds or console.width >= _SEEDS_COLUMN_MIN_WIDTH:
+        columns.append("Seeds")
+        for row, torrent in zip(rows, torrents, strict=True):
+            count = torrent["swarm_seeds"]
+            row.append(UNKNOWN_METRIC_LABEL if count is None else str(count))
+    if wasted or console.width >= _WASTED_COLUMN_MIN_WIDTH:
+        columns.append("Wasted")
+        for row, torrent in zip(rows, torrents, strict=True):
+            row.append(_format_wasted(torrent["wasted"]))
+
+
+def _add_freed_column(
+    columns: list[str],
+    rows: list[list[str]],
+    freed: FreedEstimate,
+    keys: Sequence[str],
+) -> None:
+    columns.append("Frees")
+    for row, key in zip(rows, keys, strict=True):
+        size = _format_optional_bytes(freed.freed.get(key))
+        row.append(f"≥ {size}" if key in freed.at_least else size)
+
+
 def print_torrent_lines(selection: Selection, *, limit: int = 0) -> None:
     """Print one line per torrent for a picker: its hash first, its name last.
 
@@ -1512,8 +1642,13 @@ def print_torrent_selection(
     freed: FreedEstimate | None = None,
     sorted_by_seeds: bool = False,
     sorted_by_wasted: bool = False,
+    instances: list[dict[str, Any]] | None = None,
 ) -> None:
     """Print a torrent selection, one shared shape for every filter.
+
+    `instances` says the selection is read from several: its hashes and the
+    keys of `tracker_counts` and `freed` are then `at_instance` ones, and
+    every row says its instance.
 
     JSON/JSONL always include a normalized `filters` representation
     (`qbit_core.shared.selection.torrent_filter_to_dict`) alongside the
@@ -1558,6 +1693,10 @@ def print_torrent_selection(
         },
         "torrents": torrents,
     }
+    freed_keys = [torrent["hash"].lower() for torrent in torrents]
+    if instances is not None:
+        _with_instances(torrents)
+        payload["instances"] = instances
 
     if output_format == OutputFormat.json:
         print_json_output(payload)
@@ -1568,7 +1707,7 @@ def print_torrent_selection(
         return
 
     if output_format == OutputFormat.csv:
-        print_csv_rows(
+        _print_listed_csv(
             [*TORRENT_CSV_FIELDNAMES, "swarm_seeds", "wasted"],
             [
                 (
@@ -1578,6 +1717,8 @@ def print_torrent_selection(
                 )
                 for torrent in torrents
             ],
+            torrents,
+            several=instances is not None,
         )
         return
 
@@ -1594,35 +1735,23 @@ def print_torrent_selection(
             _torrent_audit_row(torrent, include_tracker_count=inspected)
             for torrent in torrents
         ]
-        if (
-            sorted_by_seeds
-            or not filters.swarm_seeds.is_unset
-            or console.width >= _SEEDS_COLUMN_MIN_WIDTH
-        ):
-            columns.append("Seeds")
-            for row, torrent in zip(rows, torrents, strict=True):
-                seeds = torrent["swarm_seeds"]
-                row.append(
-                    UNKNOWN_METRIC_LABEL if seeds is None else str(seeds)
-                )
-        if (
-            sorted_by_wasted
-            or not filters.wasted.is_unset
-            or console.width >= _WASTED_COLUMN_MIN_WIDTH
-        ):
-            columns.append("Wasted")
-            for row, torrent in zip(rows, torrents, strict=True):
-                row.append(_format_wasted(torrent["wasted"]))
+        _add_metric_columns(
+            columns,
+            rows,
+            torrents,
+            seeds=sorted_by_seeds or not filters.swarm_seeds.is_unset,
+            wasted=sorted_by_wasted or not filters.wasted.is_unset,
+        )
         if freed is not None:
-            columns.append("Frees")
-            keys = [torrent["hash"].lower() for torrent in torrents]
-            for row, key in zip(rows, keys, strict=True):
-                size = _format_optional_bytes(freed.freed.get(key))
-                row.append(f"≥ {size}" if key in freed.at_least else size)
+            _add_freed_column(columns, rows, freed, freed_keys)
+        if instances is not None:
+            columns.insert(0, "Instance")
+            for row, torrent in zip(rows, torrents, strict=True):
+                row.insert(0, torrent["instance"])
 
         print_table("Torrents", columns, rows, readable_name=freed is not None)
         if freed is not None:
-            _print_unknown_freed(freed, keys)
+            _print_unknown_freed(freed, freed_keys)
 
     summary = {"scanned": selection.scanned, "matched": len(matched)}
     if len(torrents) < len(matched):
@@ -2452,8 +2581,12 @@ def print_search_results(
     mode: SearchMode,
     limit: int,
     verbose: bool,
+    instances: list[dict[str, Any]] | None = None,
 ) -> None:
     """Print `torrents search` results -- a ranked list, never a selector.
+
+    `instances` says the hits come from several, their hashes `at_instance`
+    keys: every match then says its instance.
 
     `summary` (`matched`/`returned`/`truncated`) only exists in
     `json`/`jsonl` and the table's footer, never in `csv`, which carries
@@ -2477,6 +2610,9 @@ def print_search_results(
         "summary": summary,
         "matches": matches,
     }
+    if instances is not None:
+        _with_instances(matches)
+        payload["instances"] = instances
 
     if output_format == OutputFormat.json:
         print_json_output(payload)
@@ -2487,7 +2623,7 @@ def print_search_results(
         return
 
     if output_format == OutputFormat.csv:
-        print_csv_rows(
+        _print_listed_csv(
             SEARCH_CSV_FIELDNAMES,
             [
                 (
@@ -2502,6 +2638,8 @@ def print_search_results(
                 )
                 for match in matches
             ],
+            matches,
+            several=instances is not None,
         )
         return
 
@@ -2535,8 +2673,12 @@ def print_search_results(
                 row.append(
                     "" if hit.similarity is None else f"{hit.similarity:.2f}"
                 )
+            if instances is not None:
+                row.insert(0, match["instance"])
             rows.append(row)
 
+        if instances is not None:
+            columns.insert(0, "Instance")
         print_table("Matches", columns, rows)
 
     print_summary(summary)

@@ -146,6 +146,11 @@ def about_instance(name: str) -> Iterator[None]:
         _about = previous
 
 
+def about(message: str) -> str:
+    """`message` naming the instance read, when a command reads several."""
+    return f"{_about}: {message}" if _about else message
+
+
 def record_app_error(
     app_error: AppError, *, render: bool = True, keep_layout: bool = False
 ) -> None:
@@ -158,10 +163,7 @@ def record_app_error(
     global last_app_error
     last_app_error = app_error
     if render:
-        said = app_error.message
-        if _about:
-            said = f"{_about}: {said}"
-        print_error(said, keep_layout=keep_layout)
+        print_error(about(app_error.message), keep_layout=keep_layout)
 
 
 def fail(
@@ -234,6 +236,8 @@ def fail_ambiguous_hash(error: AmbiguousTorrentHashError) -> NoReturn:
         ),
         render=False,
     )
+    if _about:
+        print_error(about("this hash prefix is ambiguous."))
     print_ambiguous_hash_error(error.value, error.candidates)
     raise typer.Exit(code=ExitCode.ERROR)
 

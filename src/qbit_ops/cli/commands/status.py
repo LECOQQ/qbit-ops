@@ -24,13 +24,14 @@ from qbit_core.features.status import (
     watch_status,
 )
 from qbit_core.qbit.client import failure_text, is_qbit_error
-from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat, StatusFormat
 from qbit_ops.config import (
     ConfigError,
     describe_config_error,
+    selected_instances,
     take_ignored_connection_warning,
     with_password,
 )
@@ -62,7 +63,7 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
         config = with_password(error_boundary.load_qbit_config())
     except ConfigError as error:
         message = describe_config_error(error)
-        rendering.print_error(message)
+        rendering.print_error(error_boundary.about(message))
         return build_unavailable_snapshot(
             code="configuration_invalid",
             message=message,
@@ -79,7 +80,7 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
         failure = _classify_recoverable_qbit_failure(error)
         if failure is None:
             raise
-        rendering.print_error(failure.message)
+        rendering.print_error(error_boundary.about(failure.message))
         return build_unavailable_snapshot(
             code=failure.code,
             message=failure.message,
@@ -277,6 +278,7 @@ def register(app: typer.Typer) -> None:
         )
     )
     @error_boundary.catch_internal_errors
+    @fleet.reads_several
     def status(
         output_format: Annotated[
             StatusFormat,
@@ -318,6 +320,11 @@ def register(app: typer.Typer) -> None:
         ] = None,
     ) -> None:
         """Show a bounded operational snapshot of the qBittorrent instance."""
+        if selected_instances() and (watch or output_format in _BAR_FORMATS):
+            error_boundary.fail_status_usage(
+                "--watch and the bar formats read one instance: give "
+                "--instance NAME."
+            )
         if watch:
             if quiet:
                 error_boundary.fail_status_usage(
@@ -374,12 +381,28 @@ def register(app: typer.Typer) -> None:
             quiet=quiet,
             interactive=rendering.is_interactive_terminal(),
         )
-        with rendering.transient_spinner("Loading status...", enabled=enabled):
-            snapshot = _collect_status_snapshot_safely()
+        codes: list[int] = []
 
-        if not quiet:
-            rendering.render_status(snapshot, structured_format)
+        def _read() -> StatusSnapshot:
+            with rendering.transient_spinner(
+                "Loading status...", enabled=enabled
+            ):
+                return _collect_status_snapshot_safely()
 
-        if any(a.code == "configuration_invalid" for a in snapshot.alerts):
-            raise typer.Exit(code=StatusExitCode.INVALID_USAGE)
-        raise typer.Exit(code=status_exit_code(snapshot.health))
+        def _show(snapshot: StatusSnapshot) -> None:
+            if not quiet:
+                rendering.render_status(snapshot, structured_format)
+            invalid = any(
+                a.code == "configuration_invalid" for a in snapshot.alerts
+            )
+            codes.append(
+                StatusExitCode.INVALID_USAGE
+                if invalid
+                else status_exit_code(snapshot.health)
+            )
+
+        codes.append(
+            fleet.report_each(structured_format, _read, _show, quiet=quiet)
+        )
+        exit_code = max(codes)
+        raise typer.Exit(code=exit_code)

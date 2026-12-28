@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +14,13 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
+from qbit_core.features.history import library_reading
 from qbit_ops import app_services
 from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app
-from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.config import _forget_project_env_history
+from qbit_ops.history_store import HistoryRecorder, history_path
 from tests.support import FakeQbitClient, make_interactive, make_torrent
 
 _MAIN_PASS = "UNMISTAKABLE-MAIN-PASS"
@@ -340,3 +344,231 @@ def test_one_of_a_list_is_named_in_the_preview_and_the_result(
     )
 
     assert json.loads(result.stdout)["instance"] == "box"
+
+
+@pytest.mark.parametrize(
+    ("command", "rows"),
+    [
+        (["torrents", "list"], "torrents"),
+        (["torrents", "search", "on-"], "matches"),
+    ],
+)
+def test_the_same_hash_on_two_instances_stays_two_torrents(
+    runner: CliRunner, servers: _Servers, command: list[str], rows: str
+) -> None:
+    result = runner.invoke(
+        app, [*command, "--instance", "all", "--format", "json"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert sorted(
+        (one["instance"], one["hash"])
+        for one in json.loads(result.stdout)[rows]
+    ) == [("box", _SHARED), ("main", _SHARED)]
+
+
+def test_a_merged_list_is_sorted_and_limited_as_one(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    result = runner.invoke(
+        app,
+        ["torrents", "list", "--instance", "all"]
+        + ["--sort", "name", "--limit", "1"],
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert "on-box" in result.stdout and "on-main" not in result.stdout
+    assert "2" in result.stdout.split("matched", 1)[1].splitlines()[0]
+
+
+def test_freed_space_is_kept_apart_per_instance(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    for server, size in ((servers.main, 1024), (servers.box, 3 * 1024)):
+        server.torrents[0].update(
+            content_path=f"/data/{size}",
+            save_path="/data",
+            state="uploading",
+            size=size,
+            completed=size,
+        )
+
+    result = runner.invoke(
+        app,
+        ["torrents", "list", "--instance", "all", "--sort", "freed"],
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    rows = [line for line in result.stdout.splitlines() if "on-" in line]
+    assert len(rows) == 2
+    assert "main" in rows[0] and "1.0 KiB" in rows[0], result.stdout
+    assert "box" in rows[1] and "3.0 KiB" in rows[1], result.stdout
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["status"],
+        ["torrents", "categories"],
+        ["torrents", "stats"],
+        ["trackers", "list"],
+        ["trackers", "status"],
+        ["report"],
+    ],
+)
+def test_a_report_per_instance_is_one_document(
+    runner: CliRunner, servers: _Servers, command: list[str]
+) -> None:
+    result = runner.invoke(
+        app, [*command, "--instance", "all", "--format", "json"]
+    )
+
+    told = json.loads(result.stdout)["instances"]
+    assert [(one["instance"], one["read"]) for one in told] == [
+        ("main", True),
+        ("box", True),
+    ], result.output
+
+
+def test_status_reports_a_silent_instance_and_the_others(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    servers.muted.add("http://box:2")
+
+    result = runner.invoke(
+        app, ["status", "--instance", "all", "--format", "json"]
+    )
+
+    assert result.exit_code == StatusExitCode.UNAVAILABLE, result.output
+    assert "box:" in result.stderr
+    main, box = json.loads(result.stdout)["instances"]
+    assert box["report"]["health"] == "unavailable"
+    assert main["report"]["connection"]["connected"] is True
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "list"],
+        ["torrents", "search", "on-"],
+        ["torrents", "categories"],
+        ["torrents", "stats"],
+        ["trackers", "list"],
+        ["trackers", "status"],
+    ],
+)
+def test_a_silent_instance_is_named_and_the_others_are_read(
+    runner: CliRunner, servers: _Servers, command: list[str]
+) -> None:
+    servers.muted.add("http://box:2")
+
+    result = runner.invoke(
+        app, [*command, "--instance", "all", "--format", "json"]
+    )
+
+    assert result.exit_code != ExitCode.SUCCESS, result.output
+    assert "box:" in result.stderr
+    told = json.loads(result.stdout)["instances"]
+    assert [(one["instance"], one["read"]) for one in told] == [
+        ("main", True),
+        ("box", False),
+    ]
+
+
+def test_several_silent_instances_show_no_secret(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    servers.muted.update(servers.by_host)
+
+    result = runner.invoke(app, ["torrents", "list", "--instance", "all"])
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "main:" in result.stderr and "box:" in result.stderr
+    assert "UNMISTAKABLE" not in result.output
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "list", "--format", "csv"],
+        ["torrents", "list", "--format", "json"],
+        ["torrents", "stats", "--format", "json"],
+        ["torrents", "categories", "--format", "csv"],
+        ["status", "--format", "json"],
+    ],
+)
+def test_one_instance_of_a_list_is_read_as_before(
+    runner: CliRunner, servers: _Servers, command: list[str]
+) -> None:
+    unnamed = runner.invoke(app, command)
+    named = runner.invoke(app, [*command, "--instance", "main"])
+
+    def timeless(text: str) -> str:
+        return re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+\+00:00", "NOW", text)
+
+    assert named.exit_code == unnamed.exit_code == ExitCode.SUCCESS
+    assert timeless(named.stdout) == timeless(unnamed.stdout)
+    assert '"instances"' not in named.stdout
+    assert not named.stdout.splitlines()[0].endswith(",instance")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "list", "--format", "lines"],
+        ["status", "--watch"],
+        ["status", "--format", "waybar"],
+    ],
+)
+def test_an_output_of_one_instance_is_refused_before_any_call(
+    runner: CliRunner, servers: _Servers, command: list[str]
+) -> None:
+    result = runner.invoke(app, [*command, "--instance", "all"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert servers.asked == []
+
+
+def _record_sent(host: str, sent: int) -> None:
+    recorder = HistoryRecorder(history_path(host), keep="3years")
+    for minute, total in ((0, 0), (1, sent)):
+        at = datetime(2026, 6, 20, 12, minute).astimezone()
+        items = [make_torrent(hash=_SHARED, uploaded=total, downloaded=0)]
+        recorder.observe(library_reading(items, at=at))
+        recorder.close()
+
+
+def test_report_reads_the_history_of_the_instance_asked_for(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    _record_sent("http://box:2", 700)
+
+    box = runner.invoke(
+        app, ["report", "--instance", "box", "--format", "json"]
+    )
+    main = runner.invoke(
+        app, ["report", "--instance", "main", "--format", "json"]
+    )
+
+    assert json.loads(box.stdout)["sent_bytes"] == 700, box.output
+    assert json.loads(main.stdout)["sent_bytes"] != 700, main.output
+    assert servers.asked == []
+
+
+def test_two_names_for_one_address_count_their_history_once(
+    runner: CliRunner, servers: _Servers, user_file: Path
+) -> None:
+    user_file.write_text(_TWO.replace("http://box:2", "http://main:1"))
+    _record_sent("http://main:1", 700)
+
+    result = runner.invoke(
+        app, ["report", "--instance", "all", "--format", "json"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    main, box = json.loads(result.stdout)["instances"]
+    assert main["report"]["sent_bytes"] == 700
+    assert box["report"] == {"same_history_as": "main"}
+    assert "same address as main" in result.stderr

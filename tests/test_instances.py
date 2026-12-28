@@ -505,6 +505,17 @@ _SEVERAL = {
     ("trackers", verb)
     for verb in ("add-if-present", "remove", "replace", "replace-passkey")
 }
+# The reads that gather from each instance.
+_SEVERAL |= {
+    ("status",),
+    ("report",),
+    ("torrents", "list"),
+    ("torrents", "search"),
+    ("torrents", "categories"),
+    ("torrents", "stats"),
+    ("trackers", "list"),
+    ("trackers", "status"),
+}
 
 
 def test_only_declared_commands_take_several_instances() -> None:

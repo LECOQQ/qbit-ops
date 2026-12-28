@@ -413,6 +413,7 @@ def add_if_present(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.reads_several
 def list_trackers(
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
     state: StateOption = [],  # noqa: B006
@@ -571,36 +572,46 @@ def list_trackers(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
     )
-    with error_boundary.qbit_error_boundary():
-        config = error_boundary.load_qbit_config()
-        client = error_boundary.create_qbit_client(config=config)
-        with rendering.transient_progress(
-            "Scanning torrent trackers...", enabled=enabled
-        ) as advance:
-            # An inventory says nothing about what it did not read, so
-            # it reads every torrent.
-            report = collect_tracker_status(
-                client, filters, on_progress=advance, max_lookups=None
-            )
 
-    _fill_completion_cache_from_report(config.host, report)
+    def _read() -> tuple[str, TrackerStatusReport]:
+        with error_boundary.qbit_error_boundary():
+            config = error_boundary.load_qbit_config()
+            client = error_boundary.create_qbit_client(config=config)
+            with rendering.transient_progress(
+                "Scanning torrent trackers...", enabled=enabled
+            ) as advance:
+                # An inventory says nothing about what it did not read, so
+                # it reads every torrent.
+                return config.host, collect_tracker_status(
+                    client, filters, on_progress=advance, max_lookups=None
+                )
 
-    # Busiest tracker first by default. `collect_tracker_status`'s own
-    # order stays hostname-ascending: `trackers status` renders that same
-    # report unsorted, and must not inherit this command's default.
-    sort_field, sort_direction = resolved_sort or (
-        TrackerSortField.TORRENTS,
-        SortDirection.DESCENDING,
-    )
-    report = replace_dataclass_fields(
-        report,
-        trackers=sort_tracker_aggregates(
-            report.trackers, sort_field, sort_direction
-        ),
-    )
+    def _show(read: tuple[str, TrackerStatusReport]) -> None:
+        host, report = read
+        _fill_completion_cache_from_report(host, report)
 
-    rendering.render_tracker_inventory(report, output_format, verbose=verbose)
-    rendering.print_unreported_wasted(report.wasted_unreported)
+        # Busiest tracker first by default. `collect_tracker_status`'s own
+        # order stays hostname-ascending: `trackers status` renders that
+        # same report unsorted, and must not inherit this command's default.
+        sort_field, sort_direction = resolved_sort or (
+            TrackerSortField.TORRENTS,
+            SortDirection.DESCENDING,
+        )
+        report = replace_dataclass_fields(
+            report,
+            trackers=sort_tracker_aggregates(
+                report.trackers, sort_field, sort_direction
+            ),
+        )
+
+        rendering.render_tracker_inventory(
+            report, output_format, verbose=verbose
+        )
+        rendering.print_unreported_wasted(report.wasted_unreported)
+
+    exit_code = fleet.report_each(output_format, _read, _show)
+    if exit_code:
+        raise typer.Exit(code=exit_code)
 
 
 @trackers_app.command(
@@ -611,6 +622,7 @@ def list_trackers(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.reads_several
 def trackers_status_command(
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
     state: StateOption = [],  # noqa: B006
@@ -730,21 +742,30 @@ def trackers_status_command(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
     )
-    with error_boundary.qbit_error_boundary():
-        config = error_boundary.load_qbit_config()
-        client = error_boundary.create_qbit_client(config=config)
-        with rendering.transient_progress(
-            "Scanning torrent trackers...", enabled=enabled
-        ) as advance:
-            report = collect_tracker_status(
-                client, filters, on_progress=advance
-            )
 
-    _fill_completion_cache_from_report(config.host, report)
+    def _read() -> tuple[str, TrackerStatusReport]:
+        with error_boundary.qbit_error_boundary():
+            config = error_boundary.load_qbit_config()
+            client = error_boundary.create_qbit_client(config=config)
+            with rendering.transient_progress(
+                "Scanning torrent trackers...", enabled=enabled
+            ) as advance:
+                return config.host, collect_tracker_status(
+                    client, filters, on_progress=advance
+                )
 
-    rendering.render_tracker_status(report, output_format, verbose=verbose)
-    rendering.print_unreported_wasted(report.wasted_unreported)
-    raise typer.Exit(code=tracker_status_exit_code(report.overall_health))
+    codes: list[int] = []
+
+    def _show(read: tuple[str, TrackerStatusReport]) -> None:
+        host, report = read
+        _fill_completion_cache_from_report(host, report)
+        rendering.render_tracker_status(report, output_format, verbose=verbose)
+        rendering.print_unreported_wasted(report.wasted_unreported)
+        codes.append(tracker_status_exit_code(report.overall_health))
+
+    codes.append(fleet.report_each(output_format, _read, _show))
+    exit_code = max(codes)
+    raise typer.Exit(code=exit_code)
 
 
 @trackers_app.command(
