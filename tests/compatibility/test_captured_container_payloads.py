@@ -9,9 +9,11 @@ no Docker is required to run this file.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
+from qbit_core.features.peers import PeerGrouping, collect_peer_breakdown
 from qbit_core.features.status import (
     build_instance_stats_from_server_state,
 )
@@ -26,6 +28,7 @@ from qbit_core.qbit.fields import (
     is_disabled_tracker,
     pseudo_tracker_label,
 )
+from qbit_core.shared.selection import SelectionRequest
 from qbit_core.shared.torrent_states import (
     build_torrent_snapshot,
     classify_torrent_state,
@@ -36,8 +39,12 @@ from tests.compatibility._captured_loader import (
     load_all_captured_fixtures,
     load_captured_fixtures,
 )
-from tests.integration._capture import FREE_SPACE_SENTINEL
+from tests.integration._capture import (
+    FREE_SPACE_SENTINEL,
+    PEER_ADDRESS_PREFIX,
+)
 from tests.integration._matrix import load_matrix
+from tests.support import FakeQbitClient, make_torrent
 
 _MATRIX_ENTRIES_BY_ID = {entry.id: entry for entry in load_matrix()}
 
@@ -424,3 +431,58 @@ def test_the_three_sentinels_never_become_a_measure(matrix_id: str) -> None:
 
         assert payload["connection_status"] == "firewalled", fixture.path
         assert stats.connection_status == "firewalled"
+
+
+@pytest.mark.parametrize(
+    "matrix_id",
+    [
+        entry.id
+        for entry in _MATRIX_ENTRIES_BY_ID.values()
+        if entry.has_capability("capture")
+    ],
+)
+def test_the_captured_peer_list_of_every_version_is_read(
+    matrix_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [fixture] = [
+        found
+        for found in load_captured_fixtures(matrix_id)
+        if found.name == "sync_torrent_peers"
+    ]
+    client = FakeQbitClient(torrents=[make_torrent(upspeed=1)])
+    monkeypatch.setattr(
+        client, "sync_torrent_peers", lambda torrent_hash: fixture.payload
+    )
+
+    breakdown = collect_peer_breakdown(
+        client, SelectionRequest(), PeerGrouping.client
+    )
+
+    assert breakdown.torrents_read == 1
+    assert [(group.name, group.peers) for group in breakdown.groups] == [
+        ("qBittorrent", 1)
+    ]
+    assert breakdown.unknown is None
+    assert breakdown.countries_resolved is False
+
+
+def test_no_captured_peer_list_keeps_a_real_address() -> None:
+    lists = [
+        fixture
+        for fixture in load_all_captured_fixtures()
+        if fixture.name == "sync_torrent_peers"
+    ]
+    assert lists, "expected at least one sync_torrent_peers capture"
+    for fixture in lists:
+        for key, peer in fixture.payload["peers"].items():
+            assert peer["ip"].startswith(PEER_ADDRESS_PREFIX), fixture.path
+            assert key == f"{peer['ip']}:{peer['port']}", fixture.path
+            assert "host_name" not in peer, fixture.path
+        # Nor anywhere else in the answer, a bracketed IPv6 one included.
+        text = json.dumps(fixture.payload)
+        addresses = re.findall(
+            r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9a-f:]+\]", text
+        )
+        assert all(
+            address.startswith(PEER_ADDRESS_PREFIX) for address in addresses
+        ), fixture.path

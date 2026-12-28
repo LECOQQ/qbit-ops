@@ -816,6 +816,10 @@ refuses `--seeds-min` and `--seeds-max`, which read the trackers too.
 The same filters always select the same torrents, whichever command
 consumes them -- listing, inspecting or mutating.
 
+`torrents stats` and `peers` say on stderr how many torrents a bound left
+out for having no value to compare, a ratio qBittorrent does not give for
+instance.
+
 The tracker operations accept every filter **except** the tracker
 family (`--tracker`, `--exclude-tracker`, `--no-tracker`,
 `--unregistered`). On those

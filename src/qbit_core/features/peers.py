@@ -320,7 +320,7 @@ def collect_peer_breakdown(
         if answer[0] is not None:
             resolved.add(answer[0])
         peers += ((torrent_hash, peer) for peer in answer[1])
-    if failure is not None and not read and not gone:
+    if failure is not None and not read:
         raise failure
 
     groups, unknown = _group(peers, by)
