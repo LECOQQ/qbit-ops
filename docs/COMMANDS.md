@@ -329,10 +329,10 @@ qbit-ops tui --small-caps-titles
   only the default path's free space is known.
 - 💽 A free space that was not read is `unavailable` (`null` in JSON, empty
   in CSV) and changes neither the health nor the exit code. After a request
-  with no answer (connection lost, timeout, or a gateway's `502` or `504`),
-  no other is sent in that run or cycle. Any other error or unreadable
-  answer costs that figure alone, and the paths in use are listed even
-  without the default one. A refused credential makes the whole report
+  with no answer (connection lost, timeout, or a gateway's `502`, `503` or
+  `504`), no other is sent in that run or cycle. Any other error or
+  unreadable answer costs that figure alone, and the paths in use are listed
+  even without the default one. A refused credential makes the whole report
   unavailable.
 - 🚚 From Web API `2.16.0`, `status` shows the HTTP tracker announces
   waiting for a connection slot and the average time to read from disk a
@@ -1276,8 +1276,9 @@ are read, one request each, the 500 fastest at most.
 - When qBittorrent does not resolve peer countries, `--by country` says so.
 - A torrent removed since the listing, or whose peers cannot be read, is
   counted and reported on stderr, and the others are still read. The
-  command fails when none could be read, and at once when the connection
-  is lost or the login refused.
+  command fails when none could be read, and at once when qBittorrent gives
+  no answer (connection lost, timeout, or a gateway's `502`, `503` or
+  `504`), refuses the login or refuses the API key.
 - A peer connected on three torrents counts as three peers.
 - No peer address or port is kept, and no host name field is read.
 - A client name is written by the peer. Without its version, it is shown

@@ -925,7 +925,9 @@ class _FakeQbit:
         self.cut_by_close = False
         """A cut answer ends by closing the connection, not by a silence."""
         self.broken: bytes | None = None
-        """A request naming it is answered 500, and 403 without a session."""
+        """A request naming it is answered `broken_status`, and 403 without a
+        session or a key."""
+        self.broken_status = 500
         fake = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -1042,7 +1044,8 @@ class _FakeQbit:
     ) -> tuple[int, bytes] | None:
         if self.broken is None or self.broken not in body:
             return self.answers.get(request)
-        return (500 if cookie else 403, b"")
+        known = cookie or "authorization" in self.received[-1][2]
+        return (self.broken_status if known else 403, b"")
 
     def close(self) -> None:
         self._server.shutdown()
@@ -3293,6 +3296,43 @@ def test_a_peer_list_that_fails_on_the_server_leaves_the_others_read(
     assert result.exit_code == 0, result.output
     torrents = json.loads(result.stdout)["torrents"]
     assert (torrents["read"], torrents["failed"]) == (1, 1)
+
+
+@pytest.mark.parametrize("credential", ["password", "key"])
+@pytest.mark.parametrize("status", [401, 403, 404, 409, 500, 502, 503, 504])
+def test_the_peer_reading_stops_when_the_reads_left_would_fail_too(
+    reading: _FakeQbit,
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    credential: str,
+) -> None:
+    if credential == "key":
+        monkeypatch.delenv("QBIT_USER")
+        monkeypatch.delenv("QBIT_PASSWORD")
+        monkeypatch.setenv("QBIT_API_KEY", "qbt_" + "a" * 28)
+        _answer_200(reading, "app/webapiVersion", b"2.16.0")
+    _answer_200(reading, "app/version", b"v5.0.1")
+    _answer_200(
+        reading,
+        "torrents/info",
+        b'[{"hash": "' + b"a" * 40 + b'", "upspeed": 2},'
+        b' {"hash": "' + b"b" * 40 + b'", "upspeed": 1}]',
+    )
+    _answer_200(reading, "sync/torrentPeers", b'{"peers": {}, "rid": 1}')
+    reading.broken = b"a" * 40
+    reading.broken_status = status
+
+    result = runner.invoke(app, ["peers", "--format", "json"])
+
+    stops = status in (502, 503, 504) or (
+        credential == "key" and status in (401, 403)
+    )
+    asked_next = any(b"b" * 40 in body for _, body, _ in reading.seen)
+    assert (result.exit_code != 0, asked_next) == (
+        stops,
+        not stops,
+    ), result.output
 
 
 @pytest.mark.parametrize(
