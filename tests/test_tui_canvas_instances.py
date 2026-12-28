@@ -800,6 +800,49 @@ def test_a_name_already_taken_is_said_before_anything_is_sent(
     assert not server.requests and not said
 
 
+@pytest.mark.parametrize(
+    ("gesture", "line", "exported"),
+    [
+        ("add", 'EXTRA="open\n', False),
+        ("add", "", True),
+        ("edit", 'EXTRA="open\n', False),
+        ("edit", "", True),
+        ("rename", 'EXTRA="open\n', False),
+        ("rename", "", True),
+        # A line that reads a setting of the instance being renamed.
+        ("rename", "EXTRA=${QBIT_HOME_HOST}\n", False),
+    ],
+)
+def test_a_save_that_would_be_refused_sends_nothing(
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+    gesture: str,
+    line: str,
+    exported: bool,
+) -> None:
+    _saved_home(target, _address(server))
+    target.write_text(target.read_text() + line)
+    before = target.read_text()
+    if exported:
+        monkeypatch.setenv("QBIT_INSTANCES", "home")
+    if gesture == "add":
+        shell, said = _add(_address(server), "attic", PASSWORD)
+    else:
+        shell, said = _edit(_address(server))
+        shell.press_key("down")
+        _type(shell, "2" if gesture == "rename" else "")
+        if gesture == "edit":
+            for _ in range(3):
+                shell.press_key("down")
+            _type(shell, PASSWORD)
+
+    shell.press_key("enter")
+
+    assert not server.requests and not said, screen(shell)
+    assert target.read_text() == before
+
+
 def test_an_added_instance_leaves_the_other_one_as_it_was(
     target: Path, server: _FakeQbit
 ) -> None:
