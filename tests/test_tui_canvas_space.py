@@ -1126,7 +1126,9 @@ async def test_a_read_under_way_is_neither_weighed_again_nor_left_running(
         release.set()
         if key == "right":
             await until(lambda: state.freed.value is not None)
-            assert state.freed.value[0] == app.shell.page.wants_freed()
+            freed = state.freed.value
+            assert freed is not None
+            assert freed[0] == app.shell.page.wants_freed()
         await until(lambda: not app._under_way("freed", controller))
 
         assert _lists_read(client) == lists
