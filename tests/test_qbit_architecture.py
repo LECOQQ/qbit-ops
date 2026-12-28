@@ -259,6 +259,10 @@ _ADMITTED_READS: dict[tuple[str, str], tuple[str, ...]] = {
     ("qbit_core/shared/torrent_states.py", "is_completed_torrent"): (
         "get_field_as_float(torrent, 'progress')",
     ),
+    # A peer's share, not a torrent's: one it does not say stays `None`.
+    ("qbit_core/features/peers.py", "_progress"): (
+        "get_field(peer, 'progress', None)",
+    ),
     # The filtering layer: reads optional values, never a default.
     ("qbit_core/shared/selection.py", "_matches_state"): (
         "get_optional_float(torrent, 'progress')",
