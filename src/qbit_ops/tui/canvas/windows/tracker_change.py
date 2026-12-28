@@ -53,11 +53,14 @@ class _Change:
         told: Callable[[FreshTrackerPlan], str],
         *,
         pause: float = _PAUSE,
+        forget: Callable[[], None] = lambda: None,
     ) -> None:
         self.stage = window.stage
         self._window = window
         self._told = told
         self._pause = pause
+        #: Called when the preview a choice was made on is no longer it.
+        self._forget = forget
         self.asked: TrackerChange | None = None
         self.shown: FreshTrackerPlan | None = None
         self.refusal = ""
@@ -73,6 +76,8 @@ class _Change:
         """A change forgets what was read, then a pause reads it again."""
         controller, now = self.stage.controller, self.stage.now
         if change != self.asked or self._is_left_behind():
+            if self.shown is not None:
+                self._forget()
             self.asked, self.shown, self.refusal = change, None, ""
             self.moved = self.again = False
             self._listing = controller.listed_client_identity
@@ -104,6 +109,7 @@ class _Change:
         if self.again:
             # Read again first: part of it may have been done after all.
             self.asked = None
+            self._forget()
             return
         stage, change, shown = self.stage, self.asked, self.shown
         assert change is not None and shown is not None
@@ -159,6 +165,7 @@ class _Change:
                     stage.close()
                 return
             self.shown, self.moved = fresh, True
+            self._forget()
             unsent = "not changed, the preview no longer holds"
             if shows:
                 return
@@ -547,15 +554,17 @@ class RemoveWindow(Window):
         super().__init__(stage)
         self._tracker = tracker
         self._request = TrackerChange("remove", tracker.identity)
-        self._change = _Change(self, self._told, pause=0.0)
+        self._change = _Change(
+            self, self._told, pause=0.0, forget=self._choose_again
+        )
         #: `True` on the removal, `False` on "Cancel", `None` on neither.
         self.on_removal: bool | None = None
 
     def advance(self) -> None:
-        moved = self._change.moved
         self._change.advance(self._request)
-        if self._change.moved and not moved:
-            self.on_removal = None
+
+    def _choose_again(self) -> None:
+        self.on_removal = None
 
     def pace(self) -> float:
         return min(self._change.pace(), super().pace())
