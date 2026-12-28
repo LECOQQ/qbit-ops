@@ -396,6 +396,25 @@ def test_enter_applies_a_search_still_waiting() -> None:
     assert _listed(shell) == [1999]
 
 
+@pytest.mark.parametrize("arrives", [True, False], ids=["arrival", "nothing"])
+def test_a_search_still_waiting_applies_back_on_its_tab(arrives: bool) -> None:
+    client = library_client(torrents=[torrent(k) for k in range(2_100)])
+    shell = shell_on(client)
+    shell.press_key("2")
+    _type(shell, "/example-99")
+    page = _page(shell)
+
+    shell.go_to("Overview")
+    if arrives:
+        client.torrents.append(torrent(9999))
+        read_again(shell)
+    wait(shell, 1)
+    shell.go_to("Torrents")
+
+    # example-99, its ten longer names, and the one that arrived.
+    assert page.found == 11 + arrives
+
+
 def test_a_long_search_is_applied_whole(shell: Shell) -> None:
     shell.press_key("/")
     shell.paste("-name:absent " * 30 + "3")
