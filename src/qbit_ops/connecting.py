@@ -376,11 +376,13 @@ def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
     )
     warnings = renamed + warnings + [source.message for source in sources]
     host = config.host
+    # The session takes the proxy and certificate of the file as written,
+    # and no longer those whose line is gone.
     with suppress(ConfigError, InvalidInputError, OSError):
         host = (
-            load_instance_config(name)
+            load_instance_config(name, apply_settings=True)
             if name is not None
-            else load_qbit_config(apply_settings=False)
+            else load_qbit_config()
         ).host
     return Saved(path, host, tuple(warnings))
 
