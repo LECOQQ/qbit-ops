@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from enum import Enum
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import NamedTuple
 
 from qbit_core.features.history import (
@@ -359,9 +359,13 @@ def _left(
         yield _fact(at, Kind.REMOVED, text, phrase=phrase, figures=figures)
 
 
+@lru_cache(maxsize=1 << 16)
 def _same_name(name: str) -> str:
     """`name` as the journal and the history both can hold it: each hides
-    a link its own way."""
+    a link its own way.
+
+    Kept: every name of the year comes back each time the facts are read.
+    """
     return "<redacted>" if name == "(link)" else shown_name(name)
 
 

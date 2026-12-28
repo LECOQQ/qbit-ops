@@ -40,6 +40,7 @@ from qbit_core.features.undo import (
     RecordedTorrent,
     UndoPlan,
     ValueChange,
+    shown_name,
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import select_and_inspect
@@ -54,6 +55,7 @@ from qbit_ops.changes_store import (
 from qbit_ops.history_store import Visit, history_path, load_history
 from qbit_ops.tui.canvas.frame import width_of, wrapped
 from qbit_ops.tui.canvas.pages import history as history_page
+from qbit_ops.tui.canvas.pages import history_data
 from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.history_data import (
     Fact,
@@ -1899,6 +1901,29 @@ def test_a_departure_no_deletion_tells_is_said(
     found = [_seen(*event) for event in events]
 
     assert _departures(found, *(_deletion(*entry) for entry in entries)) == said
+
+
+def test_a_name_already_masked_is_not_masked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    masked: list[str] = []
+
+    def counting(name: str) -> str:
+        masked.append(name)
+        return shown_name(name)
+
+    monkeypatch.setattr(history_data, "shown_name", counting)
+    events = [
+        _seen("arrived", 2, "example-masked-once-in.iso"),
+        _seen("removed", 9, "example-masked-once-out.iso"),
+    ]
+    deletion = _deletion(5, "example-masked-once-deleted.iso")
+    first = _departures(events, deletion)
+    assert len(masked) == 3
+    masked.clear()
+
+    assert _departures(events, deletion) == first
+    assert masked == []
 
 
 def test_the_torrents_one_reading_missed_take_one_line() -> None:
