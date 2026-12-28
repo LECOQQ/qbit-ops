@@ -51,6 +51,7 @@ from qbit_ops.config import (
     plan_instance_save,
     settings_for_a_try,
     trusted_env_file,
+    unused_secret_reason,
     with_password,
 )
 
@@ -255,6 +256,12 @@ def try_typed(
             f"{exported} is exported by this shell and names another "
             "instance. Unset it, then start qbit-ops again."
         )
+    if not kept:
+        unused = unused_secret_reason(
+            name, typed.name or name, config.host, with_key=typed.with_key
+        )
+        if unused:
+            raise ConfigError(unused)
     try:
         config = _with_command_password(config, wanted)
     except _GivenUp:
