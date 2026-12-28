@@ -9,7 +9,7 @@ import stat
 import subprocess
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -938,17 +938,18 @@ def _set_line(text: str, variable: str, value: str) -> str:
     return new
 
 
-def _refuse_references(text: str, moved: dict[str, str | None]) -> None:
-    """Refuse to move or remove a setting that another line takes its value
+def _refuse_references(
+    text: str, touched: Collection[str], own: Collection[str] = ()
+) -> None:
+    """Refuse to change a setting that a line outside `own` takes its value
     from: that line would then read something else."""
     for binding in parse_stream(StringIO(text)):
         if binding.key is None or binding.value is None:
             continue
-        key = _environment_name(binding.key)
-        if key in moved and moved[key] is None:
+        if _environment_name(binding.key) in own:
             continue
         if any(
-            isinstance(atom, Variable) and atom.name in moved
+            isinstance(atom, Variable) and atom.name in touched
             for atom in parse_variables(binding.value)
         ):
             written = binding.original.string
@@ -969,6 +970,10 @@ def _instance_to_save(name: str, replacing: bool) -> _Editable:
         )
     if name not in file.names:
         _check_together((*file.names, name), name)
+    names = instance_variables(name, file.values)
+    # Before anything is asked; the host, not known yet, is checked at save.
+    if names.host != HOST_VARIABLE or declared_instances(file.values):
+        _refuse_shared_references(file.text, file.values, names, None)
     return file
 
 
@@ -1002,6 +1007,7 @@ def plan_instance_save(
     previous = (_selected, _selected_is_new)
     _selected, _selected_is_new = name, True
     try:
+        check_instance_list(file.path, existing, config.host)
         text = keep_other_lines(
             config.host,
             existing,
@@ -1039,7 +1045,8 @@ def plan_instance_rename(old: str, new: str) -> InstanceEdit:
     }
     if not moved and old not in declared_instances(file.values):
         raise ConfigError(f"{file.path} holds no setting of {old!r}.")
-    _refuse_references(file.text, moved)
+    # The names they leave, and those they arrive under.
+    _refuse_references(file.text, {*moved, *moved.values()})
     text = _set_line(
         _rewrite(file.text, moved), INSTANCES_VARIABLE, ",".join(names)
     )
@@ -1078,7 +1085,7 @@ def plan_instance_removal(name: str) -> InstanceEdit:
     declared = declared_instances(file.values)
     if not removed and not declared:
         raise ConfigError(f"{file.path} holds no setting of {name!r}.")
-    _refuse_references(file.text, removed)
+    _refuse_references(file.text, removed, own=removed)
     keys = dict(removed)
     if not others:
         keys[INSTANCES_VARIABLE] = keys[DEFAULT_INSTANCE_VARIABLE] = None
@@ -1578,17 +1585,55 @@ def _instance_read(
     return names, several
 
 
-def check_instance_list(path: Path, text: str) -> None:
-    """Raise `ConfigError` when the instances listed by `text`, the content
-    of `path`, cannot be read: `keep_other_lines` would leave it as it is."""
+def check_instance_list(path: Path, text: str, host: str | None = None) -> None:
+    """Raise `ConfigError` when `keep_other_lines` would leave `text`, the
+    content of `path`, as it is: the instances it lists cannot be read, or
+    saving a connection to `host` would change what another line reads."""
     bindings = parse_stream(StringIO(text))
     values = _resolved(
         ((b.key, b.value) for b in bindings if b.key is not None), True
     )
     try:
-        _instance_read(values)
+        names, several = _instance_read(values)
     except (ConfigError, InvalidInputError) as error:
         raise ConfigError(f"{error} Fix {path} first.") from None
+    if several:
+        _refuse_shared_references(text, values, names, host)
+
+
+def _command_removed(
+    text: str,
+    values: dict[str, str | None],
+    names: InstanceVariables,
+    host: str,
+) -> bool:
+    """Whether saving a connection to `host` drops the password command of
+    `names`: nothing ties it to `host`, and its password would be sent
+    there."""
+    unread = _has_unread_host_line(text, names.host)
+    return names.host not in values or _for_another_instance(
+        values, unread, host, names.host
+    )
+
+
+def _refuse_shared_references(
+    text: str,
+    values: dict[str, str | None],
+    names: InstanceVariables,
+    host: str | None,
+) -> None:
+    """Refuse to save the connection of `names`, one instance of several, when
+    a line of another reads a setting the save changes. `host` is `None`
+    before it is asked, and then the password command is left out."""
+    touched = set(names.connection)
+    command = names.password_command
+    if (
+        host is not None
+        and command in values
+        and _command_removed(text, values, names, host)
+    ):
+        touched.add(command)
+    _refuse_references(text, touched, own=names.every)
 
 
 def keep_other_lines(
@@ -1605,7 +1650,9 @@ def keep_other_lines(
     command of a file that names no instance, which `warnings` is told.
 
     A file that holds several instances loses nothing else: only the
-    connection lines of the instance read change, `_replace_instance`.
+    connection lines of the instance read change, `_replace_instance`. Where
+    another line reads one of them, `existing` is returned and `warnings`
+    told.
     """
     bindings = list(parse_stream(StringIO(existing)))
     values = _resolved(
@@ -1613,6 +1660,8 @@ def keep_other_lines(
     )
     try:
         names, several = _instance_read(values)
+        if several:
+            _refuse_shared_references(existing, values, names, host)
     except (ConfigError, InvalidInputError) as error:
         if warnings is not None:
             warnings.append(f"Nothing was saved. {error}")
@@ -1663,11 +1712,7 @@ def _replace_instance(
         if b.key is not None
     )
     replaced = names.connection
-    unread = _has_unread_host_line(existing, names.host)
-    # Nothing ties that command to `host`: its password would be sent there.
-    if names.host not in values or _for_another_instance(
-        values, unread, host, names.host
-    ):
+    if _command_removed(existing, values, names, host):
         replaced += (names.password_command,)
         if warnings is not None and names.password_command in values:
             warnings.append(

@@ -802,6 +802,18 @@ _UNREADABLE = "BROKEN='UNMISTAKABLE-LOST\n"
             ["rename", "default", "a_b"],
             "a_b",
         ),
+        # A line that reads the name the settings arrive under.
+        (
+            _TWO + "OTHER=${QBIT_NAS_PASSWORD:-UNMISTAKABLE-MAIN-PASS}\n",
+            ["rename", "box", "nas"],
+            "Line 8 takes its value",
+        ),
+        (
+            "QBIT_INSTANCES=box\nQBIT_BOX_HOST=http://box:2\n"
+            "OTHER=${QBIT_HOST:-http://main:1}\n",
+            ["rename", "box", "default"],
+            "Line 3 takes its value",
+        ),
         (_TWO, ["rename", "box", "all"], "kept for every instance"),
         (_TWO, ["rename", "box", "a=b"], "Invalid instance name"),
         (_TWO, ["rename", "box", "é"], "Invalid instance name"),
@@ -1183,3 +1195,110 @@ def test_a_badly_exported_list_is_told_by_position_only(
         load_qbit_config()
 
     assert "UNMISTAKABLE" not in _everything(error.value)
+
+
+# Saving one instance changes nothing that another line reads from it.
+
+_SHARED = {
+    "host": "QBIT_RO_HOST=${QBIT_BOX_HOST}",
+    "a setting not there yet": "QBIT_RO_PASSWORD=${QBIT_BOX_API_KEY:-x}",
+    "a line of no instance": "HTTPS_PROXY=${QBIT_BOX_HOST}",
+    "the password command": "QBIT_RO_PASSWORD_COMMAND="
+    "${QBIT_BOX_PASSWORD_COMMAND}",
+}
+
+
+def _sharing(line: str) -> str:
+    return (
+        _TWO.replace("default,box", "default,box,ro")
+        + "QBIT_BOX_PASSWORD_COMMAND=never-run\n"
+        + line
+        + "\n"
+    )
+
+
+@pytest.mark.parametrize("line", list(_SHARED.values()), ids=list(_SHARED))
+def test_no_save_changes_what_another_line_reads(
+    user_file: Path, line: str
+) -> None:
+    content = _sharing(line)
+    user_file.write_text(content)
+    config = QbitConfig("http://new:9", api_key="qbt_new")
+
+    with pytest.raises(ConfigError, match="Line 9 takes its value"):
+        plan_instance_save("box", config, replacing=True)
+
+    # The setup form of the TUI, and `init` without `--instance`.
+    select_instance("box")
+    warnings: list[str] = []
+    saved = keep_other_lines(
+        config.host,
+        content,
+        'QBIT_HOST="http://new:9"\nQBIT_API_KEY="qbt_new"\n',
+        warnings=warnings,
+    )
+    assert saved == content
+    assert len(warnings) == 1 and "Line 9 takes its value" in warnings[0]
+    assert "UNMISTAKABLE" not in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "arguments", [["--instance", "box", "--force"], ["--force"]], ids=" ".join
+)
+@pytest.mark.parametrize(
+    "line",
+    [_SHARED["host"], _SHARED["a setting not there yet"]],
+    ids=["host", "a setting not there yet"],
+)
+def test_init_refuses_to_change_what_another_line_reads(
+    runner: CliRunner,
+    user_file: Path,
+    wizard: list[str],
+    arguments: list[str],
+    line: str,
+) -> None:
+    content = _sharing(line) + "QBIT_DEFAULT_INSTANCE=box\n"
+    user_file.write_text(content)
+
+    result = _init(runner, *arguments)
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "Line 9 takes its value" in _said(result.output)
+    assert user_file.read_text() == content
+
+
+def test_a_new_instance_does_not_change_what_a_line_reads(
+    runner: CliRunner, user_file: Path, wizard: list[str]
+) -> None:
+    content = _ONE + "OTHER=${QBIT_NAS_HOST:-http://main:1}\n"
+    user_file.write_text(content)
+
+    result = _init(runner, "--instance", "nas")
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "Line 7 takes its value" in _said(result.output)
+    assert wizard == []  # nothing was asked
+    assert user_file.read_text() == content
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        # One connection: nothing else reads another instance.
+        _ONE + "HTTPS_PROXY=${QBIT_HOST}\n",
+        # Its own lines, and a setting of an instance left as it is.
+        _TWO + "QBIT_DEFAULT_INSTANCE=box\n"
+        "QBIT_BOX_PASSWORD_COMMAND=never-run ${QBIT_BOX_USER}\n"
+        "OTHER=${QBIT_HOST}\n",
+    ],
+    ids=["one-connection", "several"],
+)
+def test_a_reference_that_reads_the_same_still_lets_init_save(
+    runner: CliRunner, user_file: Path, wizard: list[str], content: str
+) -> None:
+    user_file.write_text(content)
+
+    result = _init(runner, "--force")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert load_qbit_config().api_key == "UNMISTAKABLE-NEW-KEY"

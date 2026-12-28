@@ -227,7 +227,8 @@ qbit-ops connection remove seedbox --no-dry-run
 - A change is refused, and nothing is written, when a line of the file cannot
   be read, when the shell exports `QBIT_INSTANCES` or
   `QBIT_DEFAULT_INSTANCE`, or when another line takes its value from a setting
-  that would move or go.
+  that would move or go. `init` refuses likewise to replace a setting that a
+  line of another instance reads.
 - The file is replaced at once and is readable by its owner only.
 
 ## 🩺 Status and the TUI
