@@ -215,6 +215,10 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.shared.private_file": """
         private_mode_note write_private_text
     """,
+    "qbit_core.shared.query": """
+        EXCLUDABLE KEYS STATES UNREGISTERED Query Token parse_query
+        tokens written
+    """,
     "qbit_core.shared.search": """
         SearchHit SearchMode SearchResults search_snapshots
     """,
