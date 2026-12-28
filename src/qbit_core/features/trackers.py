@@ -13,6 +13,7 @@ values its torrent's own tracker URLs carry.
 
 import ipaddress
 import re
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -122,7 +123,7 @@ _WORD_PATTERN = re.compile(r"\S+")
 # A tracker key after its own name (`passkey:KEY`, `passkey is KEY`). Without
 # the name, a bare key cannot be told from an info hash or an ordinary word.
 _LABELLED_KEY_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9])((?:passkey|pass_key|authkey|torrent_pass)"
+    r"(?<![A-Za-z0-9])((?:passkey|pass_key|rsskey|rss_key|authkey|torrent_pass)"
     r"[\"']?(?:[ \t]{0,2}[:=][ \t]{0,2}"
     r"|[ \t]{1,2}(?:is(?::[ \t]{0,2}|[ \t]{1,2}))?)[\"']?)"
     r"(?=[\w~-]{0,64}\d)[\w~-]{8,}",
@@ -381,6 +382,9 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
             path_shape=None,
             query_keys=(),
         )
+
+    if identity and not _reads_as_a_host(stripped, identity):
+        identity, hostname, port = "unknown", None, None
 
     segments = [segment for segment in parsed.path.split("/") if segment]
     path_shape = (
@@ -874,6 +878,8 @@ def has_tracker_host(tracker_urls: list[str], normalized_host: str) -> bool:
     """Return whether any tracker URL's host[:port] matches a normalized host.
 
     `normalized_host` must already be `normalize_tracker_host`'s output.
+    Every comparison with a selection goes through here: it matches more
+    addresses than `tracker_host_or_none` shows.
 
     Entries that cannot name a host -- qBittorrent's DHT/PeX/LSD markers,
     or anything unparsable -- simply do not match. They are skipped
@@ -883,18 +889,52 @@ def has_tracker_host(tracker_urls: list[str], normalized_host: str) -> bool:
     direction.
     """
     return any(
-        tracker_host_or_none(url) == normalized_host for url in tracker_urls
+        _compared_tracker_host(url) == normalized_host for url in tracker_urls
     )
 
 
 def tracker_host_or_none(url: str) -> str | None:
-    """Reduce a tracker URL to `host[:port]`, or `None` when it has none.
+    """The `host[:port]` to show for a tracker URL, or `None`.
 
-    `None` covers the three cases where a URL cannot name a host: a
-    DHT/PeX/LSD pseudo-tracker marker, an unparsable value, and an empty
-    result. Code matching against qBittorrent-reported URLs must use
-    this rather than `normalize_tracker_host`, which raises by design
-    when validating an operator-supplied value.
+    `None` covers a DHT/PeX/LSD pseudo-tracker marker, an unparsable
+    value, an empty result and what does not read as a host. To compare
+    with a selection, use `has_tracker_host`.
+    """
+    host = _compared_tracker_host(url)
+    return host if host and _reads_as_a_host(url.strip(), host) else None
+
+
+def _reads_as_a_host(url: str, host: str) -> bool:
+    """Say whether a reduced address can be shown as a `host[:port]`.
+
+    Without a scheme, it needs a dot or a port.
+    """
+    if _is_unbracketed_ipv6(host):
+        return True
+    name, separator, port = host.rpartition(":")
+    if not separator:
+        name = host
+    if not all(map(_is_host_character, name)):
+        return False
+    if _SCHEME_PATTERN.match(url):
+        return True
+    return bool(separator and port) or "." in name.rstrip(".")
+
+
+def _is_host_character(character: str) -> bool:
+    # Marks too: some scripts write their vowels with them.
+    return (
+        character.isalnum()
+        or character in "-._"
+        or unicodedata.category(character).startswith("M")
+    )
+
+
+def _compared_tracker_host(url: str) -> str | None:
+    """Reduce a tracker URL to what a selection compares, or `None`.
+
+    Never raises, unlike `normalize_tracker_host`, which reads what an
+    operator typed.
     """
     if is_pseudo_tracker_marker(url):
         return None
@@ -976,7 +1016,10 @@ def inspect_tracker(
                 continue
 
             safe_identity = describe_tracker_url(url)
-            if safe_identity.identity != normalized_identity:
+            if (
+                safe_identity.identity != normalized_identity
+                and not has_tracker_host([url], normalized_identity)
+            ):
                 continue
 
             raw_status = get_raw_tracker_status(raw_tracker)
@@ -1319,6 +1362,9 @@ _UNREADABLE_TRACKER_MESSAGE = (
     "A tracker must be a host, a host:port or a URL that names a host. "
     "The value is not repeated: it may hold a passkey."
 )
+
+# A scheme, at the start of an address.
+_SCHEME_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://")
 
 # What a lowercase IPv6 address and its zone are written with.
 _IPV6_CHARACTERS = re.compile(r"[0-9a-f:.]+(%[0-9a-z._-]+)?")
@@ -2024,7 +2070,7 @@ def _resolve_source_matcher(source: str) -> Callable[[list[str]], list[str]]:
         return lambda trackers: [
             tracker_url
             for tracker_url in trackers
-            if tracker_host_or_none(tracker_url) == normalized_host
+            if has_tracker_host([tracker_url], normalized_host)
         ]
 
     scheme, netloc, mode, position = _parse_passkey_template(source)
