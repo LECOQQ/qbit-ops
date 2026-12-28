@@ -296,7 +296,8 @@ class HistoryReport:
 
     `sent` and `received` are `None` when nothing is known of the period.
     `away_*` is the part of them that belongs to no day; `unlisted_*` the
-    part the rows do not break down, its detail having been let go.
+    part the rows do not break down: its detail is not kept, or `selected`
+    and its torrent has since moved out of the selection.
     """
 
     since: date
@@ -311,6 +312,7 @@ class HistoryReport:
     unlisted_sent: int = 0
     unlisted_received: int = 0
     events: tuple[HistoryEvent, ...] = ()
+    selected: bool = False
 
     @property
     def days_known(self) -> int:
@@ -399,6 +401,7 @@ def report_history(
         unlisted_sent=unlisted[0],
         unlisted_received=unlisted[1],
         events=tuple(events),
+        selected=selection is not None,
     )
 
 

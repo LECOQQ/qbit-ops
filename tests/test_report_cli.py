@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -423,6 +424,37 @@ def test_a_selector_holds_for_every_view_and_for_folded_months() -> None:
     assert _rows(_json(*other, "--by", "category")) == {"": 30}
     days = _json(*other, "--calendar")["days"]
     assert [day["sent_bytes"] for day in (days[0], days[-1])] == [20, 10]
+
+
+def _cause(output: str) -> str:
+    """What the sentence about the amounts in no row gives as their cause."""
+    found = re.search(r"torrent\((.*?)\):|row,(.*?):", _unwrapped(output))
+    assert found, output
+    return found[1] or found[2]
+
+
+def test_a_torrent_moved_since_is_not_said_to_have_lost_its_detail() -> None:
+    _record(
+        *_session(date(2026, 1, 5), {1: 0}, {1: 500}),
+        *_session(date(2026, 1, 20), {1: 500}, {1: 1500}),
+        *_session(TODAY, {2: 0}, {2: 1000}, category="tv"),
+        (_at(TODAY, 13), [_torrent(2, 1001, category="films")]),
+    )
+    # The same amount is in no row, its detail really gone or not.
+    cut = ["--since", "2026-01-10"]
+    moved = ["--category", "tv"]
+
+    payload = _json(*moved)
+    assert (payload["rows"], payload["sent_bytes"]) == ([], 1000)
+    assert payload["not_broken_down"]["sent_bytes"] == 1000
+    assert _json(*cut)["not_broken_down"]["sent_bytes"] == 1000
+
+    causes = []
+    for arguments in (moved, cut):
+        table = _cause(_run(*arguments).stdout)
+        assert _cause(_run(*arguments, "--format", "csv").stderr) == table
+        causes.append(table)
+    assert causes[0] != causes[1]
 
 
 def test_the_advice_names_the_instance_asked_for(

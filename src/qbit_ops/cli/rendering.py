@@ -2035,7 +2035,7 @@ def _warn_history_csv(report: HistoryReport) -> None:
         left_out = "Not in any day, moved while nothing was recorded"
     else:
         sent, received = report.unlisted_sent, report.unlisted_received
-        left_out = "Not in any row, detail no longer kept"
+        left_out = f"Not in any row, {_unlisted_cause(report)}"
     if sent or received:
         print_warning(
             f"{left_out}: {format_bytes(sent)} sent, "
@@ -2043,10 +2043,20 @@ def _warn_history_csv(report: HistoryReport) -> None:
         )
 
 
+def _unlisted_cause(report: HistoryReport) -> str:
+    """Why an amount of the total is in no row."""
+    if report.selected:
+        return (
+            "the torrent has since moved out of the selection, or its "
+            "detail is not kept"
+        )
+    return "detail no longer kept"
+
+
 def _print_history_rows(report: HistoryReport, by: HistoryGrouping) -> None:
     if report.unlisted_sent or report.unlisted_received:
         print_line(
-            f"Not broken down by {by.value} (detail no longer kept): "
+            f"Not broken down by {by.value} ({_unlisted_cause(report)}): "
             f"{format_bytes(report.unlisted_sent)} sent, "
             f"{format_bytes(report.unlisted_received)} received"
         )
