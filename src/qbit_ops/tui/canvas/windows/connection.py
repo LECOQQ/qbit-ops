@@ -6,6 +6,7 @@ from collections.abc import Callable, Collection, Sequence
 from functools import partial
 
 from qbit_core.errors import InvalidInputError
+from qbit_core.qbit.client import failure_text
 from qbit_ops.config import ConfigError
 from qbit_ops.connecting import (
     Current,
@@ -127,6 +128,8 @@ class ConnectWindow(SheetWindow):
         self.heading = "Edit Connection" if editing else "Add an Instance"
         if first_run:
             self.heading = "Connect to qBittorrent"
+            # Nothing is behind but the welcome, which is meant to be seen.
+            self.veil = 0.0
         self._follow_method()
 
     # -- what the sheet says ------------------------------------------------
@@ -305,7 +308,7 @@ class ConnectWindow(SheetWindow):
                 self._outcome = ((visible(there), palette.warning),)
                 return
             said = (
-                str(error)
+                failure_text(error)
                 if isinstance(error, ConfigError | InvalidInputError | OSError)
                 else type(error).__name__
             )

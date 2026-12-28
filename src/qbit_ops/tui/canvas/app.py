@@ -175,6 +175,7 @@ class CanvasApp(SafeTraceApp):
             instances=self._instance_rows,
             show_instance=self.show_instance,
             look=self._look,
+            connected=self._connected,
         )
 
     def compose(self) -> ComposeResult:
@@ -290,6 +291,18 @@ class CanvasApp(SafeTraceApp):
         self._replace_shell()
         self._say_connected(typed, saved, version)
         self._start("instances", describe_instances, None)
+
+    def _connected(self, typed: Typed, saved: Saved, version: str) -> None:
+        """An instance was added or edited: show it, on a connection made
+        from what was just written."""
+        name = typed.name or "default"
+        # What the former settings connected is dropped with them.
+        self._controllers.pop(typed.previous or name, None)
+        self._controllers.pop(name, None)
+        self.instance, self.controller = name, self._member(name)
+        self._replace_shell()
+        self._say_connected(typed, saved, version)
+        self._look()
 
     def _say_connected(self, typed: Typed, saved: Saved, version: str) -> None:
         stage = self.shell.stage
