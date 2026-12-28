@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -27,6 +27,7 @@ from qbit_core.features.torrent_import import (
 )
 from qbit_core.features.torrents import (
     PartialDeleteError,
+    TorrentBulkAction,
     apply_bulk_torrent_action,
     plan_bulk_torrent_action,
 )
@@ -87,7 +88,13 @@ from tests.canvas_library import (
 from tests.integration._bencode import bencode
 from tests.support import FakeQbitClient
 from tests.test_tui_canvas_add import Later
-from tests.test_undo import KEYED_TRACKER, LiveClient, tracked
+from tests.test_undo import (
+    KEYED_TRACKER,
+    OTHER_TRACKER,
+    PUBLIC_TRACKER,
+    LiveClient,
+    tracked,
+)
 
 _GIB = 1024**3
 _TODAY = date.today()
@@ -1142,20 +1149,67 @@ def test_an_undo_given_up_before_it_is_sent_stays_unsent(
     assert client.torrents[0]["category"] == "linux"
 
 
+def _changed_by(action: TorrentBulkAction, **asked: Any) -> LiveClient:
+    """A client one of whose torrents was really changed by `action`."""
+    client = _live()
+    client.torrents[0]["tags"] = ""
+    plan = plan_bulk_torrent_action(client, action, torrent_hash=_HASH, **asked)
+    record_and_apply(
+        client,
+        MutationOperation(f"torrents_{action}"),
+        plan,
+        partial(apply_bulk_torrent_action, client, plan),
+        warn=pytest.fail,
+    )
+    return client
+
+
+def _removed_a_tracker() -> LiveClient:
+    client = tracked((PUBLIC_TRACKER, 0), (OTHER_TRACKER, 0))
+    client.host = HOST  # type: ignore[attr-defined]
+    plan = plan_tracker_removal(
+        select_and_inspect(client, SelectionRequest()), PUBLIC_TRACKER
+    )
+    record_and_apply(
+        client,
+        MutationOperation.TRACKERS_REMOVE,
+        plan,
+        partial(apply_tracker_removal, client, plan),
+        warn=pytest.fail,
+    )
+    return client
+
+
 @pytest.mark.usefixtures("journal")
-def test_what_an_undo_wrote_is_read_again() -> None:
-    client, shell = _with_a_change()
+@pytest.mark.parametrize(
+    ("changed", "trackers_too"),
+    [
+        (partial(_changed_by, "category_set", category="linux"), False),
+        (partial(_changed_by, "tag_add", tags=("new",)), False),
+        (partial(_changed_by, "throttle", download_limit=1024), False),
+        (partial(_changed_by, "throttle", upload_limit=1024), False),
+        (partial(_changed_by, "pause"), True),
+        (_removed_a_tracker, True),
+    ],
+    ids=["category", "tag", "download limit", "upload limit", "run", "tracker"],
+)
+def test_what_an_undo_wrote_is_read_again(
+    changed: Callable[[], LiveClient], trackers_too: bool
+) -> None:
+    client = changed()
+    shell = _on_the_history(client)
     controller = shell.stage.controller
     controller.refresh()
     _press(shell, "u")
     _press(shell, "enter")
+    assert len(read_changes(instance_key(client))) == 2
     reads = client.torrents_info_calls
 
     controller.refresh()
 
     assert client.torrents_info_calls == reads + 1
-    # The list of trackers is read again too, without waiting its turn.
-    assert controller.trackers_owed
+    # The list of trackers does not wait its turn when the undo touched it.
+    assert controller.trackers_owed is trackers_too
 
 
 @pytest.mark.usefixtures("journal")
