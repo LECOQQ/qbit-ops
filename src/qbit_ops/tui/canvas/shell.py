@@ -18,10 +18,8 @@ from qbit_ops.tui.canvas.chrome import (
 )
 from qbit_ops.tui.canvas.colours import stepped
 from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.overview import OverviewPage
-from qbit_ops.tui.canvas.pages.pending import (
-    HistoryPage,
-)
 from qbit_ops.tui.canvas.pages.space import SpacePage
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
