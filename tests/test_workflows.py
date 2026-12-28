@@ -1652,6 +1652,8 @@ def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:
     aggregate = _jobs(_read("ci.yml"))["check-required"]
 
     assert "name: Check\n" in aggregate
+    # A required check that is skipped counts as passed: it must always run.
+    assert "    if: ${{ always() }}\n" in aggregate
     assert (
         "needs: [verified, check, windows, workflows, secrets, site]"
         in aggregate
@@ -1810,7 +1812,10 @@ def test_the_suite_is_recorded_only_by_the_run_that_plays_every_version() -> (
     """A pull request plays two versions: its green run must verify nothing."""
     jobs = _jobs(_read("ci.yml"))
 
-    assert "github.event_name == 'workflow_dispatch' &&" in jobs["record"]
+    assert (
+        "if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && "
+        "needs.check-required.result == 'success' }}\n"
+    ) in jobs["record"]
     assert "github.event_name == 'push'" not in jobs["record"]
     assert (
         "fromJSON((github.event_name == 'workflow_dispatch' ||" in jobs["check"]
@@ -1827,6 +1832,8 @@ def test_only_a_push_to_main_may_skip_the_suite() -> None:
     on_main = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 
     assert f"if: ${{{{ {on_main} }}}}\n" in jobs["verified"]
+    found = "verified: ${{ steps.lookup.outputs.verified }}\n"
+    assert found in jobs["verified"]
     assert [job for job, text in jobs.items() if skip in text] == [
         "check",
         "windows",
