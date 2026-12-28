@@ -11,6 +11,7 @@ from qbit_core.shared.sorting import TorrentSortField
 from qbit_core.shared.torrent_states import build_torrent_snapshot
 from qbit_ops.tui import state
 from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_ops.tui.canvas.colours import across
 from qbit_ops.tui.canvas.listing import Listing
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.torrents_data import (
@@ -782,6 +783,21 @@ def test_the_filters_window_is_as_tall_for_each_section() -> None:
 
     (rows,) = edges
     assert len(rows) > 2
+
+
+def test_the_line_under_the_open_section_takes_the_two_colours() -> None:
+    shell, _ = _sorted_out()
+    shell.press_key("f")
+
+    frame = shell.draw(120, 36)
+
+    lines = frame.text().split("\n")
+    row = next(n for n, line in enumerate(lines) if "Name and State" in line)
+    left = lines[row].index("Place")
+    brand = shell.stage.palette.brand
+    assert [cell.ink for cell in frame.rows[row + 1][left : left + 5]] == [
+        across(brand, column / 5) for column in range(5)
+    ]
 
 
 def test_a_field_with_known_values_shows_any_between_its_arrows() -> None:
