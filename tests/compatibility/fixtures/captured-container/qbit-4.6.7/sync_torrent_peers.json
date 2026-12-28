@@ -1,0 +1,46 @@
+{
+  "_meta": {
+    "architecture": "amd64",
+    "capture_date": "2026-12-28",
+    "description": "A real `sync_torrent_peers()` answer of a disposable instance connected to a second one of the same version.",
+    "expected_architecture": "amd64",
+    "expected_qbittorrent_version": "v4.6.7",
+    "expected_web_api_version": "2.9.3",
+    "fields_normalized": [
+      "ip"
+    ],
+    "fields_removed": [],
+    "image_digest": "sha256:55f15d44396315551f87294a176efae733b16e283f38980308e46073950257c6",
+    "image_reference": "linuxserver/qbittorrent:4.6.7",
+    "limitations": "One seeding qBittorrent peer over TCP, which opened the connection: no country is resolved and no DHT, peer exchange or local discovery flag appears. The rates, counters and progress are those of the moment.",
+    "matrix_id": "qbit-4.6.7",
+    "qbittorrent_api_version": "2026.12.1",
+    "qbittorrent_version": "v4.6.7",
+    "sanitization": "Every peer address is replaced by one of the documentation range 192.0.2.0/24 (RFC 5737), in the keys and in `ip`; a resolved host name is dropped.",
+    "trust": "captured-container",
+    "web_api_version": "2.9.3"
+  },
+  "payload": {
+    "full_update": true,
+    "peers": {
+      "192.0.2.1:60949": {
+        "client": "qBittorrent/4.6.7",
+        "connection": "BT",
+        "dl_speed": 39,
+        "downloaded": 197,
+        "files": "qbit-ops-sample-complete.bin",
+        "flags": "D I E",
+        "flags_desc": "D = Interested (local) and unchoked (peer)\nI = Incoming connection\nE = Encrypted traffic",
+        "ip": "192.0.2.1",
+        "peer_id_client": "-qB4670-",
+        "port": 60949,
+        "progress": 1,
+        "relevance": 1,
+        "up_speed": 0,
+        "uploaded": 0
+      }
+    },
+    "rid": 1,
+    "show_flags": false
+  }
+}

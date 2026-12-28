@@ -192,6 +192,12 @@ the capture tool, run via `make capture-qbit-fixtures QBIT_MATRIX_ID=<id>`
   `torrents_info()`, `transfer_info()`, `sync_maindata()` and
   `app_version()`; the calls are in `tests/integration/_capture.py`) --
   no mutation endpoint.
+- The peer list is the exception (`capture_peer_list()`): a peer list is
+  empty without a transfer, so a second disposable container of the same
+  version seeds the synthetic torrent, both have anonymous mode turned
+  off and TCP only, and the seeder is told to connect to the target.
+  Every peer address is replaced by one of 192.0.2.0/24 (RFC 5737)
+  before writing.
 - Substitutes the disposable in-network tracker's hostname
   (`qbit-ops-tracker`) with the allowlisted placeholder
   `tracker.example` before writing, and re-scans the final serialized
@@ -220,8 +226,8 @@ the capture tool, run via `make capture-qbit-fixtures QBIT_MATRIX_ID=<id>`
   sanitized before they could reach rendered output.
 - For each captured matrix entry: qbit-ops's field-reading
   functions handle a *real* `torrents_info()`/`torrents_trackers()`/
-  `transfer_info()`/`app_version()` payload from that exact pinned
-  image, not an approximation of one.
+  `transfer_info()`/`app_version()`/`sync_torrent_peers()` payload from
+  that exact pinned image, not an approximation of one.
 
 ## What this does not prove
 

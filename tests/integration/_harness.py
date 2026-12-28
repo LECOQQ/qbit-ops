@@ -19,7 +19,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from tests.integration._matrix import MatrixEntry
@@ -471,6 +471,50 @@ def teardown_matrix_container(container: RunningQbitContainer) -> None:
 
     if errors:
         raise HarnessError("; ".join(errors))
+
+
+# How far a peer container's WebUI port is from its entry's own.
+_PEER_PORT_OFFSET = 20
+
+
+def start_peer_container(
+    target: RunningQbitContainer,
+) -> tuple[RunningQbitContainer, str]:
+    """Start a second container of the target's version as its peer.
+
+    Returns it with the target's address on the network both share. The
+    peer is the one to open the connection: qBittorrent 4.6.7 does not
+    listen on a network joined after its start. The peer has a run id of
+    its own, so that its teardown, due before the target's, does not
+    count the target as leaked.
+    """
+    entry = target.matrix_entry
+    peer = start_matrix_container(
+        replace(entry, webui_port=entry.webui_port + _PEER_PORT_OFFSET),
+        run_id=f"{target.run_id}-peer",
+    )
+    try:
+        _run_docker(
+            [
+                "network",
+                "connect",
+                target.network_name,
+                peer.container_name,
+            ]
+        )
+        networks = _run_docker(
+            [
+                "inspect",
+                "--format",
+                "{{json .NetworkSettings.Networks}}",
+                target.container_name,
+            ]
+        ).stdout
+        address = json.loads(networks)[target.network_name]["IPAddress"]
+    except Exception:
+        teardown_matrix_container(peer)
+        raise
+    return peer, address
 
 
 def _find_leaked_resources(run_id: str) -> list[str]:

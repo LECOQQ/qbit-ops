@@ -461,6 +461,17 @@ def print_unreported_wasted(unreported: bool, instance: str = "") -> None:
         )
 
 
+def print_left_out_for_want_of_a_value(
+    figures: tuple[tuple[str, int], ...],
+) -> None:
+    """Say how many torrents each bound left out for having no value."""
+    for bound, count in figures:
+        print_warning(
+            f"{count} torrent(s) left out by the {bound.replace('_', ' ')} "
+            "bound: no value to compare."
+        )
+
+
 def print_cancelled() -> None:
     console.print("Operation cancelled.")
 
@@ -2117,7 +2128,9 @@ def render_torrent_stats(
     report: TorrentStatsReport,
     output_format: OutputFormat,
 ) -> None:
-    """Render a `torrents stats` report in the requested format."""
+    """Render a `torrents stats` report; what a bound left out goes to
+    stderr."""
+    print_left_out_for_want_of_a_value(report.unknown_figures)
     if output_format == OutputFormat.json:
         print_json_output(stats_report_to_dict(report))
         return
@@ -2172,6 +2185,7 @@ def render_peer_breakdown(
             f"{breakdown.torrents_unread} torrent(s) not read: only the "
             f"{MAX_PEER_LOOKUPS} fastest are."
         )
+    print_left_out_for_want_of_a_value(breakdown.unknown_figures)
 
     if output_format == OutputFormat.json:
         print_json_output(peer_breakdown_to_dict(breakdown))
