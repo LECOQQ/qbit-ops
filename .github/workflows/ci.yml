@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+# Where the jobs that install Poetry with pipx expect the virtualenv.
+env:
+  POETRY_VIRTUALENVS_IN_PROJECT: "true"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -83,16 +87,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Read the Poetry version
-        id: poetry
-        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
-
+      # From PyPI, whose downloads pip tries again: the installer of Poetry comes
+      # from a server that answers 503 now and then, and failed the job at once.
       - name: Install Poetry
-        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
-        with:
-          version: ${{ steps.poetry.outputs.version }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
+        run: pipx install "poetry==$(cat .poetry-version)"
 
       # The tests that run gitleaks skip without the binary. It is copied out
       # of the image the Makefile pins by digest, so the version has one pin.
@@ -160,16 +158,8 @@ jobs:
         with:
           python-version: ${{ steps.python.outputs.version }}
 
-      - name: Read the Poetry version
-        id: poetry
-        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
-
       - name: Install Poetry
-        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
-        with:
-          version: ${{ steps.poetry.outputs.version }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
+        run: pipx install "poetry==$(cat .poetry-version)"
 
       - name: Install the dependencies
         run: poetry install --extras "tui mcp" --no-interaction --no-ansi
@@ -437,16 +427,8 @@ jobs:
         with:
           python-version-file: .python-version
 
-      - name: Read the Poetry version
-        id: poetry
-        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
-
       - name: Install Poetry
-        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
-        with:
-          version: ${{ steps.poetry.outputs.version }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
+        run: pipx install "poetry==$(cat .poetry-version)"
 
       - name: Build the image and check that it answers
         run: make check-image
@@ -473,16 +455,8 @@ jobs:
         with:
           python-version-file: .python-version
 
-      - name: Read the Poetry version
-        id: poetry
-        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
-
       - name: Install Poetry
-        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
-        with:
-          version: ${{ steps.poetry.outputs.version }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
+        run: pipx install "poetry==$(cat .poetry-version)"
 
       - name: Run the installer in disposable containers
         run: make check-install-script
