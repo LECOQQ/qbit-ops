@@ -330,3 +330,55 @@ async def test_no_peer_is_read_while_peers_by_country_is_off() -> None:
         await pilot.press("comma", "down", "down", "space", "enter")
 
         await _until(pilot, lambda: peers_read() > 0)
+
+
+# -- Statistics ---------------------------------------------------------------
+
+
+def _statistics(client: Any) -> str:
+    shell = shell_on(client)
+    shell.press_key("i")
+    return screen(shell)
+
+
+def _said(shown: str, label: str) -> str:
+    """What stands after `label` on its line."""
+    line = next(line for line in shown.split("\n") if label in line)
+    return line.split(label)[1].split("│")[0].strip()
+
+
+def test_statistics_tells_how_the_instance_is_set_up() -> None:
+    client = library_client(
+        alt_speed_limits=True,
+        queueing=True,
+        download_rate_limit=2**20,
+        upload_rate_limit=0,
+    )
+    client.engine_load = {
+        "queued_tracker_announces": 7,
+        "request_latency": 4200,
+    }
+
+    shown = _statistics(client)
+
+    assert _said(shown, "Alternative Limits") == "On"
+    assert _said(shown, "Upload Limit") == "Unlimited"
+    assert _said(shown, "Download Limit") == "1.0 MiB/s"
+    assert _said(shown, "Queueing") == "On"
+    assert _said(shown, "Tracker Announces Queued") == "7"
+    assert _said(shown, "Disk Read Latency") == "4.2 ms"
+    assert "Done" in shown
+
+
+def test_statistics_shows_no_load_that_is_not_reported() -> None:
+    shown = _statistics(library_client())
+
+    assert _said(shown, "Queueing") == "Off"
+    assert "Load" not in shown and "Latency" not in shown
+
+
+def test_an_empty_library_still_tells_how_the_instance_is_set_up() -> None:
+    shown = _statistics(library_client(torrents=[], queueing=True))
+
+    assert "No torrent" in shown
+    assert _said(shown, "Queueing") == "On"
