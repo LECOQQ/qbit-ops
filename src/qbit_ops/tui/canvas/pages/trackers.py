@@ -6,12 +6,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from operator import is_
+from typing import Literal
 
 from qbit_core.shared.parsers import format_byte_rate
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
-from qbit_ops.tui.canvas.figures import counted, ratio, rounded
+from qbit_ops.tui.canvas.figures import counted, plural, ratio, rounded
 from qbit_ops.tui.canvas.flow import strength
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
 from qbit_ops.tui.canvas.listing import (
@@ -22,6 +23,7 @@ from qbit_ops.tui.canvas.listing import (
     draw_views,
     fade_end,
 )
+from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages.trackers_data import (
     BY_STATE,
     ORDERS,
@@ -40,12 +42,19 @@ from qbit_ops.tui.canvas.pages.trackers_data import (
     size,
     trackers_of,
     verdict,
+    without_keys,
 )
 from qbit_ops.tui.canvas.palettes import Palette
-from qbit_ops.tui.canvas.stage import Page, Stage
+from qbit_ops.tui.canvas.stage import Page, Stage, reason
 from qbit_ops.tui.canvas.strokes import figure, wave
 from qbit_ops.tui.canvas.window import Value, draw_box
+from qbit_ops.tui.canvas.windows.tracker_change import (
+    AddressSheet,
+    PasskeySheet,
+    RemoveWindow,
+)
 from qbit_ops.tui.formatting import visible
+from qbit_ops.tui.state import ConnectionState
 
 _QUIET_RATE = 1024**2
 #: Columns the legend takes on the left of the marks.
@@ -160,6 +169,9 @@ class TrackersPage(Page):
         ("Next View", "tab"),
         ("Previous View", "shift tab"),
         ("All Trackers", "esc"),
+        None,
+        ("Actions", "a"),
+        ("Replace a Silent Tracker", "r"),
     )
 
     def __init__(self, stage: Stage) -> None:
@@ -173,6 +185,8 @@ class TrackersPage(Page):
         self._torrents: dict[str, TorrentSnapshot] = {}
         self._listing = Listing()
         self._sums = Sums()
+        #: Beside the line under the cursor, where its menu opens.
+        self._menu_at = (0, 0)
         #: The marks last laid out, from what, and in what room.
         self._marks: (
             tuple[tuple[object, object], tuple[int, int], _Laid] | None
@@ -193,7 +207,7 @@ class TrackersPage(Page):
         if read:
             reading = state.trackers.current
             self._all = [] if reading is None else trackers_of(reading)
-        unmeasured = not any(self._sums.of(one.identity) for one in self._all)
+        unmeasured = not any(self._sums.of(one.key) for one in self._all)
         if listed or unmeasured:
             self._sums.record(self._all, self._torrents)
         self._arrange()
@@ -203,13 +217,13 @@ class TrackersPage(Page):
         trackers = arranged(
             filter(kept, self._all), self.order, reverse=self.reverse
         )
-        self._trackers = {tracker.identity: tracker for tracker in trackers}
+        self._trackers = {tracker.key: tracker for tracker in trackers}
         self._listing.show(tuple(self._trackers))
 
     @property
     def current(self) -> Tracker | None:
-        identity = self._listing.current
-        return None if identity is None else self._trackers[identity]
+        key = self._listing.current
+        return None if key is None else self._trackers[key]
 
     def open_on(self, key: str) -> None:
         """Every tracker by state, the cursor on the tracker at host `key`."""
@@ -247,6 +261,9 @@ class TrackersPage(Page):
             for title, kept in VIEWS
         ]
         zones = draw_views(frame, 2, views, self._view, self._show_view)
+        if unread := self._unread():
+            said, ink = f"! {unread}", frame.palette.warning
+            frame.write_right(columns.ratio_end, 2, said, ink)
         scale = _Scale(self._all, columns.balance_width)
         zones += self._draw_titles(frame, columns, scale)
         for number, line in enumerate(listing.shown):
@@ -272,15 +289,27 @@ class TrackersPage(Page):
         current = self.current
         if current is None:
             self._draw_no_line(frame)
-        else:
-            self._draw_detail(frame, current, end + 2)
-        return zones
+            return zones
+        line = 4 + step + step * (listing.cursor - listing.shown.start)
+        self._menu_at = columns.torrents_end + 1, line
+        return zones + self._draw_detail(frame, current, end + 2)
+
+    def _unread(self) -> str:
+        """How much of the library the counts leave out, or nothing."""
+        reading = self.stage.state.trackers.current
+        if reading is None or not reading.partial:
+            return ""
+        report = reading.report
+        count = report.unread_torrents + report.collection_errors
+        return f"{plural(count, 'torrent')} not read"
 
     def _draw_nothing(self, frame: Frame) -> None:
         trackers = self.stage.state.trackers
         said = "Reading the trackers…"
         if trackers.failure is not None:
             said = f"Trackers not read: {visible(trackers.failure)}"
+        elif unread := self._unread():
+            said = unread
         elif trackers.value is not None:
             said = "No tracker yet"
         frame.write(3, 6, clipped(said, frame.width - 6), frame.palette.soft)
@@ -372,14 +401,14 @@ class TrackersPage(Page):
         faint: Colour,
     ) -> None:
         """The wave goes the way most moves; the balance keeps the other."""
-        sent, received = self._sums.now(tracker.identity)
+        sent, received = self._sums.now(tracker.key)
         rate = max(sent, received)
         if rate <= 0:
             return
         receives = received > sent
         trail = [
             (0.0, down) if receives else (up, 0.0)
-            for up, down in self._sums.of(tracker.identity)
+            for up, down in self._sums.of(tracker.key)
         ]
         wave(
             frame,
@@ -401,10 +430,12 @@ class TrackersPage(Page):
 
     # -- the tracker under the cursor ----------------------------------------
 
-    def _draw_detail(self, frame: Frame, tracker: Tracker, y: int) -> None:
+    def _draw_detail(
+        self, frame: Frame, tracker: Tracker, y: int
+    ) -> list[Zone]:
         """What happens and what to do, the figures and the torrents, then
         the flow."""
-        palette = frame.palette
+        palette, zones = frame.palette, []
         sign, phrase, advice = verdict(tracker)
         frame.write(2, y, tracker.name, palette.text, bold=True)
         x = 2
@@ -415,15 +446,25 @@ class TrackersPage(Page):
             x = frame.write(x, y + 1, sign, ink, bold=True) + 1
         frame.write(x, y + 1, phrase, palette.text if sign else palette.soft)
         frame.write(x, y + 2, advice, palette.faint)
+        if tracker.condition is Condition.SILENT and tracker.named:
+            start, end = frame.width - 20, frame.width - 2
+            draw_box(frame, start, y, end - start, 1, palette.border)
+            said = "Replace…"
+            frame.write_centred(
+                start, y + 1, end - start, said, palette.text, bold=True
+            )
+            press = partial(self._change_address, tracker, "replace")
+            zones.append(Zone(start, y, end, y + 3, press))
         # Two boxes of one height, then the wave in what is left.
         lines = max(5, min(10, (frame.height - 11 - y) // 3))
         top = y + 5
         if top + lines + 2 > frame.height - 2:
-            return
+            return zones
         left = 36 + min(10, (frame.width - 120) // 6)
         self._draw_figures(frame, tracker, top, left, lines)
         self._draw_marks(frame, tracker, top, 4 + left, lines)
         self._draw_wave(frame, tracker, top + lines + 2)
+        return zones
 
     def _draw_figures(
         self,
@@ -511,7 +552,7 @@ class TrackersPage(Page):
             return
         x = frame.write(3, y, "Flow", palette.faint) + 3
         width = frame.width - 4
-        trail = self._sums.of(tracker.identity)[-2 * width :]
+        trail = self._sums.of(tracker.key)[-2 * width :]
         sent = max((up for up, _ in trail), default=0.0)
         received = max((down for _, down in trail), default=0.0)
         if max(sent, received) < 1:
@@ -519,7 +560,7 @@ class TrackersPage(Page):
             for column in range(2, 2 + width):
                 frame.put(column, y + height, "─", palette.line)
             return
-        up, down = self._sums.now(tracker.identity)
+        up, down = self._sums.now(tracker.key)
         for arrow, ramp, rate, peak in (
             ("↑", palette.upload, up, sent),
             ("↓", palette.download, down, received),
@@ -543,24 +584,143 @@ class TrackersPage(Page):
             floor=_QUIET_RATE,
         )
 
+    # -- acting on it --------------------------------------------------------
+
+    def _open_menu(self, tracker: Tracker) -> None:
+        off = "off" if tracker.condition is Condition.OFF else ""
+        replace = partial(self._change_address, tracker, "replace")
+        add = partial(self._change_address, tracker, "add")
+        groups = (
+            (
+                # The search of the Torrents page does not take a tracker.
+                Entry("enter", "Show Torrents", lambda: None, off="not yet"),
+                Entry(
+                    "n",
+                    "Reannounce",
+                    partial(self._reannounce, tracker),
+                    off=off,
+                ),
+            ),
+            (
+                Entry("r", "Replace…", replace),
+                Entry("s", "Add a Second Tracker…", add),
+                Entry(
+                    "k",
+                    "Change Passkey…",
+                    partial(self._change_passkey, tracker),
+                ),
+            ),
+            (
+                Entry(
+                    "d",
+                    "Remove…",
+                    partial(self._remove, tracker),
+                    danger=True,
+                ),
+            ),
+        )
+        self.stage.show(
+            Menu(
+                self.stage,
+                tracker.name,
+                groups,
+                at=lambda: self._menu_at,
+                lit=lambda: self._menu_at[1],
+            )
+        )
+
+    def _can_act(self) -> bool:
+        if self.stage.state.connection is ConnectionState.CONNECTED:
+            return True
+        self.stage.warn(
+            "qBittorrent is not answering. Actions wait until it is back."
+        )
+        return False
+
+    def _change_address(
+        self, tracker: Tracker, kind: Literal["replace", "add"]
+    ) -> None:
+        if self._can_act():
+            self.stage.show(AddressSheet(self.stage, tracker, kind))
+
+    def _change_passkey(self, tracker: Tracker) -> None:
+        if self._can_act():
+            self.stage.show(PasskeySheet(self.stage, tracker))
+
+    def _remove(self, tracker: Tracker) -> None:
+        if self._can_act():
+            self.stage.show(RemoveWindow(self.stage, tracker))
+
+    def _reannounce(self, tracker: Tracker) -> None:
+        """Changes nothing: asked at once, on the torrents as they are now."""
+        if not self._can_act():
+            return
+        stage, controller = self.stage, self.stage.controller
+        hashes = tuple(sorted(tracker.figures.torrent_hashes))
+
+        def ask() -> int | None:
+            read = controller.collect_aim_read(
+                still_wanted=lambda: not stage.leaving()
+            )
+            plan = controller.build_bulk_plan("reannounce", hashes, read=read)
+            sent = controller.apply_bulk_plan(
+                plan,
+                should_proceed=lambda: (
+                    not stage.leaving()
+                    and read.client_identity
+                    == controller.client_identity
+                    == controller.listed_client_identity
+                ),
+            )
+            return len(plan.changes) if sent else None
+
+        def told(count: int | None, error: Exception | None) -> None:
+            stage.refresh()
+            if error is not None:
+                stage.warn(f"{tracker.name}: {without_keys(reason(error))}")
+            elif count is None:
+                stage.warn(f"{tracker.name}: not reannounced")
+            elif controller.journal_failure is not None:
+                stage.warn(visible(controller.journal_failure))
+            else:
+                said = plural(count, "torrent")
+                stage.tell(f"Reannounced {said} of {tracker.name}")
+
+        if not stage.run(ask, told):
+            stage.warn("Not reannounced, another request is not over")
+
     # -- keys ----------------------------------------------------------------
 
     def hints(self) -> Sequence[Hint | None]:
         if not self._all:
             return (None, Hint("?", "Help"))
+        current = self._actionable()
+        silent = current is not None and current.condition is Condition.SILENT
         return (
             Hint("↑↓", "Move"),
             Hint("←→", "Sort"),
             Hint(BOTH_TABS, "View"),
             *([Hint("esc", "Back")] if self._view else ()),
             None,
+            *([Hint("r", "Replace")] if silent else ()),
+            *([Hint("a", "Actions")] if current else ()),
             Hint("?", "Help"),
         )
+
+    def _actionable(self) -> Tracker | None:
+        """The line under the cursor, when a command can say which it is."""
+        current = self.current
+        return current if current and current.named else None
 
     def press_key(self, key: str) -> bool:
         if self._listing.press_key(key):
             return True
-        if key in ("tab", "shift+tab"):
+        current = self._actionable()
+        if key == "a" and current:
+            self._open_menu(current)
+        elif key == "r" and current and current.condition is Condition.SILENT:
+            self._change_address(current, "replace")
+        elif key in ("tab", "shift+tab"):
             self._show_view(self._view + (1 if key == "tab" else -1))
         elif key == "escape" and self._view:
             self._show_view(0)
