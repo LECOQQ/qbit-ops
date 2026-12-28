@@ -15,7 +15,9 @@ import pytest
 from rich.console import Console
 from textual.pilot import Pilot
 
+from qbit_ops.history_store import HistoryWrite, history_path, load_history
 from qbit_ops.tui.canvas.app import CanvasApp
+from tests.canvas_exit_probe import LOCAL
 from tests.canvas_library import HOST, library_client, torrent
 from tests.support import FakeQbitClient
 
@@ -220,8 +222,134 @@ async def test_only_reading_calls_reach_the_instance() -> None:
         "sync_maindata",
         "sync_torrent_peers",
         "torrents_info",
+        "torrents_trackers",
+        "app_default_save_path",
+        "app_get_free_space_at_path",
         "transfer_info",
     }
+
+
+def _data_read(app: CanvasApp) -> bool:
+    state = app.controller.state
+    return all(
+        reading.value is not None
+        for reading in (
+            state.history,
+            state.changes,
+            state.space,
+            state.free_space,
+            state.trackers,
+        )
+    )
+
+
+@pytest.fixture
+def own_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    return tmp_path
+
+
+async def test_the_data_beside_the_library_enters_the_state(
+    own_state: Path,
+) -> None:
+    app = _app(library_client(), refresh_interval=0.05)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: _data_read(app))
+        await _until(pilot, lambda: app.instances.value is not None)
+        state = app.controller.state
+        assert state.history_recording is True
+        assert state.load is not None
+
+
+async def test_the_history_is_recorded_and_written_on_the_way_out(
+    own_state: Path,
+) -> None:
+    client = library_client()
+    app = _app(client, refresh_interval=0.05)
+
+    async def refreshed(pilot: Pilot[None], times: int) -> None:
+        done = client.sync_maindata_calls
+        await _until(pilot, lambda: client.sync_maindata_calls >= done + times)
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: _data_read(app))
+        await _until(
+            pilot, lambda: app.controller.state.history_write is not None
+        )
+        # What the trackers answered is written as soon as it is known.
+        await refreshed(pilot, 3)
+        first = load_history(history_path(HOST))
+        await pilot.pause(1.1)
+        await refreshed(pilot, 2)
+        await pilot.press("q")
+    # Held back by the one write a minute, until the application leaves.
+    assert load_history(history_path(HOST)) == first
+    app.close_history()
+    last = load_history(history_path(HOST))
+    assert last.state is not None and first.state is not None
+    assert last.state.seen_at > first.state.seen_at
+
+
+async def test_history_turned_off_writes_nothing(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("qbit_ops.tui.state.chosen_keep_history", lambda: "off")
+    client = library_client()
+    app = _app(client, refresh_interval=0.05)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(
+            pilot, lambda: app.controller.state.history_recording is False
+        )
+        refreshes = client.sync_maindata_calls
+        await _until(pilot, lambda: client.sync_maindata_calls > refreshes + 3)
+    app.close_history()
+    assert app.controller.state.history_write is None
+
+
+async def test_a_history_that_cannot_be_written_is_said_once(
+    own_state: Path,
+) -> None:
+    # A file where the directory of the state should be.
+    (own_state / "qbit-ops").write_text("")
+    app = _app(library_client(), refresh_interval=0.05)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "History not recorded" in _screen(app))
+        assert "example-1.iso" in _screen(app)
+        state = app.controller.state
+        assert state.history_write is HistoryWrite.UNWRITABLE
+
+
+async def test_the_answer_of_an_instance_never_reaches_another(
+    own_state: Path,
+) -> None:
+    first, second = library_client(), library_client(torrents=[torrent(9)])
+    asked, answer = threading.Event(), threading.Event()
+    trackers = first.torrents_info
+
+    def slow(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        asked.set()
+        answer.wait(5)
+        return trackers(*args, **kwargs)
+
+    first.torrents_info = slow  # type: ignore[method-assign]
+    app = _app(
+        first,
+        refresh_interval=0.05,
+        connect=lambda name: (lambda: second, "https://other.example"),
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, asked.is_set)
+        former = app.controller
+        app.show_instance("other")
+        answer.set()
+        await _until(pilot, lambda: _data_read(app))
+        status = app.controller.state.status
+        assert app.controller is not former
+        assert status is not None and status.counts.total == 1
+        # The read under way was given up: nothing more was asked for it.
+        assert former.state.trackers.value is None
+        status = former.state.status
+        assert status is not None and status.counts.total == 5
 
 
 async def test_a_crash_trace_shows_no_local_variable(
@@ -269,6 +397,9 @@ def _seconds_to_leave(blocked: str, home: Path) -> float:
         stdout=subprocess.PIPE,
         text=True,
     )
+    # A read that is never reached must fail the test, not hang it.
+    watchdog = threading.Timer(30, probe.kill)
+    watchdog.start()
     try:
         assert probe.stdout is not None
         assert probe.stdout.readline() == "quit\n"
@@ -276,11 +407,22 @@ def _seconds_to_leave(blocked: str, home: Path) -> float:
         probe.wait(timeout=10)
         return time.monotonic() - asked
     finally:
+        watchdog.cancel()
         probe.kill()
 
 
 @pytest.mark.parametrize(
-    "blocked", ["sync_maindata", "sync_torrent_peers", "transfer_info"]
+    "blocked",
+    [
+        "sync_maindata",
+        "sync_torrent_peers",
+        "transfer_info",
+        "torrents_info",
+        "torrents_trackers",
+        "app_default_save_path",
+        "app_get_free_space_at_path",
+        *LOCAL,
+    ],
 )
 def test_quitting_during_a_read_that_never_answers_takes_no_second(
     blocked: str, tmp_path: Path
