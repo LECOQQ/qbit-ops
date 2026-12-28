@@ -147,6 +147,8 @@ class CanvasApp(SafeTraceApp):
         self._freed_asked: dict[
             TuiController, tuple[tuple[str, ...], object, object]
         ] = {}
+        #: What the page asks about now: a read for anything else stops.
+        self._freed_aim: tuple[str, ...] = ()
         self._work_done: Callable[[Any, Exception | None], None] | None = None
         self._leaving = False
 
@@ -427,7 +429,7 @@ class CanvasApp(SafeTraceApp):
         """What a delete would free, when the page asks about other torrents
         or a new space reading finds that the answer may have changed."""
         controller = self.controller
-        hashes = self.shell.page.wants_freed()
+        hashes = self._freed_aim = self.shell.page.wants_freed()
         if (
             not hashes
             or controller.state.connection is not ConnectionState.CONNECTED
@@ -451,7 +453,11 @@ class CanvasApp(SafeTraceApp):
             kept, basis = freed.value, asked[2]
 
         def wanted() -> bool:
-            return not self._leaving and controller is self.controller
+            return (
+                not self._leaving
+                and controller is self.controller
+                and self._freed_aim == hashes
+            )
 
         def read() -> tuple[object, Any]:
             # Both walk the whole listing: never on the interface thread.
@@ -471,8 +477,8 @@ class CanvasApp(SafeTraceApp):
     ) -> None:
         asked = self._freed_asked.get(controller)
         if error is not None:
-            hashes = self._freed_asked[controller][0]
-            controller.apply_freed_failure(hashes, error)
+            if asked is not None:
+                controller.apply_freed_failure(asked[0], error)
             return
         rests_on, freed = result
         if freed is None:

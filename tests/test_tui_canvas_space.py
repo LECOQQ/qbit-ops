@@ -1045,7 +1045,10 @@ async def test_the_application_reads_the_lists_again_only_for_a_change(
 
 
 @pytest.mark.asyncio
-async def test_the_listing_is_weighed_once_a_read_and_off_the_interface(
+@pytest.mark.parametrize("key, lists", [("right", 4), ("1", 1)])
+async def test_a_read_under_way_is_neither_weighed_again_nor_left_running(
+    key: str,
+    lists: int,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -1081,14 +1084,35 @@ async def test_the_listing_is_weighed_once_a_read_and_off_the_interface(
                 await pilot.pause(0.02)
             raise AssertionError("never reached")
 
-        state = app.controller.state
+        controller, state = app.controller, app.controller.state
         await until(lambda: state.space.value is not None)
         await pilot.press("4")
         await until(lambda: _lists_read(client) == 1)
         # Many turns of the clock that asks, while the first list is read.
         await pilot.pause(0.3)
         assert weighed == [False]
+
+        await pilot.press(key)
+        await pilot.pause(0.2)
         release.set()
+        if key == "right":
+            await until(lambda: state.freed.value is not None)
+            assert state.freed.value[0] == app.shell.page.wants_freed()
+        await until(lambda: not app._under_way("freed", controller))
+
+        assert _lists_read(client) == lists
+
+
+def test_a_failure_met_after_its_read_was_forgotten_is_dropped() -> None:
+    client = _rootless(1)
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=1.0
+    )
+
+    # A read given up, handled once the next one had started, forgot it.
+    app._apply_freed(app.controller, None, RuntimeError("cut"))
+
+    assert app.controller.state.freed.failure is None
 
 
 # -- a block that stands for several torrents ---------------------------------
