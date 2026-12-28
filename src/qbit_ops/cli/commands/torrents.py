@@ -1,14 +1,18 @@
 """Register the `torrents` command group."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
+from qbit_core.errors import ErrorCategory
 from qbit_core.features.shared_files import estimate_freed_bytes
 from qbit_core.features.stats import (
+    TorrentStatsReport,
     collect_torrent_stats,
     validate_stats_request,
 )
@@ -33,7 +37,7 @@ from qbit_core.features.torrents import (
     select_torrents,
 )
 from qbit_core.shared.execution import MutationOperation, MutationStatus
-from qbit_core.shared.search import SearchMode
+from qbit_core.shared.search import SearchMode, SearchResults
 from qbit_core.shared.selection import (
     AmbiguousTorrentHashError,
     ListedHash,
@@ -144,6 +148,7 @@ from qbit_ops.cli.validation import (
     validate_tag_names,
 )
 from qbit_ops.cli.wording import cli_message
+from qbit_ops.config import selected_instances
 
 _TABLE_JSON = format_metavar("torrents_pause")
 
@@ -285,6 +290,23 @@ def _build_selection_request(
         filters=filters,
         listed=listed,
     )
+
+
+@contextmanager
+def _reading_progress(
+    inspecting: bool, enabled: bool
+) -> Iterator[rendering.ProgressCallback | None]:
+    """One spinner or progress bar, new for each instance read."""
+    if inspecting:
+        with rendering.transient_progress(
+            "Scanning torrent trackers...", enabled=enabled
+        ) as advance:
+            yield advance
+    else:
+        with rendering.transient_spinner(
+            "Loading torrents...", enabled=enabled
+        ):
+            yield None
 
 
 def _fill_completion_cache_from_torrents(
@@ -487,6 +509,7 @@ def _print_partial_delete(error: PartialDeleteError) -> None:
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.reads_several
 def list_qbit_torrents(
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
     state: StateOption = [],  # noqa: B006
@@ -639,27 +662,45 @@ def list_qbit_torrents(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
     )
-    if filters.requires_inspection:
-        progress_cm = rendering.transient_progress(
-            "Scanning torrent trackers...", enabled=enabled
-        )
+
+    def _read() -> fleet.Listed:
+        freed = None
+        with error_boundary.qbit_error_boundary():
+            config = error_boundary.load_qbit_config()
+            client = error_boundary.create_qbit_client(config=config)
+            with _reading_progress(
+                filters.requires_inspection, enabled
+            ) as advance:
+                selection, tracker_counts = select_torrents(
+                    client, filters, on_progress=advance
+                )
+                if resolved_sort and resolved_sort[0] is TorrentSortField.FREED:
+                    freed = estimate_freed_bytes(client)
+
+        _fill_completion_cache_from_torrents(config.host, selection.matched)
+        return selection, tracker_counts, freed
+
+    instances = None
+    failed: list[str] = []
+    unreported: list[str] = []
+    if not selected_instances():
+        selection, tracker_counts, freed = _read()
     else:
-        progress_cm = rendering.transient_spinner(
-            "Loading torrents...", enabled=enabled
-        )
-
-    freed = None
-    with error_boundary.qbit_error_boundary():
-        config = error_boundary.load_qbit_config()
-        client = error_boundary.create_qbit_client(config=config)
-        with progress_cm as advance:
-            selection, tracker_counts = select_torrents(
-                client, filters, on_progress=advance
+        if output_format is ListFormat.lines:
+            error_boundary.fail(
+                "--format lines feeds --hashes-from, which reads one "
+                "instance: give --instance NAME.",
+                ErrorCategory.INVALID_INPUT,
+                exit_code=ExitCode.INVALID_USAGE,
             )
-            if resolved_sort and resolved_sort[0] is TorrentSortField.FREED:
-                freed = estimate_freed_bytes(client)
-
-    _fill_completion_cache_from_torrents(config.host, selection.matched)
+        answers, failed = fleet.gather(_read)
+        if not answers:
+            raise typer.Exit(code=ExitCode.ERROR)
+        selection, tracker_counts, freed = fleet.merged_selections(answers)
+        instances = fleet.answered(failed)
+        unreported = [
+            name for name, (one, *_) in answers if one.wasted_unreported
+        ]
 
     if resolved_sort is not None:
         sort_field, sort_direction = resolved_sort
@@ -688,8 +729,14 @@ def list_qbit_torrents(
             sorted_by_wasted=bool(
                 resolved_sort and resolved_sort[0] is TorrentSortField.WASTED
             ),
+            instances=instances,
         )
-    rendering.print_unreported_wasted(selection.wasted_unreported)
+    if instances is None:
+        rendering.print_unreported_wasted(selection.wasted_unreported)
+    for name in unreported:
+        rendering.print_unreported_wasted(True, name)
+    if failed:
+        raise typer.Exit(code=ExitCode.ERROR)
     if not filters.is_empty:
         exit_if_no_targeted_matches(len(selection.matched))
 
@@ -702,6 +749,7 @@ def list_qbit_torrents(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.reads_several
 def show_torrent_stats(
     torrent_hash: StatsHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -825,27 +873,27 @@ def show_torrent_stats(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
     )
-    if request.requires_inspection:
-        progress_cm = rendering.transient_progress(
-            "Scanning torrent trackers...", enabled=enabled
-        )
-    else:
-        progress_cm = rendering.transient_spinner(
-            "Loading torrents...", enabled=enabled
-        )
 
-    try:
-        with error_boundary.qbit_error_boundary():
-            client = error_boundary.create_qbit_client()
-            with progress_cm as advance:
-                report = collect_torrent_stats(
-                    client, request, on_progress=advance
-                )
-    except AmbiguousTorrentHashError as error:
-        error_boundary.fail_ambiguous_hash(error)
+    def _read() -> TorrentStatsReport:
+        try:
+            with error_boundary.qbit_error_boundary():
+                client = error_boundary.create_qbit_client()
+                with _reading_progress(
+                    request.requires_inspection, enabled
+                ) as advance:
+                    return collect_torrent_stats(
+                        client, request, on_progress=advance
+                    )
+        except AmbiguousTorrentHashError as error:
+            error_boundary.fail_ambiguous_hash(error)
 
-    rendering.render_torrent_stats(report, output_format)
-    rendering.print_unreported_wasted(report.wasted_unreported)
+    def _show(report: TorrentStatsReport) -> None:
+        rendering.render_torrent_stats(report, output_format)
+        rendering.print_unreported_wasted(report.wasted_unreported)
+
+    exit_code = fleet.report_each(output_format, _read, _show)
+    if exit_code:
+        raise typer.Exit(code=exit_code)
 
 
 @torrents_app.command(
@@ -856,6 +904,7 @@ def show_torrent_stats(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.reads_several
 def list_qbit_categories(
     output_format: Annotated[
         OutputFormat,
@@ -871,13 +920,25 @@ def list_qbit_categories(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
     )
-    with error_boundary.qbit_error_boundary():
-        client = error_boundary.create_qbit_client()
-        with rendering.transient_spinner(
-            "Loading torrents...", enabled=enabled
-        ):
-            category_usage = list_category_usage(client)
 
+    def _read() -> dict[str, int]:
+        with error_boundary.qbit_error_boundary():
+            client = error_boundary.create_qbit_client()
+            with rendering.transient_spinner(
+                "Loading torrents...", enabled=enabled
+            ):
+                return list_category_usage(client)
+
+    exit_code = fleet.report_each(
+        output_format, _read, partial(_show_categories, output_format)
+    )
+    if exit_code:
+        raise typer.Exit(code=exit_code)
+
+
+def _show_categories(
+    output_format: OutputFormat, category_usage: dict[str, int]
+) -> None:
     payload = {
         "summary": {"categories": len(category_usage)},
         "categories": category_usage,
@@ -1125,6 +1186,7 @@ def inspect_qbit_torrent(
     ),
 )
 @error_boundary.catch_internal_errors
+@fleet.reads_several
 def search_qbit_torrents(
     query: Annotated[
         str,
@@ -1278,22 +1340,54 @@ def search_qbit_torrents(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
     )
-    try:
-        with error_boundary.qbit_error_boundary():
-            client = error_boundary.create_qbit_client()
-            with rendering.transient_spinner(
-                "Loading torrents...", enabled=enabled
-            ):
-                results = search_torrents(
-                    client, query, mode=mode, limit=limit, filters=filters
-                )
-    except ValueError as error:
-        error_boundary.fail(cli_message(error))
+    names = selected_instances()
+
+    def _read() -> SearchResults:
+        try:
+            with error_boundary.qbit_error_boundary():
+                client = error_boundary.create_qbit_client()
+                with rendering.transient_spinner(
+                    "Loading torrents...", enabled=enabled
+                ):
+                    return search_torrents(
+                        client,
+                        query,
+                        mode=mode,
+                        # Several are ranked together, then limited.
+                        limit=0 if names else limit,
+                        filters=filters,
+                    )
+        except ValueError as error:
+            # A refused query is refused once, not once per instance.
+            error_boundary.fail(cli_message(error), ErrorCategory.INVALID_INPUT)
+
+    instances = None
+    failed: list[str] = []
+    unreported: list[str] = []
+    if not names:
+        results = _read()
+    else:
+        answers, failed = fleet.gather(_read)
+        if not answers:
+            raise typer.Exit(code=ExitCode.ERROR)
+        results = fleet.merged_search(answers, query, mode=mode, limit=limit)
+        instances = fleet.answered(failed)
+        unreported = [name for name, one in answers if one.wasted_unreported]
 
     rendering.print_search_results(
-        results, output_format, mode=mode, limit=limit, verbose=verbose
+        results,
+        output_format,
+        mode=mode,
+        limit=limit,
+        verbose=verbose,
+        instances=instances,
     )
-    rendering.print_unreported_wasted(results.wasted_unreported)
+    if instances is None:
+        rendering.print_unreported_wasted(results.wasted_unreported)
+    for name in unreported:
+        rendering.print_unreported_wasted(True, name)
+    if failed:
+        raise typer.Exit(code=ExitCode.ERROR)
     exit_if_no_targeted_matches(results.matched)
 
 

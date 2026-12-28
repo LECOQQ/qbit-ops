@@ -3,18 +3,22 @@ for all of them is confirmed and applied."""
 
 import functools
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import typer
 
 from qbit_core.errors import ErrorCategory
+from qbit_core.features.shared_files import FreedEstimate, UnknownFreed
 from qbit_core.shared.execution import (
     ExecutionDecision,
     ExecutionPolicy,
     MutationStatus,
 )
+from qbit_core.shared.search import SearchMode, SearchResults, search_snapshots
+from qbit_core.shared.selection import Selection
+from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.instance_option import SEVERAL_INSTANCES
@@ -131,12 +135,54 @@ def gather[Answer](
     failed: list[str] = []
     for name in names:
         with _one_of_several(name):
+            error_boundary.last_app_error = None
             try:
                 with error_boundary.qbit_error_boundary():
                     answers.append((name, collect()))
             except typer.Exit:
+                if _for_every_instance():
+                    raise
                 failed.append(name)
     return answers, failed
+
+
+def _for_every_instance() -> bool:
+    error = error_boundary.last_app_error
+    return error is not None and error.category in _FOR_EVERY_INSTANCE
+
+
+def report_each[Answer](
+    output_format: rendering.OutputFormat,
+    collect: Callable[[], Answer],
+    show: Callable[[Answer], None],
+    *,
+    quiet: bool = False,
+) -> ExitCode:
+    """Read, then show: once, or under each instance's name when several.
+
+    Returns `ERROR` when an instance was not read, and exits when none was.
+    """
+    if not selected_instances():
+        show(collect())
+        return ExitCode.SUCCESS
+    answers, failed = gather(collect)
+    if not answers:
+        raise typer.Exit(code=ExitCode.ERROR)
+    sections = (
+        nullcontext(_say_nothing)
+        if quiet
+        else rendering.instance_sections(output_format, failed)
+    )
+    with sections as start:
+        for name, answer in answers:
+            start(name)
+            with _one_of_several(name):
+                show(answer)
+    return ExitCode.ERROR if failed else ExitCode.SUCCESS
+
+
+def _say_nothing(_: str) -> None:
+    pass
 
 
 def answered(failed: list[str]) -> list[dict[str, Any]]:
@@ -145,6 +191,82 @@ def answered(failed: list[str]) -> list[dict[str, Any]]:
         {"instance": name, "read": name not in failed}
         for name in selected_instances()
     ]
+
+
+type Listed = tuple[Selection, dict[str, int] | None, FreedEstimate | None]
+
+
+def _keyed_snapshot(snapshot: TorrentSnapshot, name: str) -> TorrentSnapshot:
+    return replace(snapshot, hash=rendering.at_instance(snapshot.hash, name))
+
+
+def merged_selections(answers: list[tuple[str, Listed]]) -> Listed:
+    """One list out of the lists of several instances, each torrent keyed by
+    its instance and hash so that sorting and limiting go over them all."""
+    matched: list[TorrentSnapshot] = []
+    counts: dict[str, int] | None = None
+    freed: dict[str, int | None] | None = None
+    at_least: set[str] = set()
+    because: dict[str, UnknownFreed] = {}
+    for name, (selection, tracked, estimate) in answers:
+        matched += (_keyed_snapshot(one, name) for one in selection.matched)
+        if tracked is not None:
+            counts = {} if counts is None else counts
+            counts |= {
+                rendering.at_instance(key, name): count
+                for key, count in tracked.items()
+            }
+        if estimate is not None:
+            freed = {} if freed is None else freed
+            freed |= {
+                rendering.at_instance(key, name): size
+                for key, size in estimate.freed.items()
+            }
+            at_least |= {
+                rendering.at_instance(key, name) for key in estimate.at_least
+            }
+            because |= {
+                rendering.at_instance(key, name): cause
+                for key, cause in estimate.unknown_because.items()
+            }
+    selection = replace(
+        answers[0][1][0],
+        scanned=sum(read[0].scanned for _, read in answers),
+        matched=tuple(matched),
+    )
+    estimate = (
+        None
+        if freed is None
+        else FreedEstimate(freed, frozenset(at_least), because)
+    )
+    return selection, counts, estimate
+
+
+def merged_search(
+    answers: list[tuple[str, SearchResults]],
+    query: str,
+    *,
+    mode: SearchMode,
+    limit: int,
+) -> SearchResults:
+    """The hits of several instances, ranked together."""
+    corpus = [
+        _keyed_snapshot(hit.torrent, name)
+        for name, results in answers
+        for hit in results.hits
+    ]
+    ranked = search_snapshots(
+        corpus,
+        query,
+        mode=mode,
+        hash_min_length=8,
+        limit=limit,
+        scanned=sum(results.scanned for _, results in answers),
+    )
+    return replace(
+        ranked,
+        wasted_unreported=any(one.wasted_unreported for _, one in answers),
+    )
 
 
 def reads_several[Command: Callable[..., Any]](command: Command) -> Command:
@@ -219,10 +341,7 @@ def _plan(batch: _Batch, name: str, plan_one: Callable[[], None]) -> None:
         except typer.Exit as stop:
             if stop.exit_code == ExitCode.NO_MATCH:
                 return
-            error = error_boundary.last_app_error
-            if batch.stopped or (
-                error is not None and error.category in _FOR_EVERY_INSTANCE
-            ):
+            if batch.stopped or _for_every_instance():
                 raise
             # It receives nothing, even if it answers before the apply.
             del batch.steps[before:]
