@@ -21,11 +21,13 @@ here would measure the test machine, not the instance.
 
 import ast
 import json
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, get_args
 
 import pytest
+from textual.pilot import Pilot
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
@@ -76,6 +78,8 @@ from qbit_ops.mcp import actions as mcp_actions
 from qbit_ops.mcp import tools as mcp_tools
 from qbit_ops.mcp import tracker_change as mcp_tracker_change
 from qbit_ops.tui.app import QbitOpsTuiApp
+from qbit_ops.tui.canvas import app as canvas_app
+from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.state import TuiController
 from tests.support import (
     FakeQbitClient,
@@ -739,6 +743,65 @@ def test_the_tui_stays_within_its_refresh_budget(torrents: int) -> None:
     assert _calls_of(client, controller.collect_aim_read) == TUI_PREVIEW
 
 
+async def _canvas_idle(app: CanvasApp, pilot: Pilot[None]) -> None:
+    await pilot.pause()
+    while any(not worker.is_finished for worker in app.workers):
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+
+async def _canvas_calls(client: FakeQbitClient) -> Counter[str]:
+    """Twenty minutes of an idle canvas TUI after its first reads, on the
+    test's clock: one sample and one refresh every thirty seconds, which
+    both cadences of the data reads divide."""
+    now = [0.0]
+    app = CanvasApp(
+        client_factory=lambda: client,
+        host="http://budget.invalid:8080",
+        refresh_interval=3600.0,
+        clock=lambda: now[0],
+    )
+    async with app.run_test(size=(120, 36)) as pilot:
+        await _canvas_idle(app, pilot)
+        client.calls.clear()
+        for second in range(30, 1230, 30):
+            now[0] = float(second)
+            app._sample_rates()
+            app._refresh_library()
+            await _canvas_idle(app, pilot)
+    app.close_history()
+    return Counter(name for name, _, _ in client.calls)
+
+
+@pytest.mark.tui
+@pytest.mark.parametrize("embeds_trackers", [True, False])
+async def test_the_canvas_tui_adds_known_reads_to_its_steady_state(
+    embeds_trackers: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(canvas_app, "SAMPLE_SECONDS", 3600.0)
+
+    def instance() -> FakeQbitClient:
+        client = _library(torrents=60, embeds_trackers=embeds_trackers)
+        client.api_version = "2.16.0"
+        return client
+
+    with monkeypatch.context() as without:
+        without.setattr(CanvasApp, "_read_data", lambda self: None)
+        before = await _canvas_calls(instance())
+    after = await _canvas_calls(instance())
+
+    assert before == {"sync_maindata": 40, "transfer_info": 80}
+    # Trackers every four minutes, free space every five.
+    assert after - before == {
+        "torrents_info": 5,
+        **({} if embeds_trackers else {"torrents_trackers": 5 * 60}),
+        "app_default_save_path": 4,
+        "app_get_free_space_at_path": 4,
+    }
+    assert not before - after
+
+
 async def test_a_tui_reconnection_rereads_the_instance_lists_once() -> None:
     """A new connection may reach another instance under the same host
     label: its categories and tags are read with its first cycle, once."""
@@ -1244,6 +1307,10 @@ PER_TORRENT_READS: dict[tuple[str, str], str] = {
     ("qbit_core/features/undo.py", "_read_trackers"): (
         "each torrent a change removes a tracker from, or restores one to"
     ),
+    (
+        "qbit_core/features/tracker_status.py",
+        "LentTrackerReads.torrents_trackers",
+    ): ("the lookups of `shared/inspection.py`, on a client lent per call"),
 }
 
 

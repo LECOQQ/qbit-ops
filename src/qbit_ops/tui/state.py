@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from typing import Any, Literal, assert_never, get_args
 
 from qbit_core.errors import (
@@ -1167,22 +1168,12 @@ class TuiController:
         """Every torrent's trackers, each call on its own so that a refresh
         or a sample goes out between two. `None` once `still_wanted` says
         no, and no call starts after that."""
-        controller = self
 
         def wanted() -> bool:
-            return controller.may_read_data() and still_wanted()
-
-        class Reader:
-            def torrents_info(self, **kwargs: Any) -> list[Any]:
-                with controller._remote_operation(wanted) as client:
-                    return list(client.torrents_info(**kwargs))
-
-            def torrents_trackers(self, torrent_hash: str) -> list[Any]:
-                with controller._remote_operation(wanted) as client:
-                    return list(client.torrents_trackers(torrent_hash))
+            return self.may_read_data() and still_wanted()
 
         try:
-            reading = read_trackers(Reader())
+            reading = read_trackers(partial(self._remote_operation, wanted))
         except _AbandonedReadError:
             return None
         # A lookup abandoned halfway is counted as a failure: that report
