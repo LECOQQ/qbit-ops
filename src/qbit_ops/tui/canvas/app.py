@@ -2,11 +2,15 @@
 
 Every call to qBittorrent runs on a thread started here; its result is
 applied to the state on the UI thread, never from that thread.
+
+One `TuiController` per instance shown. A read belongs to the controller
+that asked for it: what an instance answers never reaches another's state.
 """
 
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -20,12 +24,28 @@ from textual.worker import Worker, WorkerState
 from qbit_core.errors import AppError, ErrorCategory
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
-from qbit_ops.app_services import create_qbit_client
-from qbit_ops.config import stop_password_commands
+from qbit_ops.app_services import TuiRefreshResult, create_qbit_client
+from qbit_ops.config import (
+    ConfigError,
+    InstanceSummary,
+    describe_instances,
+    load_instance_config,
+    selected_instance,
+    stop_password_commands,
+)
+from qbit_ops.history_store import HistoryWrite
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import MOVING
+from qbit_ops.tui.data import (
+    CHANGES_SECONDS,
+    FREE_SPACE_SECONDS,
+    SPACE_SECONDS,
+    TRACKERS_SECONDS,
+    Reading,
+    read_failure,
+)
 from qbit_ops.tui.safe_trace import SafeTraceApp
 from qbit_ops.tui.state import (
     ConnectionState,
@@ -34,8 +54,34 @@ from qbit_ops.tui.state import (
 )
 
 SAMPLE_SECONDS = 1.0
+#: What quitting gives the last write of the history. A large one is left
+#: unfinished: the file stays as it was, and the amounts it misses are read
+#: again from the counters of qBittorrent.
+CLOSE_SECONDS = 0.5
 
-type Outcome = tuple[int, Any, Exception | None]
+_HISTORY_NOT_WRITTEN = {
+    HistoryWrite.UNWRITABLE: "History not recorded: it cannot be written.",
+    HistoryWrite.UNREADABLE: "History not recorded: it cannot be read.",
+    HistoryWrite.NEWER: "History not recorded: a newer qbit-ops wrote it.",
+}
+
+#: The controller that asked, its connection generation, what came back.
+type Outcome = tuple[TuiController | None, int, Any, Exception | None]
+#: How to reach another instance: its client factory and its address.
+type Connect = Callable[[str], tuple[Callable[[], Any], str | None]]
+
+
+def connect_instance(name: str) -> tuple[Callable[[], Any], str | None]:
+    """The client factory and the address of the configured instance
+    `name`. A configuration that cannot be read is raised by the factory."""
+
+    def factory() -> Any:
+        return create_qbit_client(load_instance_config(name))
+
+    try:
+        return factory, load_instance_config(name).host
+    except ConfigError:
+        return factory, None
 
 
 async def _on_daemon_thread[T](call: Callable[[], T]) -> T:
@@ -63,7 +109,7 @@ async def _on_daemon_thread[T](call: Callable[[], T]) -> T:
 
 
 class CanvasApp(SafeTraceApp):
-    """One full-size widget, and three reads that never overlap."""
+    """One full-size widget, and reads that never overlap themselves."""
 
     ENABLE_COMMAND_PALETTE = False
     CSS = "Screen { background: transparent; }"
@@ -77,27 +123,37 @@ class CanvasApp(SafeTraceApp):
         theme: str = DEFAULT_PALETTE,
         keep_theme: Callable[[str], bool] = lambda name: True,
         clock: Callable[[], float] = time.monotonic,
+        connect: Connect = connect_instance,
     ) -> None:
         super().__init__()
         self.controller = TuiController(
             client_factory=client_factory, host=host
         )
+        self.instance = selected_instance()
+        """The name of the instance on screen, `None` when none is named."""
+        self.instances: Reading[tuple[InstanceSummary, ...]] = Reading()
+        self._controllers = {self.instance: self.controller}
+        self._connect = connect
         self._refresh_interval = refresh_interval
         self._clock = clock
         self._theme_name = theme
         self._keep_theme = keep_theme
-        self._reads: dict[str, Worker[Outcome]] = {}
-        self._sample_tick: int | None = None
-        self._peers_owed = False
+        self._reads: dict[tuple[TuiController | None, str], Worker] = {}
+        self._due: dict[tuple[TuiController, str], float] = {}
+        self._sample_ticks: dict[TuiController, int] = {}
+        self._peers_owed: set[TuiController] = set()
         self._leaving = False
 
-    def compose(self) -> ComposeResult:
-        self.shell = Shell(
+    def _new_shell(self) -> Shell:
+        return Shell(
             self.controller,
             theme=self._theme_name,
             calm=self.animation_level == "none",
             keep_theme=self._keep_theme,
         )
+
+    def compose(self) -> ComposeResult:
+        self.shell = self._new_shell()
         self.canvas = CanvasScreen(self.shell, self._clock)
         yield self.canvas
 
@@ -106,32 +162,77 @@ class CanvasApp(SafeTraceApp):
         self.set_interval(MOVING, self.canvas.tick)
         self.set_interval(self._refresh_interval, self._refresh_library)
         self.set_interval(SAMPLE_SECONDS, self._sample_rates)
+        self._start("instances", describe_instances, None)
         self._refresh_library()
 
     def exit(self, *args: Any, **kwargs: Any) -> None:
-        # Threads hold the exit back: one that waits for a password command,
-        # one that reads the peers of many torrents.
+        # Threads stop asking: one that waits for a password command, one
+        # that reads the peers or the trackers of many torrents.
         self._leaving = True
         stop_password_commands()
         super().exit(*args, **kwargs)
 
+    def close_history(self, seconds: float = CLOSE_SECONDS) -> None:
+        """Write what the recorders still hold, within `seconds`."""
+
+        def close() -> None:
+            for controller in self._controllers.values():
+                controller.close_history()
+
+        writing = threading.Thread(target=close, daemon=True)
+        writing.start()
+        writing.join(seconds)
+
+    def show_instance(self, name: str) -> None:
+        """Show another configured instance, on its own connection; what
+        each one read stays with it."""
+        if name == self.instance:
+            return
+        controller = self._controllers.get(name)
+        if controller is None:
+            factory, host = self._connect(name)
+            controller = TuiController(client_factory=factory, host=host)
+            self._controllers[name] = controller
+        self.instance, self.controller = name, controller
+        shell = self._new_shell()
+        shell.current = self.shell.current
+        shell.stage.palette = self.shell.stage.palette
+        shell.stage.now = self.shell.stage.now
+        self.shell = self.canvas.shell = shell
+        self._refresh_library()
+        self.canvas.paint()
+
     # -- workers -------------------------------------------------------------
 
-    def _start(self, name: str, read: Callable[[], Any]) -> bool:
+    def _under_way(self, name: str, controller: TuiController | None) -> bool:
+        worker = self._reads.get((controller, name))
+        return worker is not None and not worker.is_finished
+
+    def _start(
+        self,
+        name: str,
+        read: Callable[[], Any],
+        controller: TuiController | None,
+    ) -> bool:
         """Run `read` on a thread, unless the previous one still runs: a
         slow instance is asked less often, never by several at once."""
-        running = self._reads.get(name)
-        if not self.is_running or (running and not running.is_finished):
+        if (
+            not self.is_running
+            or self._leaving
+            or self._under_way(name, controller)
+        ):
             return False
-        generation = self.controller.connection_generation
+        generation = (
+            0 if controller is None else controller.connection_generation
+        )
 
         def body() -> Outcome:
             try:
-                return generation, read(), None
+                return controller, generation, read(), None
             except Exception as error:
-                return generation, None, error
+                return controller, generation, None, error
 
-        self._reads[name] = self.run_worker(
+        self._reads[controller, name] = self.run_worker(
             partial(_on_daemon_thread, body),
             name=name,
             group=name,
@@ -143,23 +244,31 @@ class CanvasApp(SafeTraceApp):
         if event.state is not WorkerState.SUCCESS or not self.is_running:
             return
         assert event.worker.result is not None
-        generation, result, error = event.worker.result
-        if generation != self.controller.connection_generation:
+        controller, generation, result, error = event.worker.result
+        name = event.worker.name
+        if controller is None:
+            self._apply_instances(result, error)
+            return
+        if generation != controller.connection_generation:
             return
         apply = {
             "refresh": self._apply_refresh,
             "peers": self._apply_peers,
             "rates": self._apply_rates,
-        }[event.worker.name]
+            "record": self._apply_recorded,
+        }.get(name)
         try:
-            apply(result, error)
+            if apply is None:
+                self._apply_data(name, controller, result, error)
+            else:
+                apply(controller, result, error)
         except Exception as defect:
-            self._halt(defect)
+            self._halt(controller, defect)
         self.canvas.paint()
 
-    def _halt(self, defect: Exception) -> None:
+    def _halt(self, controller: TuiController, defect: Exception) -> None:
         text = sanitize_tracker_text(failure_text(defect))
-        self.controller.mark_halted(
+        controller.mark_halted(
             AppError(
                 category=ErrorCategory.INTERNAL,
                 code="internal_error",
@@ -167,57 +276,176 @@ class CanvasApp(SafeTraceApp):
             )
         )
 
-    def _refresh_library(self) -> None:
-        policy = connection_policy(self.controller.state.connection)
-        if policy.logs_in or self.controller.login_owed:
-            self._start("refresh", self.controller.collect_refresh)
-
-    def _apply_refresh(self, result: Any, error: Exception | None) -> None:
+    def _apply_instances(self, result: Any, error: Exception | None) -> None:
         if error is not None:
-            self.controller.apply_refresh_failure(error)
+            self.instances = self.instances.failed(read_failure(error))
             return
-        self.controller.apply_refresh_success(result)
-        self._peers_owed = True
+        self.instances = Reading(result)
+        if self.instance is None:
+            self.instance = next(
+                (each.name for each in result if each.default), None
+            )
+            self._controllers = {self.instance: self.controller}
+
+    def _refresh_library(self) -> None:
+        controller = self.controller
+        policy = connection_policy(controller.state.connection)
+        if policy.logs_in or controller.login_owed:
+            self._start("refresh", controller.collect_refresh, controller)
+
+    def _apply_refresh(
+        self,
+        controller: TuiController,
+        result: TuiRefreshResult,
+        error: Exception | None,
+    ) -> None:
+        if error is not None:
+            controller.apply_refresh_failure(error)
+            if controller.state.connection is ConnectionState.RECONNECTING:
+                self._record(controller, None)
+            return
+        controller.apply_refresh_success(result)
+        self._record(controller, result)
+        self._peers_owed.add(controller)
         self._read_peers()
+        self._read_data()
+
+    def _record(
+        self, controller: TuiController, result: TuiRefreshResult | None
+    ) -> None:
+        """Give the history recorder one reading, unless the write of the
+        previous one still runs: the counters carry what it held. Nothing
+        is recorded before "Keep History" is known."""
+        if (
+            not controller.records_history
+            or controller.state.history_recording is not True
+            or self._under_way("record", controller)
+        ):
+            return
+        self._start("record", controller.history_job(result), controller)
+
+    def _apply_recorded(
+        self,
+        controller: TuiController,
+        result: Any,
+        error: Exception | None,
+    ) -> None:
+        if error is not None:
+            controller.apply_read_failure("history", error)
+            return
+        before = controller.state.history_write
+        controller.apply_recorded(result)
+        said = _HISTORY_NOT_WRITTEN.get(result[0])
+        if said and result[0] != before and controller is self.controller:
+            self.shell.stage.warn(said)
+
+    def _read_data(self) -> None:
+        """Start what is due of the data beside the library."""
+        controller = self.controller
+        if (
+            controller.state.connection is not ConnectionState.CONNECTED
+            or not controller.may_read_data()
+        ):
+            return
+
+        def wanted() -> bool:
+            return not self._leaving and controller is self.controller
+
+        now = self._clock()
+        for name, seconds, collect in (
+            ("history", math.inf, controller.collect_history),
+            ("changes", CHANGES_SECONDS, controller.collect_changes),
+            ("space", SPACE_SECONDS, controller.collect_space),
+            (
+                "free_space",
+                FREE_SPACE_SECONDS,
+                partial(controller.collect_free_space, wanted),
+            ),
+            (
+                "trackers",
+                TRACKERS_SECONDS,
+                partial(controller.collect_trackers, wanted),
+            ),
+        ):
+            if now >= self._due.get((controller, name), 0.0) and self._start(
+                name, collect, controller
+            ):
+                self._due[controller, name] = now + seconds
+
+    def _apply_data(
+        self,
+        name: str,
+        controller: TuiController,
+        result: Any,
+        error: Exception | None,
+    ) -> None:
+        if error is not None:
+            controller.apply_read_failure(name, error)
+            return
+        if result is None:
+            # Given up before it was read: due again at once.
+            self._due.pop((controller, name), None)
+        getattr(controller, f"apply_{name}")(result)
 
     def _read_peers(self) -> None:
         """Once per refresh, and only if the page on screen shows them."""
-        if not self._peers_owed or not self.shell.page.shows_peers:
-            return
         controller = self.controller
+        if (
+            controller not in self._peers_owed
+            or not self.shell.page.shows_peers
+        ):
+            return
+
+        def wanted() -> bool:
+            return not self._leaving and controller is self.controller
+
         if self._start(
             "peers",
-            lambda: controller.collect_peer_traffic(lambda: not self._leaving),
+            partial(controller.collect_peer_traffic, wanted),
+            controller,
         ):
-            self._peers_owed = False
+            self._peers_owed.discard(controller)
 
-    def _apply_peers(self, result: Any, error: Exception | None) -> None:
+    def _apply_peers(
+        self,
+        controller: TuiController,
+        result: Any,
+        error: Exception | None,
+    ) -> None:
         # The refresh is what tells how the connection is.
         if error is None:
-            self.controller.apply_peer_traffic(result)
+            controller.apply_peer_traffic(result)
         else:
-            self.controller.apply_peer_failure()
+            controller.apply_peer_failure()
 
     def _sample_rates(self) -> None:
-        if self.controller.state.connection is not ConnectionState.CONNECTED:
+        controller = self.controller
+        if controller.state.connection is not ConnectionState.CONNECTED:
             return
         # Back on a page that shows them, the peers are read without waiting
         # for the next refresh.
         self._read_peers()
-        tick = self.controller.open_rate_slot()
-        controller = self.controller
+        self._read_data()
+        tick = controller.open_rate_slot()
         if self._start(
             "rates",
-            lambda: controller.collect_transfer_rates(
-                lambda: controller.has_client() and not self._leaving
+            partial(
+                controller.collect_transfer_rates,
+                lambda: controller.has_client() and not self._leaving,
             ),
+            controller,
         ):
-            self._sample_tick = tick
+            self._sample_ticks[controller] = tick
 
-    def _apply_rates(self, result: Any, error: Exception | None) -> None:
-        tick, self._sample_tick = self._sample_tick, None
+    def _apply_rates(
+        self,
+        controller: TuiController,
+        result: Any,
+        error: Exception | None,
+    ) -> None:
+        tick = self._sample_ticks.pop(controller, None)
         if error is None and result is not None and tick is not None:
-            self.controller.settle_rate_sample(tick, result)
+            controller.settle_rate_sample(tick, result)
 
 
 def run_canvas(
@@ -229,10 +457,14 @@ def run_canvas(
     keep_theme: Callable[[str], bool] = lambda name: True,
 ) -> None:
     """Run the canvas TUI until the operator quits."""
-    CanvasApp(
+    app = CanvasApp(
         client_factory=client_factory,
         host=host,
         refresh_interval=refresh_interval,
         theme=theme,
         keep_theme=keep_theme,
-    ).run()
+    )
+    try:
+        app.run()
+    finally:
+        app.close_history()

@@ -192,6 +192,7 @@ __all__ = [
     "instance_host_variable",
     "InstanceSummary",
     "describe_instances",
+    "load_instance_config",
     "InstanceEdit",
     "InstanceExistsError",
     "validate_new_instance_name",
@@ -826,6 +827,19 @@ def describe_instances() -> tuple[InstanceSummary, ...]:
     finally:
         _selected, _selected_is_new = previous
     return tuple(summaries)
+
+
+@_one_pass()
+def load_instance_config(name: str) -> QbitConfig:
+    """The connection settings of the instance `name`, the selection left
+    as it is, and the settings of no other instance applied."""
+    global _selected, _selected_is_new
+    previous = (_selected, _selected_is_new)
+    _selected, _selected_is_new = name, False
+    try:
+        return load_qbit_config(apply_settings=False)
+    finally:
+        _selected, _selected_is_new = previous
 
 
 class InstanceExistsError(ConfigError):
