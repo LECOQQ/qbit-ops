@@ -1763,7 +1763,7 @@ def get_safe_tracker_details(trackers: Any) -> list[dict[str, Any]]:
     Mirrors the endpoint shape `inspect_tracker` in
     `qbit_core.features.trackers` produces: a normalized identity plus
     structural URL fields, never a raw announce URL, its path content or
-    a query value. The host is kept as is.
+    a query value. A host that could be a key reads `unknown`.
     """
     tracker_details: list[dict[str, Any]] = []
     trackers = list(trackers)

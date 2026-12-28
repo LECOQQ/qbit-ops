@@ -61,9 +61,12 @@ def cli_command(step: NextStep) -> str | None:
     """Return the command line that carries out `step`.
 
     The target is quoted for the shell. `None` when the step is about a
-    tracker whose target does not look like a host.
+    tracker whose target does not look like a host, or is the `unknown`
+    label, which names none.
     """
     target = step.target or ""
-    if step.action in _ON_A_HOST and not _HOST.fullmatch(target):
+    if step.action in _ON_A_HOST and (
+        target == "unknown" or not _HOST.fullmatch(target)
+    ):
         return None
     return _COMMANDS[step.action].format(target=shlex.quote(target))
