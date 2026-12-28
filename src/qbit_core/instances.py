@@ -37,6 +37,9 @@ DEFAULT_INSTANCE_VARIABLE = "QBIT_DEFAULT_INSTANCE"
 DEFAULT_INSTANCE_NAME = "default"
 
 _NAME_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
+_NAME_RULE = (
+    "use 1 to 32 characters among lowercase letters, digits, '-' and '_'."
+)
 _FIELDS = ("HOST", "USER", "PASSWORD", "API_KEY")
 _INSTANCE_VARIABLE = re.compile(
     r"QBIT_(?:[A-Z0-9_]+_)?(?:HOST|USER|PASSWORD|API_KEY|PASSWORD_COMMAND)"
@@ -113,13 +116,18 @@ def declared_instances(
     environ: Mapping[str, str | None],
 ) -> tuple[str, ...]:
     """The names `QBIT_INSTANCES` lists, in order; none when it is blank or
-    absent. Raises `InvalidInputError` for a bad or duplicate name."""
+    absent. Raises `InvalidInputError` for a bad or duplicate name, telling
+    its position only: a badly written line can put a secret in the list."""
     declared = environ.get(INSTANCES_VARIABLE) or ""
     if declared.strip() == "":
         return ()
-    names = [
-        validate_instance_name(part.strip()) for part in declared.split(",")
-    ]
+    names = [part.strip() for part in declared.split(",")]
+    for position, name in enumerate(names, start=1):
+        if _NAME_PATTERN.fullmatch(name) is None:
+            raise InvalidInputError(
+                f"Invalid instance name: {INSTANCES_VARIABLE}, entry "
+                f"{position}; {_NAME_RULE}"
+            )
     _reject_duplicates(names)
     return tuple(names)
 
@@ -144,8 +152,7 @@ def validate_instance_name(name: str) -> str:
     """Return `name` when it is 1 to 32 of `a-z 0-9 - _`, else raise."""
     if _NAME_PATTERN.fullmatch(name) is None:
         raise InvalidInputError(
-            f"Invalid instance name {name!r}: use 1 to 32 characters among "
-            "lowercase letters, digits, '-' and '_'."
+            f"Invalid instance name {name!r}: {_NAME_RULE}"
         )
     return name
 
@@ -162,9 +169,9 @@ def instances_from_environment(
     (`instance_variables`). A non-blank `API_KEY` replaces
     `USER` and `PASSWORD`. A password command is not run here, so an
     instance that has only that one is missing its password. Raises
-    `InvalidInputError` for a bad or duplicate name, or a required variable
-    missing or blank; messages quote instance names and name variables,
-    never a connection value.
+    `InvalidInputError` for a bad or duplicate name, told by its position,
+    or a required variable missing or blank; messages name variables and
+    never quote a value.
     """
     names = declared_instances(environ) or (DEFAULT_INSTANCE_NAME,)
     return tuple(
@@ -180,20 +187,19 @@ def _env_token(name: str) -> str:
 
 
 def _reject_duplicates(names: list[str]) -> None:
-    seen: dict[str, str] = {}
-    for name in names:
-        token = _env_token(name)
-        if token in seen:
+    seen: dict[str, int] = {}
+    for position, name in enumerate(names, start=1):
+        first = seen.setdefault(_env_token(name), position)
+        if first != position:
             clash = (
-                "is listed twice"
-                if seen[token] == name
-                else f"maps to the same variables as {seen[token]!r}"
+                "repeats"
+                if names[first - 1] == name
+                else "reads the same variables as"
             )
             raise InvalidInputError(
-                f"Instance {name!r} in {INSTANCES_VARIABLE} {clash}; "
-                "names must be unique."
+                f"{INSTANCES_VARIABLE}, entry {position} {clash} entry "
+                f"{first}; names must be unique."
             )
-        seen[token] = name
 
 
 def _build_instance(
