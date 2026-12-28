@@ -730,7 +730,18 @@ def trusted_env_file() -> Path:
     """The file that may list instances: `QBIT_OPS_ENV_FILE`, else the user
     one. Never the `.env` of the current directory."""
     named = os.environ.get(APP_ENV_FILE_VARIABLE)
-    return Path(named).expanduser() if named else get_user_env_file()
+    return _named_path(named) if named else get_user_env_file()
+
+
+def _named_path(named: str) -> Path:
+    """The file `QBIT_OPS_ENV_FILE` names, its `~` expanded."""
+    try:
+        return Path(named).expanduser()
+    except RuntimeError:
+        raise ConfigError(
+            f"{APP_ENV_FILE_VARIABLE} starts from the home directory of a "
+            "user this system does not know."
+        ) from None
 
 
 def _listing(written: dict[str, str | None]) -> dict[str, str | None]:
@@ -1420,7 +1431,7 @@ def _read_files() -> _Files:
     if explicit_env_file:
         # As `load_dotenv(override=False)` reads it: the shell wins in
         # interpolation, and `PYTHON_DOTENV_DISABLED` turns it off.
-        env_file = Path(explicit_env_file).expanduser()
+        env_file = _named_path(explicit_env_file)
         values, text = (
             ({}, "")
             if _dotenv_off()
@@ -1734,7 +1745,7 @@ def settings_for_a_try(host: str) -> Iterator[None]:
         records = (_files_host, _ignored_from_project, _left_out, _key_note)
         named = os.environ.get(APP_ENV_FILE_VARIABLE)
         with suppress(ConfigError, OSError):
-            if not (named and Path(named).expanduser().is_fifo()):
+            if not (named and _named_path(named).is_fifo()):
                 resolution = _resolve()
                 files_name = _connection_values(resolution).get(
                     resolution.names.host, ""
