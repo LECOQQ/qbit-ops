@@ -440,6 +440,26 @@ def test_an_error_names_the_variables_of_the_instance_read(
     assert "QBIT_HOST" not in result.output
 
 
+def test_a_suggested_command_reads_the_instance_asked_for(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    servers.box.torrents[0]["state"] = "stalledUP"
+
+    result = runner.invoke(
+        app,
+        ["explain", "torrent", "--hash", _SHARED, "--instance", "box"]
+        + ["--format", "json"],
+    )
+
+    commands = [
+        command
+        for finding in json.loads(result.stdout)["findings"]
+        for command in finding["next_commands"]
+    ]
+    assert commands
+    assert all(command.endswith(" --instance box") for command in commands)
+
+
 def test_one_of_a_list_is_named_in_the_preview_and_the_result(
     runner: CliRunner, servers: _Servers
 ) -> None:

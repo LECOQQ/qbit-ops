@@ -5,6 +5,7 @@ is the one place the command line's vocabulary is put back.
 """
 
 import re
+import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 
@@ -14,12 +15,13 @@ from qbit_core.features.doctor import DoctorCheck, DoctorReport
 from qbit_core.features.explain import ExplanationReport
 from qbit_core.qbit.client import failure_text
 from qbit_ops.command_lines import cli_command
-from qbit_ops.config import instance_host_variable
+from qbit_ops.config import instance_host_variable, selected_instance
 
 __all__ = [
     "CONFIRM_REMEDY",
     "cli_message",
     "in_instance_terms",
+    "on_selected_instance",
     "with_cli_commands",
     "with_cli_remediations",
 ]
@@ -187,6 +189,14 @@ def cli_message(error: BaseException) -> str:
 CONFIRM_REMEDY = "Re-run with --yes to confirm unattended execution."
 
 
+def on_selected_instance(command: str) -> str:
+    """`command`, reading the instance this one was asked to read."""
+    name = selected_instance()
+    if name is not None:
+        command += f" --instance {shlex.quote(name)}"
+    return command
+
+
 def with_cli_commands(report: ExplanationReport) -> ExplanationReport:
     """Return `report` with each finding's next steps as command lines."""
     return replace(
@@ -195,7 +205,9 @@ def with_cli_commands(report: ExplanationReport) -> ExplanationReport:
             replace(
                 finding,
                 next_commands=tuple(
-                    filter(None, map(cli_command, finding.next_steps))
+                    on_selected_instance(command)
+                    for command in map(cli_command, finding.next_steps)
+                    if command
                 ),
             )
             for finding in report.findings

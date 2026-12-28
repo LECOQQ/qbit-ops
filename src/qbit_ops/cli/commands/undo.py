@@ -1,6 +1,5 @@
 """`qbit-ops undo`: preview, then put back what a change altered."""
 
-import shlex
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -38,14 +37,13 @@ from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import DryRunOption, VerboseOption
 from qbit_ops.cli.validation import format_metavar, validate_format_support
-from qbit_ops.cli.wording import cli_message
+from qbit_ops.cli.wording import cli_message, on_selected_instance
 from qbit_ops.config import (
     ConfigError,
     listed_instances,
     load_qbit_config,
     named_instance,
     reading_instance,
-    selected_instance,
 )
 
 CHANGED_SINCE_PREVIEW = (
@@ -68,10 +66,7 @@ _FORMATS_OF = "backup_restore"
 
 def _undo_command(arguments: str) -> str:
     """A `qbit-ops undo` command that reads the instance this one reads."""
-    name = selected_instance()
-    if name is not None:
-        arguments += f" --instance {shlex.quote(name)}"
-    return f"qbit-ops undo {arguments}"
+    return on_selected_instance(f"qbit-ops undo {arguments}")
 
 
 def _label(action: str) -> str:
