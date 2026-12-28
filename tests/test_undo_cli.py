@@ -1572,6 +1572,39 @@ def test_the_list_says_what_undo_cannot_restore(
     assert record.kept[0] in change["note"]
 
 
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("delete", "A deletion can't be undone."),
+        ("undo", "An undo can't be undone."),
+    ],
+)
+def test_the_list_says_a_final_change_did_not_finish(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    change: str,
+    reason: str,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "tag", "add", "seen", "--all", *APPLY)
+    if change == "delete":
+        client.torrents_delete_error = qbittorrentapi.APIConnectionError("cut")
+        runner.invoke(app, ["torrents", "delete", "--all", *APPLY])
+    else:
+        run(runner, "undo", *APPLY)
+        # As a killed process leaves it: the state written before applying.
+        newest = read_journal()[0].path
+        written = json.loads(newest.read_text(encoding="utf-8"))
+        newest.write_text(json.dumps(written | {"state": "applying"}))
+
+    listed = run(runner, "undo", "--list", "--format", "json")
+
+    note = json.loads(listed.stdout)["changes"][0]["note"]
+    assert note == f"Did not finish. {reason}"
+
+
 def test_the_list_says_when_part_of_a_change_stayed(
     runner: CliRunner,
     configure_qbit_backend: ConfigureQbitBackend,
