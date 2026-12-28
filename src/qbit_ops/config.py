@@ -194,6 +194,7 @@ __all__ = [
     "reading_instance",
     "named_instance",
     "selected_instance",
+    "keep_default_name",
     "check_selected_instance",
     "trusted_env_file",
     "listed_instances",
@@ -737,6 +738,16 @@ def named_instance() -> str | None:
 def selected_instance() -> str | None:
     """The instance asked for, `None` for the default one."""
     return _selected
+
+
+@_one_pass()
+def keep_default_name() -> None:
+    """For a session started on one connection: once its file lists
+    instances, that connection is the default name, whatever the default of
+    the list."""
+    global _selected
+    if _selected is None and named_instance() is not None:
+        _selected = DEFAULT_INSTANCE_NAME
 
 
 def trusted_env_file() -> Path:
