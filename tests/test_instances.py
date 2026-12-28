@@ -509,6 +509,7 @@ _SEVERAL = {
 _SEVERAL |= {
     ("status",),
     ("report",),
+    ("peers",),
     ("torrents", "list"),
     ("torrents", "search"),
     ("torrents", "categories"),

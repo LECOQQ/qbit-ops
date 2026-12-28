@@ -416,6 +416,7 @@ def test_freed_space_is_kept_apart_per_instance(
         ["trackers", "list"],
         ["trackers", "status"],
         ["report"],
+        ["peers"],
     ],
 )
 def test_a_report_per_instance_is_one_document(
@@ -457,6 +458,7 @@ def test_status_reports_a_silent_instance_and_the_others(
         ["torrents", "stats"],
         ["trackers", "list"],
         ["trackers", "status"],
+        ["peers"],
     ],
 )
 def test_a_silent_instance_is_named_and_the_others_are_read(
