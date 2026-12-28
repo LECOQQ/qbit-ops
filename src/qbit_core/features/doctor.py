@@ -1110,8 +1110,7 @@ def _engine_load_check(
 
     failed = "Failed to read the engine load."
     try:
-        # Sent again, a failed read would go out without the session cookie
-        # and be answered 403.
+        # One attempt: the check reports the failure of the read it made.
         with send_once(client):
             maindata = client.sync_maindata()
         server_state = get_field(maindata, "server_state", None)

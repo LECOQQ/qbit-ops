@@ -16,14 +16,18 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import qbittorrentapi
 import typer
 from rich.cells import cell_len
 from typer.testing import CliRunner
 
+from qbit_core.config import QbitConfig
 from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
+from qbit_core.qbit.client import create_qbit_client
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
 from tests.support import (
@@ -31,6 +35,7 @@ from tests.support import (
     all_imported_modules,
     make_torrent,
 )
+from tests.test_qbit_client import _FakeQbit
 
 pytestmark = pytest.mark.usefixtures("configure_qbit_backend")
 
@@ -1184,3 +1189,53 @@ def test_a_closed_pipe_ends_the_command_without_a_word(
         os.close(writer)
 
     assert (result.returncode, result.stderr) == (1, "")
+
+
+_INFO = "/api/v2/torrents/info"
+
+
+class _FailingReads(_FakeQbit):
+    """Answers every torrent listing with `status`, and 403 to a request
+    holding neither the session cookie nor a key."""
+
+    status = 500
+
+    def _answer_to(
+        self, request: tuple[str, str], body: bytes, cookie: str | None
+    ) -> tuple[int, bytes] | None:
+        if request[1] != _INFO:
+            return super()._answer_to(request, body, cookie)
+        known = cookie or "authorization" in self.received[-1][2]
+        return (self.status if known else 403, b"")
+
+
+@pytest.fixture
+def failing_reads(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FailingReads]:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    server = _FailingReads()
+    try:
+        yield server
+    finally:
+        server.close()
+
+
+def _session(server: _FakeQbit, credential: str) -> QbitConfig:
+    host = f"http://127.0.0.1:{server.port}"
+    if credential == "key":
+        return QbitConfig(host=host, api_key="qbt_" + "a" * 28)
+    return QbitConfig(host=host, username="someone", password="a-password")
+
+
+@pytest.mark.parametrize("credential", ["password", "key"])
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_a_server_failure_is_never_read_as_refused_credentials(
+    failing_reads: _FailingReads, status: int, credential: str
+) -> None:
+    failing_reads.status = status
+    client = create_qbit_client(_session(failing_reads, credential))
+
+    with pytest.raises(qbittorrentapi.APIError) as raised:
+        client.torrents_info()
+
+    assert getattr(raised.value, "http_status_code", None) == status
+    assert failing_reads.logins == (1 if credential == "password" else 0)
