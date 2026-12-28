@@ -72,6 +72,7 @@ TOP_LEVEL_COMMAND_NAMES = {
     "torrents",
     "trackers",
     "explain",
+    "peers",
 }
 
 GROUP_SUBCOMMAND_NAMES = {
@@ -176,6 +177,7 @@ REPRESENTATIVE_COMMAND_OPTIONS: dict[str, set[str]] = {
     "trackers remove": {"--tracker", "--dry-run"},
     "explain torrent": {"--hash", "--format"},
     "explain tracker": {"--tracker", "--format"},
+    "peers": {"--by", "--category", "--hash", "--all", "--format"},
 }
 
 
@@ -185,9 +187,9 @@ def _assert_clean_help(result) -> None:
     assert "Usage:" in result.output
 
 
-def test_exit_code_table_covers_exactly_forty_two_commands() -> None:
+def test_exit_code_table_covers_exactly_forty_three_commands() -> None:
     """Lock the current command-tree size so a silent drop is visible."""
-    assert len(EXIT_CODE_TABLE) == 42
+    assert len(EXIT_CODE_TABLE) == 43
 
 
 def test_docs_command_tree_lists_every_registered_command() -> None:

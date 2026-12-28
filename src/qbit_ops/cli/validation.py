@@ -61,6 +61,7 @@ FORMAT_SUPPORT: dict[
     "report": frozenset(OutputFormat),
     "torrents_list": frozenset(ListFormat),
     "torrents_stats": frozenset(OutputFormat),
+    "peers": frozenset(OutputFormat),
     "torrents_categories": frozenset(OutputFormat),
     "torrents_inspect": frozenset(
         {OutputFormat.table, OutputFormat.json, OutputFormat.jsonl}

@@ -36,6 +36,7 @@ from qbit_core.features.backup import (
     plan_backup_restore,
 )
 from qbit_core.features.explain import explain_torrent
+from qbit_core.features.peers import MAX_PEER_LOOKUPS
 from qbit_core.features.shared_files import (
     MAX_FILE_LIST_READS,
     estimate_freed_bytes,
@@ -941,6 +942,7 @@ _ONE = f"{1:040x}"
 _MCP_SELECTING = {
     "find_torrents": mcp_tools.find_torrents,
     "aggregate_stats": mcp_tools.aggregate_stats,
+    "aggregate_peers": mcp_tools.aggregate_peers,
 }
 
 
@@ -982,6 +984,40 @@ def test_an_mcp_sort_reads_file_lists_for_freed_space_only(
     assert len(listings) == (2 if sort == "freed" else 1)
     assert len(files) <= (MAX_FILE_LIST_READS if sort == "freed" else 0)
     assert client.torrents_trackers_calls == 0
+
+
+def _peers_command(client: FakeQbitClient) -> None:
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            error_boundary, "create_qbit_client", lambda: client
+        )
+        result = CliRunner().invoke(app, ["peers", "--format", "json"])
+    assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize(
+    "read", [_peers_command, mcp_tools.aggregate_peers], ids=["cli", "mcp"]
+)
+@pytest.mark.parametrize(
+    ("torrents", "exchanging", "peer_reads"),
+    [(3, 2, 2), (60, 2, 2), (600, 600, MAX_PEER_LOOKUPS)],
+)
+def test_peers_are_read_for_the_torrents_exchanging_alone(
+    read: Callable[[FakeQbitClient], Any],
+    torrents: int,
+    exchanging: int,
+    peer_reads: int,
+) -> None:
+    client = _library(torrents=torrents, embeds_trackers=True)
+    for torrent in client.torrents[:exchanging]:
+        torrent["upspeed"] = 1
+
+    read(client)
+
+    assert [name for name, *_ in client.calls] == [
+        "torrents_info",
+        *["sync_torrent_peers"] * peer_reads,
+    ]
 
 
 def _controller(client: FakeQbitClient) -> TuiController:

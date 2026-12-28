@@ -220,8 +220,9 @@ canvas/frame.py    # the grid of cells everything draws into
   drawn.
 - After each refresh, and only if the page on screen shows them, the peers
   of the 24 busiest torrents are read, one call each; no call starts after
-  1.5 seconds. A peer is reduced to its country and its rates as it is
-  read: `qbit_core.features.peers` keeps no address.
+  1.5 seconds. `qbit_core.features.peers`, which `qbit-ops peers` and the
+  MCP tool read too, keeps no address: a peer is reduced as it is read to its
+  country, client software, source and rates.
 - `canvas/data/` is the map, built by `scripts/build_world_map.py` from
   Natural Earth, which is in the public domain.
 

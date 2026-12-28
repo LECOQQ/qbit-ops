@@ -50,6 +50,7 @@ COMMAND_ARGV: dict[str, list[str]] = {
     "backup_export": ["backup", "export"],
     "explain_torrent": ["explain", "torrent", "--hash", TORRENT_HASH[:8]],
     "explain_tracker": ["explain", "tracker", "--tracker", TRACKER_URL],
+    "peers": ["peers"],
 }
 
 # Command path only (no options), valid for --help regardless of any
@@ -86,6 +87,7 @@ COMMAND_PATH: dict[str, list[str]] = {
     "torrents_import": ["torrents", "import"],
     "backup_restore": ["backup", "restore"],
     "report": ["report"],
+    "peers": ["peers"],
 }
 
 _EXCLUDED_FROM_ARGV = {
