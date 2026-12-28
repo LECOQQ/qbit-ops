@@ -740,6 +740,61 @@ def test_an_undo_is_never_sent_to_another_client() -> None:
 
 
 @pytest.mark.usefixtures("journal")
+def test_an_undo_waits_for_the_listing_of_the_client_it_was_read_from() -> None:
+    first, second = _live(), _live()
+    _changed(first)
+    second.torrents[0]["category"] = "linux"
+    clients = iter([first, second])
+    controller = TuiController(client_factory=lambda: next(clients), host=HOST)
+    controller.refresh()
+    [entry] = read_changes(instance_key(first))
+    controller.reset_connection(HOST)
+    # Read from the new client, while the screen still lists the old one.
+    fresh = controller.collect_undo_plan(entry)
+    assert not isinstance(fresh, str)
+
+    outcome = controller.apply_undo_plan(fresh)
+
+    assert outcome is None
+    assert first.set_categories == second.set_categories == []
+
+
+@pytest.mark.usefixtures("journal")
+def test_an_undo_that_left_part_of_it_keeps_saying_so() -> None:
+    client = _live()
+    _changed(client, every=True)
+    client.torrents[1]["category"] = "other"
+    shell = _on_the_history(client)
+
+    _press(shell, "u")
+    image = _press(shell, "enter")
+
+    # The words of the last message differ by their capital.
+    assert "partly undone" in image
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize("meanwhile", ["undone", "rewritten"])
+def test_an_entry_that_changed_after_the_preview_sends_nothing(
+    meanwhile: str,
+) -> None:
+    client, shell = _with_a_change()
+    _press(shell, "u")
+    [entry] = read_changes(instance_key(client))
+    assert entry.record is not None
+    if meanwhile == "undone":
+        mark_undone(entry, pytest.fail)
+    else:
+        record = replace(entry.record, kept=("One more note.",))
+        changes_store._write(replace(entry, record=record))
+
+    refused = _press(shell, "enter")
+
+    assert "It changed since it was read, nothing was sent" in refused
+    assert client.set_categories == []
+
+
+@pytest.mark.usefixtures("journal")
 @pytest.mark.parametrize("why", ["another instance", "already"])
 def test_the_entry_is_read_again_when_u_is_pressed(why: str) -> None:
     client, shell = _with_a_change()
