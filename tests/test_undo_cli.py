@@ -1,6 +1,8 @@
 """The change journal, and `qbit-ops undo`, through the CLI."""
 
 import json
+import re
+import shlex
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -1249,6 +1251,77 @@ def test_the_preview_names_the_tracker_and_ends_with_its_command(
     )
     applied = run(runner, "undo", *APPLY)
     assert f"qbit-ops undo {entry.id}" not in applied.stdout
+
+
+BOX_HOST = "http://box.invalid:2"
+
+
+@pytest.fixture
+def two_instances(monkeypatch: pytest.MonkeyPatch) -> dict[str, LiveClient]:
+    """The default instance and `box`, each with its own library by host."""
+    monkeypatch.setenv("QBIT_INSTANCES", "default,box")
+    monkeypatch.setenv("QBIT_BOX_HOST", BOX_HOST)
+    monkeypatch.setenv("QBIT_BOX_USER", "isolated-user")
+    monkeypatch.setenv("QBIT_BOX_PASSWORD", "isolated-password")
+    clients: dict[str, LiveClient] = {}
+
+    def connect(config: Any) -> LiveClient:
+        client = clients.setdefault(config.host, library())
+        client.host = config.host  # type: ignore[attr-defined]
+        return client
+
+    monkeypatch.setattr("qbit_ops.app_services._create_qbit_client", connect)
+    return clients
+
+
+def test_the_printed_apply_command_reads_the_previewed_instance(
+    runner: CliRunner,
+    two_instances: dict[str, LiveClient],
+    monkeypatch: pytest.MonkeyPatch,
+    journal: Path,
+) -> None:
+    tag = ["torrents", "tag", "add", "seen", "--all", "--instance", "box"]
+    run(runner, *tag, *APPLY)
+    preview = run(runner, "undo", "--instance", "box")
+    (command,) = [
+        line.removeprefix("Apply with: ")
+        for line in preview.stdout.splitlines()
+        if line.startswith("Apply with: ")
+    ]
+    program, *argv = shlex.split(command)
+    make_interactive(monkeypatch)
+    monkeypatch.setattr("qbit_ops.cli.rendering.confirm", lambda _message: True)
+
+    run(runner, *argv)
+
+    assert program == "qbit-ops"
+    assert values(two_instances[BOX_HOST]) == values(library())
+
+
+@pytest.mark.parametrize("pointed_from", ["unknown ID", "refused", "nothing"])
+def test_the_printed_list_command_reads_the_same_instance(
+    runner: CliRunner,
+    two_instances: dict[str, LiveClient],
+    journal: Path,
+    pointed_from: str,
+) -> None:
+    box = ["--instance", "box"]
+    run(runner, "torrents", "tag", "add", "seen", "--all", *box, *APPLY)
+    asked = ["undo", *box]
+    if pointed_from == "unknown ID":
+        asked = ["undo", "nosuchid", *box]
+    elif pointed_from == "refused":
+        run(runner, "torrents", "delete", "--all", *box, *APPLY)
+    else:
+        client = two_instances[BOX_HOST]
+        client.torrents_remove_tags(["a", "b", "c"], ["seen"])
+
+    (command,) = re.findall(
+        r"`qbit-ops (undo --list[^`]*)`", said(runner.invoke(app, asked))
+    )
+    followed = run(runner, *shlex.split(command))
+
+    assert followed.stdout == run(runner, "undo", "--list", *box).stdout
 
 
 def answered(error: type[requests.HTTPError], status: int) -> Exception:

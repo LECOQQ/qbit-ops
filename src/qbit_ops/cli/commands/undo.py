@@ -1,5 +1,6 @@
 """`qbit-ops undo`: preview, then put back what a change altered."""
 
+import shlex
 from functools import partial
 from typing import Annotated, Any
 
@@ -35,6 +36,7 @@ from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import DryRunOption, VerboseOption
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 from qbit_ops.cli.wording import cli_message
+from qbit_ops.config import selected_instance
 
 CHANGED_SINCE_PREVIEW = (
     "This change or its torrents changed since the preview: nothing was "
@@ -47,11 +49,19 @@ NOT_FINISHED = (
 )
 NOTHING_IN_LATEST = (
     "Nothing to restore in the latest change not undone yet: to reach an "
-    "earlier one, name its ID from `qbit-ops undo --list`."
+    "earlier one, name its ID from"
 )
 _ALREADY_UNDONE = "This change was already undone."
 # `undo` renders the formats `backup restore` does.
 _FORMATS_OF = "backup_restore"
+
+
+def _undo_command(arguments: str) -> str:
+    """A `qbit-ops undo` command that reads the instance this one reads."""
+    name = selected_instance()
+    if name is not None:
+        arguments += f" --instance {shlex.quote(name)}"
+    return f"qbit-ops undo {arguments}"
 
 
 def _label(action: str) -> str:
@@ -131,7 +141,8 @@ def _choose(
             (
                 "No change to undo."
                 if change_id is None
-                else "No change has this ID: see `qbit-ops undo --list`."
+                else "No change has this ID: see "
+                f"`{_undo_command('--list')}`."
             ),
             ErrorCategory.NOT_FOUND,
             exit_code=ExitCode.NO_MATCH,
@@ -142,7 +153,7 @@ def _choose(
         if change_id is None:
             reason = (
                 f"The latest change, {found.id}: {reason} Name an earlier one "
-                "(see `qbit-ops undo --list`)."
+                f"(see `{_undo_command('--list')}`)."
             )
         error_boundary.fail(reason, ErrorCategory.INVALID_INPUT)
     return found
@@ -229,9 +240,8 @@ def _print_restores(
             readable_name=True,
         )
     if not applied and plan.changes:
-        rendering.print_notice(
-            f"Apply with: qbit-ops undo {entry.id} --no-dry-run"
-        )
+        command = _undo_command(f"{entry.id} --no-dry-run")
+        rendering.print_notice(f"Apply with: {command}")
 
 
 def _warn_before_restoring(
@@ -390,7 +400,9 @@ def undo_command(
 
     # Without an ID, the same entry answers every time.
     if change_id is None and not plan.changes:
-        rendering.print_warning(NOTHING_IN_LATEST)
+        rendering.print_warning(
+            f"{NOTHING_IN_LATEST} `{_undo_command('--list')}`."
+        )
     exit_if_no_targeted_matches(plan.scanned)
 
 

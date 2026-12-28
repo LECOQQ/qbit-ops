@@ -185,6 +185,7 @@ __all__ = [
     "RESERVED_INSTANCE_NAME",
     "UnknownInstanceError",
     "select_instance",
+    "selected_instance",
     "check_selected_instance",
     "trusted_env_file",
     "listed_instances",
@@ -651,6 +652,11 @@ def select_instance(name: str | None, *, new: bool = False) -> None:
     """
     global _selected, _selected_is_new
     _selected, _selected_is_new = name, new
+
+
+def selected_instance() -> str | None:
+    """The instance asked for, `None` for the default one."""
+    return _selected
 
 
 def trusted_env_file() -> Path:
