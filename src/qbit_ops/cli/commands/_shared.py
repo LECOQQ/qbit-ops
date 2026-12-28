@@ -30,7 +30,7 @@ from qbit_core.shared.selection import (
     validate_selection_request,
 )
 from qbit_ops.changes_store import (
-    TOO_LARGE,
+    MAY_BE_TOO_LARGE,
     foretold_too_large,
     record_and_apply,
 )
@@ -88,7 +88,7 @@ def _warned_and_journaled(
     for note in foretold_notes(operation, plan):
         rendering.print_warning(note)
     if foretold_too_large(operation, plan):
-        rendering.print_warning(TOO_LARGE)
+        rendering.print_warning(MAY_BE_TOO_LARGE)
     journaled = partial(
         record_and_apply,
         client,
