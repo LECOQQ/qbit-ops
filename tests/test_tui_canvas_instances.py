@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
 import ssl
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -820,6 +821,118 @@ def test_a_new_instance_is_tried_through_the_proxy_it_will_use(
     assert said, screen(shell)
     assert any(PASSWORD.encode() in body for _, body, _ in server.seen)
     assert all("//seedbox.invalid:8080/" in path for _, path in server.requests)
+
+
+_SINGLE = (
+    "QBIT_HOST=http://main.invalid:1\n"
+    "QBIT_USER=admin\n"
+    f"QBIT_PASSWORD={PASSWORD}\n"
+)
+_ONE = (
+    "QBIT_INSTANCES=main\n"
+    "QBIT_MAIN_HOST=http://main.invalid:1\n"
+    "QBIT_MAIN_USER=admin\n"
+    f"QBIT_MAIN_PASSWORD={PASSWORD}\n"
+)
+_THREE = (
+    f"{_ONE.replace('=main', '=main,box,attic')}"
+    "QBIT_BOX_HOST=http://box.invalid:2\n"
+    "QBIT_ATTIC_HOST=http://attic.invalid:3\n"
+)
+_COMMON = (
+    "HTTP_PROXY=http://proxy.invalid:3128\n"
+    "REQUESTS_CA_BUNDLE=/somewhere/bundle.pem\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("shape", "name", "previous", "address"),
+    [
+        pytest.param("", None, None, "http://new.invalid:9", id="first"),
+        *(
+            pytest.param(shape, *change, id=f"{held}-{told}")
+            for held, shape, current, unnamed in [
+                ("single", _SINGLE, "default", True),
+                ("list-of-one", _ONE, "main", False),
+                ("list-of-three", _THREE, "main", False),
+            ]
+            for told, change in [
+                ("added", ("seedbox", None, "http://seedbox.invalid:9")),
+                (
+                    "edited",
+                    (
+                        None if unnamed else current,
+                        current,
+                        "http://main.invalid:1",
+                    ),
+                ),
+                (
+                    "moved",
+                    (
+                        None if unnamed else current,
+                        current,
+                        "http://main.invalid:9",
+                    ),
+                ),
+                ("renamed", ("cellar", current, "http://main.invalid:1")),
+                (
+                    "renamed-moved",
+                    ("cellar", current, "http://main.invalid:9"),
+                ),
+            ]
+        ),
+    ],
+)
+def test_a_try_has_the_common_settings_the_saved_connection_will_have(
+    target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shape: str,
+    name: str | None,
+    previous: str | None,
+    address: str,
+) -> None:
+    common = ("HTTP_PROXY", "REQUESTS_CA_BUNDLE")
+    for variable in (*common, "http_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    target.parent.mkdir(parents=True)
+    target.write_text(shape + _COMMON)
+    target.chmod(0o600)
+    tried_with: list[list[str | None]] = []
+
+    def taken() -> list[str | None]:
+        return [os.environ.get(variable) for variable in common]
+
+    def sign_in(*_: object, **__: object) -> object:
+        tried_with.append(taken())
+        return object()
+
+    monkeypatch.setattr(connecting, "create_qbit_client", sign_in)
+    typed = Typed(address, "admin", PASSWORD, name=name, previous=previous)
+    _forget_project_env_history()
+    try:
+        if shape:
+            config.load_qbit_config()
+        tried = connecting.try_typed(
+            typed, lambda _: nullcontext(), lambda: True
+        )
+        connecting.save_tried(typed, tried, replacing=True)
+
+        for variable in common:
+            os.environ.pop(variable, None)
+        _forget_project_env_history()
+        saved_as = name or previous
+        if saved_as and "QBIT_INSTANCES" in target.read_text():
+            config.select_instance(saved_as)
+        config.load_qbit_config()
+
+        assert tried_with == [taken()]
+        # A single connection given another address takes nothing along.
+        alone = shape == _SINGLE and name is None
+        assert (taken()[0] is None) == (alone and address.endswith(":9"))
+    finally:
+        for variable in common:
+            os.environ.pop(variable, None)
+        _forget_project_env_history()
 
 
 def test_a_host_exported_for_the_new_instance_is_heeded(

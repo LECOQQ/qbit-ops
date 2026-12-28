@@ -775,6 +775,28 @@ def test_init_replaces_an_instance_only_when_forced(
     assert "UNKNOWN=kept" in user_file.read_text()
 
 
+def test_init_tries_a_new_address_with_what_every_instance_shares(
+    runner: CliRunner,
+    user_file: Path,
+    wizard: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for variable in ("HTTP_PROXY", "http_proxy"):
+        monkeypatch.delenv(variable, raising=False)
+    moved = _COMMENTED.replace("//box:2", "//attic:3")
+    user_file.write_text(f"{moved}HTTP_PROXY=http://proxy:3128\n")
+    tried_with: list[str | None] = []
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client",
+        lambda config: tried_with.append(os.environ.get("HTTP_PROXY")),
+    )
+
+    result = _init(runner, "--instance", "box", "--force")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert tried_with == ["http://proxy:3128"]
+
+
 def test_a_write_that_fails_leaves_the_file_as_it_was(
     runner: CliRunner,
     user_file: Path,

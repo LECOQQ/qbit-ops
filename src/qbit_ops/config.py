@@ -1415,6 +1415,7 @@ class _Resolution:
     refused: Path | None  # a folder's `.env` that sets a password command
     name: str  # the instance read
     names: InstanceVariables  # the variables it is read from
+    listed: bool  # the instance read is one of a list
 
 
 def _for_another_instance(
@@ -1502,7 +1503,7 @@ def _read_files() -> _Files:
 
 
 @_one_pass()
-def _resolve(tried: str = "") -> _Resolution:
+def _resolve(tried: str = "", *, renamed: bool = False) -> _Resolution:
     """Resolve the configuration; loading, `doctor` and `init` read this.
 
     Nothing is written; the shell's value of a variable wins over a file's.
@@ -1526,7 +1527,9 @@ def _resolve(tried: str = "") -> _Resolution:
     empty or cannot be read supplies nothing at all: its credentials,
     certificate and proxy settings may belong to another instance. A file
     with no QBIT_HOST line names none. `tried`, a host about to be tried,
-    rules files out in the same way.
+    rules files out in the same way, except the trusted file of a list of
+    instances, `renamed` making one: saving one of them keeps its other
+    lines whatever the address.
 
     Only the variables of one instance are taken, the selected one
     (`select_instance`) else the default one, and every rule above holds
@@ -1545,6 +1548,7 @@ def _resolve(tried: str = "") -> _Resolution:
     listing = _listing(files.trusted)
     name, names = _chosen(listing)
     several = names.host != HOST_VARIABLE or bool(declared_instances(listing))
+    listed = renamed or several
     # A key from a file never wins over a login the shell provides: the
     # shell outranks every file.
     shell_login = [
@@ -1605,7 +1609,8 @@ def _resolve(tried: str = "") -> _Resolution:
     for env_file, values, text in files.reads:
         # Before the project file's connection names are dropped, the host
         # with them.
-        elsewhere = _leaves_aside(values, text, tried, names.host)
+        ruling = "" if listed and env_file != project_file else tried
+        elsewhere = _leaves_aside(values, text, ruling, names.host)
         if (
             env_file == project_file
             and shell_provides_connection
@@ -1643,6 +1648,7 @@ def _resolve(tried: str = "") -> _Resolution:
         ),
         name=name,
         names=names,
+        listed=listed,
     )
 
 
@@ -1761,13 +1767,14 @@ def without_settings_of_another_instance(host: str) -> Iterator[None]:
 
 @contextmanager
 def settings_for_a_try(
-    host: str, instance: str | None = None
+    host: str, instance: str | None = None, *, renamed: bool = False
 ) -> Iterator[None]:
     """While `host` is tried, the settings the files give it at that moment,
     read as `instance` when one is named,
     `without_settings_of_another_instance`; then those of the instance in
     use again, and the records of its load with them. A file whose other
-    lines `keep_other_lines` would not keep for `host` gives none.
+    lines `keep_other_lines` would not keep for `host` gives none. `renamed`
+    says the save gives that instance another name.
 
     For a caller that holds the requests of that instance back meanwhile.
     When `host` is the instance in use and the files now name another one,
@@ -1801,7 +1808,11 @@ def settings_for_a_try(
                     or _instance(files_name) != _instance(host)
                 )
                 if not (another and _instance(host) == _instance(records[0])):
-                    _load_env_files(_resolve(host))
+                    tried = _resolve(host, renamed=renamed)
+                    _load_env_files(tried)
+                    if tried.listed:
+                        # The save keeps these settings for this host.
+                        _files_host = host
     try:
         with without_settings_of_another_instance(host):
             yield
