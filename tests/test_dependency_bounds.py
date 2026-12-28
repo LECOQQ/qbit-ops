@@ -39,8 +39,9 @@ def _holds_floor(spec: SpecifierSet, floor: str) -> bool:
     [
         # API key authentication; `FORCE_SCHEME_FROM_HOST` is from 2021.5.21.
         ("qbittorrent-api", "2026.5.3"),
-        # `PYTHON_DOTENV_DISABLED`, read by `qbit_ops.config`.
-        ("python-dotenv", "1.2.0"),
+        # Older ones lose a password ending in a backslash when a quoted
+        # line follows it.
+        ("python-dotenv", "1.2.3"),
         # The release the MCP tools are tried on.
         ("mcp", "2.4.0"),
     ],

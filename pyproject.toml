@@ -33,7 +33,7 @@ Issues = "https://github.com/LECOQQ/qbit-ops/issues"
 
 [tool.poetry.dependencies]
 python = "^3.12"
-python-dotenv = ">=1.2.0"
+python-dotenv = ">=1.2.3"
 qbittorrent-api = ">=2026.5.3"
 requests = "*"
 typer = "*"
