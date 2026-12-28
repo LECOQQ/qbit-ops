@@ -1364,7 +1364,7 @@ qbit-ops undo --no-dry-run        # put it back, after a confirmation
 qbit-ops undo 3f9c1a2b            # preview the change with this ID
 ```
 
-Every change that the CLI or the TUI applies is recorded. A change made through the MCP server or another client is not, and neither is a reannounce, which alters no value.
+Every change that the CLI, the TUI or the MCP server applies is recorded. A change made through another client is not, and neither is a reannounce, which alters no value.
 
 - ↩️ **What comes back:** paused, started or forced, category, tags, per-torrent speed limits, and trackers added, removed or replaced, including what `backup restore` added.
 - ⛔ **What does not:** a deletion, added or imported torrents, a passkey rotation and an undo. Categories and download rules that a restore creates stay, and so does the category that `torrents category set --create` creates.

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from qbit_core.errors import InvalidInputError
+from qbit_core.errors import InvalidInputError, QbitAuthenticationError
 from qbit_core.features.status import shown_host
 from qbit_core.features.undo import (
     VALUE_KINDS,
@@ -150,7 +150,11 @@ def record_and_apply(
     except BaseException as error:
         if entry is None:
             raise
-        if went_unanswered(error):
+        # Reading again after a refused login would send one more request
+        # with the credentials qBittorrent just refused.
+        if went_unanswered(error) or isinstance(
+            error.__cause__, QbitAuthenticationError
+        ):
             _close_entry(replace(entry, state="unconfirmed"), warn)
         else:
             interrupted = not isinstance(error, Exception)

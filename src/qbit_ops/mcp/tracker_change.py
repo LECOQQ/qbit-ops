@@ -15,6 +15,8 @@ from qbit_core.features.trackers import (
 )
 from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
+from qbit_ops.command_lines import instance_words
+from qbit_ops.config import named_instance
 from qbit_ops.mcp.actions import SHOWN_NAMES, command_line, shown
 
 MAX_COMMANDS = 4
@@ -118,13 +120,17 @@ def prepare(
     return answer | {"notes": notes, "commands": commands}
 
 
+def _rotate_words() -> list[str]:
+    return [*_ROTATE.split(), *instance_words(named_instance())]
+
+
 def _new_passkey(
     inspection: Inspection, urls: list[str]
 ) -> tuple[list[dict[str, Any]], list[str]]:
     forms = {_passkey_form(url) for url in urls}
     templates = sorted(form for form in forms if form)
     if None in forms or len(templates) > MAX_COMMANDS:
-        return [{"command": _ROTATE}], [
+        return [{"command": command_line(_rotate_words())}], [
             _HIDDEN_PROMPT,
             "These announce addresses have no single shape to name, so it "
             "asks for the old and the new passkey and changes the old one "
@@ -138,7 +144,7 @@ def _new_passkey(
         ]
     commands = [
         {
-            "command": command_line([*_ROTATE.split(), "--tracker", template]),
+            "command": command_line([*_rotate_words(), "--tracker", template]),
             "torrents": plan_tracker_passkey_replacement(
                 inspection, template, _NO_KEY_YET
             ).matched_source,
@@ -164,6 +170,7 @@ def _new_host(
         target = f"{target}/{PASSKEY_PLACEHOLDER}"
     command = command_line(
         ["qbit-ops", "trackers", "replace"]
+        + instance_words(named_instance())
         + ["--source", tracker, "--target", target]
     )
     if keyless:

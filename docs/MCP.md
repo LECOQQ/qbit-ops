@@ -66,7 +66,8 @@ passkey is typed there at a hidden prompt.
 The address of a moved tracker is a guess: replace it with the one the
 tracker gives, keeping `{passkey}` where the key goes. When the current
 addresses have no single shape, the passkey command asks for the old and
-the new key instead.
+the new key instead. With several instances configured, every command the
+server suggests names the one it reads with `--instance`.
 
 The tool has no input for a passkey: it takes bare hosts in ASCII (the
 `xn--` form of an internationalized name), refuses anything else without
@@ -156,8 +157,11 @@ what asks, and it could answer on its own.
 Nothing else is offered: no delete, no tracker, category or location
 change, no instance setting.
 
-A change applied by the server is not recorded: `qbit-ops undo` does not
-know it.
+A change applied by the server is recorded like one of the CLI:
+`qbit-ops undo`, in your terminal, previews what it would put back
+([undoing a change](COMMANDS.md#-undoing-a-change)). A reannounce alters
+nothing and is not recorded. When the record cannot be written, the change
+is applied anyway and the answer says so in `warnings`.
 
 A plan is used once, whatever you answer, waits ten minutes in the server
 process, and applies only to the qBittorrent address it was made on. Only

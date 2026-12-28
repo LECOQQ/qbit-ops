@@ -47,7 +47,7 @@ from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     describe_torrent_state_label,
 )
-from qbit_ops.command_lines import cli_command
+from qbit_ops.command_lines import cli_command, on_selected_instance
 from qbit_ops.tui.state import MutationUiResult, TuiState, _split_skips
 from qbit_ops.tui.theme import (
     ACTIVE,
@@ -1267,7 +1267,9 @@ def _format_next_step(step: NextStep) -> str | None:
     gesture = _NEXT_GESTURES.get(step.action)
     if gesture is None:
         command = cli_command(step)
-        return None if command is None else f"  $ {shown(command)}"
+        if command is None:
+            return None
+        return f"  $ {shown(on_selected_instance(command))}"
     keys, outcome = gesture
     names = ", ".join(map(_KEY_NAMES.__getitem__, keys))
     return f"  Back in the list, press {names}{outcome}."
