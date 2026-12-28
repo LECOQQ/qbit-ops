@@ -2475,15 +2475,15 @@ files = [
 
 [[package]]
 name = "sse-starlette"
-version = "4.0.1"
+version = "4.0.2"
 description = "SSE plugin for Starlette"
 optional = true
 python-versions = ">=3.11"
 groups = ["main"]
 markers = "extra == \"mcp\""
 files = [
-    {file = "sse_starlette-4.0.1-py3-none-any.whl", hash = "sha256:6541e721b83e15231fff916d9880249e60a857076ef4366e0006b379584074c5"},
-    {file = "sse_starlette-4.0.1.tar.gz", hash = "sha256:9c17694696fc98f91a5bf2b358c9e2d6c9269e44ad452f4f8feb5c124dcc9e38"},
+    {file = "sse_starlette-4.0.2-py3-none-any.whl", hash = "sha256:e35ab25d2e5331e7e3bdb86dff5b962561445e599f0e3877bc63721dd5d8b0d3"},
+    {file = "sse_starlette-4.0.2.tar.gz", hash = "sha256:525f5965119cfe176966e305a54cd21ffe804df812e8d77263626c4e15859cc5"},
 ]
 
 [package.dependencies]
