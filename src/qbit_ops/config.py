@@ -665,14 +665,18 @@ def unused_secret_reason(
 ) -> str | None:
     """Why a password, or with `with_key` an API key, typed for the instance
     `name` would never be used once saved as `saved_as` for `host`; `None`
-    when it would be, or when the file cannot be told."""
-    try:
-        if trusted_env_file().is_fifo():
+    when it would be, or when it cannot be told. The file is read as it
+    stands, whether or not a change to it could be made."""
+    values: dict[str, str | None] = {}
+    text = ""
+    with suppress(ConfigError, OSError):
+        path = trusted_env_file()
+        if path.is_fifo():
             return None
-        file = _editable()
-    except (ConfigError, OSError):
-        return None
-    saved = instance_variables(saved_as, file.values)
+        if not (os.environ.get(APP_ENV_FILE_VARIABLE) and _dotenv_off()):
+            values, text = _read_env_file(path)
+    listing = _listing(values)
+    saved = instance_variables(saved_as, listing)
     login = (saved.user, saved.password, saved.password_command)
     if with_key:
         first, others = saved.api_key, login
@@ -688,13 +692,9 @@ def unused_secret_reason(
             f"{winning[0]} is exported by this shell and wins over the file. "
             "Unset it, then start qbit-ops again."
         )
-    read = instance_variables(name, file.values)
-    command = normalize_value(file.values.get(read.password_command) or "")
-    if (
-        with_key
-        or not command
-        or _command_removed(file.text, file.values, read, host)
-    ):
+    read = instance_variables(name, listing)
+    command = normalize_value(values.get(read.password_command) or "")
+    if with_key or not command or _command_removed(text, values, read, host):
         return None
     return (
         f"{read.password_command} gives this password: a typed one would not "
