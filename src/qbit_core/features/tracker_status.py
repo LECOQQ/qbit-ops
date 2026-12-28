@@ -56,6 +56,7 @@ __all__ = [
     "MAX_TRACKER_LOOKUPS",
     "LentTrackerReads",
     "TRACKER_STATUS_CSV_FIELDNAMES",
+    "TrackerAggregate",
     "TrackerSortField",
     "TrackerStatusReport",
     "collect_tracker_status",
