@@ -195,6 +195,7 @@ __all__ = [
     "named_instance",
     "selected_instance",
     "keep_default_name",
+    "unused_secret_reason",
     "check_selected_instance",
     "trusted_env_file",
     "listed_instances",
@@ -657,6 +658,48 @@ def contradicting_host_variable(name: str, host: str) -> str | None:
         if shell_host_contradicts(host):
             return instance_host_variable()
     return None
+
+
+def unused_secret_reason(
+    name: str, saved_as: str, host: str, *, with_key: bool
+) -> str | None:
+    """Why a password, or with `with_key` an API key, typed for the instance
+    `name` would never be used once saved as `saved_as` for `host`; `None`
+    when it would be, or when the file cannot be told."""
+    try:
+        if trusted_env_file().is_fifo():
+            return None
+        file = _editable()
+    except (ConfigError, OSError):
+        return None
+    saved = instance_variables(saved_as, file.values)
+    login = (saved.user, saved.password, saved.password_command)
+    if with_key:
+        first, others = saved.api_key, login
+    else:
+        first, others = saved.password, (saved.api_key, login[-1])
+    # Even empty, the shell's value of the secret itself wins over a file's.
+    winning = (
+        [first] if first in os.environ and _set_by_the_shell(first) else []
+    )
+    winning += [variable for variable in others if _exported(variable).strip()]
+    if winning:
+        return (
+            f"{winning[0]} is exported by this shell and wins over the file. "
+            "Unset it, then start qbit-ops again."
+        )
+    read = instance_variables(name, file.values)
+    command = normalize_value(file.values.get(read.password_command) or "")
+    if (
+        with_key
+        or not command
+        or _command_removed(file.text, file.values, read, host)
+    ):
+        return None
+    return (
+        f"{read.password_command} gives this password: a typed one would not "
+        "be used. Remove that line from the settings file to type one."
+    )
 
 
 def instance_host_variable() -> str:

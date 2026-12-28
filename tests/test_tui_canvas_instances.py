@@ -1044,6 +1044,94 @@ def test_a_password_command_still_gives_the_password_of_an_edit(
 
 
 @pytest.mark.parametrize("name", ["home", "home2"])
+def test_a_password_a_command_would_outrank_is_not_tried_or_written(
+    target: Path, server: _FakeQbit, tmp_path: Path, name: str
+) -> None:
+    command = FakeCommand(tmp_path / "bin")
+    _saved_home(target, _address(server))
+    written = target.read_text().replace(
+        f"QBIT_HOME_PASSWORD={PASSWORD}",
+        f"QBIT_HOME_PASSWORD_COMMAND='{command.line()}'",
+    )
+    target.write_text(written)
+    shell, said = _edit(_address(server))
+    shell.press_key("down")
+    _type(shell, name.removeprefix("home"))
+    for _ in range(3):
+        shell.press_key("down")
+    _type(shell, "UNMISTAKABLE-new")
+
+    shell.press_key("enter")
+
+    assert "QBIT_HOME_PASSWORD_COMMAND" in screen(shell)
+    assert not server.requests and not said and command.runs == []
+    assert target.read_text() == written
+
+
+def test_a_password_is_taken_where_saving_drops_the_command(
+    target: Path, server: _FakeQbit, tmp_path: Path
+) -> None:
+    command = FakeCommand(tmp_path / "bin")
+    _saved_home(target, "http://elsewhere.invalid:8080")
+    target.write_text(
+        target.read_text().replace(
+            f"QBIT_HOME_PASSWORD={PASSWORD}",
+            f"QBIT_HOME_PASSWORD_COMMAND='{command.line()}'",
+        )
+    )
+    shell, said = _edit("")
+    _type(shell, _address(server))
+    for _ in range(4):
+        shell.press_key("down")
+    _type(shell, "UNMISTAKABLE-new")
+
+    shell.press_key("enter")
+
+    assert said, screen(shell)
+    kept = target.read_text()
+    assert "UNMISTAKABLE-new" in kept and "PASSWORD_COMMAND" not in kept
+
+
+@pytest.mark.parametrize(
+    ("variable", "key"),
+    [
+        ("QBIT_ATTIC_PASSWORD", False),
+        ("QBIT_ATTIC_PASSWORD_COMMAND", False),
+        ("QBIT_ATTIC_API_KEY", False),
+        ("QBIT_ATTIC_API_KEY", True),
+        ("QBIT_ATTIC_USER", True),
+    ],
+)
+def test_a_secret_the_shell_would_outrank_is_not_tried_or_written(
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    key: bool,
+) -> None:
+    _saved_home(target, "http://home.invalid:8080")
+    written = target.read_text()
+    monkeypatch.setenv(variable, "UNMISTAKABLE-exported")
+    shell, said = _sheet(names=("home",))
+    _type(shell, _address(server))
+    shell.press_key("down")
+    _type(shell, "attic")
+    shell.press_key("down")
+    if key:
+        shell.press_key("right")
+    else:
+        shell.press_key("down")
+    shell.press_key("down")
+    _type(shell, KEY if key else "UNMISTAKABLE-typed")
+
+    shell.press_key("enter")
+
+    assert variable in screen(shell)
+    assert not server.requests and not said
+    assert target.read_text() == written
+
+
+@pytest.mark.parametrize("name", ["home", "home2"])
 def test_a_password_of_the_shell_is_never_written_by_an_edit(
     target: Path,
     server: _FakeQbit,
