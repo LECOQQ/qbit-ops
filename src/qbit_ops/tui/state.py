@@ -899,9 +899,12 @@ class TuiController:
         *,
         client_factory: Callable[[], Any] = create_qbit_client,
         host: str | None = None,
+        name: str | None = None,
     ) -> None:
         self._client_factory = client_factory
         self._host = host
+        #: The instance reached, `None` for the one the command selects.
+        self._name = name
         self._client: Any | None = None
         self._client_lock = threading.Lock()
         self._login_refusal: QbitAuthenticationError | None = None
@@ -1993,6 +1996,7 @@ class TuiController:
                 lambda: apply_bulk_torrent_action(client, plan),
                 warn=self._keep_journal_failure,
                 still_wanted=should_proceed or (lambda: True),
+                name=self._name,
             )
 
     def _keep_journal_failure(self, message: str) -> None:
@@ -2156,6 +2160,7 @@ class TuiController:
                     _tracker_apply(client, fresh.plan),
                     warn=self._keep_journal_failure,
                     still_wanted=still_wanted,
+                    name=self._name,
                 )
                 return (True, fresh) if sent else None
         except _AbandonedReadError:

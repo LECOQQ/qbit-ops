@@ -145,6 +145,7 @@ def record_and_apply(
     incomplete: Callable[[], bool] | None = None,
     unanswered: Callable[[], bool] | None = None,
     still_wanted: Callable[[], bool] = lambda: True,
+    name: str | None = None,
 ) -> bool:
     """Apply a change and keep what it altered.
 
@@ -157,8 +158,11 @@ def record_and_apply(
 
     `still_wanted` is asked again once the values are read, however long
     that took: on no, nothing is sent or kept, and the result is `False`.
+
+    `name` is that of the instance `client` reaches, when it is not the one
+    selected. Without a list of instances, none is kept.
     """
-    entry = _open_entry(client, operation, plan, warn)
+    entry = _open_entry(client, operation, plan, warn, name)
     if not still_wanted():
         if entry is not None:
             _drop_entry(entry, warn)
@@ -231,11 +235,13 @@ def _open_entry(
     operation: MutationOperation,
     plan: Any,
     warn: Callable[[str], None],
+    name: str | None,
 ) -> JournalEntry | None:
     try:
         record = describe_change(client, operation, plan)
         if record is None:
             return None
+        listed = named_instance()
         stamp = time.time_ns()
         identifier = secrets.token_hex(4)
         entry = JournalEntry(
@@ -243,7 +249,7 @@ def _open_entry(
             at=_utc(stamp),
             path=changes_directory() / f"{stamp:019d}-{identifier}.json",
             instance=instance_key(client),
-            name=named_instance() or "",
+            name="" if listed is None else name or listed,
             state="applying",
             record=record,
         )
