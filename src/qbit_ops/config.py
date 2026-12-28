@@ -1012,9 +1012,10 @@ def _refuse_unread_line(path: Path, bindings: Iterable[Binding]) -> None:
             )
 
 
-def _editable() -> _Editable:
-    """The file to change. Refused when a change to it would have no effect,
-    or when a line of it cannot be read: that line could belong to anyone."""
+def _editable(pending: str | None = None) -> _Editable:
+    """The file to change, or the text `pending` to be written in it. Refused
+    when a change to it would have no effect, or when a line of it cannot be
+    read: that line could belong to anyone."""
     path = trusted_env_file()
     for variable in (INSTANCES_VARIABLE, DEFAULT_INSTANCE_VARIABLE):
         if variable in os.environ and _set_by_the_shell(variable):
@@ -1031,6 +1032,8 @@ def _editable() -> _Editable:
         text = path.read_text(encoding="utf-8") if mode else ""
         # Both were read as "\n"; under Windows the write puts "\r" itself.
         crlf = mode and os.linesep == "\n" and b"\r\n" in path.read_bytes()
+    if pending is not None:
+        text = pending
     bindings = list(parse_stream(StringIO(text)))
     _refuse_unread_line(path, bindings)
     values = _resolved(
@@ -1146,9 +1149,11 @@ def _refuse_references(
             )
 
 
-def _instance_to_save(name: str, replacing: bool) -> _Editable:
+def _instance_to_save(
+    name: str, replacing: bool, pending: str | None = None
+) -> _Editable:
     validate_new_instance_name(name)
-    file = _editable()
+    file = _editable(pending)
     if not replacing and file.has_settings(name):
         raise InstanceExistsError(
             f"{file.path} already holds the instance {name!r}."
@@ -1171,12 +1176,17 @@ def check_instance_save(name: str, *, replacing: bool) -> None:
 
 @_one_pass()
 def plan_instance_save(
-    name: str, config: QbitConfig, *, replacing: bool
+    name: str,
+    config: QbitConfig,
+    *,
+    replacing: bool,
+    after: InstanceEdit | None = None,
 ) -> InstanceEdit:
     """The file with `config` as the connection of `name`, added to the
-    instances if it is a new one; nothing of another instance changes."""
+    instances if it is a new one; nothing of another instance changes.
+    `after` is a change not yet written, which this one takes in."""
     global _selected, _selected_is_new
-    file = _instance_to_save(name, replacing)
+    file = _instance_to_save(name, replacing, after.text if after else None)
     declared = declared_instances(file.values)
     listed = declared
     if declared and name not in declared:
