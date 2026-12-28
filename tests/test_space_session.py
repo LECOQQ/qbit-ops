@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
-from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs
@@ -28,9 +27,11 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import status as status_module
 
 _KEY = "UNMISTAKABLE-SESSION-KEY"
-# Longer than the timeout the tests give a request.
+# Longer than the timeout given to a request when the server stays silent.
 _SILENCE = 0.6
 _TIMEOUT = 0.2
+# Otherwise an answer that a busy machine delays must not read as none.
+_PATIENCE = 30.0
 
 _DEFAULT = "/data"
 _USED = ("/a", "/b", "/c")
@@ -201,11 +202,14 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Server]:
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setenv("QBIT_HOST", f"http://127.0.0.1:{fake.server_port}")
     monkeypatch.delenv("QBIT_API_KEY", raising=False)
-    monkeypatch.setattr(
-        error_boundary,
-        "create_qbit_client",
-        partial(error_boundary.create_qbit_client, request_timeout=_TIMEOUT),
-    )
+    create = error_boundary.create_qbit_client
+
+    def create_timed(*args: Any, **kwargs: Any) -> Any:
+        slow = "slow" in fake.failing.values()
+        kwargs["request_timeout"] = _TIMEOUT if slow else _PATIENCE
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(error_boundary, "create_qbit_client", create_timed)
     try:
         yield fake
     finally:
