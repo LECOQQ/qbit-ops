@@ -1165,6 +1165,48 @@ def test_another_tracker_that_has_the_new_key_already_is_counted() -> None:
     assert "1 other tracker" in _in_window(shell)
 
 
+#: Long and mixed enough to be a key: shown only when written with a scheme.
+_HIDDEN = ("trackernode0001/announce", "trackernode0002/announce")
+
+
+def test_other_trackers_no_name_is_shown_for_are_counted_apart() -> None:
+    shell = shell_with(
+        client_of(
+            (
+                (f"{CHARLIE}/{OLD_KEY}", _WORKING),
+                (f"{CHARLIE}/{OLD_KEY}", _WORKING),
+                (f"{_HIDDEN[0]}/{OLD_KEY}", _WORKING),
+                (f"{_HIDDEN[1]}/{OLD_KEY}", _WORKING),
+            )
+        )
+    )
+
+    _ask(shell, "a", "k", paste=OLD_KEY)
+    _ask(shell, "down", paste=NEW_KEY)
+
+    assert "also on 2 other trackers" in _in_window(shell)
+
+
+def test_a_passkey_changes_in_every_address_of_the_tracker_of_its_row() -> None:
+    client = client_of(
+        (
+            (f"https://{_HIDDEN[0]}/{OLD_KEY}", _WORKING),
+            (f"{_HIDDEN[0]}/{OLD_KEY}", _WORKING),
+        )
+    )
+    shell = shell_with(client)
+
+    _ask(shell, "a", "k", paste=OLD_KEY)
+    _ask(shell, "down", paste=NEW_KEY)
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert sorted(torrent for torrent, _, _ in client.edited_trackers) == [
+        _hash(0),
+        _hash(1),
+    ]
+
+
 @pytest.mark.parametrize(
     ("steps", "call", "keyed"),
     [
