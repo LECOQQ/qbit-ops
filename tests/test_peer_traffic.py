@@ -9,6 +9,7 @@ from qbittorrentapi import NotFound404Error
 from qbit_core.features.peers import (
     MAX_TORRENTS_READ,
     CountryTraffic,
+    PeerGroup,
     TorrentTraffic,
     merge_peer_traffic,
     read_torrent_traffic,
@@ -47,12 +48,37 @@ def test_peers_are_gathered_by_country_and_keep_nothing_else() -> None:
 
     readings = read_torrent_traffic(client, "a")
 
+    two = PeerGroup("SomeClient", 2, 1, 120, 5)
+    one = PeerGroup("SomeClient", 1, 1, 0, 50)
     assert set(readings) == {
-        TorrentTraffic("a", "FR", 2, 120, 5),
-        TorrentTraffic("a", "NL", 1, 0, 50),
+        TorrentTraffic("a", "FR", 2, 120, 5, (two,)),
+        TorrentTraffic("a", "NL", 1, 0, 50, (one,)),
     }
     assert ADDRESS not in repr(readings)
-    assert "SomeClient" not in repr(readings)
+
+
+def test_a_country_counts_its_clients_over_every_torrent() -> None:
+    client = FakeQbitClient()
+    client.peers_by_hash["a"] = [
+        _peer("fr", up=1),
+        _peer("fr", up=900) | {"client": ""},
+        _peer("fr", down=7) | {"client": "Other 2.0"},
+    ]
+    client.peers_by_hash["b"] = [_peer("fr", up=2, down=3)]
+
+    traffic = merge_peer_traffic(
+        [
+            *read_torrent_traffic(client, "a"),
+            *read_torrent_traffic(client, "b"),
+        ]
+    )
+
+    (france,) = traffic.countries
+    assert france.clients == (
+        PeerGroup("Other", 1, 1, 0, 7),
+        PeerGroup("SomeClient", 2, 2, 3, 3),
+        PeerGroup("", 1, 1, 900, 0),
+    )
 
 
 @pytest.mark.parametrize("code", ["", None, "f", "fra", "1a", "é!", 7])
