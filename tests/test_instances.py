@@ -1427,3 +1427,18 @@ def test_a_change_keeps_line_endings_and_export(
 
     assert result.exit_code == ExitCode.SUCCESS, result.output
     assert user_file.read_bytes() == expected.encode()
+
+
+def test_a_missing_setting_names_the_file_init_would_write(
+    monkeypatch: pytest.MonkeyPatch, user_file: Path, tmp_path: Path
+) -> None:
+    named = tmp_path / "named.env"
+    named.write_text("QBIT_INSTANCES=box\n")
+    monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(named))
+    select_instance("box")
+
+    with pytest.raises(MissingVariablesError) as error:
+        load_qbit_config()
+
+    assert str(named) in str(error.value)
+    assert str(user_file) not in str(error.value)
