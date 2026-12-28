@@ -2167,16 +2167,19 @@ class TuiController:
                     or plan_undo(client, record) != fresh.plan
                 ):
                     return UndoOutcome(changed=True)
-                # The reading took time: it may have been given up meanwhile.
-                if not still_wanted():
-                    return None
-                record_and_apply(
+                # Set first: a call failing halfway has still changed things.
+                self._reread_library = True
+                self.trackers_owed = True
+                # Asked again there: the reading took time.
+                if not record_and_apply(
                     client,
                     MutationOperation.UNDO,
                     fresh.plan,
                     partial(apply_undo, client, fresh.plan),
                     warn=warnings.append,
-                )
+                    still_wanted=still_wanted,
+                ):
+                    return None
                 mark_undone(
                     entry,
                     warnings.append,
