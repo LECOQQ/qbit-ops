@@ -219,6 +219,47 @@ def test_the_link_of_a_torrent_names_all_its_trackers(
     assert _hosts_of_the_last(before, now) == hosts
 
 
+#: A listed address that names no host.
+REFUSED = f"one.example/{PASSKEY}/announce"
+
+
+@pytest.mark.parametrize(
+    ("magnet", "tracker", "hosts"),
+    [
+        (None, ONE, ("one.example",)),
+        ("", ONE, ("one.example",)),
+        (_magnet(), ONE, ("one.example",)),
+        (_magnet(web_seed="https://seed.example/"), ONE, ("one.example",)),
+        (_magnet(REFUSED, "** [DHT] **"), ONE, ("one.example",)),
+        (_magnet(REFUSED, TWO), ONE, ("two.example:80",)),
+        (_magnet(), TWO, ("two.example:80",)),
+        (_magnet(), "", ()),
+        (_magnet(), REFUSED, ()),
+        (_magnet(REFUSED), "", ()),
+        (_magnet(REFUSED), f"https://{PASSKEY}@/announce", ()),
+    ],
+)
+def test_a_link_that_names_no_tracker_leaves_the_current_one(
+    magnet: str | None, tracker: str, hosts: tuple[str, ...]
+) -> None:
+    item = _torrent(magnet_uri=magnet, tracker=tracker)
+
+    reading = _read(NOON, item)
+
+    assert reading.torrents is not None
+    assert reading.torrents[0].trackers == hosts
+    assert PASSKEY not in repr(reading)
+
+
+def test_the_current_tracker_alone_does_not_drop_the_others_known() -> None:
+    unnamed = _torrent(magnet_uri=_magnet(), tracker=ONE, trackers_count=2)
+
+    assert _hosts_of_the_last(BOTH, unnamed, unnamed) == (
+        "one.example",
+        "two.example:80",
+    )
+
+
 def test_a_torrent_with_no_working_tracker_is_still_counted_on_it() -> None:
     silent = _torrent(tracker="", magnet_uri=_magnet(ONE))
 

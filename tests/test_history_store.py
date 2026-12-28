@@ -145,10 +145,9 @@ def test_no_secret_is_anywhere_in_the_whole_directory() -> None:
 def test_only_the_host_of_an_announce_url_reaches_the_file(
     listing: str, announce: str, kept: tuple[str, ...]
 ) -> None:
+    link = f"magnet:?xt=urn:btih:0&tr={quote(announce, safe='')}"
     fields: dict[str, Any] = {
-        "magnet_uri": {
-            "magnet_uri": f"magnet:?xt=urn:btih:0&tr={quote(announce, safe='')}"
-        },
+        "magnet_uri": {"magnet_uri": link, "tracker": ""},
         "tracker": {"tracker": announce, "trackers_count": 1},
         "trackers": {"trackers": [{"url": announce, "status": 2}]},
     }[listing]
