@@ -37,6 +37,7 @@ class Menu(Window):
     """
 
     veil = 0.4
+    width = 36
 
     def __init__(
         self,
@@ -46,12 +47,10 @@ class Menu(Window):
         *,
         at: Callable[[], tuple[int, int]],
         lit: Callable[[], int | None] = lambda: None,
-        width: int = 36,
     ) -> None:
         super().__init__(stage)
         self.heading = title
         self.groups = groups
-        self.width = width
         self._at = at
         self._lit = lit
         self._live = [e for group in groups for e in group if not e.off]

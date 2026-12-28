@@ -51,13 +51,17 @@ class TextField(Field):
         self.value = ""
         self._placeholder = placeholder
 
+    def shown(self) -> str:
+        """The value as the screen may show it."""
+        return typed(self.value)
+
     def draw(
         self, frame: Frame, x: int, y: int, width: int, *, here: bool
     ) -> None:
         super().draw(frame, x, y, width, here=here)
         palette, end = frame.palette, x + width - 1
         room = width - 2 - (width_of(self.label) + 2 if self.label else 0)
-        text = tail_of(typed(self.value), room)
+        text = tail_of(self.shown(), room)
         said, ink = text or self._placeholder, palette.text
         if not text:
             ink = palette.faint
@@ -236,7 +240,7 @@ class SheetWindow(Window):
                 placeholder="…",
             )
             lines = [(row, ink) for row in rows]
-        self._silent = self.note_lines - len(lines)
+        self._silent = max(0, self.note_lines - len(lines))
         for row, (line, ink) in enumerate(lines, start=y):
             frame.write(x, row, line, ink)
         return y + len(lines)

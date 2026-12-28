@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
 
+from qbit_core.shared.parsers import format_byte_rate
+from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
+    HOST,
     library_client,
     screen,
     shell_on,
@@ -17,6 +25,7 @@ from tests.canvas_library import (
     wait,
 )
 from tests.support import FakeQbitClient
+from tests.test_tui_canvas_add import Later
 
 pytestmark = pytest.mark.tui
 
@@ -65,8 +74,10 @@ def client_of(
     )
 
 
-def shell_with(client: FakeQbitClient, *, read: bool = True) -> Shell:
-    shell = shell_on(client)
+def shell_with(
+    client: FakeQbitClient, *, read: bool = True, **fields: Any
+) -> Shell:
+    shell = shell_on(client, **fields)
     shell.press_key("3")
     if read:
         read_trackers(shell)
@@ -138,6 +149,10 @@ def test_tab_keeps_those_that_need_someone(shell: Shell) -> None:
     screen(shell)
 
     shell.press_key("tab")
+    # A tracker that refuses one torrent still answers: it is working.
+    working = screen(shell)
+    assert "charlie.example" in working and "bravo.example" not in working
+
     shell.press_key("tab")
     text = screen(shell)
 
@@ -255,6 +270,28 @@ def test_ten_thousand_torrents_of_one_tracker_fit_its_frame() -> None:
     assert len(text.splitlines()) == 36
 
 
+def test_a_library_read_in_part_says_how_much_was_left() -> None:
+    # A server that embeds no tracker list is asked about 500 torrents only.
+    shell = shell_with(client_of(((ALPHA, _WORKING),) * 502))
+
+    assert "2 torrents not read" in screen(shell)
+    assert "500+ torrents announce to it" in _ask(shell, "a", "r")
+
+
+def test_trackers_that_answer_no_question_are_not_called_none() -> None:
+    client = client_of()
+
+    def refuse(torrent_hash: str) -> list[dict[str, Any]]:
+        raise qbittorrentapi.APIConnectionError("down")
+
+    client.torrents_trackers = refuse  # type: ignore[method-assign]
+
+    text = screen(shell_with(client))
+
+    assert "6 torrents not read" in text
+    assert "No tracker yet" not in text
+
+
 def test_a_tracker_that_moves_nothing_says_so() -> None:
     client = client_of(((ALPHA, _WORKING),))
     client.torrents[0]["upspeed"] = 0
@@ -269,11 +306,70 @@ def test_needs_you_opens_the_silent_tracker() -> None:
     wait(shell, 1)
     screen(shell)
 
-    shell.press_key("down")
+    shell.press_key("tab")
     shell.press_key("enter")
     wait(shell, 1)
 
     assert _under_cursor(shell) == "bravo.example"
+
+
+def _read_without_two_names(shell: Shell, *, swapped: bool = False) -> None:
+    """A reading where bravo and charlie both read `unknown`, with one
+    answer between them in what is kept by name."""
+    controller = shell.stage.controller
+    reading = controller.collect_trackers()
+    assert reading is not None
+    alpha, *others = reading.report.trackers
+    if swapped:
+        others.reverse()
+    rows = (alpha, *(replace(row, identity="unknown") for row in others))
+    controller.apply_trackers(
+        replace(
+            reading,
+            report=replace(reading.report, trackers=rows),
+            answers={"alpha.example": True, "unknown": False},
+        )
+    )
+    wait(shell, 1)
+
+
+def test_two_rows_that_read_the_same_stay_apart() -> None:
+    shell = shell_with(client_of(), read=False)
+    _read_without_two_names(shell)
+    text = screen(shell)
+
+    lines = [line.lstrip("▎ ") for line in text.splitlines()]
+    rows = [line for line in lines if line.startswith("unknown ")]
+    assert "Not answering" in rows[0] and "1 unregistered" in rows[1]
+    silent, refusing = (f"↑ {format_byte_rate(n)}" for n in (4_000, 11_000))
+    assert silent in text and refusing not in text
+
+    shell.press_key("down")
+    for swapped in (False, True):
+        _read_without_two_names(shell, swapped=swapped)
+        text = screen(shell)
+        assert "1 of 2 torrents are no longer registered." in text
+        assert refusing in text and silent not in text
+
+
+def test_a_row_without_a_name_is_read_and_never_acted_on() -> None:
+    client = client_of()
+    shell = shell_with(client, read=False)
+    _read_without_two_names(shell)
+
+    for _ in ("silent", "refusing"):
+        text = screen(shell)
+        for said in ("Replace", "Actions", "If it has moved"):
+            assert said not in text
+        for key in ("a", "r"):
+            shell.press_key(key)
+            assert shell.stage.window is None
+        shell.press_key("down")
+
+    assert "Actions" in screen(shell)
+    shell.press_key("a")
+    assert isinstance(shell.stage.window, Menu)
+    assert client.reannounced_hashes == []
 
 
 def test_ten_thousand_torrents_stay_on_one_page() -> None:
@@ -346,3 +442,457 @@ def test_escape_leaves_the_menu_without_acting(shell: Shell) -> None:
     shell.press_key("escape")
 
     assert pressed == [] and shell.stage.window is None
+
+
+# -- acting on a tracker -----------------------------------------------------
+
+NEW = "https://delta.example/announce"
+OLD_KEY = "UNMISTAKABLE-0LD0A1B2C3D4E5F6A7B8"
+NEW_KEY = "UNMISTAKABLE-N3W0E5F6A7B8C9D0E1F2"
+
+
+def _hash(number: int) -> str:
+    return f"{number:040x}"
+
+
+@pytest.fixture(autouse=True)
+def own_journal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+
+
+def _journal(shell: Shell) -> list[str]:
+    entries = shell.stage.controller.collect_changes() or ()
+    return [entry.record.action for entry in entries if entry.record]
+
+
+def _ask(shell: Shell, *keys: str, paste: str = "") -> str:
+    """The keys, the paste, the pause, then what shows."""
+    screen(shell)
+    for key in keys:
+        shell.press_key(key)
+    if paste:
+        shell.paste(paste)
+    wait(shell, 1)
+    return screen(shell)
+
+
+def test_the_menu_of_a_tracker_offers_its_actions(shell: Shell) -> None:
+    text = _ask(shell, "a")
+
+    for said in (
+        "Replace…",
+        "Add a Second Tracker…",
+        "Change Passkey…",
+        "! Remove…",
+        "Reannounce",
+        "not yet",
+    ):
+        assert said in text
+
+
+def test_a_replacement_is_shown_then_written() -> None:
+    client = client_of()
+    shell = shell_with(client)
+
+    text = _ask(shell, "r", paste=NEW)
+
+    assert "1 torrent moves to delta.example" in text
+    assert client.edited_trackers == []
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert client.edited_trackers == [(_hash(3), BRAVO, NEW)]
+    assert shell.stage.window is None
+    assert "Replaced bravo.example with delta.example" in screen(shell)
+    assert _journal(shell) == ["trackers_replace"]
+
+
+def test_a_preview_that_no_longer_holds_sends_nothing() -> None:
+    client = client_of()
+    shell = shell_with(client)
+    _ask(shell, "r", paste=NEW)
+    client.trackers_by_hash[_hash(0)] = [{"url": BRAVO, **_FAILING}]
+
+    shell.press_key("enter")
+    wait(shell, 1)
+    text = screen(shell)
+
+    assert client.edited_trackers == []
+    assert "Changed since the preview" in text
+    assert "2 torrents move to delta.example" in text
+
+    shell.press_key("enter")
+
+    assert len(client.edited_trackers) == 2
+
+
+def test_a_second_tracker_is_added_next_to_the_first() -> None:
+    client = client_of()
+    shell = shell_with(client)
+
+    text = _ask(shell, "a", "s", paste=NEW)
+    assert "1 torrent also announces to delta.example" in text
+    assert client.added_trackers == []
+
+    shell.press_key("enter")
+
+    assert client.added_trackers == [(_hash(3), NEW)]
+    assert client.edited_trackers == []
+    assert _journal(shell) == ["trackers_add_if_present"]
+
+
+def test_a_removal_is_chosen_before_it_is_confirmed() -> None:
+    client = client_of()
+    shell = shell_with(client)
+
+    text = _ask(shell, "a", "d")
+    assert "Remove bravo.example?" in text
+    assert "None of them has another tracker" in text
+
+    shell.press_key("enter")
+    assert client.removed_trackers == []
+
+    shell.press_key("down")
+    shell.press_key("enter")
+
+    assert client.removed_trackers == [(_hash(3), [BRAVO])]
+    assert shell.stage.window is None
+    assert _journal(shell) == ["trackers_remove"]
+
+
+def test_cancel_leaves_the_tracker_where_it_is() -> None:
+    client = client_of()
+    client.trackers_by_hash[_hash(3)].append({"url": NEW, **_WORKING})
+    shell = shell_with(client)
+
+    assert "Each one keeps another tracker" in _ask(shell, "a", "d")
+
+    shell.press_key("up")
+    shell.press_key("enter")
+
+    assert client.removed_trackers == []
+    assert shell.stage.window is None
+
+
+_KEYED = (
+    (f"{ALPHA}/{OLD_KEY}", _WORKING),
+    (f"{ALPHA}/{OLD_KEY}", _WORKING),
+    (f"{BRAVO}?passkey={OLD_KEY}", _FAILING),
+    (CHARLIE, _WORKING),
+)
+
+
+def test_a_passkey_changes_on_the_tracker_it_was_asked_from() -> None:
+    client = client_of(
+        (*_KEYED, (f"https://BRAVO.example/announce/{OLD_KEY}", _FAILING))
+    )
+    client.trackers_by_hash[_hash(0)] = [
+        {"url": f"{ALPHA}/{OLD_KEY}", **_WORKING},
+        {"url": f"{BRAVO}?passkey={OLD_KEY}", **_FAILING},
+    ]
+    shell = shell_with(client)
+
+    text = _ask(shell, "a", "k", paste=OLD_KEY)
+    assert "unmistakable" not in text.lower()
+    text = _ask(shell, "down", paste=NEW_KEY)
+    assert "unmistakable" not in text.lower()
+    assert "https://alpha." not in text
+    assert "also on 1 other tracker: left" in text
+    assert client.edited_trackers == []
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert sorted(torrent for torrent, _, _ in client.edited_trackers) == [
+        _hash(0),
+        _hash(2),
+        _hash(4),
+    ]
+    assert all("bravo" in old.lower() for _, old, _ in client.edited_trackers)
+    assert all(NEW_KEY in new for _, _, new in client.edited_trackers)
+    text = screen(shell)
+    assert "Passkey changed" in text and "unmistakable" not in text.lower()
+    assert _journal(shell) == ["trackers_replace_passkey"]
+
+
+@pytest.mark.parametrize("quits", [True, False])
+def test_a_change_given_up_while_read_again_sends_nothing(
+    quits: bool,
+) -> None:
+    client, leaving = client_of(), []
+    shell = shell_with(client, leaving=lambda: bool(leaving))
+    _ask(shell, "r", paste=NEW)
+    read = client.torrents_info
+
+    def give_up(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        client.torrents_info = read  # type: ignore[method-assign]
+        if quits:
+            leaving.append(True)
+        else:
+            shell.press_key("escape")
+        return read(*args, **kwargs)
+
+    client.torrents_info = give_up  # type: ignore[method-assign]
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert client.torrents_info is read
+    assert client.edited_trackers == []
+    assert _journal(shell) == []
+
+
+@pytest.mark.parametrize(
+    "keys", [("r",), ("a", "d")], ids=["replace", "remove"]
+)
+def test_why_it_failed_is_wrapped_to_its_last_word(
+    keys: tuple[str, ...],
+) -> None:
+    client = client_of()
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("refused " + "for a long while " * 16 + "LASTWORD")
+
+    client.torrents_edit_tracker = refuse  # type: ignore[method-assign]
+    client.torrents_remove_trackers = refuse  # type: ignore[method-assign]
+    shell = shell_with(client)
+    if keys == ("r",):
+        _ask(shell, *keys, paste=NEW)
+    else:
+        _ask(shell, *keys)
+        shell.press_key("down")
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert "LASTWORD" in screen(shell)
+
+
+def test_a_warning_of_the_preview_is_wrapped_never_cut() -> None:
+    otherwise = (f"{BRAVO}?passkey={OLD_KEY.lower()}", _FAILING)
+    library = ((f"{BRAVO}?passkey={OLD_KEY}", _FAILING), *([otherwise] * 10))
+    shell = shell_with(client_of(library))
+
+    _ask(shell, "a", "k", paste=OLD_KEY)
+    lines = _ask(shell, "down", paste=NEW_KEY).splitlines()
+
+    row = next(n for n, line in enumerate(lines) if "another way" in line)
+    assert "…" not in lines[row] and " so " in lines[row + 1]
+
+
+def test_the_new_host_of_a_preview_is_shown_whole() -> None:
+    host = "a-rather-long-tracker-host-name.example.org"
+    shell = shell_with(client_of())
+
+    text = _ask(shell, "r", paste=f"https://{host}/announce")
+
+    preview = [line for line in text.splitlines() if "Address" not in line]
+    assert any(host in line for line in preview)
+
+
+def test_a_passkey_the_tracker_does_not_hold_changes_nothing() -> None:
+    client = client_of(_KEYED)
+    shell = shell_with(client)
+    shell.press_key("right")  # by torrents: charlie is last
+    shell.press_key("down")
+    shell.press_key("down")
+    assert _under_cursor(shell) == "charlie.example"
+
+    _ask(shell, "a", "k", paste=OLD_KEY)
+    text = _ask(shell, "down", paste=NEW_KEY)
+    shell.press_key("enter")
+
+    assert "No address of charlie.example holds the old key" in text
+    assert client.edited_trackers == []
+
+
+#: A part of a name shorter than a key is a name like another: only a
+#: whole one says it is a key, where nothing else does.
+_AS_LONG_AS_A_KEY = OLD_KEY.lower()[:-2]
+
+
+@pytest.mark.parametrize(
+    ("address", "never"),
+    [
+        (f"https://delta.example/announce/{OLD_KEY}", "unmistak"),
+        (f"https://delta.example/a.php?passkey={OLD_KEY}", "unmistak"),
+        (f"https://{OLD_KEY}.delta.example/announce", _AS_LONG_AS_A_KEY),
+        (f"https://u:{OLD_KEY}@delta.example/a", _AS_LONG_AS_A_KEY),
+        (f"delta.example/announce/{OLD_KEY}", "unmistak"),
+        (f"delta.example?passkey={OLD_KEY}", "unmistak"),
+        (f"{OLD_KEY}.delta.example", _AS_LONG_AS_A_KEY),
+        (OLD_KEY, _AS_LONG_AS_A_KEY),
+    ],
+    ids=[
+        "path",
+        "query",
+        "subdomain",
+        "userinfo",
+        "bare-path",
+        "bare-query",
+        "bare-subdomain",
+        "key-alone",
+    ],
+)
+def test_no_key_typed_in_an_address_is_drawn(address: str, never: str) -> None:
+    shell = shell_with(client_of())
+    _ask(shell, "r")
+
+    for character in address:
+        shell.press_key(character)
+        assert never not in screen(shell).lower()
+    wait(shell, 1)
+
+    assert never not in screen(shell).lower()
+
+
+def test_a_key_filled_into_an_address_is_not_drawn() -> None:
+    client = client_of()
+    shell = shell_with(client)
+
+    _ask(shell, "r", paste=NEW + "/{passkey}")
+    text = _ask(shell, "down", paste=OLD_KEY)
+
+    assert "unmistakable" not in text.lower()
+    assert "1 torrent moves to delta.example" in text
+    shell.press_key("enter")
+    assert client.edited_trackers == [(_hash(3), BRAVO, f"{NEW}/{OLD_KEY}")]
+
+
+#: Too short, and too cut up, to look like a key on its own.
+_SHORT_KEY = "UNMISTAKABLE-Key_01"
+
+
+@pytest.mark.parametrize("templated", [True, False])
+def test_a_failure_says_why_without_a_key_and_reads_again(
+    templated: bool,
+) -> None:
+    client = client_of()
+
+    def refuse(torrent_hash: str, original_url: str, new_url: str) -> None:
+        raise RuntimeError(f"refused {new_url} by key {_SHORT_KEY}")
+
+    client.torrents_edit_tracker = refuse  # type: ignore[method-assign]
+    shell = shell_with(client)
+    if templated:
+        _ask(shell, "r", paste=NEW + "/{passkey}")
+        _ask(shell, "down", paste=_SHORT_KEY)
+    else:
+        _ask(shell, "r", paste=f"{NEW}/{_SHORT_KEY}")
+
+    shell.press_key("enter")
+    wait(shell, 1)
+    text = screen(shell)
+
+    assert "refused" in text.lower() and "Try Again" in text
+    assert _SHORT_KEY.lower() not in text.lower()
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert "1 torrent moves to delta.example" in screen(shell)
+
+
+@pytest.mark.parametrize("quits", [True, False])
+def test_a_change_not_started_is_given_up(quits: bool) -> None:
+    client, later, leaving = client_of(), Later(), []
+    shell = shell_with(client, run=later, leaving=lambda: bool(leaving))
+    _ask(shell, "r", paste=NEW)
+    later.end()
+    wait(shell, 1)
+    shell.press_key("enter")
+    changing = screen(shell)
+    shell.paste("later")
+    shell.press_key("enter")
+    shell.press_key("x")
+    assert screen(shell) == changing and "Changing…" in changing
+
+    if not quits:
+        shell.press_key("escape")
+    leaving += [True] * quits
+    later.end()
+    wait(shell, 1)
+
+    assert client.edited_trackers == []
+    if not quits:
+        assert "Not changed" in screen(shell)
+
+
+def test_a_change_is_never_sent_to_another_client() -> None:
+    first, second = client_of(), client_of()
+    clients = iter([first, second])
+    controller = TuiController(client_factory=lambda: next(clients), host=HOST)
+    shell = Shell(controller)
+    controller.refresh()
+    shell.press_key("3")
+    read_trackers(shell)
+    assert "1 torrent moves" in _ask(shell, "r", paste=NEW)
+
+    controller.reset_connection(HOST)
+    controller.collect_instance_lists()
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert first.edited_trackers == second.edited_trackers == []
+    assert "Not changed, the connection changed" in screen(shell)
+
+
+@pytest.mark.parametrize("key", ["n", "r", "s", "k", "d"])
+def test_nothing_is_asked_of_an_instance_that_does_not_answer(
+    key: str,
+) -> None:
+    client = client_of()
+    shell = shell_with(client)
+    shell.stage.controller.apply_refresh_failure(
+        qbittorrentapi.APIConnectionError("gone")
+    )
+
+    _ask(shell, "a", key)
+
+    assert shell.stage.window is None
+    assert "Actions wait" in screen(shell)
+    assert client.reannounced_hashes == []
+
+
+def test_a_reannounce_goes_to_the_torrents_of_the_tracker() -> None:
+    client = client_of()
+    shell = shell_with(client)
+
+    text = _ask(shell, "a", "n")
+
+    assert client.reannounced_hashes == [[_hash(3)]]
+    assert "Reannounced 1 torrent of bravo.example" in text
+
+
+async def test_the_trackers_are_read_again_after_a_change() -> None:
+    client = client_of()
+
+    def remove(torrent_hash: str, urls: list[str]) -> None:
+        client.trackers_by_hash[torrent_hash] = []
+
+    client.torrents_remove_trackers = remove  # type: ignore[method-assign]
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=60.0
+    )
+
+    async with app.run_test(size=(120, 36)) as pilot:
+
+        async def until(reached: Callable[[], bool]) -> None:
+            for _ in range(200):
+                if reached():
+                    return
+                await pilot.pause(0.02)
+            raise AssertionError("never reached")
+
+        def shows(said: str) -> bool:
+            lines = range(app.size.height)
+            return any(said in app.canvas.render_line(n).text for n in lines)
+
+        await pilot.press("3")
+        await until(lambda: shows("Not answering"))
+        await pilot.press("a", "d")
+        await until(lambda: shows("None of them"))
+        await pilot.press("down", "enter")
+
+        # Its own reading is four minutes apart.
+        await until(lambda: not shows("Not answering"))

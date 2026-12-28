@@ -52,6 +52,17 @@ _FORBIDDEN_TRACKERS_NAMES = {
     "plan_tracker_passkey_replacement",
     "apply_tracker_passkey_replacement",
 }
+#: The tracker changes the TUI writes, named one by one, and imported by
+#: `tui/state.py` alone: each is riskier than LOW.
+_TRACKER_CHANGE_NAMES = {
+    "plan_tracker_addition",
+    "apply_tracker_addition",
+    "plan_tracker_removal",
+    "apply_tracker_removal",
+    "plan_tracker_replacement",
+    "apply_tracker_replacement",
+    "apply_tracker_passkey_replacement",
+}
 
 
 def _tui_module_files() -> list[Path]:
@@ -121,15 +132,48 @@ def test_tui_may_only_import_the_two_low_risk_bulk_mutation_functions() -> None:
 
 
 def test_tui_modules_never_import_tracker_mutation_functions() -> None:
+    state = Path(qbit_ops.tui.state.__file__)
     for path in _tui_module_files():
         imports = _imported_names_by_module(path.read_text(encoding="utf-8"))
         trackers_names = imports.get("qbit_core.features.trackers", set())
         leaked = trackers_names & _FORBIDDEN_TRACKERS_NAMES
+        if path == state:
+            leaked -= _TRACKER_CHANGE_NAMES
         assert not leaked, (
             f"{path} imports forbidden qbit_core.features.trackers "
-            f"mutation names: {leaked} -- no tracker mutation is "
-            "reachable from the TUI."
+            f"mutation names: {leaked} -- only tui/state.py writes a "
+            "tracker change."
         )
+
+
+def test_a_riskier_change_passes_by_its_reread_preview_and_confirmation() -> (
+    None
+):
+    """A tracker change is written by `apply_tracker_plan`, which reads
+    again against the preview shown, and asked only by the confirmation of
+    the window that shows it."""
+    appliers = {
+        name for name in _TRACKER_CHANGE_NAMES if name.startswith("apply_")
+    }
+    source = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
+    naming = {
+        function.name
+        for function in ast.walk(ast.parse(source))
+        if isinstance(function, ast.FunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id in appliers
+    }
+    assert naming == {"_tracker_apply"}
+
+    ((applying, _),) = _tui_calls_to("_tracker_apply")
+    assert applying.name == "apply_tracker_plan"
+    assert "says_the_same" in {
+        node.attr
+        for node in ast.walk(applying)
+        if isinstance(node, ast.Attribute)
+    }
+    asked = [f.name for f, _ in _tui_calls_to("apply_tracker_plan")]
+    assert asked == ["confirm"]
 
 
 def test_tui_modules_never_import_backup_module() -> None:

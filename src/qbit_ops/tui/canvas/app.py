@@ -381,6 +381,10 @@ class CanvasApp(SafeTraceApp):
             return not self._leaving and controller is self.controller
 
         now = self._clock()
+        if controller.trackers_owed:
+            # A change was written: what the page lists is no longer so.
+            controller.trackers_owed = False
+            self._due.pop((controller, "trackers"), None)
         for name, seconds, collect in (
             ("history", math.inf, controller.collect_history),
             ("changes", CHANGES_SECONDS, controller.collect_changes),
