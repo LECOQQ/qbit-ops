@@ -1334,6 +1334,81 @@ def test_a_refused_restore_that_altered_nothing_leaves_no_entry(
     assert read_journal() == []
 
 
+def test_a_refused_deletion_leaves_no_entry(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    refused = answered(qbittorrentapi.Conflict409Error, 409)
+    configure_qbit_backend(
+        client=live(torrent("a"), torrents_delete_error=refused)
+    )
+
+    result = runner.invoke(app, ["torrents", "delete", "--all", *APPLY])
+
+    assert result.exit_code != 0
+    assert read_journal() == []
+
+
+@pytest.mark.parametrize("left", ["category", "tracker", "rule", "set"])
+def test_a_refused_change_that_left_something_stays_the_latest(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    tmp_path: Path,
+    left: str,
+) -> None:
+    """What stays is in the note alone: no recorded value was altered."""
+    client = live(
+        torrent("a", category="films"),
+        categories={"films": {"name": "films"}},
+        rss_rules={"new-films": {"enabled": False}},
+        trackers_by_hash={"a": [tracker(PUBLIC_TRACKER), tracker(OLD_KEYED)]},
+    )
+    configure_qbit_backend(client=client)
+    export = tmp_path / "export.json"
+    run(runner, "backup", "export", "--output", str(export))
+    client.torrents[0]["category"] = ""
+    command = ["backup", "restore", str(export)]
+    match left:
+        case "category":
+            client.categories.clear()
+        case "tracker":
+            client.trackers_by_hash["a"].pop()
+        case "rule":
+            client.rules.clear()
+        case "set":
+            command = ["torrents", "category", "set", "new", "--create"]
+            command.append("--all")
+    run(runner, "torrents", "tag", "add", "seen", "--all", *APPLY)
+    client.set_category_error = answered(qbittorrentapi.Conflict409Error, 409)
+
+    refused = runner.invoke(app, [*command, *APPLY])
+
+    assert refused.exit_code != 0
+    # The witness: the refused change did leave something behind.
+    assert client.categories.keys() >= {"films"}
+    assert client.rules.keys() == {"new-films"}
+    assert len(client.trackers_by_hash["a"]) == 2
+    assert ("new" in client.categories) is (left == "set")
+    done, altered = mutations(client), values(client)
+
+    undone = run(runner, "undo", *APPLY)
+
+    assert mutations(client) == done
+    assert values(client) == altered
+    latest, tagged = read_journal()
+    assert latest.record is not None
+    assert tagged.undone_at is None
+    (note,) = latest.record.kept
+    text = " ".join(undone.stderr.split())
+    for warned in (NOT_FINISHED, note, NOTHING_IN_LATEST):
+        assert warned in text
+    listed = run(runner, "undo", "--list", "--format", "json")
+    assert note in json.loads(listed.stdout)["changes"][0]["note"]
+    assert "UNMISTAKABLE" not in whole_journal(journal)
+
+
 class CutOnOne(LiveClient):
     """Leave one call for the torrent `b` without an answer."""
 

@@ -120,10 +120,10 @@ def record_and_apply(
 
     The values are read and written down before `apply_fn` runs, so that
     a killed process leaves them. A refused change keeps only what it did
-    alter; one with a call left unanswered is kept whole. A change that
-    fails without raising says so through `incomplete`, and through
-    `unanswered` whether a call was left so. A journal that cannot be
-    written is said through `warn`, and never stops the change.
+    alter (see `_settle`); one with a call left unanswered is kept whole.
+    A change that fails without raising says so through `incomplete`, and
+    through `unanswered` whether a call was left so. A journal that cannot
+    be written is said through `warn`, and never stops the change.
     """
     entry = _open_entry(client, operation, plan, warn)
     try:
@@ -212,8 +212,9 @@ def _settle(
 ) -> None:
     """Keep what a change that did not finish altered.
 
-    `in_doubt`: a call may still be carried out, so an entry that shows
-    nothing altered is kept whole.
+    An entry that shows nothing altered is kept whole when a call may
+    still be carried out (`in_doubt`), or when the change can be undone
+    and has a note: what it names may stay, and no value shows it.
     """
     assert entry.record is not None
     try:
@@ -222,7 +223,8 @@ def _settle(
         _close_entry(replace(entry, state="unconfirmed"), warn)
         return
     if record is None:
-        if in_doubt:
+        final = irreversible_reason(MutationOperation(entry.record.action))
+        if in_doubt or (entry.record.kept and final is None):
             _close_entry(replace(entry, state="unconfirmed"), warn)
             return
         try:
