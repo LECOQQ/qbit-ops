@@ -1,12 +1,13 @@
 """`qbit-ops undo`: preview, then put back what a change altered."""
 
+from functools import partial
 from typing import Annotated, Any
 
 import typer
 
 from qbit_core.errors import ErrorCategory
-from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.features.undo import (
+    ChangeRecord,
     RecordedTorrent,
     UndoPlan,
     ValueChange,
@@ -20,6 +21,7 @@ from qbit_ops.changes_store import (
     mark_undone,
     read_journal,
     refusal,
+    reread,
 )
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.commands._shared import (
@@ -34,6 +36,11 @@ from qbit_ops.cli.selector_options import DryRunOption, VerboseOption
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 from qbit_ops.cli.wording import cli_message
 
+CHANGED_SINCE_PREVIEW = (
+    "This change or its torrents changed since the preview: nothing was "
+    "restored. Run undo again."
+)
+PARTLY_UNDONE = "Partly undone since."
 _ALREADY_UNDONE = "This change was already undone."
 # `undo` renders the formats `backup restore` does.
 _FORMATS_OF = "backup_restore"
@@ -44,12 +51,14 @@ def _label(action: str) -> str:
 
 
 def _note(entry: JournalEntry, instance: str) -> str:
+    kept = entry.record.kept if entry.record else ()
     if entry.undone_at is not None:
-        return "Undone since."
+        return PARTLY_UNDONE if kept else "Undone since."
     reason = refusal(entry, instance)
     if reason is not None:
         return reason
-    return "" if entry.state == "applied" else "Did not finish."
+    unfinished = [] if entry.state == "applied" else ["Did not finish."]
+    return " ".join([*unfinished, *kept])
 
 
 def _list_changes(
@@ -146,7 +155,8 @@ def _describe(change: ValueChange) -> str:
             name = change.kind.replace("_", " ")
             return f"{name} (B/s, 0 = none): {change.before} -> {change.after}"
         case "tracker":
-            url = sanitize_tracker_text(change.key)
+            # A recorded URL is bare: it is named, not masked.
+            url = change.key
             if change.into:
                 return f"rename tracker back to {url}"
             return f"{'add' if change.after else 'remove'} tracker {url}"
@@ -179,6 +189,40 @@ def _print_untouched(plan: UndoPlan) -> None:
             ["Name", "Hash", "Info"],
             rows,
             readable_name=True,
+        )
+
+
+def _check_unchanged(
+    client: Any, entry: JournalEntry, record: ChangeRecord, plan: UndoPlan
+) -> None:
+    """Refuse unless the entry and the plan still read as they were shown:
+    the question may have stayed open."""
+    current = reread(entry)
+    unchanged = current.record == record and current.undone_at is None
+    if unchanged:
+        with error_boundary.qbit_error_boundary():
+            unchanged = plan_undo(client, record) == plan
+    if not unchanged:
+        error_boundary.fail(CHANGED_SINCE_PREVIEW)
+
+
+def _print_restores(
+    entry: JournalEntry, plan: UndoPlan, *, applied: bool, verbose: bool
+) -> None:
+    """List the restores when asked, and end a preview with its command."""
+    if verbose:
+        rendering.print_table(
+            "Restored" if applied else "Would restore",
+            ["Name", "Hash", "Info"],
+            [
+                [row["name"], row["hash"], row["changes"]]
+                for row in _restores(plan)
+            ],
+            readable_name=True,
+        )
+    if not applied and plan.changes:
+        rendering.print_notice(
+            f"Apply with: qbit-ops undo {entry.id} --no-dry-run"
         )
 
 
@@ -297,9 +341,14 @@ def undo_command(
         ),
         quiet=output_format == OutputFormat.json,
         details=_details,
+        recheck=partial(_check_unchanged, client, entry, record, plan),
     )
     if applied:
-        mark_undone(entry, rendering.print_warning)
+        mark_undone(
+            entry,
+            rendering.print_warning,
+            some_left=bool(plan.left or plan.gone),
+        )
 
     if output_format == OutputFormat.json:
         rendering.print_json_output(
@@ -319,16 +368,7 @@ def undo_command(
     else:
         # A plan with nothing to restore lists no details of its own.
         _details(applied)
-        if verbose:
-            rendering.print_table(
-                "Restored" if applied else "Would restore",
-                ["Name", "Hash", "Info"],
-                [
-                    [row["name"], row["hash"], row["changes"]]
-                    for row in _restores(plan)
-                ],
-                readable_name=True,
-            )
+        _print_restores(entry, plan, applied=applied, verbose=verbose)
 
     exit_if_no_targeted_matches(plan.scanned)
 

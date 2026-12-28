@@ -6,6 +6,7 @@ A tracker URL is recorded only in the bare form that cannot carry a
 passkey (see `is_recordable_tracker`).
 """
 
+import ipaddress
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
@@ -145,10 +146,6 @@ class UndoPlan:
     already: int = 0
     scanned: int = 0
 
-    @property
-    def matched(self) -> int:
-        return self.scanned
-
 
 class QbitUndoClient(
     QbitTorrentMutator, QbitForceStartMutator, QbitTrackerMutator, Protocol
@@ -167,6 +164,10 @@ def is_recordable_tracker(url: str) -> bool:
         return False
     host = match["host"]
     if host.startswith("["):
+        try:
+            ipaddress.IPv6Address(host[1:-1])
+        except ValueError:
+            return False
         return True
     for label in host.split("."):
         word = label.replace("-", "").replace("_", "")
@@ -178,6 +179,10 @@ def is_recordable_tracker(url: str) -> bool:
 
 def _is_recordable_text(text: str) -> bool:
     return sanitize_tracker_text(text) == text.strip()
+
+
+def _shown_name(name: str) -> str:
+    return name if _is_recordable_text(name) else "<redacted>"
 
 
 def irreversible_reason(operation: MutationOperation) -> str | None:
@@ -193,6 +198,7 @@ def foretold_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
     if operation is MutationOperation.TORRENTS_DELETE:
         return (_IRREVERSIBLE[operation],)
     urls: list[str] = []
+    halved = 0
     match operation:
         case MutationOperation.TRACKERS_ADD_IF_PRESENT:
             urls = [plan.target_tracker] if plan.changes else []
@@ -200,9 +206,10 @@ def foretold_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
             urls = [url for change in plan.changes for url in change.urls]
         case MutationOperation.TRACKERS_REPLACE:
             for change in plan.changes:
-                urls.extend(change.remove_urls)
-                if change.replace_url is not None:
-                    urls.append(change.replace_url)
+                if _replacement(plan, change) is None:
+                    halved += 1
+                elif change.replace_url is None:
+                    urls.extend(change.remove_urls)
         case MutationOperation.BACKUP_RESTORE:
             urls = [
                 url
@@ -211,12 +218,35 @@ def foretold_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
             ]
         case _:
             return ()
-    if all(map(is_recordable_tracker, urls)):
-        return ()
-    return (
-        "A tracker URL that may hold a passkey is not recorded: undo will "
-        "not restore that change.",
-    )
+    notes: list[str] = []
+    if halved:
+        notes.append(
+            f"{halved} torrent(s): a tracker URL of the replacement may hold "
+            "a passkey, so it is not recorded and undo will leave their "
+            "trackers as they are."
+        )
+    if not all(map(is_recordable_tracker, urls)):
+        notes.append(
+            "A tracker URL that may hold a passkey is not recorded: undo "
+            "will not restore that change."
+        )
+    return tuple(notes)
+
+
+def _replacement(plan: Any, change: Any) -> list[tuple[str, str]] | None:
+    """The URLs a replacement takes off a torrent, each with the URL put in
+    its place.
+
+    `None` when the new tracker goes in and one of the URLs would not be
+    written: half a record would bring the old one back and keep the new.
+    """
+    removed = [(url, "") for url in change.remove_urls]
+    if change.replace_url is None:
+        return removed
+    urls = (change.replace_url, plan.target_tracker, *change.remove_urls)
+    if not all(map(is_recordable_tracker, urls)):
+        return None
+    return [(change.replace_url, plan.target_tracker), *removed]
 
 
 @dataclass(frozen=True)
@@ -230,6 +260,11 @@ class _Live:
     upload_limit: int
     # Comparison key to the URL as qBittorrent writes it, and its tier.
     trackers: dict[str, tuple[str, int]] = field(repr=False)
+    name: str = ""
+
+
+# Stands for a torrent not read yet, when a record is only foretold.
+_UNREAD = _Live("stopped", "", frozenset(), 0, 0, {})
 
 
 def _tracker_key(url: str) -> str:
@@ -255,6 +290,8 @@ def _read(
     client: Any, hashes: Sequence[str], trackers_of: Iterable[str] = ()
 ) -> dict[str, _Live]:
     """Read `hashes` in one call, and the trackers of `trackers_of`."""
+    if client is None:
+        return dict.fromkeys(hashes, _UNREAD)
     # An empty list would read the whole library.
     if not hashes:
         return {}
@@ -282,6 +319,7 @@ def _read(
                 if snapshot.hash in wanted
                 else {}
             ),
+            name=snapshot.name,
         )
     return live
 
@@ -307,23 +345,25 @@ def _current(live: _Live, change: ValueChange) -> str | int | bool:
 class _Recorder:
     """Collects the values of a plan, leaving out what may be secret."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, unread: bool = False) -> None:
         self.torrents: dict[str, tuple[str, list[ValueChange]]] = {}
         self.unwritten_values = 0
+        self.unread = unread
 
     def torrent(self, torrent_hash: str, name: str) -> list[ValueChange]:
-        shown = name if _is_recordable_text(name) else "<redacted>"
-        return self.torrents.setdefault(torrent_hash, (shown, []))[1]
+        return self.torrents.setdefault(torrent_hash, (_shown_name(name), []))[
+            1
+        ]
 
     def add(self, torrent_hash: str, name: str, change: ValueChange) -> None:
         changes = self.torrent(torrent_hash, name)
-        if change.before == change.after:
+        # An unread value cannot be said to stay as it is.
+        if change.before == change.after and not self.unread:
             return
         if change.kind == "tracker":
-            if not is_recordable_tracker(change.key):
+            urls = (change.key, change.into or change.key)
+            if not all(map(is_recordable_tracker, urls)):
                 return
-            if change.into and not is_recordable_tracker(change.into):
-                change = replace(change, into="")
         elif not all(
             _is_recordable_text(value)
             for value in (change.before, change.after, change.key)
@@ -363,11 +403,15 @@ def describe_change(
     restore costs one `torrents_info` call for its torrents; a tracker
     removal or replacement adds one `torrents_trackers` call each; the
     rest reads nothing.
+
+    A `client` of `None` reads nothing and foretells the record from the
+    plan alone, to size it: the same torrents and keys, with stand-ins
+    for the values in place.
     """
     action = operation.value
     reason = irreversible_reason(operation)
     notes = (reason,) if reason else foretold_notes(operation, plan)
-    recorder = _Recorder()
+    recorder = _Recorder(unread=client is None)
     match operation:
         case MutationOperation.TORRENTS_REANNOUNCE:
             return None
@@ -407,15 +451,24 @@ def describe_change(
             _record_tracker_removals(client, operation, plan, recorder)
         case MutationOperation.BACKUP_RESTORE:
             _record_restore(client, plan, recorder)
+        case _:
+            _record_bulk_action(client, operation, plan, recorder)
+    return recorder.record(action, (*notes, *_creation_notes(operation, plan)))
+
+
+def _creation_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
+    """What the change creates, which `undo` leaves."""
+    match operation:
+        case MutationOperation.TORRENTS_CATEGORY_SET:
+            if plan.category_needs_creation:
+                return ("The category the change creates stays.",)
+        case MutationOperation.BACKUP_RESTORE:
             if plan.categories_to_create or plan.rule_changes:
-                notes = (
-                    *notes,
+                return (
                     "Categories and download rules that the restore creates "
                     "stay.",
                 )
-        case _:
-            _record_bulk_action(client, operation, plan, recorder)
-    return recorder.record(action, notes)
+    return ()
 
 
 def _record_bulk_action(
@@ -486,14 +539,13 @@ def _record_tracker_removals(
     replacing = operation is MutationOperation.TRACKERS_REPLACE
     for change in plan.changes:
         recorder.torrent(change.hash, change.name)
-        now = _read_trackers(client, change.hash)
-        removed: list[tuple[str, str]] = []
         if replacing:
-            if change.replace_url is not None:
-                removed.append((change.replace_url, plan.target_tracker))
-            removed.extend((url, "") for url in change.remove_urls)
+            removed = _replacement(plan, change)
         else:
-            removed.extend((url, "") for url in change.urls)
+            removed = [(url, "") for url in change.urls]
+        if removed is None:
+            continue
+        now = {} if client is None else _read_trackers(client, change.hash)
         for url, into in removed:
             written, tier = now.get(_tracker_key(url), (url, 0))
             recorder.add(
@@ -651,6 +703,9 @@ def plan_undo(client: Any, record: ChangeRecord) -> UndoPlan:
         if now is None:
             gone.append(replace(torrent, changes=()))
             continue
+        # A large record drops the names: the library gives them back.
+        if not torrent.name:
+            torrent = replace(torrent, name=_shown_name(now.name))
         restores: list[ValueChange] = []
         for change in torrent.changes:
             outcome = _inverse(now, change)

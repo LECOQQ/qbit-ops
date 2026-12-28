@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
+import requests
 from typer.testing import CliRunner
 
 from qbit_core.shared.execution import MutationOperation
@@ -19,7 +21,9 @@ from qbit_ops.changes_store import (
     record_and_apply,
 )
 from qbit_ops.cli.app import app
+from qbit_ops.cli.commands.undo import CHANGED_SINCE_PREVIEW, PARTLY_UNDONE
 from tests.conftest import ConfigureQbitBackend
+from tests.support import make_interactive
 from tests.test_tui_state import _aim, _controller
 from tests.test_undo import (
     OTHER_TRACKER,
@@ -938,6 +942,413 @@ def test_another_change_is_not_announced_as_final(
     result = run(runner, "torrents", "pause", "--all", *extra)
 
     assert "undone" not in said(result)
+
+
+REPLACE_TARGETS = [
+    "https://third.example.com/announce?passkey=UNMISTAKABLE-KEY",
+    "https://third.example.com/announce/UNMISTAKABLEPASSKEY0002",
+    "https://third.example.com/tracker/announce",
+]
+
+
+@pytest.mark.parametrize(
+    "target", REPLACE_TARGETS, ids=["query", "path", "odd"]
+)
+def test_a_replacement_that_cannot_be_recorded_is_said_and_left_alone(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    target: str,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    replace = [
+        "trackers",
+        "replace",
+        "--source",
+        PUBLIC_TRACKER,
+        "--target",
+        target,
+    ]
+
+    preview = run(runner, *replace)
+    applied = run(runner, *replace, *APPLY)
+    after, done = values(client), mutations(client)
+    undone = runner.invoke(app, ["undo", *APPLY])
+
+    record = entry_of(journal).record
+    assert record is not None
+    (note,) = record.kept
+    for result in (preview, applied, undone):
+        assert note in said(result)
+        assert "UNMISTAKABLE" not in said(result)
+    assert values(client) == after
+    assert mutations(client) == done
+
+
+def many(count: int, name: str) -> list[dict[str, Any]]:
+    return [torrent(f"{n:040d}", name=f"{name}-{n}") for n in range(count)]
+
+
+def test_a_change_of_ten_thousand_torrents_is_recorded_and_undone(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = live(*many(10_000, "é" * 120))
+    configure_qbit_backend(client=client)
+
+    applied = run(runner, "torrents", "pause", "--all", "--no-dry-run")
+    entry = entry_of(journal)
+    run(runner, "undo", *APPLY)
+
+    assert TOO_LARGE not in said(applied)
+    assert entry.record is not None
+    assert len(entry.record.torrents) == 10_000
+    assert entry.path.stat().st_size <= changes_store.MAX_ENTRY_BYTES
+    assert set(states(client)) == {"uploading"}
+
+
+def test_names_go_before_torrents_and_come_back_from_the_library(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(changes_store, "MAX_ENTRY_BYTES", 5_000)
+    client = live(*many(20, "long" * 100))
+    configure_qbit_backend(client=client)
+    names = [t["name"] for t in client.torrents]
+
+    applied = run(runner, "torrents", "pause", "--all", "--no-dry-run")
+    record = entry_of(journal).record
+    assert record is not None
+    stored = [t.name for t in record.torrents]
+    undone = run(runner, "undo", "--format", "json", *APPLY)
+
+    assert TOO_LARGE not in said(applied)
+    assert stored == [""] * 20
+    payload = json.loads(undone.stdout)
+    assert sorted(item["name"] for item in payload["restores"]) == sorted(names)
+    assert set(states(client)) == {"uploading"}
+
+
+def test_a_change_too_large_to_record_is_said_before_the_question(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(changes_store, "MAX_ENTRY_BYTES", 500)
+    torrents = many(20, "n")
+    configure_qbit_backend(
+        client=live(
+            *torrents,
+            trackers_by_hash={
+                item["hash"]: [tracker(PUBLIC_TRACKER), tracker(OTHER_TRACKER)]
+                for item in torrents
+            },
+        )
+    )
+    make_interactive(monkeypatch)
+    events: list[str] = []
+
+    def asked(_message: str) -> bool:
+        events.append("question")
+        return True
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.confirm", asked)
+    monkeypatch.setattr("qbit_ops.cli.rendering.print_warning", events.append)
+
+    run(
+        runner,
+        "trackers",
+        "remove",
+        "--tracker",
+        PUBLIC_TRACKER,
+        "--no-dry-run",
+    )
+
+    assert events == [TOO_LARGE, "question", TOO_LARGE]
+    listed = run(runner, "undo", "--list", "--format", "json")
+    (change,) = json.loads(listed.stdout)["changes"]
+    assert TOO_LARGE in change["note"]
+
+
+@pytest.mark.parametrize("extra", [[], APPLY])
+def test_a_change_too_large_to_record_is_said_without_a_question(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extra: list[str],
+) -> None:
+    monkeypatch.setattr(changes_store, "MAX_ENTRY_BYTES", 500)
+    configure_qbit_backend(client=live(*many(20, "n")))
+
+    result = run(runner, "torrents", "pause", "--all", *extra)
+
+    assert TOO_LARGE in " ".join(result.stderr.split())
+
+
+def meanwhile(monkeypatch: pytest.MonkeyPatch, act: Any) -> None:
+    """Run `act` while the confirmation question is on screen."""
+    make_interactive(monkeypatch)
+
+    def asked(_message: str) -> bool:
+        act()
+        return True
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.confirm", asked)
+
+
+def set_field(field: str, value: Any) -> Any:
+    return lambda client: client.torrents[0].update({field: value})
+
+
+@pytest.mark.parametrize(
+    ("command", "change"),
+    [
+        (
+            ["torrents", "category", "set", "new", "--all"],
+            set_field("category", "old"),
+        ),
+        (["torrents", "tag", "add", "seen", "--all"], set_field("tags", "")),
+        (["torrents", "pause", "--all"], set_field("state", "forcedUP")),
+        (
+            ["torrents", "throttle", "--down", "1MiB", "--all"],
+            set_field("dl_limit", 5),
+        ),
+        (
+            ["trackers", "remove", "--tracker", PUBLIC_TRACKER],
+            lambda client: client.trackers_by_hash["a"].append(
+                tracker(PUBLIC_TRACKER)
+            ),
+        ),
+        (["torrents", "pause", "--all"], lambda client: client.torrents.pop(0)),
+    ],
+    ids=["category", "tag", "pause", "limit", "tracker", "gone"],
+)
+def test_an_undo_is_refused_when_a_value_changed_during_the_question(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: list[str],
+    change: Any,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, *command, *APPLY)
+    seen: dict[str, Any] = {}
+
+    def act() -> None:
+        change(client)
+        seen["values"], seen["done"] = values(client), mutations(client)
+
+    meanwhile(monkeypatch, act)
+
+    result = runner.invoke(app, ["undo", "--no-dry-run"])
+
+    assert result.exit_code == 1, result.output
+    assert CHANGED_SINCE_PREVIEW in said(result)
+    assert values(client) == seen["values"]
+    assert mutations(client) == seen["done"]
+    (entry,) = read_journal()
+    assert entry.undone_at is None
+
+
+def test_an_undo_is_refused_when_another_undo_ran_during_the_question(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "tag", "add", "seen", "--all", *APPLY)
+    done = mutations(client)
+    meanwhile(
+        monkeypatch,
+        lambda: changes_store.mark_undone(read_journal()[0], pytest.fail),
+    )
+
+    result = runner.invoke(app, ["undo", "--no-dry-run"])
+
+    assert result.exit_code == 1, result.output
+    assert CHANGED_SINCE_PREVIEW in said(result)
+    assert mutations(client) == done
+    assert len(read_journal()) == 1
+
+
+def test_the_preview_names_the_tracker_and_ends_with_its_command(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    configure_qbit_backend(client=library())
+    run(runner, "trackers", "remove", "--tracker", PUBLIC_TRACKER, *APPLY)
+    (entry,) = read_journal()
+
+    preview = run(runner, "undo", "--verbose")
+    payload = json.loads(run(runner, "undo", "--format", "json").stdout)
+
+    assert "tracker.example.org" in preview.stdout
+    assert preview.stdout.rstrip().endswith(
+        f"qbit-ops undo {entry.id} --no-dry-run"
+    )
+    assert all(
+        PUBLIC_TRACKER in " ".join(item["changes"])
+        for item in payload["restores"]
+    )
+    applied = run(runner, "undo", *APPLY)
+    assert f"qbit-ops undo {entry.id}" not in applied.stdout
+
+
+def answered(error: type[requests.HTTPError], status: int) -> Exception:
+    response = requests.Response()
+    response.status_code = status
+    return error("answered", response=response)
+
+
+@pytest.mark.parametrize(
+    ("error", "kept"),
+    [
+        (qbittorrentapi.APIConnectionError("cut"), True),
+        (requests.exceptions.ReadTimeout("slow"), True),
+        (answered(qbittorrentapi.InternalServerError500Error, 504), True),
+        (KeyboardInterrupt(), True),
+        (answered(qbittorrentapi.Conflict409Error, 409), False),
+        (answered(qbittorrentapi.InternalServerError500Error, 500), False),
+        (qbittorrentapi.LoginFailed("refused"), False),
+    ],
+    ids=["cut", "timeout", "gateway", "interrupt", "409", "500", "login"],
+)
+def test_a_call_with_no_answer_stays_in_the_journal(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    error: BaseException,
+    kept: bool,
+) -> None:
+    class Silent(LiveClient):
+        def torrents_pause(self, torrent_hashes: Any) -> None:
+            raise error
+
+    client = Silent([torrent("a")])
+    client.host = HOST  # type: ignore[attr-defined]
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["torrents", "pause", "--all", "--no-dry-run"])
+
+    assert result.exit_code != 0
+    if kept:
+        entry = entry_of(journal)
+        assert entry.state == "unconfirmed"
+        assert entry.record is not None
+        assert [t.hash for t in entry.record.torrents] == ["a"]
+    else:
+        assert read_journal() == []
+
+
+def test_a_restore_that_shows_nothing_altered_stays_in_the_journal(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    tmp_path: Path,
+) -> None:
+    client = live(torrent("a", tags="kept"))
+    configure_qbit_backend(client=client)
+    export = tmp_path / "export.json"
+    run(runner, "backup", "export", "--output", str(export))
+    client.torrents[0].update(tags="")
+    client.add_tags_error = qbittorrentapi.APIConnectionError("cut")
+
+    runner.invoke(app, ["backup", "restore", str(export), *APPLY])
+
+    assert entry_of(journal).state == "unconfirmed"
+
+
+def test_the_list_says_what_undo_cannot_restore(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = live(
+        torrent("a"),
+        trackers_by_hash={"a": [tracker(OLD_KEYED), tracker(PUBLIC_TRACKER)]},
+    )
+    configure_qbit_backend(client=client)
+    run(runner, "trackers", "remove", "--tracker", OLD_KEYED, *APPLY)
+
+    listed = run(runner, "undo", "--list", "--format", "json")
+
+    record = entry_of(journal).record
+    assert record is not None
+    (change,) = json.loads(listed.stdout)["changes"]
+    assert record.kept[0] in change["note"]
+
+
+def test_the_list_says_when_part_of_a_change_stayed(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "tag", "add", "seen", "--all", *APPLY)
+    client.torrents[0]["tags"] = ""
+    del client.torrents[1]
+    run(runner, "undo", *APPLY)
+
+    listed = run(runner, "undo", "--list", "--format", "json")
+
+    notes = [item["note"] for item in json.loads(listed.stdout)["changes"]]
+    assert notes[1] == PARTLY_UNDONE
+
+
+def test_a_journal_that_cannot_be_trimmed_keeps_the_change(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(**_kwargs: Any) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(changes_store, "_prune", refused)
+    configure_qbit_backend(client=live(torrent("a")))
+
+    result = run(runner, "torrents", "pause", "--all", "--no-dry-run")
+
+    assert NOT_RECORDED not in " ".join(result.stderr.split())
+    assert entry_of(journal).state == "applied"
+
+
+def test_the_undo_of_a_created_category_says_it_stays(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    run(
+        runner,
+        "torrents",
+        "category",
+        "set",
+        "brand-new",
+        "--create",
+        "--all",
+        *APPLY,
+    )
+
+    result = run(runner, "undo")
+
+    record = entry_of(journal).record
+    assert record is not None
+    (note,) = record.kept
+    assert note in said(result)
 
 
 def test_the_instance_key_keeps_no_address() -> None:
