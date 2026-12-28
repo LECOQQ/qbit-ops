@@ -1604,6 +1604,8 @@ _UNREAD_LISTS = {
     "no equals": "QBIT_INSTANCES box,default",
     "quoted name": "'QBIT_INSTANCES' box,default",
     "the default one": '  export  QBIT_DEFAULT_INSTANCE="box',
+    "no value": "QBIT_INSTANCES",
+    "colon": "QBIT_INSTANCES:box,default",
 }
 _BOX_LINES = (
     "QBIT_BOX_HOST=http://box:2\nQBIT_BOX_USER=box-user\n"
@@ -1668,6 +1670,7 @@ def test_nothing_is_saved_over_a_list_line_that_cannot_be_read(
         'QBIT_INSTANCES_OLD="box',
         'QBIT_PASSWORD_HINT="see QBIT_INSTANCES',
         'OTHER="box',
+        "QBIT_INSTANCES_OLD",
     ],
 )
 def test_another_unread_line_leaves_one_instance_as_it_was(
@@ -1688,8 +1691,18 @@ def test_another_unread_line_leaves_one_instance_as_it_was(
         r'"http://box:2\nQBIT_BOX_PASSWORD=UNMISTAKABLE-PASTED"',
         "http://box:2\u00a0UNMISTAKABLE-PASTED",
         "http://box:2\u200bUNMISTAKABLE-PASTED",
+        "http://box:2UNMISTAKABLE-PASTED",
+        "box:2UNMISTAKABLE-PASTED",
     ],
-    ids=["space", "tab", "line break", "no-break space", "zero width"],
+    ids=[
+        "space",
+        "tab",
+        "line break",
+        "no-break space",
+        "zero width",
+        "glued",
+        "glued, no scheme",
+    ],
 )
 def test_the_list_does_not_show_what_is_pasted_after_a_host(
     runner: CliRunner, user_file: Path, written: str

@@ -775,7 +775,8 @@ def _unread_list_line(text: str) -> int:
     """The number of the first line of `text` that would say which instances
     there are and that `dotenv` cannot read, 0 when there is none."""
     for binding in parse_stream(StringIO(text)):
-        if binding.error:
+        # No value: a name with no `=`, which would read as no list at all.
+        if binding.error or binding.value is None:
             lines = binding.original.string.split("\n")
             for number, line in enumerate(lines, binding.original.line):
                 if _LIST_LINE.match(line):
@@ -844,6 +845,16 @@ class InstanceSummary:
     credentials: str  # which kind it authenticates with
 
 
+def _port_reads(host: str) -> bool:
+    """Whether the port of `host` is a number: anything else glued there may
+    be a secret."""
+    try:
+        _ = urlsplit(host if "://" in host else f"//{host}").port
+    except ValueError:
+        return False
+    return True
+
+
 @_one_pass()
 def describe_instances() -> tuple[InstanceSummary, ...]:
     """Every instance, with what a command reading it would use."""
@@ -868,7 +879,7 @@ def describe_instances() -> tuple[InstanceSummary, ...]:
             )
             shown = shown_host(host) if host else ""
             # What is pasted on the line of a host may be a secret.
-            if " " in host or not host.isprintable():
+            if " " in host or not host.isprintable() or not _port_reads(host):
                 shown = None
             if api_key:
                 credentials = "API key"
