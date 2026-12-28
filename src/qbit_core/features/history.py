@@ -131,6 +131,18 @@ class RecorderState:
     unregistered: frozenset[str] = frozenset()
     silence: Silence | None = None
     newest_added: int | None = None
+    #: When each tracker was last heard answering, kept while it can still
+    #: say when a silence began.
+    answered: Mapping[str, int] = field(default_factory=dict)
+
+    def saw_start(self, host: str) -> bool:
+        """Whether `host` answered just before its current silence: without
+        that, the silence may be far older than its date.
+        """
+        silence, heard = self.silent_trackers.get(host), self.answered.get(host)
+        if silence is None or heard is None:
+            return False
+        return _close(heard, silence.since)
 
 
 @dataclass(frozen=True)
@@ -716,6 +728,7 @@ def advance(
         )
     silent_trackers = dict(previous.silent_trackers)
     events = _tracker_events(reading, torrents or (), at, silent_trackers)
+    answered = _last_answers(previous.answered, reading, at, silent_trackers)
 
     silence = previous.silence
     if silence is not None:
@@ -734,6 +747,7 @@ def advance(
                 unregistered=previous.unregistered,
                 silence=silence,
                 newest_added=previous.newest_added,
+                answered=answered,
             ),
             events=tuple(events),
         )
@@ -806,6 +820,7 @@ def advance(
             ),
             default=None,
         ),
+        answered=answered,
     )
     if counted_at is None:
         return Step(state=after, events=tuple(events))
@@ -918,6 +933,26 @@ def _tracker_events(
             count = carried.get(host, 0)
             events.append(_back("tracker_back", at, silence, host, count))
     return events
+
+
+def _last_answers(
+    before: Mapping[str, int],
+    reading: LibraryReading,
+    at: int,
+    silent: Mapping[str, Silence],
+) -> dict[str, int]:
+    """When each tracker was last heard answering, once `reading` is heard:
+    kept for one silent since, else only while it is recent.
+    """
+    heard = dict(before)
+    for host, answers in reading.tracker_answers.items():
+        if answers:
+            heard[host] = at
+    return {
+        host: when
+        for host, when in heard.items()
+        if host in silent or _close(when, at)
+    }
 
 
 def _close(earlier: int, later: int) -> bool:

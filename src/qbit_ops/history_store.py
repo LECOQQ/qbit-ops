@@ -791,7 +791,10 @@ def _state_shape(
         "unregistered": sorted(state.unregistered),
         "silence": state.silence and astuple(state.silence),
         "newest_added": state.newest_added,
-    } | ({"titles": titles} if titles else {})
+    } | (
+        ({"titles": titles} if titles else {})
+        | ({"answered": dict(state.answered)} if state.answered else {})
+    )
 
 
 def _decode(found: Any) -> RecordedHistory:
@@ -872,6 +875,10 @@ def _decode_state(
             None if saved["silence"] is None else _silence(saved["silence"])
         ),
         newest_added=_optional(saved["newest_added"]),
+        answered={
+            key: _moment(value)
+            for key, value in saved.get("answered", {}).items()
+        },
     )
 
 

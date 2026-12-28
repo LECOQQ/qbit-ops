@@ -5,14 +5,19 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 import qbittorrentapi
 
-from qbit_core.features.history import Silence
+from qbit_core.features.history import (
+    RecordedHistory,
+    Silence,
+    advance,
+    library_reading,
+)
 from qbit_core.features.undo import foretold_notes, irreversible_reason
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate
@@ -26,6 +31,7 @@ from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.pages.trackers_data import silent_since
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.data import Reading
 from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
@@ -406,8 +412,13 @@ def test_a_silence_the_history_recorded_says_since_when(
     controller = shell.stage.controller
     result = controller.collect_refresh()
     controller.apply_refresh_success(result)
-    controller.apply_trackers(controller.collect_trackers())
-    controller.apply_recorded(controller.history_job(result)())
+    trackers = controller.collect_trackers()
+    assert trackers is not None
+    # It answered at the reading before, then stopped.
+    for answers in (True, False):
+        said = {**trackers.answers, "bravo.example": answers}
+        controller.apply_trackers(replace(trackers, answers=said))
+        controller.apply_recorded(controller.history_job(result)())
     wait(shell, 1)
 
     history = controller.state.history.current
@@ -420,6 +431,50 @@ def test_a_silence_the_history_recorded_says_since_when(
     controller.state.history = controller.state.history.failed("unreadable")
 
     assert "Not answering for any of 1 torrent." in screen(shell)
+
+
+@pytest.mark.parametrize(
+    ("readings", "dated"),
+    [
+        (((36_000, True), (0, False)), False),
+        (((0, False),), False),
+        (((1_000, True), (900, False), (0, False)), False),
+        (((900, False), (600, True), (300, False), (0, False)), True),
+        (((240, True), (200, None), (0, False)), True),
+        (((600, True), (200, None), (0, False)), False),
+    ],
+    ids=[
+        "answered-long-ago",
+        "first-reading",
+        "gap-in-the-silence",
+        "back-then-silent",
+        "nothing-said-between",
+        "nothing-said-for-long",
+    ],
+)
+def test_a_new_silence_is_dated_only_after_an_answer_just_before(
+    readings: tuple[tuple[int, bool | None], ...], dated: bool
+) -> None:
+    """Each reading is `(seconds ago, what bravo.example did)`."""
+    shell = shell_with(client_of())
+    now, state = datetime.now().astimezone(), None
+    for ago, answers in readings:
+        said = {} if answers is None else {"bravo.example": answers}
+        at = now - timedelta(seconds=ago)
+        reading = library_reading([], at=at, tracker_answers=said)
+        state = advance(state, reading).state
+    assert state is not None
+    controller = shell.stage.controller
+    controller.state.history = Reading(RecordedHistory(state=state))
+
+    text = screen(shell)
+
+    if dated:
+        silence = state.silent_trackers["bravo.example"]
+        began = datetime.fromtimestamp(silence.since).astimezone()
+        assert f"of 1 torrent, since {began:%H:%M} " in text
+    else:
+        assert "of 1 torrent." in text
 
 
 _NOW = datetime(2026, 5, 4, 18, 20).astimezone()
