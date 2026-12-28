@@ -34,7 +34,6 @@ from qbit_core.features.trackers import (
     describe_tracker_url,
     has_tracker_host,
     normalize_tracker_host,
-    tracker_host_or_none,
     tracker_message_sanitizer,
 )
 from qbit_core.features.unregistered import are_unregistered
@@ -504,8 +503,10 @@ def matches_tracker_health(
             tracker
             for tracker in trackers
             if not filters.trackers
-            or tracker_host_or_none(get_field_as_string(tracker, "url"))
-            in filters.trackers
+            or any(
+                has_tracker_host([get_field_as_string(tracker, "url")], host)
+                for host in filters.trackers
+            )
         ]
         if not are_unregistered(get_safe_tracker_details(judged)):
             return False
