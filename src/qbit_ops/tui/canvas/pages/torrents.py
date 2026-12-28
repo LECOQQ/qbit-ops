@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -10,6 +11,7 @@ from typing import Any
 
 from qbit_core.features.status import StatusSnapshot
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_core.shared.query import Query, parse_query
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, mix
@@ -31,18 +33,24 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     Condition,
     Mood,
     Order,
+    Suggestion,
     Trails,
     arranged,
+    closest_word,
     condition,
     hidden_measure,
+    known_values,
     percent,
     seconds_left,
     since,
+    suggestions,
     views_of,
 )
 from qbit_ops.tui.canvas.stage import MOVING, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure, wave
 from qbit_ops.tui.canvas.typed import typed
+from qbit_ops.tui.canvas.window import draw_box, highlight
+from qbit_ops.tui.canvas.windows.filters import FiltersWindow
 from qbit_ops.tui.canvas.windows.sort import SortWindow
 from qbit_ops.tui.formatting import visible
 
@@ -118,6 +126,7 @@ class TorrentsPage(Page):
         ("Next View", "tab"),
         ("Previous View", "shift tab"),
         ("Search", "/"),
+        ("Filters", "f"),
         ("Details", "enter"),
         ("Read Them Again", "r"),
         ("Copy the Hash", "h"),
@@ -140,6 +149,14 @@ class TorrentsPage(Page):
         self._trails = Trails()
         self._text = ""
         self._search_at = float("inf")
+        #: The text in force, and the torrents its filters keep.
+        self._query = Query()
+        self._matching: frozenset[str] | None = None
+        #: Made when first drawn, dropped when what they come from moves.
+        self._known: Mapping[str, tuple[str, ...]] | None = None
+        self._suggested: tuple[Suggestion, ...] | None = None
+        self._closest: str | None = None
+        self._trackers: object | None = None
         #: What an action would touch. A filter hides a selected torrent,
         #: it never drops it: the count says how many are not shown.
         self.selected: set[str] = set()
@@ -167,14 +184,58 @@ class TorrentsPage(Page):
                 sum(shown[view] for shown in self._views.values())
                 for view in range(len(VIEWS))
             ]
-            self._arrange()
+        trackers = self.stage.state.trackers.current
+        read = trackers is not self._trackers
+        if new or read:
+            self._trackers, self._known = trackers, None
+            if self._query.filters:
+                self._apply()
+            if self._status is not None:
+                self._arrange()
         if self.stage.now >= self._search_at:
             self._search_at = float("inf")
-            self.stage.controller.set_search(self._text.strip())
+            self._apply()
             self._listing.reset()
             self._arrange()
         if self.opened:
             self._read_detail()
+
+    def _apply(self) -> None:
+        """Words go to the search of the state, filters are kept here."""
+        query = self._parse(self._text.strip())
+        self.stage.controller.set_search(" ".join(query.words))
+        self._query = query
+        self._matching = (
+            self.stage.controller.torrents_matching(query)
+            if query.filters
+            else None
+        )
+        self._suggested = self._closest = None
+
+    def _parse(self, text: str) -> Query:
+        now = datetime.now().astimezone()
+        return parse_query(text, known=self._values(), now=now)
+
+    def _values(self) -> Mapping[str, tuple[str, ...]]:
+        if self._known is None:
+            reading = self.stage.state.trackers.current
+            hosts = None if reading is None else reading.hosts
+            library = self._library.values()
+            self._known = known_values(library, hosts)
+        return self._known
+
+    def _count(self, token: str) -> int | None:
+        query = self._parse(token)
+        if query.needs_trackers and self.stage.state.trackers.current is None:
+            return None
+        return len(self.stage.controller.torrents_matching(query))
+
+    def _suggestions(self) -> tuple[Suggestion, ...]:
+        if self._suggested is None:
+            self._suggested = suggestions(
+                self._text, self._values(), self._count
+            )
+        return self._suggested
 
     def _keep_to_one_instance(self, listed: bool) -> None:
         """A selection never follows to another instance, not even one
@@ -220,11 +281,13 @@ class TorrentsPage(Page):
 
     def _arrange(self) -> None:
         found = self.stage.state.visible
+        keeps = self._matching
         torrents = arranged(
             [
                 torrent
                 for torrent in (found.matched if found else ())
                 if self._views[torrent.hash][self._view]
+                and (keeps is None or torrent.hash in keeps)
             ],
             self.order,
             reverse=self.reverse,
@@ -245,7 +308,7 @@ class TorrentsPage(Page):
 
     def open_on(self, key: str) -> None:
         self._view = 0
-        self._search("")
+        self.search("", pause=0)
         if self._views.get(key, (False,))[-1]:
             self._show_view(VIEWS.index("Needs you"))
         if key in self._torrents:
@@ -256,7 +319,36 @@ class TorrentsPage(Page):
         self._listing.reset()
         self._arrange()
 
-    def _search(self, text: str, *, pause: float = 0.0) -> None:
+    @property
+    def text(self) -> str:
+        """What the search holds, words and filters."""
+        return self._text
+
+    @property
+    def found(self) -> int:
+        return len(self._torrents)
+
+    @property
+    def held(self) -> int:
+        return len(self._library)
+
+    @property
+    def notice(self) -> str:
+        """What the search does not do, empty when it does all it says."""
+        if self._query.ignored:
+            return visible(f"! Not understood: {' '.join(self._query.ignored)}")
+        if self._query.needs_trackers and self._trackers is None:
+            return "! Trackers not read yet"
+        return ""
+
+    def values(self, key: str) -> Sequence[str]:
+        return self._values().get(key, ())
+
+    def search(self, text: str, *, pause: float | None = None) -> None:
+        """Replace the text. A large library waits for the typing to
+        pause, unless `pause` says otherwise."""
+        if pause is None:
+            pause = _PAUSE if len(self._views) >= _LARGE else 0.0
         self._text = text[:_LONGEST_SEARCH]
         self._search_at = self.stage.now + pause
         self.advance(0)
@@ -303,16 +395,14 @@ class TorrentsPage(Page):
             )
         fade_end(frame, listing, _TOP, large)
         draw_position(frame, listing, frame.height - 8, large)
-        if (self._text or self._view) and self._torrents:
-            if not self.selected and not narrow:
-                self._draw_select_all(frame, frame.height - 8)
+        self._draw_left_out(frame, frame.height - 8, narrow)
         y = frame.height - 7
         if self.selected:
             self._draw_selection(frame, y)
             y += 1
         if current is None:
             self._draw_nothing(frame)
-            return zones
+            return zones + self._draw_suggestions(frame)
         torrent = self._torrents[current]
         self._draw_details(frame, y, torrent, large)
         if narrow:
@@ -323,12 +413,21 @@ class TorrentsPage(Page):
             draw_detail(
                 frame, large + 1, torrent, detail, trail, self.stage.now
             )
-        return zones
+        return zones + self._draw_suggestions(frame)
 
-    def _draw_select_all(self, frame: Frame, y: int) -> None:
-        x = frame.write(3, y, " ctrl a ", frame.palette.text, bold=True)
-        said = f"Select These {counted(len(self._torrents))} "
-        frame.write(x, y, said, frame.palette.faint)
+    def _draw_left_out(self, frame: Frame, y: int, narrow: bool) -> None:
+        """What the search does not do, else what to do with what it
+        keeps."""
+        palette, said = frame.palette, self.notice
+        if said:
+            said = clipped(said, frame.width // 2)
+            frame.write(3, y, f" {said} ", palette.warning)
+            return
+        filtered = (self._text or self._view) and self._torrents
+        if filtered and not self.selected and not narrow:
+            x = frame.write(3, y, " ctrl a ", palette.text, bold=True)
+            said = f"Select These {counted(len(self._torrents))} "
+            frame.write(x, y, said, palette.faint)
 
     def _draw_selection(self, frame: Frame, y: int) -> None:
         """What an action would touch, shown or not."""
@@ -347,7 +446,16 @@ class TorrentsPage(Page):
         if not self._counts[0]:
             frame.write(3, _TOP + 2, "No torrent yet", palette.soft)
             return
-        frame.write(3, _TOP + 2, "Nothing matches", palette.soft)
+        x = frame.write(3, _TOP + 2, "Nothing matches.", palette.soft)
+        if self._closest is None:
+            library = self._library.values()
+            self._closest = closest_word(self._query.words, library)
+        if self._closest:
+            x = frame.write(x + 1, _TOP + 2, "Did you mean", palette.faint)
+            frame.write(x + 1, _TOP + 2, f"{visible(self._closest)}?")
+        if self._text or self._view:
+            said = "esc shows them all again"
+            frame.write(3, _TOP + 4, said, palette.faint)
 
     def _draw_titles(
         self, frame: Frame, columns: _Columns, narrow: bool
@@ -554,45 +662,91 @@ class TorrentsPage(Page):
         zones = [Zone(x, y, x + _SEARCH_WIDTH, y + 1, self._start_typing)]
         if not active:
             end = frame.write(x + 3, y, "Search", palette.faint)
-            start = end + 5
-            frame.write(start, y, "s", bold=True)
-            end = frame.write(start + 2, y, "Sort", palette.faint)
-            zones.append(Zone(start, y, end, y + 1, self._open_orders))
+            for key, name, press in (
+                ("f", "Filters", self._open_filters),
+                ("s", "Sort", self._open_orders),
+            ):
+                start = end + 5
+                frame.write(start, y, key, bold=True)
+                end = frame.write(start + 2, y, name, palette.faint)
+                zones.append(Zone(start, y, end, y + 1, press))
             return zones
         found = counted(len(self._listing.keys))
         room = _SEARCH_WIDTH - 6 - width_of(found)
-        end = frame.write(x + 3, y, tail_of(typed(text), room))
+        end = x + 3
+        # A filter stands apart from a word: its key is told more quietly.
+        for part in re.split("( +)", tail_of(typed(text), room)):
+            key, colon, value = part.partition(":")
+            if colon:
+                end = frame.write(end, y, key + colon, palette.soft)
+            end = frame.write(end, y, value if colon else part)
         if self.typing:
             frame.write(end, y, "▏")
         ink = palette.soft if self.typing else palette.faint
         frame.write_right(x + _SEARCH_WIDTH - 1, y, found, ink)
         return zones
 
+    def _draw_suggestions(self, frame: Frame) -> list[Zone]:
+        found = self._suggestions() if self.typing else ()
+        if not found:
+            return []
+        palette = frame.palette
+        x, y = frame.width - 2 - _SEARCH_WIDTH, 3
+        draw_box(frame, x, y, _SEARCH_WIDTH, len(found), palette.border)
+        zones = []
+        for number, one in enumerate(found):
+            row, here = y + 1 + number, number == 0
+            if here:
+                highlight(frame, x + 1, row, _SEARCH_WIDTH - 2)
+            ink = palette.text if here else palette.soft
+            said = clipped(visible(one.shown), _SEARCH_WIDTH // 2)
+            frame.write(x + 3, row, said, ink, bold=here)
+            ink = palette.soft if here else palette.faint
+            note = clipped(visible(one.note), _SEARCH_WIDTH // 2 - 6)
+            frame.write_right(x + _SEARCH_WIDTH - 3, row, note, ink)
+            press = partial(self._complete, one)
+            zones.append(Zone(x, row, x + _SEARCH_WIDTH, row + 1, press))
+        return zones
+
+    def _complete(self, suggestion: Suggestion) -> None:
+        self.search(suggestion.completed, pause=0)
+
     def _start_typing(self) -> None:
         self.typing = True
+        self._suggested = None
+
+    def _open_filters(self) -> None:
+        self.typing = False
+        self.stage.show(FiltersWindow(self.stage, self))
 
     def leave(self) -> None:
         self.typing = False
 
     def _type(self, key: str) -> None:
-        pause = _PAUSE if len(self._views) >= _LARGE else 0.0
         if key == "enter":
             self.typing = False
         elif key == "escape":
             self.typing = False
-            self._search("")
+            self.search("", pause=0)
+        elif key == "tab":
+            if self._search_at < float("inf"):
+                # What is offered must be about the text as it stands.
+                self.search(self._text, pause=0)
+            found = self._suggestions()
+            if found:
+                self._complete(found[0])
         elif key == "backspace":
-            self._search(self._text[:-1], pause=pause)
+            self.search(self._text[:-1])
         elif key == "space":
-            self._search(f"{self._text} ", pause=pause)
+            self.search(f"{self._text} ")
         elif len(key) == 1:
-            self._search(self._text + key, pause=pause)
+            self.search(self._text + key)
         else:
             self._listing.press_key(key)
 
     def paste(self, text: str) -> None:
         line = text.strip().partition("\n")[0]
-        self._search(self._text + line)
+        self.search(self._text + line, pause=0)
 
     # -- keys ----------------------------------------------------------------
 
@@ -601,8 +755,10 @@ class TorrentsPage(Page):
 
     def hints(self) -> Sequence[Hint | None]:
         if self.typing:
+            complete = [Hint("tab", "Complete")] if self._suggestions() else []
             return (
                 Hint("↑↓", "Move"),
+                *complete,
                 Hint("enter", "Keep"),
                 Hint("esc", "Clear"),
             )
@@ -661,6 +817,8 @@ class TorrentsPage(Page):
             self._start_typing()
         elif key == "s":
             self._open_orders()
+        elif key == "f":
+            self._open_filters()
         elif key == "space":
             self._select()
         elif key == "ctrl+a":
@@ -675,16 +833,21 @@ class TorrentsPage(Page):
             self.advance(0)
         elif key == "h":
             self._copy_hashes()
-        elif key == "escape" and self.opened:
-            self.opened, self._detail = False, None
-        elif key == "escape" and self.selected:
-            self.selected.clear()
         elif key == "escape":
-            self._view = 0
-            self._search("")
+            self._step_back()
         else:
             return self._listing.press_key(key)
         return True
+
+    def _step_back(self) -> None:
+        """One thing at a time: the detail, the selection, what hides."""
+        if self.opened:
+            self.opened, self._detail = False, None
+        elif self.selected:
+            self.selected.clear()
+        else:
+            self._view = 0
+            self.search("", pause=0)
 
     def aimed(self) -> tuple[str, ...]:
         """What an action is about: the selection, in the order of the

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from qbit_core.features.history import library_reading
@@ -86,6 +86,10 @@ class TrackerReading:
     #: Whether each tracker host answers. A `False` is kept only when every
     #: torrent was read: one left unread may have had a reply.
     answers: Mapping[str, bool]
+    #: Torrents whose every tracker is one that does not answer.
+    silent: frozenset[str] = frozenset()
+    #: The hosts of each torrent whose trackers were all read.
+    hosts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def partial(self) -> bool:
@@ -109,16 +113,29 @@ def read_trackers(
     listed = library_reading(reads.with_trackers(), at=report.generated_at)
     hosts = {host for each in listed.torrents or () for host in each.trackers}
     partial = bool(report.unread_torrents or report.collection_errors)
+    answers = {
+        tracker.identity: tracker.answering
+        for tracker in report.trackers
+        if tracker.answering is not None
+        and tracker.identity in hosts
+        and (tracker.answering or not partial)
+    }
+    complete = {
+        each.hash: each.trackers
+        for each in listed.torrents or ()
+        if each.every_tracker
+    }
     return TrackerReading(
         report=report,
         unregistered=listed.unregistered or frozenset(),
-        answers={
-            tracker.identity: tracker.answering
-            for tracker in report.trackers
-            if tracker.answering is not None
-            and tracker.identity in hosts
-            and (tracker.answering or not partial)
-        },
+        answers=answers,
+        silent=frozenset(
+            key
+            for key, announced in complete.items()
+            if announced
+            and all(answers.get(host) is False for host in announced)
+        ),
+        hosts=complete,
     )
 
 
