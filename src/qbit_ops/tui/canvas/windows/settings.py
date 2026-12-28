@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import NamedTuple
 
@@ -13,7 +14,11 @@ from qbit_ops.tui.canvas.sheet import (
     SwitchField,
 )
 from qbit_ops.tui.canvas.stage import Stage
-from qbit_ops.tui_preferences import TuiPreferences, save_tui_preferences
+from qbit_ops.tui_preferences import (
+    TuiPreferences,
+    misread_history_choices,
+    save_tui_preferences,
+)
 
 _INTERVALS = (1.0, 2.0, 5.0, 10.0)
 _KEEP = {
@@ -22,6 +27,9 @@ _KEEP = {
     "1year": "1 Year",
     "3years": "3 Years",
 }
+#: A setting written but not understood: shown until another is chosen,
+#: and never written.
+_UNREAD = "unread"
 
 
 class _Values(NamedTuple):
@@ -43,8 +51,12 @@ class SettingsWindow(SheetWindow):
             "Refresh Every", [f"{each:g} s" for each in self._seconds]
         )
         self._refresh.chosen = self._seconds.index(stage.interval)
-        self._keep = ChoiceField("Keep History", tuple(_KEEP.values()))
-        self._keep.chosen = list(_KEEP).index(chosen_keep_history())
+        self._keeps, keep = dict(_KEEP), chosen_keep_history()
+        if "keep_history" in misread_history_choices():
+            # Nothing is dropped by age until a choice is made.
+            keep, self._keeps[_UNREAD] = _UNREAD, "No Age Limit"
+        self._keep = ChoiceField("Keep History", tuple(self._keeps.values()))
+        self._keep.chosen = list(self._keeps).index(keep)
         self._peers = SwitchField("Peers by Country", on=stage.peers_by_country)
         super().__init__(stage, [(self._refresh, self._keep, self._peers)])
         self._before = self._values()
@@ -61,7 +73,7 @@ class SettingsWindow(SheetWindow):
         warning = self.stage.palette.warning
         if self._failed:
             return (("Not changed: the settings cannot be written.", warning),)
-        days = [KEEP_HISTORY_DAYS[keep] for keep in _KEEP]
+        days = [KEEP_HISTORY_DAYS.get(keep, math.inf) for keep in self._keeps]
         chosen, before = days[self._keep.chosen], days[self._before.keep]
         # From "Off", what an earlier choice recorded may still be there.
         if 0 < chosen < (before or max(days)):
@@ -74,7 +86,7 @@ class SettingsWindow(SheetWindow):
             stage.close()
             return
         seconds = self._seconds[values.refresh]
-        keep = list(_KEEP)[values.keep]
+        keep = list(self._keeps)[values.keep]
         # Only what changed is written. A fraction of a second comes from
         # the command line, and is not kept.
         kept = values.refresh != before.refresh and seconds.is_integer()
@@ -94,6 +106,8 @@ class SettingsWindow(SheetWindow):
         if values.keep != before.keep:
             stage.choose_history(keep != "off")
         stage.peers_by_country = values.peers
+        if not values.peers:
+            stage.forget_peers()
         stage.close()
 
     def _values(self) -> _Values:

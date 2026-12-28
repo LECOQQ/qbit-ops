@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -278,6 +279,40 @@ def test_a_shorter_history_is_warned_about(
     assert bool(shell.stage.window.notes()) is warned
 
 
+def _unread_history_shell() -> Shell:
+    path = tui_preferences_path()
+    path.parent.mkdir(parents=True)
+    path.write_text('{"keep_history": "2 years"}')
+    shell, _, _ = _listening_shell()
+    _press(shell, ", down")
+    return shell
+
+
+def test_an_unread_history_setting_is_not_shown_as_one_year() -> None:
+    shell = _unread_history_shell()
+    assert isinstance(shell.stage.window, SettingsWindow)
+
+    # Nothing is dropped by age: no choice that would do so is shown.
+    assert "‹ No Age Limit ›" in screen(shell)
+    assert not shell.stage.window.notes()
+
+    shell.press_key("left")
+    assert "‹ 3 Years ›" in screen(shell)
+    assert shell.stage.window.notes()
+
+    shell.press_key("enter")
+    assert load_tui_preferences().keep_history == "3years"
+
+
+def test_an_unread_history_setting_is_left_as_written() -> None:
+    shell = _unread_history_shell()
+
+    _press(shell, "down space enter")
+
+    assert shell.stage.window is None
+    assert '"2 years"' in tui_preferences_path().read_text()
+
+
 def test_turning_the_history_off_erases_nothing() -> None:
     controller = shell_on(library_client()).stage.controller
     controller.history_job(controller.collect_refresh())()
@@ -321,6 +356,89 @@ def test_peers_by_country_off_shows_no_country() -> None:
     save_tui_preferences(TuiPreferences(peers_by_country=False))
 
     assert not countries(shell_on(library_client()))
+
+
+_SWITCH_PEERS = ", down down space enter"
+
+
+def test_peers_switched_off_and_on_again_show_no_old_count() -> None:
+    shell = shell_on(library_client())
+    assert " countries" in screen(shell)
+
+    _press(shell, f"{_SWITCH_PEERS} {_SWITCH_PEERS}")
+    wait(shell, 6)
+
+    assert shell.stage.peers_by_country is True
+    assert shell.stage.state.peer_traffic is None
+    assert " countries" not in screen(shell)
+
+
+def test_the_overview_says_the_countries_are_off() -> None:
+    shell = shell_on(library_client())
+    assert "↑↓" in screen(shell)
+    shell.press_key("down")
+
+    _press(shell, _SWITCH_PEERS)
+    wait(shell, 1)
+
+    shown = screen(shell, 120, 36)
+    # Where the count of countries was.
+    assert "off" in shown.split("\n")[17]
+    assert "↑↓" not in shown and "enter" not in shown
+    # A line of the right column can still be chosen.
+    shell.press_key("tab")
+    assert "↑↓" in screen(shell)
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["read", "refused"])
+async def test_a_peer_read_under_way_is_dropped_once_they_are_off(
+    fails: bool,
+) -> None:
+    client = library_client()
+    read = client.sync_torrent_peers
+    asked: list[str] = []
+    answer = threading.Event()
+
+    def slow(torrent_hash: str, rid: str | int = 0) -> dict[str, Any]:
+        asked.append(torrent_hash)
+        answer.wait(5)
+        if fails:
+            raise ConnectionError("refused")
+        return read(torrent_hash, rid)
+
+    client.sync_torrent_peers = slow  # type: ignore[method-assign]
+    canvas = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=60.0
+    )
+    async with canvas.run_test(size=(120, 36)) as pilot:
+        await _until(pilot, lambda: bool(asked))
+        await pilot.press("comma", "down", "down", "space", "enter")
+        answer.set()
+        await canvas.workers.wait_for_complete()
+        await pilot.pause()
+
+        state = canvas.controller.state
+        assert (state.peer_traffic, state.peers_unread) == (None, False)
+        # Three torrents had peers to ask: the two left are not asked.
+        assert len(asked) == 1
+
+
+async def test_peers_switched_off_forget_every_instance() -> None:
+    first, second = library_client(), library_client()
+    canvas = CanvasApp(
+        client_factory=lambda: first,
+        host=HOST,
+        refresh_interval=60.0,
+        connect=lambda name: (lambda: second, HOST),
+    )
+    async with canvas.run_test(size=(120, 36)) as pilot:
+        former = canvas.controller
+        await _until(pilot, lambda: former.state.peer_traffic is not None)
+        canvas.show_instance("other")
+
+        await pilot.press("comma", "down", "down", "space", "enter")
+
+        assert former.state.peer_traffic is None
 
 
 @pytest.mark.parametrize(
