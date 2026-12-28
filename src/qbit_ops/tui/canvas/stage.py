@@ -74,6 +74,13 @@ class Stage:
     """Read the library again, without waiting for the next time."""
     leaving: Callable[[], bool] = lambda: False
     """Whether the TUI is closing: what has not started must not."""
+    interval: float = 5.0
+    """Seconds between two reads of the library."""
+    retime: Callable[[float], None] = lambda seconds: None
+    choose_history: Callable[[bool], None] = lambda recording: None
+    """Record the history from now on, or stop."""
+    peers_by_country: bool = True
+    """Whether the peers of the active torrents are read."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property
