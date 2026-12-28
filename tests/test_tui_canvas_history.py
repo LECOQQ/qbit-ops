@@ -342,17 +342,60 @@ def test_a_silence_that_ended_is_one_fact_told_where_it_began() -> None:
     assert len(_facts(_events())) == 2
 
 
-def test_a_silence_still_going_says_so() -> None:
+def _still_silent(heard: int | None) -> RecordedHistory:
+    """A tracker silent since 10:00 today, last heard answering at `heard`."""
     history = RecordedHistory(events=[_silent(0, "tracker.example")])
     silence = Silence(since=_at(0, 10), last=_at(0, 11))
     history.state = RecorderState(
-        seen_at=_at(0, 11), silent_trackers={"tracker.example": silence}
+        seen_at=_at(0, 11),
+        silent_trackers={"tracker.example": silence},
+        answered={} if heard is None else {"tracker.example": heard},
+    )
+    return history
+
+
+def test_a_silence_still_going_says_so() -> None:
+    [fact] = _facts(_still_silent(_at(0, 9, 58)))
+
+    assert fact.text == "tracker.example stopped answering"
+    assert fact.phrase == "It still does not answer."
+    assert "Lasting" in dict(fact.figures)
+
+
+@pytest.mark.parametrize(
+    "heard", [None, _at(0, 8)], ids=["never heard", "heard before a gap"]
+)
+def test_a_silence_whose_start_was_not_seen_has_no_length(
+    heard: int | None,
+) -> None:
+    shell = _shell(_still_silent(heard))
+
+    frame = shell.draw(120, 36)
+
+    fact = _page(shell)._current
+    assert fact is not None
+    assert "Lasting" not in dict(fact.figures)
+    assert fact.phrase and fact.phrase != "It still does not answer."
+    # Still a problem of now, and coloured as one.
+    ((row, column),) = [
+        (row, line.index(fact.phrase[:12]))
+        for row, line in zip(frame.rows, frame.text().split("\n"), strict=True)
+        if fact.phrase[:12] in line
+    ]
+    assert row[column].ink == frame.palette.warning
+
+
+def test_a_silence_of_qbittorrent_still_going_says_how_long() -> None:
+    history = RecordedHistory(
+        events=[HistoryEvent(at=_at(0, 10), kind="instance_silent")]
+    )
+    history.state = RecorderState(
+        seen_at=_at(0, 11), silence=Silence(since=_at(0, 10), last=_at(0, 11))
     )
 
     [fact] = _facts(history)
 
-    assert fact.text == "tracker.example stopped answering"
-    assert fact.phrase == "It still does not answer."
+    assert "Lasting" in dict(fact.figures)
 
 
 def test_arrivals_of_a_day_take_one_line_in_the_first_view_only() -> None:
