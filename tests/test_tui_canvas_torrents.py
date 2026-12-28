@@ -61,16 +61,22 @@ def _page(shell: Shell) -> TorrentsPage:
     return shell.page
 
 
-def _listed(shell: Shell, mark: str = "[ ▎]") -> list[int]:
+def _listed(shell: Shell, edge: str = "[ ▎]", mark: str = "[ ●]") -> list[int]:
     """The torrents on screen, from top to bottom."""
     rows = "\n".join(screen(shell).split("\n")[5:27])
-    found = re.findall(rf"^{mark}  example-(\d+)\.iso", rows, re.MULTILINE)
+    pattern = rf"^{edge}{mark} example-(\d+)\.iso"
+    found = re.findall(pattern, rows, re.MULTILINE)
     return [int(number) for number in found]
 
 
 def _under_cursor(shell: Shell) -> int:
     (number,) = _listed(shell, "▎")
     return number
+
+
+def _marked(shell: Shell) -> list[int]:
+    """The torrents on screen that wear the mark of the selection."""
+    return _listed(shell, mark="●")
 
 
 def _type(shell: Shell, keys: str) -> None:
@@ -422,6 +428,115 @@ def test_a_torrent_that_arrives_is_searched_too(
     shell.press_key("backspace")
 
     assert _listed(shell) == [8]
+
+
+# -- selection ---------------------------------------------------------------
+
+
+def test_space_selects_then_moves_on(shell: Shell) -> None:
+    shell.press_key("space")
+    shell.press_key("space")
+
+    assert _marked(shell) == [6, 5]
+    assert _under_cursor(shell) == 4
+
+    shell.press_key("up")
+    shell.press_key("space")
+    assert _marked(shell) == [6]
+
+
+def test_what_a_search_hides_stays_selected_and_is_counted(
+    shell: Shell,
+) -> None:
+    shell.press_key("space")
+    shell.press_key("space")
+
+    _type(shell, "/example-6")
+    shell.press_key("enter")
+
+    assert _marked(shell) == [6]
+    assert "2 selected (1 not shown)" in screen(shell)
+
+    shell.press_key("/")
+    shell.press_key("escape")
+    assert _marked(shell) == [6, 5]
+    assert "not shown" not in screen(shell)
+
+
+def test_select_all_takes_what_is_shown_and_leaves_what_is_hidden(
+    shell: Shell,
+) -> None:
+    shell.press_key("space")
+    for _ in range(VIEWS.index("Stopped")):
+        shell.press_key("tab")
+
+    shell.press_key("ctrl+a")
+    assert _marked(shell) == [1]
+    assert "2 selected (1 not shown)" in screen(shell)
+
+    shell.press_key("ctrl+a")
+    assert _marked(shell) == []
+    assert "1 selected (1 not shown)" in screen(shell)
+
+    shell.press_key("ctrl+d")
+    assert _page(shell).selected == set()
+
+
+def test_a_filtered_list_offers_to_select_what_it_shows(shell: Shell) -> None:
+    assert "ctrl a" not in screen(shell)
+
+    shell.press_key("tab")
+
+    assert "Select These 3" in screen(shell)
+
+
+def test_escape_drops_the_selection_before_the_view(shell: Shell) -> None:
+    shell.press_key("tab")
+    shell.press_key("space")
+
+    shell.press_key("escape")
+    assert _page(shell).selected == set()
+    assert _listed(shell) == [6, 5, 4]
+
+    shell.press_key("escape")
+    assert _listed(shell) == [6, 5, 4, 7, 3, 2, 1]
+
+
+def test_a_torrent_that_leaves_the_library_leaves_the_selection(
+    shell: Shell, client: FakeQbitClient
+) -> None:
+    shell.press_key("space")
+    shell.press_key("space")
+    assert shell.stage.notice is None
+
+    client.torrents.pop(5)
+    read_again(shell)
+    wait(shell, 1)
+
+    assert "1 selected" in screen(shell)
+    assert shell.stage.notice is not None
+    assert not shell.stage.notice.good
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_selection_does_not_follow_to_another_instance(
+    shell: Shell, before: bool
+) -> None:
+    """The other instance holds the very same torrents here."""
+    if before:
+        shell.press_key("space")
+    shell.stage.controller.reset_connection("elsewhere")
+    wait(shell, 1)
+    if not before:
+        shell.press_key("space")
+    else:
+        assert _page(shell).selected == set()
+
+    read_again(shell)
+    wait(shell, 1)
+
+    assert _page(shell).selected == set()
+    assert "selected" not in screen(shell)
 
 
 # -- what is said of a torrent -----------------------------------------------

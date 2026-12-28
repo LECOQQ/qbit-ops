@@ -115,6 +115,9 @@ class TorrentsPage(Page):
         ("Next View", "tab"),
         ("Previous View", "shift tab"),
         ("Search", "/"),
+        ("Select", "space"),
+        ("Select All Shown", "ctrl a"),
+        ("Select None", "ctrl d"),
         ("Show Them All Again", "esc"),
     )
 
@@ -131,14 +134,24 @@ class TorrentsPage(Page):
         self._trails = Trails()
         self._text = ""
         self._search_at = float("inf")
+        #: What an action would touch. A filter hides a selected torrent,
+        #: it never drops it: the count says how many are not shown.
+        self.selected: set[str] = set()
+        self._library: dict[str, TorrentSnapshot] = {}
+        self._listed_of = 0
+        self._selected_of: tuple[int, int] | None = None
 
     # -- the list ------------------------------------------------------------
 
     def advance(self, dt: float) -> None:
         status = self.stage.state.status
-        if status is not None and status is not self._status:
+        new = status is not None and status is not self._status
+        self._keep_to_one_instance(new)
+        if new:
             self._status = status
             library = self.stage.controller.library
+            self._library = {one.hash: one for one in library}
+            self._forget_gone()
             self._trails.record(library)
             self._views = {one.hash: views_of(one) for one in library}
             self._counts = [
@@ -151,6 +164,24 @@ class TorrentsPage(Page):
             self.stage.controller.set_search(self._text.strip())
             self._listing.reset()
             self._arrange()
+
+    def _keep_to_one_instance(self, listed: bool) -> None:
+        """A selection never follows to another instance, not even one
+        that holds the same torrents."""
+        generation = self.stage.controller.connection_generation
+        if listed:
+            self._listed_of = generation
+        if (generation, self._listed_of) != self._selected_of:
+            self._selected_of = (generation, self._listed_of)
+            self.selected.clear()
+
+    def _forget_gone(self) -> None:
+        gone = self.selected - self._library.keys()
+        if gone:
+            self.selected -= gone
+            self.stage.warn(
+                f"{counted(len(gone))} selected, now gone from the library"
+            )
 
     def pace(self) -> float:
         waits = self._search_at < float("inf")
@@ -220,6 +251,8 @@ class TorrentsPage(Page):
             if here:
                 draw_cursor(frame, y, frame.width)
             self._draw_torrent(frame, columns, y, torrent, here, words)
+            if torrent.hash in self.selected:
+                frame.write(1, y, "●", frame.palette.text, bold=True)
             zones.append(
                 Zone(
                     0,
@@ -231,11 +264,28 @@ class TorrentsPage(Page):
             )
         fade_end(frame, listing, _TOP, frame.width)
         draw_position(frame, listing, frame.height - 8, frame.width)
+        self._draw_selection(frame, frame.height - 8)
         if listing.current is None:
             self._draw_nothing(frame)
         else:
             self._draw_details(frame, self._torrents[listing.current])
         return zones
+
+    def _draw_selection(self, frame: Frame, y: int) -> None:
+        """On the line under the list: what is selected, shown or not."""
+        palette = frame.palette
+        if self.selected:
+            hidden = sum(key not in self._torrents for key in self.selected)
+            said = f"{counted(len(self.selected))} selected"
+            if hidden:
+                said += f" ({counted(hidden)} not shown)"
+            size = sum(max(0, self._library[key].size) for key in self.selected)
+            x = frame.write(3, y, f" ● {said} ", palette.text, bold=True)
+            frame.write(x, y, f" {rounded(format_bytes(size))} ", palette.soft)
+        elif (self._text or self._view) and self._torrents:
+            x = frame.write(3, y, " ctrl a ", palette.text, bold=True)
+            said = f"Select These {counted(len(self._torrents))} "
+            frame.write(x, y, said, palette.faint)
 
     def _draw_nothing(self, frame: Frame) -> None:
         palette = frame.palette
@@ -482,13 +532,16 @@ class TorrentsPage(Page):
                 Hint("enter", "Keep"),
                 Hint("esc", "Clear"),
             )
-        away = self._text or self._view
+        away = [Hint("esc", "Back")] if self._text or self._view else []
+        if self.selected:
+            away = [Hint("esc", "Deselect")]
         return (
             Hint("↑↓", "Move"),
             Hint("←→", "Sort"),
             Hint(BOTH_TABS, "View"),
-            *([Hint("esc", "Back")] if away else ()),
+            *away,
             None,
+            Hint("space", "Select"),
             Hint("/", "Search"),
             Hint("s", "Every Order"),
             Hint("+", "Add"),
@@ -508,12 +561,32 @@ class TorrentsPage(Page):
             self._start_typing()
         elif key == "s":
             self._open_orders()
+        elif key == "space":
+            self._select()
+        elif key == "ctrl+a":
+            self._select_all_shown()
+        elif key == "ctrl+d":
+            self.selected.clear()
+        elif key == "escape" and self.selected:
+            self.selected.clear()
         elif key == "escape":
             self._view = 0
             self._search("")
         else:
             return self._listing.press_key(key)
         return True
+
+    def _select(self) -> None:
+        """The torrent under the cursor, then on to the next one."""
+        if self._listing.current is not None:
+            self.selected ^= {self._listing.current}
+            self._listing.press_key("down")
+
+    def _select_all_shown(self) -> None:
+        if self.selected.issuperset(self._torrents):
+            self.selected.difference_update(self._torrents)
+        else:
+            self.selected.update(self._torrents)
 
     def _sort_by_neighbour(self, step: int) -> None:
         field = self.order.field
