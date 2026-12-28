@@ -149,7 +149,7 @@ class CanvasApp(SafeTraceApp):
         self._may_send = threading.Event()
         self._may_send.set()
         self.controller = TuiController(
-            client_factory=self._bounded(client_factory),
+            client_factory=self._bounded(client_factory, selected_instance()),
             host=host,
             # A session started on one connection: the default name, once
             # its file lists instances.
@@ -267,16 +267,22 @@ class CanvasApp(SafeTraceApp):
         if controller is None:
             factory, host = self._connect(name)
             controller = TuiController(
-                client_factory=self._bounded(factory), host=host, name=name
+                client_factory=self._bounded(factory, name),
+                host=host,
+                name=name,
             )
             self._controllers[name] = controller
         return controller
 
-    def _bounded(self, factory: Callable[[], Any]) -> Callable[[], Any]:
-        """`factory`, whose client sends nothing while a connection is tried,
-        and gives up a sign-in nobody answers."""
+    def _bounded(
+        self, factory: Callable[[], Any], name: str | None
+    ) -> Callable[[], Any]:
+        """`factory`, whose client sends nothing while a connection is tried.
+        A sign-in nobody answers is given up early, unless `name` is the
+        instance on screen: that one keeps the usual wait."""
 
         def connect() -> Any:
+            limit = math.inf if name == self.instance else SIGN_IN_SECONDS
             deadline = math.inf
             signed_in = False
 
@@ -287,14 +293,15 @@ class CanvasApp(SafeTraceApp):
                 now = time.monotonic()
                 if deadline == math.inf:
                     # From the first request: a password command came before.
-                    deadline = now + 2 * SIGN_IN_SECONDS
+                    deadline = now + 2 * limit
                 else:
                     deadline += now - held
                 return signed_in or now < deadline
 
             try:
                 with bounded_clients(
-                    send_while=wanted, sign_in_timeout=SIGN_IN_SECONDS
+                    send_while=wanted,
+                    sign_in_timeout=None if limit == math.inf else limit,
                 ):
                     client = factory()
             except QbitConnectionError:
