@@ -208,12 +208,20 @@ class SheetWindow(Window):
         )
 
     def _draw_group(
-        self, frame: Frame, x: int, y: int, width: int, group: Sequence[Field]
+        self,
+        frame: Frame,
+        x: int,
+        y: int,
+        width: int,
+        group: Sequence[Field],
+        lines: int = 0,
     ) -> int:
+        """The fields of `group` in a box, of `lines` lines at least."""
         palette, alone = frame.palette, not group[0].label
         lit = alone and self.field is group[0] and not self.frozen
         edge = palette.text if lit else palette.line
-        draw_box(frame, x, y, width, len(group), edge)
+        rows = max(len(group), lines)
+        draw_box(frame, x, y, width, rows, edge)
         for row, field in enumerate(group, start=y + 1):
             here = field is self.field and not self.frozen
             if here and not alone:
@@ -221,7 +229,7 @@ class SheetWindow(Window):
             field.draw(frame, x + 3, row, width - 6, here=here)
             press = partial(self._press_field, field)
             self.zones.append(Zone(x, row, x + width, row + 1, press))
-        return y + len(group) + 2
+        return y + rows + 2
 
     def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
         width, notes = self.note_width, self.notes()
