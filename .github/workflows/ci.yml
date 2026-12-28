@@ -49,7 +49,7 @@ jobs:
           echo "verified=${verified}" | tee -a "${GITHUB_OUTPUT}"
 
   check:
-    name: Check CI (Python ${{ matrix.python-version }})
+    name: Check CI (Python ${{ matrix.python-version }}, ${{ matrix.part }})
     needs: verified
     if: ${{ !cancelled() && needs.verified.outputs.verified != 'true' }}
     runs-on: ubuntu-latest
@@ -68,6 +68,10 @@ jobs:
         # newest end of the short one. The ruleset requires only `Check`, so
         # the job names may change.
         python-version: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '["3.12", "3.13", "3.14", "3.15"]' || '["3.12", "3.15"]') }}
+        # `make ci` in three jobs side by side: the gates, then each half of
+        # the tests. The Windows job, about as long as a half, sets the pace:
+        # a third part would hold more runners for no time gained.
+        part: [gates, tests 1/2, tests 2/2]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -93,6 +97,7 @@ jobs:
       # The tests that run gitleaks skip without the binary. It is copied out
       # of the image the Makefile pins by digest, so the version has one pin.
       - name: Install gitleaks
+        if: ${{ matrix.part == 'gates' }}
         run: |
           set -euo pipefail
           image="zricethezav/gitleaks:$(sed -n 's/^GITLEAKS_VERSION := //p' Makefile)"
@@ -103,10 +108,18 @@ jobs:
           "${tools}/gitleaks" version
           echo "$tools" >> "$GITHUB_PATH"
 
-      - name: Run CI
-        run: make ci
+      - name: Run the gates
+        if: ${{ matrix.part == 'gates' }}
+        run: make ci-gates
+
+      - name: Run the tests
+        if: ${{ matrix.part != 'gates' }}
+        env:
+          PART: ${{ matrix.part }}
+        run: make ci-tests TEST_SLICE="${PART#tests }"
 
       - name: Show that the gitleaks tests ran
+        if: ${{ matrix.part == 'gates' }}
         run: |
           set -euo pipefail
           report="$(mktemp)"
