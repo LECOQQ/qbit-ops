@@ -1281,6 +1281,31 @@ def test_the_path_typed_shows_only_when_every_piece_is_known(
     assert _field(shell, "Address") == (shown or address)
 
 
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("delta.example:2710", None),
+        ("https:", None),
+        ("delta.example/announce", "delta.example/…"),
+        ("delta.example?UNMIST", "…"),
+        ("delta.example#UNMIST", "…"),
+        ("delta.example;UNMIST", "…"),
+        ("UNMIST@delta.example", "…"),
+    ],
+    ids=["port", "scheme", "path", "query", "fragment", "semicolon", "user"],
+)
+def test_an_address_without_a_scheme_shows_a_host_and_nothing_else(
+    address: str, shown: str | None
+) -> None:
+    shell = shell_with(client_of())
+    _ask(shell, "r")
+
+    for character in address:
+        shell.press_key(character)
+
+    assert _field(shell, "Address") == (shown or address)
+
+
 def test_no_key_in_the_host_shows_with_a_known_path() -> None:
     shell = shell_with(client_of())
     _ask(shell, "r")
