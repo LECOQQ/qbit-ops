@@ -9,10 +9,15 @@ from enum import Enum
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, plural
+from qbit_ops.tui.canvas.frame import clipped
+from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiState
 
 ARRIVALS_SHOWN = 2
+ATTENTION_SHOWN = 4
+#: Cells a line of "Needs you" has on the narrowest screen.
+_ATTENTION_WIDTH = 24
 
 
 class Severity(Enum):
@@ -77,7 +82,7 @@ def read_overview(
         received_bytes=instance.all_time_downloaded_bytes,
         ratio=instance.all_time_ratio,
         limited=instance.alternative_limits_enabled,
-        attention=_attention(library, instance),
+        attention=_attention(library, instance, state.trackers.current),
         arrivals=_arrivals(library),
         disks=_disks(instance),
     )
@@ -90,10 +95,14 @@ def _is_seeding(torrent: TorrentSnapshot) -> bool:
 
 
 def _attention(
-    library: Sequence[TorrentSnapshot], instance: InstanceStats
+    library: Sequence[TorrentSnapshot],
+    instance: InstanceStats,
+    trackers: TrackerReading | None,
 ) -> tuple[Attention, ...]:
-    """The most serious first. What is healthy is not listed."""
+    """The most serious first, as many as there is room for. What is
+    healthy, or not known, is not listed."""
     found = []
+    offline = instance.connection_status == "disconnected"
     failed = [torrent for torrent in library if torrent.has_error]
     if failed:
         missing = sum(1 for one in failed if one.state == "missingFiles")
@@ -104,6 +113,9 @@ def _attention(
             detail = "files are missing"
         title = f"{plural(len(failed), 'torrent')} failed"
         found.append(Attention(Severity.ERROR, title, detail))
+    # Offline, every tracker fails: that is already said.
+    if trackers is not None and not offline:
+        found += _silent_trackers(trackers)
     stalled = [torrent for torrent in library if torrent.state == "stalledDL"]
     if stalled:
         title = f"{plural(len(stalled), 'download')} stalled"
@@ -112,10 +124,42 @@ def _attention(
     if instance.connection_status == "firewalled":
         title, detail = "Nobody can reach you", "the port looks closed"
         found.append(Attention(Severity.WARNING, title, detail))
-    if instance.connection_status == "disconnected":
+    if trackers is not None:
+        found += _unregistered(library, trackers)
+    if offline:
         title, detail = "qBittorrent is offline", "it reaches no peer"
         found.insert(0, Attention(Severity.ERROR, title, detail))
-    return tuple(found)
+    return tuple(found[:ATTENTION_SHOWN])
+
+
+def _silent_trackers(trackers: TrackerReading) -> list[Attention]:
+    """The trackers whose announces fail and none got an answer. A refusal
+    and a timeout look alike before qBittorrent 5.2: "failing" is true of
+    both."""
+    silent = [host for host, answers in trackers.answers.items() if not answers]
+    if not silent:
+        return []
+    title = f"{plural(len(silent), 'tracker')} failing"
+    detail = "their announces fail"
+    if len(silent) == 1:
+        detail = clipped(visible(silent[0]), _ATTENTION_WIDTH)
+    return [Attention(Severity.ERROR, title, detail)]
+
+
+def _unregistered(
+    library: Sequence[TorrentSnapshot], trackers: TrackerReading
+) -> list[Attention]:
+    """The torrents still there that no tracker registers any more."""
+    count = sum(
+        1 for torrent in library if torrent.hash in trackers.unregistered
+    )
+    if not count:
+        return []
+    # With torrents left unread, there may be more.
+    more = "+" if trackers.partial else ""
+    title = f"{counted(count)}{more} unregistered"
+    them = "it" if count == 1 and not more else "them"
+    return [Attention(Severity.WARNING, title, f"no tracker knows {them}")]
 
 
 def _why_stalled(seeds: Sequence[int | None]) -> str:

@@ -119,6 +119,7 @@ class OverviewPage(Page):
         self._told_at: float | None = None
         self._chosen_at = 0.0
         self._status: StatusSnapshot | None = None
+        self._trackers: object = None
         self._data = OverviewData()
         self._order: list[str] = []
         self._line: int | None = None
@@ -131,8 +132,11 @@ class OverviewPage(Page):
     def advance(self, dt: float) -> None:
         self._age += dt
         state = self.stage.state
-        if state.status is not None and state.status is not self._status:
-            self._status = state.status
+        if state.status is not None and (
+            state.status is not self._status
+            or state.trackers is not self._trackers
+        ):
+            self._status, self._trackers = state.status, state.trackers
             self._data = read_overview(state, self.stage.controller.library)
             if self._told_at is None:
                 self._told_at = self._age
