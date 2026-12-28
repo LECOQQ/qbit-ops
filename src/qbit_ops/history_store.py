@@ -78,7 +78,7 @@ class HistoryWrite(StrEnum):
     STALE = "stale"
     #: The damaged file was set aside and a new one started.
     RESTARTED = "restarted"
-    DAMAGED = "damaged"
+    UNREADABLE = "unreadable"
     NEWER = "newer"
     UNWRITABLE = "unwritable"
 
@@ -258,10 +258,9 @@ def _apply(
             except HistoryFileError as error:
                 if error.reason == "newer":
                     return HistoryWrite.NEWER
-                aside = path.with_suffix(".damaged")
-                if error.reason != "damaged" or aside.exists():
-                    return HistoryWrite.DAMAGED
-                os.replace(path, aside)
+                if error.reason != "damaged":
+                    return HistoryWrite.UNREADABLE
+                os.replace(path, _aside(path))
                 history = RecordedHistory()
                 outcome = HistoryWrite.RESTARTED
             state = history.state
@@ -282,6 +281,14 @@ def _apply(
             return outcome
     except OSError:
         return HistoryWrite.UNWRITABLE
+
+
+def _aside(path: Path) -> Path:
+    """Where a damaged file goes: a free name, else the last one, so the
+    oldest are kept and recording goes on.
+    """
+    names = [path.with_suffix(f".damaged{n}") for n in ("", "-2", "-3")]
+    return next((name for name in names if not name.exists()), names[-1])
 
 
 @contextmanager
