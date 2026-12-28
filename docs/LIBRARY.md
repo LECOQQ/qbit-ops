@@ -26,6 +26,7 @@ underscore name, is internal.
 | `qbit_core.features.trackers` | inspect and export tracker usage (`inspect_tracker`, `export_tracker_state`), plan and apply tracker changes (`plan_tracker_*`, `apply_tracker_*`), redact announce URLs |
 | `qbit_core.features.status` | read a snapshot of the instance (`collect_status_snapshot`), watch it (`watch_status`), render it (`snapshot_to_json_dict`, `snapshot_to_csv_rows`) |
 | `qbit_core.features.explain` | explain the state of a torrent or a tracker (`explain_torrent_by_hash`, `explain_torrent`, `explain_tracker`) as findings with their evidence and `next_steps` |
+| `qbit_core.features.history` | turn two readings of a library into the amounts sent and received and dated events (`library_reading`, `advance`), keep them in memory (`RecordedHistory`, `record`) and report them (`report_history`, `history_report_to_dict`, `history_report_to_csv`); it keeps no file |
 | `qbit_core.qbit.protocols` | the narrow client protocols the functions above are typed against |
 
 `tests/test_qbit_core_public_surface.py` fails when a consumer imports a
