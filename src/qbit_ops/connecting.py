@@ -37,6 +37,7 @@ from qbit_core.qbit.client import create_qbit_client, failure_text
 from qbit_ops.config import (
     ConfigError,
     InstanceExistsError,
+    awaits_password_command,
     check_instance_list,
     check_instance_save,
     collect_masking_sources,
@@ -49,6 +50,7 @@ from qbit_ops.config import (
     plan_instance_save,
     settings_for_a_try,
     trusted_env_file,
+    with_password,
 )
 
 _ADDRESS = re.compile(r"https?://[^/\s]+")
@@ -96,6 +98,8 @@ class Tried:
     config: QbitConfig
     why: str = ""
     version: str = ""
+    #: The secret is the saved one: saving writes no connection line.
+    kept: bool = False
 
 
 @dataclass(frozen=True)
@@ -159,31 +163,32 @@ def current_connection(name: str) -> Current:
     return Current(config.host, config.username, bool(config.api_key))
 
 
-def _build(typed: Typed) -> QbitConfig:
-    """The settings to try. A secret left empty is the saved one, only for
-    the address and the user it was saved with: it is never sent elsewhere."""
-    password, api_key = typed.password, typed.api_key
-    secret = api_key if typed.with_key else password
-    if not secret.strip() and typed.previous is not None:
-        saved = load_instance_config(typed.previous)
-        same = saved.host.rstrip("/") == typed.address.strip().rstrip("/")
-        if same and typed.with_key:
-            api_key = saved.api_key
-        elif same and saved.username == typed.user.strip():
-            password = saved.password
-        if not (api_key if typed.with_key else password):
-            raise InvalidInputError(
-                f"Type the {'API key' if typed.with_key else 'password'} "
-                "again: the saved one is for the saved address and user."
-            )
-    if typed.with_key and not api_key.strip():
-        raise InvalidInputError("Type the API key.")
-    return build_connection_config(
-        host=typed.address,
-        username=typed.user,
-        password=password,
-        api_key=api_key if typed.with_key else "",
-    )
+def _build(typed: Typed) -> tuple[QbitConfig, bool]:
+    """The settings to try, and whether the saved secret is the one to use:
+    that of an edit whose field was left empty, sent nowhere but where it was
+    saved for, and written nowhere."""
+    secret = typed.api_key if typed.with_key else typed.password
+    if typed.previous is None or secret.strip():
+        if typed.with_key and not secret.strip():
+            raise InvalidInputError("Type the API key.")
+        config = build_connection_config(
+            host=typed.address,
+            username=typed.user,
+            password=typed.password,
+            api_key=typed.api_key if typed.with_key else "",
+        )
+        return config, False
+    saved = load_instance_config(typed.previous)
+    what = "API key" if typed.with_key else "password"
+    if typed.with_key != bool(saved.api_key):
+        raise InvalidInputError(f"Type the {what}: none is saved.")
+    same = saved.host.rstrip("/") == typed.address.strip().rstrip("/")
+    if not same or not (typed.with_key or saved.username == typed.user.strip()):
+        raise InvalidInputError(
+            f"Type the {what} again: the saved one is for the saved address "
+            "and user."
+        )
+    return saved, True
 
 
 class _GivenUp(Exception):
@@ -211,6 +216,20 @@ def _aside(work: Callable[[], object], going: Callable[[], bool]) -> None:
         raise failed[0]
 
 
+def _with_command_password(
+    config: QbitConfig, wanted: Callable[[], bool]
+) -> QbitConfig:
+    """`config` with the password its command gives, when it has one, waited
+    for only while `wanted`."""
+    if not awaits_password_command(config):
+        return config
+    # Asked for by the user: a command that failed runs again.
+    forget_failed_password_commands()
+    given: list[QbitConfig] = []
+    _aside(lambda: given.append(with_password(config)), wanted)
+    return given[0]
+
+
 def try_typed(
     typed: Typed,
     hold: Callable[[Callable[[], bool]], AbstractContextManager[object]],
@@ -226,7 +245,7 @@ def try_typed(
     """
     if typed.name is not None and typed.name != typed.previous:
         check_instance_save(typed.name, replacing=False)
-    config = _build(typed)
+    config, kept = _build(typed)
     name = typed.previous or typed.name or "default"
     exported = contradicting_host_variable(name, config.host)
     if exported:
@@ -234,6 +253,10 @@ def try_typed(
             f"{exported} is exported by this shell and names another "
             "instance. Unset it, then start qbit-ops again."
         )
+    try:
+        config = _with_command_password(config, wanted)
+    except _GivenUp:
+        return Tried(Outcome.UNANSWERED, config)
     caught: list[Exception] = []
     version: list[str] = []
     signed_in = threading.Event()
@@ -271,13 +294,17 @@ def try_typed(
         )
     except _GivenUp:
         if not signed_in.is_set():
-            return Tried(Outcome.UNANSWERED, config, why="No answer in time.")
-        return Tried(Outcome.CONNECTED, config)
+            return Tried(
+                Outcome.UNANSWERED,
+                config,
+                why="No answer in time.",
+                kept=kept,
+            )
+        return Tried(Outcome.CONNECTED, config, kept=kept)
     attempt = attempts[0]
     if attempt.ok:
-        return Tried(
-            Outcome.CONNECTED, config, version=version[0] if version else ""
-        )
+        said = version[0] if version else ""
+        return Tried(Outcome.CONNECTED, config, version=said, kept=kept)
     error = caught[-1] if caught else None
     why = failure_text(error) if error else attempt.detail or ""
     why = why.replace(f" at {redact_host(config.host)}", "")
@@ -286,20 +313,23 @@ def try_typed(
         outcome = Outcome.REFUSED
     elif isinstance(error, QbitConnectionError) and why.startswith(_UNANSWERED):
         outcome = Outcome.UNANSWERED
-    return Tried(outcome, config, why=why.replace(HOST_VARIABLE, "Address"))
+    why = why.replace(HOST_VARIABLE, "Address")
+    return Tried(outcome, config, why=why, kept=kept)
 
 
-def save_tried(typed: Typed, config: QbitConfig, *, replacing: bool) -> Saved:
-    """Write `config` as `qbit-ops init` does, after the rename when the
-    sheet changed the name.
+def save_tried(typed: Typed, tried: Tried, *, replacing: bool) -> Saved:
+    """Write the tried settings as `qbit-ops init` does, after the rename
+    when the sheet changed the name; with a saved secret, the rename alone.
 
     Raises `EnvFileExistsError` or `InstanceExistsError` unless `replacing`,
     `ConfigError` or `OSError` when nothing could be written.
     """
-    name = typed.name
+    name, config = typed.name, tried.config
     if name is not None and typed.previous not in (None, name):
         plan_instance_rename(typed.previous, name).apply()
-    if name is None:
+    if tried.kept:
+        path, warnings = trusted_env_file(), []
+    elif name is None:
         # The file the commands read: `QBIT_OPS_ENV_FILE`, else the user one.
         target = trusted_env_file()
         warnings: list[str] = []
