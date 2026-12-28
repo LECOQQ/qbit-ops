@@ -198,6 +198,9 @@ is sent. `all`, or several names at once, is refused.
   reported under its own variable name.
 - The instance listed as `default` reads `QBIT_HOST` and its neighbours,
   unless a `QBIT_DEFAULT_HOST`, or another setting under that prefix, is set.
+- Without `--instance`, a shell that exports one of those five settings without
+  a prefix, when the default instance does not read it, is refused (exit `4`)
+  and nothing is sent: unset it, or pass `--instance`.
 - Every other setting, such as a proxy, a certificate authority or the
   certificate check opt-out, applies to all of them.
 - The [host rule](#-getting-connected) holds for each instance: an exported
