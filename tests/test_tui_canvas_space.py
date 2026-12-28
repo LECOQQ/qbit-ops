@@ -930,3 +930,32 @@ def test_space_twice_on_a_grouped_block_takes_back_what_it_put() -> None:
 
     assert state.selected_hashes == set()
     assert "✓" not in screen(shell)
+
+
+# -- from one reading to the next ---------------------------------------------
+
+
+def _listed_again(shell: Shell) -> None:
+    controller = shell.stage.controller
+    controller.refresh()
+    controller.apply_space(controller.collect_space())
+    _sized(shell)
+
+
+def test_the_cursor_stays_on_its_torrent_from_one_reading_to_the_next() -> None:
+    client = _client()
+    shell = _space(client)
+    assert _cursor(shell) == 1
+    (item,) = [i for i in client.torrents if i["hash"] == f"{6:040x}"]
+    item.update(size=900 * GIB, completed=900 * GIB)
+
+    _listed_again(shell)
+
+    assert _cursor(shell) == 1
+
+    client.torrents[:] = [
+        i for i in client.torrents if i["hash"] != f"{1:040x}"
+    ]
+    _listed_again(shell)
+
+    assert _cursor(shell) == 6

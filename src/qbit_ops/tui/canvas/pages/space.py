@@ -104,18 +104,23 @@ class SpacePage(Page):
             self._usage = usage
             self._folders = [] if usage is None else folders_of(usage)
         width, height = self._size
+        number = self._number()
         laid = (id(usage), width, height, self._view)
         if laid != self._laid:
             self._laid = laid
             area = Tile(2, _TOP, max(0, width - 4), max(0, height - _AROUND))
             self._plan = (
-                plan(self._folders, self._number(), area)
+                plan(self._folders, number, area)
                 if self._folders
                 else Plan((), ())
             )
+            # Laid out again, the cursor stays on its torrent, moved or not;
+            # in another view, on the one it was last moved to.
+            keep, here = self._at, self._here
+            if here is not None and keep not in here.hashes:
+                keep = here.torrents[0].hash
             self._here = next(
-                (b for b in self._plan.blocks if self._at in b.hashes),
-                None,
+                (b for b in self._plan.blocks if keep in b.hashes), None
             ) or first_block(self._plan.blocks)
         self._read_library()
 
@@ -266,7 +271,9 @@ class SpacePage(Page):
     def _opener(self, number: int) -> Callable[[], None]:
         def open_folder() -> None:
             folder = self._folders[number - 1] if number else None
-            self._view = folder and (folder.path, folder.name)
+            view = folder and (folder.path, folder.name)
+            if view != self._view:
+                self._view, self._here = view, None
 
         return open_folder
 
@@ -622,7 +629,7 @@ class SpacePage(Page):
             if self.stage.state.selected_hashes:
                 self.stage.controller.clear_selection()
             else:
-                self._view = None
+                self._opener(0)()
         elif here is None:
             return False
         elif key in ("up", "down", "left", "right"):
