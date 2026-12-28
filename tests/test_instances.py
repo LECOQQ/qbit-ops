@@ -23,6 +23,7 @@ from qbit_core.instances import (
 from qbit_ops import app_services
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.instance_option import reads_several
 from qbit_ops.config import (
     ConfigError,
     MissingVariablesError,
@@ -484,13 +485,51 @@ def _said(output: str) -> str:
     return " ".join(output.replace("│", " ").split())
 
 
-@pytest.mark.parametrize("path", _READING, ids=" ".join)
+# Those that declared several instances. A new command is not on the list:
+# it refuses them until it declares it can.
+_SEVERAL = {
+    ("torrents", *verb.split())
+    for verb in (
+        "pause",
+        "resume",
+        "start",
+        "reannounce",
+        "delete",
+        "category set",
+        "category clear",
+        "tag add",
+        "tag remove",
+        "throttle",
+    )
+}
+
+
+def test_only_declared_commands_take_several_instances() -> None:
+    declared = {
+        path for path, command in _COMMANDS.items() if reads_several(command)
+    }
+
+    assert declared == _SEVERAL
+
+
 @pytest.mark.parametrize(
-    ("value", "expected"),
+    ("path", "value", "expected"),
     [
-        ("nope", "Unknown instance 'nope'; the instances are: default, box."),
-        ("all", "one instance at a time"),
-        ("default,box", "one instance at a time"),
+        pytest.param(path, value, expected, id=f"{value}-{' '.join(path)}")
+        for value, expected, paths in (
+            (
+                "nope",
+                "Unknown instance 'nope'; the instances are: default, box.",
+                _READING,
+            ),
+            ("all", "one instance at a time", sorted(set(_READING) - _SEVERAL)),
+            (
+                "default,box",
+                "one instance at a time",
+                sorted(set(_READING) - _SEVERAL),
+            ),
+        )
+        for path in paths
     ],
 )
 def test_every_command_refuses_an_instance_it_cannot_read(

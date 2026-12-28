@@ -33,7 +33,7 @@ from qbit_core.features.undo import (
 from qbit_core.qbit.client import went_unanswered
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import write_private_text
-from qbit_ops.config import xdg_base_directory
+from qbit_ops.config import named_instance, xdg_base_directory
 
 __all__ = [
     "NOT_RECORDED",
@@ -88,6 +88,7 @@ class JournalEntry:
     state: str = ""
     record: ChangeRecord | None = None
     undone_at: str | None = None
+    name: str = ""  # of the instance, when the configuration lists some
 
 
 def changes_directory() -> Path:
@@ -186,6 +187,7 @@ def _open_entry(
             at=_utc(stamp),
             path=changes_directory() / f"{stamp:019d}-{identifier}.json",
             instance=instance_key(client),
+            name=named_instance() or "",
             state="applying",
             record=record,
         )
@@ -317,6 +319,8 @@ def _dumps(entry: JournalEntry, record: ChangeRecord) -> str:
         "kept": list(record.kept),
         "torrents": [asdict(torrent) for torrent in record.torrents],
     }
+    if entry.name:
+        payload["name"] = entry.name
     return json.dumps(payload, separators=(",", ":")) + "\n"
 
 
@@ -387,6 +391,7 @@ def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
         state=found["state"],
         record=record,
         undone_at=undone_at,
+        name=_text(found.get("name", "")),
     )
 
 

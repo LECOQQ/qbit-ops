@@ -16,8 +16,12 @@ from qbit_ops.config import (
     UnknownInstanceError,
     check_selected_instance,
     select_instance,
+    select_instances,
     validate_new_instance_name,
 )
+
+# The mark a command that reads instances together carries.
+SEVERAL_INSTANCES = "reads_several_instances"
 
 
 def new_instance_name(ctx: typer.Context, value: str | None) -> str | None:
@@ -39,9 +43,8 @@ def _select(ctx: typer.Context, value: str | None) -> str | None:
     if ctx.resilient_parsing:
         return value
     if value is not None and (value == RESERVED_INSTANCE_NAME or "," in value):
-        raise typer.BadParameter(
-            "this command reads one instance at a time: give one name."
-        )
+        _select_several(ctx, value)
+        return value
     select_instance(value)
     try:
         check_selected_instance()
@@ -52,6 +55,27 @@ def _select(ctx: typer.Context, value: str | None) -> str | None:
     except ConfigError:
         pass  # the command reports it, as it does without the option
     return value
+
+
+def reads_several(command: Any) -> bool:
+    """Whether `command` declared that it reads instances together."""
+    return getattr(command.callback, SEVERAL_INSTANCES, False)
+
+
+def _select_several(ctx: typer.Context, value: str) -> None:
+    # Undeclared, a command is refused: before anything is read or sent.
+    select_instance(None)
+    if not reads_several(ctx.command):
+        raise typer.BadParameter(
+            "this command reads one instance at a time: give one name."
+        )
+    try:
+        select_instances(value)
+    except ConfigError as error:
+        # Never fall back on the default instance.
+        raise typer.BadParameter(
+            make_control_characters_visible(str(error))
+        ) from None
 
 
 @lru_cache

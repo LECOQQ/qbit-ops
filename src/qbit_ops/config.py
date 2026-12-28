@@ -127,6 +127,8 @@ _left_out: tuple[tuple[Path, tuple[str, ...], InstanceVariables], ...] = ()
 # whether it is one about to be set up.
 _selected: str | None = None
 _selected_is_new = False
+# The instances a command reads together, empty when it reads one.
+_several: tuple[str, ...] = ()
 _left_out_reported = False
 # The key half a login of the shell left out, in words; whether
 # `take_ignored_connection_warning` said it.
@@ -185,6 +187,10 @@ __all__ = [
     "RESERVED_INSTANCE_NAME",
     "UnknownInstanceError",
     "select_instance",
+    "select_instances",
+    "selected_instances",
+    "reading_instance",
+    "named_instance",
     "selected_instance",
     "check_selected_instance",
     "trusted_env_file",
@@ -651,8 +657,64 @@ def select_instance(name: str | None, *, new: bool = False) -> None:
     `new` accepts a name the configuration does not list yet, for a caller
     about to set it up.
     """
+    global _selected, _selected_is_new, _several
+    _selected, _selected_is_new, _several = name, new, ()
+
+
+@_one_pass()
+def select_instances(value: str) -> None:
+    """Read the instances `value` names from now on: `all`, or names
+    separated by commas. One name alone is `select_instance`.
+
+    Raises `ConfigError` for a name the configuration does not list, one
+    given twice, or a list that cannot be read.
+    """
+    global _selected, _selected_is_new, _several
+    if trusted_env_file().is_fifo():
+        raise ConfigError(
+            f"{trusted_env_file()} is a pipe, which gives its content once: "
+            "it serves one instance at a time."
+        )
+    names, _ = listed_instances()
+    chosen = names
+    if value != RESERVED_INSTANCE_NAME:
+        chosen = tuple(part.strip() for part in value.split(","))
+        for name in chosen:
+            _require_listed(name, names)
+        if len(set(chosen)) != len(chosen):
+            raise ConfigError("An instance is named twice.")
+    _selected_is_new = False
+    _selected, _several = (
+        (chosen[0], ()) if len(chosen) == 1 else (None, chosen)
+    )
+
+
+def selected_instances() -> tuple[str, ...]:
+    """The instances to read together, empty when one is read."""
+    return _several
+
+
+@contextmanager
+def reading_instance(name: str) -> Iterator[None]:
+    """Read the settings of `name`, one of several, until the block ends."""
     global _selected, _selected_is_new
-    _selected, _selected_is_new = name, new
+    previous = _selected, _selected_is_new
+    _selected, _selected_is_new = name, False
+    try:
+        yield
+    finally:
+        _selected, _selected_is_new = previous
+
+
+def named_instance() -> str | None:
+    """The instance a command reads, by name, once the configuration lists
+    instances; `None` without a list, or when it cannot be told."""
+    with suppress(ConfigError, OSError):
+        if not trusted_env_file().is_fifo():
+            listing = _trusted_listing()
+            if declared_instances(listing):
+                return _selected or default_instance(listing)
+    return None
 
 
 def selected_instance() -> str | None:
@@ -2046,8 +2108,8 @@ def _forget_project_env_history() -> None:
     """Reset what earlier passes recorded; for tests."""
     global _ignored_from_project, _ignored_reported
     global _left_out, _left_out_reported, _key_note, _key_note_reported
-    global _files_host, _leaving, _selected, _selected_is_new
-    _selected, _selected_is_new = None, False
+    global _files_host, _leaving
+    select_instance(None)
     _key_note, _key_note_reported = "", False
     _command_runs.clear()
     _leaving = False

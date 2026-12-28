@@ -34,7 +34,7 @@ from qbit_ops.changes_store import (
     foretold_too_large,
     record_and_apply,
 )
-from qbit_ops.cli import error_boundary, rendering
+from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.wording import CONFIRM_REMEDY, cli_message
 
@@ -125,6 +125,8 @@ def run_mutation(
     incomplete: Callable[[], bool] | None = None,
     unanswered: Callable[[], bool] | None = None,
     recheck: Callable[[], None] | None = None,
+    then: Callable[[bool], None] | None = None,
+    targets: int | None = None,
 ) -> bool:
     """Run the shared confirm/apply/refuse flow for an already-built plan.
 
@@ -144,7 +146,10 @@ def run_mutation(
     of them was left without an answer. `record` is the client and
     the plan the change journal reads before `apply_fn` runs.
     `recheck()` runs just before, after any question, and exits when the
-    plan no longer holds.
+    plan no longer holds. `then(applied)` is what the command does once the
+    plan is settled. Over several instances nothing is applied here: the
+    step is kept, `targets` saying how many torrents it would change, for
+    one confirmation of them all.
     """
     policy = ExecutionPolicy(
         dry_run=dry_run,
@@ -160,56 +165,103 @@ def run_mutation(
         # mutation that was applied.
         rows = summary_rows(status)
         if not quiet:
-            rendering.print_summary(rows)
+            rendering.print_summary(fleet.named(rows))
 
+    step = fleet.Step(
+        matched=matched,
+        targets=matched if targets is None else targets,
+        policy=policy,
+        refusal=policy.refusal_message(
+            CLI_COMMAND_PATH[operation], remedy=CONFIRM_REMEDY
+        ),
+        incomplete=incomplete,
+        show=_print,
+        details=None if quiet else details,
+        then=then,
+        question=confirmation_message,
+    )
+    status = MutationStatus.PREVIEW
     if matched == 0:
-        _print(MutationStatus.NO_MATCH)
+        status = MutationStatus.NO_MATCH
+    elif not has_changes:
+        status = MutationStatus.NO_CHANGES
+    prepare = partial(
+        _warned_and_journaled,
+        operation,
+        record,
+        apply_fn,
+        incomplete,
+        unanswered,
+        recheck,
+    )
+    if fleet.planning():
+        _keep_step(step, status, prepare)
+        return False
+    applied = _apply_now(step, status, prepare, quiet)
+    if then is not None:
+        then(applied)
+    return applied
+
+
+def _keep_step(
+    step: fleet.Step,
+    status: MutationStatus,
+    prepare: Callable[[], Callable[[], None]],
+) -> None:
+    """Show what one instance would receive, and keep it for later."""
+    if status is MutationStatus.PREVIEW:
+        step.apply = prepare()
+    step.show(status)
+    if step.apply is not None and step.details is not None:
+        step.details(False)
+    fleet.add(step)
+
+
+def _apply_now(
+    step: fleet.Step,
+    status: MutationStatus,
+    prepare: Callable[[], Callable[[], None]],
+    quiet: bool,
+) -> bool:
+    """Preview, ask and apply the plan of the one instance."""
+    if status is not MutationStatus.PREVIEW:
+        step.show(status)
         return False
 
-    if not has_changes:
-        _print(MutationStatus.NO_CHANGES)
-        return False
-
-    decision = policy.decide()
+    decision = step.policy.decide()
 
     if decision is ExecutionDecision.REFUSE_NON_INTERACTIVE:
-        error_boundary.fail(
-            policy.refusal_message(
-                CLI_COMMAND_PATH[operation], remedy=CONFIRM_REMEDY
-            )
-        )
+        error_boundary.fail(step.refusal)
 
-    apply = _warned_and_journaled(
-        operation, record, apply_fn, incomplete, unanswered, recheck
-    )
+    apply = prepare()
 
     if decision is ExecutionDecision.APPLY_WITHOUT_PROMPT:
         apply()
-        _print(_status_after_apply(incomplete))
-        if details is not None and not quiet:
-            details(True)
+        step.show(_status_after_apply(step.incomplete))
+        if step.details is not None:
+            step.details(True)
         return True
 
-    _print(MutationStatus.PREVIEW)
-    if details is not None and not quiet:
-        details(False)
+    step.show(MutationStatus.PREVIEW)
+    if step.details is not None:
+        step.details(False)
 
     if decision is ExecutionDecision.PREVIEW_ONLY:
         return False
 
-    assert confirmation_message is not None
-    if not rendering.confirm(confirmation_message):
+    assert step.question is not None
+    if not rendering.confirm(step.question):
         if not quiet:
             rendering.print_cancelled()
         raise typer.Exit(code=ExitCode.SUCCESS)
 
     apply()
-    status = _status_after_apply(incomplete)
+    applied = _status_after_apply(step.incomplete)
     if not quiet:
-        _print(status)
-        if status is MutationStatus.APPLIED:
-            if details is not None:
-                details(True)
+        step.show(applied)
+        if applied is MutationStatus.APPLIED:
+            if step.details is not None:
+                step.details(True)
             rendering.print_applied()
     return True
 
