@@ -226,7 +226,8 @@ class _Range(Field):
     def press_key(self, key: str) -> None:
         value = self.values[self.side]
         if key in ("left", "right"):
-            self.side = min(int(key == "right"), len(self.values) - 1)
+            step = 1 if key == "right" else -1
+            self.side = (self.side + step) % len(self.values)
         elif key == "backspace":
             self.values[self.side] = value[:-1]
         elif len(key) == 1:
@@ -422,7 +423,7 @@ class FiltersWindow(SheetWindow):
             *([self.field.hint] if self.field.hint else ()),
             Hint("↑↓", "Move"),
             Hint("tab", "Section"),
-            Hint("ctrl r", "Clear All"),
+            *([Hint("ctrl r", "Clear All")] if self._page.text else []),
             Hint("enter", "Done"),
             Hint("esc", "Cancel"),
         )

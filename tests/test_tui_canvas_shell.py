@@ -177,6 +177,7 @@ _SPELLED = {
     "←→": ("left", "right"),
     "tab/shift tab": ("tab", "shift+tab"),
     "esc": ("escape",),
+    "ctrl r": ("ctrl+r",),
 }
 
 
@@ -189,6 +190,10 @@ _SPELLED = {
         "2 down enter z z",
         "2 s",
         "2 / e down",
+        "2 / s down",
+        "2 f",
+        "2 f tab x",
+        "2 f tab tab",
         "+",
         *"345",
         *WINDOWS.values(),
