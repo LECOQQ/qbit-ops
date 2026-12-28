@@ -182,7 +182,16 @@ _SPELLED = {
 
 @pytest.mark.parametrize(
     "opened",
-    ["", "2 down", "2 s", "2 / e down", "+", *"345", *WINDOWS.values()],
+    [
+        "",
+        "2 down",
+        "2 space",
+        "2 s",
+        "2 / e down",
+        "+",
+        *"345",
+        *WINDOWS.values(),
+    ],
 )
 def test_every_key_the_footer_announces_does_something(opened: str) -> None:
     def fresh() -> Shell:
