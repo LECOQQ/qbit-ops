@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Collection, Iterable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
 from io import StringIO
@@ -651,7 +651,7 @@ def contradicting_host_variable(name: str, host: str) -> str | None:
     """The variable by which the shell names another server than `host` for
     the instance `name`, `None` when it does not. No other reader of the
     settings sees `name` as the selection meanwhile."""
-    with reading_instance(name):
+    with reading_instance(name, new=True):
         if shell_host_contradicts(host):
             return instance_host_variable()
     return None
@@ -710,11 +710,12 @@ def selected_instances() -> tuple[str, ...]:
 
 
 @contextmanager
-def reading_instance(name: str) -> Iterator[None]:
-    """Read the settings of `name`, one of several, until the block ends."""
+def reading_instance(name: str, *, new: bool = False) -> Iterator[None]:
+    """Read the settings of `name`, one of several or, with `new`, one not
+    listed yet, until the block ends."""
     global _selected, _selected_is_new
     previous = _selected, _selected_is_new
-    _selected, _selected_is_new = name, False
+    _selected, _selected_is_new = name, new
     try:
         yield
     finally:
@@ -1737,8 +1738,11 @@ def without_settings_of_another_instance(host: str) -> Iterator[None]:
 
 
 @contextmanager
-def settings_for_a_try(host: str) -> Iterator[None]:
+def settings_for_a_try(
+    host: str, instance: str | None = None
+) -> Iterator[None]:
     """While `host` is tried, the settings the files give it at that moment,
+    read as `instance` when one is named,
     `without_settings_of_another_instance`; then those of the instance in
     use again, and the records of its load with them. A file whose other
     lines `keep_other_lines` would not keep for `host` gives none.
@@ -1755,7 +1759,10 @@ def settings_for_a_try(host: str) -> Iterator[None]:
         from_files = dict(_from_files)
         records = (_files_host, _ignored_from_project, _left_out, _key_note)
         named = os.environ.get(APP_ENV_FILE_VARIABLE)
-        with suppress(ConfigError, OSError):
+        reading = (
+            reading_instance(instance, new=True) if instance else nullcontext()
+        )
+        with suppress(ConfigError, OSError), reading:
             if not (named and _named_path(named).is_fifo()):
                 resolution = _resolve()
                 files_name = _connection_values(resolution).get(
