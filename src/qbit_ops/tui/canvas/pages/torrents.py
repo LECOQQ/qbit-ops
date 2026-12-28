@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -802,16 +802,16 @@ class TorrentsPage(Page):
         select = [Hint("space", "Select")] if current else []
         details = [Hint("enter", "Details")] if current else []
         end = (None, Hint("?", "Help"), Hint("q", "Quit"))
+        way = self._way_back()
+        back = [] if way is None else [Hint("esc", way[0])]
         if self.opened and current:
             read = Hint("r", "Read Again")
-            close = Hint("esc", "Close")
-            return (move, views, close, None, read, Hint("h", copies), *end)
+            return (move, views, *back, None, read, Hint("h", copies), *end)
         if self.selected:
-            drop = Hint("esc", "Deselect")
             return (
                 move,
                 views,
-                drop,
+                *back,
                 None,
                 *select,
                 *details,
@@ -824,7 +824,7 @@ class TorrentsPage(Page):
             Hint("←→", "Sort"),
             views,
             *details,
-            *([Hint("esc", "Back")] if away else ()),
+            *back,
             None,
             *select,
             *(() if away else (Hint("+", "Add"),)),
@@ -859,20 +859,32 @@ class TorrentsPage(Page):
         elif key == "h":
             self._copy_hashes()
         elif key == "escape":
-            self._step_back()
+            way = self._way_back()
+            if way is not None:
+                way[1]()
         else:
             return self._listing.press_key(key)
         return True
 
-    def _step_back(self) -> None:
-        """One thing at a time: the detail, the selection, what hides."""
-        if self.opened:
-            self.opened, self._detail = False, None
-        elif self.selected:
-            self.selected.clear()
-        else:
-            self._view = 0
-            self.search("", pause=0)
+    def _way_back(self) -> tuple[str, Callable[[], None]] | None:
+        """What `esc` undoes now, as announced: one thing at a time, and
+        nothing that has no effect to be seen."""
+        narrowed = bool(self._text or self._view)
+        if self.opened and self._listing.current is not None:
+            return "Close", self._close_detail
+        # Nothing to show: what hides goes first, the selection stays.
+        if self.selected and (self._torrents or not narrowed):
+            return "Deselect", self.selected.clear
+        if narrowed:
+            return "Back", self._show_all
+        return None
+
+    def _close_detail(self) -> None:
+        self.opened, self._detail = False, None
+
+    def _show_all(self) -> None:
+        self._view = 0
+        self.search("", pause=0)
 
     def aimed(self) -> tuple[str, ...]:
         """What an action is about: the selection, in the order of the

@@ -831,6 +831,25 @@ def test_escape_drops_the_selection_before_the_view(shell: Shell) -> None:
     assert _listed(shell) == [6, 5, 4, 7, 3, 2, 1]
 
 
+@pytest.mark.parametrize("held", ["space", "enter"])
+def test_escape_does_what_it_says_when_nothing_matches(
+    shell: Shell, held: str
+) -> None:
+    shell.press_key(held)
+    _type(shell, "/zzzz")
+    shell.press_key("enter")
+    said = screen(shell)
+    assert "esc shows them all again" in said
+    assert "esc Back" in said
+
+    shell.press_key("escape")
+
+    page = _page(shell)
+    assert page.found == page.held
+    # The selection, and the open detail, are still there.
+    assert page.selected or page.opened
+
+
 def test_a_torrent_that_leaves_the_library_leaves_the_selection(
     shell: Shell, client: FakeQbitClient
 ) -> None:
