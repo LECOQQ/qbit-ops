@@ -180,6 +180,11 @@ def read_env_file_to_replace(path: Path) -> tuple[str, str]:
         mode = path.stat().st_mode
     except (FileNotFoundError, NotADirectoryError):
         return "", "\n"
+    except PermissionError as error:
+        # A folder that refuses even this look refuses the write too.
+        raise PermissionError(
+            _why_not_written(error) or error.strerror
+        ) from error
     if not stat.S_ISREG(mode):
         raise OSError(f"{path} is not a regular file, so it was not replaced.")
     try:
