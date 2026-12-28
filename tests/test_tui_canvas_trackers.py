@@ -363,11 +363,14 @@ def test_no_key_of_an_address_is_drawn(url: str, width: int) -> None:
     refused = {"status": 4, "msg": f"Unregistered torrent {url}"}
     shell = shell_with(client_of(((url, refused),)))
 
-    text = screen(shell, width).lower()
+    listed = screen(shell, width).lower()
+    shell.press_key("enter")
+    wait(shell, 1)
 
-    assert "alpha.example" in text
-    assert "0key" not in text
-    assert "9f1c2d3e" not in text
+    for text in (listed, screen(shell, width).lower()):
+        assert "alpha.example" in text
+        assert "0key" not in text
+        assert "9f1c2d3e" not in text
 
 
 def test_text_from_the_server_draws_no_control_character() -> None:
