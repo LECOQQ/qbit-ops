@@ -20,9 +20,11 @@ _BUTTON_WIDTH = 18
 class Window:
     """Base of everything that opens above a page."""
 
-    width: ClassVar[int] = 54
+    width: int = 54
     #: How far the page behind steps back.
     veil: ClassVar[float] = 0.65
+    #: Whether it shows every instance: all are read while it is open.
+    watches_instances: ClassVar[bool] = False
 
     def __init__(self, stage: Stage) -> None:
         self.stage = stage
