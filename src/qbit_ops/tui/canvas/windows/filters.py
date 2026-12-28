@@ -433,14 +433,8 @@ class FiltersWindow(SheetWindow):
         self._draw_sections(frame, x, y + 2, width)
         y = self._draw_group(frame, x + 2, y + 4, width - 4, self.groups[0])
         y = self._draw_notes(frame, x + 5, y)
-        return self.buttons(
-            frame,
-            x + 2,
-            y,
-            width - 4,
-            (self.action, self._press_action),
-            ("Cancel", self._cancel),
-        )
+        done = (self.action, self._press_action)
+        return self.buttons(frame, x + 2, y, width - 4, done)
 
     def _draw_sections(self, frame: Frame, x: int, y: int, width: int) -> None:
         palette = frame.palette
