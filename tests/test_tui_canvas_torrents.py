@@ -600,7 +600,8 @@ def test_a_tracker_filter_keeps_what_the_command_keeps(
 ) -> None:
     shell, client = _announcing()
     argument = "trackers_excluded" if excluded else "trackers"
-    command = build_torrent_filter(**{argument: (value,)})
+    selector: dict[str, Any] = {argument: (value,)}
+    command = build_torrent_filter(**selector)
     expected, _ = select_torrents(client, command)
 
     _page(shell).search(f"{'-' if excluded else ''}tracker:{value}")
