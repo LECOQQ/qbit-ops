@@ -1205,6 +1205,7 @@ columns; `jsonl` emits exactly one compact document.
 qbit-ops report                                        # everything kept, per torrent
 qbit-ops report --since 2026-01-01 --by tracker        # or category, tag, torrent
 qbit-ops report --calendar --format csv                # one line per day
+qbit-ops report --category films --exclude-tag test    # only what was sent under it
 ```
 
 `report` reads the history file of the configured instance and contacts
@@ -1237,6 +1238,15 @@ two together.
 - 🏷️ An amount counts under the trackers, category and tags the torrent has
   at the reading that measured it. Its trackers are all those qBittorrent
   lists for it, answering or not.
+- 🎯 `--category`, `--exclude-category`, `--tag`, `--tag-all`,
+  `--exclude-tag`, `--tracker` and `--exclude-tracker` keep what was sent and
+  received under a matching label, at the reading that measured it. Rows per
+  torrent follow the label each torrent last sent or received under, so a
+  torrent moved since can leave them short of the total, or past it. A torrent
+  whose label an older file did not keep is in no row. A day whose amounts by
+  label were let go for size is unknown. The events listed stay those of the
+  whole library.
+- 📋 Torrents added and removed between two readings are listed by name.
 - ⚙️ `keep_history` (`off`, `3months`, `1year` by default, `3years`) and
   `history_max_megabytes` (20 by default) live in `tui.json`, next to the
   other preferences. `off` records nothing more; what was recorded stays.

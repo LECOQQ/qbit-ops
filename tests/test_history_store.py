@@ -724,6 +724,38 @@ def test_a_file_written_before_the_journal_is_read_without_loss() -> None:
     assert history.away == after.away
 
 
+def test_a_file_written_before_labels_were_kept_names_what_left() -> None:
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True)
+    path.write_text(BEFORE_JOURNAL.read_text())
+
+    _recorder(keep=None).observe(
+        _read(NOON + timedelta(minutes=6), _torrent(uploaded=1800))
+    )
+
+    left = [e.subject for e in load_history(path).events if e.kind == "removed"]
+    assert left == ["Torrent 2", "Torrent 3"]
+
+
+@pytest.mark.parametrize("appended", [False, True])
+def test_a_torrent_that_sent_nothing_is_still_named_when_it_leaves(
+    appended: bool,
+) -> None:
+    path = history_path(HOST)
+    other = _torrent(2)
+    recorder = _recorder()
+    recorder.observe(_read(NOON, _torrent()))
+    if not appended:
+        recorder = _recorder()
+    recorder.observe(_read(NOON + timedelta(minutes=2), _torrent(), other))
+    assert _journal().exists() is appended
+
+    _recorder().observe(_read(NOON + timedelta(minutes=4), _torrent()))
+
+    named = [e for e in load_history(path).events if e.kind == "removed"]
+    assert [e.subject for e in named] == [other["name"]]
+
+
 def test_a_write_adds_a_line_and_leaves_the_file_as_it_is() -> None:
     path = history_path(HOST)
     recorder = _recorder()
