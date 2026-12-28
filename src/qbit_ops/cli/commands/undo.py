@@ -139,10 +139,9 @@ def _note(entry: JournalEntry, reader: _Reader) -> str:
     if entry.undone_at is not None:
         return PARTLY_UNDONE if kept else "Undone since."
     reason = _refusal(entry, reader)
-    if reason is not None:
-        return reason
-    unfinished = [] if entry.state == "applied" else ["Did not finish."]
-    return " ".join([*unfinished, *kept])
+    finished = entry.record is None or entry.state == "applied"
+    unfinished = [] if finished else ["Did not finish."]
+    return " ".join([*unfinished, *(kept if reason is None else (reason,))])
 
 
 def _list_changes(
