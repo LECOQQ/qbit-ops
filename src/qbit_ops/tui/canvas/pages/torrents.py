@@ -52,6 +52,7 @@ from qbit_ops.tui.canvas.typed import typed
 from qbit_ops.tui.canvas.window import draw_box, highlight
 from qbit_ops.tui.canvas.windows.filters import FiltersWindow
 from qbit_ops.tui.canvas.windows.sort import SortWindow
+from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.formatting import visible
 
 _TOP = 5
@@ -156,7 +157,8 @@ class TorrentsPage(Page):
         self._known: Mapping[str, tuple[str, ...]] | None = None
         self._suggested: tuple[Suggestion, ...] | None = None
         self._closest: str | None = None
-        self._trackers: object | None = None
+        #: The reading the states, the views and the order come from.
+        self._trackers: TrackerReading | None = None
         #: What an action would touch. A filter hides a selected torrent,
         #: it never drops it: the count says how many are not shown.
         self.selected: set[str] = set()
@@ -179,15 +181,11 @@ class TorrentsPage(Page):
             self._library = {one.hash: one for one in library}
             self._forget_gone()
             self._trails.record(library)
-            self._views = {one.hash: views_of(one) for one in library}
-            self._counts = [
-                sum(shown[view] for shown in self._views.values())
-                for view in range(len(VIEWS))
-            ]
         trackers = self.stage.state.trackers.current
         read = trackers is not self._trackers
         if new or read:
             self._trackers, self._known = trackers, None
+            self._sort_into_views()
             if self._query.filters:
                 self._apply()
             if self._status is not None:
@@ -199,6 +197,16 @@ class TorrentsPage(Page):
             self._arrange()
         if self.opened:
             self._read_detail()
+
+    def _sort_into_views(self) -> None:
+        self._views = {
+            key: views_of(one, self._trackers)
+            for key, one in self._library.items()
+        }
+        self._counts = [
+            sum(shown[view] for shown in self._views.values())
+            for view in range(len(VIEWS))
+        ]
 
     def _apply(self) -> None:
         """Words go to the search of the state, filters are kept here."""
@@ -291,6 +299,7 @@ class TorrentsPage(Page):
             ],
             self.order,
             reverse=self.reverse,
+            trackers=self._trackers,
         )
         self._torrents = {torrent.hash: torrent for torrent in torrents}
         self._listing.show(tuple(self._torrents))
@@ -511,7 +520,7 @@ class TorrentsPage(Page):
         *,
         narrow: bool,
     ) -> None:
-        palette, state = frame.palette, condition(torrent)
+        palette, state = frame.palette, condition(torrent, self._trackers)
         faint = palette.soft if here else palette.faint
         lively = state.mood is not Mood.QUIET
         ink = palette.text if lively or here else palette.soft
@@ -607,7 +616,7 @@ class TorrentsPage(Page):
         self, frame: Frame, y: int, torrent: TorrentSnapshot, large: int
     ) -> None:
         """The torrent under the cursor, and why it is where it is."""
-        palette, state = frame.palette, condition(torrent)
+        palette, state = frame.palette, condition(torrent, self._trackers)
         narrow = large < frame.width
         room = large - 4 if narrow else frame.width * 3 // 5
         frame.write(
