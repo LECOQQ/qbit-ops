@@ -1,0 +1,660 @@
+"""The Space page: the folders as tabs, every torrent as large as what it
+holds on disk, and what deleting the one under the cursor would free."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from datetime import datetime
+
+from qbit_core.features.space import SpaceUsage
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
+from qbit_ops.tui.canvas.colours import Colour, across, mix
+from qbit_ops.tui.canvas.figures import counted, plural
+from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
+from qbit_ops.tui.canvas.mosaic import Tile
+from qbit_ops.tui.canvas.pages.space_data import (
+    LEGEND,
+    Addition,
+    Block,
+    Card,
+    Folder,
+    Kind,
+    Library,
+    Plan,
+    Tone,
+    addition,
+    card,
+    first_block,
+    folders_of,
+    kind_of,
+    library_of,
+    measured,
+    neighbour,
+    plan,
+    shared_starts,
+    telling_part,
+    wrapped,
+)
+from qbit_ops.tui.canvas.pages.torrents_data import Mood
+from qbit_ops.tui.canvas.stage import Page, Stage
+from qbit_ops.tui.canvas.strokes import bar, dots
+from qbit_ops.tui.formatting import visible
+
+#: The first row of the map, and the rows the page keeps around it.
+_TOP, _AROUND = 6, 18
+#: Every dot of a cell, or one in two.
+_FULL, _SPARSE = 0xFF, 0x01 | 0x10 | 0x04 | 0x80
+#: The dots of a cell's right column and bottom row, left empty between
+#: two blocks.
+_RIGHT, _BOTTOM = 0x08 | 0x10 | 0x20 | 0x80, 0x40 | 0x80
+#: Blocks of a folder that may carry their name, in the whole disk and alone.
+_NAMED, _NAMED_ALONE = 8, 16
+_GAUGE = 10
+#: Above so many cells, a brighter cursor would dazzle.
+_LARGE_BLOCK = 80
+
+_FolderKey = tuple[str | None, str]
+
+
+class SpacePage(Page):
+    title = "Space"
+    keys = (
+        ("Move", "↑ ↓ ← →"),
+        ("Next Folder", "tab"),
+        ("Previous Folder", "shift tab"),
+        ("Open the Folder, then Torrents", "enter"),
+        ("Select", "space"),
+        ("Clear, then Back", "esc"),
+    )
+
+    def __init__(self, stage: Stage) -> None:
+        super().__init__(stage)
+        #: The folder looked at, `None` for the whole disk.
+        self._view: _FolderKey | None = None
+        #: The torrent the cursor stays on.
+        self._at: str | None = None
+        self._size = (0, 0)
+        self._usage: SpaceUsage | None = None
+        self._folders: list[Folder] = []
+        self._plan = Plan((), ())
+        self._laid: tuple[object, ...] = ()
+        self._here: Block | None = None
+        self._library: Library | None = None
+        self._read: tuple[object, ...] = ()
+        self._kinds: list[Kind] = []
+        self._legend: list[tuple[Kind, str]] = []
+        self._marked: tuple[object, ...] = ()
+        self._target: tuple[str, ...] = ()
+        self._aimed: tuple[object, ...] = ()
+
+    # -- what is on the map ----------------------------------------------------
+
+    def _number(self) -> int:
+        """The place of the folder looked at among the tabs."""
+        for number, folder in enumerate(self._folders, 1):
+            if (folder.path, folder.name) == self._view:
+                return number
+        self._view = None
+        return 0
+
+    def _lay(self) -> None:
+        """Bring the map and the cursor to what the state holds."""
+        usage = self.stage.state.space.value
+        if usage is not self._usage:
+            self._usage = usage
+            self._folders = [] if usage is None else folders_of(usage)
+        width, height = self._size
+        laid = (id(usage), width, height, self._view)
+        if laid != self._laid:
+            self._laid = laid
+            area = Tile(2, _TOP, max(0, width - 4), max(0, height - _AROUND))
+            self._plan = (
+                plan(self._folders, self._number(), area)
+                if self._folders
+                else Plan((), ())
+            )
+            self._here = next(
+                (b for b in self._plan.blocks if self._at in b.hashes),
+                None,
+            ) or first_block(self._plan.blocks)
+        self._read_library()
+
+    def _read_library(self) -> None:
+        usage, controller = self._usage, self.stage.controller
+        reading = self.stage.state.trackers.value
+        read = (id(usage), id(controller.library), id(reading))
+        if usage is None:
+            self._library, self._read = None, ()
+        elif read != self._read:
+            self._read = read
+            self._library = library_of(
+                usage,
+                controller.library,
+                frozenset() if reading is None else reading.silent,
+                frozenset() if reading is None else reading.unregistered,
+            )
+
+    def _mark(self) -> None:
+        """What each block shows, and what each sign of the legend sums."""
+        library = self._library
+        marked = (self._laid, self._read)
+        if library is None or marked == self._marked:
+            return
+        self._marked = marked
+        self._kinds = []
+        sums: dict[Kind, int] = {}
+        unread: set[Kind] = set()
+        for block in self._plan.blocks:
+            kinds = []
+            for torrent in block.torrents:
+                snapshot = library.torrents.get(torrent.hash)
+                if snapshot is None:
+                    continue
+                kind = kind_of(snapshot, library.silent, library.unregistered)
+                kinds.append(kind)
+                if torrent.on_disk is None:
+                    unread.add(kind)
+                sums[kind] = sums.get(kind, 0) + (torrent.on_disk or 0)
+            shown = min(kinds, default=Kind.QUIET)
+            self._kinds.append(Kind.QUIET if block.rest else shown)
+        self._legend = [
+            (
+                kind,
+                measured(
+                    sums[kind] if sums[kind] or kind not in unread else None,
+                    kind in unread,
+                ),
+            )
+            for kind in Kind
+            if kind in sums
+        ]
+
+    def wants_freed(self) -> tuple[str, ...]:
+        if self._library is None:
+            return ()
+        here = self._here
+        selected = self.stage.state.selected_hashes
+        aimed = (self._read, here and here.hashes, frozenset(selected))
+        if aimed != self._aimed:
+            self._aimed = aimed
+            listed = self._library.listed
+            chosen = [h for h in selected if h in listed]
+            if not chosen and here is not None:
+                chosen = list(here.hashes)
+            self._target = tuple(sorted(chosen))
+        return self._target
+
+    # -- the image -------------------------------------------------------------
+
+    def draw(self, frame: Frame) -> list[Zone]:
+        self._size = (frame.width, frame.height)
+        self._lay()
+        reading = self.stage.state.space
+        if self._usage is None:
+            if reading.failure is None:
+                frame.write(3, _TOP + 2, "Reading the library", self._faint())
+            else:
+                x = frame.write(3, _TOP + 2, "!", frame.palette.warning)
+                why = clipped(visible(reading.failure), frame.width - x - 3)
+                frame.write(x + 1, _TOP + 2, why)
+            return []
+        if not self._folders:
+            frame.write(3, _TOP + 2, "No torrent yet", frame.palette.soft)
+            return []
+        self._mark()
+        zones = self._draw_tabs(frame)
+        zones += self._draw_map(frame)
+        self._draw_legend(frame)
+        for column in range(frame.width):
+            frame.put(column, frame.height - 9, "─", frame.palette.rule)
+        self._draw_frame(frame)
+        return zones
+
+    def _faint(self) -> Colour:
+        return self.stage.palette.faint
+
+    def _draw_tabs(self, frame: Frame) -> list[Zone]:
+        palette, usage = frame.palette, self._usage
+        assert usage is not None
+        for column in range(frame.width):
+            frame.put(column, 4, "─", palette.rule)
+        tabs = [("Whole Disk", measured(usage.on_disk, usage.on_disk_unknown))]
+        tabs += [
+            (folder.label, measured(folder.on_disk, folder.unknown))
+            for folder in self._folders
+        ]
+        widths = [max(width_of(name), width_of(size)) for name, size in tabs]
+        current = self._number()
+        inside = self._here_folder()
+        # Scrolled as little as shows the current tab.
+        start, used = current, widths[current]
+        while start and used + widths[start - 1] + 4 <= frame.width - 4:
+            start -= 1
+            used += widths[start] + 4
+        zones: list[Zone] = []
+        x = 2
+        if start:
+            frame.write(0, 2, "‹", palette.faint)
+        for number in range(start, len(tabs)):
+            name, size = tabs[number]
+            width = min(widths[number], frame.width - 4)
+            if x + width > frame.width - 2:
+                frame.write(frame.width - 1, 2, "›", palette.faint)
+                break
+            chosen, holds = number == current, number == inside
+            ink = palette.text if chosen or holds else palette.soft
+            frame.write(x, 2, name, ink, bold=True)
+            said, _, unit = size.rpartition(" ")
+            end = x
+            if said:
+                ink = palette.text if chosen else palette.soft
+                end = frame.write(x, 3, said, ink) + 1
+            frame.write(end, 3, unit, palette.faint)
+            for column in range(width):
+                if chosen:
+                    part = column / width
+                    frame.put(x + column, 4, "━", across(palette.brand, part))
+                elif holds:
+                    frame.put(x + column, 4, "━", palette.faint)
+            zones.append(Zone(x - 1, 2, x + width + 1, 5, self._opener(number)))
+            x += width + 4
+        return zones
+
+    def _opener(self, number: int) -> Callable[[], None]:
+        def open_folder() -> None:
+            folder = self._folders[number - 1] if number else None
+            self._view = folder and (folder.path, folder.name)
+
+        return open_folder
+
+    def _here_folder(self) -> int | None:
+        """In the whole disk, the number of the folder the cursor is in."""
+        if self._here is None or not self._plan.titles:
+            return None
+        return self._plan.titles[self._here.zone].folder
+
+    def _draw_map(self, frame: Frame) -> list[Zone]:
+        palette, here = frame.palette, self._here
+        zones: list[Zone] = []
+        for number, title in enumerate(self._plan.titles):
+            x, y, width, text, size, folder = title
+            moi = here is not None and here.zone == number
+            line = palette.faint if moi else palette.line
+            for column in range(width):
+                frame.put(x + column, y, "─", line)
+            z = frame.write(x, y, f"{clipped(text, width)} ", bold=True)
+            if z + width_of(size) + 1 < x + width:
+                frame.write(z, y, f"{size} ", palette.soft)
+            if folder is not None:
+                opener = self._opener(folder)
+                zones.append(Zone(x, y, x + width, y + 1, opener))
+
+        selected = self.stage.state.selected_hashes
+        named = self._named()
+        shared = shared_starts(list(named.values()))
+        said_here = False
+        for number, block in enumerate(self._plan.blocks):
+            moi = block is here
+            chosen = bool(selected) and block.hashes <= selected
+            self._draw_block(frame, block, self._kinds[number], moi, chosen)
+            name = named.get(number)
+            if block.rest or name is not None or moi:
+                said = self._draw_name(
+                    frame, block, shared.get(name or "", ""), moi
+                )
+                said_here = said_here or (moi and said)
+            if chosen:
+                frame.write(block.tile.x, block.tile.y, "✓", bold=True)
+            x, y, width, height = block.tile
+            zones.append(
+                Zone(x, y, x + width, y + height, self._pointer(block))
+            )
+        if here is not None and not said_here:
+            self._draw_label(frame, here)
+        return zones
+
+    def _pointer(self, block: Block) -> Callable[[], None]:
+        def point() -> None:
+            self._put_cursor(block)
+
+        return point
+
+    def _named(self) -> dict[int, str]:
+        """The largest blocks of each folder, by their place, and the name of
+        each."""
+        most = _NAMED if self._plan.titles else _NAMED_ALONE
+        found: dict[int, str] = {}
+        counts: dict[int, int] = {}
+        ranked = sorted(
+            (
+                (-block.tile.width * block.tile.height, number)
+                for number, block in enumerate(self._plan.blocks)
+                if not block.rest
+            )
+        )
+        for _, number in ranked:
+            block = self._plan.blocks[number]
+            if counts.get(block.zone, 0) < most:
+                counts[block.zone] = counts.get(block.zone, 0) + 1
+                found[number] = visible(block.torrents[0].name)
+        return found
+
+    def _draw_block(
+        self,
+        frame: Frame,
+        block: Block,
+        kind: Kind,
+        moi: bool,
+        chosen: bool,
+    ) -> None:
+        palette = frame.palette
+        x, y, width, height = block.tile
+        colour = {
+            Kind.FAILING: palette.error,
+            Kind.LOST: palette.warning,
+            Kind.SENDING: palette.upload[1],
+            Kind.RECEIVING: palette.download[1],
+            Kind.QUIET: mix(palette.background, palette.faint, 0.62),
+            Kind.STOPPED: mix(palette.background, palette.faint, 0.4),
+        }[kind]
+        if block.rest:
+            colour = mix(palette.background, palette.faint, 0.4)
+        if moi or chosen:
+            small = width * height <= _LARGE_BLOCK
+            part = 0.85 if moi and small else 0.55
+            colour = mix(colour, palette.text, part)
+        full = _SPARSE if block.rest or kind is Kind.STOPPED else _FULL
+        rounded = width >= 3 and height >= 2
+        for line in range(height):
+            for column in range(width):
+                bits = full
+                edge = column in (0, width - 1)
+                if column == width - 1:
+                    bits &= ~_RIGHT
+                if line == height - 1:
+                    bits &= ~_BOTTOM
+                if rounded and edge and line == 0:
+                    bits &= ~0x01
+                if rounded and edge and line == height - 1:
+                    bits &= ~0x04
+                frame.put(x + column, y + line, dots(bits), colour)
+
+    def _draw_name(
+        self, frame: Frame, block: Block, shared: str, moi: bool
+    ) -> bool:
+        """Write what a block is inside it. `False` when it does not fit."""
+        x, y, width, height = block.tile
+        if width < 3 or height < 1:
+            return False
+        if block.rest:
+            count = counted(len(block.torrents))
+            name = f"{count} smaller"
+            if block.on_disk is None:
+                name = f"{count} of unknown size"
+        else:
+            name = visible(block.torrents[0].name)
+        place = min(4, height - 2)
+        short = telling_part(name, shared)
+        lines, margin = ["…"], 0
+        if width >= 9 and height >= 3:
+            # Whole, else without its margins, else what sets it apart.
+            for said, margin in ((name, 1), (name, 0), (short, 1), (short, 0)):
+                lines = wrapped(said, width - 2 - 2 * margin, place)
+                if not lines[-1].endswith("…"):
+                    break
+        cut = lines[-1].endswith("…")
+        roomy = short == name and lines != ["…"] and width >= 10
+        if cut and not (roomy and height >= 5):
+            return False
+        palette = frame.palette
+        shown = [(line, palette.text) for line in lines]
+        size = measured(block.on_disk, block.unknown)
+        if len(lines) < place and width_of(size) <= width - 2 - 2 * margin:
+            shown.append((size, palette.soft))
+        top = y + (height - len(shown)) // 2
+        longest = max(width_of(line) for line, _ in shown)
+        pad = " " * margin
+        for row, (line, ink) in enumerate(shown):
+            gap = " " * (longest - width_of(line))
+            text = f"{pad}{line}{gap}{pad}"
+            bold = moi and ink == palette.text
+            frame.write(x + 1, top + row, text, ink, bold=bold)
+        return True
+
+    def _draw_label(self, frame: Frame, block: Block) -> None:
+        """The name follows the cursor: beside a block it does not fit in."""
+        x, y, _, height = block.tile
+        if block.rest:
+            name = plural(len(block.torrents), "smaller torrent")
+        else:
+            name = clipped(visible(block.torrents[0].name), 40)
+        size = measured(block.on_disk, block.unknown)
+        length = width_of(name) + width_of(size) + 4
+        x = max(2, min(x - 1, frame.width - 2 - length))
+        y = y - 1 if y - 1 > _TOP else y + height
+        end = frame.write(x, y, f" {name} ", bold=True)
+        frame.write(end, y, f" {size} ", frame.palette.soft)
+
+    def _draw_legend(self, frame: Frame) -> None:
+        palette, row = frame.palette, frame.height - 11
+        inks = {
+            Kind.FAILING: palette.error,
+            Kind.LOST: palette.warning,
+            Kind.SENDING: palette.upload[1],
+            Kind.RECEIVING: palette.download[1],
+            Kind.QUIET: mix(palette.background, palette.faint, 0.8),
+            Kind.STOPPED: palette.faint,
+        }
+        minor = (Kind.QUIET, Kind.STOPPED)
+
+        def length(sized: tuple[Kind, ...]) -> int:
+            return sum(
+                len(LEGEND[kind][1])
+                + 5
+                + (width_of(size) + 1 if kind in sized else 0)
+                for kind, size in self._legend
+            )
+
+        sized: tuple[Kind, ...] = ()
+        major = tuple(kind for kind in Kind if kind not in minor)
+        for tried in (tuple(Kind), major):
+            if length(tried) <= frame.width - 1:
+                sized = tried
+                break
+        x = 2
+        for kind, size in self._legend:
+            sign, name = LEGEND[kind]
+            x = frame.write(x, row, sign, inks[kind], bold=True) + 1
+            x = frame.write(x, row, name, palette.faint)
+            if kind in sized:
+                x = frame.write(x + 1, row, size, palette.soft)
+            x += 3 if sized else 2
+
+    def _cards(self) -> tuple[Card, Addition] | None:
+        library, here = self._library, self._here
+        target = self.wants_freed()
+        if library is None or here is None or not target:
+            return None
+        state = self.stage.state
+        freed = state.freed.current
+        report = None
+        if freed is not None and freed[0] == target:
+            report = freed[1]
+        number = self._number()
+        if number:
+            folder = self._folders[number - 1].label
+        else:
+            folder = self._plan.titles[here.zone].text
+        selected = any(h in library.listed for h in state.selected_hashes)
+        what = card(
+            target,
+            library,
+            selected=selected,
+            folder=folder,
+            report=report,
+            now=datetime.now().astimezone(),
+        )
+        free = state.free_space.value
+        failed = state.freed.failure is not None
+        return what, addition(target, library, free, report, failed=failed)
+
+    def _draw_frame(self, frame: Frame) -> None:
+        """Below, on the left what it is, on the right the sum: what is free,
+        what deleting frees, what would then be free."""
+        found = self._cards()
+        if found is None:
+            return
+        what, disk = found
+        palette, y = frame.palette, frame.height - 8
+        wide = 36 + min(24, max(0, frame.width - 120) // 3)
+        right = frame.width - 2 - wide
+        large = right - 6
+        inks = {
+            Tone.PLAIN: palette.text,
+            Tone.SOFT: palette.soft,
+            Tone.FAINT: palette.faint,
+            Tone.WARNING: palette.warning,
+            Tone.GOOD: palette.ok,
+        }
+        name = clipped(what.name, large - 11)
+        x = frame.write(2, y, name, bold=True)
+        if what.selected and not name.endswith("selected"):
+            frame.write(x + 2, y, "selected", palette.faint)
+        x = 2
+        if what.mood in (Mood.WARNING, Mood.ERROR):
+            ink = palette.error if what.mood is Mood.ERROR else palette.warning
+            x = frame.write(x, y + 1, what.mood.value, ink, bold=True) + 1
+        phrase = what.phrase
+        if width_of(phrase) > large - 2:
+            phrase = f"{phrase.split('. ')[0].rstrip('.')}."
+        ink = palette.text if x > 2 else palette.soft
+        frame.write(x, y + 1, clipped(phrase, large - x + 2), ink)
+        x = 2
+        for fact in what.facts:
+            gauge = 0 if fact.gauge is None else _GAUGE + 2
+            place = max(len(fact.title), width_of(fact.value) + gauge)
+            if x + place > 2 + large:
+                break
+            frame.write(x, y + 3, fact.title, palette.faint)
+            said, _, unit = fact.value.rpartition(" ")
+            if fact.title == "Added" and said:
+                said, _, unit = fact.value.partition(" ")
+            end = x
+            if said:
+                strong = fact.title == "Size"
+                ink = inks[fact.tone]
+                end = frame.write(x, y + 4, said, ink, bold=strong) + 1
+                end = frame.write(end, y + 4, unit, palette.faint)
+            else:
+                strong = fact.title == "Ratio"
+                end = frame.write(x, y + 4, unit, inks[fact.tone], bold=strong)
+            if fact.gauge is not None:
+                bar(
+                    frame,
+                    end + 2,
+                    y + 4,
+                    _GAUGE,
+                    fact.gauge,
+                    palette.upload,
+                )
+            x += place + 4
+        self._draw_sum(frame, disk, right, y)
+
+    def _draw_sum(self, frame: Frame, disk: Addition, x: int, y: int) -> None:
+        palette, end = frame.palette, frame.width - 2
+        where = tail_of(disk.where, end - x)
+        frame.write(x, y, where, palette.faint)
+
+        def measure(row: int, value: str, ink: Colour, *, bold=False) -> None:
+            said, _, unit = value.rpartition(" ")
+            if not said or not unit.endswith("B"):
+                frame.write_right(end, row, value, ink)
+                return
+            start = end - width_of(unit)
+            frame.write(start, row, unit, palette.faint)
+            frame.write_right(start - 1, row, said, ink, bold=bold)
+
+        frame.write(x, y + 2, "Free now", palette.faint)
+        measure(y + 2, disk.now, palette.soft)
+        frame.write(x, y + 3, "Deleting frees", palette.faint)
+        ink = {Tone.GOOD: palette.ok, Tone.WARNING: palette.warning}.get(
+            disk.frees_tone, palette.faint
+        )
+        measure(y + 3, disk.frees, ink)
+        known = disk.after.endswith("B")
+        ink = palette.text if known else palette.faint
+        frame.write(x, y + 4, "Free after", ink, bold=known)
+        measure(y + 4, disk.after, ink, bold=known)
+
+    # -- keys ------------------------------------------------------------------
+
+    def hints(self) -> Sequence[Hint | None]:
+        here = self._here
+        if here is None:
+            return (Hint("+", "Add"), None, Hint("?", "Help"))
+        opens = "Torrents"
+        number = self._here_folder()
+        if number is not None:
+            label = self._folders[number - 1].label
+            opens = f"Open {clipped(label, 12)}"
+        back = self._view is not None or bool(self.stage.state.selected_hashes)
+        return (
+            Hint("↑↓←→", "Move"),
+            Hint(BOTH_TABS, "Folder"),
+            Hint("enter", opens),
+            *([Hint("esc", "Back")] if back else ()),
+            None,
+            Hint("space", "Select"),
+            None,
+            Hint("?", "Help"),
+        )
+
+    def press_key(self, key: str) -> bool:
+        self._lay()
+        here = self._here
+        if key == "escape":
+            if self.stage.state.selected_hashes:
+                self.stage.controller.clear_selection()
+            else:
+                self._view = None
+        elif here is None:
+            return False
+        elif key in ("up", "down", "left", "right"):
+            self._put_cursor(neighbour(self._plan.blocks, here, key))
+        elif key in ("tab", "shift+tab"):
+            step = 1 if key == "tab" else -1
+            number = (self._number() + step) % (len(self._folders) + 1)
+            self._opener(number)()
+        elif key == "space":
+            self._select(here)
+        elif key == "enter":
+            number = self._here_folder()
+            if number is not None:
+                self._opener(number)()
+            else:
+                self.stage.go_to("Torrents", here.torrents[0].hash)
+        else:
+            return False
+        self._lay()
+        return True
+
+    def _put_cursor(self, block: Block) -> None:
+        self._here = block
+        self._at = block.torrents[0].hash
+
+    def _select(self, block: Block) -> None:
+        """Toggle the torrents of a block. A selection never holds what the
+        Torrents page hides: those are left out, and counted."""
+        controller = self.stage.controller
+        selected = self.stage.state.selected_hashes
+        if block.hashes <= selected:
+            for one in block.hashes:
+                controller.toggle_selection(one)
+            return
+        visible_now = controller.visible_hashes()
+        for one in (block.hashes & visible_now) - selected:
+            controller.toggle_selection(one)
+        hidden = len(block.hashes - visible_now)
+        if hidden:
+            said = plural(hidden, "torrent")
+            self.stage.warn(f"{said} hidden in Torrents, not selected")

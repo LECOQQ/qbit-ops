@@ -43,6 +43,10 @@ from qbit_core.features.peers import (
     read_torrent_traffic,
     torrents_worth_reading,
 )
+from qbit_core.features.shared_files import (
+    DeleteFilesReport,
+    judge_delete_files,
+)
 from qbit_core.features.space import (
     DiskFreeSpace,
     SpaceUsage,
@@ -715,6 +719,8 @@ class TuiState:
     space: Reading[SpaceUsage] = Reading()
     """The library by save path and category."""
     free_space: Reading[tuple[DiskFreeSpace, ...]] = Reading()
+    freed: Reading[tuple[tuple[str, ...], DeleteFilesReport]] = Reading()
+    """What the delete last looked at would free, and of which torrents."""
     load: EngineLoad | None = None
     """What waits on the trackers and the disks, from the last refresh."""
 
@@ -872,6 +878,7 @@ class TuiController:
         self.state.trackers = Reading()
         self.state.space = Reading()
         self.state.free_space = Reading()
+        self.state.freed = Reading()
         self.state.load = None
         self._recorder = None
         self._recorder_host = None
@@ -1242,6 +1249,28 @@ class TuiController:
 
     def apply_space(self, usage: SpaceUsage) -> None:
         self.state.space = Reading(usage)
+
+    def collect_freed(
+        self,
+        hashes: tuple[str, ...],
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> tuple[tuple[str, ...], DeleteFilesReport] | None:
+        """What deleting `hashes` with their files would free, judged against
+        the listing on screen. Reads file lists only; deletes nothing."""
+        library = self._raw_torrents
+        try:
+            with self._remote_operation(
+                lambda: self.may_read_data() and still_wanted()
+            ) as client:
+                return hashes, judge_delete_files(client, library, hashes)
+        except _AbandonedReadError:
+            return None
+
+    def apply_freed(
+        self, freed: tuple[tuple[str, ...], DeleteFilesReport] | None
+    ) -> None:
+        if freed is not None:
+            self.state.freed = Reading(freed)
 
     def collect_changes(self) -> tuple[JournalEntry, ...] | None:
         """The undo journal of this instance: no API call."""

@@ -5,10 +5,37 @@ from __future__ import annotations
 
 import random
 from collections.abc import Sequence
+from typing import Any
 
 import pytest
 
+from qbit_core.features.space import build_space_usage
+from qbit_core.shared.torrent_states import build_torrent_snapshot
+from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
+from qbit_ops.tui.canvas.pages.space import SpacePage
+from qbit_ops.tui.canvas.pages.space_data import (
+    Kind,
+    first_block,
+    folders_of,
+    kind_of,
+    neighbour,
+    plan,
+)
+from qbit_ops.tui.canvas.pages.torrents_data import Mood, condition
+from qbit_ops.tui.canvas.palettes import PALETTES
+from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.formatting import visible
+from tests.canvas_library import (
+    library_client,
+    screen,
+    shell_on,
+    torrent,
+    wait,
+)
+from tests.support import FakeQbitClient
+
+pytestmark = pytest.mark.tui
 
 
 def _covers(tiles: dict[str, Tile], area: Tile) -> None:
@@ -101,6 +128,18 @@ def test_equal_sizes_keep_their_places_in_any_order():
     assert mosaic(reversed(keyed), area) == mosaic(keyed, area)
 
 
+def test_the_one_to_place_last_takes_the_far_corner():
+    keyed = [*_named([40, 30, 20]), ("rest", 500)]
+    area = Tile(0, 0, 100, 12)
+
+    tiles = mosaic(keyed, area, last="rest")
+
+    _covers(tiles, area)
+    corner = tiles["rest"]
+    assert (corner.x + corner.width, corner.y + corner.height) == (100, 12)
+    assert tiles["00000"][:2] == (0, 0)
+
+
 def test_a_tile_is_about_as_large_as_its_share():
     area = Tile(0, 0, 120, 20)
     tiles = mosaic(_named([600, 300, 200, 100]), area)
@@ -110,3 +149,435 @@ def test_a_tile_is_about_as_large_as_its_share():
         for key in sorted(tiles)
     ]
     assert shares == pytest.approx([0.5, 0.25, 1 / 6, 1 / 12], abs=0.03)
+
+
+# -- the page ----------------------------------------------------------------
+
+GIB = 1024**3
+SIZES = [(120, 36), (140, 40), (190, 52), (260, 80)]
+HOSTILE = "\x1b[2J\x1b]52;c;ZXZpbA==\x07\r\n\x9b31m\u202eevil"
+
+
+def _held(number: int, gib: float, **fields: Any) -> dict[str, Any]:
+    """A torrent whole on disk."""
+    size = int(gib * GIB)
+    settings = {
+        "size": size,
+        "completed": size,
+        "save_path": "/data",
+        "content_path": f"/data/example-{number}.iso",
+        "state": "stalledUP",
+        "num_complete": 71,
+    }
+    return torrent(number, **{**settings, **fields})
+
+
+def _client(**settings: Any) -> FakeQbitClient:
+    torrents = [
+        _held(1, 600, category="films", ratio=0.88),
+        _held(2, 300, category="films", state="uploading", upspeed=9_000),
+        _held(3, 200, category="films", state="missingFiles"),
+        _held(4, 90, category="books", state="stalledDL", progress=0.5),
+        _held(5, 40, category="books", state="stoppedUP"),
+        _held(6, 100, state="downloading", progress=0.5, dlspeed=9_000),
+        *(_held(k, 0.01, category="films") for k in range(100, 120)),
+    ]
+    return library_client(torrents=torrents, **settings)
+
+
+def _read(shell: Shell) -> None:
+    """What the application reads beside the library."""
+    controller = shell.stage.controller
+    controller.apply_space(controller.collect_space())
+    controller.apply_free_space(controller.collect_free_space())
+    controller.apply_trackers(controller.collect_trackers(lambda: True))
+
+
+def _sized(shell: Shell) -> None:
+    """The read of what a delete frees, once the page asks for it."""
+    controller = shell.stage.controller
+    shell.draw(120, 36)
+    hashes = shell.page.wants_freed()
+    if hashes:
+        controller.apply_freed(controller.collect_freed(hashes))
+
+
+def _space(client: FakeQbitClient, *keys: str) -> Shell:
+    shell = shell_on(client)
+    _read(shell)
+    shell.press_key("4")
+    shell.draw(120, 36)
+    for key in keys:
+        shell.press_key(key)
+    _sized(shell)
+    return shell
+
+
+def _page(shell: Shell) -> SpacePage:
+    assert isinstance(shell.page, SpacePage)
+    return shell.page
+
+
+def _cursor(shell: Shell) -> int:
+    """The number of the largest torrent the frame is about."""
+    return int(_page(shell).wants_freed()[0], 16)
+
+
+def _rows(shell: Shell) -> list[str]:
+    return screen(shell).split("\n")
+
+
+def _figure(shell: Shell, title: str) -> str:
+    """What the sum says beside `title`."""
+    (row,) = [row for row in _rows(shell) if title in row]
+    return row.split(title)[1].strip()
+
+
+def _picture(shell: Shell) -> list[tuple[object, ...]]:
+    return [tuple(cell) for row in shell.draw(120, 36).rows for cell in row]
+
+
+@pytest.mark.parametrize(
+    "state",
+    "error missingFiles stalledUP uploading stoppedUP pausedDL checkingUP"
+    " queuedDL moving metaDL forcedDL stalledDL downloading unknown".split(),
+)
+def test_a_block_fails_exactly_when_torrents_says_an_error(state: str) -> None:
+    snapshot = build_torrent_snapshot(torrent(1, state=state, progress=0.5))
+
+    failing = kind_of(snapshot, frozenset(), frozenset()) is Kind.FAILING
+
+    assert failing == (condition(snapshot).mood is Mood.ERROR)
+
+
+@pytest.mark.parametrize("theme", PALETTES)
+def test_sending_is_drawn_orange_and_receiving_blue_in_every_theme(
+    theme: str,
+) -> None:
+    shell = _space(_client())
+    shell.stage.palette = palette = PALETTES[theme]
+
+    rows = shell.draw(120, 36).rows
+
+    # The legend is the eleventh row from the bottom.
+    legend = rows[-11]
+    blocks = {c.ink for row in rows for c in row if "⠁" <= c.glyph <= "⣿"}
+    for sign, ramp in (("↑", palette.upload), ("↓", palette.download)):
+        assert {c.ink for c in legend if c.glyph == sign} == {ramp[1]}
+        assert ramp[1] in blocks
+
+
+def test_the_tabs_are_the_folders_largest_first() -> None:
+    rows = _rows(_space(_client()))
+
+    assert rows[2].split() == [
+        "Whole",
+        "Disk",
+        "films",
+        "books",
+        "(uncategorized)",
+    ]
+    # One torrent of films has lost its files: what it holds is not known.
+    assert rows[3].split() == [
+        *("≥", "1.1", "TiB"),
+        *("≥", "900.2", "GiB"),
+        *("130.0", "GiB"),
+        *("100.0", "GiB"),
+    ]
+
+
+def test_two_folders_of_one_name_are_told_apart() -> None:
+    usage = build_space_usage(
+        [
+            _held(1, 2, category="films", save_path="/data"),
+            _held(2, 1, category="films", save_path="/mnt/cold"),
+        ]
+    )
+
+    assert [folder.label for folder in folders_of(usage)] == [
+        "films · data",
+        "films · cold",
+    ]
+
+
+def test_every_torrent_is_in_one_block_inside_the_map() -> None:
+    chance = random.Random(7)
+    for trial in range(40):
+        torrents = [
+            _held(
+                k,
+                chance.paretovariate(0.7),
+                category=chance.choice("abcd"),
+                state=chance.choice(["stalledUP", "missingFiles"]),
+            )
+            for k in range(chance.randrange(1, 120))
+        ]
+        folders = folders_of(build_space_usage(torrents))
+        area = Tile(2, 6, *chance.choice([(116, 18), (256, 62), (30, 6)]))
+        for view in range(len(folders) + 1):
+            blocks = plan(folders, view, area).blocks
+
+            cells = [
+                (x, y)
+                for block in blocks
+                for x in range(block.tile.x, block.tile.x + block.tile.width)
+                for y in range(block.tile.y, block.tile.y + block.tile.height)
+            ]
+            assert len(cells) == len(set(cells)), (trial, view)
+            assert all(
+                area.x <= x < area.x + area.width
+                and area.y <= y < area.y + area.height
+                for x, y in cells
+            ), (trial, view)
+            hashes = [t.hash for block in blocks for t in block.torrents]
+            assert len(hashes) == len(set(hashes)), (trial, view)
+            if view:
+                mine = {t.hash for t in folders[view - 1].torrents}
+                assert set(hashes) == mine, (trial, view)
+
+
+def test_every_block_is_reached_by_the_arrows() -> None:
+    chance = random.Random(11)
+    for trial in range(12):
+        torrents = [
+            _held(k, chance.paretovariate(0.8), category=chance.choice("abc"))
+            for k in range(chance.randrange(1, 90))
+        ]
+        folders = folders_of(build_space_usage(torrents))
+        for view in range(len(folders) + 1):
+            blocks = plan(folders, view, Tile(2, 6, 116, 18)).blocks
+            here = first_block(blocks)
+            assert here is not None
+            seen, left = {here.tile}, [here]
+            while left:
+                block = left.pop()
+                for key in ("up", "down", "left", "right"):
+                    other = neighbour(blocks, block, key)
+                    if other.tile not in seen:
+                        seen.add(other.tile)
+                        left.append(other)
+            assert len(seen) == len(blocks), (trial, view)
+
+
+def test_the_frame_sums_what_deleting_the_torrent_would_free() -> None:
+    shell = _space(_client())
+
+    assert "example-1.iso" in screen(shell)
+    assert _figure(shell, "Free now") == "931.3 GiB"
+    assert _figure(shell, "Deleting frees") == "+ 600.0 GiB"
+    assert _figure(shell, "Free after") == "1.5 TiB"
+
+
+def test_what_is_not_known_is_said_never_nothing() -> None:
+    client = library_client(
+        torrents=[_held(1, 5, state="missingFiles")], free_space=-1
+    )
+
+    shell = _space(client)
+
+    assert "0 B" not in screen(shell)
+    assert _rows(shell)[3].split() == ["unknown", "unknown"]
+    assert _figure(shell, "Free now") == "unknown"
+    assert _figure(shell, "Deleting frees") == "unknown"
+    assert _figure(shell, "Free after") == "unknown"
+
+
+def test_files_two_torrents_share_are_freed_once() -> None:
+    shared = {"content_path": "/data/both", "category": "films"}
+    client = library_client(
+        torrents=[_held(1, 8, **shared), _held(2, 8, **shared)],
+        free_space=0,
+    )
+    shell = _space(client)
+
+    assert _figure(shell, "Deleting frees") == "nothing, shared"
+    assert _figure(shell, "Free after") == "0 B"
+
+    for number in (1, 2):
+        shell.stage.controller.toggle_selection(f"{number:040x}")
+    _sized(shell)
+
+    assert _figure(shell, "Deleting frees") == "+ 8.0 GiB"
+    assert _figure(shell, "Free after") == "8.0 GiB"
+    assert "2 torrents selected" in screen(shell)
+
+
+def test_tab_goes_round_the_folders() -> None:
+    shell = _space(_client())
+
+    seen = []
+    for _ in range(4):
+        shell.press_key("tab")
+        _sized(shell)
+        seen.append(_cursor(shell))
+
+    # Each folder's largest, then the whole disk's: the cursor was never moved.
+    assert seen == [1, 4, 6, 1]
+    shell.press_key("shift+tab")
+    _sized(shell)
+    assert _cursor(shell) == 6
+    assert "example-1.iso" not in screen(shell)
+
+
+def test_enter_opens_the_folder_then_the_torrent_in_torrents() -> None:
+    shell = _space(_client(), "right")
+    inside = _cursor(shell)
+    assert inside != 1
+
+    shell.press_key("enter")
+    _sized(shell)
+    assert shell.page.title == "Space"
+    shell.press_key("enter")
+
+    assert shell.page.title == "Torrents"
+    assert f"▎  example-{inside}.iso" in screen(shell)
+
+
+def test_space_selects_the_block_and_escape_clears_then_goes_back() -> None:
+    shell = _space(_client(), "tab", "space")
+    state = shell.stage.state
+
+    assert state.selected_hashes == {f"{1:040x}"}
+    assert "✓" in screen(shell)
+    assert "selected" in screen(shell)
+
+    shell.press_key("space")
+    assert state.selected_hashes == set()
+
+    shell.press_key("space")
+    shell.press_key("escape")
+    assert state.selected_hashes == set()
+    assert "example-4.iso" not in screen(shell)
+
+    shell.press_key("escape")
+    assert "example-4.iso" in screen(shell)
+
+
+def test_a_torrent_hidden_in_torrents_is_not_selected() -> None:
+    shell = _space(_client())
+    shell.stage.controller.set_search("example-2")
+
+    shell.press_key("space")
+
+    assert shell.stage.state.selected_hashes == set()
+    assert "1 torrent hidden in Torrents" in screen(shell)
+
+
+def test_a_click_puts_the_cursor_on_the_block() -> None:
+    shell = _space(_client())
+    assert _cursor(shell) == 1
+    (row,) = [n for n, line in enumerate(_rows(shell)) if "example-4" in line]
+    column = _rows(shell)[row].index("example-4")
+
+    shell.press(column, row)
+    shell.release(column, row)
+    shell.draw(120, 36)
+
+    assert _cursor(shell) == 4
+
+
+def test_a_tracker_that_does_not_answer_is_failing() -> None:
+    client = _client()
+    client.trackers_by_hash[f"{1:040x}"] = [
+        {"url": "https://dead.example/announce", "status": 4, "msg": ""}
+    ]
+
+    shell = _space(client)
+
+    assert "Its trackers do not answer." in screen(shell)
+    # At least: what the one with missing files holds is not known.
+    # Wide enough for the legend to keep its sizes.
+    assert "× Failing ≥ 600.0 GiB" in screen(shell, 160, 45)
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("keys", ["", "tab", "space", "tab tab", "down"])
+def test_every_image_of_space_keeps_its_shape(
+    size: tuple[int, int], keys: str
+) -> None:
+    shell = _space(_client(), *keys.split())
+
+    frame = shell.draw(*size)
+
+    assert (len(frame.rows), {len(row) for row in frame.rows}) == (
+        size[1],
+        {size[0]},
+    )
+    for line in frame.text().split("\n"):
+        assert width_of(line) <= size[0]
+    assert "Free after" in frame.text()
+
+
+@pytest.mark.parametrize("opened", ["", "right", "tab", "space"])
+def test_every_key_space_announces_does_something(opened: str) -> None:
+    spelled = {
+        "↑↓←→": ("up", "down", "left", "right"),
+        "tab/shift tab": ("tab", "shift+tab"),
+        "esc": ("escape",),
+    }
+
+    def fresh() -> Shell:
+        return _space(_client(), *opened.split())
+
+    hints = [hint.key for hint in fresh().page.hints() if hint]
+    assert "enter" in hints
+    for hint in hints:
+        moved = []
+        for key in spelled.get(hint, (hint,)):
+            shell = fresh()
+            before = _picture(shell)
+            shell.press_key(key)
+            moved.append(shell.finished or before != _picture(shell))
+        # An arrow with nothing on its side stays where it is.
+        assert any(moved) if hint == "↑↓←→" else all(moved), (opened, hint)
+
+
+def test_the_servers_text_on_space_brings_no_control_character() -> None:
+    client = _client()
+    for item in client.torrents:
+        item.update(name=HOSTILE, category=HOSTILE, save_path="/\x1b[2J")
+
+    shell = _space(client)
+
+    for key in ("", "tab", "space"):
+        shell.press_key(key)
+        _sized(shell)
+        frame = shell.draw(120, 36)
+        assert visible(HOSTILE)[:6] in frame.text()
+        # What a frame would keep of a text written as it came.
+        assert "[2J]" not in frame.text()
+        for cell in (cell for row in frame.rows for cell in row):
+            assert cell.glyph == "" or cell.glyph.isprintable()
+
+
+def test_an_empty_library_says_so() -> None:
+    shell = _space(library_client(torrents=[]), "down", "enter", "space")
+
+    assert shell.page.title == "Space"
+    assert "No torrent yet" in screen(shell)
+
+
+def test_the_map_stays_when_the_instance_is_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client()
+    shell = _space(client)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(client, "sync_maindata", fail)
+    shell.stage.controller.refresh()
+    wait(shell, 1)
+
+    said = screen(shell)
+    assert "×" in said.split("\n")[0]
+    assert "example-1.iso" in said
+    assert "Whole Disk" in said
+
+
+def test_the_page_waits_for_the_first_reading() -> None:
+    shell = shell_on(_client())
+    shell.press_key("4")
+
+    assert "Reading the library" in screen(shell)

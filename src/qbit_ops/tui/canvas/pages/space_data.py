@@ -1,0 +1,593 @@
+"""What the Space page says and where its blocks go, without drawing any.
+
+A folder is core's: the torrents of one category under a save path. A
+torrent is as large as what it holds on disk; one of unknown size is told,
+never counted as empty.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
+from enum import Enum, IntEnum
+from os.path import commonprefix
+from typing import NamedTuple
+
+from qbit_core.features.shared_files import DeleteFilesReport
+from qbit_core.features.space import (
+    DiskFreeSpace,
+    SpaceTorrent,
+    SpaceUsage,
+    split_smallest,
+)
+from qbit_core.shared.parsers import format_bytes
+from qbit_core.shared.selection import format_category_label
+from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas.figures import counted, plural
+from qbit_ops.tui.canvas.frame import clipped, width_of
+from qbit_ops.tui.canvas.mosaic import Tile, mosaic
+from qbit_ops.tui.canvas.pages.torrents_data import (
+    Mood,
+    condition,
+    seeds_of,
+    since,
+)
+from qbit_ops.tui.formatting import visible
+
+UNKNOWN = "unknown"
+#: A figure still being read.
+PENDING = "…"
+#: A torrent is drawn alone from this many cells.
+_CELLS_ALONE = 4
+#: A folder has its part of the whole disk from this many cells.
+_CELLS_FOLDER = 40
+_LABEL_WIDTH = 24
+#: The key of the block of the small ones: no hash holds a null.
+_REST = "\0"
+
+
+# -- what a torrent is doing --------------------------------------------------
+
+
+class Kind(IntEnum):
+    """In the order of the legend. A block shows the first of its torrents'."""
+
+    FAILING = 0
+    LOST = 1
+    SENDING = 2
+    RECEIVING = 3
+    QUIET = 4
+    STOPPED = 5
+
+
+LEGEND: Mapping[Kind, tuple[str, str]] = {
+    Kind.FAILING: ("×", "Failing"),
+    Kind.LOST: ("!", "Lost or stalled"),
+    Kind.SENDING: ("↑", "Sending"),
+    Kind.RECEIVING: ("↓", "Receiving"),
+    Kind.QUIET: ("●", "Quiet"),
+    Kind.STOPPED: ("·", "Stopped"),
+}
+
+
+def kind_of(
+    torrent: TorrentSnapshot,
+    silent: frozenset[str],
+    unregistered: frozenset[str],
+) -> Kind:
+    # The errors of `condition`, without the sentence it words for each.
+    state = torrent.state
+    if torrent.hash in silent or state == "missingFiles" or torrent.has_error:
+        return Kind.FAILING
+    if torrent.hash in unregistered or state == "stalledDL":
+        return Kind.LOST
+    if torrent.is_paused:
+        return Kind.STOPPED
+    if torrent.download_rate or state in ("downloading", "forcedDL"):
+        return Kind.RECEIVING
+    return Kind.SENDING if torrent.upload_rate else Kind.QUIET
+
+
+# -- folders -------------------------------------------------------------------
+
+
+class Folder(NamedTuple):
+    path: str | None
+    name: str
+    label: str
+    on_disk: int | None
+    unknown: int
+    torrents: tuple[SpaceTorrent, ...]
+
+
+def measured(on_disk: int | None, unknown: int = 0) -> str:
+    """`≥` when a part of it is not known."""
+    if on_disk is None:
+        return UNKNOWN
+    said = format_bytes(on_disk)
+    return f"≥ {said}" if unknown else said
+
+
+def _summed(values: Iterable[int | None]) -> tuple[int | None, int]:
+    """The sum of the known values, `None` when none is, and how many are
+    not."""
+    total = known = unknown = 0
+    for value in values:
+        if value is None:
+            unknown += 1
+        else:
+            total += value
+            known += 1
+    return (None if unknown and not known else total), unknown
+
+
+def _by_size(on_disk: int | None) -> tuple[bool, int]:
+    return on_disk is None, -(on_disk or 0)
+
+
+def _last_part(path: str) -> str:
+    return re.split(r"[/\\]", path.rstrip("/\\"))[-1] or path
+
+
+def folders_of(usage: SpaceUsage) -> list[Folder]:
+    """Every folder of every save path, the largest first, unknown last. Two
+    of the same name are told apart by their save path."""
+    found = [
+        (disk.path, folder) for disk in usage.disks for folder in disk.folders
+    ]
+    found.sort(
+        key=lambda one: (
+            *_by_size(one[1].on_disk),
+            one[1].name,
+            one[0] or "",
+        )
+    )
+    names = Counter(folder.name for _, folder in found)
+    short = Counter(
+        (folder.name, _last_part(path or "")) for path, folder in found
+    )
+    folders = []
+    for path, folder in found:
+        label = visible(format_category_label(folder.name))
+        label = clipped(label, _LABEL_WIDTH)
+        if names[folder.name] > 1:
+            where = path or "no save path"
+            if short[folder.name, _last_part(path or "")] == 1:
+                where = _last_part(where)
+            label = f"{label} · {visible(where)}"
+        folders.append(
+            Folder(
+                path,
+                folder.name,
+                label,
+                folder.on_disk,
+                folder.on_disk_unknown,
+                folder.torrents,
+            )
+        )
+    return folders
+
+
+# -- blocks ------------------------------------------------------------------
+
+
+class Block(NamedTuple):
+    tile: Tile
+    #: Its folder's place in the plan's titles.
+    zone: int
+    #: The largest first.
+    torrents: tuple[SpaceTorrent, ...]
+    hashes: frozenset[str]
+    on_disk: int | None
+    unknown: int
+    #: The small ones together, and those of unknown size.
+    rest: bool
+
+
+class Title(NamedTuple):
+    x: int
+    y: int
+    width: int
+    text: str
+    size: str
+    #: The number of the folder it opens, `None` for the small ones together.
+    folder: int | None
+
+
+class Plan(NamedTuple):
+    titles: tuple[Title, ...]
+    blocks: tuple[Block, ...]
+
+
+def _block(
+    tile: Tile, zone: int, torrents: tuple[SpaceTorrent, ...], *, rest: bool
+) -> Block:
+    on_disk, unknown = _summed(torrent.on_disk for torrent in torrents)
+    hashes = frozenset(torrent.hash for torrent in torrents)
+    return Block(tile, zone, torrents, hashes, on_disk, unknown, rest)
+
+
+def _fill(
+    torrents: tuple[SpaceTorrent, ...], area: Tile, zone: int
+) -> list[Block]:
+    """A block per torrent, those too small for one together in the last."""
+    total = sum(torrent.on_disk or 0 for torrent in torrents)
+    cells = max(1, area.width * area.height)
+    below = max(1, _CELLS_ALONE * total // cells)
+    while True:
+        kept, rest = split_smallest(torrents, below)
+        weights = [
+            (torrent.hash, max(torrent.on_disk or 0, below)) for torrent in kept
+        ]
+        if rest is not None:
+            weights.append((_REST, max(rest.on_disk or 0, below)))
+        tiles = mosaic(weights, area, last=_REST)
+        if len(tiles) == len(weights) or not kept:
+            break
+        # One rounded to nothing joins the small ones: none leaves the map.
+        below = below * 13 // 10 + 1
+    blocks = [
+        _block(tiles[torrent.hash], zone, (torrent,), rest=False)
+        for torrent in kept
+        if torrent.hash in tiles
+    ]
+    if rest is not None and _REST in tiles:
+        hashes = set(rest.hashes)
+        small = tuple(t for t in torrents if t.hash in hashes)
+        blocks.append(_block(tiles[_REST], zone, small, rest=True))
+    return blocks
+
+
+def plan(folders: Sequence[Folder], view: int, area: Tile) -> Plan:
+    """The map of the whole disk (`view` 0), or of one folder. In the whole
+    disk, a folder too small to be read is left to its tab."""
+    if view:
+        folder = folders[view - 1]
+        return Plan((), tuple(_fill(folder.torrents, area, 0)))
+    total = sum(folder.on_disk or 0 for folder in folders)
+    cells = area.width * area.height
+    large = [
+        number
+        for number, folder in enumerate(folders)
+        if (folder.on_disk or 0) * cells >= _CELLS_FOLDER * max(1, total)
+    ]
+    shown = set(large)
+    small = [f for number, f in enumerate(folders) if number not in shown]
+    zones: list[tuple[int | None, str, str, tuple[SpaceTorrent, ...], int]] = []
+    for number in large:
+        folder = folders[number]
+        said = measured(folder.on_disk, folder.unknown)
+        weight = folder.on_disk or 0
+        zones.append((number + 1, folder.label, said, folder.torrents, weight))
+    weight = sum(folder.on_disk or 0 for folder in small)
+    if small and (not large or weight * cells >= _CELLS_FOLDER * total):
+        torrents = tuple(
+            sorted(
+                (t for folder in small for t in folder.torrents),
+                key=lambda t: (*_by_size(t.on_disk), t.name, t.hash),
+            )
+        )
+        said = measured(*_summed(t.on_disk for t in torrents))
+        label = plural(len(small), "smaller folder")
+        zones.append((None, label, said, torrents, weight))
+    floor = max(1, _CELLS_FOLDER * total // max(1, cells))
+    places = mosaic(
+        [(f"{n:06d}", max(zone[4], floor)) for n, zone in enumerate(zones)],
+        area,
+    )
+    titles: list[Title] = []
+    blocks: list[Block] = []
+    for n, (number, label, said, torrents, _) in enumerate(zones):
+        place = places.get(f"{n:06d}")
+        if place is None:
+            continue
+        x, y, width, height = place
+        # A line for the title, and a cell of air before the next folder.
+        right = x + width < area.x + area.width
+        below = y + height < area.y + area.height
+        title = Title(x, y, max(1, width - 2), label, said, number)
+        inside = Tile(x, y + 1, width - right, height - 1 - below)
+        blocks += _fill(torrents, inside, len(titles))
+        titles.append(title)
+    return Plan(tuple(titles), tuple(blocks))
+
+
+def first_block(blocks: Sequence[Block]) -> Block | None:
+    """Where the cursor starts: on the largest torrent drawn alone."""
+    return max(
+        blocks,
+        key=lambda b: (not b.rest, b.on_disk or 0),
+        default=None,
+    )
+
+
+def neighbour(blocks: Sequence[Block], here: Block, key: str) -> Block:
+    """The block an arrow goes to: the nearest past that side, `here` when
+    there is none."""
+    x, y, width, height = here.tile
+    cx, cy = x + width / 2, 2 * y + height
+
+    def away(block: Block) -> float | None:
+        bx, by, bw, bh = block.tile
+        dx, dy = bx + bw / 2 - cx, 2 * by + bh - cy
+        if key in ("left", "right"):
+            past = bx >= x + width if key == "right" else bx + bw <= x
+            ahead = dx if key == "right" else -dx
+            across = max(0, 2 * by - cy, cy - 2 * (by + bh))
+        else:
+            past = by >= y + height if key == "down" else by + bh <= y
+            ahead = dy if key == "down" else -dy
+            across = max(0, bx - cx, cx - bx - bw)
+        return ahead + 3 * across if past else None
+
+    found = [
+        (distance, block.tile, number)
+        for number, block in enumerate(blocks)
+        if (distance := away(block)) is not None
+    ]
+    return blocks[min(found)[2]] if found else here
+
+
+# -- the name in a block -----------------------------------------------------
+
+
+def telling_part(name: str, shared: str) -> str:
+    """What sets `name` apart: in a series the start is the same everywhere,
+    so a long start `shared` with a neighbour is left out."""
+    whole = max(
+        (
+            shared.rfind(mark) + len(mark)
+            for mark in (", ", " - ", ": ")
+            if mark in shared
+        ),
+        default=0,
+    )
+    cut = whole or max(shared.rfind(mark) for mark in " ._-") + 1
+    if cut >= 6 and len(name) > cut:
+        return f"…{name[cut:]}"
+    return name
+
+
+def shared_starts(names: Sequence[str]) -> dict[str, str]:
+    """For each name, the longest start it has in common with another. Two
+    neighbours in order share the most."""
+    ordered = sorted(set(names))
+    found = dict.fromkeys(ordered, "")
+    for one, other in zip(ordered, ordered[1:], strict=False):
+        common = commonprefix((one, other))
+        for name in (one, other):
+            if len(common) > len(found[name]):
+                found[name] = common
+    return found
+
+
+def wrapped(name: str, width: int, lines: int) -> list[str]:
+    """`name` on at most `lines` lines of `width` cells, cut at spaces, dots,
+    dashes and underscores; `…` says some is missing."""
+    if width < 2 or lines < 1:
+        return ["…"]
+    rows = [""]
+    for part in re.findall(r"[^ ._-]+[._-]* ?|[._-]+ ?", name):
+        # A plain word is not cut: the name does not fit in so narrow a box.
+        if width < width_of(part.rstrip()) <= 14:
+            return ["…"]
+        for character in part.rstrip():
+            if width_of(part.rstrip()) <= width:
+                break
+            if width_of(rows[-1] + character) > width:
+                rows.append("")
+            rows[-1] += character
+            part = part[1:]
+        if width_of((rows[-1] + part).rstrip()) > width:
+            rows.append("")
+        rows[-1] += part
+    rows = [row.rstrip() for row in rows if row.strip()] or [""]
+    if len(rows) <= lines:
+        return rows
+    last = clipped(rows[lines - 1] + "……", width)
+    return [*rows[: lines - 1], last if last.endswith("…") else f"{last}…"]
+
+
+# -- the frame of the torrent ------------------------------------------------
+
+
+class Tone(Enum):
+    PLAIN = "text"
+    SOFT = "soft"
+    FAINT = "faint"
+    WARNING = "warning"
+    GOOD = "ok"
+
+
+class Fact(NamedTuple):
+    title: str
+    value: str
+    tone: Tone = Tone.PLAIN
+    #: Drawn as a bar beside the value.
+    gauge: float | None = None
+
+
+class Card(NamedTuple):
+    name: str
+    selected: bool
+    mood: Mood
+    phrase: str
+    facts: tuple[Fact, ...]
+
+
+class Addition(NamedTuple):
+    """Free now, what deleting frees, and what would then be free."""
+
+    where: str
+    now: str
+    frees: str
+    frees_tone: Tone
+    after: str
+
+
+class Library(NamedTuple):
+    """What the frame reads of the whole library."""
+
+    torrents: Mapping[str, TorrentSnapshot]
+    listed: Mapping[str, SpaceTorrent]
+    paths: Mapping[str, str | None]
+    on_disk: int | None
+    silent: frozenset[str]
+    unregistered: frozenset[str]
+
+
+def library_of(
+    usage: SpaceUsage,
+    torrents: Iterable[TorrentSnapshot],
+    silent: frozenset[str],
+    unregistered: frozenset[str],
+) -> Library:
+    listed: dict[str, SpaceTorrent] = {}
+    paths: dict[str, str | None] = {}
+    for disk in usage.disks:
+        for folder in disk.folders:
+            for torrent in folder.torrents:
+                listed[torrent.hash] = torrent
+                paths[torrent.hash] = disk.path
+    return Library(
+        {torrent.hash: torrent for torrent in torrents},
+        listed,
+        paths,
+        usage.on_disk,
+        silent,
+        unregistered,
+    )
+
+
+def _why(torrent: TorrentSnapshot, library: Library) -> tuple[Mood, str]:
+    if torrent.hash in library.silent:
+        return Mood.ERROR, "Its trackers do not answer."
+    if torrent.hash in library.unregistered:
+        return Mood.WARNING, "No tracker registers it any more."
+    said = condition(torrent)
+    return said.mood, said.why
+
+
+def _several(
+    torrents: Sequence[TorrentSnapshot], library: Library
+) -> tuple[Mood, str]:
+    kinds = Counter(
+        kind_of(t, library.silent, library.unregistered) for t in torrents
+    )
+    if kinds[Kind.FAILING]:
+        return Mood.ERROR, f"{counted(kinds[Kind.FAILING])} of them failing."
+    if kinds[Kind.LOST]:
+        return Mood.WARNING, f"{counted(kinds[Kind.LOST])} lost or stalled."
+    listed = [library.listed[t.hash] for t in torrents]
+    if not listed:
+        return Mood.QUIET, ""
+    largest = max(listed, key=lambda t: t.on_disk or 0)
+    said = f"The largest is {visible(largest.name)}"
+    if largest.on_disk is not None:
+        said += f", {format_bytes(largest.on_disk)}"
+    return Mood.QUIET, f"{said}."
+
+
+def card(
+    hashes: Sequence[str],
+    library: Library,
+    *,
+    selected: bool,
+    folder: str,
+    report: DeleteFilesReport | None,
+    now: datetime,
+) -> Card:
+    """What is about to be deleted, and what to know before."""
+    listed = [library.listed[h] for h in hashes if h in library.listed]
+    torrents = [library.torrents[h] for h in hashes if h in library.torrents]
+    on_disk, unknown = _summed(torrent.on_disk for torrent in listed)
+    alone = len(listed) == 1
+    if alone:
+        name = visible(listed[0].name)
+        mood, phrase = (
+            _why(torrents[0], library) if torrents else (Mood.QUIET, "")
+        )
+    else:
+        name = plural(len(listed), "torrent")
+        name += " selected" if selected else f", the small ones in {folder}"
+        mood, phrase = _several(torrents, library)
+    facts = [Fact("Size", measured(on_disk, unknown))]
+    kept = len(report.shared) if report is not None else 0
+    if kept:
+        said = "kept" if alone else f"{counted(kept)} kept"
+        facts.append(Fact("Shared Files", said, Tone.WARNING))
+    weights = [(t, library.listed[t.hash].on_disk or 0) for t in torrents]
+    total = sum(weight for _, weight in weights)
+    if alone and torrents:
+        ratio: float | None = torrents[0].ratio
+    elif total:
+        ratio = sum(t.ratio * weight for t, weight in weights) / total
+    else:
+        ratio = None
+    if ratio is None:
+        facts.append(Fact("Ratio", UNKNOWN, Tone.FAINT))
+    else:
+        facts.append(Fact("Ratio", f"{ratio:.2f}", gauge=min(1.0, ratio)))
+    seeds = [seeds_of(torrent) for torrent in torrents]
+    rare = sum(count is not None and count < 3 for count in seeds)
+    if alone and torrents:
+        tone = Tone.WARNING if rare else Tone.PLAIN
+        said = UNKNOWN if seeds[0] is None else counted(seeds[0])
+        facts.append(Fact("Seeds", said, tone))
+        facts.append(Fact("Added", since(torrents[0].added_at, now)))
+    elif rare:
+        facts.append(Fact("Fewer Than 3 Seeds", counted(rare), Tone.WARNING))
+    share = UNKNOWN
+    if on_disk is not None and library.on_disk:
+        share = f"{on_disk / library.on_disk:.1%}"
+    facts.append(Fact("Of Library", share))
+    return Card(name, selected, mood, phrase, tuple(facts))
+
+
+def addition(
+    hashes: Sequence[str],
+    library: Library,
+    free: Sequence[DiskFreeSpace] | None,
+    report: DeleteFilesReport | None,
+    *,
+    failed: bool,
+) -> Addition:
+    """What deleting `hashes` with their files would leave free. `report` is
+    core's for exactly these, `None` while it is read."""
+    paths = {library.paths[h] for h in hashes if h in library.paths}
+    path = next(iter(paths)) if len(paths) == 1 else None
+    if len(paths) > 1:
+        where, now = f"{counted(len(paths))} save paths", UNKNOWN
+        left = None
+    else:
+        where = visible(path) if path else "no save path"
+        left = next(
+            (disk.free_bytes for disk in free or () if disk.path == path), None
+        )
+        if free is None:
+            now = PENDING
+        else:
+            now = UNKNOWN if left is None else format_bytes(left)
+
+    frees, tone, after = PENDING, Tone.FAINT, PENDING
+    if report is None:
+        if failed:
+            frees = after = UNKNOWN
+    elif report.freed_bytes is None:
+        frees = after = UNKNOWN
+    else:
+        least = "≥ " if report.freed_is_minimum else ""
+        if report.freed_bytes:
+            frees = f"+ {least}{format_bytes(report.freed_bytes)}"
+            tone = Tone.GOOD
+        elif report.shared:
+            frees, tone = "nothing, shared", Tone.WARNING
+        else:
+            # "At least nothing" would say nothing.
+            frees = UNKNOWN if least else "nothing"
+        after = UNKNOWN
+        if left is not None:
+            after = f"{least}{format_bytes(left + report.freed_bytes)}"
+    return Addition(where, now, frees, tone, after)

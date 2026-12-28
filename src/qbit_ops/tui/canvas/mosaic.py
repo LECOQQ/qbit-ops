@@ -25,13 +25,16 @@ def _strip_end(
     short = min(area.width, 2 * area.height)
     scale = area.width * 2 * area.height / left
     end, total, worst = start, 0, float("inf")
+    heavy = light = weights[start]
     while end < len(weights):
         grown = total + weights[end]
+        heavy = max(heavy, weights[end])
+        light = min(light, weights[end])
         thick = grown * scale / short
-        # The heaviest is first and the new one the lightest: between them
-        # lie the two tiles furthest from square.
-        longest = weights[start] * scale / thick
-        shortest = weights[end] * scale / thick
+        # The heaviest and the lightest are the two tiles furthest from
+        # square.
+        longest = heavy * scale / thick
+        shortest = light * scale / thick
         aspect = max(longest / thick, thick / shortest)
         if aspect > worst:
             break
@@ -45,9 +48,13 @@ def _share(part: int, whole: int, cells: int) -> int:
 
 
 def mosaic(
-    weights: Iterable[tuple[str, int | None]], area: Tile
+    weights: Iterable[tuple[str, int | None]],
+    area: Tile,
+    *,
+    last: str | None = None,
 ) -> dict[str, Tile]:
-    """Place each key of positive weight in `area`, the heaviest top left.
+    """Place each key of positive weight in `area`, the heaviest top left,
+    and `last` in what remains, whatever it weighs.
 
     The keys are distinct, and the order they arrive in changes nothing. A
     key of no or unknown weight has no tile, nor one whose share rounds to
@@ -55,7 +62,7 @@ def mosaic(
     """
     ranked = sorted(
         ((key, weight) for key, weight in weights if weight and weight > 0),
-        key=lambda item: (-item[1], item[0]),
+        key=lambda item: (item[0] == last, -item[1], item[0]),
     )
     sizes = [weight for _, weight in ranked]
     tiles: dict[str, Tile] = {}
