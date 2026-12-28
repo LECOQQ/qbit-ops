@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from difflib import get_close_matches
 from enum import Enum
+from functools import partial
 from typing import NamedTuple
 
 from qbit_core.shared.parsers import format_bytes
@@ -25,6 +26,7 @@ from qbit_core.shared.sorting import (
 )
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, days, plural, time_left
+from qbit_ops.tui.data import TrackerReading
 
 #: Readings kept for each torrent, one per refresh.
 TRAIL = 160
@@ -39,6 +41,10 @@ class Mood(Enum):
     ERROR = "×"
 
 
+#: The moods that ask for a look.
+_ALARMS = (Mood.WARNING, Mood.ERROR)
+
+
 class Condition(NamedTuple):
     """The state of a torrent in one or two words, then in one sentence."""
 
@@ -47,8 +53,11 @@ class Condition(NamedTuple):
     why: str
 
 
-def condition(torrent: TorrentSnapshot) -> Condition:
-    """Only what the listing proves: a cause it does not give is not told."""
+def condition(
+    torrent: TorrentSnapshot, trackers: TrackerReading | None = None
+) -> Condition:
+    """Only what the listing and a reading of the trackers prove: a cause
+    they do not give is not told."""
     state, done = torrent.state, torrent.progress >= 1
     if state == "missingFiles":
         return Condition(
@@ -75,6 +84,14 @@ def condition(torrent: TorrentSnapshot) -> Condition:
         )
     if state in ("downloading", "forcedDL", "stalledDL"):
         return _downloading(torrent)
+    if trackers and torrent.hash in trackers.silent:
+        said = "Its tracker does not answer. The torrent still seeds to"
+        return Condition(
+            Mood.ERROR, "Tracker silent", f"{said} the peers it knows."
+        )
+    if trackers and torrent.hash in trackers.unregistered:
+        said = "Its tracker no longer knows this torrent. Seeding it brings"
+        return Condition(Mood.WARNING, "Unregistered", f"{said} nothing there.")
     if torrent.upload_rate:
         return Condition(Mood.BUSY, "Seeding", _seeding(torrent))
     if state in ("uploading", "forcedUP", "stalledUP"):
@@ -141,11 +158,13 @@ def since(moment: datetime | None, now: datetime) -> str:
 VIEWS = ("All", "Downloading", "Seeding", "Stopped", "Needs you")
 
 
-def views_of(torrent: TorrentSnapshot) -> tuple[bool, ...]:
+def views_of(
+    torrent: TorrentSnapshot, trackers: TrackerReading | None = None
+) -> tuple[bool, ...]:
     """Which of `VIEWS` show it. One pass: a library can be large."""
     stopped, done = torrent.is_paused, torrent.progress >= 1
     runs = not (stopped or torrent.has_error)
-    alarms = condition(torrent).mood in (Mood.WARNING, Mood.ERROR)
+    alarms = condition(torrent, trackers).mood in _ALARMS
     return True, runs and not done, runs and done, stopped, alarms
 
 
@@ -181,10 +200,15 @@ ORDERS = (
 
 
 def arranged(
-    torrents: Iterable[TorrentSnapshot], order: Order, *, reverse: bool
+    torrents: Iterable[TorrentSnapshot],
+    order: Order,
+    *,
+    reverse: bool,
+    trackers: TrackerReading | None = None,
 ) -> list[TorrentSnapshot]:
     if order.field == "activity":
-        return sorted(torrents, key=_activity, reverse=reverse)
+        key = partial(_activity, trackers=trackers)
+        return sorted(torrents, key=key, reverse=reverse)
     rises = order.rises != reverse
     return list(
         sort_torrent_snapshots(
@@ -195,17 +219,22 @@ def arranged(
     )
 
 
-def _activity(torrent: TorrentSnapshot) -> tuple[int, float, int, str, str]:
-    """What arrives, what is stuck, what is sent, then what rests."""
+def _activity(
+    torrent: TorrentSnapshot, *, trackers: TrackerReading | None
+) -> tuple[int, float, int, str, str]:
+    """What arrives, what is stuck, what is sent, then what rests, those
+    a tracker leaves in doubt first."""
     left, mood = seconds_left(torrent), condition(torrent).mood
     if left is not None:
         rank = 0
-    elif mood in (Mood.WARNING, Mood.ERROR):
+    elif mood in _ALARMS:
         rank = 1
     elif torrent.upload_rate or mood is Mood.BUSY:
         rank = 2
+    elif torrent.is_paused:
+        rank = 5
     else:
-        rank = 4 if torrent.is_paused else 3
+        rank = 3 if condition(torrent, trackers).mood in _ALARMS else 4
     return (
         rank,
         left or 0.0,
