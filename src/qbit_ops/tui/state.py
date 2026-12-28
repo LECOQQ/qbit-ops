@@ -99,6 +99,7 @@ from qbit_core.qbit.fields import (
 )
 from qbit_core.qbit.protocols import QbitClient
 from qbit_core.shared.execution import MutationOperation, MutationStatus
+from qbit_core.shared.query import Query
 from qbit_core.shared.search import search_snapshots
 from qbit_core.shared.selection import (
     Selection,
@@ -1570,6 +1571,23 @@ class TuiController:
         self._recompute_visible()
         self._reconcile_focus()
         return self.reconcile_selection()
+
+    def torrents_matching(self, query: Query) -> frozenset[str]:
+        """The torrents of the last refresh every filter of `query` keeps.
+        Zero API calls; nothing is assumed of trackers not read."""
+        reading = self.state.trackers.current
+        hosts = {} if reading is None else reading.hosts
+        lost = frozenset() if reading is None else reading.unregistered
+        listed = zip(self._raw_torrents, self._snapshots, strict=True)
+        return frozenset(
+            torrent.hash
+            for raw, torrent in listed
+            if query.matches(
+                raw,
+                trackers=hosts.get(torrent.hash),
+                unregistered=torrent.hash in lost,
+            )
+        )
 
     @property
     def library(self) -> tuple[TorrentSnapshot, ...]:

@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-from collections import deque
-from collections.abc import Iterable, Sequence
+import re
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
+from difflib import get_close_matches
 from enum import Enum
 from typing import NamedTuple
 
 from qbit_core.shared.parsers import format_bytes
+from qbit_core.shared.query import (
+    EXCLUDABLE,
+    KEYS,
+    STATES,
+    tokens,
+    written,
+)
 from qbit_core.shared.sorting import (
     SortDirection,
     TorrentSortField,
@@ -217,6 +226,121 @@ def hidden_measure(torrent: TorrentSnapshot, field: str, now: datetime) -> str:
         wasted = torrent.wasted
         return "unknown" if wasted is None else format_bytes(wasted)
     return ""
+
+
+# -- search ------------------------------------------------------------------
+
+#: How many suggestions fit under the field.
+_SUGGESTIONS = 7
+#: What is offered for a key the library gives no value of.
+_VALUES: Mapping[str, tuple[str, ...]] = {
+    "state": STATES,
+    "size": (">100GiB", ">10GiB", "<1GiB"),
+    "ratio": ("<1", ">2", ">5"),
+    "seeds": ("<3", "<10", ">50"),
+    "added": ("<7d", "<30d", ">90d"),
+    "active": ("<1d", ">30d", ">90d"),
+    "seeding": (">30d", ">90d", ">7d"),
+    "finished": ("<7d", "<30d", ">90d"),
+    "progress": (">90%", "<50%"),
+    "sent": (">1TiB", ">100GiB", "<1GiB"),
+    "wasted": (">1GiB", ">100MiB"),
+    "private": ("yes", "no"),
+    "done": ("yes", "no"),
+}
+_EXAMPLES = {"name": "a word", "pattern": "S0[1-3]"}
+
+
+class Suggestion(NamedTuple):
+    """One line under the search field, and the text once it is taken."""
+
+    shown: str
+    note: str
+    completed: str
+
+
+def known_values(
+    library: Iterable[TorrentSnapshot],
+    hosts: Mapping[str, Sequence[str]] | None,
+) -> Mapping[str, tuple[str, ...]]:
+    """What the library holds for the keys that name a value, the most
+    used first. No tracker while the trackers are not read."""
+    library = tuple(library)
+    counts = {
+        "category": Counter(one.category for one in library if one.category),
+        "tag": Counter(tag for one in library for tag in one.tags),
+        "folder": Counter(one.save_path for one in library if one.save_path),
+    }
+    if hosts is not None:
+        counts["tracker"] = Counter(
+            host for each in hosts.values() for host in set(each)
+        )
+    return {
+        key: tuple(value for value, _ in counter.most_common())
+        for key, counter in counts.items()
+    }
+
+
+def suggestions(
+    text: str,
+    known: Mapping[str, Sequence[str]],
+    count: Callable[[str], int | None],
+) -> tuple[Suggestion, ...]:
+    """What `tab` can write: the keys, then the values of the key typed.
+    `count` says how many torrents a filter keeps, `None` when unread."""
+    found = tokens(text)
+    last = found[-1].text if found and text.endswith(found[-1].text) else ""
+    kept = text[: len(text) - len(last)]
+    sign = "-" if last.startswith("-") else ""
+    name, colon, value = last.removeprefix("-").partition(":")
+    name = name.casefold()
+    keys = EXCLUDABLE if sign else KEYS
+    if not colon:
+        return tuple(
+            Suggestion(f"{key}:", _example(key, known), f"{kept}{sign}{key}:")
+            for key in keys
+            if key.startswith(name)
+        )[:_SUGGESTIONS]
+    if name not in keys:
+        return ()
+    choices = known.get(name) or _VALUES.get(name, ())
+    value = value.strip('"').casefold()
+    folded = [one.casefold() for one in choices]
+    if value in folded:
+        # Already whole: `tab` goes on to the next one.
+        after = folded.index(value) + 1
+        choices = (*choices[after:], *choices[:after])
+    else:
+        choices = [one for one in choices if one.casefold().startswith(value)]
+    made = []
+    for choice in choices[:_SUGGESTIONS]:
+        token = sign + written(name, choice)
+        total = count(token)
+        note = "not read yet" if total is None else plural(total, "torrent")
+        made.append(Suggestion(choice, note, kept + token))
+    return tuple(made)
+
+
+def _example(key: str, known: Mapping[str, Sequence[str]]) -> str:
+    if key == "tracker" and key not in known:
+        return "not read yet"
+    values = known.get(key) or _VALUES.get(key, ())
+    said = ", ".join(values[:2])
+    return _EXAMPLES.get(key) or (f"{said}…" if len(values) > 2 else said)
+
+
+def closest_word(
+    words: Iterable[str], library: Iterable[TorrentSnapshot]
+) -> str:
+    """For a search that answers nothing: the word of the names nearest to
+    one that no name holds. The list itself never guesses."""
+    names = "\n".join(one.name.casefold() for one in library)
+    folded = (word.casefold() for word in words)
+    missing = next((word for word in folded if word not in names), "")
+    if not missing:
+        return ""
+    known = set(re.findall(r"[a-z]{3,}", names))
+    return next(iter(get_close_matches(missing, known, 1, 0.6)), "")
 
 
 # -- rates -------------------------------------------------------------------

@@ -432,6 +432,178 @@ def test_a_torrent_that_arrives_is_searched_too(
     assert _listed(shell) == [8]
 
 
+# -- filters -----------------------------------------------------------------
+
+
+def _sorted_out() -> tuple[Shell, FakeQbitClient]:
+    """Three torrents that categories, tags and sizes tell apart."""
+    client = library_client(
+        torrents=[
+            torrent(1, category="films", tags="keep", size=5 * 1024**3),
+            torrent(2, category="films", tags="rare", size=2 * 1024**2),
+            torrent(3, category="music", size=20 * 1024**3),
+        ]
+    )
+    client.trackers_by_hash = {
+        torrent(1)["hash"]: _tracked("first.example.org"),
+        torrent(2)["hash"]: _tracked("second.example.org"),
+        torrent(3)["hash"]: _tracked("first.example.org"),
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    return shell, client
+
+
+def _read_trackers(shell: Shell) -> None:
+    controller = shell.stage.controller
+    controller.apply_trackers(controller.collect_trackers())
+    wait(shell, 0.1)
+
+
+def test_a_filter_narrows_the_list_and_what_a_refresh_brings() -> None:
+    shell, client = _sorted_out()
+
+    _type(shell, "/category:films size:>1GiB")
+    assert _listed(shell) == [1]
+
+    client.torrents.append(torrent(4, category="films", size=3 * 1024**3))
+    read_again(shell)
+    wait(shell, 0.1)
+
+    assert sorted(_listed(shell)) == [1, 4]
+
+
+def test_a_filter_not_understood_is_said_and_hides_nothing() -> None:
+    shell, _ = _sorted_out()
+
+    _type(shell, "/size:10GiB")
+
+    assert len(_listed(shell)) == 3
+    assert "! Not understood: size:10GiB" in screen(shell)
+
+
+def test_a_tracker_filter_keeps_nothing_until_the_trackers_are_read() -> None:
+    shell, _ = _sorted_out()
+
+    _type(shell, "/tracker:first")
+    assert _listed(shell) == []
+    assert "! Trackers not read yet" in screen(shell)
+
+    _read_trackers(shell)
+
+    assert sorted(_listed(shell)) == [1, 3]
+    assert "not read" not in screen(shell)
+
+
+def test_tab_writes_the_key_then_its_values_one_after_the_other() -> None:
+    shell, _ = _sorted_out()
+    _type(shell, "/cat")
+    assert "tab Complete" in screen(shell)
+
+    shell.press_key("tab")
+    assert _page(shell).text == "category:"
+    films = next(
+        line for line in screen(shell).split("\n") if "│  films" in line
+    )
+    assert films.rstrip(" │").endswith("2 torrents")
+
+    shell.press_key("tab")
+    assert _page(shell).text == "category:films"
+    assert sorted(_listed(shell)) == [1, 2]
+
+    shell.press_key("tab")
+    assert _page(shell).text == "category:music"
+    assert _listed(shell) == [3]
+
+
+def test_a_suggestion_can_be_clicked() -> None:
+    shell, _ = _sorted_out()
+    _type(shell, "/category:")
+    lines = screen(shell).split("\n")
+    row, line = next(
+        (row, line) for row, line in enumerate(lines) if "│  music" in line
+    )
+
+    shell.press(line.index("music"), row)
+
+    assert _page(shell).text == "category:music"
+    assert _listed(shell) == [3]
+
+
+def test_a_search_that_answers_nothing_names_the_nearest_word() -> None:
+    client = library_client(
+        torrents=[torrent(1) | {"name": "Sintel 4K master"}]
+    )
+    shell = shell_on(client)
+    shell.press_key("2")
+
+    _type(shell, "/sintle")
+
+    assert "Did you mean sintel?" in screen(shell)
+
+
+def test_the_sheet_writes_the_search_and_cancel_gives_it_back() -> None:
+    shell, _ = _sorted_out()
+    _type(shell, "/example")
+    shell.press_key("enter")
+
+    # It opens on the section that filters already, the words' one.
+    shell.press_key("f")
+    shell.press_key("shift+tab")
+    shell.press_key("right")
+
+    assert _page(shell).text == "example category:films"
+    assert "2 of 3 torrents" in screen(shell)
+    shell.press_key("escape")
+    assert (_page(shell).text, shell.stage.window) == ("example", None)
+
+    shell.press_key("f")
+    shell.press_key("shift+tab")
+    shell.press_key("right")
+    shell.press_key("enter")
+    assert shell.stage.window is None
+    assert sorted(_listed(shell)) == [1, 2]
+
+
+def test_the_sheet_takes_a_bound_and_clears_it() -> None:
+    shell, _ = _sorted_out()
+    shell.press_key("f")
+    shell.press_key("tab")
+    shell.press_key("tab")
+
+    # The top row of a French keyboard gives its digits.
+    _type(shell, "&GiB")
+    shell.press_key("right")
+    _type(shell, "9GiB")
+
+    assert _page(shell).text == "size:>1GiB size:<9GiB"
+    assert "1 of 3 torrents" in screen(shell)
+    shell.press_key("ctrl+r")
+    assert _page(shell).text == ""
+    assert "All 3 torrents" in screen(shell)
+
+
+def test_the_sheet_gives_back_every_filter_it_read() -> None:
+    shell, _ = _sorted_out()
+    text = (
+        "example name:iso tag:keep tag:rare tag:a,b -category:music "
+        "size:>1MiB size:<9GiB size:>2MiB added:<7d private:maybe "
+        "done:yes tracker:none state:unregistered seeding:<2d size:10"
+    )
+    shell.press_key("/")
+    shell.paste(text)
+    shell.press_key("enter")
+
+    shell.press_key("f")
+    # A change, then its opposite: the sheet writes all it holds.
+    for _ in range(4):
+        shell.press_key("tab")
+    for key in ("right", "backspace"):
+        shell.press_key(key)
+
+    assert sorted(_page(shell).text.split()) == sorted(text.split())
+
+
 # -- selection ---------------------------------------------------------------
 
 
