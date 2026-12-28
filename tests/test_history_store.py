@@ -1180,6 +1180,35 @@ def test_the_host_and_size_of_a_refused_torrent_outlive_a_restart() -> None:
     assert PASSKEY.encode() not in path.read_bytes()
 
 
+def test_the_last_answer_and_what_a_refusal_left_share_a_file() -> None:
+    """A file written with the last answer of each tracker alone is read and
+    written again with it, beside events an earlier qbit-ops reads as before.
+    """
+    path = history_path(HOST)
+    recorder = _recorder()
+    recorder.observe(_read(NOON, _torrent(1)))
+    for minute, answers in ((4, True), (8, False)):
+        heard = {"one.example": answers}
+        recorder.observe(
+            replace(_refused(minute, 1), tracker_answers=heard),
+        )
+    recorder.close()
+    _see(_recorder(), 9)
+
+    found = json.loads(path.read_text())
+    answered = int((NOON + timedelta(minutes=4)).timestamp())
+    assert found["state"]["answered"] == {"one.example": answered}
+    assert {len(event) for event in found["events"]} == {6}
+    assert _hosts_and_sizes(path) == [("one.example", 4096)]
+
+    del found["gone_from"]
+    path.write_text(json.dumps(found))
+    _see(_recorder(), 10)
+    state = load_history(path).state
+
+    assert state is not None and state.saw_start("one.example")
+
+
 def _with_gone_from(gone_from: list[Any]) -> Path:
     path = history_path(HOST)
     recorder = _recorder()
