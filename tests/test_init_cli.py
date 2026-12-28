@@ -616,6 +616,9 @@ def test_a_folder_that_cannot_be_entered_is_a_refused_write(
 
     assert result.exit_code == ExitCode.ERROR
     assert "Could not write" in result.stderr
+    # The way out, not the bare system error.
+    assert "QBIT_HOST" in result.stderr
+    assert "Errno" not in result.stderr
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the folder cannot be removed")
