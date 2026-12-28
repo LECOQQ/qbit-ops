@@ -10,7 +10,7 @@ from typing import Any
 from qbit_core.features.shared_files import SharedFiles, SharedReason
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas.figures import counted, short_time_left
+from qbit_ops.tui.canvas.figures import counted, rounded, short_time_left
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import percent, since
 from qbit_ops.tui.canvas.strokes import wave
@@ -122,7 +122,7 @@ def draw_detail(
             (
                 "unknown"
                 if torrent.uploaded is None
-                else format_bytes(torrent.uploaded)
+                else rounded(format_bytes(torrent.uploaded))
             ),
         ),
         Value(
@@ -186,12 +186,17 @@ def draw_detail(
             floor=128 * 1024,
         )
     line += max(0, tall) + 1
-    for column, (sign, rate) in enumerate(
-        (("↑", torrent.upload_rate), ("↓", torrent.download_rate))
+    for column, (sign, ramp, rate) in enumerate(
+        (
+            ("↑", palette.upload, torrent.upload_rate),
+            ("↓", palette.download, torrent.download_rate),
+        )
     ):
-        at = frame.write(left + 19 * column, line, sign, palette.soft)
-        ink = palette.text if rate > 0 else palette.faint
-        frame.write(at + 1, line, format_byte_rate(rate), ink)
+        ink = ramp[1] if rate > 0 else palette.faint
+        at = frame.write(left + 19 * column, line, sign, ink)
+        number, _, unit = rounded(format_byte_rate(rate)).partition(" ")
+        at = frame.write(at + 1, line, number, ink, bold=rate > 0)
+        frame.write(at + 1, line, unit, palette.faint)
     line += 1
     for rows in (figures, facts):
         if line + len(rows) + 2 > bottom:
