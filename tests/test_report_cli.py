@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,7 @@ from qbit_core.shared.parsers import format_bytes
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import report as report_commands
+from qbit_ops.config import _forget_project_env_history, load_qbit_config
 from qbit_ops.history_store import HistoryRecorder, history_path
 from qbit_ops.tui_preferences import (
     TuiPreferences,
@@ -523,3 +526,59 @@ def test_a_value_it_cannot_follow_is_refused(arguments: list[str]) -> None:
 
 def test_an_unknown_breakdown_is_a_usage_error() -> None:
     assert _run("--by", "size").exit_code == 4
+
+
+_UNREADABLE_ADDRESSES = [
+    "http://[x",
+    "http://x]",
+    "http://[not-an-ip]:8080",
+    "http://a\u2100b",
+    "someone:UNMISTAKABLE-userinfo@[x",
+]
+
+
+@pytest.mark.parametrize("host", _UNREADABLE_ADDRESSES)
+def test_an_address_that_cannot_be_read_is_a_configuration_error(
+    monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    monkeypatch.setattr(
+        error_boundary,
+        "load_qbit_config",
+        lambda: replace(make_config(), host=host),
+    )
+
+    result = _run()
+
+    assert (result.exit_code, _code()) == (4, "configuration")
+    assert "QBIT_HOST" in result.stderr
+    assert host not in result.output
+    assert "UNMISTAKABLE" not in result.output
+
+
+def test_an_address_that_cannot_be_read_leaves_the_other_instances_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for name in list(os.environ):
+        if name.startswith("QBIT_"):
+            monkeypatch.delenv(name)
+    path = tmp_path / "config" / "qbit-ops" / ".env"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        'QBIT_INSTANCES="main,box"\n'
+        "QBIT_MAIN_HOST=http://[x\nQBIT_MAIN_USER=someone\n"
+        "QBIT_MAIN_PASSWORD=UNMISTAKABLE-main\n"
+        "QBIT_BOX_HOST=http://box.example\nQBIT_BOX_USER=someone\n"
+        "QBIT_BOX_PASSWORD=UNMISTAKABLE-box\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(error_boundary, "load_qbit_config", load_qbit_config)
+    _forget_project_env_history()
+
+    result = _run("--instance", "all")
+    _forget_project_env_history()
+
+    assert result.exit_code == 1, result.output
+    assert "QBIT_MAIN_HOST" in result.stderr
+    assert "box" in result.stdout
+    assert "[x" not in result.output
+    assert "UNMISTAKABLE" not in result.output
