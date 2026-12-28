@@ -1302,3 +1302,39 @@ def test_a_reference_that_reads_the_same_still_lets_init_save(
 
     assert result.exit_code == ExitCode.SUCCESS, result.output
     assert load_qbit_config().api_key == "UNMISTAKABLE-NEW-KEY"
+
+
+def test_init_of_an_instance_names_the_settings_it_will_share(
+    runner: CliRunner,
+    user_file: Path,
+    wizard: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy") or name.endswith("_CA_BUNDLE"):
+            monkeypatch.delenv(name)
+    skip = "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE"
+    monkeypatch.setenv("HTTPS_PROXY", "http://u:UNMISTAKABLE-PROXY@proxy:3")
+    user_file.write_text(f"{_ONE}{skip}=1\n")
+
+    result = _init(runner, "--instance", "box")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert skip in result.stderr and "HTTPS_PROXY" in result.stderr
+    assert "REQUESTS_CA_BUNDLE" not in result.stderr
+    assert "proxy:3" not in result.output
+
+
+def test_removing_the_last_instance_says_which_lines_are_read_again(
+    runner: CliRunner, user_file: Path
+) -> None:
+    user_file.write_text(
+        "QBIT_INSTANCES=box\nQBIT_BOX_HOST=http://box:2\n" + _DEFAULT_LINES
+    )
+
+    preview = runner.invoke(app, ["connection", "remove", "box"])
+
+    assert preview.exit_code == ExitCode.SUCCESS, preview.output
+    said = _said(preview.output)
+    assert "QBIT_HOST, QBIT_USER, QBIT_PASSWORD" in said
+    assert "main:1" not in said and "UNMISTAKABLE" not in said
