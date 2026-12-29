@@ -361,8 +361,10 @@ class DeleteWindow(Window):
         enter = []
         if self.cursor == "cancel":
             enter = [Hint("enter", "Cancel")]
-        elif self.cursor is not None and self.change.ready:
-            enter = [Hint("enter", "Confirm")]
+        elif self.cursor is not None:
+            ready = self.change.ready
+            if ready or self.change.waiting:
+                enter = [Hint("enter", "Confirm", off=not ready)]
         return (Hint("↑↓", "Choose"), *enter, Hint("esc", "Cancel"))
 
     def press_key(self, key: str) -> bool:

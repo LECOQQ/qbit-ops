@@ -3088,6 +3088,8 @@ async def test_an_undo_is_recorded_under_the_instance_it_is_sent_to(
         await pilot.press("u")
         await _until(pilot, lambda: app.shell.stage.window is not None)
         await _until(pilot, lambda: "enter Undo" in _screen(app))
+        # Longer than a confirmation waits: the hint shows before it is lit.
+        await pilot.pause(1.6)
 
         await pilot.press("enter")
 

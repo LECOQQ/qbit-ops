@@ -1503,6 +1503,7 @@ def _in_window(keys: str) -> Shell:
         shell, _ = _paused_then_moved()
         shell.press_key("u")
         _undoing(shell)
+        wait(shell, 1)
         return shell
     client = _files_client() if "d" in keys.split() else _labelled()
     shell = shell_on(client)
@@ -1728,63 +1729,102 @@ def test_a_held_enter_never_sends(change: str) -> None:
         wait(shell, 0.05)
 
     assert _mutations(client) == []
+    # Let go of, nothing was kept to be sent later.
+    wait(shell, 3)
+    screen(shell)
+    assert _mutations(client) == []
     _keys(shell, "enter")
     assert len(_mutations(client)) == 1
 
 
-def _footer(shell: Shell) -> str:
-    return screen(shell).splitlines()[-1]
+def _where(shell: Shell, said: str) -> tuple[int, int]:
+    """The last place `said` is written above the footer."""
+    lines = screen(shell).splitlines()[:-1]
+    for row, line in reversed(list(enumerate(lines))):
+        at = line.rfind(said)
+        if at >= 0:
+            return at, row
+    raise AssertionError(said)
 
 
-@pytest.mark.parametrize(
-    ("change", "label", "after"),
-    [
-        ("pause", "Cancel", 0.7),
-        ("limits", "Cancel", 0.7),
-        ("delete", "Delete Torrents Only", 1.0),
-        ("undo", "Cancel", 0.7),
-    ],
-)
-def test_a_confirmation_lights_once_its_preview_has_stayed(
-    change: str, label: str, after: float
+def _ink(shell: Shell, said: str) -> tuple[object, bool]:
+    at, row = _where(shell, said)
+    cell = shell.draw(120, 36).rows[row][at]
+    return cell.ink, cell.bold
+
+
+def _footer_ink(shell: Shell, verb: str) -> list[tuple[object, bool]]:
+    """How `enter` and what it does are inked in the footer."""
+    frame = shell.draw(120, 36)
+    at = frame.text().splitlines()[-1].index(f"enter {verb}")
+    cells = frame.rows[-1]
+    return [(cells[x].ink, cells[x].bold) for x in (at, at + len("enter "))]
+
+
+#: A button of each kind of window, what its footer says, and its wait.
+_WAITED = [
+    ("pause", "Pause", "Pause", 0.7),
+    ("limits", "Set", "Set", 0.7),
+    ("delete", "Delete Torrents Only", "Confirm", 1.0),
+    ("undo", "Undo", "Undo", 0.7),
+]
+
+
+@pytest.mark.parametrize(("change", "button", "verb", "after"), _WAITED)
+def test_a_confirmation_is_grey_then_lights_on_its_own(
+    change: str, button: str, verb: str, after: float
 ) -> None:
     shell, client = _about_to_confirm(change)
+    palette = shell.stage.palette
     screen(shell)
 
     wait(shell, after - 0.1)
-    assert "enter " not in _footer(shell)
+    assert _ink(shell, button) == (palette.faint, False)
+    grey = [(palette.faint, False), (palette.border, False)]
+    assert _footer_ink(shell, verb) == grey
     assert shell.pace() == MOVING
     wait(shell, 0.15)
-    assert "enter " in _footer(shell)
+    ink, bold = _ink(shell, button)
+    assert ink != palette.faint
+    assert bold
+    lit = [(palette.soft, True), (palette.faint, False)]
+    assert _footer_ink(shell, verb) == lit
     _enter(shell)
     assert len(_mutations(client)) == 1
 
 
-def _ink(shell: Shell, said: str) -> tuple[object, bool]:
-    """How the last place `said` is written above the footer is inked."""
-    frame = shell.draw(120, 36)
-    for row, line in reversed(
-        list(zip(frame.rows, frame.text().splitlines(), strict=True))[:-1]
-    ):
-        at = line.rfind(said)
-        if at >= 0:
-            return row[at].ink, row[at].bold
-    raise AssertionError(said)
+def _press(shell: Shell, way: str, button: str, verb: str) -> None:
+    if way == "enter":
+        _enter(shell)
+        return
+    if way == "button":
+        shell.press(*_where(shell, button))
+    else:
+        lines = screen(shell).splitlines()
+        shell.press(lines[-1].index(f"enter {verb}"), len(lines) - 1)
+    screen(shell)
 
 
-@pytest.mark.parametrize(
-    ("change", "label"),
-    [("pause", "Pause"), ("limits", "Set"), ("delete", "Delete Torrents Only")],
-)
-def test_a_confirmation_not_yet_armed_is_dim(change: str, label: str) -> None:
-    shell, _ = _about_to_confirm(change)
+@pytest.mark.parametrize("way", ["enter", "button", "footer"])
+@pytest.mark.parametrize(("change", "button", "verb", "after"), _WAITED)
+def test_an_early_press_is_lost_and_starts_the_wait_over(
+    change: str, button: str, verb: str, after: float, way: str
+) -> None:
+    shell, client = _about_to_confirm(change)
     faint = shell.stage.palette.faint
+    screen(shell)
+    wait(shell, after - 0.2)
 
-    assert _ink(shell, label) == (faint, False)
-    wait(shell, 1.1)
-    ink, bold = _ink(shell, label)
-    assert ink != faint
-    assert bold
+    _press(shell, way, button, verb)
+
+    wait(shell, after - 0.1)
+    assert _ink(shell, button) == (faint, False)
+    assert _mutations(client) == []
+    wait(shell, 5)
+    assert _ink(shell, button) != (faint, False)
+    assert _mutations(client) == []
+    _press(shell, way, button, verb)
+    assert len(_mutations(client)) == 1
 
 
 @pytest.mark.parametrize("gap", [0.2, 0.3, 0.4])
