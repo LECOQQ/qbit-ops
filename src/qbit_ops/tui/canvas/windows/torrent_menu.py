@@ -11,13 +11,14 @@ from qbit_core.shared.torrent_states import (
     classify_torrent_state,
     is_stopped_state,
 )
+from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.stage import MOVING, Stage
-from qbit_ops.tui.canvas.window import Window, capped
+from qbit_ops.tui.canvas.window import Window, capped, fitting
 from qbit_ops.tui.canvas.windows.change import (
     Target,
     change_of,
@@ -169,12 +170,25 @@ class ConfirmWindow(Window):
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.change.drawn()
         question = f"{self.verb} {self.target.named}?"
+        top = y
         y = self.title(frame, x, y, width, clipped(question, width - 6))
         y += 1
-        for text, ink in self.lines():
-            for line in capped(text, width - 10, 4):
-                frame.write(x + 5, y, line, ink)
-                y += 1
+        notes = self.lines()
+        lines = [
+            (line, ink)
+            for text, ink in notes
+            for line in capped(text, width - 10, 4)
+        ]
+        # The title and a blank line above, another one below.
+        room = frame.height - narrow.KEPT_LINES - (y - top) - 1
+        if narrow.short(frame.height) and len(lines) > room:
+            # What stands in the way and the view warning come first.
+            first = (frame.palette.error, frame.palette.warning)
+            notes = sorted(notes, key=lambda note: note[1] not in first)
+            lines = fitting(notes, width - 10, 4, room, frame.palette.soft)
+        for line, ink in lines:
+            frame.write(x + 5, y, line, ink)
+            y += 1
         y += 1
         cancel = "Close" if self.change.sending else "Cancel"
         return self.buttons(

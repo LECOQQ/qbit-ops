@@ -52,9 +52,6 @@ from qbit_ops.tui.state import (
 
 #: Names listed before the others are only counted.
 _NAMES = 4
-#: Lines a short window keeps for the top bar, which names the instance,
-#: the edges of the question and the footer.
-_KEPT = 5
 
 
 def _listed(total: int, room: int) -> int:
@@ -481,13 +478,13 @@ class DeleteWindow(Window):
             whole += 3 * len(offered) + 1 if offered else 0
             if listing:
                 whole += len(self._rows(names)) + 2
-            short = whole > frame.height - _KEPT
+            short = whole > frame.height - narrow.KEPT_LINES
         if listing and short:
             # The choices and their box, the notes and the way out follow.
             after = 2 * len(offered) + 2 if offered else 0
             after += said_lines + 3
-            room = frame.height - _KEPT - (y - top) - after
-            rows = self._rows(names, _listed(len(torrents), room))
+            room = frame.height - narrow.KEPT_LINES - (y - top) - after
+            rows = self._rows(names, _listed(len(torrents), room), room)
             y = self._draw_rows(frame, x + 2, y, inner, rows, boxed=False)
         elif listing:
             y = self._draw_rows(frame, x + 2, y, inner, self._rows(names))
@@ -515,12 +512,16 @@ class DeleteWindow(Window):
         return [spelled(read.get(one.hash, one.name)) for one in listed]
 
     def _rows(
-        self, names: Sequence[str], named: int = _NAMES
+        self,
+        names: Sequence[str],
+        named: int = _NAMES,
+        room: int | None = None,
     ) -> list[tuple[str, str]]:
         """What goes: the first `named` torrents by their name and size or,
-        with every instance on screen, what each instance loses."""
+        with every instance on screen, what each instance loses. In `room`
+        lines, the instances left out are counted."""
         if self.target.owners:
-            return [
+            losses = [
                 (
                     f"On {spelled(member.name)}",
                     f"{plural(len(torrents), 'torrent')}, "
@@ -528,6 +529,12 @@ class DeleteWindow(Window):
                 )
                 for member, torrents in self.target.shares()
             ]
+            # Two lines take no less than a first one and the count.
+            if room is None or len(losses) <= max(room, 2):
+                return losses
+            kept = max(1, room - 1)
+            more = f"and {counted(len(losses) - kept)} more instances"
+            return [*losses[:kept], (more, "")]
         listed = self.target.torrents[:named]
         rows = [
             (name, format_bytes(torrent.size))

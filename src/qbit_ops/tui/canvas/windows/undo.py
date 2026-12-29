@@ -6,8 +6,9 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from qbit_ops.changes_store import JournalEntry
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint
+from qbit_ops.tui.canvas.figures import plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.pages.history_data import (
     Said,
@@ -266,6 +267,10 @@ class UndoWindow(Window):
             return (Said("Reading what would be put back…"),)
         return preview_of(self._fresh.entry, self._fresh.plan)
 
+    def _counted(self, shown: Sequence[Said]) -> Sequence[Said]:
+        """A cut preview of one instance has nobody else to count."""
+        return shown
+
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         assert self.arming is not None
         self.arming.drawn(None if self._sending else self._displayed())
@@ -275,7 +280,10 @@ class UndoWindow(Window):
         y += 2
         # Not from `y`: the window is measured before it is placed.
         room = max(1, frame.height - 12)
-        for line in fitted(self._lines(), width - 4, room):
+        shown = fitted(self._lines(), width - 4, room)
+        if narrow.short(frame.height):
+            shown = self._counted(shown)
+        for line in shown:
             ink = palette.warning if line.warns else palette.soft
             frame.write(x + 2, y, clipped(line.text, width - 4), ink)
             y += 1
@@ -505,6 +513,18 @@ class GroupedUndoWindow(UndoWindow):
             self.stage.close()
 
     # -- the image -----------------------------------------------------------
+
+    def _counted(self, shown: Sequence[Said]) -> Sequence[Said]:
+        """The last line of a cut preview counts the instances left out."""
+        heads = (f"On {spelled(member.name)}:" for member, _ in self._parts)
+        missing = sum(
+            not any(line.text.startswith(head) for line in shown)
+            for head in heads
+        )
+        if not missing or shown[-1].text != "…":
+            return shown
+        left = Said(f"… and {plural(missing, 'more instance')}", True)
+        return (*shown[:-1], left)
 
     def _lines(self) -> Sequence[Said]:
         if self._refusal:
