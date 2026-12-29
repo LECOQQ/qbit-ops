@@ -19,6 +19,7 @@ EVERYWHERE: tuple[tuple[str, str] | None, ...] = (
     None,
     ("Search", "/"),
     ("Add Torrents", "+"),
+    ("Undo", "u"),
     ("Reset This Page", "ctrl r"),
     None,
     ("Statistics", "i"),

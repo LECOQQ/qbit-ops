@@ -10,17 +10,42 @@ from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.pages.history_data import (
     Said,
+    cannot_undo,
     fitted,
     left_behind,
     preview_of,
+    title_of,
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import FreshUndoPlan, UndoOutcome
+from qbit_ops.tui.state import ChangesRead, FreshUndoPlan, UndoOutcome
 
 #: Wait after a request another one held back.
 _PAUSE = 0.3
+
+
+def undo_latest(stage: Stage) -> None:
+    """Preview the undo of the latest change that can be undone."""
+    controller = stage.controller
+
+    def take(read: ChangesRead | None, error: Exception | None) -> None:
+        if stage.window is not None or stage.leaving():
+            return
+        if error is not None:
+            stage.warn(f"The changes can't be read: {reason(error)}")
+            return
+        entries = read.entries if read else ()
+        entry = next((one for one in entries if not cannot_undo(one)), None)
+        if entry is None:
+            stage.warn("No change to undo.")
+            return
+        controller.apply_changes(read)
+        title = title_of(entry, controller.library)
+        stage.show(UndoWindow(stage, entry, title))
+
+    if not stage.run(controller.collect_changes, take):
+        stage.warn("Another request is not over.")
 
 
 class UndoWindow(Window):
