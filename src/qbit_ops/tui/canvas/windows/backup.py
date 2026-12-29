@@ -36,6 +36,9 @@ _NOTICE_PATH = 44
 #: Seconds a preview is on screen before "Restore" sends it: longer than a
 #: terminal waits before it repeats a held key.
 _ARMED_AFTER = 1.0
+#: The most one step of the clock counts towards them: a stall is no time
+#: spent reading.
+_LONGEST_READ_STEP = 0.1
 
 
 class _Fact(Field):
@@ -243,9 +246,11 @@ class RestoreWindow(_WarnedSheet):
         self._refused: tuple[str, str] | None = None
         self._changed = False
         self._sending = False
-        #: The preview on screen, and when the delay of "Restore" started:
+        #: The preview on screen, and the seconds it has been read there:
         #: `None` on the image that shows it first.
         self._drawn: tuple[RestorePreview, float | None] | None = None
+        #: The clock at its last step.
+        self._stepped_at = stage.now
 
     def _typed(self) -> str:
         return self._from.value.strip()
@@ -256,7 +261,15 @@ class RestoreWindow(_WarnedSheet):
             return None
         return self._shown[1]
 
+    def _count_reading(self) -> None:
+        step = self.stage.now - self._stepped_at
+        self._stepped_at = self.stage.now
+        if self._drawn is not None and self._drawn[1] is not None:
+            preview, read = self._drawn
+            self._drawn = (preview, read + min(step, _LONGEST_READ_STEP))
+
     def advance(self) -> None:
+        self._count_reading()
         typed = self._typed()
         if self._sending or not typed or typed == self._asked:
             return
@@ -307,16 +320,15 @@ class RestoreWindow(_WarnedSheet):
         elif self._drawn is None or self._drawn[0] is not preview:
             self._drawn = (preview, None)
         elif self._drawn[1] is None:
-            # Not from before the first image was drawn: a stall there is
-            # no time spent reading it.
-            self._drawn = (preview, self.stage.now)
+            # Counted from the image after the first one.
+            self._drawn = (preview, 0.0)
         return x, y
 
     def _armed(self, preview: RestorePreview) -> bool:
         if self._drawn is None or self._drawn[0] is not preview:
             return False
-        since = self._drawn[1]
-        return since is not None and self.stage.now - since >= _ARMED_AFTER
+        read = self._drawn[1]
+        return read is not None and read >= _ARMED_AFTER
 
     def pace(self) -> float:
         preview = self._preview()
