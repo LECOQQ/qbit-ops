@@ -204,9 +204,7 @@ class AddWindow(SheetWindow):
             if request == self._asked:
                 self._take_plan(plan, error)
 
-        asked = self.stage.run(
-            lambda: self._collect(controller, request), take
-        )
+        asked = self.stage.run(lambda: self._collect(controller, request), take)
         self._ask_at = float("inf") if asked else now + _PAUSE
 
     def _collect(

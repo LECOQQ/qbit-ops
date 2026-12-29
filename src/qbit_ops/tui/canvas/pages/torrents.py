@@ -1061,10 +1061,9 @@ class TorrentsPage(Page):
         move, views = Hint("↑↓", "Move"), Hint(BOTH_TABS, "View")
         select = [Hint("space", "Select")] if current else []
         details = [Hint("enter", "Details")] if current else []
-        grouped = self._grouped
         acts = []
         if current or self.selected:
-            acts = [Hint("a", "Actions", off=grouped)]
+            acts = [Hint("a", "Actions")]
         end = (None, Hint("?", "Help"))
         way = self._way_back()
         back = [] if way is None else [Hint("esc", way[0])]
@@ -1176,20 +1175,21 @@ class TorrentsPage(Page):
     def _target(self) -> Target:
         """The torrents aimed at, those the filters hide counted."""
         keys = self.aimed()
-        unshown = frozenset(
-            self._library[key].hash for key in keys if key not in self._torrents
-        )
+        unshown = frozenset(key for key in keys if key not in self._torrents)
         torrents = tuple(self._library[key] for key in keys)
         forget = self.selected.difference_update
-        return Target(torrents, unshown, forget, self._rows_of)
+        owners = ()
+        if self._grouped:
+            owners = tuple(self._owners[key] for key in keys)
+        return Target(torrents, unshown, forget, self._rows_of, owners)
 
-    def _rows_of(self, hashes: Collection[str]) -> set[int]:
-        """The lines of the screen the torrents of `hashes` are on."""
+    def _rows_of(self, keys: Collection[str]) -> set[int]:
+        """The lines of the screen the torrents of `keys` are on."""
         listing = self._listing
         return {
             _TOP + line - listing.first
             for line in listing.shown
-            if self._library[listing.keys[line]].hash in hashes
+            if listing.keys[line] in keys
         }
 
     def _copy_hashes(self) -> None:
@@ -1197,7 +1197,7 @@ class TorrentsPage(Page):
             copy_hashes(self.stage, self._target())
 
     def _open_actions(self) -> None:
-        if not self.aimed() or together.refused(self.stage):
+        if not self.aimed():
             return
         row = _TOP + self._listing.cursor - self._listing.first
         menu = torrent_menu(

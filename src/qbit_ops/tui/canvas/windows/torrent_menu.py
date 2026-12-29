@@ -19,10 +19,11 @@ from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.stage import MOVING, Stage
 from qbit_ops.tui.canvas.window import Window, capped
 from qbit_ops.tui.canvas.windows.change import (
-    Change,
     Target,
+    change_of,
     done,
     left_out,
+    shares,
 )
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.labels import CategoryWindow, TagsWindow
@@ -88,7 +89,15 @@ def torrent_menu(
             Entry("l", "Speed Limits…", opens(LimitsWindow)),
         ],
         [Entry("h", copies, partial(copy_hashes, stage, target))],
-        [Entry("d", "Delete…", opens(DeleteWindow), danger=True)],
+        [
+            Entry(
+                "d",
+                "Delete…",
+                opens(DeleteWindow),
+                danger=True,
+                off=" " * bool(target.owners),
+            )
+        ],
     ]
     title = target.named
     if target.hidden:
@@ -109,7 +118,7 @@ class ConfirmWindow(Window):
         self.action: TuiBulkAction = action
         self.verb = action.capitalize()
         self._request = TorrentRequest(action, target.hashes)
-        self.change = Change(self, self._requests, self._success)
+        self.change = change_of(self, target, self._requests, self._success)
 
     def _requests(self) -> Sequence[TorrentRequest]:
         return (self._request,)
@@ -134,25 +143,28 @@ class ConfirmWindow(Window):
         palette, change = self.stage.palette, self.change
         said: list[tuple[str, Colour]] = []
         shown = change.shown
-        if shown is not None:
-            (plan,) = shown.plans
-            if plan.changes:
-                changed = {one.hash for one in plan.changes}
-                size = sum(
-                    t.size for t in self.target.torrents if t.hash in changed
-                )
-                said.append(
-                    (
-                        f"{self.verb} {counted(len(plan.changes))} of "
-                        f"{counted(len(self.target.torrents))}, "
-                        f"{format_bytes(size)}.",
-                        palette.text,
+        for start, torrents, plans, unread in shares(self.target, shown):
+            if unread:
+                said.append((f"{start}{unread}", palette.error))
+            for plan in plans:
+                if plan.changes:
+                    changed = {one.hash for one in plan.changes}
+                    size = sum(t.size for t in torrents if t.hash in changed)
+                    said.append(
+                        (
+                            f"{start}{self.verb} "
+                            f"{counted(len(plan.changes))} of "
+                            f"{counted(len(torrents))}, {format_bytes(size)}.",
+                            palette.text,
+                        )
                     )
+                else:
+                    nothing = f"{start}Nothing to {self.action}."
+                    said.append((nothing, palette.text))
+                said.extend(
+                    (f"{start}{line}", palette.soft) for line in left_out(plan)
                 )
-            else:
-                said.append((f"Nothing to {self.action}.", palette.text))
-            said.extend((line, palette.soft) for line in left_out(plan))
-        elif change.reading:
+        if shown is None and change.reading:
             said.append(("Reading the library…", palette.soft))
         if self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
@@ -160,8 +172,7 @@ class ConfirmWindow(Window):
         if change.sending:
             said.append(("Sending…", palette.soft))
         for trouble in (change.unread, change.failure):
-            if trouble:
-                said.append((trouble, palette.error))
+            said.extend((line, palette.error) for line in trouble.splitlines())
         return said
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:

@@ -5,6 +5,7 @@ free."""
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 from operator import is_
 
@@ -804,7 +805,6 @@ class SpacePage(Page):
 
     def hints(self) -> Sequence[Hint | None]:
         here = self._here
-        grouped = together.shown(self.stage)
         if here is None:
             return (Hint("+", "Add"), None, Hint("?", "Help"))
         opens = "Torrents"
@@ -820,7 +820,7 @@ class SpacePage(Page):
             *([Hint("esc", "Back")] if back else ()),
             None,
             Hint("space", "Select"),
-            Hint("a", "Actions", off=grouped),
+            Hint("a", "Actions"),
             None,
             Hint("?", "Help"),
         )
@@ -856,26 +856,39 @@ class SpacePage(Page):
 
     def _open_actions(self, block: Block) -> None:
         """The menu on the selection, else on the torrents of `block`."""
-        if together.refused(self.stage):
+        keys = self._selected() or block.hashes
+        found = [
+            (member, one)
+            for member in together.members(self.stage)
+            for one in member.controller.library
+            if together.key(member.name, one.hash) in keys
+        ]
+        if not found:
             return
-        hashes = self.stage.state.selected_hashes or block.hashes
-        library = self.stage.controller.library
-        torrents = tuple(one for one in library if one.hash in hashes)
-        if not torrents:
-            return
+        owners = ()
+        if together.shown(self.stage):
+            owners = tuple(member for member, _ in found)
+        target = Target(
+            tuple(one for _, one in found),
+            forget=self._forget,
+            owners=owners,
+        )
         # A selection taken in another folder is not on this map.
         shown = frozenset().union(*(one.hashes for one in self._plan.blocks))
         tile = block.tile
         menu = torrent_menu(
             self.stage,
-            Target(
-                torrents,
-                unshown=frozenset(one.hash for one in torrents) - shown,
-                forget=self.stage.controller.clear_selection_for,
-            ),
+            replace(target, unshown=frozenset(target.keys) - shown),
             at=lambda: (tile.x + tile.width + 1, tile.y + 1),
         )
         self.stage.show(menu)
+
+    def _forget(self, keys: Sequence[str]) -> None:
+        """Drop these torrents from the selection of their instances."""
+        gone = [together.split(key) for key in keys]
+        for member in together.members(self.stage):
+            hashes = [found for name, found in gone if name == member.name]
+            member.controller.clear_selection_for(hashes)
 
     def _put_cursor(self, block: Block) -> None:
         self._here = block
