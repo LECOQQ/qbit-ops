@@ -49,7 +49,7 @@ def typed(text: str) -> str:
     """A link, whole or not, stops before what may be a passkey."""
     found = _LINK.search(text)
     if found is None:
-        return visible(text) if is_absolute_path(text) else _plain(text)
+        return _path(text) if is_absolute_path(text) else _plain(text)
     start = found.start()
     found = _MAGNET.match(text, start) or found
     kept = _plain(text[:start]) + found.group()
@@ -61,6 +61,18 @@ def typed(text: str) -> str:
 def _plain(text: str) -> str:
     hidden = sanitize_tracker_text(text) != text.strip()
     return "…" if hidden else visible(text)
+
+
+def _path(path: str) -> str:
+    """A name that carries a key is hidden. A piece at a time: a whole path
+    would read as the address of a tracker."""
+    pieces = re.split(r"([/\\])", path)
+    return visible(
+        "".join(
+            "…" if sanitize_tracker_text(piece) != piece.strip() else piece
+            for piece in pieces
+        )
+    )
 
 
 def _host(url: str) -> str:
