@@ -52,10 +52,10 @@ from qbit_ops.tui.canvas.stage import MOVING, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure, wave
 from qbit_ops.tui.canvas.typed import typed
 from qbit_ops.tui.canvas.window import draw_box, highlight
+from qbit_ops.tui.canvas.windows.change import Target
 from qbit_ops.tui.canvas.windows.filters import FiltersWindow
 from qbit_ops.tui.canvas.windows.sort import SortWindow
 from qbit_ops.tui.canvas.windows.torrent_menu import (
-    Target,
     copy_hashes,
     torrent_menu,
 )
