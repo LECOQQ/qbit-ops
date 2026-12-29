@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import string
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -579,6 +580,59 @@ def test_every_key_of_the_page_acts(key: str) -> None:
     shell.press_key(key)
 
     assert screen(shell) != before
+
+
+def test_the_help_lists_the_keys_of_the_history_in_their_order() -> None:
+    shell = _shell(_events())
+    shell.press_key("?")
+
+    rows = screen(shell).split("\n")
+
+    [top] = [n for n, row in enumerate(rows) if "On This Tab" in row]
+    left, right = map(rows[top].index, ("On This Tab", "Everywhere"))
+    said = [row[left:right].strip() for row in rows[top + 2 : top + 12]]
+    wanted = [
+        *("Move +↑ ↓", "Day Before, After +← →"),
+        *("Next View +tab", "Previous View +shift tab"),
+        *("Show in Torrents +enter", "Today +esc"),
+        *("", "Undo This Change +u", "", ""),
+    ]
+    for line, pattern in zip(said, wanted, strict=True):
+        assert re.fullmatch(pattern, line), (line, pattern)
+
+
+#: The keys that move along the list: they act, and the help leaves them out.
+_UNLISTED = {"pageup", "pagedown", "home", "end"}
+_SPELLED = {
+    "↑ ↓": ("up", "down"),
+    "← →": ("left", "right"),
+    "shift tab": ("shift+tab",),
+    "esc": ("escape",),
+}
+
+
+def test_a_key_that_acts_is_listed_unless_it_moves_along_the_list() -> None:
+    listed = {
+        key
+        for entry in HistoryPage.keys
+        if entry
+        for key in _SPELLED.get(entry[1], (entry[1],))
+    }
+    named = ("up", "down", "left", "right", "tab", "shift+tab", "enter")
+    others = ("escape", "space", "backspace", "delete", "ctrl+r", "ctrl+a")
+    acting: set[str] = set()
+    shell: Shell | None = None
+    for key in (*string.printable.strip(), *named, *others, *_UNLISTED):
+        if shell is None:
+            shell = _shell(_events(), _moved(5))
+            for opened in ("down", "down", "down"):  # to the change
+                shell.press_key(opened)
+        if _page(shell).press_key(key):
+            acting.add(key)
+            shell = None
+
+    assert acting == listed | _UNLISTED
+    assert not listed & _UNLISTED
 
 
 def test_the_footer_announces_enter_and_escape_only_when_they_act() -> None:

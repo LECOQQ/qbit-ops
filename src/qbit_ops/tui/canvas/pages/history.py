@@ -67,14 +67,13 @@ class HistoryPage(Page):
     title = "History"
     keys = (
         ("Move", "↑ ↓"),
-        ("Page by Page", "pgup pgdn"),
-        ("First, Last", "home end"),
-        ("Day Before, Day After", "← →"),
+        ("Day Before, After", "← →"),
         ("Next View", "tab"),
         ("Previous View", "shift tab"),
-        ("Open Its Torrents or Tracker", "enter"),
-        ("Undo the Change", "u"),
-        ("Back to Today", "esc"),
+        ("Show in Torrents", "enter"),
+        ("Today", "esc"),
+        None,
+        ("Undo This Change", "u"),
     )
 
     def __init__(self, stage: Stage) -> None:
