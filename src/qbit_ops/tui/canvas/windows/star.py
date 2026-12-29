@@ -58,7 +58,7 @@ class LinkWindow(Window):
 
     def picture(self, frame: Frame, x: int, y: int, width: int) -> int:
         """Draw what stands above the question; the row the question takes."""
-        return y
+        return y + 1
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         palette = frame.palette
