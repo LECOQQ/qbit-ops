@@ -513,11 +513,17 @@ class RestoreWindow(_WarnedSheet):
             if done:
                 left = f"{left}, {changed}"
         if result.failures:
+            lost = sum(failure.unanswered for failure in result.failures)
+            outcomes = []
+            if refused := len(result.failures) - lost:
+                outcomes.append(f"{counted(refused)} failed")
+            if lost:
+                outcomes.append(f"{counted(lost)} not confirmed")
+            # A write left without an answer may have changed something.
+            if done or result.categories_created or not lost:
+                outcomes.append(left)
             first = spelled(sanitize_tracker_text(result.failures[0].message))
-            self.stage.warn(
-                f"{name}: {counted(len(result.failures))} failed, {left}. "
-                f"{first}"
-            )
+            self.stage.warn(f"{name}: {', '.join(outcomes)}. {first}")
         elif result.stopped:
             self.stage.warn(f"Restore of {name} stopped: {left}")
         else:

@@ -1116,6 +1116,7 @@ def apply_backup_restore(
                     name=category,
                     action="create_category",
                     message=failure_text(error),
+                    unanswered=went_unanswered(error),
                 )
             )
 
@@ -1211,7 +1212,12 @@ def _add_rules(
     if not changes or not go_on():
         return 0, ()
 
-    def _failed(change: BackupRestoreRuleChange, message: str) -> None:
+    def _failed(
+        change: BackupRestoreRuleChange,
+        message: str,
+        *,
+        unanswered: bool = False,
+    ) -> None:
         failures.append(
             BackupRestoreFailure(
                 hash="",
@@ -1219,6 +1225,7 @@ def _add_rules(
                 action="set_rss_rule",
                 # The request holds the feed addresses.
                 message=sanitize_tracker_text(message),
+                unanswered=unanswered,
             )
         )
 
@@ -1261,6 +1268,10 @@ def _add_rules(
                 )
                 restored += 1
             except Exception as error:
-                _failed(change, failure_text(error))
+                _failed(
+                    change,
+                    failure_text(error),
+                    unanswered=went_unanswered(error),
+                )
 
     return restored, tuple(unchanged)

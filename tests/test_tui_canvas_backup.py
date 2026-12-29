@@ -1866,6 +1866,73 @@ def test_what_failed_is_counted_and_quotes_no_key(home_folder: Path) -> None:
     assert "attic: 1 failed" in said and "UNMISTAKABLE" not in said
 
 
+_WRITE_ERRORS = (
+    "create_category_error",
+    "set_category_error",
+    "add_tags_error",
+    "add_trackers_error",
+    "set_rule_error",
+)
+
+
+def test_a_restore_whose_answers_are_all_lost_is_not_confirmed(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    for named in _WRITE_ERRORS:
+        setattr(both.clients["attic"], named, APIConnectionError("gone"))
+
+    both.shell.press_key("enter")
+
+    said = screen(both.shell)
+    assert "attic: 5 not confirmed. " in said
+    assert "nothing changed" not in said and "failed" not in said
+
+
+def test_a_restore_with_one_lost_answer_counts_it_apart(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    both.clients["attic"].add_tags_error = APIConnectionError("gone")
+
+    both.shell.press_key("enter")
+
+    said = screen(both.shell)
+    assert "attic: 1 not confirmed, " in said and "changed" in said
+    assert "nothing changed" not in said and "failed" not in said
+
+
+@pytest.mark.parametrize(
+    ("errors", "outcome"),
+    [
+        ({"add_tags_error": RuntimeError("no")}, "1 failed, nothing changed."),
+        ({"add_tags_error": APIConnectionError("no")}, "1 not confirmed. "),
+        (
+            {
+                "add_tags_error": APIConnectionError("no"),
+                "add_trackers_error": RuntimeError("no"),
+            },
+            "1 failed, 1 not confirmed. ",
+        ),
+    ],
+    ids=["refused", "lost", "both"],
+)
+def test_a_restore_that_wrote_nothing_known_says_which(
+    home_folder: Path, errors: dict[str, Exception], outcome: str
+) -> None:
+    # One write for each error.
+    held: dict[str, Any] = {"hash": _hash(1), "tags": ["kept"]}
+    if "add_trackers_error" in errors:
+        held["trackers"] = [{"url": _KEY_URL}]
+    both = _restoring(_backup_file(home_folder, torrents=[held], rss_rules={}))
+    for named, error in errors.items():
+        setattr(both.clients["attic"], named, error)
+
+    both.shell.press_key("enter")
+
+    assert f"attic: {outcome}" in screen(both.shell)
+
+
 def test_a_restore_is_kept_in_the_history(
     home_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
