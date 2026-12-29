@@ -806,8 +806,7 @@ class SpacePage(Page):
         here = self._here
         grouped = together.shown(self.stage)
         if here is None:
-            add = Hint("+", "Add", off=grouped)
-            return (add, None, Hint("?", "Help"))
+            return (Hint("+", "Add"), None, Hint("?", "Help"))
         opens = "Torrents"
         number = self._here_folder()
         if number is not None:

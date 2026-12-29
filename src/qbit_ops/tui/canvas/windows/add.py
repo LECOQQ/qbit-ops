@@ -21,6 +21,7 @@ from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.selection import normalize_tokens
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.frame import (
     Frame,
     clipped,
@@ -44,7 +45,7 @@ from qbit_ops.tui.canvas.stage import (
     reason,
 )
 from qbit_ops.tui.data import UNEXPECTED
-from qbit_ops.tui.state import FreshAddPlan, FreshImportPlan
+from qbit_ops.tui.state import FreshAddPlan, FreshImportPlan, TuiController
 
 #: Seconds without a change before the instance is asked about a source.
 _PAUSE = 0.5
@@ -57,6 +58,8 @@ class _Request(NamedTuple):
     source: str
     category: str | None
     folder: str | None
+    #: The instance chosen to receive it, all together. Else empty.
+    to: str
 
 
 class _Start(SwitchField):
@@ -102,18 +105,24 @@ class AddWindow(SheetWindow):
         self._source = TextField(
             placeholder="Magnet, URL, .torrent, folder or .zip"
         )
-        known = stage.state.categories_available
+        #: All together, the instance which receives is chosen among those
+        #: which answer. None while one instance is on screen.
+        self._to: ChoiceField | None = None
+        receiver: tuple[Field, ...] = ()
+        if together.shown(stage):
+            names = [each.name for each in together.members(stage)]
+            self._to = ChoiceField("Instance", names)
+            receiver = (self._to,)
+        self._listed = "" if self._to is None else self._to.value
+        member = None if self._to is None else stage.member
+        state = member(self._listed).state if member else stage.state
+        known = state.categories_available
         self._category = ChoiceField("Category", [_NO_CATEGORY, *known])
         self._starts = _Start()
         self._tags = TextField("Tags", placeholder="none")
         self._folder = TextField("Folder", placeholder="the category's own")
-        super().__init__(
-            stage,
-            (
-                (self._source,),
-                (self._category, self._starts, self._tags, self._folder),
-            ),
-        )
+        fields = (self._category, self._starts, self._tags, self._folder)
+        super().__init__(stage, ((self._source,), (*receiver, *fields)))
         self._lists_asked = self._ask_lists()
         self._asked: _Request | None = None
         self._ask_at = float("inf")
@@ -132,9 +141,29 @@ class AddWindow(SheetWindow):
 
     # -- what would be added -------------------------------------------------
 
+    @property
+    def _controller(self) -> TuiController:
+        """The connection of the instance which receives."""
+        member = self.stage.member
+        if self._to is None or member is None:
+            return self.stage.controller
+        return member(self._to.value)
+
+    def _follow_receiver(self) -> None:
+        """The categories offered are those of the instance which
+        receives."""
+        if self._to is None or self._to.value == self._listed:
+            return
+        self._listed = self._to.value
+        known = self._controller.state.categories_available
+        self._category.offer((_NO_CATEGORY, *known))
+        self._lists_asked = False
+
     def _name_receiver(self) -> None:
         """With several instances, the first row under the source names the
         one on screen. It takes no cursor."""
+        if self._to is not None:
+            return
         name = self.stage.controller.instance_name
         if name is None or len(self.stage.instances()) < 2:
             return
@@ -153,9 +182,10 @@ class AddWindow(SheetWindow):
 
     def advance(self) -> None:
         """A change forgets what was read, then a pause reads it again."""
-        controller = self.stage.controller
         # The instances may be listed after the window opens.
         self._name_receiver()
+        self._follow_receiver()
+        controller = self._controller
         if not self._lists_asked:
             self._lists_asked = self._ask_lists()
         request, now = self._request(), self.stage.now
@@ -174,15 +204,18 @@ class AddWindow(SheetWindow):
             if request == self._asked:
                 self._take_plan(plan, error)
 
-        asked = self.stage.run(lambda: self._collect(request), take)
+        asked = self.stage.run(
+            lambda: self._collect(controller, request), take
+        )
         self._ask_at = float("inf") if asked else now + _PAUSE
 
     def _collect(
-        self, request: _Request
+        self, controller: TuiController, request: _Request
     ) -> FreshAddPlan | FreshImportPlan | None:
-        controller = self.stage.controller
         if not is_batch(request.source):
-            return controller.collect_add_plan(*request)
+            return controller.collect_add_plan(
+                request.source, request.category, request.folder
+            )
         # A long reading stops with the window, or with another source.
         return controller.collect_import_plan(
             request.source,
@@ -256,13 +289,13 @@ class AddWindow(SheetWindow):
 
     def _is_current(self) -> bool:
         """Whether it was read from the instance the page shows."""
-        controller = self.stage.controller
+        controller = self._controller
         return self._plan is not None and controller.lists_client_of(self._plan)
 
     def _is_left_behind(self) -> bool:
         """Whether the page was read by another client since: the one of
         the plan will not come back."""
-        listing = self.stage.controller.listed_client_identity
+        listing = self._controller.listed_client_identity
         waits = self._plan is None or self._sending or self._is_current()
         return not waits and listing != self._listing
 
@@ -274,10 +307,11 @@ class AddWindow(SheetWindow):
         source, folder = as_source(self._source.value), self._folder.value
         if not source or self._mistake():
             return None
+        to = "" if self._to is None else self._to.value
         if is_batch(source):
             # What a folder holds does not depend on where it lands.
-            return _Request(source, None, None)
-        return _Request(source, self._chosen(), folder.strip() or None)
+            return _Request(source, None, None, to)
+        return _Request(source, self._chosen(), folder.strip() or None, to)
 
     def _chosen(self) -> str | None:
         return self._category.value if self._category.chosen else None
@@ -297,18 +331,22 @@ class AddWindow(SheetWindow):
         return normalize_tokens(self._tags.value.split(","))
 
     def _ask_lists(self) -> bool:
+        controller = self._controller
         return self.stage.run(
-            self.stage.controller.collect_instance_lists, self._take_lists
+            controller.collect_instance_lists,
+            lambda lists, error: self._take_lists(controller, lists),
         )
 
     def _take_lists(
         self,
+        controller: TuiController,
         lists: tuple[tuple[str, ...], tuple[str, ...]] | None,
-        error: Exception | None,
     ) -> None:
         if lists is not None:
-            self.stage.controller.apply_instance_lists_success(*lists)
-            self._category.offer((_NO_CATEGORY, *lists[0]))
+            controller.apply_instance_lists_success(*lists)
+            # Another instance may have been chosen since it was asked.
+            if controller is self._controller:
+                self._category.offer((_NO_CATEGORY, *lists[0]))
         elif len(self._category.options) == 1:
             self._category.offer(("could not be read",))
 
@@ -378,10 +416,10 @@ class AddWindow(SheetWindow):
             self._refuse("not added, another request is not over")
 
     def _send_one(self, plan: FreshAddPlan, request: _Request) -> bool:
-        stage = self.stage
+        stage, controller = self.stage, self._controller
         tags, stopped = self._tag_names(), not self._starts.on
         return stage.run(
-            lambda: stage.controller.apply_add_plan(
+            lambda: controller.apply_add_plan(
                 plan,
                 category=request.category,
                 save_path=request.folder,
@@ -396,8 +434,9 @@ class AddWindow(SheetWindow):
         stage, category = self.stage, self._chosen()
         folder = self._folder.value.strip() or None
         tags, stopped = self._tag_names(), not self._starts.on
+        controller = self._controller
         return stage.run(
-            lambda: stage.controller.apply_import_plan(
+            lambda: controller.apply_import_plan(
                 plan,
                 category=category,
                 save_path=folder,
@@ -446,7 +485,7 @@ class AddWindow(SheetWindow):
             self._not_added(_file_name(source), said)
             return
         shows = self.stage.window is self
-        journal = self.stage.controller.journal_failure
+        journal = self._controller.journal_failure
         unsaved = "" if journal is None else spelled(journal)
         state = ", stopped" if stopped else ""
         pending = len(result.pending_hashes)
