@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -717,9 +717,13 @@ class TrackersPage(Page):
                 tracker.name,
                 groups,
                 at=lambda: self._menu_at,
-                lit=lambda: (self._menu_at[1],),
+                lit=self._targeted,
             )
         )
+
+    def _targeted(self) -> Collection[int]:
+        """The line of the tracker a menu or a window is about."""
+        return (self._menu_at[1],)
 
     def _can_act(self) -> bool:
         if self.stage.state.connection is ConnectionState.CONNECTED:
@@ -733,15 +737,17 @@ class TrackersPage(Page):
         self, tracker: Tracker, kind: Literal["replace", "add"]
     ) -> None:
         if self._can_act():
-            self.stage.show(AddressSheet(self.stage, tracker, kind))
+            self.stage.show(
+                AddressSheet(self.stage, tracker, kind, self._targeted)
+            )
 
     def _change_passkey(self, tracker: Tracker) -> None:
         if self._can_act():
-            self.stage.show(PasskeySheet(self.stage, tracker))
+            self.stage.show(PasskeySheet(self.stage, tracker, self._targeted))
 
     def _remove(self, tracker: Tracker) -> None:
         if self._can_act():
-            self.stage.show(RemoveWindow(self.stage, tracker))
+            self.stage.show(RemoveWindow(self.stage, tracker, self._targeted))
 
     def _reannounce(self, tracker: Tracker) -> None:
         """Changes nothing: asked at once, on the torrents as they are now."""

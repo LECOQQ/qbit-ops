@@ -1155,6 +1155,33 @@ def test_a_passkey_held_in_long_addresses_can_still_be_changed() -> None:
     assert len(client.edited_trackers) == 3
 
 
+@pytest.mark.parametrize(
+    "keys",
+    [("r",), ("a", "s"), ("a", "k"), ("a", "d")],
+    ids=["replace", "add", "passkey", "remove"],
+)
+def test_the_line_of_a_tracker_stays_bright_under_its_window(
+    keys: tuple[str, ...],
+) -> None:
+    shell = shell_with(client_of())
+    frame = shell.draw(120, 36)
+    lines = frame.text().splitlines()
+    under = "bravo.example"
+    assert _under_cursor(shell) == under
+    y = next(
+        number
+        for number, line in enumerate(lines)
+        if line.lstrip("▎ ").startswith(under)
+    )
+    x = lines[y].index(under)
+    bright = frame.rows[y][x].ink
+
+    _ask(shell, *keys)
+
+    assert shell.stage.window is not None
+    assert shell.draw(120, 36).rows[y][x].ink == bright
+
+
 def test_the_foot_of_a_removal_names_both_tabs_where_they_choose() -> None:
     shell = shell_with(client_of())
     _ask(shell, "a", "d")
