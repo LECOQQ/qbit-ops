@@ -240,9 +240,9 @@ class Share(NamedTuple):
 
     def draw(self, frame: Frame, x: int, y: int, width: int) -> None:
         palette = frame.palette
-        frame.write(x, y, clipped(self.label, 11), palette.soft)
+        frame.write(x, y, clipped(self.label, 8), palette.soft)
         ramp = (palette.faint, palette.soft, palette.text)
-        bar(frame, x + 12, y, width - 23, self.part, ramp)
+        bar(frame, x + 9, y, width - 21, self.part, ramp)
         figure(frame, x + width, y, self.text, palette.text)
 
 

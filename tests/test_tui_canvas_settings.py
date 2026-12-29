@@ -1256,6 +1256,31 @@ def test_statistics_shows_no_load_that_is_not_reported() -> None:
     assert "Load" not in shown and "Latency" not in shown
 
 
+def test_statistics_names_its_scope_and_spaces_its_groups() -> None:
+    lines = _statistics(library_client()).split("\n")
+
+    def row(label: str) -> int:
+        return next(n for n, line in enumerate(lines) if label in line)
+
+    title = row("Statistics")
+    assert "Whole library" in lines[title + 1]
+    assert "Library" in lines[title + 3]
+    # A blank line, not the foot of the box above.
+    traffic = row("Traffic")
+    at = lines[traffic].index("Traffic")
+    assert lines[traffic - 1][at : at + 7] == " " * 7
+
+
+def test_statistics_starts_category_bars_nine_cells_after_the_name() -> None:
+    lines = _statistics(library_client()).split("\n")
+    title = next(n for n, line in enumerate(lines) if "Categories" in line)
+    first = lines[title + 2]
+    name = lines[title].index("Categories") + 2
+
+    assert first[name] != " " and first[name - 1] == " "
+    assert first[name + 9] in "━╾─" and first[name + 8] == " "
+
+
 def test_an_empty_library_still_tells_how_the_instance_is_set_up() -> None:
     client = library_client(torrents=[])
     client.preferences.update(_QUEUE)
