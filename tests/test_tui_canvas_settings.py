@@ -19,7 +19,6 @@ from qbit_ops.history_store import history_path
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.pages.overview_data import client_rows, short_paths
-from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.data import Reading
@@ -331,7 +330,7 @@ def test_turning_the_history_off_erases_nothing() -> None:
     controller.choose_history(False)
     controller.close_history()
     # What was read before the choice does not undo it.
-    controller.apply_history((Reading(), True, ()))
+    controller.apply_history((Reading(), True, (), None))
 
     assert path.read_bytes() == written
     assert controller.state.history_recording is False
@@ -639,23 +638,29 @@ def _offered(shell: Shell) -> list[str]:
     return offered
 
 
-def test_open_on_offers_every_page_drawn_here_and_no_other(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_open_on_offers_every_page_as_the_tabs_list_them() -> None:
     shell = shell_on(library_client())
-    drawn = [page.title for page in shell.pages if page.delivered]
-    assert drawn == ["Overview", "Torrents", "Trackers", "Space"]
-    assert _offered(shell) == drawn
+    titles = [page.title for page in shell.pages]
 
-    monkeypatch.setattr(TorrentsPage, "delivered", False)
-
-    assert "Torrents" not in _offered(shell_on(library_client()))
+    assert titles == [
+        "Overview",
+        "Torrents",
+        "Trackers",
+        "Space",
+        "History",
+    ]
+    assert _offered(shell) == titles
 
 
 @pytest.mark.parametrize(
     ("way", "title"),
-    [("2 enter", "Torrents"), ("3", "Trackers"), ("4", "Space")],
-    ids=["torrent", "trackers", "space"],
+    [
+        ("2 enter", "Torrents"),
+        ("3", "Trackers"),
+        ("4", "Space"),
+        ("5", "History"),
+    ],
+    ids=["torrent", "trackers", "space", "history"],
 )
 def test_the_settings_opened_over_a_page_are_for_it_too(
     way: str, title: str
