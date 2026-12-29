@@ -469,6 +469,36 @@ async def test_a_list_refused_is_asked_again_once_it_has_aged() -> None:
         await _until(pilot, lambda: "unknown" not in _screen(app))
 
 
+async def test_an_estimate_back_after_leaving_the_order_is_dropped() -> None:
+    client = library_client(torrents=[_loose(1, "/data"), _loose(2, "/data")])
+    files = client.torrents_files
+    asked: list[str] = []
+    answer, answered = threading.Event(), threading.Event()
+
+    def slow(torrent_hash: str) -> list[dict[str, Any]]:
+        asked.append(torrent_hash)
+        answer.wait(5)
+        if len(asked) == 2:
+            answered.set()
+        return files(torrent_hash)
+
+    client.torrents_files = slow  # type: ignore[method-assign]
+    app = _app(client, refresh_interval=0.05)
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _sorted_by_freed(pilot, app)
+        await _until(pilot, lambda: bool(asked))
+        page = app.shell.page
+        assert isinstance(page, TorrentsPage)
+        page.sort_by(ORDERS[0])
+        await pilot.pause(0.2)
+        answer.set()
+        await _until(pilot, answered.is_set)
+        await _refreshes(pilot, client)
+
+        assert app.controller.state.estimate.value is None
+
+
 async def test_peers_that_cannot_be_read_stop_nothing() -> None:
     client = library_client()
     app = _app(client, refresh_interval=0.05)

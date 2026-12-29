@@ -827,6 +827,9 @@ class CanvasApp(SafeTraceApp):
         estimate: Any,
         error: Exception | None,
     ) -> None:
+        if controller not in self._estimated:
+            # The order was left while it was read: nothing of it is kept.
+            return
         if error is not None:
             controller.apply_read_failure("estimate", error)
             return
