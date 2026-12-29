@@ -68,6 +68,7 @@ TRY_SECONDS = 10.0
 _LOOK_SECONDS = 0.05
 # A version is shown on one line: a server cannot make it longer.
 _VERSION_LENGTH = 32
+SETTINGS_WAIT = "Proxy and certificate settings apply at the next launch."
 
 
 class Outcome(StrEnum):
@@ -411,9 +412,7 @@ def save_tried(
             saved, in_use = load_saved_instance(name)
             host = saved.host
             if not in_use:
-                warnings.append(
-                    "Proxy and certificate settings apply at the next launch."
-                )
+                warnings.insert(0, SETTINGS_WAIT)
     return Saved(path, host, tuple(warnings))
 
 

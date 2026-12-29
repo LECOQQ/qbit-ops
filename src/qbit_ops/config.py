@@ -1004,7 +1004,7 @@ def load_instance_config(
 @_one_pass()
 def load_saved_instance(name: str) -> tuple[QbitConfig, bool]:
     """The connection settings of `name`, just saved, and whether the
-    process has the settings its file gives it beside them.
+    process has the proxy and certificate settings its file gives it.
 
     Those of the process serve every connection: they are taken only when
     every instance reads the same from the files, as a restart would then
@@ -1018,7 +1018,11 @@ def load_saved_instance(name: str) -> tuple[QbitConfig, bool]:
         read[each] = {key: value for key, (_, value) in given.items()}
     shared = all(other == read[name] for other in read.values())
     config = load_instance_config(name, apply_settings=shared)
-    return config, shared or read[name] == _from_files
+    given, held = (
+        {key: of[key] for key in _SHARED_SETTINGS if key in of}
+        for of in (read[name], _from_files)
+    )
+    return config, shared or given == held
 
 
 class InstanceExistsError(ConfigError):
