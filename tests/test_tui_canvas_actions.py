@@ -772,6 +772,58 @@ def test_a_long_list_scrolls_under_the_cursor(key: str) -> None:
     assert "Cancel" in drawn
 
 
+def _first_cell(shell: Shell, label: str) -> tuple[int, int]:
+    """The cell of the first `label` on screen."""
+    for y, row in enumerate(screen(shell).splitlines()):
+        if label in row:
+            return row.index(label), y
+    raise AssertionError(label)
+
+
+@pytest.mark.parametrize(
+    ("key", "sent"),
+    [
+        ("c", [("set_category", {"category": "label-22"})]),
+        # On, then off again: nothing to send.
+        ("t", []),
+    ],
+)
+def test_a_second_click_lands_on_the_row_of_the_first(
+    key: str, sent: list[tuple[str, dict[str, str]]]
+) -> None:
+    names = [f"label-{number:02}" for number in range(40)]
+    client = library_client(
+        torrents=[torrent(1, state="uploading")],
+        categories={name: {} for name in names},
+        tags=names,
+    )
+    shell = _opened(client, key, 1)
+    _keys(shell, *["down"] * 20)
+    x, y = _first_cell(shell, "label-22")
+
+    shell.press(x, y)
+    _show(shell)
+    assert _first_cell(shell, "label-22") == (x, y)
+    shell.press(x, y)
+    _keys(shell, "enter")
+
+    assert _written(client) == [
+        (name, {"torrent_hashes": [_hash(1)], **what}) for name, what in sent
+    ]
+
+
+def test_a_list_stays_in_place_as_the_notes_under_it_grow() -> None:
+    client = _filed("/elsewhere", subcategories=20)
+    shell = _opened(client, "c", 1, 2)
+    x, y = _first_cell(shell, "collection 14")
+
+    shell.press(x, y)
+    _read(shell)
+
+    assert "Files" in screen(shell)
+    assert _first_cell(shell, "collection 14") == (x, y)
+
+
 def test_a_hostile_category_and_tag_stay_text() -> None:
     hostile = "[red]boom\x1b]52;c;AAAA\x07\u202e"
     client = library_client(
