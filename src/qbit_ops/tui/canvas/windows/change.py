@@ -124,6 +124,31 @@ def done(plan: BulkTorrentActionPlan) -> str:
     return f"{_DONE[plan.action]} {named(plan.changes)}"
 
 
+def stepped[Choice](
+    order: Sequence[Choice], cursor: Choice | None, step: int
+) -> Choice:
+    """The choice `step` away from `cursor`: from nothing chosen, the first
+    going down and the last going up."""
+    if cursor in order:
+        here = order.index(cursor) + step
+    else:
+        here = 0 if step > 0 else -1
+    return order[here % len(order)]
+
+
+def choosing_hints(
+    cursor: str | None, *, ready: bool, waiting: bool
+) -> Sequence[Hint]:
+    """The footer of a window where nothing is chosen until the user
+    chooses: `enter` shows once there is a choice."""
+    enter = []
+    if cursor == "cancel":
+        enter = [Hint("enter", "Cancel")]
+    elif cursor is not None and (ready or waiting):
+        enter = [Hint("enter", "Confirm", off=not ready)]
+    return (Hint("↑↓", "Choose"), *enter, Hint("esc", "Cancel"))
+
+
 class Preview(Protocol):
     @property
     def plans(self) -> tuple[BulkTorrentActionPlan, ...]: ...

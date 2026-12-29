@@ -26,8 +26,10 @@ from qbit_ops.tui.canvas.windows.change import (
     UNCONFIRMED,
     Sending,
     Target,
+    choosing_hints,
     left_out,
     named,
+    stepped,
 )
 from qbit_ops.tui.state import (
     DeleteChoice,
@@ -364,14 +366,10 @@ class DeleteWindow(Window):
     def hints(self) -> Sequence[Hint | None]:
         if self.change.sending:
             return (Hint("esc", "Close"),)
-        enter = []
-        if self.cursor == "cancel":
-            enter = [Hint("enter", "Cancel")]
-        elif self.cursor is not None:
-            ready = self.change.ready
-            if ready or self.change.waiting:
-                enter = [Hint("enter", "Confirm", off=not ready)]
-        return (Hint("↑↓", "Choose"), *enter, Hint("esc", "Cancel"))
+        change = self.change
+        return choosing_hints(
+            self.cursor, ready=change.ready, waiting=change.waiting
+        )
 
     def press_key(self, key: str) -> bool:
         """Every key stays here: nothing typed may quit."""
@@ -391,8 +389,4 @@ class DeleteWindow(Window):
             choice for choice, _, _ in self.choices()
         ]
         order.append("cancel")
-        if self.cursor in order:
-            here = order.index(self.cursor) + step
-        else:
-            here = 0 if step > 0 else -1
-        self.cursor = order[here % len(order)]
+        self.cursor = stepped(order, self.cursor, step)
