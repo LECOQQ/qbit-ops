@@ -88,16 +88,6 @@ def wrapped(text: str, width: int, first: int | None = None) -> list[str]:
     return rows
 
 
-def wrapped_within(text: str, width: int, lines: int) -> list[str]:
-    """`wrapped`, in `lines` rows at most, the last saying that the text
-    was cut."""
-    rows = wrapped(text, width)
-    if len(rows) > lines:
-        rest = " ".join(rows[lines - 1 :])
-        rows = [*rows[: lines - 1], f"{wrapped(rest, width - 1)[0]}…"]
-    return rows
-
-
 def tail_of(text: str, width: int) -> str:
     """The end of `text` within `width` cells, an ellipsis saying it was
     cut."""

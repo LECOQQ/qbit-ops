@@ -173,8 +173,8 @@ class Window:
         self.step_back(frame, top)
         x, y = self.place(frame, width, height)
         if self.arming is not None:
-            # The footer has the last two lines.
-            self.arming.whole = y + height < frame.height - 2
+            # The top edge is line `y - 1`, the footer has the last two.
+            self.arming.whole = y >= 1 and y + height < frame.height - 2
         draw_box(frame, x, y - 1, width, height, frame.palette.border)
         self.body(frame, x, y, width)
 
