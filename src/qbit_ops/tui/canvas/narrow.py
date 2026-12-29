@@ -183,6 +183,26 @@ def version_named(width: int) -> bool:
     return width < 90
 
 
+class PeerColumns(NamedTuple):
+    """Where the window of a country's peers writes, from its first column."""
+
+    name: int  # cells of the name of a torrent
+    has: int  # where the share a peer has ends
+    found_by: bool  # otherwise the country's line alone says it
+
+
+def peer_columns(width: int) -> PeerColumns:
+    if width < 96:
+        return PeerColumns(24, 44, False)
+    return PeerColumns(33, 53, True)
+
+
+def peer_rows(height: int, count: int) -> int:
+    """Lines of peers that window lists."""
+    fits = height - 14 if short(height) else 14 + max(0, height - 36) // 2
+    return min(count, fits)
+
+
 #: Cells of the column at the left of the small Overview, its margin apart.
 OVERVIEW_COLUMN = 36
 #: The row of its first section.
