@@ -49,8 +49,6 @@ _CELLS_ALONE = 4
 #: A folder has its part of the whole disk from this many cells.
 _CELLS_FOLDER = 40
 _LABEL_WIDTH = 24
-#: The most columns an instance's name takes of a folder's label.
-_NAMED = 16
 #: A word this short is never cut in two.
 _PLAIN_WORD = 14
 #: The key of the block of the small ones: no hash holds a null.
@@ -116,8 +114,6 @@ class Folder(NamedTuple):
     unknown: int
     #: The largest first.
     torrents: tuple[SpaceTorrent, ...]
-    #: Whose it is, when every instance is on screen.
-    instance: str = ""
 
 
 def measured(size: int | None, unknown: int = 0) -> str:
@@ -160,48 +156,29 @@ def _last_part(path: str) -> str:
 def folders_of(usage: SpaceUsage) -> list[Folder]:
     """Every folder of every save path, the largest first, unknown last. Two
     of the same name are told apart by their save path."""
-    return _folders(
-        [
-            ("", disk.path, folder)
-            for disk in usage.disks
-            for folder in disk.folders
-        ]
-    )
-
-
-def _folders(
-    found: list[tuple[str, str | None, SpaceFolder]],
-) -> list[Folder]:
-    """The folders of `found`, each with its instance and save path. Two of
-    the same name are told apart by their instance, then by their path."""
+    found = [
+        (disk.path, folder) for disk in usage.disks for folder in disk.folders
+    ]
     found.sort(
         key=lambda one: (
-            *_by_size(one[2].size),
-            one[2].name,
-            one[1] or "",
-            one[0],
+            *_by_size(one[1].size),
+            one[1].name,
+            one[0] or "",
         )
     )
-    names = Counter(folder.name for _, _, folder in found)
-    held = Counter((instance, folder.name) for instance, _, folder in found)
+    names = Counter(folder.name for _, folder in found)
     short = Counter(
-        (instance, folder.name, _last_part(path or ""))
-        for instance, path, folder in found
+        (folder.name, _last_part(path or "")) for path, folder in found
     )
     folders = []
-    for instance, path, folder in found:
+    for path, folder in found:
         label = visible(format_category_label(folder.name))
         label = clipped(label, _LABEL_WIDTH)
         if names[folder.name] > 1:
-            said = [label]
-            if instance:
-                said.append(clipped(visible(instance), _NAMED))
-            if held[instance, folder.name] > 1:
-                where = path or "no save path"
-                if short[instance, folder.name, _last_part(path or "")] == 1:
-                    where = _last_part(where)
-                said.append(visible(where))
-            label = " · ".join(said)
+            where = path or "no save path"
+            if short[folder.name, _last_part(path or "")] == 1:
+                where = _last_part(where)
+            label = f"{label} · {visible(where)}"
         folders.append(
             Folder(
                 path,
@@ -210,7 +187,6 @@ def _folders(
                 folder.size,
                 sum(torrent.size is None for torrent in folder.torrents),
                 _largest_first(folder.torrents),
-                instance,
             )
         )
     return folders
@@ -257,22 +233,30 @@ def _keyed(instance: str, usage: SpaceUsage) -> list[SpaceDisk]:
     ]
 
 
+def _merged(name: str, parts: Sequence[SpaceFolder]) -> SpaceFolder:
+    return SpaceFolder(
+        name,
+        size=_summed(part.size for part in parts)[0],
+        on_disk=_summed(part.on_disk for part in parts)[0],
+        on_disk_unknown=sum(part.on_disk_unknown for part in parts),
+        torrents=tuple(t for part in parts for t in part.torrents),
+    )
+
+
 def space_together(
     held: Sequence[tuple[str, SpaceUsage]],
 ) -> tuple[SpaceUsage, list[Folder]]:
-    """The space of every instance as one. The same save path on two of them
-    is neither the same folder nor the same disk, and a hash they share is
-    two torrents."""
+    """The space of every instance as one: a folder per name, whoever holds
+    its torrents. Each keeps its instance, its save path and its disk, and a
+    hash two instances share is two torrents."""
     disks: list[SpaceDisk] = []
-    found: list[tuple[str, str | None, SpaceFolder]] = []
+    named: dict[str, list[SpaceFolder]] = {}
     for instance, usage in held:
         own = _keyed(instance, usage)
         disks += own
-        found += [
-            (instance, disk.path, folder)
-            for disk in own
-            for folder in disk.folders
-        ]
+        for disk in own:
+            for folder in disk.folders:
+                named.setdefault(folder.name, []).append(folder)
     usages = [usage for _, usage in held]
     whole = SpaceUsage(
         size=_summed(usage.size for usage in usages)[0],
@@ -280,7 +264,11 @@ def space_together(
         on_disk_unknown=sum(usage.on_disk_unknown for usage in usages),
         disks=tuple(disks),
     )
-    return whole, _folders(found)
+    folders = tuple(_merged(name, parts) for name, parts in named.items())
+    one = SpaceDisk(
+        None, whole.size, whole.on_disk, whole.on_disk_unknown, folders
+    )
+    return whole, folders_of(replace(whole, disks=(one,)))
 
 
 def library_together(usage: SpaceUsage, listed: Sequence[Listed]) -> Library:
@@ -298,12 +286,51 @@ def library_together(usage: SpaceUsage, listed: Sequence[Listed]) -> Library:
     return found._replace(torrents=torrents)
 
 
-def addition_together(free: Sequence[int | None]) -> Addition:
-    """What is free on the disks of every instance, one figure each. What a
-    delete would free is read for one instance only."""
-    total, unknown = _summed(free)
-    now = measured(total, unknown)
-    return Addition("disks", now, UNKNOWN, Tone.FAINT, UNKNOWN)
+def reports_together(
+    reports: Sequence[DeleteFilesReport],
+) -> DeleteFilesReport:
+    """What each instance frees of its own torrents, as one."""
+    total, unknown = _summed(report.freed_bytes for report in reports)
+    return DeleteFilesReport(
+        shared=tuple(kept for report in reports for kept in report.shared),
+        freed_bytes=None if unknown else total,
+        freed_is_minimum=any(report.freed_is_minimum for report in reports),
+    )
+
+
+def addition_together(
+    hashes: Sequence[str],
+    library: Library,
+    free: Mapping[str, Sequence[DiskFreeSpace] | None],
+    report: DeleteFilesReport | None,
+    *,
+    failed: bool,
+) -> Addition:
+    """`addition` over every instance `hashes` are on: what is free on the
+    disk its torrents are on, summed. `free` is what each read, `None` until
+    it is. Over several disks of one instance, its figure is not known."""
+    paths: dict[str, set[str | None]] = {}
+    for one in hashes:
+        if one in library.paths:
+            instance = together.split(one)[0]
+            paths.setdefault(instance, set()).add(library.paths[one])
+    lefts: list[int | None] = []
+    pending = False
+    for instance, used in paths.items():
+        disks = free[instance]
+        if disks is None:
+            pending = True
+            continue
+        path = next(iter(used)) if len(used) == 1 else None
+        lefts.append(
+            next(
+                (d.free_bytes for d in disks if d.path == path),
+                None,
+            )
+        )
+    left, unknown = (None, 0) if pending else _summed(lefts)
+    now = PENDING if pending else measured(left, unknown)
+    return _sum("disks", now, left, report, failed=failed, short=unknown > 0)
 
 
 # -- blocks ------------------------------------------------------------------
@@ -783,7 +810,20 @@ def addition(
             now = PENDING
         else:
             now = UNKNOWN if left is None else format_bytes(left)
+    return _sum(where, now, left, report, failed=failed)
 
+
+def _sum(
+    where: str,
+    now: str,
+    left: int | None,
+    report: DeleteFilesReport | None,
+    *,
+    failed: bool,
+    short: bool = False,
+) -> Addition:
+    """What deleting frees, added to the `left` bytes said `now`. `short`:
+    `left` misses a disk, the sum is at least what it says."""
     frees, tone, after = PENDING, Tone.FAINT, PENDING
     if report is None:
         if failed:
@@ -807,5 +847,6 @@ def addition(
             frees = UNKNOWN if least else "nothing"
         after = UNKNOWN
         if left is not None:
-            after = f"{least}{format_bytes(left + report.freed_bytes)}"
+            said = format_bytes(left + report.freed_bytes)
+            after = f"≥ {said}" if least or short else said
     return Addition(where, now, frees, tone, after)

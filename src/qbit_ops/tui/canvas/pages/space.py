@@ -6,10 +6,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from datetime import datetime
+from functools import partial
 from operator import is_
+from typing import Any, NamedTuple
 
-from qbit_core.features.space import SpaceUsage
-from qbit_core.shared.selection import format_category_label
+from qbit_core.features.shared_files import DeleteFilesReport
+from qbit_core.features.space import DiskFreeSpace, SpaceUsage
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, across, mix
@@ -41,17 +43,19 @@ from qbit_ops.tui.canvas.pages.space_data import (
     measured,
     neighbour,
     plan,
+    reports_together,
     shared_starts,
     space_together,
     telling_part,
     wrapped,
 )
 from qbit_ops.tui.canvas.pages.torrents_data import Mood
-from qbit_ops.tui.canvas.stage import Page, Stage
+from qbit_ops.tui.canvas.stage import MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots
 from qbit_ops.tui.canvas.windows.change import Target
 from qbit_ops.tui.canvas.windows.torrent_menu import torrent_menu
 from qbit_ops.tui.formatting import visible
+from qbit_ops.tui.state import TuiController, TuiState
 
 #: The first row of the map, and the rows the page keeps around it.
 _TOP, _AROUND = 6, 18
@@ -68,8 +72,40 @@ _LARGE_BLOCK = 80
 #: From this rate a moving block takes its colour whole.
 _FULL_RATE = 9 * 1024**2
 
-#: A folder's instance, save path and name.
-_FolderKey = tuple[str, str | None, str]
+_FolderKey = tuple[str | None, str]
+
+
+class _Sized(NamedTuple):
+    """What one instance answered of the torrents targeted on it."""
+
+    hashes: tuple[str, ...]
+    #: The space reading it was asked at.
+    usage: SpaceUsage | None
+    #: What of its listing the answer rests on.
+    basis: object = None
+    report: DeleteFilesReport | None = None
+    failed: bool = False
+
+
+def _size(
+    controller: TuiController,
+    hashes: tuple[str, ...],
+    kept: _Sized | None,
+    wanted: Callable[[], bool],
+) -> tuple[object, DeleteFilesReport | None]:
+    """Off the interface thread: both walk the whole listing. The file lists
+    are read again only if what `kept` rests on has changed."""
+    basis = controller.freed_basis(hashes)
+    if kept is not None and basis == kept.basis:
+        return basis, kept.report
+    freed = controller.collect_freed(hashes, wanted)
+    return basis, None if freed is None else freed[1]
+
+
+def _free(state: TuiState) -> Sequence[DiskFreeSpace] | None:
+    """A reading that failed since says nothing of now: none is known."""
+    read = state.free_space
+    return () if read.failure is not None else read.value
 
 
 class SpacePage(Page):
@@ -113,6 +149,12 @@ class SpacePage(Page):
         self._marked: tuple[object, ...] = ()
         self._target: tuple[str, ...] = ()
         self._aimed: tuple[object, ...] = ()
+        #: With several instances on screen: the target by instance, what
+        #: each answered of it, and whether one is still to answer.
+        self._parts: dict[str, tuple[str, ...]] = {}
+        self._parted: tuple[str, ...] = ()
+        self._sized: dict[str, _Sized] = {}
+        self._owed = False
 
     # -- what is on the map ----------------------------------------------------
 
@@ -122,11 +164,88 @@ class SpacePage(Page):
         for member in together.every(self.stage):
             if member.name not in heard:
                 member.controller.clear_selection()
+        self._owed = False
+        if self.shown and together.shown(self.stage):
+            self._size_up()
+
+    def pace(self) -> float:
+        return MOVING if self._owed else STILL
+
+    def _targets(self) -> dict[str, tuple[str, ...]]:
+        """The torrents targeted on each instance, by their own hashes."""
+        target = self._aimed_at()
+        if target is not self._parted:
+            self._parted = target
+            found: dict[str, list[str]] = {}
+            for one in target:
+                instance, torrent_hash = together.split(one)
+                found.setdefault(instance, []).append(torrent_hash)
+            self._parts = {name: tuple(of) for name, of in found.items()}
+        return self._parts
+
+    def _size_up(self) -> None:
+        """Ask each targeted instance what deleting its torrents would free,
+        one at a time, and again once its space has been read since."""
+        targets = self._targets()
+        for member in together.members(self.stage):
+            name, usage = member.name, member.state.space.value
+            hashes = targets.get(name)
+            controller = member.controller
+            if hashes is None or not member.answering:
+                continue
+            known = self._sized.get(name)
+            if known is not None and known.hashes != hashes:
+                known = None
+            if known is not None and known.usage is usage:
+                continue
+            if not controller.may_read_data():
+                continue
+            self._owed = True
+            self._ask(name, controller, _Sized(hashes, usage), known)
+            return
+
+    def _ask(
+        self,
+        name: str,
+        controller: TuiController,
+        asked: _Sized,
+        known: _Sized | None,
+    ) -> None:
+        def wanted() -> bool:
+            return self.shown and self._parts.get(name) == asked.hashes
+
+        def done(answer: Any, error: Exception | None) -> None:
+            if error is not None:
+                self._sized[name] = asked._replace(failed=True)
+            elif answer[1] is not None:
+                basis, report = answer
+                self._sized[name] = asked._replace(basis=basis, report=report)
+
+        kept = None if known is None or known.failed else known
+        work = partial(_size, controller, asked.hashes, kept, wanted)
+        self.stage.read(work, done)
+
+    def _sizes(self) -> tuple[DeleteFilesReport | None, bool]:
+        """What the targeted instances answered, as one report, once each
+        has, and whether one could not be read."""
+        targets = self._targets()
+        reports = []
+        failed = False
+        for name, hashes in targets.items():
+            known = self._sized.get(name)
+            if known is None or known.hashes != hashes:
+                continue
+            failed = failed or known.failed
+            if known.report is not None:
+                reports.append(known.report)
+        if len(reports) < len(targets):
+            return None, failed
+        return reports_together(reports), failed
 
     def _number(self) -> int:
         """The place of the folder looked at among the tabs."""
         for number, folder in enumerate(self._folders, 1):
-            if (folder.instance, folder.path, folder.name) == self._view:
+            if (folder.path, folder.name) == self._view:
                 return number
         self._view = None
         return 0
@@ -276,7 +395,7 @@ class SpacePage(Page):
         }
 
     def wants_freed(self) -> tuple[str, ...]:
-        # What a delete frees is read for one instance only.
+        # With several instances on screen, the page asks each itself.
         return () if together.shown(self.stage) else self._aimed_at()
 
     def _aimed_at(self) -> tuple[str, ...]:
@@ -384,7 +503,7 @@ class SpacePage(Page):
     def _opener(self, number: int) -> Callable[[], None]:
         def open_folder() -> None:
             folder = self._folders[number - 1] if number else None
-            view = folder and (folder.instance, folder.path, folder.name)
+            view = folder and (folder.path, folder.name)
             if view != self._view:
                 self._view, self._here = view, None
 
@@ -631,10 +750,16 @@ class SpacePage(Page):
             return None
         state = self.stage.state
         grouped = together.shown(self.stage)
-        freed = None if grouped else state.freed.current
-        report = None
-        if freed is not None and freed[0] == target:
-            report = freed[1]
+        report, failed = None, False
+        if grouped:
+            report, failed = self._sizes()
+        else:
+            freed = state.freed.current
+            if freed is not None and freed[0] == target:
+                report = freed[1]
+            failed = (
+                state.freed.failure is not None and state.freed_failed == target
+            )
         number = self._number()
         if number:
             folder = self._folders[number - 1].label
@@ -650,23 +775,19 @@ class SpacePage(Page):
             now=datetime.now().astimezone(),
         )
         if grouped:
-            # The disk of each which answers: a silent one's figure is old.
-            disks = [
-                (
-                    member.state.instance_stats.free_space_bytes
-                    if member.answering and member.state.instance_stats
-                    else None
-                )
+            # The disk of one which does not answer says nothing of now.
+            free = {
+                member.name: _free(member.state) if member.answering else ()
                 for member in together.members(self.stage)
-            ]
-            return what, addition_together(disks)
-        # A reading that failed since says nothing of now: none is known.
-        read = state.free_space
-        free = () if read.failure is not None else read.value
-        failed = (
-            state.freed.failure is not None and state.freed_failed == target
-        )
-        return what, addition(target, library, free, report, failed=failed)
+            }
+            disk = addition_together(
+                target, library, free, report, failed=failed
+            )
+        else:
+            disk = addition(
+                target, library, _free(state), report, failed=failed
+            )
+        return what, disk
 
     def _draw_frame(self, frame: Frame) -> None:
         """Below, on the left what it is, on the right the sum: what is free,
@@ -778,11 +899,7 @@ class SpacePage(Page):
         opens = "Torrents"
         number = self._here_folder()
         if number is not None:
-            folder = self._folders[number - 1]
-            label = folder.label
-            if grouped:
-                # Named by its instance too, the folder pushes hints out.
-                label = visible(format_category_label(folder.name))
+            label = self._folders[number - 1].label
             opens = f"Open {clipped(label, 12)}"
         back = self._view is not None or bool(self._selected())
         return (
