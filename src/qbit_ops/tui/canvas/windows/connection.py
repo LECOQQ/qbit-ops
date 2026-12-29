@@ -21,6 +21,7 @@ from qbit_ops.connecting import (
     shown_address,
     try_typed,
 )
+from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.frame import Frame, spelled, tail_of, width_of
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
@@ -195,6 +196,9 @@ class ConnectWindow(SheetWindow):
     # -- the image -----------------------------------------------------------
 
     def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
+        if self._first_run and narrow.small(frame.width, frame.height):
+            # Over the footer, so the name stays in sight above it.
+            return (frame.width - width) // 2, frame.height - 3 - height
         # Stands where two lines of notes would put it, as drawn: a third
         # one lengthens it downwards.
         x, y = super().place(frame, width, height - 1)

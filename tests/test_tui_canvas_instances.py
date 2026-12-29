@@ -251,7 +251,7 @@ def test_leaving_the_welcome_quits_and_writes_nothing(target: Path) -> None:
 @pytest.mark.parametrize("key", ["q", "escape"])
 def test_a_welcome_too_small_to_show_is_left(target: Path, key: str) -> None:
     shell, said = _welcome()
-    shell.draw(100, 30)
+    shell.draw(79, 30)
 
     shell.press_key(key)
 

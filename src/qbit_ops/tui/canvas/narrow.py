@@ -9,8 +9,6 @@ from typing import NamedTuple
 FULL_WIDTH, FULL_HEIGHT = 120, 36
 #: Below this one nothing is drawn but the size needed.
 MIN_WIDTH, MIN_HEIGHT = 80, 24
-#: The pages laid out below the full size, by their title.
-READY = frozenset({"Overview", "Torrents", "Trackers", "Space", "History"})
 #: Lines a short window keeps for the top bar, which names the instance,
 #: the edges of a question and the footer.
 KEPT_LINES = 5
@@ -18,13 +16,6 @@ KEPT_LINES = 5
 _SHORT = 34
 #: Below this width the footer says less.
 _WIDE_FOOT = 100
-
-
-def needed(title: str) -> tuple[int, int]:
-    """The smallest window the page called `title` is drawn in."""
-    if title in READY:
-        return MIN_WIDTH, MIN_HEIGHT
-    return FULL_WIDTH, FULL_HEIGHT
 
 
 def small(width: int, height: int) -> bool:
