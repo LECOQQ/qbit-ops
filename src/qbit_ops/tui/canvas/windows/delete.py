@@ -14,7 +14,7 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, plural
@@ -52,6 +52,18 @@ from qbit_ops.tui.state import (
 
 #: Names listed before the others are only counted.
 _NAMES = 4
+#: Lines a short window keeps for the top bar, which names the instance,
+#: the edges of the question and the footer.
+_KEPT = 5
+
+
+def _listed(total: int, room: int) -> int:
+    """How many of `total` torrents are named in `room` lines, one of them
+    for those only counted. One is always named."""
+    named_first = min(total, _NAMES)
+    if room >= named_first + (total > named_first):
+        return named_first
+    return max(1, room - 1)
 
 
 class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
@@ -456,18 +468,32 @@ class DeleteWindow(Window):
         said = "You can’t undo this. Hardlinks are not detected."
         frame.write_centred(x, y, width, said, palette.faint)
         y += 1
-        if len(torrents) > 1 or self.target.owners:
-            y = self._draw_rows(frame, x + 2, y, inner, self._rows(names))
         offered = self.choices()
+        # A short window draws no box around the names, no rule between the
+        # choices and no blank line before the way out.
+        short = narrow.short(frame.height)
+        notes, ink_of_rest = self.lines(), palette.soft
+        listing = len(torrents) > 1 or bool(self.target.owners)
+        if listing and short:
+            # The choices and their box, the notes and the way out follow.
+            after = 2 * len(offered) + 2 if offered else 0
+            after += len(fitting(notes, width - 10, 4, 4, ink_of_rest)) + 3
+            room = frame.height - _KEPT - (y - top) - after
+            rows = self._rows(names, _listed(len(torrents), room))
+            y = self._draw_rows(frame, x + 2, y, inner, rows, boxed=False)
+        elif listing:
+            y = self._draw_rows(frame, x + 2, y, inner, self._rows(names))
         if offered:
-            y = self._draw_choices(frame, x + 2, y, inner, offered)
+            y = self._draw_choices(
+                frame, x + 2, y, inner, offered, ruled=not short
+            )
         # The blank line, the way out and the footer follow.
-        room = top + frame.height - 8 - y
-        lines = fitting(self.lines(), width - 10, 4, room, palette.soft)
+        room = 4 if short else top + frame.height - 8 - y
+        lines = fitting(notes, width - 10, 4, room, ink_of_rest)
         for line, ink in lines:
             frame.write(x + 5, y, line, ink)
             y += 1
-        y += 1 if lines else 0
+        y += 1 if lines and not short else 0
         return self._draw_cancel(frame, x + 2, y, inner)
 
     def _first_names(self) -> list[str]:
@@ -480,9 +506,11 @@ class DeleteWindow(Window):
         listed = self.target.torrents[:_NAMES]
         return [spelled(read.get(one.hash, one.name)) for one in listed]
 
-    def _rows(self, names: Sequence[str]) -> list[tuple[str, str]]:
-        """What goes: the first torrents by their name and size or, with
-        every instance on screen, what each instance loses."""
+    def _rows(
+        self, names: Sequence[str], named: int = _NAMES
+    ) -> list[tuple[str, str]]:
+        """What goes: the first `named` torrents by their name and size or,
+        with every instance on screen, what each instance loses."""
         if self.target.owners:
             return [
                 (
@@ -492,12 +520,12 @@ class DeleteWindow(Window):
                 )
                 for member, torrents in self.target.shares()
             ]
-        listed = self.target.torrents[:_NAMES]
+        listed = self.target.torrents[:named]
         rows = [
             (name, format_bytes(torrent.size))
-            for name, torrent in zip(names, listed, strict=True)
+            for name, torrent in zip(names[:named], listed, strict=True)
         ]
-        more = len(self.target.torrents) - _NAMES
+        more = len(self.target.torrents) - len(listed)
         if more > 0:
             rows.append((f"and {counted(more)} more", ""))
         return rows
@@ -509,9 +537,11 @@ class DeleteWindow(Window):
         y: int,
         width: int,
         rows: Sequence[tuple[str, str]],
+        boxed: bool = True,
     ) -> int:
-        draw_box(frame, x, y, width, len(rows), frame.palette.line)
-        for row, (label, value) in enumerate(rows, start=y + 1):
+        if boxed:
+            draw_box(frame, x, y, width, len(rows), frame.palette.line)
+        for row, (label, value) in enumerate(rows, start=y + boxed):
             name = clipped(label, width - len(value) - 8)
             frame.write(x + 3, row, name, frame.palette.soft)
             if self.target.owners:
@@ -520,7 +550,7 @@ class DeleteWindow(Window):
                 frame.write_right(x + width - 3, row, value, ink)
             else:
                 figure(frame, x + width - 3, row, value, frame.palette.text)
-        return y + len(rows) + 2
+        return y + len(rows) + 2 * boxed
 
     def _draw_choices(
         self,
@@ -529,13 +559,14 @@ class DeleteWindow(Window):
         y: int,
         width: int,
         offered: Sequence[tuple[DeleteChoice, str, str]],
+        ruled: bool,
     ) -> int:
         palette = frame.palette
-        rows = 3 * len(offered) - 1
+        rows = (3 if ruled else 2) * len(offered) - ruled
         draw_box(frame, x, y, width, rows, palette.line)
         row = y + 1
         for number, (choice, label, note) in enumerate(offered):
-            if number:
+            if number and ruled:
                 rule = "─" * (width - 6)
                 frame.write(x + 3, row, rule, palette.line)
                 row += 1
