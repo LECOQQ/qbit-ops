@@ -53,9 +53,6 @@ from qbit_ops.tui.canvas.windows.undo import undo_latest
 from qbit_ops.tui.state import ConnectionState, TuiController
 from qbit_ops.tui_preferences import load_tui_preferences
 
-#: What a page not laid out below the full size needs.
-MIN_WIDTH, MIN_HEIGHT = narrow.FULL_WIDTH, narrow.FULL_HEIGHT
-
 ALWAYS = (Hint("i", "Stats"), Hint("*", "Star"), Hint("t", "Theme"))
 
 #: The digits of an AZERTY keyboard, without shift.

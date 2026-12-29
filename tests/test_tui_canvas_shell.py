@@ -9,9 +9,10 @@ import pytest
 
 from qbit_core.features.status import TransferRates
 from qbit_ops.tui.canvas.frame import Frame, width_of
+from qbit_ops.tui.canvas.narrow import MIN_HEIGHT, MIN_WIDTH
 from qbit_ops.tui.canvas.pages.overview_data import Severity, read_overview
 from qbit_ops.tui.canvas.palettes import PALETTES
-from qbit_ops.tui.canvas.shell import MIN_HEIGHT, MIN_WIDTH, Shell
+from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import STILL
 from qbit_ops.tui.canvas.windows.help import EVERYWHERE
 from qbit_ops.tui.canvas.windows.star import (
@@ -108,7 +109,7 @@ def test_the_overview_says_what_the_library_does(shell: Shell) -> None:
     assert said.index("example-1.iso") < said.index("example-2.iso")
 
 
-@pytest.mark.parametrize("size", [(119, 60), (200, 35), (20, 5), (1, 1)])
+@pytest.mark.parametrize("size", [(79, 60), (200, 23), (20, 5), (1, 1)])
 def test_a_window_too_small_says_the_size_it_needs(
     shell: Shell, size: tuple[int, int]
 ) -> None:

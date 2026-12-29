@@ -164,7 +164,7 @@ def test_nothing_is_sent_that_was_not_read_and_shown(
 def test_nothing_is_done_in_a_window_too_small_to_show_it(
     shell: Shell, client: FakeQbitClient
 ) -> None:
-    small = (100, 30)
+    small = (79, 30)
     screen(shell, *small)
     shell.paste(MAGNET)
     _press(shell, "+")

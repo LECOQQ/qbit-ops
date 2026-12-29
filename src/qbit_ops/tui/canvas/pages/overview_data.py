@@ -49,7 +49,8 @@ class Attention:
     """Something that waits for someone, and why. `torrent_hash` is the
     first torrent concerned, none when it is the instance itself; `tracker`
     is the host of the first silent tracker. `lost` names the unregistered
-    torrents it counts, `partial` when there may be more."""
+    torrents it counts, `partial` when there may be more. `brief` is the
+    word a small window has room for beside the title."""
 
     severity: Severity
     title: str
@@ -58,6 +59,7 @@ class Attention:
     tracker: str = ""
     lost: tuple[str, ...] = ()
     partial: bool = False
+    brief: str = ""
 
 
 @dataclass(frozen=True)
@@ -277,12 +279,20 @@ def _attention(
         if stats.connection_status == "firewalled":
             title = "Nobody can reach you"
             detail = _on(source.instance, "the port looks closed")
-            found.append(Attention(Severity.WARNING, title, detail))
+            found.append(
+                Attention(
+                    Severity.WARNING,
+                    title,
+                    detail,
+                    brief=_on_briefly(source.instance),
+                )
+            )
     found[:0] = [
         Attention(
             Severity.ERROR,
             "qBittorrent is offline",
             _on(instance, "it reaches no peer"),
+            brief=_on_briefly(instance),
         )
         for instance in offline
     ]
@@ -294,6 +304,11 @@ def _on(instance: str, alone: str) -> str:
     if not instance:
         return alone
     return clipped(f"on {spelled(instance)}", _ATTENTION_WIDTH)
+
+
+def _on_briefly(instance: str) -> str:
+    """Which instance it is, beside a title of a small window."""
+    return clipped(_on(instance, ""), 10)
 
 
 def _silent_trackers(
@@ -310,11 +325,14 @@ def _silent_trackers(
         return []
     first = next(iter(silent))
     title = f"{plural(len(silent), 'tracker')} failing"
-    detail = "their announces fail"
+    detail, brief = "their announces fail", ""
     if len(silent) == 1:
         title = clipped(spelled(first), _ATTENTION_WIDTH)
         detail = _how_silent(first, silent[first])
-    return [Attention(Severity.ERROR, title, detail, tracker=first)]
+        brief = "no answer" if detail.startswith("no answer") else "failing"
+    return [
+        Attention(Severity.ERROR, title, detail, tracker=first, brief=brief)
+    ]
 
 
 def _how_silent(

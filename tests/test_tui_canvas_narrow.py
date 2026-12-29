@@ -105,8 +105,13 @@ def test_nothing_is_tightened_from_the_full_size_up(
 @pytest.mark.parametrize("size", SMALL)
 @pytest.mark.parametrize(
     "opened",
-    [lambda: _trackers(), lambda: _space_shell(), lambda: _history()],
-    ids=["3", "4", "5"],
+    [
+        lambda: shell_on(library_client()),
+        lambda: _trackers(),
+        lambda: _space_shell(),
+        lambda: _history(),
+    ],
+    ids=["1", "3", "4", "5"],
 )
 def test_a_ready_page_is_drawn_below_the_full_size(
     opened: Callable[[], Shell], size: tuple[int, int]
@@ -141,7 +146,7 @@ def test_below_the_smallest_size_only_the_size_needed_is_said(
     assert "80 x 24" in said or size[0] < 60
 
 
-@pytest.mark.parametrize("way", [("1",), ("shift+left",) * 2, ("2",)])
+@pytest.mark.parametrize("way", [("shift+left",) * 2, ("2",)])
 def test_a_page_not_ready_says_its_size_and_the_tabs_still_turn(
     way: tuple[str, ...],
 ) -> None:
@@ -937,3 +942,133 @@ def test_a_tracker_change_arms_and_says_a_refusal_in_a_small_window(
     assert shell.stage.window is window and _whole(shell, *size)
     assert "seedbox.exa" in said.split("\n")[0]
     assert "Try Again" in said
+
+
+def _overview(
+    size: tuple[int, int] = (80, 24), client: FakeQbitClient | None = None
+) -> Shell:
+    shell = shell_on(client or library_client())
+    screen(shell, *size)
+    wait(shell, 2)
+    screen(shell, *size)
+    return shell
+
+
+def _marked(shell: Shell, size: tuple[int, int]) -> str:
+    """The row the Overview's cursor stands on."""
+    rows = screen(shell, *size).split("\n")
+    return next(row for row in rows if row.startswith("▎"))
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+def test_the_overview_of_a_small_window_says_its_sections(
+    size: tuple[int, int],
+) -> None:
+    said = screen(_overview(size), *size)
+
+    for expected in (
+        "1 download stalled",
+        "example-1.iso",
+        "example-2.iso",
+        "931.3 GiB free",
+        "4 countries",
+        "peers",
+    ):
+        assert expected in said
+
+
+@pytest.mark.parametrize(
+    ("size", "listed"),
+    [((80, 24), False), ((80, 35), True), ((200, 30), True)],
+)
+def test_a_small_overview_lists_the_countries_when_it_has_room(
+    size: tuple[int, int], listed: bool
+) -> None:
+    said = screen(_overview(size), *size)
+
+    assert "4 countries" in said
+    assert ("United States" in said) is listed
+
+
+def test_a_small_overview_says_why_no_country_stands_there() -> None:
+    shell = _overview()
+    shell.stage.peers_by_country = False
+
+    assert "Countries are off" in screen(shell, 80, 24)
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+def test_the_cursor_of_a_small_overview_reaches_every_line(
+    size: tuple[int, int],
+) -> None:
+    shell = _overview(size)
+    shell.press_key("tab")
+    seen = [_marked(shell, size)]
+    for _ in range(3):
+        shell.press_key("down")
+        seen.append(_marked(shell, size))
+
+    assert "1 download stalled" in seen[0]
+    assert "example-1.iso" in seen[1] + seen[2]
+    assert "example-2.iso" in seen[1] + seen[2]
+    assert "Disks" in seen[3]
+
+    shell.press_key("enter")
+
+    assert shell.page.title == "Space"
+
+
+@pytest.mark.parametrize(
+    ("turns", "large", "small"),
+    [
+        (("tab", "tab", "down"), "example-2.iso", "example-2.iso"),
+        # No room for the library: the cursor takes the last line shown.
+        (("tab", "tab", "tab"), "Library", "Disks"),
+    ],
+    ids=["arrival", "library"],
+)
+def test_a_resize_keeps_the_line_under_the_overview_cursor(
+    turns: tuple[str, ...], large: str, small: str
+) -> None:
+    shell = _overview((120, 36))
+    for key in turns:
+        shell.press_key(key)
+    rows = screen(shell).split("\n")
+    assert large in next(row for row in rows if "▎" in row)
+
+    assert small in _marked(shell, (80, 24))
+
+
+def test_a_country_chosen_in_a_small_overview_takes_the_sections_place() -> (
+    None
+):
+    shell = _overview()
+    shell.press_key("down")
+
+    said = screen(shell, 80, 24)
+
+    assert "Moving Now" in said
+    assert "Needs you" not in said
+
+    shell.press_key("escape")
+
+    assert "Needs you" in screen(shell, 80, 24)
+
+
+def test_a_small_overview_with_nothing_left_to_choose_takes_its_keys() -> None:
+    client = library_client(
+        torrents=[torrent(1, state="stalledDL", progress=0.2)],
+        free_space=-1,
+    )
+    shell = _overview((80, 24), client)
+    shell.press_key("tab")
+    assert "stalled" in _marked(shell, (80, 24))
+
+    client.torrents = [torrent(1, state="uploading")]
+    shell.stage.controller.refresh()
+    wait(shell, 1)
+
+    for key in ("down", "tab", "enter"):
+        shell.press_key(key)
+        assert screen(shell, 80, 24)
+    assert not shell.finished
