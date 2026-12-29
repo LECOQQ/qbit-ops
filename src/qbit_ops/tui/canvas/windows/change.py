@@ -244,7 +244,8 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
             return
         status = self._stage.state.status
         host = (status.host or "") if status else ""
-        instance = visible(host).partition("://")[2] or visible(host)
+        name = visible(self._stage.controller.name or "")
+        instance = name or visible(host).partition("://")[2] or visible(host)
         send = self._sender(shown, tuple(self._requests()))
         self.sending, self.failure = True, ""
         # Whatever comes back is read before anything else is sent.

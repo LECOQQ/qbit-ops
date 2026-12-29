@@ -963,6 +963,32 @@ def test_no_u_is_offered_for_a_label_the_journal_does_not_hold(
     assert "Undo" not in row
 
 
+@pytest.mark.parametrize(
+    ("name", "told"), [("attic", "on attic"), (None, "on seedbox.example")]
+)
+def test_the_outcome_of_an_instance_left_names_it(
+    name: str | None, told: str
+) -> None:
+    client = _client()
+    shell = Shell(
+        TuiController(client_factory=lambda: client, host=HOST, name=name)
+    )
+    read_again(shell)
+    wait(shell, 6)
+    shell.press_key("2")
+    _aim(shell, 2)
+    _keys(shell, "a", "p")
+    shell.stage.run = later = Later()
+    _keys(shell, "enter")
+    work, done = later.pending.pop()
+    outcome = work()
+    shell.stage.controller.reset_connection(HOST)
+
+    done(outcome, None)
+
+    assert f"Paused example-2.iso {told}" in _notice_row(shell)
+
+
 def test_the_message_offers_no_u_where_u_means_something_else(
     shell: Shell,
 ) -> None:
