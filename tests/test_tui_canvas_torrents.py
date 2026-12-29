@@ -25,6 +25,7 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     since,
 )
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.windows.sort import SortWindow
 from qbit_ops.tui.formatting import visible
 from tests.canvas_library import (
     HOST,
@@ -303,6 +304,18 @@ def test_an_order_is_tried_then_kept_or_given_back(shell: Shell) -> None:
         shell.press_key(key)
     assert _listed(shell) == [1, 2, 3, 4, 5, 6, 7]
     assert shell.stage.window is None
+
+
+@pytest.mark.parametrize(("width", "height"), [(120, 36), (160, 45)])
+def test_the_sort_menu_opens_above_the_footer_on_the_right(
+    shell: Shell, width: int, height: int
+) -> None:
+    shell.press_key("s")
+
+    bottom = screen(shell, width, height).split("\n")[height - 3].ljust(width)
+
+    left = width - 2 - SortWindow.width
+    assert (bottom[left], bottom[width - 3]) == ("╰", "╯")
 
 
 def test_a_measure_without_a_column_shows_while_it_sorts(shell: Shell) -> None:
