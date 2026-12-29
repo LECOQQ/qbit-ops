@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import (
@@ -18,11 +19,10 @@ from qbit_ops.tui.canvas.frame import (
     tail_of,
     width_of,
     wrapped,
-    wrapped_within,
 )
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
-from qbit_ops.tui.canvas.window import Value
+from qbit_ops.tui.canvas.window import Arming, Value, capped
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import (
     BackupRestoreResult,
@@ -36,9 +36,6 @@ _NOTICE_PATH = 44
 #: Seconds a preview is on screen before "Restore" sends it: longer than a
 #: terminal waits before it repeats a held key.
 _ARMED_AFTER = 1.0
-#: The most one step of the clock counts towards them: a stall is no time
-#: spent reading.
-_LONGEST_READ_STEP = 0.1
 
 
 class _Fact(Field):
@@ -246,11 +243,7 @@ class RestoreWindow(_WarnedSheet):
         self._refused: tuple[str, str] | None = None
         self._changed = False
         self._sending = False
-        #: The preview on screen, and the seconds it has been read there:
-        #: `None` on the image that shows it first.
-        self._drawn: tuple[RestorePreview, float | None] | None = None
-        #: The clock at its last step.
-        self._stepped_at = stage.now
+        self.arming = Arming(stage, _ARMED_AFTER)
 
     def _typed(self) -> str:
         return self._from.value.strip()
@@ -261,17 +254,7 @@ class RestoreWindow(_WarnedSheet):
             return None
         return self._shown[1]
 
-    def _count_reading(self) -> None:
-        step = self.stage.now - self._stepped_at
-        self._stepped_at = self.stage.now
-        if self._drawn is None:
-            return
-        preview, read = self._drawn
-        if read is not None:
-            self._drawn = (preview, read + min(step, _LONGEST_READ_STEP))
-
     def advance(self) -> None:
-        self._count_reading()
         typed = self._typed()
         if self._sending or not typed or typed == self._asked:
             return
@@ -309,37 +292,15 @@ class RestoreWindow(_WarnedSheet):
     def _wanted_of(self, typed: str) -> bool:
         return self._wanted() and self._typed() == typed
 
-    def hidden(self) -> None:
-        self._drawn = None
-
-    def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
-        """Asked once an image, before the sheet is drawn on it."""
-        x, y = super().place(frame, width, height)
-        preview = self._preview()
-        # The top edge is line `y - 1`: above the screen, part is unseen.
-        if preview is None or y < 1:
-            self._drawn = None
-        elif self._drawn is None or self._drawn[0] is not preview:
-            self._drawn = (preview, None)
-        elif self._drawn[1] is None:
-            # Counted from the image after the first one.
-            self._drawn = (preview, 0.0)
-        return x, y
-
-    def _armed(self, preview: RestorePreview) -> bool:
-        if self._drawn is None or self._drawn[0] is not preview:
-            return False
-        read = self._drawn[1]
-        return read is not None and read >= _ARMED_AFTER
-
     def pace(self) -> float:
         preview = self._preview()
-        if preview is not None and not self._armed(preview):
+        if preview is not None and not self.arming.armed(preview):
             return MOVING  # until the button lights up
         return super().pace()
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         preview = self._preview()
+        self.arming.drawn(None if self._sending else preview)
         values: Sequence[str] = [""] * len(self._facts)
         created = kept = 0
         if preview is not None:
@@ -404,9 +365,7 @@ class RestoreWindow(_WarnedSheet):
             *(
                 (line, ink)
                 for text, ink in refused
-                for line in wrapped_within(
-                    text, self.note_width, self.note_lines
-                )
+                for line in capped(text, self.note_width, self.note_lines)
             ),
             *(
                 (line, ink)
@@ -472,13 +431,16 @@ class RestoreWindow(_WarnedSheet):
         preview = self._preview()
         if preview is None or not preview.plan.has_changes:
             return False
-        return self._armed(preview)
+        return self.arming.armed(preview)
 
-    def _press_action(self) -> None:
-        if not self.ready():
-            # A held key repeats: each press starts the delay over.
-            self._drawn = None
-        super()._press_action()
+    def hints(self) -> Sequence[Hint | None]:
+        hints = super().hints()
+        preview = self._preview()
+        held = preview is not None and preview.plan.has_changes
+        if not held or not self.arming.waiting:
+            return hints
+        *before, leave = hints
+        return (*before, Hint("enter", self.action, off=True), leave)
 
     def confirm(self) -> None:
         if self._unread():
@@ -489,7 +451,7 @@ class RestoreWindow(_WarnedSheet):
         assert preview is not None
         self._sending, self._refused = True, None
         # Whatever comes back has to be read before it can be sent.
-        self._drawn = None
+        self.arming.reset()
         if not self.stage.run(
             partial(self._controller.apply_restore, preview, self._wanted),
             partial(self._take_answer, self._typed()),

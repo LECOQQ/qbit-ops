@@ -1005,6 +1005,14 @@ def _arm(shell: Shell) -> None:
     wait(shell, 1.1)
 
 
+def _lit(shell: Shell) -> bool:
+    """Whether the footer offers "enter Restore", not dimmed."""
+    frame = shell.draw(120, 36)
+    row = frame.text().splitlines()[-1]
+    at = row.find("enter Restore")
+    return at >= 0 and frame.rows[-1][at].ink != shell.stage.palette.faint
+
+
 def _value(shell: Shell, label: str) -> str:
     found = re.search(rf"{label}\s+(\S+)", screen(shell))
     return "" if found is None else found[1].strip("│")
@@ -1205,7 +1213,7 @@ def test_every_warning_leaves_the_buttons_on_screen(
     assert shown.count("╭────────────────╮") == 2
     # The fullest sheet is whole on screen, so its button still lights.
     _arm(both.shell)
-    assert "enter Restore" in _last(both.shell)
+    assert _lit(both.shell)
 
 
 @pytest.mark.parametrize("times", [1700, 5000])
@@ -1437,13 +1445,13 @@ def test_enter_sends_nothing_as_the_preview_arrives(
 
     both.shell.press_key("enter")
     assert not held.waiting
-    assert "enter Restore" not in _last(both.shell)
+    assert not _lit(both.shell)
     wait(both.shell, 0.1)
     both.shell.press_key("enter")  # drawn, too soon
     assert not held.waiting
 
     _arm(both.shell)
-    assert "enter Restore" in _last(both.shell)
+    assert _lit(both.shell)
     both.shell.press_key("enter")
     held.finish()
 
@@ -1539,6 +1547,48 @@ def test_the_delay_starts_over_after_a_terminal_too_small(
     _arm(both.shell)
     both.shell.press_key("enter")
     assert _writes(client) != []
+
+
+def test_an_armed_restore_waits_again_at_another_size(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    client = both.clients["attic"]
+    assert _lit(both.shell)
+
+    screen(both.shell, 160, 45)
+    both.shell.press_key("enter")
+
+    assert _writes(client) == []
+    screen(both.shell, 160, 45)
+    wait(both.shell, 0.05)
+    screen(both.shell, 160, 45)
+    wait(both.shell, 1.1)
+    screen(both.shell, 160, 45)
+    both.shell.press_key("enter")
+    assert _writes(client) != []
+
+
+def test_another_key_starts_the_wait_of_restore_over(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+    client = _categorised(both.clients["attic"])
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+    screen(both.shell)
+    wait(both.shell, 0.05)
+    screen(both.shell)
+    wait(both.shell, 0.6)
+
+    both.shell.press_key("down")
+    wait(both.shell, 0.6)
+    screen(both.shell)
+    both.shell.press_key("enter")
+
+    assert _writes(client) == []
 
 
 @pytest.mark.parametrize("images", [1, 2, 5])
