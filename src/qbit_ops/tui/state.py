@@ -1045,25 +1045,29 @@ class RestorePreview:
     #: The file as read: it holds tracker keys.
     export: Mapping[str, Any] = field(repr=False)
     client_identity: int
-    #: The address the file was made from, when it is another one.
+    #: The address the file was made from, when it is another one; empty
+    #: when the file does not say it.
     other_address: str | None = None
     #: What undo will not give back, as the commands say it.
     notes: tuple[str, ...] = ()
 
 
 def _other_address(export: Mapping[str, Any], host: str | None) -> str | None:
-    """The address `export` was made from, when it is not `host`."""
+    """The address `export` was made from, when it is not `host`; empty
+    when it names none that can be read."""
     metadata = export.get("metadata")
-    if not isinstance(metadata, Mapping):
-        return None
-    written = metadata.get("qbit_host")
-    if host is None or not isinstance(written, str) or not written.strip():
-        return None
+    written = (
+        metadata.get("qbit_host") if isinstance(metadata, Mapping) else None
+    )
+    if not isinstance(written, str) or not written.strip():
+        return ""
     try:
         theirs = redact_tracker_identity(written)
     except ValueError:
-        return "one that cannot be read"
-    return theirs if theirs != redact_tracker_identity(host) else None
+        return ""
+    if host is None or theirs == redact_tracker_identity(host):
+        return None
+    return theirs
 
 
 class _AbandonedReadError(Exception):

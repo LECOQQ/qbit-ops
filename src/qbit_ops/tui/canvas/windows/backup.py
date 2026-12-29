@@ -351,7 +351,9 @@ class RestoreWindow(SheetWindow):
             yield "1 rule is on: it may start downloads right away."
         elif on:
             yield f"The {on} rules are on: they may start downloads right away."
-        if preview.other_address is not None:
+        if preview.other_address == "":
+            yield "This file does not say where it comes from."
+        elif preview.other_address is not None:
             address = visible(preview.other_address)
             yield f"This file is from another address: {address}"
         differing = len(plan.differing_rules)
