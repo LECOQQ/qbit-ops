@@ -161,6 +161,8 @@ class TorrentsPage(Page):
         self._views: dict[str, tuple[bool, ...]] = {}
         self._counts = [0] * len(VIEWS)
         self._trails = Trails()
+        #: The torrent last read again, and when: its line flashes.
+        self._reread: tuple[frozenset[str], float] = (frozenset(), 0.0)
         self._text = ""
         self._refused = False
         self._search_at = float("inf")
@@ -342,12 +344,16 @@ class TorrentsPage(Page):
         return MOVING if waits or owed or self._flash()[1] else super().pace()
 
     def _flash(self) -> tuple[frozenset[str], float]:
-        """The torrents just changed, and how bright their lines still are."""
+        """The torrents just changed or read again, and how bright their
+        lines still are."""
         notice = self.stage.notice
-        if notice is None or self.stage.calm or not notice.changed:
+        changed, since = self._reread
+        if notice is not None and notice.changed and notice.since >= since:
+            changed, since = notice.changed, notice.since
+        if self.stage.calm or not changed:
             return frozenset(), 0.0
-        left = 1.0 - (self.stage.now - notice.since) / _FLASH
-        return notice.changed, stepped(left)
+        left = 1.0 - (self.stage.now - since) / _FLASH
+        return changed, stepped(left)
 
     def _arrange(self) -> None:
         found = self.stage.state.visible
@@ -897,17 +903,18 @@ class TorrentsPage(Page):
         end = (None, Hint("?", "Help"), Hint("q", "Quit"))
         way = self._way_back()
         back = [] if way is None else [Hint("esc", way[0])]
+        read = [Hint("r", "Read Again")] if current else []
         if self.opened and current:
-            read, hashes = Hint("r", "Read Again"), Hint("h", copies)
-            return (move, views, *back, None, read, hashes, *acts, *end)
+            hashes = Hint("h", copies)
+            return (move, views, *back, None, *read, hashes, *acts, *end)
         if self.selected:
             return (
                 move,
                 views,
                 *back,
                 None,
+                *read,
                 *select,
-                *details,
                 Hint("h", copies),
                 *acts,
                 *end,
@@ -920,6 +927,7 @@ class TorrentsPage(Page):
             *details,
             *back,
             None,
+            *read,
             *select,
             *acts,
             *(() if away else (Hint("+", "Add"),)),
@@ -950,6 +958,9 @@ class TorrentsPage(Page):
         elif key == "r" and self.opened and self._detail is not None:
             self._detail.due, self._detail.read_at = True, None
             self.advance(0)
+        elif key == "r" and self._listing.current is not None:
+            self._reread = frozenset({self._listing.current}), self.stage.now
+            self.stage.refresh()
         elif key in ("h", "a"):
             (self._copy_hashes if key == "h" else self._open_actions)()
         elif key == "escape":

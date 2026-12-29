@@ -1581,6 +1581,35 @@ def test_the_detail_is_read_again_only_when_asked(
     assert "new.example.org" in screen(shell)
 
 
+@pytest.mark.parametrize("marked", [False, True])
+def test_r_reads_the_library_again_with_no_detail_open(
+    client: FakeQbitClient, marked: bool
+) -> None:
+    reads: list[None] = []
+    shell = shell_on(client, refresh=lambda: reads.append(None))
+    shell.press_key("2")
+    if marked:
+        shell.press_key("space")
+    assert "r Read Again" in screen(shell).split("\n")[-1]
+
+    shell.press_key("r")
+
+    assert reads == [None]
+
+
+def test_the_keys_of_a_selection_all_fit_at_120_columns(
+    client: FakeQbitClient,
+) -> None:
+    shell = shell_on(client)
+    shell.press_key("2")
+    shell.press_key("space")
+
+    footer = screen(shell).split("\n")[-1]
+
+    for hint in ("r Read Again", "space Select", "a Actions", "h Copy Hash"):
+        assert hint in footer
+
+
 def test_a_read_that_fails_keeps_what_was_read(
     client: FakeQbitClient,
 ) -> None:
