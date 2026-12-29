@@ -7,10 +7,10 @@ from collections.abc import Iterable, Sequence
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.parsers import (
     UNLIMITED_RATE,
-    format_byte_rate,
     parse_rate,
 )
 from qbit_ops.tui.canvas.chrome import Hint
+from qbit_ops.tui.canvas.figures import whole_rate
 from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.sheet import Field, Note
 from qbit_ops.tui.canvas.stage import Stage
@@ -67,8 +67,7 @@ class _Limit(Field):
         elif self.value == UNLIMITED_RATE:
             said = "No Limit"
         else:
-            # A round rate is written whole: `1 MiB/s`.
-            said = format_byte_rate(self.value).replace(".0 ", " ")
+            said = whole_rate(self.value)
         if here:
             frame.write_right(end, y, "›", palette.soft)
             end -= 2

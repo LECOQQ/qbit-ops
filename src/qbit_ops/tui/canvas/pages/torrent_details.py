@@ -10,7 +10,12 @@ from typing import Any
 from qbit_core.features.shared_files import SharedFiles, SharedReason
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas.figures import counted, rounded, short_time_left
+from qbit_ops.tui.canvas.figures import (
+    counted,
+    rounded,
+    short_time_left,
+    whole_rate,
+)
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import percent, since
 from qbit_ops.tui.canvas.strokes import wave
@@ -53,16 +58,21 @@ def _age(detail: Detail, now: float) -> str:
     return f"Read {ago} ago"
 
 
-def _limits(torrent: TorrentSnapshot) -> str:
+def _limits(torrent: TorrentSnapshot, width: int) -> str:
+    """The speed limits, for a line of `width` cells."""
     said = [
-        f"{arrow} {format_byte_rate(limit)}"
+        f"{arrow} {whole_rate(limit)}"
         for arrow, limit in (
             ("↓", torrent.download_limit),
             ("↑", torrent.upload_limit),
         )
         if limit > 0
     ]
-    return "  ".join(said) or "none"
+    apart = "  ".join(said) or "none"
+    # `Value` keeps the name and two cells on the left.
+    if width_of(apart) <= width - len("Limits") - 2:
+        return apart
+    return " ".join(said) or apart
 
 
 def _tracker_rows(frame: Frame, detail: Detail) -> list[Value]:
@@ -186,7 +196,7 @@ def draw_small_detail(
         Value("Category", spelled(torrent.category) or "none"),
         Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
         Value("Folder", spelled(torrent.save_path or "") or "unknown"),
-        Value("Limits", _limits(torrent)),
+        Value("Limits", _limits(torrent, room)),
         Value("Hash", f"{torrent.hash[:16]}…"),
     ]
     for number, row in enumerate(rows[: max(0, height + 5 - line)], line):
@@ -233,7 +243,7 @@ def draw_detail(
         Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
         Value("Folder", spelled(torrent.save_path or "") or "unknown"),
         *_tracker_rows(frame, detail),
-        Value("Limits", _limits(torrent)),
+        Value("Limits", _limits(torrent, width - 10)),
     ]
     sharing = _sharing(detail)
     said = [sharing] if sharing else []

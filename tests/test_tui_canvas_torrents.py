@@ -1560,6 +1560,32 @@ def test_the_detail_rows_stand_off_their_card_on_both_sides(
     assert re.search(r"│  Hash +[0-9a-f]{16}…  │", said)
 
 
+@pytest.mark.parametrize("size", [(80, 24), (120, 36), (144, 44)])
+@pytest.mark.parametrize(
+    "rate,said",
+    [
+        (1024**2, r"↓ 1 MiB/s  ↑ 1 MiB/s "),
+        (3 * 1024**2 // 2, r"↓ 1\.5 MiB/s +↑ 1\.5 MiB/s "),
+    ],
+)
+def test_the_two_speed_limits_of_a_torrent_are_written_whole(
+    size: tuple[int, int], rate: int, said: str
+) -> None:
+    client = library_client(
+        torrents=[torrent(1, state="uploading", dl_limit=rate, up_limit=rate)]
+    )
+    shell = shell_on(client)
+    shell.press_key("2")
+    screen(shell, *size)
+    shell.press_key("enter")
+    wait(shell, 0.5)
+
+    lines = screen(shell, *size).split("\n")
+
+    [limits] = [line for line in lines if "│  Limits " in line]
+    assert re.search(said, limits), limits
+
+
 def test_the_detail_follows_the_cursor(client: FakeQbitClient) -> None:
     shell = _opened(client)
 
