@@ -430,6 +430,45 @@ def test_b_backs_up_the_instance_of_the_row(home_folder: Path) -> None:
     )
 
 
+#: What the client connected to says of itself, another address than the
+#: configuration read on the way.
+_REACHED = "http://reached.example:1"
+
+
+def test_a_backup_names_the_address_it_was_read_from(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+    both.clients["attic"].host = _REACHED  # type: ignore[attr-defined]
+    both.manage("down")
+
+    both.shell.press_key("b")
+    wait(both.shell, 0.1)
+    both.shell.press_key("enter")
+
+    written = json.loads(_proposed(home_folder, "attic").read_text())
+    assert written["metadata"]["qbit_host"] == _REACHED
+
+
+@pytest.mark.parametrize(
+    ("written", "another"), [(_REACHED, False), (HOST, True)]
+)
+def test_a_backup_file_is_compared_with_the_address_connected_to(
+    home_folder: Path, written: str, another: bool
+) -> None:
+    both = _Instances()
+    both.clients["attic"].host = _REACHED  # type: ignore[attr-defined]
+    both.manage("down")
+    both.shell.press_key("r")
+    path = _backup_file(home_folder, metadata={"qbit_host": written})
+
+    _type(both.shell, str(path))
+    wait(both.shell, 0.1)
+
+    assert _value(both.shell, "Tags Added") == "1"
+    assert ("another address" in screen(both.shell)) is another
+
+
 @pytest.mark.parametrize(
     ("typed", "said"),
     [
