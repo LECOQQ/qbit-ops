@@ -350,6 +350,22 @@ def test_a_lone_shell_has_one_instance_to_change() -> None:
     assert "Alternative limits are on" in screen(shell)
 
 
+@pytest.mark.parametrize("limited", [False, True], ids=["off", "on"])
+def test_arriving_says_limited_in_place_of_the_time_left(
+    limited: bool,
+) -> None:
+    client = library_client()
+    client.alt_speed_limits = limited
+    shell = shell_on(client)
+
+    arriving = [
+        line
+        for line in screen(shell).splitlines()
+        if re.search(r"example-[12]\.iso", line)
+    ]
+    assert ["limited" in line for line in arriving] == [limited] * 2
+
+
 async def test_the_application_changes_the_instance_of_the_row(
     listed: None,
 ) -> None:
