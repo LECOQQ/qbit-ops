@@ -68,9 +68,10 @@ class SpacePage(Page):
         ("Move", "↑ ↓ ← →"),
         ("Next Folder", "tab"),
         ("Previous Folder", "shift tab"),
-        ("Open the Folder, then Torrents", "enter"),
+        ("Open Folder, Torrent", "enter"),
+        ("Whole Disk", "esc"),
+        None,
         ("Select", "space"),
-        ("Clear, then Back", "esc"),
     )
 
     def __init__(self, stage: Stage) -> None:
