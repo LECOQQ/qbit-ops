@@ -289,7 +289,8 @@ def _discover_zip(
                     # Bounded whatever size the archive declares: one byte
                     # past the limit is enough to refuse the entry.
                     data = handle.read(MAX_TORRENT_FILE_SIZE + 1)
-            except (OSError, zipfile.BadZipFile, RuntimeError) as error:
+            # A damaged member raises whatever its decompressor raises.
+            except Exception as error:
                 entries.append(
                     _RawEntry(name=name, data=None, error=str(error))
                 )
