@@ -138,6 +138,51 @@ def test_nothing_to_undo_names_the_instance_it_speaks_of(
     assert notice.text == "No change to undo on home."
 
 
+def test_an_instance_silent_for_longer_stays_off_when_all_fall_silent() -> None:
+    """Its reading is older than the others: it does not come back."""
+    both = _Together()
+    both.press("2")
+    everyone = both.torrents.found
+    _lose(both, "attic")
+    both.press("1", "2")
+    without = both.torrents.found
+    assert without == everyone - 2
+
+    _lose(both, "home")
+    both.press("1", "2")
+
+    assert both.torrents.found == without
+
+
+def test_the_row_counts_none_as_answering_before_a_first_reading() -> None:
+    controllers = {
+        name: TuiController(
+            client_factory=lambda: library_client(), host=HOST, name=name
+        )
+        for name in ("home", "attic")
+    }
+    rows = [
+        Instance("", "", None, True),
+        *(
+            Instance(name, "127.0.0.1:1", each.state, False)
+            for name, each in controllers.items()
+        ),
+    ]
+    shell = Shell(
+        controllers["home"],
+        instances=lambda: rows,
+        member=controllers.__getitem__,
+    )
+    wait(shell, 0.2)
+
+    shell.press_key("o")
+    wait(shell, 0.2)
+
+    lines = screen(shell).split("\n")
+    row = [line for line in lines if "All Together" in line][-1]
+    assert "0 of 2" in row
+
+
 def test_the_overview_says_what_every_instance_sent_today() -> None:
     both = _Together()
     _recorded(both, "home", _sent(4, 16))

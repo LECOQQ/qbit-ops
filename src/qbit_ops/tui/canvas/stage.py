@@ -133,6 +133,8 @@ class Stage:
     """The connection of the instance `name`, `None` without instances."""
     look: Callable[[], None] = lambda: None
     """Read the list of instances again, and what each of them says."""
+    heard: frozenset[str] = frozenset()
+    """All together: the instances which answered when one last did."""
     leave: Callable[..., None] = lambda typed: None
     """`leave(typed)`: an edit of an instance is written; what it was
     connected with sends nothing more."""

@@ -71,9 +71,15 @@ def every(stage: Stage) -> list[Member]:
 
 def members(stage: Stage) -> list[Member]:
     """The instances whose figures and lines are on screen: those which
-    answer. All of them, as last read, when none does."""
+    answer. When none does, those which last did: one silent for longer
+    would bring back a reading older than the others."""
     found = every(stage)
-    return [each for each in found if each.answering] or found
+    answering = [each for each in found if each.answering]
+    if answering:
+        if shown(stage):
+            stage.heard = frozenset(each.name for each in answering)
+        return answering
+    return [each for each in found if each.name in stage.heard] or found
 
 
 def connection(stage: Stage) -> ConnectionState:
