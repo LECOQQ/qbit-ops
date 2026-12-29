@@ -1066,7 +1066,7 @@ def test_enter_lists_the_peers_of_the_chosen_country_one_a_line(
         peer.update(extra)
     shell = shell_on(client)
     shell.press_key("down")
-    assert re.search(r"enter\s+Peers", screen(shell, *size))
+    assert re.search(r"enter\s+Its Peers", screen(shell, *size))
 
     shell.press_key("enter")
     shown = screen(shell, *size)

@@ -313,8 +313,8 @@ class HistoryPage(Page):
         if self._moved:
             hints.append(Hint("esc", "Back"))
         off = together.shown(self.stage)
-        undo = (None, Hint("u", "Undo", off=off)) if self._undoable else ()
-        return (*hints, *undo, None, Hint("?", "Help"))
+        undo = (Hint("u", "Undo", off=off),) if self._undoable else ()
+        return (*hints, None, *undo, None, Hint("?", "Help"))
 
     # -- the image -----------------------------------------------------------
 

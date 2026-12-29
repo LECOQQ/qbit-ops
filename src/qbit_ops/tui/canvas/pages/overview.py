@@ -683,7 +683,7 @@ class OverviewPage(Page):
             Hint("←→", "Turn"),
             Hint(BOTH_TABS, "Section"),
             *([Hint("enter", "Open")] if inside else ()),
-            *([Hint("enter", "Peers")] if self._peers_of() else ()),
+            *([Hint("enter", "Its Peers")] if self._peers_of() else ()),
             *([Hint("esc", "Back")] if away else ()),
             None,
             Hint("+", "Add", off=together.shown(self.stage)),

@@ -12,9 +12,17 @@ from qbit_ops.tui.state import ConnectionState, TuiState
 
 BOTH_TABS = "tab/shift tab"
 
-#: What gives way first in a footer too narrow: everyone knows the arrows,
-#: and the help keeps every key.
-_GIVE_WAY = ("↑↓", "↑↓←→", "q", BOTH_TABS, "+", "←→", "space")
+#: What gives way first in a footer too narrow, each group at once: everyone
+#: knows the arrows, and the help keeps every key.
+_GIVE_WAY = (
+    ("↑↓", "↑↓←→", "q"),
+    (BOTH_TABS,),
+    ("+",),
+    ("←→",),
+    ("h",),
+    ("space",),
+    ("tab",),
+)
 
 #: The states in which an instance gives nothing, said as the page says them.
 LOST: Mapping[ConnectionState, str] = {
@@ -142,16 +150,22 @@ def draw_footer(
 
 def _fitting(hints: Sequence[Hint | None], end: int) -> list[Hint | None]:
     shown = list(hints)
-    for key in _GIVE_WAY:
+    for keys in _GIVE_WAY:
         if _footer_width(shown, 2) <= end:
             break
-        if key == BOTH_TABS:
+        if keys == (BOTH_TABS,):
             shown = [
-                Hint("tab", hint.label) if hint and hint.key == key else hint
+                (
+                    Hint("tab", hint.label)
+                    if hint and hint.key == BOTH_TABS
+                    else hint
+                )
                 for hint in shown
             ]
         else:
-            shown = [hint for hint in shown if hint is None or hint.key != key]
+            shown = [
+                hint for hint in shown if hint is None or hint.key not in keys
+            ]
     return shown
 
 
