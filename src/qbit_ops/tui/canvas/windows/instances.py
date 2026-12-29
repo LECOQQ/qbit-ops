@@ -22,6 +22,7 @@ from qbit_ops.tui.canvas.queue import QueueReads, queue_said
 from qbit_ops.tui.canvas.stage import STILL, Instance, Stage
 from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import (
+    Switch,
     Value,
     Window,
     draw_box,
@@ -508,7 +509,7 @@ def _since_it_started(frame: Frame, state: TuiState) -> list[Value]:
     return [*rows, Value("Wasted", said)]
 
 
-def _settings(state: TuiState) -> list[Value]:
+def _settings(state: TuiState) -> list[Value | Switch]:
     stats, status = state.instance_stats, state.status
     version = None if status is None else status.qbittorrent_version
     said = f"qBittorrent {visible(version)}" if version else _NOTHING
@@ -526,17 +527,13 @@ def _settings(state: TuiState) -> list[Value]:
         ]
     free = stats.free_space_bytes
     return [
-        Value("Alternative Limits", _on(stats.alternative_limits_enabled)),
+        Switch("Alternative Limits", stats.alternative_limits_enabled),
         Value("Upload Limit", _limit(stats.upload_rate_limit)),
         Value("Download Limit", _limit(stats.download_rate_limit)),
         Value("Queueing", queue_said(state, _NOTHING)),
         Value("Free Space", "unknown" if free is None else format_bytes(free)),
         Value("Version", said),
     ]
-
-
-def _on(enabled: bool) -> str:
-    return "On" if enabled else "Off"
 
 
 def _limit(rate: int) -> str:

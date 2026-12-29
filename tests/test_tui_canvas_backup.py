@@ -318,6 +318,28 @@ def test_space_is_announced_where_it_acts() -> None:
     assert both.writes() == {"home": [], "attic": []}
 
 
+@pytest.mark.parametrize(
+    ("limited", "switch"),
+    [(False, "●━━━"), (True, "━━━●")],
+    ids=["off", "on"],
+)
+def test_the_limits_of_a_row_are_shown_as_a_switch(
+    limited: bool, switch: str
+) -> None:
+    both = _Instances()
+    both.clients["attic"].alt_speed_limits = limited
+    both.controllers["attic"].refresh()
+    both.manage("down")
+    shown = rf"Alternative Limits +{switch} +│"
+    assert re.search(shown, screen(both.shell))
+
+    # Muted, it keeps what was last read.
+    both.controllers["attic"].state.connection = ConnectionState.RECONNECTING
+
+    said = screen(both.shell)
+    assert "as Last Read" in said and re.search(shown, said)
+
+
 def test_a_lone_shell_has_one_instance_to_change() -> None:
     client = library_client()
     shell = shell_on(client)

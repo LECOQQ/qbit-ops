@@ -172,7 +172,28 @@ class Balance(NamedTuple):
             frame.put(x + column, y, "━", ink)
 
 
-type Row = Value | Share | Balance
+def draw_switch(frame: Frame, end: int, y: int, on: bool) -> None:
+    """A switch ending before `end`: its knob says where it stands."""
+    palette = frame.palette
+    frame.write(end - 4, y, "━━━━", palette.ok if on else palette.faint)
+    knob = end - 1 if on else end - 4
+    frame.write(knob, y, "●", palette.ok if on else palette.soft)
+
+
+class Switch(NamedTuple):
+    """A name on the left, its switch on the right."""
+
+    label: str
+    on: bool
+
+    def draw(self, frame: Frame, x: int, y: int, width: int) -> None:
+        palette = frame.palette
+        ink = palette.text if self.on else palette.soft
+        frame.write(x, y, self.label, ink)
+        draw_switch(frame, x + width, y, self.on)
+
+
+type Row = Value | Share | Balance | Switch
 
 
 def draw_box(

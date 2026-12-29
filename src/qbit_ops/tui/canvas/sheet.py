@@ -17,7 +17,12 @@ from qbit_ops.tui.canvas.frame import (
 )
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.typed import typed
-from qbit_ops.tui.canvas.window import Window, draw_box, highlight
+from qbit_ops.tui.canvas.window import (
+    Window,
+    draw_box,
+    draw_switch,
+    highlight,
+)
 from qbit_ops.tui.formatting import visible
 
 type Note = tuple[str, Colour]
@@ -146,11 +151,7 @@ class SwitchField(Field):
         self, frame: Frame, x: int, y: int, width: int, *, here: bool
     ) -> None:
         super().draw(frame, x, y, width, here=here)
-        palette, end = frame.palette, x + width
-        ink = palette.ok if self.on else palette.faint
-        frame.write(end - 4, y, "━━━━", ink)
-        knob = end - 1 if self.on else end - 4
-        frame.write(knob, y, "●", palette.ok if self.on else palette.soft)
+        draw_switch(frame, x + width, y, self.on)
 
     def press_key(self, key: str) -> None:
         if key == "space":
