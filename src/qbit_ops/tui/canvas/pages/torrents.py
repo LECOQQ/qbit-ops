@@ -53,7 +53,7 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     views_of,
     without_addresses,
 )
-from qbit_ops.tui.canvas.sizing import Sizing, by_instance
+from qbit_ops.tui.canvas.sizing import Sizing, by_instance, freed_words
 from qbit_ops.tui.canvas.stage import MOVING, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure, wave
 from qbit_ops.tui.canvas.typed import typed
@@ -701,14 +701,7 @@ class TorrentsPage(Page):
             if read is None or read[0] != self.wants_freed():
                 return None
             report = read[1]
-        if report is None:
-            return None
-        if not report.freed_bytes:
-            # "At least nothing" would say nothing.
-            unknown = report.freed_bytes is None or report.freed_is_minimum
-            return None if unknown else "nothing"
-        least = "≥ " if report.freed_is_minimum else ""
-        return f"{least}{format_bytes(report.freed_bytes)}"
+        return None if report is None else freed_words(report)
 
     def _draw_nothing(self, frame: Frame) -> None:
         palette = frame.palette

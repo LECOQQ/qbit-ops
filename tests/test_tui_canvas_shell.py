@@ -598,6 +598,34 @@ def test_needs_you_says_what_the_trackers_say_and_no_more(
         assert title in screen(shell)
 
 
+def test_needs_you_says_what_removing_the_unregistered_would_free() -> None:
+    torrents = [
+        torrent(
+            1, size=2 * 2**30, completed=2 * 2**30, content_path="/data/gone"
+        ),
+        torrent(2, content_path="/data/kept"),
+    ]
+    trackers = {
+        item["hash"]: [
+            {"url": "https://tracker.example/announce", "msg": "", **answer}
+        ]
+        for item, answer in zip(torrents, (_REFUSED, _WORKING), strict=True)
+    }
+    client = library_client(torrents=torrents, trackers_by_hash=trackers)
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.apply_trackers(controller.collect_trackers())
+    wait(shell, 1)
+
+    said = screen(shell)
+    listed = len(client.calls)
+    wait(shell, 1)
+
+    assert "2.0 GiB to free" in said
+    # Asked once, not at each frame.
+    assert [call for call in client.calls[listed:] if "files" in call[0]] == []
+
+
 def test_a_torrent_removed_since_is_no_longer_unregistered() -> None:
     shell = _asked_about_trackers(_REFUSED, _WORKING)
     client = shell.stage.controller._client

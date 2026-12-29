@@ -42,6 +42,7 @@ from qbit_ops.tui.canvas.pages.overview_data import (
     read_together,
     short_paths,
 )
+from qbit_ops.tui.canvas.sizing import Sizing, by_instance, freed_words
 from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, draw_name, figure, wave
 from qbit_ops.tui.canvas.windows.peers import PeersWindow
@@ -140,6 +141,10 @@ class OverviewPage(Page):
         self._peers: list[tuple[str, PeerTraffic]] = []
         self._merged: PeerTraffic | None = None
         self._data = OverviewData()
+        #: The unregistered torrents of each instance, and their sizing.
+        self._lost: dict[str, tuple[str, ...]] = {}
+        self._sizing = Sizing(stage, lambda: self.shown)
+        self._owed = False
         self._order: list[str] = []
         self._line: int | None = None
         self._grabbed: tuple[int, int] | None = None
@@ -151,6 +156,7 @@ class OverviewPage(Page):
     def advance(self, dt: float) -> None:
         self._age += dt
         self._read_again()
+        self._owed = self._sizing.ask(self._lost)
         traffic = self._traffic()
         if not self.stage.peers_by_country:
             traffic = _NO_PEERS
@@ -188,6 +194,8 @@ class OverviewPage(Page):
         else:
             controller = self.stage.controller
             self._data = read_overview(controller.state, controller.library)
+        lost = (name for one in self._data.attention for name in one.lost)
+        self._lost = by_instance(tuple(lost))
         if self._told_at is None:
             self._told_at = self._age
 
@@ -262,6 +270,7 @@ class OverviewPage(Page):
             or self._camera.busy
             or (told is not None and self._age - told < 2.5)
             or self._age - self._chosen_at < 0.5
+            or self._owed
         ):
             return MOVING
         if self._flow.moving:
@@ -503,7 +512,17 @@ class OverviewPage(Page):
                 ink = palette.error
             frame.write(x, y, one.severity.value, ink, bold=True)
             frame.write(x + 2, y, one.title, bold=y == here)
-            frame.write(x + 2, y + 1, one.detail, palette.faint)
+            detail = (self._to_free(one) if one.lost else None) or one.detail
+            frame.write(x + 2, y + 1, detail, palette.faint)
+
+    def _to_free(self, attention: Attention) -> str | None:
+        """What deleting the unregistered with their files would free,
+        judged on each instance, `None` while nothing read says it."""
+        report = self._sizing.report(self._lost)[0]
+        if report is None:
+            return None
+        said = freed_words(report, at_least=attention.partial)
+        return None if said is None else f"{said} to free"
 
     def _draw_arrivals(
         self, frame: Frame, x: int, top: int, here: int | None
