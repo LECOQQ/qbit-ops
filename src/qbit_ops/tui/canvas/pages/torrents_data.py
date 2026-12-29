@@ -29,7 +29,13 @@ from qbit_core.shared.sorting import (
     sort_torrent_snapshots,
 )
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas.figures import counted, days, plural, time_left
+from qbit_ops.tui.canvas.figures import (
+    counted,
+    days,
+    plural,
+    rounded,
+    time_left,
+)
 from qbit_ops.tui.data import TrackerReading
 
 #: Readings kept for each torrent, one per refresh.
@@ -298,7 +304,7 @@ def _space_freed(
     if freed is None:
         return "unknown"
     sign = "≥ " if key in estimate.at_least else ""
-    return sign + format_bytes(freed)
+    return sign + rounded(format_bytes(freed))
 
 
 # -- search ------------------------------------------------------------------
