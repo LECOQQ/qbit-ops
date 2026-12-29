@@ -18,6 +18,7 @@ from qbit_ops.tui.canvas.limits import (
     switch_limits,
     unreachable,
 )
+from qbit_ops.tui.canvas.queue import QueueReads, queue_said
 from qbit_ops.tui.canvas.stage import STILL, Instance, Stage
 from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import (
@@ -244,6 +245,12 @@ class InstancesWindow(_Listing):
         #: What the last change asked here came to: the instance, the
         #: words, and whether it went well.
         self._said: tuple[str, str, bool] | None = None
+        self._queue = QueueReads(self)
+
+    def advance(self) -> None:
+        chosen = self._row()
+        if chosen is not None:
+            self._queue.ask(chosen[1])
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         palette = frame.palette
@@ -522,7 +529,7 @@ def _settings(state: TuiState) -> list[Value]:
         Value("Alternative Limits", _on(stats.alternative_limits_enabled)),
         Value("Upload Limit", _limit(stats.upload_rate_limit)),
         Value("Download Limit", _limit(stats.download_rate_limit)),
-        Value("Queueing", _on(stats.queueing_enabled)),
+        Value("Queueing", queue_said(state, _NOTHING)),
         Value("Free Space", "unknown" if free is None else format_bytes(free)),
         Value("Version", said),
     ]

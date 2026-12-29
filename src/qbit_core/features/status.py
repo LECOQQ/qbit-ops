@@ -45,6 +45,7 @@ __all__ = [
     "InstanceStats",
     "LIBRARY_REREAD_SECONDS",
     "LibraryCache",
+    "QueueSettings",
     "ServerStateCache",
     "StatusGlance",
     "StatusSnapshot",
@@ -58,6 +59,7 @@ __all__ = [
     "collect_status_snapshot",
     "collect_watched_status",
     "read_engine_load",
+    "read_queue_settings",
     "read_server_versions",
     "read_status_glance",
     "read_transfer_rates",
@@ -191,6 +193,26 @@ def read_engine_load(server_state: Any) -> EngineLoad:
         request_latency_microseconds=(
             None if latency is None or latency < 0 else latency
         ),
+    )
+
+
+@dataclass(frozen=True)
+class QueueSettings:
+    """What the preferences say of the queue, `None` when unreported. A
+    negative limit is no limit."""
+
+    enabled: bool | None = None
+    active_downloads: int | None = None
+    active_uploads: int | None = None
+
+
+def read_queue_settings(client: Any) -> QueueSettings:
+    """The queue as the preferences have it. One `app_preferences()` call."""
+    preferences = client.app_preferences()
+    return QueueSettings(
+        enabled=get_optional_bool(preferences, "queueing_enabled"),
+        active_downloads=get_optional_int(preferences, "max_active_downloads"),
+        active_uploads=get_optional_int(preferences, "max_active_uploads"),
     )
 
 
