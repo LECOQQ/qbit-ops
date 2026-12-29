@@ -817,7 +817,7 @@ class CanvasApp(SafeTraceApp):
         def wanted() -> bool:
             return not self._leaving and controller is self.controller
 
-        read = partial(controller.collect_estimate, wanted)
+        read = partial(controller.collect_estimate, self._clock(), wanted)
         if self._start("estimate", read, controller):
             self._estimated[controller] = status
 

@@ -1157,18 +1157,33 @@ def test_an_estimate_tells_a_shared_torrent_from_one_with_nothing() -> None:
     assert estimate.shared == {A, B}
 
 
+def _lent(
+    client: FakeQbitClient, kept: dict[str, Any], now: float = 0.0
+) -> shared_files.FreedEstimate:
+    """The estimate a caller holding the listing asks for at `now`."""
+    return shared_files.estimate_freed_bytes_lent(
+        lambda: nullcontext(client),
+        client.torrents,
+        kept,
+        now=now,
+        keep_for=240.0,
+    )
+
+
+def _lists_asked(client: FakeQbitClient) -> int:
+    return sum(call[0] == "torrents_files" for call in client.calls)
+
+
 def test_a_lent_estimate_reads_each_file_list_once() -> None:
     client = _client([_loose(A), _torrent(C, "/data/film")])
     client.files_by_hash[A] = ["one.nfo"]
     kept: dict[str, Any] = {}
 
     def estimate() -> shared_files.FreedEstimate:
-        return shared_files.estimate_freed_bytes_lent(
-            lambda: nullcontext(client), client.torrents, kept
-        )
+        return _lent(client, kept)
 
     def reads() -> int:
-        return sum(call[0] == "torrents_files" for call in client.calls)
+        return _lists_asked(client)
 
     first = estimate()
 
@@ -1195,12 +1210,30 @@ def test_a_lent_estimate_does_not_ask_again_for_a_list_refused() -> None:
     client.torrents_files = refused
     kept: dict[str, Any] = {}
     for _ in range(2):
-        estimate = shared_files.estimate_freed_bytes_lent(
-            lambda: nullcontext(client), client.torrents, kept
-        )
+        estimate = _lent(client, kept)
 
     assert estimate.freed[A] is None
     assert asked == [A]
+
+
+def test_file_lists_read_together_are_not_all_asked_again_at_once() -> None:
+    hashes = [f"{number:040x}" for number in range(50)]
+    client = _client([_loose(one) for one in hashes])
+    client.files_by_hash.update({one: [one] for one in hashes})
+    kept: dict[str, Any] = {}
+
+    def asked_at(now: float) -> int:
+        before = _lists_asked(client)
+        _lent(client, kept, now)
+        return _lists_asked(client) - before
+
+    assert asked_at(0) == 50
+    assert asked_at(100) == 0
+    # One refresh every 5 seconds, from half the age to the whole of it.
+    asked = [asked_at(now) for now in range(120, 245, 5)]
+
+    assert sum(asked) == 50
+    assert max(asked) <= 3
 
 
 def test_a_shared_torrent_frees_nothing_rather_than_at_least() -> None:

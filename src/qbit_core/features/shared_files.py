@@ -670,19 +670,27 @@ class _LentFileReads:
             raise
 
 
-#: Per torrent hash, what its file list was asked about and what it answered,
-#: `None` for an error.
-FileLists = dict[str, tuple[object, list[Any] | None]]
+#: Per torrent hash, what its file list was asked about, what it answered,
+#: `None` for an error, and when to ask again.
+FileLists = dict[str, tuple[object, list[Any] | None, float]]
 
 
 class _KeptFileReads:
-    """The reads of `files`, each answer kept in `kept` and asked again only
-    once the content path or the total size of its torrent changed."""
+    """The reads of `files`, each answer kept in `kept` and asked again once
+    the content path or the total size of its torrent changed, or once the
+    answer is `keep_for` old: a file renamed changes neither."""
 
     def __init__(
-        self, files: _LentFileReads, library: list[Any], kept: FileLists
+        self,
+        files: _LentFileReads,
+        library: list[Any],
+        kept: FileLists,
+        now: float,
+        keep_for: float,
     ) -> None:
         self._files, self._kept = files, kept
+        self._now, self._keep_for = now, keep_for
+        self._answers = 0
         self._asked = {
             get_field_as_string(item, "hash"): (
                 _text(item, "content_path"),
@@ -694,31 +702,47 @@ class _KeptFileReads:
     def torrents_files(self, torrent_hash: str) -> list[Any]:
         asked = self._asked[torrent_hash]
         held = self._kept.get(torrent_hash)
-        if held is None or held[0] != asked:
+        if held is None or held[0] != asked or held[2] <= self._now:
             try:
-                held = asked, self._files.torrents_files(torrent_hash)
+                listed = self._files.torrents_files(torrent_hash)
             except Exception:
                 if self._files.stopped is None:
-                    self._kept[torrent_hash] = asked, None
+                    self._keep(torrent_hash, asked, None)
                 raise
-            self._kept[torrent_hash] = held
+            held = self._keep(torrent_hash, asked, listed)
         if held[1] is None:
             raise LookupError(torrent_hash)
         return held[1]
+
+    def _keep(
+        self, torrent_hash: str, asked: object, listed: list[Any] | None
+    ) -> tuple[object, list[Any] | None, float]:
+        # Lists read together age apart, over the second half of `keep_for`,
+        # so that they are not all asked again at once.
+        early = self._answers / (2 * MAX_FILE_LIST_READS)
+        self._answers += 1
+        due = self._now + self._keep_for * (1 - early)
+        held = self._kept[torrent_hash] = asked, listed, due
+        return held
 
 
 def estimate_freed_bytes_lent(
     lend: Callable[[], AbstractContextManager[Any]],
     library: Iterable[Any],
     kept: FileLists,
+    *,
+    now: float,
+    keep_for: float,
 ) -> FreedEstimate:
     """`estimate_freed_bytes` of a listing already held, for a caller which
-    asks again at each listing: `kept` spares the file lists already read,
-    and each other is lent a client as in `judge_delete_files_lent`."""
+    asks again at each listing: `kept` spares each file list read less than
+    `keep_for` seconds before `now`, a monotonic time, and each other is lent
+    a client as in `judge_delete_files_lent`."""
     listed = list(library)
     files = _LentFileReads(lend)
+    reads = _KeptFileReads(files, listed, kept, now, keep_for)
     estimate = _estimate(
-        cast(QbitTorrentContentReader, _KeptFileReads(files, listed, kept)),
+        cast(QbitTorrentContentReader, reads),
         [_entry(item) for item in listed],
     )
     if files.stopped is not None:
