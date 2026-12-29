@@ -32,6 +32,7 @@ from qbit_ops.config import (
     get_user_env_file,
 )
 from qbit_ops.connecting import Current, Saved, Typed
+from qbit_ops.history_store import history_path, load_history
 from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.chrome import BOTH_TABS
@@ -2573,6 +2574,94 @@ async def test_a_replaced_connection_sends_nothing_more(
         answer.set()
         proxy.close()
         moved.close()
+        _forget_project_env_history()
+
+
+@pytest.mark.parametrize(
+    "keys", [("o", "e"), ("o", "e", "down", "2")], ids=["edit", "rename"]
+)
+async def test_a_replaced_connection_writes_no_outage_in_the_history(
+    keys: tuple[str, ...],
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    _answers_a_refresh(server)
+    config.select_instance("home")
+    # Once armed, the first read waits for the save to be over.
+    armed, asked, answer = (threading.Event() for _ in range(3))
+    answered = server._answer_to
+
+    def slow(request: Any, body: bytes, cookie: str | None) -> Any:
+        if request[0] != "HEAD" and armed.is_set() and not asked.is_set():
+            asked.set()
+            answer.wait(10)
+        return answered(request, body, cookie)
+
+    monkeypatch.setattr(server, "_answer_to", slow)
+
+    def recorded() -> list[str]:
+        history = load_history(history_path(_address(server)))
+        return [event.kind for event in history.events]
+
+    try:
+        config.load_qbit_config()
+        app = CanvasApp(host=HOST, refresh_interval=60.0)
+        async with app.run_test(size=SIZE) as pilot:
+            await _until(pilot, lambda: app.instances.value is not None)
+            former = app.controller
+            # A reading is recorded once "Keep History" is known.
+            await _until(
+                pilot,
+                lambda: (
+                    former.state.history_recording is True
+                    and not app._under_way("refresh", former)
+                ),
+            )
+            # An outage is told only after a reading that answered.
+            app._refresh_library()
+            await _until(
+                pilot,
+                lambda: (
+                    former.state.history_write is not None
+                    and not app._under_way("refresh", former)
+                ),
+            )
+            armed.set()
+            app._refresh_library()
+            await _until(pilot, asked.is_set)
+            await pilot.press(*keys, "enter")
+            await _until(pilot, lambda: app.shell.stage.window is None)
+
+            answer.set()
+
+            await _until(
+                pilot,
+                lambda: (
+                    not app._under_way("refresh", former)
+                    and not app._under_way("record", former)
+                    and app.controller.state.history_recording is True
+                    and not app._under_way("refresh", app.controller)
+                ),
+            )
+            assert app.controller is not former
+            app._refresh_library()
+            await _until(
+                pilot, lambda: app.controller.state.history_write is not None
+            )
+            assert recorded() == []
+
+            # The connection on screen still records its own outage.
+            def down(client: Any) -> None:
+                raise qbittorrentapi.APIConnectionError("down")
+
+            monkeypatch.setattr(qbittorrentapi.Client, "transfer_info", down)
+            app._refresh_library()
+            await _until(pilot, lambda: recorded() == ["instance_silent"])
+    finally:
+        answer.set()
         _forget_project_env_history()
 
 

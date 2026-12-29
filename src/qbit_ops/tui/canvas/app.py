@@ -621,6 +621,10 @@ class CanvasApp(SafeTraceApp):
         error: Exception | None,
     ) -> None:
         if error is not None:
+            # A connection that was replaced is refused its requests: no
+            # outage of the instance.
+            if self._left[controller].is_set():
+                return
             controller.apply_refresh_failure(error)
             if controller.state.connection is ConnectionState.RECONNECTING:
                 self._record(controller, None)
