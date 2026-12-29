@@ -525,17 +525,90 @@ def test_an_unknown_end_is_said_over_a_lost_connection() -> None:
     assert "may or may not" not in screen(shell)
 
 
-def test_a_failure_without_a_word_is_named(
-    shell: Shell, client: FakeQbitClient
+# The name of a Python class, as no screen is to show it.
+_CLASS = re.compile(r"\b[A-Z]\w*(?:Error|Exception)\b|'str'|NoneType")
+
+
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (TimeoutError(), "an unexpected error"),
+        (TypeError("'str' object has no attribute 'keys'"), "unexpected"),
+        (AttributeError("'NoneType' object"), "unexpected"),
+    ],
+    ids=["wordless", "type", "attribute"],
+)
+@pytest.mark.parametrize("source", ["magnet", "folder"])
+def test_a_read_that_failed_names_no_class(
+    shell: Shell,
+    client: FakeQbitClient,
+    tmp_path: Path,
+    source: str,
+    failure: Exception,
+    said: str,
 ) -> None:
     def refuse(**kwargs: Any) -> Any:
-        raise TimeoutError
+        raise failure
 
     client.torrents_info = refuse  # type: ignore[method-assign]
-    shell.paste(MAGNET)
+    if source == "magnet":
+        shell.paste(MAGNET)
+    else:
+        shell.paste(str(_folder(tmp_path)))
     wait(shell, 1)
 
-    assert "TimeoutError" in screen(shell)
+    assert said in _noted(shell).lower()
+    assert not _CLASS.search(screen(shell))
+
+
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (ConnectionError("cut"), "may or may not have been added"),
+        (RuntimeError("boom"), "not added"),
+    ],
+    ids=["no answer", "defect"],
+)
+def test_a_source_not_added_names_no_class(
+    shell: Shell, client: FakeQbitClient, failure: Exception, said: str
+) -> None:
+    def refuse(**kwargs: Any) -> Any:
+        raise failure
+
+    client.torrents_add = refuse  # type: ignore[method-assign]
+    shell.paste(MAGNET)
+    wait(shell, 1)
+    _press(shell, "enter")
+
+    assert said in _noted(shell).lower()
+    assert not _CLASS.search(screen(shell))
+
+
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (ConnectionError("cut"), "could not be reached; torrents"),
+        (RuntimeError(), "refused the batch; torrents"),
+    ],
+    ids=["no answer", "wordless"],
+)
+def test_a_folder_not_added_names_no_class(
+    shell: Shell,
+    client: FakeQbitClient,
+    tmp_path: Path,
+    failure: Exception,
+    said: str,
+) -> None:
+    def refuse(**kwargs: Any) -> Any:
+        raise failure
+
+    client.torrents_add = refuse  # type: ignore[method-assign]
+    shell.paste(str(_folder(tmp_path)))
+    wait(shell, 1)
+    _press(shell, "enter")
+
+    assert said in _noted(shell)
+    assert not _CLASS.search(screen(shell))
 
 
 def test_a_read_that_failed_is_cleaned_and_can_be_tried_again(

@@ -315,6 +315,27 @@ def test_a_file_that_cannot_be_written_keeps_the_sheet_open(
     assert not said and target.is_dir() and not any(target.iterdir())
 
 
+@pytest.mark.parametrize("step", ["try_typed", "save_tried"])
+def test_a_defect_of_a_connection_names_no_class(
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+) -> None:
+    def defect(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(connection, step, defect)
+    shell, said = _welcome()
+    _fill(shell, _address(server), PASSWORD)
+
+    shell.press_key("enter")
+
+    seen = screen(shell)
+    assert "Unexpected error." in seen and "RuntimeError" not in seen
+    assert not said and not target.exists()
+
+
 def test_an_api_key_signs_in_without_a_user(
     target: Path, server: _FakeQbit
 ) -> None:

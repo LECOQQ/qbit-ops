@@ -29,7 +29,7 @@ from qbit_ops.tui.canvas.windows.change import (
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
-from qbit_ops.tui.data import Reading
+from qbit_ops.tui.data import Reading, read_failure
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TorrentRequest, TuiController
 from tests.canvas_library import (
@@ -2215,6 +2215,27 @@ def test_the_reason_of_a_failure_is_bounded() -> None:
 
     assert said.startswith("boom boom ") and said.endswith("…")
     assert len(said) < 5000
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError(),
+        TypeError("'str' object is not subscriptable"),
+        AttributeError("'NoneType' object has no attribute 'get'"),
+        KeyError("hash"),
+    ],
+    ids=["wordless", "type", "attribute", "key"],
+)
+def test_a_defect_is_said_in_plain_words(failure: Exception) -> None:
+    assert reason(failure) == "an unexpected error"
+    assert read_failure(failure) in ("", "an unexpected error")
+
+
+def test_a_read_that_names_types_is_said_in_plain_words() -> None:
+    failure = AttributeError("'str' object has no attribute 'keys'")
+
+    assert read_failure(failure) == "an unexpected error"
 
 
 def test_a_note_keeps_the_accent_written_after_its_letter() -> None:

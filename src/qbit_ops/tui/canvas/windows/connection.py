@@ -266,7 +266,7 @@ class ConnectWindow(SheetWindow):
             said = (
                 str(error)
                 if isinstance(error, ConfigError | InvalidInputError | OSError)
-                else f"Unexpected error: {type(error).__name__}."
+                else "Unexpected error. Nothing was saved."
             )
             self._outcome = ((visible(said), palette.warning),)
         elif tried.outcome is Outcome.CONNECTED:
@@ -327,7 +327,7 @@ class ConnectWindow(SheetWindow):
             said = (
                 failure_text(error)
                 if isinstance(error, ConfigError | InvalidInputError | OSError)
-                else type(error).__name__
+                else "Unexpected error."
             )
             self._offer = None
             self._outcome = (

@@ -31,6 +31,7 @@ from qbit_ops.tui.canvas.sheet import (
     TextField,
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
+from qbit_ops.tui.data import UNEXPECTED
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import FreshAddPlan, FreshImportPlan
 
@@ -204,11 +205,12 @@ class AddWindow(SheetWindow):
         """Why a source was refused, without the path typed above: it may
         hold a key, and leaves no room for the reason."""
         assert self._asked is not None
+        said = reason(error)
         if not is_batch(self._asked.source):
-            return reason(error)
-        path = str(PurePath(self._asked.source))
-        said = failure_text(error).replace(path, "the source")
-        said = _safe(said) or type(error).__name__
+            return said
+        if said != UNEXPECTED:
+            path = str(PurePath(self._asked.source))
+            said = _safe(failure_text(error).replace(path, "the source"))
         return said[:1].upper() + said[1:]
 
     def _counted(self, plan: TorrentImportPlan) -> list[tuple[str, str]]:
@@ -415,7 +417,7 @@ class AddWindow(SheetWindow):
         if error is not None:
             said = reason(error)
         elif outcome is not None:
-            said = visible(outcome.message)
+            said = visible(outcome.plain)
         self._not_added(_name(source), said)
 
     def _take_result(
@@ -461,7 +463,7 @@ class AddWindow(SheetWindow):
             return
         self._report = [(head, "text"), (left, "error")]
         why = next(
-            (f.message for f in result.failed if f.message != NOT_SENT_MESSAGE),
+            (f.plain for f in result.failed if f.message != NOT_SENT_MESSAGE),
             "",
         )
         if why:

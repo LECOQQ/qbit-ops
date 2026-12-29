@@ -72,6 +72,12 @@ class Reading[T]:
         return None if self.failure is not None else self.value
 
 
+#: What is said of a failure that has no words for a reader.
+UNEXPECTED = "an unexpected error"
+#: Their words are Python's own, and name its classes.
+DEFECTS = (AttributeError, LookupError, TypeError)
+
+
 def read_failure(error: Exception) -> str:
     """Why a read failed, safe to show."""
     if isinstance(error, HistoryFileError):
@@ -79,6 +85,8 @@ def read_failure(error: Exception) -> str:
     failure = classify_recoverable_qbit_failure(error)
     if failure is not None:
         return failure.message
+    if isinstance(error, DEFECTS):
+        return UNEXPECTED
     return sanitize_tracker_text(failure_text(error))
 
 
