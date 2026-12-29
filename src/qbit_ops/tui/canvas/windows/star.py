@@ -16,6 +16,8 @@ from qbit_ops.tui.canvas.window import Window
 
 REPOSITORY = "github.com/LECOQQ/qbit-ops"
 ISSUES = f"{REPOSITORY}/issues"
+OPENED = "Opened GitHub. Thank you!"
+_OPENED_SECONDS = 5.0
 _STAR_WIDTH = 26
 
 
@@ -96,6 +98,7 @@ class LinkWindow(Window):
     def _open(self) -> None:
         if self._local and self._browse(self.address):
             self.stage.close()
+            self.stage.tell(OPENED, seconds=_OPENED_SECONDS)
         else:
             self._refused = True
 
