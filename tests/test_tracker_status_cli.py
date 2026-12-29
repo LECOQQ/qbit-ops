@@ -246,9 +246,11 @@ def test_an_unseen_tracker_of_a_partial_read_is_not_called_absent(
 ) -> None:
     def serve() -> None:
         configure_qbit_backend(
-            client=_interrupted(monkeypatch, _lost())
-            if cut_short
-            else _old_server(501, "https://late.example/announce")
+            client=(
+                _interrupted(monkeypatch, _lost())
+                if cut_short
+                else _old_server(501, "https://late.example/announce")
+            )
         )
 
     serve()
