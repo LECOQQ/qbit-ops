@@ -170,15 +170,14 @@ class TrackersPage(Page):
     title = "Trackers"
     keys = (
         ("Move", "↑ ↓"),
-        ("Page by Page", "pgup pgdn"),
-        ("First, Last", "home end"),
         ("Sort by Column", "← →"),
         ("Next View", "tab"),
         ("Previous View", "shift tab"),
+        ("Show Torrents", "enter"),
         ("All Trackers", "esc"),
         None,
         ("Actions", "a"),
-        ("Replace a Silent Tracker", "r"),
+        ("Suggested Action", "r"),
     )
 
     def __init__(self, stage: Stage) -> None:
