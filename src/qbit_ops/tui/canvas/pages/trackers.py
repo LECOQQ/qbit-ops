@@ -713,7 +713,7 @@ class TrackersPage(Page):
                 tracker.name,
                 groups,
                 at=lambda: self._menu_at,
-                lit=lambda: self._menu_at[1],
+                lit=lambda: (self._menu_at[1],),
             )
         )
 

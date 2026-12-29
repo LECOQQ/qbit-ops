@@ -11,6 +11,7 @@ import qbittorrentapi
 
 from qbit_core.features.history import RecordedHistory
 from qbit_ops import changes_store
+from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
@@ -1318,3 +1319,44 @@ def test_a_window_announces_the_keys_that_act_and_no_other(keys: str) -> None:
     assert silent == set()
     dead = {key for hint in hints for key in _SPELLED.get(hint, (hint,))}
     assert dead - acting == set()
+
+
+# -- the page under a window -------------------------------------------------
+
+
+def _list_lines(shell: Shell) -> dict[str, tuple[Colour, str]]:
+    """By torrent name: the ink of the name, and the whole line of the list."""
+    frame = shell.draw(120, 36)
+    return {
+        line[3:].split()[0]: (frame.rows[row][3].ink, line)
+        for row, line in enumerate(frame.text().split("\n"))
+        if line[3:].startswith("example-")
+    }
+
+
+@pytest.mark.parametrize(
+    "keys", ["a", "a p", "a n", "a c", "a t", "a l", "a d"]
+)
+def test_the_torrents_aimed_at_stay_bright_under_the_window(keys: str) -> None:
+    numbers = range(1, 21)
+    client = library_client(
+        torrents=[torrent(n, state="uploading") for n in numbers],
+        categories={"films": {}},
+        tags=["keep"],
+    )
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, *(n for n in numbers if n != 5))
+    wait(shell, 1)
+    before = _list_lines(shell)
+
+    _keys(shell, *keys.split())
+    wait(shell, 1)
+    after = _list_lines(shell)
+
+    assert len(before) == 20
+    aimed = [name for name in before if name != "example-5.iso"]
+    assert [after[n][0] for n in aimed] == [before[n][0] for n in aimed]
+    assert after["example-5.iso"][0] != before["example-5.iso"][0]
+    # The window is drawn over the lines it keeps bright.
+    assert any(after[n][1] != before[n][1] for n in aimed)

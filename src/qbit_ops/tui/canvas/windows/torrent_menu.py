@@ -3,7 +3,7 @@ before a simple one."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from functools import partial
 from textwrap import wrap
 
@@ -54,7 +54,6 @@ def torrent_menu(
     target: Target,
     *,
     at: Callable[[], tuple[int, int]],
-    lit: Callable[[], int | None] = lambda: None,
 ) -> Menu:
     """The actions on `target`. An entry that would change nothing is dim."""
     states = [torrent.state for torrent in target.torrents]
@@ -95,7 +94,7 @@ def torrent_menu(
     title = target.named
     if target.hidden:
         title = f"{title} ({counted(target.hidden)} not shown)"
-    return TorrentMenu(stage, title, groups, at=at, lit=lit)
+    return TorrentMenu(stage, title, groups, at=at, lit=target.on_screen)
 
 
 class ConfirmWindow(Window):
@@ -114,6 +113,9 @@ class ConfirmWindow(Window):
     def _success(self, outcome: ActionOutcome) -> str:
         (plan,) = outcome.sent
         return done(plan)
+
+    def lit(self) -> Collection[int]:
+        return self.target.on_screen()
 
     def advance(self) -> None:
         self.change.advance()
