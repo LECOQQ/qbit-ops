@@ -72,6 +72,8 @@ class Menu(Window):
         self.zones.clear()
         self.step_back(frame, top)
         x, y = self.place(frame, width, height)
+        if self.shades:
+            frame.shade(x, y - 1, width, height + 2)
         draw_box(frame, x, y - 1, width, height, frame.palette.border)
         self.body(frame, x, y, width)
 

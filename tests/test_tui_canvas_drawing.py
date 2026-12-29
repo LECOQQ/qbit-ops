@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from math import hypot
 
 import pytest
 
 from qbit_ops.tui.canvas import figures
-from qbit_ops.tui.canvas.colours import contrast
+from qbit_ops.tui.canvas.colours import contrast, mix
 from qbit_ops.tui.canvas.frame import (
+    Cell,
     Frame,
     Span,
     changes,
@@ -14,7 +16,9 @@ from qbit_ops.tui.canvas.frame import (
     width_of,
 )
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
+from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.strokes import bar, wave
+from tests.canvas_library import library_client, shell_on, torrent, wait
 
 pytestmark = pytest.mark.tui
 
@@ -252,3 +256,126 @@ def test_every_theme_can_be_read(name: str) -> None:
         palette.error,
     ):
         assert contrast(ink, paper) >= 3
+
+
+# -- the page fades around a window -------------------------------------------
+
+_WRITTEN = Cell("x", PALETTE.text, False, PALETTE.hover)
+
+
+def _written(width: int, height: int) -> Frame:
+    frame = _frame(width, height)
+    frame.rows = [[_WRITTEN] * width for _ in range(height)]
+    return frame
+
+
+@pytest.mark.parametrize(
+    ("x", "y"),
+    [(0, 4), (32, 4), (16, 0), (16, 8), (16, 4)],
+    ids=["left", "right", "top", "bottom", "middle"],
+)
+def test_a_box_fades_only_what_is_near_it(x: int, y: int) -> None:
+    frame = _written(40, 14)
+    right, bottom = x + 7, y + 3
+
+    frame.shade(x, y, 8, 4)
+
+    assert [len(row) for row in frame.rows] == [40] * 14
+    for number, row in enumerate(frame.rows):
+        away = max(y - number, number - bottom, 0)
+        for column, cell in enumerate(row):
+            across = max(x - column, column - right, 0)
+            apart = hypot(across, 2.4 * away)
+            # The box covers its own cells, the footer has the last lines.
+            if not apart or apart >= 7.2 or number >= 12:
+                assert cell == _WRITTEN, (column, number)
+            elif across + away == 1:
+                assert cell != _WRITTEN, (column, number)
+
+
+#: What opens each kind of window from the Torrents page.
+_ABOVE_THE_PAGE = {
+    "help": ["?"],
+    "menu": ["a"],
+    "sort": ["s"],
+    "theme": ["t"],
+    "settings": [","],
+    "instances": ["o"],
+}
+
+
+def _opened(keys: Sequence[str]) -> Shell:
+    found = [torrent(number, category="films") for number in range(1, 40)]
+    shell = shell_on(library_client(torrents=found))
+    for key in ("2", *keys):
+        shell.press_key(key)
+    wait(shell, 1)
+    return shell
+
+
+def _shaded_boxes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[int, int, int, int]]:
+    boxes: list[tuple[int, int, int, int]] = []
+    shade = Frame.shade
+
+    def seen(frame: Frame, x: int, y: int, width: int, height: int) -> None:
+        boxes.append((x, y, width, height))
+        shade(frame, x, y, width, height)
+
+    monkeypatch.setattr(Frame, "shade", seen)
+    return boxes
+
+
+@pytest.mark.parametrize("keys", _ABOVE_THE_PAGE.values(), ids=_ABOVE_THE_PAGE)
+def test_the_page_fades_as_it_nears_a_window(
+    keys: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell = _opened(keys)
+    window = shell.stage.window
+    assert window is not None
+    boxes = _shaded_boxes(monkeypatch)
+
+    frame = shell.draw(120, 36)
+    window.shades = False
+    plain = shell.draw(120, 36)
+
+    ((x, y, width, height),) = boxes
+    right, bottom = x + width - 1, y + height - 1
+    # The box is the one drawn.
+    assert frame.rows[y][x].glyph == "╭"
+    assert frame.rows[bottom][right].glyph == "╯"
+    ground = frame.palette.background
+    for number in range(y, min(bottom + 1, 34)):
+        for column in (x - 1, right + 1):
+            was, now = plain.rows[number][column], frame.rows[number][column]
+            ink = was.ink
+            if was.glyph != " ":
+                ink = mix(was.ink, ground, 15 / 16)
+            assert now == Cell(
+                was.glyph, ink, was.bold, mix(was.paper, ground, 15 / 16)
+            )
+    both = zip(frame.rows, plain.rows, strict=True)
+    for number, (row, before) in enumerate(both):
+        away = max(y - number, number - bottom, 0)
+        for column, (cell, was) in enumerate(zip(row, before, strict=True)):
+            across = max(x - column, column - right, 0)
+            if number >= 34 or hypot(across, 2.4 * away) >= 7.2:
+                assert cell == was, (column, number)
+    assert frame.rows != plain.rows
+
+
+@pytest.mark.parametrize(
+    ("keys", "shown"),
+    [(["enter"], "Last Active"), ([*"/category:"], "│  films")],
+    ids=["detail", "suggestions"],
+)
+def test_nothing_fades_around_a_part_of_the_page(
+    keys: list[str], shown: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    boxes = _shaded_boxes(monkeypatch)
+
+    said = _opened(keys).draw(120, 36).text()
+
+    assert shown in said
+    assert boxes == []
