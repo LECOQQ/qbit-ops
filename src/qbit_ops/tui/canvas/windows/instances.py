@@ -13,6 +13,7 @@ from qbit_ops.tui.canvas.chrome import LOST, Hint, Zone, health
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, time_left
 from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.limits import LIMITS_HINT, switch_limits
 from qbit_ops.tui.canvas.stage import STILL, Instance, Stage
 from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import (
@@ -24,7 +25,7 @@ from qbit_ops.tui.canvas.window import (
 )
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import ConnectionState, TuiState
+from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
 
 #: Why an instance gives nothing, in the few words of a row.
 _SILENT = dict(
@@ -233,6 +234,12 @@ class InstancesWindow(_Listing):
 
     width = 96
 
+    def __init__(self, stage: Stage) -> None:
+        super().__init__(stage)
+        #: What the last change asked here came to: the instance, the
+        #: words, and whether it went well.
+        self._said: tuple[str, str, bool] | None = None
+
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         palette = frame.palette
         self.title(frame, x, y, width, "Instances")
@@ -330,7 +337,10 @@ class InstancesWindow(_Listing):
             settings,
             _settings(state),
         )
-        if state.connection is ConnectionState.RECONNECTING:
+        if self._said is not None and self._said[0] == each.name:
+            _, said, good = self._said
+            ink = frame.palette.ok if good else frame.palette.error
+        elif state.connection is ConnectionState.RECONNECTING:
             said = "Check that qBittorrent is running there, or edit its "
             ink, said = frame.palette.soft, f"{said}address."
         elif (
@@ -356,6 +366,7 @@ class InstancesWindow(_Listing):
             move,
             Hint("enter", "Show"),
             None,
+            LIMITS_HINT,
             Hint("e", "Edit"),
             None,
             Hint("+", "Add"),
@@ -369,9 +380,47 @@ class InstancesWindow(_Listing):
             under = self._cursor()
             if under != _ENTRY:
                 self._connect(under)
+        elif key == "space":
+            self._switch_limits()
         else:
             return super().press_key(key)
         return True
+
+    def _row(self) -> tuple[Instance, TuiController] | None:
+        """The instance under the cursor and its own connection."""
+        under = self._cursor()
+        row = next(
+            (each for each in self.stage.instances() if each.name == under),
+            None,
+        )
+        if row is None:
+            return None
+        if row.current:
+            return row, self.stage.controller
+        member = self.stage.member
+        return None if member is None else (row, member(row.name))
+
+    def _switch_limits(self) -> None:
+        chosen = self._row()
+        if chosen is None:
+            return
+        row, controller = chosen
+        stage = self.stage
+        self._said = None
+
+        def say(text: str, good: bool) -> None:
+            if stage.window is self:
+                self._said = (row.name, text, good)
+            else:
+                (stage.tell if good else stage.warn)(text)
+
+        switch_limits(
+            stage,
+            controller,
+            row.name,
+            wanted=lambda: stage.window is self and not stage.leaving(),
+            say=say,
+        )
 
     def _confirm(self, under: str) -> None:
         if under == _ENTRY:

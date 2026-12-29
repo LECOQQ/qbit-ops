@@ -102,6 +102,7 @@ class Shell:
         look: Callable[[], None] = lambda: None,
         leave: Callable[..., None] = lambda typed: None,
         connected: Connected = lambda typed, saved, version: None,
+        member: Callable[[str], TuiController] | None = None,
     ) -> None:
         kept = load_tui_preferences()
         self.stage = Stage(
@@ -128,6 +129,7 @@ class Shell:
             look=look,
             leave=leave,
             connected=connected,
+            member=member,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),

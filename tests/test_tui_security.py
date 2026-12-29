@@ -67,6 +67,13 @@ _TRACKER_CHANGE_NAMES = {
     "apply_tracker_replacement",
     "apply_tracker_passkey_replacement",
 }
+#: What writes the transfer settings of a server.
+_TRANSFER_WRITE_NAMES = {
+    "set_alternative_mode",
+    "set_alternative_limits",
+    "set_global_limits",
+    "restore_transfer_settings",
+}
 
 
 def _tui_module_files() -> list[Path]:
@@ -180,6 +187,23 @@ def test_a_riskier_change_passes_by_its_reread_preview_and_confirmation() -> (
     assert asked == ["confirm"]
 
 
+def test_the_tui_switches_the_alternative_mode_from_its_state_only() -> None:
+    state = Path(qbit_ops.tui.state.__file__)
+    found: set[str] = set()
+    for path in _tui_module_files():
+        imports = _imported_names_by_module(path.read_text(encoding="utf-8"))
+        names = imports.get("qbit_core.features.transfer", set())
+        leaked = names & _TRANSFER_WRITE_NAMES
+        if path == state:
+            found |= leaked
+            leaked = leaked - {"set_alternative_mode"}
+        assert not leaked, (
+            f"{path} imports transfer writes: {leaked} -- only tui/state.py "
+            "switches the alternative mode, and writes no limit."
+        )
+    assert "set_alternative_mode" in found
+
+
 def _client_writes() -> set[str]:
     """Every method of a client that writes, as the protocols name them."""
     named: dict[bool, set[str]] = {True: set(), False: set()}
@@ -223,10 +247,15 @@ def _ways_around(source: str) -> set[str]:
                 if (
                     alias.name in _FORBIDDEN_TRACKERS_NAMES
                     and node.module != "qbit_core.features.trackers"
+                ) or (
+                    alias.name in _TRANSFER_WRITE_NAMES
+                    and node.module != "qbit_core.features.transfer"
                 ):
                     found.add(whole)
         elif isinstance(node, ast.Attribute):
-            if node.attr in writes | _FORBIDDEN_TRACKERS_NAMES:
+            if node.attr in (
+                writes | _FORBIDDEN_TRACKERS_NAMES | _TRANSFER_WRITE_NAMES
+            ):
                 found.add(node.attr)
         elif isinstance(node, ast.Constant):
             if isinstance(node.value, str) and node.value in writes:
@@ -259,6 +288,10 @@ def test_the_tui_reaches_no_write_around_its_imported_names() -> None:
         "state.apply_tracker_removal(client, plan)",
         "from qbit_ops.tui.state import apply_tracker_removal",
         "import_module('qbit_core.features.trackers')",
+        "from qbit_core.features import transfer",
+        "from qbit_ops.tui.state import set_alternative_mode",
+        "state.set_global_limits(client, limits)",
+        "client.transfer_set_speed_limits_mode(intended_state=True)",
     ],
 )
 def test_a_way_around_the_imported_names_is_seen(source: str) -> None:

@@ -25,6 +25,7 @@ from qbit_ops.tui.canvas.figures import (
 from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.globe import STEP, Sphere
+from qbit_ops.tui.canvas.limits import switch_limits
 from qbit_ops.tui.canvas.pages.overview_data import (
     FOUND_BY,
     Attention,
@@ -114,6 +115,8 @@ class OverviewPage(Page):
         ("Previous Section", "shift tab"),
         ("Open", "enter"),
         ("Back to the Traffic", "esc"),
+        None,
+        ("Alternative Limits", "space"),
     )
 
     def __init__(self, stage: Stage) -> None:
@@ -251,10 +254,8 @@ class OverviewPage(Page):
             end = frame.write(4, y, f"{number:>5}", ramp[1], bold=True)
             frame.write(end + 1, y, unit, palette.faint)
         if self._data.limited:
-            said = "Alternative limits are on"
-            frame.write(
-                2, 10, clipped(said, self._layout.left), palette.warning
-            )
+            # One wider than the narrowest column, and nothing beside it.
+            frame.write(2, 10, "Alternative limits are on", palette.warning)
         wave(
             frame,
             2,
@@ -617,6 +618,8 @@ class OverviewPage(Page):
         elif key == "escape":
             self._line = None
             self._camera.follow_traffic()
+        elif key == "space":
+            self._switch_limits()
         else:
             return False
         return True
@@ -625,6 +628,22 @@ class OverviewPage(Page):
         """The country `enter` lists the peers of: the one chosen, unless a
         line of the right column is."""
         return None if self._line is not None else self._camera.country
+
+    def _switch_limits(self) -> None:
+        stage = self.stage
+
+        def on_screen() -> str | None:
+            rows = stage.instances()
+            return next((each.name for each in rows if each.current), None)
+
+        name = on_screen()
+        switch_limits(
+            stage,
+            stage.controller,
+            name,
+            wanted=lambda: not stage.leaving() and on_screen() == name,
+            say=lambda text, good: (stage.tell if good else stage.warn)(text),
+        )
 
     def _move(self, step: int) -> None:
         entries = self._entries()

@@ -206,6 +206,7 @@ class CanvasApp(SafeTraceApp):
             look=self._look,
             leave=self._leave,
             connected=self._connected,
+            member=self._member,
         )
 
     def _retime(self, seconds: float) -> None:

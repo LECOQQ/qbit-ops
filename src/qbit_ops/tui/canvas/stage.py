@@ -116,6 +116,8 @@ class Stage:
     """The configured instances, empty until they are read."""
     show_instance: Callable[[str], None] = lambda name: None
     """Put the instance `name` on screen."""
+    member: Callable[[str], TuiController] | None = None
+    """The connection of the instance `name`, `None` without instances."""
     look: Callable[[], None] = lambda: None
     """Read the list of instances again, and what each of them says."""
     leave: Callable[..., None] = lambda typed: None
