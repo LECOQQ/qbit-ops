@@ -16,7 +16,7 @@ from qbit_ops.connecting import current_connection
 from qbit_ops.tui.canvas.chrome import LOST, Hint, Zone, health
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, time_left
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.limits import (
     LIMITS_HINT,
     switch_limits,
@@ -40,7 +40,6 @@ from qbit_ops.tui.canvas.window import (
 )
 from qbit_ops.tui.canvas.windows.backup import BackUpWindow, RestoreWindow
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
 
 #: Why an instance gives nothing, in the few words of a row.
@@ -248,7 +247,7 @@ class InstanceMenu(_Listing):
         frame.write(x + 3, y, sign, colour, bold=True)
         lit = here or each.current
         ink = palette.text if lit else palette.soft
-        name = clipped(visible(each.name), end - x - 24)
+        name = clipped(spelled(each.name), end - x - 24)
         frame.write(x + 5, y, name, ink, bold=lit)
         state = each.state
         if state is None or state.connection is ConnectionState.CONNECTING:
@@ -417,9 +416,9 @@ class InstancesWindow(_Listing):
             frame.write(x, y, "✓", bold=True)
         lit = here or each.current
         ink = palette.text if lit else palette.soft
-        frame.write(x + 3, y, clipped(visible(each.name), 14), ink, bold=here)
+        frame.write(x + 3, y, clipped(spelled(each.name), 14), ink, bold=here)
         quiet = palette.soft if here else palette.faint
-        frame.write(x + 18, y, clipped(visible(each.host), end - x - 58), quiet)
+        frame.write(x + 18, y, clipped(spelled(each.host), end - x - 58), quiet)
         state = each.state
         if state is None or state.connection is ConnectionState.CONNECTING:
             return
@@ -764,7 +763,7 @@ def _since_it_started(frame: Frame, state: TuiState) -> list[Value]:
 def _settings(state: TuiState) -> list[Value | Switch]:
     stats, status = state.instance_stats, state.status
     version = None if status is None else status.qbittorrent_version
-    said = f"qBittorrent {visible(version)}" if version else _NOTHING
+    said = f"qBittorrent {spelled(version)}" if version else _NOTHING
     if stats is None:
         labels = (
             "Alternative Limits",

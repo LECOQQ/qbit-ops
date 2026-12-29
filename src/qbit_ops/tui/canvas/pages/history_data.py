@@ -37,8 +37,7 @@ from qbit_ops.changes_store import JournalEntry
 from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural, rounded
-from qbit_ops.tui.canvas.frame import wrapped
-from qbit_ops.tui.formatting import visible
+from qbit_ops.tui.canvas.frame import spelled, wrapped
 
 #: A year, today included.
 DAYS = 365
@@ -248,7 +247,7 @@ def detailed(fact: Fact) -> Fact:
         size = amount(torrent.size) if torrent.size > 0 else ""
         figures = [("Size", size)] if size else []
         figures.append(("Ratio", f"{torrent.ratio:.2f}"))
-        figures.append(("Category", visible(torrent.category) or "none"))
+        figures.append(("Category", spelled(torrent.category) or "none"))
         fact.value, fact.figures = size, tuple(figures)
     return fact
 
@@ -385,7 +384,7 @@ def _left(
         if deletions and deletions[-1] <= event.at:
             deletions.pop()
         else:
-            readings.setdefault(event.at, []).append(visible(event.subject))
+            readings.setdefault(event.at, []).append(spelled(event.subject))
     for at, names in readings.items():
         text, phrase = f"{names[0]} removed", ""
         if len(names) > 1:
@@ -407,7 +406,7 @@ def _same_name(name: str) -> str:
 
 def _arrival(event: HistoryEvent, library: _Library) -> Fact:
     torrent = library.added.get((event.subject, event.at))
-    name = visible(event.subject)
+    name = spelled(event.subject)
     if torrent is None:
         return _fact(event.at, Kind.ARRIVED, name)
     return _fact(
@@ -423,7 +422,7 @@ def _arrival(event: HistoryEvent, library: _Library) -> Fact:
 def _subject(event: HistoryEvent) -> str:
     if event.kind.startswith("instance"):
         return "qBittorrent"
-    return visible(event.subject)
+    return spelled(event.subject)
 
 
 def _tracker_link(event: HistoryEvent) -> dict[str, object]:
@@ -487,7 +486,7 @@ def _silent(
 def _gone(
     at: int, host: str, gone: Sequence[HistoryEvent], library: _Library
 ) -> Fact:
-    said = [visible(event.subject) for event in gone]
+    said = [spelled(event.subject) for event in gone]
     found = library.named.get(gone[0].subject, [])
     line = found[0].hash if len(found) == 1 else ""
     many = plural(len(gone), "torrent")
@@ -497,7 +496,7 @@ def _gone(
         text = f"{many} are no longer registered"
         phrase = ", ".join(said[:5])
     if host:
-        text = f"{visible(host)} no longer knows {many}"
+        text = f"{spelled(host)} no longer knows {many}"
         phrase = said[0]
         if len(gone) > 1:
             phrase = "Seeding them brings nothing there any more."
@@ -567,7 +566,7 @@ def _change(entry: JournalEntry, library: _Library) -> Fact | None:
         operation = None
     who = plural(record.count, "torrent")
     if record.count == 1 and len(record.torrents) == 1:
-        who = visible(record.torrents[0].name) or who
+        who = spelled(record.torrents[0].name) or who
     text = (
         _DONE.get(operation, "Changed {}").format(who)
         if operation
@@ -658,7 +657,7 @@ def cannot_undo(entry: JournalEntry) -> str:
     if reason := irreversible_reason(operation):
         return reason
     if not any(torrent.changes for torrent in record.torrents):
-        return " ".join(map(visible, record.kept)) or "Nothing to put back."
+        return " ".join(map(spelled, record.kept)) or "Nothing to put back."
     return ""
 
 
@@ -685,7 +684,7 @@ def change_words(torrent: RecordedTorrent) -> str:
                 said.append(f"category {_category(change.after)}")
             case "tag":
                 verb = "add" if change.after else "remove"
-                said.append(f"{verb} tag {visible(change.key)}")
+                said.append(f"{verb} tag {spelled(change.key)}")
             case "download_limit":
                 said.append(f"download {_limit(change.after)}")
             case "upload_limit":
@@ -709,7 +708,7 @@ def _by(words: Iterable[tuple[str, str]]) -> Iterable[tuple[str, str]]:
     """`(what, name)` pairs as one line a `what`, with its first names."""
     groups: dict[str, list[str]] = {}
     for what, name in words:
-        groups.setdefault(what, []).append(visible(name))
+        groups.setdefault(what, []).append(spelled(name))
     for number, (what, names) in enumerate(groups.items()):
         if number == _GROUPS:
             rest = list(groups.values())[number:]
@@ -732,7 +731,7 @@ def preview_of(entry: JournalEntry, plan: UndoPlan) -> tuple[Said, ...]:
     said = []
     if entry.state != "applied":
         said.append(Said(UNFINISHED, True))
-    said += [Said(visible(kept), True) for kept in record.kept]
+    said += [Said(spelled(kept), True) for kept in record.kept]
     if any(c.kind == "category" for t in plan.changes for c in t.changes):
         said.append(Said(_CATEGORY_MOVES, True))
         said.append(Said(_CATEGORY_MOVES_END, True))
@@ -744,7 +743,7 @@ def preview_of(entry: JournalEntry, plan: UndoPlan) -> tuple[Said, ...]:
             said.append(Said(f"  {names}"))
     left = ((f"Left as is, {one.reason}", one.name) for one in plan.left)
     for head, names in _by(left):
-        said.append(Said(visible(head), True))
+        said.append(Said(spelled(head), True))
         if names:
             said.append(Said(f"  {names}"))
     if plan.gone:
@@ -827,7 +826,7 @@ def _hosts(record: ChangeRecord) -> tuple[str, str] | None:
     first, second = before.pop(), after.pop()
     if first is None or second is None:
         return None
-    return visible(first), visible(second)
+    return spelled(first), spelled(second)
 
 
 def _values(record: ChangeRecord, kind: str) -> tuple[str, str] | None:
@@ -849,7 +848,7 @@ def _values(record: ChangeRecord, kind: str) -> tuple[str, str] | None:
 
 
 def _category(name: object) -> str:
-    return visible(str(name)) if name else "none"
+    return spelled(str(name)) if name else "none"
 
 
 def _tags(torrents: Sequence[RecordedTorrent]) -> str:
@@ -859,7 +858,7 @@ def _tags(torrents: Sequence[RecordedTorrent]) -> str:
         for change in torrent.changes
         if change.kind == "tag"
     }
-    return ", ".join(sorted(map(visible, keys)))
+    return ", ".join(sorted(map(spelled, keys)))
 
 
 def _figures(record: ChangeRecord) -> tuple[tuple[str, str], ...]:

@@ -15,8 +15,8 @@ from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, days, plural, rounded
+from qbit_ops.tui.canvas.frame import spelled
 from qbit_ops.tui.data import TrackerReading
-from qbit_ops.tui.formatting import visible
 
 #: Readings kept for the waves, two of them per cell.
 TRAIL = 2 * 120
@@ -158,7 +158,7 @@ def trackers_of(reading: TrackerReading) -> list[Tracker]:
         )
         trackers.append(
             Tracker(
-                without_keys(visible(figures.identity)),
+                without_keys(spelled(figures.identity)),
                 condition_of(figures, announces, answers),
                 figures,
                 announces,
@@ -335,7 +335,7 @@ def verdict(
     if condition is Condition.UNREGISTERED:
         lost = counted(figures.unregistered_count)
         message = sanitize_tracker_text(figures.unregistered_message or "")
-        said = f"It answers “{without_keys(visible(message))}”."
+        said = f"It answers “{without_keys(spelled(message))}”."
         return Verdict(
             sign,
             f"{lost} of {count} are no longer registered.",

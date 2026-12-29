@@ -31,7 +31,7 @@ from qbit_core.shared.selection import format_category_label
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural
-from qbit_ops.tui.canvas.frame import clipped, width_of
+from qbit_ops.tui.canvas.frame import clipped, spelled, width_of
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
 from qbit_ops.tui.canvas.pages.torrents_data import (
     Mood,
@@ -39,7 +39,6 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     seeds_of,
     since,
 )
-from qbit_ops.tui.formatting import visible
 
 UNKNOWN = "unknown"
 #: A figure still being read.
@@ -172,13 +171,13 @@ def folders_of(usage: SpaceUsage) -> list[Folder]:
     )
     folders = []
     for path, folder in found:
-        label = visible(format_category_label(folder.name))
+        label = spelled(format_category_label(folder.name))
         label = clipped(label, _LABEL_WIDTH)
         if names[folder.name] > 1:
             where = path or "no save path"
             if short[folder.name, _last_part(path or "")] == 1:
                 where = _last_part(where)
-            label = f"{label} · {visible(where)}"
+            label = f"{label} · {spelled(where)}"
         folders.append(
             Folder(
                 path,
@@ -714,7 +713,7 @@ def _several(names: Sequence[str], library: Library) -> tuple[Mood, str]:
     if not listed:
         return Mood.QUIET, ""
     largest = max(listed, key=lambda t: t.size or 0)
-    said = f"The largest is {visible(largest.name)}"
+    said = f"The largest is {spelled(largest.name)}"
     if largest.size is not None:
         said += f", {format_bytes(largest.size)}"
     return Mood.QUIET, f"{said}."
@@ -736,7 +735,7 @@ def card(
     size, unknown = _summed(torrent.size for torrent in listed)
     alone = len(listed) == 1
     if alone:
-        name = visible(listed[0].name)
+        name = spelled(listed[0].name)
         mood, phrase = (
             _why(named[0], torrents[0], library)
             if torrents
@@ -802,7 +801,7 @@ def addition(
         where, now = f"{counted(len(paths))} save paths", UNKNOWN
         left = None
     else:
-        where = visible(path) if path else "no save path"
+        where = spelled(path) if path else "no save path"
         left = next(
             (disk.free_bytes for disk in free or () if disk.path == path), None
         )

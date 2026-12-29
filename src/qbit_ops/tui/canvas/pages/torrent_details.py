@@ -11,11 +11,10 @@ from qbit_core.features.shared_files import SharedFiles, SharedReason
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, rounded, short_time_left
-from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import percent, since
 from qbit_ops.tui.canvas.strokes import wave
 from qbit_ops.tui.canvas.window import Value, draw_box
-from qbit_ops.tui.formatting import visible
 
 #: As many trackers as have their own line.
 _TRACKERS = 3
@@ -74,7 +73,7 @@ def _tracker_rows(frame: Frame, detail: Detail) -> list[Value]:
     inks = {"critical": palette.error, "warning": palette.warning}
     for tracker in detail.trackers[:_TRACKERS]:
         health = tracker["health"]
-        said = visible(tracker["tracker"])
+        said = spelled(tracker["tracker"])
         if health in _SIGNS:
             said = f"{_SIGNS[health]} {said}"
         rows.append(Value("", said, inks.get(health)))
@@ -91,7 +90,7 @@ def _tracker_rows(frame: Frame, detail: Detail) -> list[Value]:
 def _sharing(detail: Detail) -> str:
     """Whether other torrents use the same files, so far as was proven."""
     for files in detail.shared:
-        names = ", ".join(visible(other.name) for other in files.used_by)
+        names = ", ".join(spelled(other.name) for other in files.used_by)
         if files.used_by_unnamed:
             names += f" and {counted(files.used_by_unnamed)} more"
         if files.reason is SharedReason.SHARED:
@@ -143,9 +142,9 @@ def draw_detail(
     ]
     facts = [
         Value("Hash", f"{torrent.hash[:16]}…"),
-        Value("Category", visible(torrent.category) or "none"),
-        Value("Tags", visible(", ".join(sorted(torrent.tags))) or "none"),
-        Value("Folder", visible(torrent.save_path or "") or "unknown"),
+        Value("Category", spelled(torrent.category) or "none"),
+        Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
+        Value("Folder", spelled(torrent.save_path or "") or "unknown"),
         *_tracker_rows(frame, detail),
         Value("Limits", _limits(torrent)),
     ]
@@ -155,7 +154,7 @@ def draw_detail(
         cut = sharing.rfind(" ", 0, room)
         said = [sharing[:cut], sharing[cut + 1 :]]
 
-    name = visible(torrent.name)
+    name = spelled(torrent.name)
     first = clipped(name, room).removesuffix("…")
     line = y + 1
     frame.write(left, line, first, palette.text, bold=True)

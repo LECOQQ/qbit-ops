@@ -25,7 +25,7 @@ from qbit_ops.tui.canvas.figures import (
     time_left,
 )
 from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.globe import STEP, Sphere
 from qbit_ops.tui.canvas.limits import switch_limits
 from qbit_ops.tui.canvas.pages.overview_data import (
@@ -47,7 +47,6 @@ from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, draw_name, figure, wave
 from qbit_ops.tui.canvas.windows.peers import PeersWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
-from qbit_ops.tui.formatting import visible
 
 #: The rate that fills the graph of a quiet library.
 _QUIET_RATE = 256 * 1024
@@ -650,7 +649,7 @@ class OverviewPage(Page):
             ramp = palette.upload if sends else palette.download
             said = rate_words(max(one.upload_rate, one.download_rate))
             start = figure(frame, end, line, said, ramp[1])
-            name = visible(names.get(one.torrent_hash, "unknown"))
+            name = spelled(names.get(one.torrent_hash, "unknown"))
             frame.write(x, line, clipped(name, start - x - 1), palette.soft)
         if country:
             clients = client_rows(country.clients)

@@ -10,7 +10,7 @@ from qbit_core.features.torrent_import import (
     parse_add_source,
 )
 from qbit_core.features.trackers import sanitize_tracker_text
-from qbit_ops.tui.formatting import visible
+from qbit_ops.tui.canvas.frame import spelled
 
 _LINK = re.compile(r"magnet:|://|%(25)*3a|%(25)*2f|[?&][\w.]+=", re.IGNORECASE)
 _MAGNET = re.compile(r"magnet:\?xt=urn:bt[im]h:\w{0,8}", re.IGNORECASE)
@@ -60,14 +60,14 @@ def typed(text: str) -> str:
 
 def _plain(text: str) -> str:
     hidden = sanitize_tracker_text(text) != text.strip()
-    return "…" if hidden else visible(text)
+    return "…" if hidden else spelled(text)
 
 
 def _path(path: str) -> str:
     """A name that carries a key is hidden. A piece at a time: a whole path
     would read as the address of a tracker."""
     pieces = re.split(r"([/\\])", path)
-    return visible(
+    return spelled(
         "".join(
             "…" if sanitize_tracker_text(piece) != piece.strip() else piece
             for piece in pieces

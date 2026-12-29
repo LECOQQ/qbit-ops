@@ -21,7 +21,13 @@ from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, mix, stepped
 from qbit_ops.tui.canvas.figures import counted, rounded, short_time_left
 from qbit_ops.tui.canvas.flow import strength
-from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    tail_of,
+    width_of,
+)
 from qbit_ops.tui.canvas.listing import (
     Listing,
     View,
@@ -66,7 +72,6 @@ from qbit_ops.tui.canvas.windows.torrent_menu import (
     torrent_menu,
 )
 from qbit_ops.tui.data import TrackerReading
-from qbit_ops.tui.formatting import visible
 
 _TOP = 5
 #: Seconds a line which just changed takes to fade back.
@@ -554,7 +559,7 @@ class TorrentsPage(Page):
             said.append(f"! Trackers unread: {unread}")
         if query.prefixed:
             said.append(f"Starts with: {' '.join(query.prefixed)}")
-        return visible("  ".join(said))
+        return spelled("  ".join(said))
 
     def values(self, key: str) -> Sequence[str]:
         return self._values().get(key, ())
@@ -714,7 +719,7 @@ class TorrentsPage(Page):
             self._closest = closest_word(self._query.words, library)
         if self._closest:
             x = frame.write(x + 1, _TOP + 2, "Did you mean", palette.faint)
-            frame.write(x + 1, _TOP + 2, f"{visible(self._closest)}?")
+            frame.write(x + 1, _TOP + 2, f"{spelled(self._closest)}?")
         if self._text or self._view:
             said = "esc shows them all again"
             frame.write(3, _TOP + 4, said, palette.faint)
@@ -784,7 +789,7 @@ class TorrentsPage(Page):
         ink = palette.text if lively or here else palette.soft
         if words:
             ink = palette.soft
-        name = clipped(visible(torrent.name), columns.name)
+        name = clipped(spelled(torrent.name), columns.name)
         frame.write(3, y, name, ink, bold=here)
         for word in words:
             at = name.casefold().find(word)
@@ -815,9 +820,9 @@ class TorrentsPage(Page):
         where = self._owners[key].name
         if where:
             # A name cut short stays off the edge of the screen.
-            where, room = visible(where), room - 1
+            where, room = spelled(where), room - 1
         else:
-            where = visible(torrent.category)
+            where = spelled(torrent.category)
         frame.write(columns.category, y, clipped(where, room), faint)
 
     def _draw_state(
@@ -899,7 +904,7 @@ class TorrentsPage(Page):
         frame.write(
             2,
             y,
-            clipped(visible(torrent.name), room),
+            clipped(spelled(torrent.name), room),
             bold=not self.selected,
         )
         ink = {Mood.WARNING: palette.warning, Mood.ERROR: palette.error}.get(
@@ -912,11 +917,11 @@ class TorrentsPage(Page):
         hosts = reading and reading.hosts.get(torrent.hash)
         where = self._owners[key].name
         facts = [
-            ", ".join(map(visible, hosts or ())),
-            visible(torrent.save_path or ""),
+            ", ".join(map(spelled, hosts or ())),
+            spelled(torrent.save_path or ""),
             f"added {added}" if torrent.added_at else "",
-            f"on {visible(where)}" if where else "",
-            *map(visible, sorted(torrent.tags)),
+            f"on {spelled(where)}" if where else "",
+            *map(spelled, sorted(torrent.tags)),
         ]
         said = clipped("   ".join(filter(None, facts)), room)
         frame.write(2, y + 2, said, palette.faint)
@@ -989,10 +994,10 @@ class TorrentsPage(Page):
             if here:
                 highlight(frame, x + 1, row, _SEARCH_WIDTH - 2)
             ink = palette.text if here else palette.soft
-            said = clipped(visible(one.shown), _SEARCH_WIDTH // 2)
+            said = clipped(spelled(one.shown), _SEARCH_WIDTH // 2)
             frame.write(x + 3, row, said, ink, bold=here)
             ink = palette.soft if here else palette.faint
-            note = clipped(visible(one.note), _SEARCH_WIDTH // 2 - 6)
+            note = clipped(spelled(one.note), _SEARCH_WIDTH // 2 - 6)
             frame.write_right(x + _SEARCH_WIDTH - 3, row, note, ink)
             press = partial(self._complete, one)
             zones.append(Zone(x, row, x + _SEARCH_WIDTH, row + 1, press))

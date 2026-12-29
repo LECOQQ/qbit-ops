@@ -2530,6 +2530,27 @@ def test_an_image_spells_out_only_the_start_of_a_text(
     assert lengths and max(lengths) <= MOST_READ + 1
 
 
+@pytest.mark.parametrize(
+    "keys",
+    [("1",), ("2",), ("2", "enter"), ("3",), ("4",), ("5",)],
+    ids=["overview", "torrents", "detail", "trackers", "space", "history"],
+)
+def test_a_page_spells_out_only_the_start_of_a_text(
+    keys: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _filed("/mnt/films", tags=[_HOSTILE])
+    client.categories[_HOSTILE] = {"savePath": ""}
+    for one in client.torrents:
+        one.update(name=_HOSTILE, category=_HOSTILE, save_path=_HOSTILE)
+    lengths = _spelled_lengths(monkeypatch)
+    shell = shell_on(client)
+
+    _keys(shell, *keys)
+    _read(shell)
+
+    assert lengths and max(lengths) <= MOST_READ + 1
+
+
 def test_a_failure_is_bounded_before_it_is_spelled_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2540,28 +2561,31 @@ def test_a_failure_is_bounded_before_it_is_spelled_out(
     assert lengths and max(lengths) <= MOST_READ + 1
 
 
+_CANVAS = Path(__file__).parents[1] / "src/qbit_ops/tui/canvas"
+
+
+def _spells_unbounded(node: ast.AST) -> bool:
+    """A use of `visible`, by name, by import or as an attribute. The
+    `state.visible` of a listing is another thing."""
+    if isinstance(node, ast.Attribute):
+        owner = node.value
+        listing = isinstance(owner, ast.Attribute) and owner.attr == "state"
+        return node.attr == "visible" and not listing
+    if isinstance(node, ast.alias):
+        return node.name == "visible"
+    return isinstance(node, ast.Name) and node.id == "visible"
+
+
 @pytest.mark.parametrize(
-    "name",
-    [
-        "stage",
-        "windows/add",
-        "windows/backup",
-        "windows/change",
-        "windows/connection",
-        "windows/delete",
-        "windows/labels",
-        "windows/tracker_change",
-        "windows/undo",
-    ],
+    "path",
+    [each for each in _CANVAS.rglob("*.py") if each.name != "frame.py"],
+    ids=lambda path: path.relative_to(_CANVAS).with_suffix("").as_posix(),
 )
-def test_no_window_spells_a_text_out_before_bounding_it(name: str) -> None:
-    canvas = Path(__file__).parents[1] / "src/qbit_ops/tui/canvas"
-    tree = ast.parse((canvas / f"{name}.py").read_text(encoding="utf-8"))
+def test_no_window_spells_a_text_out_before_bounding_it(path: Path) -> None:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
 
     assert not [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Name) and node.id == "visible"
+        node.lineno for node in ast.walk(tree) if _spells_unbounded(node)
     ]
 
 
