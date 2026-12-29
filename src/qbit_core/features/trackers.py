@@ -104,10 +104,11 @@ _BARE_USERINFO_PATTERN = re.compile(
 # A tracker address written without a scheme: a dotted host, a port or a
 # bracketed IPv6 address, then a path. It is masked only if it carries a key.
 # The lookbehind starts a match only at the head of a word, and the word is
-# read once after it, which keeps both linear.
+# read once after it, which keeps both linear. The labels are kept once read
+# (`++`): nothing that may follow them could take one back.
 _SCHEMELESS_HOST_PATTERN = re.compile(
     r"(?<![\w.-])(?:\[[0-9A-Fa-f:.]{2,45}\](?::\d{1,5})?"
-    r"|[\w-]{1,63}(?:\.[\w-]{1,63})+\.?(?::\d{1,5})?"
+    r"|[\w-]{1,63}(?:\.[\w-]{1,63})++\.?(?::\d{1,5})?"
     r"|[\w-]{1,63}:\d{1,5})/"
 )
 # A host with neither dot nor port reads like a folder: it is taken for a
