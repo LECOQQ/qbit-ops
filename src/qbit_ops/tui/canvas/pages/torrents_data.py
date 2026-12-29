@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from difflib import get_close_matches
 from enum import Enum
+from operator import itemgetter
 from typing import NamedTuple
 
 from qbit_core.features.shared_files import FreedEstimate
@@ -222,10 +223,10 @@ def arranged(
     reverse: bool,
     reading: Callable[[TorrentSnapshot], TrackerReading | None],
     instance: Callable[[TorrentSnapshot], str],
-    freed: Mapping[str, int | None] | None = None,
+    freed: Callable[[TorrentSnapshot], int | None],
 ) -> list[TorrentSnapshot]:
-    """`reading` and `instance` say what was read of the trackers of a
-    torrent, and the name of its instance."""
+    """`reading`, `instance` and `freed` say what was read of the trackers
+    of a torrent, the name of its instance and what its delete would free."""
     if order.field == "activity":
 
         def busy(torrent: TorrentSnapshot) -> tuple[int, float, int, str, str]:
@@ -244,12 +245,18 @@ def arranged(
 
         return sorted(torrents, key=where, reverse=reverse)
     rises = order.rises != reverse
+    if order.field == "freed":
+        # Not by hash, which two instances may both hold. Unsized is last.
+        named = sorted(torrents, key=lambda t: (t.name.casefold(), t.hash))
+        sized = [(size, t) for t in named if (size := freed(t)) is not None]
+        sized.sort(key=itemgetter(0), reverse=not rises)
+        unsized = [t for t in named if freed(t) is None]
+        return [t for _, t in sized] + unsized
     return list(
         sort_torrent_snapshots(
             tuple(torrents),
             TorrentSortField(order.field),
             SortDirection.ASCENDING if rises else SortDirection.DESCENDING,
-            freed=freed,
         )
     )
 

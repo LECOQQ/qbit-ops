@@ -1884,3 +1884,90 @@ def test_a_reannounce_asks_each_instance_for_its_own_torrents(
     else:
         assert asked == {"home": home, "attic": [[f"{1:040x}"]]}
         assert "Reannounced 3 torrents of alpha.example" in said
+
+
+@pytest.mark.parametrize("key", ["", "home"], ids=["all", "one"])
+def test_the_sort_window_offers_instance_only_with_all_of_them(
+    key: str,
+) -> None:
+    both = _Together()
+    both.current = key
+    both.press("2", "s")
+    wait(both.shell, 0.6)
+
+    said = screen(both.shell).split("Sort By", 1)[1]
+    listed = re.findall(r"\b(Activity|Name|Instance|Category)  ", said)
+
+    third = ["Instance"] if key == "" else []
+    assert listed[:4] == ["Activity", "Name", *third, "Category"][:4]
+
+
+def _holding(gib: int) -> FakeQbitClient:
+    """One torrent, the same hash wherever it is, which holds `gib`."""
+    size = gib * GIB
+    held = torrent(
+        1,
+        state="stalledUP",
+        size=size,
+        total_size=size,
+        completed=size,
+        content_path="/data/one",
+    )
+    return library_client(torrents=[held])
+
+
+def _by_space_freed() -> _Together:
+    both = _Together(home=_holding(1), attic=_holding(3))
+    both.press("2")
+    page = both.torrents
+    page.sort_by(next(o for o in page.orders if o.field == "freed"))
+    return both
+
+
+def _estimate_read(both: _Together, name: str) -> None:
+    controller = both.controllers[name]
+    controller.apply_estimate(controller.collect_estimate(now=0.0))
+
+
+def _freed_said(both: _Together) -> list[tuple[str, str]]:
+    """The space freed and the instance of each line, in the order listed."""
+    wait(both.shell, 0.2)
+    figure = r"(\d\.0 GiB|unknown|not read yet)\s+[\d.]+\s+\S+\s+(home|attic)\b"
+    return [
+        (found[1], found[2])
+        for line in screen(both.shell).split("\n")[:27]
+        if "example-1.iso" in line
+        and (found := re.search(rf"  {figure}", line.split("Idle")[1]))
+    ]
+
+
+def test_each_torrent_is_sized_by_its_own_instance() -> None:
+    both = _by_space_freed()
+
+    _estimate_read(both, "home")
+    _estimate_read(both, "attic")
+
+    assert _freed_said(both) == [("3.0 GiB", "attic"), ("1.0 GiB", "home")]
+
+
+def test_an_estimate_one_instance_fails_leaves_the_other_its_figure() -> None:
+    both = _by_space_freed()
+    _estimate_read(both, "home")
+
+    both.controllers["attic"].apply_read_failure(
+        "estimate", APIConnectionError("gone")
+    )
+
+    assert _freed_said(both) == [("1.0 GiB", "home"), ("unknown", "attic")]
+
+
+def test_instances_all_silent_before_an_estimate_say_unknown() -> None:
+    both = _Together(home=_holding(1), attic=_holding(3))
+    both.press("2")
+    _lose(both, "attic")
+    wait(both.shell, 0.2)
+    _lose(both, "home")
+    page = both.torrents
+    page.sort_by(next(o for o in page.orders if o.field == "freed"))
+
+    assert _freed_said(both) == [("unknown", "home")]

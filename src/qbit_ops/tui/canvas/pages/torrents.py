@@ -192,8 +192,9 @@ class TorrentsPage(Page):
         #: The readings the states, the views and the order come from, by
         #: the name of their instance.
         self._readings: dict[str, TrackerReading | None] = {}
-        #: What the order by space freed comes from.
-        self._estimate: FreedEstimate | None = None
+        #: What the order by space freed comes from, by the name of the
+        #: instance.
+        self._estimates: dict[str, FreedEstimate | None] = {}
         #: A reading arrived that the list does not follow yet.
         self._stale = False
         #: What an action would touch. A filter hides a selected torrent,
@@ -256,10 +257,12 @@ class TorrentsPage(Page):
             self._readings, self._known = readings, None
             self._suggested = self._closest = None
             self._stale = True
-        estimate = self.stage.state.estimate.current
-        if estimate is not self._estimate:
-            self._estimate = estimate
+        estimates = {member.name: _estimate_of(member) for member in members}
+        if not _same(
+            tuple(estimates.values()), tuple(self._estimates.values())
+        ):
             self._stale = True
+        self._estimates = estimates
         # A tab not shown costs no pass over the library.
         if self._stale and self.shown:
             self._stale = False
@@ -486,13 +489,18 @@ class TorrentsPage(Page):
                 ):
                     keys[id(torrent)] = key
                     found.append(torrent)
+
+        def freed(torrent: TorrentSnapshot) -> int | None:
+            estimate = self._estimates.get(self._owners[keys[id(torrent)]].name)
+            return estimate and estimate.freed.get(torrent.hash.lower())
+
         torrents = arranged(
             found,
             self.order,
             reverse=self.reverse,
             reading=lambda torrent: self._reading(keys[id(torrent)]),
             instance=lambda torrent: self._owners[keys[id(torrent)]].name,
-            freed=self._estimate and self._estimate.freed,
+            freed=freed,
         )
         self._torrents = {keys[id(torrent)]: torrent for torrent in torrents}
         self._listing.show(tuple(self._torrents))
@@ -865,7 +873,7 @@ class TorrentsPage(Page):
                 torrent,
                 self.order.field,
                 datetime.now().astimezone(),
-                self._estimate,
+                self._estimates.get(self._owners[key].name),
             )
             # A figure, or the least it can be, is read: words step back.
             measured = said.removeprefix("≥ ")[:1].isdigit()
@@ -1232,3 +1240,18 @@ class TorrentsPage(Page):
 def _same(these: Sequence[object], those: Sequence[object]) -> bool:
     """The very same readings, in the same order."""
     return len(these) == len(those) and all(map(is_, these, those))
+
+
+#: An estimate which sizes nothing: every line says "unknown".
+_UNSIZED = FreedEstimate({})
+
+
+def _estimate_of(member: together.Member) -> FreedEstimate | None:
+    """What was read of the space `member` would free, `None` while it is
+    still to be read."""
+    reading = member.state.estimate
+    # One of several, which has a name, may never be read: it says so.
+    silent = reading.value is None and not member.answering
+    if member.name and (reading.failure or silent):
+        return _UNSIZED
+    return reading.current
