@@ -1335,6 +1335,22 @@ def test_the_entry_of_a_small_window_of_the_instances_is_pressed() -> None:
     assert "Address" in screen(both.shell, *size)
 
 
+@pytest.mark.parametrize("opened", [_torrents, lambda: _Together().shell])
+def test_a_narrow_statistics_window_holds_its_titles(
+    opened: Callable[[], Shell],
+) -> None:
+    shell = opened()
+    screen(shell, 80, 24)
+    shell.press_key("i")
+    wait(shell, 2)
+
+    said = screen(shell, 80, 24)
+
+    assert "With Deleted Torrents" in said
+    assert "Included" not in said
+    assert "Deleted Torrents Included" in screen(shell, 100, 30)
+
+
 def test_all_together_closes_a_tab_in_a_small_window_too() -> None:
     both = _Together()
     both.shell.press_key("3")

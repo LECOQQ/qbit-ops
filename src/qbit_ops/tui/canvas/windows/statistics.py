@@ -83,6 +83,9 @@ class StatisticsWindow(Window):
                 ("Traffic", _traffic_rows(frame, library, short)),
             ]
             right = [("Categories", _category_rows(snapshots))]
+        # Narrow, the titles only say what sets their figures apart.
+        owned = narrow.owner_named(frame.width)
+        apart = "With Deleted Torrents"
         # The limits, the queue and the load are of one instance.
         instance = None if grouped else self.stage.state.instance_stats
         if grouped:
@@ -90,15 +93,13 @@ class StatisticsWindow(Window):
             if held:
                 column = right if snapshots else left
                 title = "Instances, Deleted Torrents Included"
+                title = title if owned else apart
                 column.append((title, _all_instances_rows(frame, held)))
         if instance is not None:
             column = right if snapshots else left
-            column.append(
-                (
-                    "Instance, Deleted Torrents Included",
-                    _instance_rows(frame, instance),
-                )
-            )
+            title = "Instance, Deleted Torrents Included"
+            title = title if owned else apart
+            column.append((title, _instance_rows(frame, instance)))
             queued = queue_said(self.stage.state, "unknown")
             rows = _setup_rows(frame, instance, queued)
             right.append(("Instance Settings", rows))
