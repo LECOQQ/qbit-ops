@@ -418,12 +418,15 @@ def test_escaping_a_try_under_way_writes_nothing(
 
 
 class _Dripping:
-    """A loopback server that answers every request one byte at a time."""
+    """A loopback server that answers every request one byte at a time. While
+    `complete` is cleared, the last byte of an answer is kept back."""
 
     _ANSWER = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nOk."
 
     def __init__(self) -> None:
         self.asked = threading.Event()
+        self.complete = threading.Event()
+        self.complete.set()
         self.received = bytearray()
         self._over = threading.Event()
         self._listener = socket.create_server(("127.0.0.1", 0))
@@ -443,7 +446,9 @@ class _Dripping:
             while asked := taken.recv(65536):
                 self.received += asked
                 self.asked.set()
-                for byte in self._ANSWER:
+                for at, byte in enumerate(self._ANSWER, 1):
+                    if at == len(self._ANSWER):
+                        self.complete.wait(30)
                     if self._over.wait(0.04):
                         return
                     taken.sendall(bytes([byte]))
@@ -476,8 +481,11 @@ def test_a_server_that_answers_drop_by_drop_is_given_up_on(
 
 
 def test_nothing_more_is_sent_once_the_try_is_escaped(
-    target: Path, dripping: _Dripping
+    target: Path, dripping: _Dripping, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The escape ends the try, not its delay.
+    monkeypatch.setattr(connecting, "TRY_SECONDS", 60.0)
+    dripping.complete.clear()
     later, under_way = _held_work()
     shell, said = _welcome(run=later)
     _fill(shell, dripping.address, PASSWORD)
@@ -488,8 +496,9 @@ def test_nothing_more_is_sent_once_the_try_is_escaped(
 
     shell.press_key("escape")
 
-    worker.join(0.5)
+    worker.join(5)
     assert not worker.is_alive()
+    dripping.complete.set()
     # Long enough for the first answer to end, and a login to follow it.
     time.sleep(2.5)
     assert PASSWORD.encode() not in dripping.received
@@ -498,13 +507,17 @@ def test_nothing_more_is_sent_once_the_try_is_escaped(
 
 class _Slow:
     """A loopback server over TLS that is slow to shake hands, or a proxy
-    that opens the tunnel to it drop by drop."""
+    that opens the tunnel to it drop by drop. While `complete` is cleared,
+    the handshake of a connection that has `reached` it does not start."""
 
     DELAY = 1.0
     _OPENED = b"HTTP/1.1 200 Connection established\r\n\r\n"
 
     def __init__(self, context: ssl.SSLContext, *, proxy: bool) -> None:
         self.received = bytearray()
+        self.reached = threading.Event()
+        self.complete = threading.Event()
+        self.complete.set()
         self.shaken = threading.Event()
         self._context = context
         self._proxy = proxy
@@ -525,11 +538,14 @@ class _Slow:
             if self._proxy:
                 while b"\r\n\r\n" not in taken.recv(65536):
                     pass
+                self.reached.set()
                 for byte in self._OPENED:
                     time.sleep(self.DELAY / len(self._OPENED))
                     taken.sendall(bytes([byte]))
             else:
+                self.reached.set()
                 time.sleep(self.DELAY)
+            self.complete.wait(30)
             with self._context.wrap_socket(taken, server_side=True) as under:
                 self.shaken.set()
                 while asked := under.recv(65536):
@@ -585,13 +601,16 @@ def test_nothing_is_sent_once_the_connection_comes_too_late(
     later, under_way = _held_work()
     shell, said = _welcome(run=later)
     _fill(shell, address, PASSWORD)
+    if ended == "escaped":
+        fake.complete.clear()
     shell.press_key("enter")
     worker = threading.Thread(target=under_way.pop(), daemon=True)
     worker.start()
-    time.sleep(0.3)
 
     if ended == "escaped":
+        assert fake.reached.wait(5)
         shell.press_key("escape")
+        fake.complete.set()
 
     worker.join(3)
     assert not worker.is_alive()
@@ -606,7 +625,9 @@ def test_no_new_connection_is_opened_once_the_try_is_escaped(
 ) -> None:
     # The first question is cut at once; its one retry below the client is
     # held, then cut, after which the other scheme would be tried.
-    mute.holds = [0.0, 1.0]
+    at_once, retry = threading.Event(), threading.Event()
+    at_once.set()
+    mute.holds = [at_once, retry]
     later, under_way = _held_work()
     shell, said = _welcome(run=later)
     _fill(shell, mute.address, PASSWORD)
@@ -620,6 +641,7 @@ def test_no_new_connection_is_opened_once_the_try_is_escaped(
     shell.press_key("escape")
 
     worker.join(3)
+    retry.set()
     time.sleep(2)
     assert len(mute.taken) == 2
     assert not said and not target.exists()
@@ -1968,11 +1990,11 @@ async def test_every_warning_of_a_rename_is_counted(
 class _Mute:
     """A loopback server that takes a connection and never answers, or only
     the first question of a client when `head` is set. With `holds`, a
-    connection is cut that long after its question."""
+    connection is cut after its question, once its event is set."""
 
     def __init__(self) -> None:
         self.head = False
-        self.holds: list[float] = []
+        self.holds: list[threading.Event] = []
         self.taken: list[socket.socket] = []
         self.asked = 0
         self.logins = 0
@@ -1994,7 +2016,7 @@ class _Mute:
             while asked := taken.recv(65536):
                 self.asked += 1
                 if self.holds:
-                    time.sleep(self.holds.pop(0))
+                    self.holds.pop(0).wait(30)
                     taken.shutdown(socket.SHUT_RDWR)
                     return
                 self.logins += asked.count(b"POST /api/v2/auth/login")
@@ -2002,6 +2024,11 @@ class _Mute:
                     taken.sendall(
                         b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
                     )
+
+    def cut(self) -> None:
+        for each in self.taken:
+            with suppress(OSError):
+                each.shutdown(socket.SHUT_RDWR)
 
     def close(self) -> None:
         self._listener.close()
@@ -2151,10 +2178,20 @@ async def test_nothing_of_another_instance_leaves_while_a_try_runs(
     dripping: _Dripping,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(canvas_app, "SIGN_IN_SECONDS", 1.5)
-    monkeypatch.setattr(connecting, "TRY_SECONDS", 4.0)
+    # Neither the other sign-in nor the try ends by itself.
+    monkeypatch.setattr(canvas_app, "SIGN_IN_SECONDS", 60.0)
+    monkeypatch.setattr(connecting, "TRY_SECONDS", 60.0)
     mute.head = True
     app = _beside_a_mute_one(target, server, mute, monkeypatch)
+    held = threading.Event()
+    wait = app._may_send.wait
+
+    def asked_to_wait(timeout: float | None = None) -> bool:
+        if not app._may_send.is_set():
+            held.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(app._may_send, "wait", asked_to_wait)
     async with app.run_test(size=SIZE) as pilot:
         await _until(pilot, lambda: app.instances.value is not None)
         await pilot.press("2", "o")
@@ -2168,10 +2205,13 @@ async def test_nothing_of_another_instance_leaves_while_a_try_runs(
         await pilot.press("enter")
         await _until(pilot, dripping.asked.is_set)
 
-        # Past the answer the other login waits for.
-        await pilot.pause(2.5)
+        # The other sign-in loses its connection: what it would send next
+        # waits for the try to end.
+        mute.cut()
+        await _until(pilot, lambda: held.is_set() or mute.logins > 1)
 
         assert mute.logins == 1
+        await pilot.press("escape")
 
 
 @pytest.mark.parametrize(
