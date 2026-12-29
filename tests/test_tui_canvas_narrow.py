@@ -238,6 +238,7 @@ def test_every_key_history_announces_acts_in_a_small_window(
 #: The keys that open each window of Trackers, Space and History, and whether
 #: it waits for a confirmation.
 WINDOWS = {
+    "sort": ("2 s", False),
     "tracker-menu": ("3 a", False),
     "tracker-remove": ("3 a d down", True),
     "tracker-help": ("3 ?", False),
@@ -258,7 +259,13 @@ WINDOWS = {
 
 def _opened(keys: str) -> Shell:
     page, *rest = keys.split()
-    shell = {"3": _trackers, "4": _space_shell, "5": _history}[page]()
+    pages: dict[str, Callable[[], Shell]] = {
+        "2": _torrents,
+        "3": _trackers,
+        "4": _space_shell,
+        "5": _history,
+    }
+    shell = pages[page]()
     for key in rest:
         shell.press_key(key)
         screen(shell, 80, 24)
@@ -280,6 +287,23 @@ def test_every_window_is_drawn_whole_in_a_small_window(
     assert _whole(shell, *size)
     if confirms:
         assert window.arming is not None and window.arming.whole
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+def test_the_sort_window_of_every_instance_is_whole_in_a_small_window(
+    size: tuple[int, int],
+) -> None:
+    both = _Together()
+    for key in ("2", "s"):
+        both.shell.press_key(key)
+        screen(both.shell, *size)
+        wait(both.shell, 2)
+
+    said = screen(both.shell, *size)
+
+    assert both.shell.stage.window is not None
+    assert "Instance" in said and "Space Freed" in said
+    assert _whole(both.shell, *size)
 
 
 @pytest.mark.parametrize("tab", range(5))
