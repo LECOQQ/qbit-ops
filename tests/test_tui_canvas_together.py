@@ -120,6 +120,17 @@ def _corner_warns(both: _Together) -> bool:
     return frame.rows[0][dot].ink == frame.palette.warning
 
 
+def test_the_overview_says_what_every_instance_sent_today() -> None:
+    both = _Together()
+    _recorded(both, "home", _sent(4, 16))
+    _recorded(both, "attic", _sent(2, 8))
+
+    said = both.press("1")
+
+    assert re.search(r"Sent +6\.0 GiB", said)
+    assert re.search(r"Received +2\.0 GiB", said)
+
+
 def _listed(said: str) -> str:
     """The lines of the list."""
     return "\n".join(said.split("\n")[5:24])
@@ -134,7 +145,7 @@ def test_the_overview_sums_every_instance() -> None:
     said = screen(both.shell)
 
     assert re.search(r"Seeding +4 of 7", said)
-    assert re.search(r"Sent +5\.5 TiB", said)
+    assert re.search(r"Sent +–\n", said)
     assert re.search(r"home +931\.3 GiB free", said)
     assert re.search(r"attic +931\.3 GiB free", said)
     adds = [

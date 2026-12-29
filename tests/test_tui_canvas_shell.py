@@ -726,12 +726,14 @@ def test_nobody_seeds_is_said_only_when_it_is_known(
     assert alone in screen(shell_on(client))
 
 
-def test_the_ratio_is_that_of_the_two_figures_above_it() -> None:
+def test_the_ratio_counts_every_day_and_the_figures_today() -> None:
     controller = shell_on(library_client()).stage.controller
 
     data = read_overview(controller.state, controller.library)
 
-    assert data.ratio == data.sent_bytes / data.received_bytes == 3
+    assert data.ratio == 3
+    # Nothing is recorded for today: unknown, not the total.
+    assert data.sent_bytes is data.received_bytes is None
 
 
 def test_an_empty_library_is_not_one_nobody_read() -> None:

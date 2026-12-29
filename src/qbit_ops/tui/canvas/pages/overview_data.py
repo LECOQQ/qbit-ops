@@ -8,6 +8,7 @@ from enum import Enum
 from functools import lru_cache
 from typing import NamedTuple
 
+from qbit_core.features.history import RecordedHistory
 from qbit_core.features.peers import (
     PeerGroup,
     PeerTraffic,
@@ -19,6 +20,10 @@ from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, plural, short_rate
 from qbit_ops.tui.canvas.frame import clipped, width_of
+from qbit_ops.tui.canvas.pages.history_data import (
+    local_today,
+    today_together,
+)
 from qbit_ops.tui.canvas.pages.torrents_data import seconds_left, seeds_of
 from qbit_ops.tui.canvas.together import key
 from qbit_ops.tui.data import TrackerReading
@@ -79,13 +84,13 @@ class Disk:
 
 @dataclass(frozen=True)
 class OverviewData:
-    """`sent_bytes`, `received_bytes` and `ratio` count from the first day
-    of the instance."""
+    """`sent_bytes` and `received_bytes` are of today, `None` when nothing
+    of it is known; `ratio` counts from the first day of the instance."""
 
     seeding: int = 0
     torrents: int = 0
-    sent_bytes: int = 0
-    received_bytes: int = 0
+    sent_bytes: int | None = None
+    received_bytes: int | None = None
     ratio: float | None = None
     limited: bool = False
     attention: tuple[Attention, ...] = ()
@@ -130,6 +135,14 @@ def read_together(sources: Sequence[Source]) -> OverviewData:
 
 def _summed(read: list[tuple[Source, InstanceStats]]) -> OverviewData:
     """What one instance and several say alike."""
+    # Today, from the history each recorded, as the instances window has it.
+    histories = [
+        source.state.history.value or RecordedHistory()
+        for source, _ in read
+        if source.state.history.value is not None
+        or source.state.history.failure is not None
+    ]
+    today = today_together(histories, len(read) - len(histories), local_today())
     return OverviewData(
         seeding=sum(
             _is_seeding(torrent)
@@ -137,10 +150,8 @@ def _summed(read: list[tuple[Source, InstanceStats]]) -> OverviewData:
             for torrent in source.library
         ),
         torrents=sum(len(source.library) for source, _ in read),
-        sent_bytes=sum(stats.all_time_uploaded_bytes for _, stats in read),
-        received_bytes=sum(
-            stats.all_time_downloaded_bytes for _, stats in read
-        ),
+        sent_bytes=today.sent,
+        received_bytes=today.received,
         limited=all(stats.alternative_limits_enabled for _, stats in read),
         attention=_attention(read),
         arrivals=_arrivals(read),
