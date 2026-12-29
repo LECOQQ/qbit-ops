@@ -11,10 +11,11 @@ import qbittorrentapi
 
 from qbit_core.features.history import RecordedHistory
 from qbit_ops import changes_store
-from qbit_ops.tui.canvas.colours import Colour
+from qbit_ops.tui.canvas.frame import Cell
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.stage import MOVING
 from qbit_ops.tui.canvas.windows.change import UNCONFIRMED, ChangeSheet
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
@@ -1321,11 +1322,11 @@ def test_a_window_announces_the_keys_that_act_and_no_other(keys: str) -> None:
 # -- the page under a window -------------------------------------------------
 
 
-def _list_lines(shell: Shell) -> dict[str, tuple[Colour, str]]:
-    """By torrent name: the ink of the name, and the whole line of the list."""
+def _list_lines(shell: Shell) -> dict[str, tuple[Cell, str]]:
+    """By torrent name: the first cell of the name, and the whole line."""
     frame = shell.draw(120, 36)
     return {
-        line[3:].split()[0]: (frame.rows[row][3].ink, line)
+        line[3:].split()[0]: (frame.rows[row][3], line)
         for row, line in enumerate(frame.text().split("\n"))
         if line[3:].startswith("example-")
     }
@@ -1353,7 +1354,27 @@ def test_the_torrents_aimed_at_stay_bright_under_the_window(keys: str) -> None:
 
     assert len(before) == 20
     aimed = [name for name in before if name != "example-5.iso"]
-    assert [after[n][0] for n in aimed] == [before[n][0] for n in aimed]
-    assert after["example-5.iso"][0] != before["example-5.iso"][0]
+    assert [after[n][0].ink for n in aimed] == [before[n][0].ink for n in aimed]
+    assert after["example-5.iso"][0].ink != before["example-5.iso"][0].ink
     # The window is drawn over the lines it keeps bright.
     assert any(after[n][1] != before[n][1] for n in aimed)
+
+
+@pytest.mark.parametrize("calm", [False, True])
+def test_the_lines_just_changed_flash_for_a_moment(
+    shell: Shell, client: FakeQbitClient, calm: bool
+) -> None:
+    shell.stage.calm = calm
+    _aim(shell, 1, 2, 3)  # the first is already paused
+
+    _keys(shell, "a", "p", "enter")
+    lit = _list_lines(shell)
+    moving = _page(shell).pace() == MOVING
+    wait(shell, 1.5)
+    gone = _list_lines(shell)
+
+    assert _sent(client) == [("torrents_pause", [_hash(2), _hash(3)])]
+    flashed = {n for n in gone if lit[n][0].paper != gone[n][0].paper}
+    assert flashed == (set() if calm else {"example-2.iso", "example-3.iso"})
+    assert moving is not calm
+    assert _page(shell).pace() != MOVING
