@@ -13,6 +13,7 @@ from qbit_core.features.status import InstanceStats
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.connecting import current_connection
+from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.chrome import LOST, Hint, Zone, health
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, time_left
@@ -98,14 +99,16 @@ def _write_figures(
     total: int | None,
     now: tuple[int, int] | None,
     here: bool,
+    row: narrow.InstanceRow,
 ) -> None:
     """How many torrents and both rates, at the end of a row."""
     palette = frame.palette
     if total is not None:
-        word = "torrent" if total == 1 else "torrents"
-        frame.write(end - 35, y, word, palette.faint)
+        if row.word:
+            word = "torrent" if total == 1 else "torrents"
+            frame.write(end - row.count + 1, y, word, palette.faint)
         ink = palette.soft if here else palette.faint
-        frame.write_right(end - 36, y, counted(total), ink)
+        frame.write_right(end - row.count, y, counted(total), ink)
     if now is not None:
         _write_rates(frame, end, y, now, 13, 9)
 
@@ -367,11 +370,14 @@ class InstancesWindow(_Listing):
         palette = frame.palette
         self.title(frame, x, y, width, "Instances")
         rows, under = self.stage.instances(), self._cursor()
-        shown = max(1, min(len(rows), frame.height - _AROUND_THE_ROWS))
+        # A short window puts the entry in the box of the instances.
+        merged = narrow.short(frame.height)
+        around = _AROUND_THE_ROWS - 2 * merged
+        shown = max(1, min(len(rows), frame.height - around))
         at = next((n for n, each in enumerate(rows) if each.name == under), 0)
         top = max(0, min(at - shown + 1, len(rows) - shown))
         inner, end = width - 4, x + width - 5
-        draw_box(frame, x + 2, y + 1, inner, shown, palette.line)
+        draw_box(frame, x + 2, y + 1, inner, shown + merged, palette.line)
         if not rows:
             frame.write(x + 5, y + 2, "Reading…", palette.faint)
         for line, each in enumerate(rows[top : top + shown], start=y + 2):
@@ -384,23 +390,27 @@ class InstancesWindow(_Listing):
                 self._draw_row(frame, x + 5, line, end, each, here)
             press = partial(self._show, each.name)
             self.zones.append(Zone(x + 2, line, x + width - 2, line + 1, press))
-        line = y + shown + 3
-        draw_box(frame, x + 2, line, inner, 1, palette.line)
+        if merged:
+            entry, above, below = y + shown + 2, 0, 1
+        else:
+            draw_box(frame, x + 2, y + shown + 3, inner, 1, palette.line)
+            entry, above, below = y + shown + 4, 1, 2
         here = under == _ENTRY
         if here:
-            highlight(frame, x + 3, line + 1, inner - 2)
-        frame.write(x + 5, line + 1, "Add an Instance…", bold=here)
+            highlight(frame, x + 3, entry, inner - 2)
+        frame.write(x + 5, entry, "Add an Instance…", bold=here)
         ink = palette.text if here else palette.faint
-        frame.write_right(end, line + 1, "+", ink)
+        frame.write_right(end, entry, "+", ink)
         add = partial(self._connect, None)
-        self.zones.append(Zone(x + 2, line, x + width - 2, line + 3, add))
+        zone = Zone(x + 2, entry - above, x + width - 2, entry + below, add)
+        self.zones.append(zone)
         chosen = next((each for each in rows if each.name == under), None)
         if chosen is not None and chosen.name == TOGETHER:
-            self._draw_sums(frame, x, line + 3, width)
+            self._draw_sums(frame, x, entry + 2, width)
         elif chosen is not None:
-            self._draw_details(frame, x, line + 3, width, chosen)
+            self._draw_details(frame, x, entry + 2, width, chosen)
         # As tall on the entry as on an instance, so that nothing jumps.
-        return line + _DETAILS + 7
+        return entry + _DETAILS + 6
 
     def _draw_row(
         self,
@@ -416,9 +426,12 @@ class InstancesWindow(_Listing):
             frame.write(x, y, "✓", bold=True)
         lit = here or each.current
         ink = palette.text if lit else palette.soft
-        frame.write(x + 3, y, clipped(spelled(each.name), 14), ink, bold=here)
+        row = narrow.instance_row(end - x)
+        name = clipped(spelled(each.name), row.name)
+        frame.write(x + 3, y, name, ink, bold=here)
         quiet = palette.soft if here else palette.faint
-        frame.write(x + 18, y, clipped(spelled(each.host), end - x - 58), quiet)
+        host = clipped(spelled(each.host), end - x - row.host - row.after)
+        frame.write(x + row.host, y, host, quiet)
         state = each.state
         if state is None or state.connection is ConnectionState.CONNECTING:
             return
@@ -432,7 +445,7 @@ class InstancesWindow(_Listing):
             frame.write(start - 2, y, "×", palette.error, bold=True)
             return
         total, now = state.total_torrents, rates(state)
-        _write_figures(frame, end, y, total, now, here)
+        _write_figures(frame, end, y, total, now, here, row)
 
     def _draw_everyone(
         self,
@@ -453,7 +466,8 @@ class InstancesWindow(_Listing):
         rows = self.stage.instances()
         heard = _answering(rows)
         said = f"{len(heard)} of {len(_configured(rows))} answering"
-        frame.write(x + 18, y, said, palette.faint)
+        row = narrow.instance_row(end - x)
+        frame.write(x + row.host, y, said, palette.faint)
         states = [other.state for other in heard if other.state is not None]
         totals = [s.total_torrents for s in states]
         known = [total for total in totals if total is not None]
@@ -469,6 +483,7 @@ class InstancesWindow(_Listing):
                 else None
             ),
             here,
+            row,
         )
 
     def _draw_sums(self, frame: Frame, x: int, y: int, width: int) -> None:
@@ -511,7 +526,7 @@ class InstancesWindow(_Listing):
             y,
             width - 6 - half,
             settings,
-            _settings(state),
+            _settings(state, narrow.version_named(width)),
         )
         told = self._said
         if told is not None and told.name == each.name:
@@ -777,10 +792,15 @@ def _since_it_started(frame: Frame, state: TuiState) -> list[Value]:
     return [*rows, Value("Wasted", said)]
 
 
-def _settings(state: TuiState) -> list[Value | Switch]:
+def _settings(state: TuiState, named: bool) -> list[Value | Switch]:
+    """`named` labels the version with the name of the program, which the
+    value then leaves out."""
     stats, status = state.instance_stats, state.status
     version = None if status is None else status.qbittorrent_version
-    said = f"qBittorrent {spelled(version)}" if version else _NOTHING
+    label, said = ("qBittorrent" if named else "Version"), _NOTHING
+    if version:
+        said = spelled(version)
+        said = said if named else f"qBittorrent {said}"
     if stats is None:
         labels = (
             "Alternative Limits",
@@ -791,7 +811,7 @@ def _settings(state: TuiState) -> list[Value | Switch]:
         )
         return [
             *(Value(label, _NOTHING) for label in labels),
-            Value("Version", said),
+            Value(label, said),
         ]
     free = stats.free_space_bytes
     return [
@@ -800,7 +820,7 @@ def _settings(state: TuiState) -> list[Value | Switch]:
         Value("Download Limit", _limit(stats.download_rate_limit)),
         Value("Queueing", queue_said(state, _NOTHING)),
         Value("Free Space", "unknown" if free is None else format_bytes(free)),
-        Value("Version", said),
+        Value(label, said),
     ]
 
 

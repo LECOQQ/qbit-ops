@@ -1272,3 +1272,67 @@ def test_every_key_torrents_announces_acts_in_a_small_window(
             shell.press_key(key)
             wait(shell, 1)
             assert shell.finished or before != screen(shell, *size), key
+
+
+def _instances(names: tuple[str, ...], size: tuple[int, int]) -> _Together:
+    both = _Together(**{name: library_client() for name in names})
+    both.shell.press_key("o")
+    both.shell.press_key("o")
+    wait(both.shell, 1)
+    screen(both.shell, *size)
+    return both
+
+
+def test_a_small_window_of_the_instances_keeps_each_row_apart() -> None:
+    size = (80, 24)
+    said = screen(_instances(("home", "attic"), size).shell, *size)
+
+    rows = [line.split("│")[2].split() for line in said.split("\n")[4:8]]
+    assert rows[0] == "✓ All Together 2 of 2 answering 10".split()
+    assert rows[1] == ["home", "127.0.0.1:1", "5"]
+    assert rows[2] == ["attic", "127.0.0.1:1", "5"]
+    # The entry stands in the box of the instances.
+    assert rows[3] == "Add an Instance… +".split()
+
+
+def test_a_small_window_of_the_instances_lists_five_of_them() -> None:
+    names = ("home", "attic", "cellar", "spare", "last")
+    size = (80, 24)
+    said = screen(_instances(names, size).shell, *size)
+
+    assert all(f" {name} " in said for name in names)
+
+
+def test_a_small_window_of_the_instances_names_qbittorrent_once() -> None:
+    size = (80, 24)
+    both = _instances(("home", "attic"), size)
+    both.shell.press_key("down")
+    wait(both.shell, 1)
+
+    said = screen(both.shell, *size)
+
+    assert "Version" not in said
+    assert said.count("qBittorrent") == 1
+    assert "Version" in screen(both.shell, 100, 30)
+
+
+def test_the_entry_of_a_small_window_of_the_instances_is_pressed() -> None:
+    size = (80, 24)
+    both = _instances(("home", "attic"), size)
+    lines = screen(both.shell, *size).split("\n")
+    row = next(n for n, line in enumerate(lines) if "Add an" in line)
+
+    both.shell.press(lines[row].index("Add an"), row)
+    wait(both.shell, 1)
+
+    assert "Address" in screen(both.shell, *size)
+
+
+def test_all_together_closes_a_tab_in_a_small_window_too() -> None:
+    both = _Together()
+    both.shell.press_key("3")
+    wait(both.shell, 1)
+
+    said = screen(both.shell, 80, 24)
+
+    assert "Trackers shows one instance at a time." in said
