@@ -32,6 +32,7 @@ from qbit_core.features.undo import is_recordable_tracker
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
@@ -575,11 +576,19 @@ class _KeyField(TextField):
     def draw(
         self, frame: Frame, x: int, y: int, width: int, *, here: bool
     ) -> None:
-        needed = self._needed()
-        self.placeholder = "" if needed else "not needed"
-        super().draw(frame, x, y, width, here=here)
-        if not needed:
-            frame.write(x, y, self.label, frame.palette.faint, bold=here)
+        if self._needed():
+            super().draw(frame, x, y, width, here=here)
+            return
+        # Nothing to type: the whole line is written as an entry turned off.
+        palette, end = frame.palette, x + width - 1
+        label = palette.text if here else palette.soft
+        ground = palette.background
+        frame.write(x, y, self.label, mix(label, ground, 0.45), bold=here)
+        frame.write_right(
+            end, y, "not needed", mix(palette.faint, ground, 0.45)
+        )
+        if here:
+            frame.write(end, y, "▏", mix(palette.text, ground, 0.45))
 
     def press_key(self, key: str) -> None:
         if self._needed():

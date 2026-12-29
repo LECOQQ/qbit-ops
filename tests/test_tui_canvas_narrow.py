@@ -11,6 +11,7 @@ import qbittorrentapi
 
 from qbit_ops import __version__
 from qbit_ops.tui.canvas import narrow
+from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.shell import ALWAYS, Shell
 from qbit_ops.tui.canvas.windows.backup import RestoreWindow
@@ -975,24 +976,39 @@ def test_a_count_of_torrents_agrees_with_what_they_do(
     assert said in screen(shell, 80, 24)
 
 
-def test_a_passkey_nobody_asks_for_is_named_in_faint_ink() -> None:
-    shell = _trackers("r")
+@pytest.mark.parametrize("keys", [("r",), ("a", "s")])
+@pytest.mark.parametrize("size", [(80, 24), (120, 36)])
+def test_a_passkey_nobody_asks_for_is_written_in_off_ink(
+    size: tuple[int, int], keys: tuple[str, ...]
+) -> None:
+    shell = _trackers()
+    screen(shell, *size)
+    for key in keys:
+        shell.press_key(key)
     palette = shell.stage.palette
 
-    def ink() -> object:
-        frame = shell.draw(80, 24)
+    def inks() -> tuple[object, object]:
+        frame = shell.draw(*size)
         for row, line in zip(frame.rows, frame.text().split("\n"), strict=True):
             if "│  Passkey" in line:
-                return row[line.index("│  Passkey") + 3].ink
+                value = line.find("not needed")
+                return (
+                    row[line.index("│  Passkey") + 3].ink,
+                    row[value].ink if value >= 0 else None,
+                )
         raise AssertionError("no passkey field")
 
-    assert ink() == palette.faint
+    off = (
+        mix(palette.soft, palette.background, 0.45),
+        mix(palette.faint, palette.background, 0.45),
+    )
+    assert inks() == off
     shell.press_key("down")
-    assert ink() == palette.faint
+    assert inks()[1] == off[1]
     shell.press_key("up")
     shell.paste("https://new.example/announce/{passkey}")
 
-    assert ink() == palette.soft
+    assert inks() == (palette.soft, None)
 
 
 @pytest.mark.parametrize("size", SMALL[:2])
