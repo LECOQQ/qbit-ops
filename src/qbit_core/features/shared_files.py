@@ -636,11 +636,13 @@ def _estimate(
 class _LentFileReads:
     """The file lists `judge_delete_files` reads, each lent the client for
     itself alone. Once one gets no answer or is refused, or once `lend`
-    raises, no other is sent: `stopped` says why."""
+    raises, no other is sent: `stopped` says why, and `unlent` is what
+    `lend` raised."""
 
     def __init__(self, lend: Callable[[], AbstractContextManager[Any]]) -> None:
         self._lend = lend
         self.stopped: Exception | None = None
+        self.unlent: Exception | None = None
 
     def torrents_files(self, torrent_hash: str) -> list[Any]:
         if self.stopped is not None:
@@ -655,7 +657,7 @@ class _LentFileReads:
                     )
         except Exception as error:
             if not lent:
-                self.stopped = error
+                self.stopped = self.unlent = error
                 raise
             # Sent once, a 5xx or a cut connection comes wrapped.
             cause = error.__cause__
@@ -678,7 +680,8 @@ FileLists = dict[str, tuple[object, list[Any] | None, float]]
 class _KeptFileReads:
     """The reads of `files`, each answer kept in `kept` and asked again once
     the content path or the total size of its torrent changed, or once the
-    answer is `keep_for` old: a file renamed changes neither."""
+    answer is `keep_for` old: a file renamed changes neither. Once `files`
+    stopped, an old answer stands."""
 
     def __init__(
         self,
@@ -702,11 +705,18 @@ class _KeptFileReads:
     def torrents_files(self, torrent_hash: str) -> list[Any]:
         asked = self._asked[torrent_hash]
         held = self._kept.get(torrent_hash)
-        if held is None or held[0] != asked or held[2] <= self._now:
+        if (
+            held is None
+            or held[0] != asked
+            or (held[2] <= self._now and self._files.stopped is None)
+        ):
+            sent = self._files.stopped is None
             try:
                 listed = self._files.torrents_files(torrent_hash)
             except Exception:
-                if self._files.stopped is None:
+                # Kept even without an answer: the next listing asks the
+                # others first.
+                if sent and self._files.unlent is None:
                     self._keep(torrent_hash, asked, None)
                 raise
             held = self._keep(torrent_hash, asked, listed)
@@ -737,7 +747,9 @@ def estimate_freed_bytes_lent(
     """`estimate_freed_bytes` of a listing already held, for a caller which
     asks again at each listing: `kept` spares each file list read less than
     `keep_for` seconds before `now`, a monotonic time, and each other is lent
-    a client as in `judge_delete_files_lent`."""
+    a client as in `judge_delete_files_lent`. A list which fails leaves
+    unknown its torrent and those it decides: only what `lend` raised is
+    raised."""
     listed = list(library)
     files = _LentFileReads(lend)
     reads = _KeptFileReads(files, listed, kept, now, keep_for)
@@ -745,8 +757,8 @@ def estimate_freed_bytes_lent(
         cast(QbitTorrentContentReader, reads),
         [_entry(item) for item in listed],
     )
-    if files.stopped is not None:
-        raise files.stopped
+    if files.unlent is not None:
+        raise files.unlent
     return estimate
 
 

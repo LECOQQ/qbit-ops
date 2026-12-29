@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from qbittorrentapi import NotFound404Error
+from qbittorrentapi import (
+    APIConnectionError,
+    APIError,
+    Forbidden403Error,
+    HTTP5XXError,
+    HTTP500Error,
+    HTTPError,
+    NotFound404Error,
+)
 from typer.testing import CliRunner
 
 from qbit_core.features import shared_files
@@ -1214,6 +1222,81 @@ def test_a_lent_estimate_does_not_ask_again_for_a_list_refused() -> None:
 
     assert estimate.freed[A] is None
     assert asked == [A]
+
+
+def _answered(kind: type[HTTPError], status: int) -> HTTPError:
+    error = kind()
+    error.http_status_code = status
+    return error
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        APIConnectionError(),
+        TimeoutError(),
+        _answered(HTTP5XXError, 502),
+        _answered(HTTP500Error, 500),
+        APIError(),
+        _answered(Forbidden403Error, 403),
+    ],
+    ids=["cut", "timeout", "gateway", "server", "unreadable", "refused"],
+)
+def test_a_list_which_fails_leaves_the_other_figures(
+    failure: Exception,
+) -> None:
+    client = _client(
+        [_loose(A), _loose(B), _torrent(C, "/other/film", save_path="/other")]
+    )
+
+    def failed(torrent_hash: str) -> list[dict[str, Any]]:
+        raise failure
+
+    client.torrents_files = failed
+
+    assert _lent(client, {}).freed == {A: None, B: None, C: 1000}
+
+
+def test_an_instance_which_answers_no_list_is_asked_one_a_listing() -> None:
+    client = _client([_loose(A), _loose(B), _loose(C)])
+    asked: list[str] = []
+
+    def silent(torrent_hash: str) -> list[dict[str, Any]]:
+        asked.append(torrent_hash)
+        raise APIConnectionError
+
+    client.torrents_files = silent
+    kept: dict[str, Any] = {}
+
+    for listing in range(1, 4):
+        assert set(_lent(client, kept).freed.values()) == {None}
+        assert len(asked) == listing
+    _lent(client, kept)
+
+    assert asked == [A, B, C]
+
+
+def test_an_old_list_keeps_its_figure_once_another_stops_the_reads() -> None:
+    d = "d" * 40
+    client = _client(
+        [_loose(A, "/one"), _loose(B, "/one")]
+        + [_loose(C, "/two"), _loose(d, "/two")]
+    )
+    client.files_by_hash.update(
+        {one: [f"{one[0]}.nfo"] for one in (A, B, C, d)}
+    )
+    kept: dict[str, Any] = {}
+    assert _lent(client, kept).freed == {A: 1000, B: 1000, C: 1000, d: 1000}
+
+    def silent(torrent_hash: str) -> list[dict[str, Any]]:
+        raise APIConnectionError
+
+    client.torrents_files = silent
+
+    # The list of A is the one asked again: it decides A and its neighbour.
+    estimate = _lent(client, kept, 240.0)
+
+    assert estimate.freed == {A: None, B: None, C: 1000, d: 1000}
 
 
 def test_file_lists_read_together_are_not_all_asked_again_at_once() -> None:

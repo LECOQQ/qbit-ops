@@ -499,6 +499,34 @@ async def test_an_estimate_back_after_leaving_the_order_is_dropped() -> None:
         assert app.controller.state.estimate.value is None
 
 
+async def test_one_list_without_an_answer_keeps_the_other_figures() -> None:
+    alone = torrent(
+        3, save_path="/other", content_path="/other/film", completed=4096
+    )
+    client = library_client(
+        torrents=[_loose(1, "/data"), _loose(2, "/data"), alone]
+    )
+    files, silent = client.torrents_files, client.torrents[0]["hash"]
+
+    def no_answer(torrent_hash: str) -> list[dict[str, Any]]:
+        if torrent_hash == silent:
+            raise APIConnectionError("cut")
+        return files(torrent_hash)
+
+    client.torrents_files = no_answer  # type: ignore[method-assign]
+    app = _app(client, refresh_interval=0.05)
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _sorted_by_freed(pilot, app)
+        await _until(pilot, lambda: "unknown" in _screen(app))
+        await _refreshes(pilot, client)
+
+        assert "not read yet" not in _screen(app)
+        estimate = app.controller.state.estimate.current
+        assert estimate is not None
+        assert estimate.freed[alone["hash"]] == 4096
+
+
 async def test_peers_that_cannot_be_read_stop_nothing() -> None:
     client = library_client()
     app = _app(client, refresh_interval=0.05)
