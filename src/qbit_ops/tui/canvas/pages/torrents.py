@@ -7,6 +7,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
+from operator import is_
 from typing import Any
 
 from qbit_core.features.shared_files import FreedEstimate
@@ -15,6 +16,7 @@ from qbit_core.features.trackers import normalize_tracker_host
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.query import Query, parse_query
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, mix, stepped
 from qbit_ops.tui.canvas.figures import counted, rounded, short_time_left
@@ -32,6 +34,7 @@ from qbit_ops.tui.canvas.listing import (
 from qbit_ops.tui.canvas.pages.torrent_details import Detail, draw_detail
 from qbit_ops.tui.canvas.pages.torrents_data import (
     ORDERS,
+    TOGETHER_ORDERS,
     VIEWS,
     Condition,
     Mood,
@@ -154,13 +157,18 @@ class TorrentsPage(Page):
         self.typing = False
         self.order, self.reverse = ORDERS[0], False
         self._view = 0
-        self._status: StatusSnapshot | None = None
+        #: The instances on screen, and what each had listed when last seen.
+        self._members: list[together.Member] = []
+        self._statuses: tuple[StatusSnapshot | None, ...] = ()
         self._listing = Listing()
         self._menu_left = _Columns.of(120).name + 6
+        # A torrent is named by `together.key`: its hash, and its instance
+        # when several are on screen.
         self._torrents: dict[str, TorrentSnapshot] = {}
         self._views: dict[str, tuple[bool, ...]] = {}
         self._counts = [0] * len(VIEWS)
-        self._trails = Trails()
+        self._trails: dict[str, Trails] = {}
+        self._recorded: dict[str, StatusSnapshot] = {}
         #: The torrent last read again, and when: its line flashes.
         self._reread: tuple[frozenset[str], float] = (frozenset(), 0.0)
         self._text = ""
@@ -175,8 +183,9 @@ class TorrentsPage(Page):
         self._known: Mapping[str, tuple[str, ...]] | None = None
         self._suggested: tuple[Suggestion, ...] | None = None
         self._closest: str | None = None
-        #: The reading the states, the views and the order come from.
-        self._trackers: TrackerReading | None = None
+        #: The readings the states, the views and the order come from, by
+        #: the name of their instance.
+        self._readings: dict[str, TrackerReading | None] = {}
         #: What the order by space freed comes from.
         self._estimate: FreedEstimate | None = None
         #: A reading arrived that the list does not follow yet.
@@ -188,15 +197,29 @@ class TorrentsPage(Page):
         self._sized_of: frozenset[str] = frozenset()
         self._sized: tuple[str, ...] = ()
         self._library: dict[str, TorrentSnapshot] = {}
-        self._listed_of = 0
-        self._selected_of: tuple[int, int] | None = None
+        self._owners: dict[str, together.Member] = {}
+        self._listed_of: tuple[int, ...] = ()
+        self._selected_of: tuple[tuple[int, ...], ...] | None = None
         #: The detail of the torrent under the cursor is on the right.
         self.opened = False
         self._detail: Detail | None = None
 
+    @property
+    def orders(self) -> tuple[Order, ...]:
+        """Every order the list knows, as it stands."""
+        return TOGETHER_ORDERS if self._grouped else ORDERS
+
+    @property
+    def _grouped(self) -> bool:
+        """Whether the list is of every instance."""
+        return together.shown(self.stage)
+
     def carry(self, previous: Page) -> None:
         assert isinstance(previous, TorrentsPage)
         self.order, self.reverse = previous.order, previous.reverse
+        if self.order not in self.orders:
+            # One instance alone has no order by instance.
+            self.order = next(o for o in ORDERS if o.field == "category")
         self._view, self._text = previous._view, previous._text
         # The search is held by the controller, which is another one.
         self._search_at = self.stage.now
@@ -204,18 +227,20 @@ class TorrentsPage(Page):
     # -- the list ------------------------------------------------------------
 
     def advance(self, dt: float) -> None:
-        status = self.stage.state.status
-        new = status is not None and status is not self._status
+        self._members = members = together.members(self.stage)
+        statuses = tuple(member.state.status for member in members)
+        new = any(statuses) and not _same(statuses, self._statuses)
         self._keep_to_one_instance(new)
         if new:
-            self._status = status
-            library = self.stage.controller.library
-            self._library = {one.hash: one for one in library}
-            self._forget_gone()
-            self._trails.record(library)
-        trackers = self.stage.state.trackers.current
-        if new or trackers is not self._trackers:
-            self._trackers, self._known = trackers, None
+            self._statuses = statuses
+            self._gather()
+        readings = {
+            member.name: member.state.trackers.current for member in members
+        }
+        if new or not _same(
+            tuple(readings.values()), tuple(self._readings.values())
+        ):
+            self._readings, self._known = readings, None
             self._suggested = self._closest = None
             self._stale = True
         estimate = self.stage.state.estimate.current
@@ -228,7 +253,7 @@ class TorrentsPage(Page):
             self._sort_into_views()
             if self._query.filters:
                 self._match()
-            if self._status is not None:
+            if any(self._statuses):
                 self._arrange()
         if self.shown and self.stage.now >= self._search_at:
             self._search_at = float("inf")
@@ -241,9 +266,40 @@ class TorrentsPage(Page):
     def wants_estimate(self) -> bool:
         return self.order.field == "freed"
 
+    def _gather(self) -> None:
+        """One list of the torrents of every instance on screen, and one
+        more reading of the rates of those which listed again."""
+        library, owners = {}, {}
+        words = " ".join(self._query.words)
+        for member in self._members:
+            listed = member.controller.library
+            for torrent in listed:
+                key = together.key(member.name, torrent.hash)
+                library[key], owners[key] = torrent, member
+            status = member.state.status
+            recorded = self._recorded.get(member.name)
+            if status is not None and status is not recorded:
+                self._recorded[member.name] = status
+                self._trails.setdefault(member.name, Trails()).record(listed)
+            # One which just joined holds the search of the others.
+            if member.name and member.state.search != words:
+                member.controller.set_search(words)
+        self._library, self._owners = library, owners
+        self._forget_gone()
+
+    def _reading(self, key: str) -> TrackerReading | None:
+        return self._readings.get(self._owners[key].name)
+
+    def _trail(self, key: str) -> Sequence[tuple[float, float]]:
+        trails = self._trails.get(self._owners[key].name)
+        return () if trails is None else trails.of(self._library[key].hash)
+
+    def _unread_trackers(self) -> bool:
+        return all(reading is None for reading in self._readings.values())
+
     def _sort_into_views(self) -> None:
         self._views = {
-            key: views_of(one, self._trackers)
+            key: views_of(one, self._reading(key))
             for key, one in self._library.items()
         }
         self._counts = [
@@ -254,7 +310,8 @@ class TorrentsPage(Page):
     def _apply(self) -> None:
         """Words go to the search of the state, filters are kept here."""
         self._match()
-        self.stage.controller.set_search(" ".join(self._query.words))
+        for member in self._members:
+            member.controller.set_search(" ".join(self._query.words))
         self._suggested = self._closest = None
 
     def _match(self) -> None:
@@ -262,15 +319,19 @@ class TorrentsPage(Page):
         need nothing: a refresh searches them again by itself."""
         query = self._parse(self._text.strip())
         self._query = query
-        self._matching = (
-            self.stage.controller.torrents_matching(query)
-            if query.filters
-            else None
-        )
-        reading = self.stage.state.trackers.current
+        self._matching = None
+        if query.filters:
+            self._matching = frozenset(
+                together.key(member.name, torrent_hash)
+                for member in self._members
+                for torrent_hash in member.controller.torrents_matching(query)
+            )
         self._unread = 0
-        if query.needs_trackers and reading is not None:
-            self._unread = len(self._library.keys() - reading.active.keys())
+        if query.needs_trackers:
+            for key, torrent in self._library.items():
+                reading = self._reading(key)
+                if reading is not None:
+                    self._unread += torrent.hash not in reading.active
 
     def _parse(self, text: str) -> Query:
         return parse_query(
@@ -282,19 +343,32 @@ class TorrentsPage(Page):
 
     def _values(self) -> Mapping[str, tuple[str, ...]]:
         if self._known is None:
-            reading = self.stage.state.trackers.current
-            hosts = None if reading is None else reading.hosts
+            hosts = None
+            if not self._unread_trackers():
+                hosts = {
+                    together.key(name, torrent_hash): found
+                    for name, reading in self._readings.items()
+                    if reading is not None
+                    for torrent_hash, found in reading.hosts.items()
+                }
             library = self._library.values()
             self._known = known_values(library, hosts)
         return self._known
 
     def _count_each(self, offered: Sequence[str]) -> list[int | None]:
         queries = [self._parse(token) for token in offered]
-        unread = self.stage.state.trackers.current is None
-        counts = self.stage.controller.torrents_counts(queries)
+        unread = self._unread_trackers()
+        each = [
+            member.controller.torrents_counts(queries)
+            for member in self._members
+        ]
         return [
-            None if unread and query.needs_trackers else count
-            for query, count in zip(queries, counts, strict=True)
+            (
+                None
+                if unread and query.needs_trackers
+                else sum(counts[number] for counts in each)
+            )
+            for number, query in enumerate(queries)
         ]
 
     def _suggestions(self) -> tuple[Suggestion, ...]:
@@ -307,7 +381,9 @@ class TorrentsPage(Page):
     def _keep_to_one_instance(self, listed: bool) -> None:
         """A selection never follows to another instance, not even one
         that holds the same torrents."""
-        generation = self.stage.controller.connection_generation
+        generation = tuple(
+            member.controller.connection_generation for member in self._members
+        )
         if listed:
             self._listed_of = generation
         if (generation, self._listed_of) != self._selected_of:
@@ -319,7 +395,7 @@ class TorrentsPage(Page):
         """Ask what the list does not hold, for the torrent the cursor is
         on. A read already under way is waited for, then this one asked."""
         current = self._listing.current
-        if current is None:
+        if current is None or current not in self._owners:
             return
         if self._detail is None or self._detail.key != current:
             self._detail = Detail(current)
@@ -330,7 +406,10 @@ class TorrentsPage(Page):
         def done(answer: Any, error: Exception | None) -> None:
             detail.take(answer, error, self.stage.now)
 
-        work = partial(self.stage.controller.collect_torrent_detail, current)
+        work = partial(
+            self._owners[current].controller.collect_torrent_detail,
+            self._library[current].hash,
+        )
         detail.due = not self.stage.read(work, done)
 
     def _forget_gone(self) -> None:
@@ -359,21 +438,28 @@ class TorrentsPage(Page):
         return changed, stepped(left)
 
     def _arrange(self) -> None:
-        found = self.stage.state.visible
         keeps = self._matching
+        # The same hash on two instances is two objects, each with its key.
+        keys: dict[int, str] = {}
+        found = []
+        for member in self._members:
+            visible_ = member.state.visible
+            for torrent in visible_.matched if visible_ else ():
+                key = together.key(member.name, torrent.hash)
+                if self._views[key][self._view] and (
+                    keeps is None or key in keeps
+                ):
+                    keys[id(torrent)] = key
+                    found.append(torrent)
         torrents = arranged(
-            [
-                torrent
-                for torrent in (found.matched if found else ())
-                if self._views[torrent.hash][self._view]
-                and (keeps is None or torrent.hash in keeps)
-            ],
+            found,
             self.order,
             reverse=self.reverse,
-            trackers=self._trackers,
+            reading=lambda torrent: self._reading(keys[id(torrent)]),
+            instance=lambda torrent: self._owners[keys[id(torrent)]].name,
             freed=self._estimate and self._estimate.freed,
         )
-        self._torrents = {torrent.hash: torrent for torrent in torrents}
+        self._torrents = {keys[id(torrent)]: torrent for torrent in torrents}
         self._listing.show(tuple(self._torrents))
         if self.opened:
             self._pin()
@@ -430,7 +516,7 @@ class TorrentsPage(Page):
         query, said = self._query, []
         if query.ignored:
             said.append(f"! Not understood: {' '.join(query.ignored)}")
-        if query.needs_trackers and self._trackers is None:
+        if query.needs_trackers and self._unread_trackers():
             said.append("! Trackers not read yet")
         if self._unread:
             many = "s" if self._unread > 1 else ""
@@ -466,7 +552,7 @@ class TorrentsPage(Page):
     # -- the image -----------------------------------------------------------
 
     def draw(self, frame: Frame) -> list[Zone]:
-        if self._status is None:
+        if not any(self._statuses):
             return []
         columns, listing = _Columns.of(frame.width), self._listing
         # Beside the names, where the menu of actions opens.
@@ -488,16 +574,16 @@ class TorrentsPage(Page):
         words = self.stage.state.search.casefold().split()
         changed, glow = self._flash()
         for y, line in enumerate(listing.shown, start=_TOP):
-            torrent = self._torrents[listing.keys[line]]
+            key = listing.keys[line]
             here = line == listing.cursor
             if here:
                 draw_cursor(frame, y, large)
-            if glow and torrent.hash in changed:
+            if glow and key in changed:
                 draw_flash(frame, y, large, glow)
             self._draw_torrent(
-                frame, columns, y, torrent, here, words, narrow=narrow
+                frame, columns, y, key, here, words, narrow=narrow
             )
-            if torrent.hash in self.selected:
+            if key in self.selected:
                 frame.write(1, y, "●", frame.palette.text)
             zones.append(
                 Zone(
@@ -519,12 +605,12 @@ class TorrentsPage(Page):
             self._draw_nothing(frame)
             return zones + self._draw_suggestions(frame)
         torrent = self._torrents[current]
-        self._draw_details(frame, y, torrent, large)
+        self._draw_details(frame, y, current, large)
         if narrow:
             detail = self._detail
             if detail is None or detail.key != current:
                 detail = Detail(current)
-            trail = self._trails.of(current)
+            trail = self._trail(current)
             draw_detail(
                 frame, large + 1, torrent, detail, trail, self.stage.now
             )
@@ -539,6 +625,9 @@ class TorrentsPage(Page):
             x = frame.write(3, y, f" {shown} ", palette.warning)
             if said.startswith("!"):
                 return
+        elif silent := together.answering(self._members):
+            # Their lines are the last they gave.
+            x = frame.write(3, y, f" ! {silent} ", palette.warning)
         shown = len(self._torrents)
         left_out = 0 < shown < len(self._library)
         if left_out and not self.selected and not narrow:
@@ -564,6 +653,9 @@ class TorrentsPage(Page):
         frame.write(x + 3, y, said, palette.faint)
 
     def wants_freed(self) -> tuple[str, ...]:
+        # What a delete would free is read on one instance.
+        if self._grouped:
+            return ()
         if self.selected != self._sized_of:
             self._sized_of = frozenset(self.selected)
             self._sized = tuple(sorted(self._sized_of))
@@ -573,7 +665,7 @@ class TorrentsPage(Page):
         """What deleting the selection with its files frees, `None` while
         nothing read says it."""
         read = self.stage.state.freed.current
-        if read is None or read[0] != self.wants_freed():
+        if read is None or self._grouped or read[0] != self.wants_freed():
             return None
         report = read[1]
         if not report.freed_bytes:
@@ -606,10 +698,11 @@ class TorrentsPage(Page):
         order = self.order.field
         order = "activity" if order in _STATES else order
         # An order without a column of its own is titled over the waves.
-        hidden = "" if order in _COLUMNS else order
+        hidden = "" if order in (*_COLUMNS, "instance") else order
         flow = self.order.label if hidden else "Flow"
+        where = "instance" if self._grouped else "category"
         # The last columns touch: the arrow of one needs room on its left.
-        last = 2 if order == "category" else 0
+        last = 2 if order == where else 0
         ratio_end = columns.ratio_end - (2 if order == "seeds" else last)
         for title, x, ends, field in (
             ("Name", 3, False, "name"),
@@ -618,7 +711,7 @@ class TorrentsPage(Page):
             (flow, columns.flow, False, hidden),
             ("Ratio", ratio_end, True, "ratio"),
             ("Seeds", columns.seeds_end - last, True, "seeds"),
-            ("Category", columns.category - last, False, "category"),
+            (where.title(), columns.category - last, False, where),
         ):
             if narrow and field not in ("name", "size", "activity"):
                 continue
@@ -641,7 +734,7 @@ class TorrentsPage(Page):
 
     def _press_title(self, field: str) -> None:
         """Pressing the title of the order in force turns it around."""
-        order = next(one for one in ORDERS if one.field == field)
+        order = next(one for one in self.orders if one.field == field)
         self.sort_by(order, reverse=order is self.order and not self.reverse)
 
     def _draw_torrent(
@@ -649,13 +742,14 @@ class TorrentsPage(Page):
         frame: Frame,
         columns: _Columns,
         y: int,
-        torrent: TorrentSnapshot,
+        key: str,
         here: bool,
         words: Sequence[str],
         *,
         narrow: bool,
     ) -> None:
-        palette, state = frame.palette, condition(torrent, self._trackers)
+        torrent = self._torrents[key]
+        palette, state = frame.palette, condition(torrent, self._reading(key))
         faint = palette.soft if here else palette.faint
         # A tracker's trouble is said in the state: it lights nothing else.
         lively = condition(torrent).mood is not Mood.QUIET
@@ -682,7 +776,7 @@ class TorrentsPage(Page):
         self._draw_state(frame, columns, y, torrent, state, faint)
         if narrow:
             return
-        self._draw_flow(frame, columns, y, torrent, faint)
+        self._draw_flow(frame, columns, y, key, faint)
         ink = palette.soft if lively else faint
         frame.write_right(columns.ratio_end, y, f"{torrent.ratio:.2f}", ink)
         seeds = torrent.swarm_seeds
@@ -690,8 +784,13 @@ class TorrentsPage(Page):
         ink = palette.warning if state.word == "No seeds" else faint
         frame.write_right(columns.seeds_end, y, said, ink)
         room = columns.width - columns.category
-        category = clipped(visible(torrent.category), room)
-        frame.write(columns.category, y, category, faint)
+        where = self._owners[key].name
+        if where:
+            # A name cut short stays off the edge of the screen.
+            where, room = visible(where), room - 1
+        else:
+            where = visible(torrent.category)
+        frame.write(columns.category, y, clipped(where, room), faint)
 
     def _draw_state(
         self,
@@ -724,9 +823,10 @@ class TorrentsPage(Page):
         frame: Frame,
         columns: _Columns,
         y: int,
-        torrent: TorrentSnapshot,
+        key: str,
         faint: Colour,
     ) -> None:
+        torrent = self._torrents[key]
         if self.order.field in _HIDDEN:
             said = hidden_measure(
                 torrent,
@@ -748,7 +848,7 @@ class TorrentsPage(Page):
             columns.flow,
             y,
             columns.wave,
-            self._trails.of(torrent.hash),
+            self._trail(key),
             above=0 if receives else 1,
             below=1 if receives else 0,
             floor=_QUIET_RATE,
@@ -762,11 +862,10 @@ class TorrentsPage(Page):
         ink = mix(faint, ramp[1], glow)
         figure(frame, columns.rate_end, y, said, ink, unit_ink=faint)
 
-    def _draw_details(
-        self, frame: Frame, y: int, torrent: TorrentSnapshot, large: int
-    ) -> None:
+    def _draw_details(self, frame: Frame, y: int, key: str, large: int) -> None:
         """The torrent under the cursor, and why it is where it is."""
-        palette, state = frame.palette, condition(torrent, self._trackers)
+        torrent, reading = self._torrents[key], self._reading(key)
+        palette, state = frame.palette, condition(torrent, reading)
         narrow = large < frame.width
         room = large - 4 if narrow else frame.width * 3 // 5
         frame.write(
@@ -782,16 +881,18 @@ class TorrentsPage(Page):
         if narrow:
             return
         added = since(torrent.added_at, datetime.now().astimezone())
-        hosts = self._trackers and self._trackers.hosts.get(torrent.hash)
+        hosts = reading and reading.hosts.get(torrent.hash)
+        where = self._owners[key].name
         facts = [
             ", ".join(map(visible, hosts or ())),
             visible(torrent.save_path or ""),
             f"added {added}" if torrent.added_at else "",
+            f"on {visible(where)}" if where else "",
             *map(visible, sorted(torrent.tags)),
         ]
         said = clipped("   ".join(filter(None, facts)), room)
         frame.write(2, y + 2, said, palette.faint)
-        trail = self._trails.of(torrent.hash)
+        trail = self._trail(key)
         if trail:
             width = 40 + min(40, (frame.width - 120) // 2)
             above = 1 if torrent.progress < 1 else 4
@@ -927,7 +1028,10 @@ class TorrentsPage(Page):
         move, views = Hint("↑↓", "Move"), Hint(BOTH_TABS, "View")
         select = [Hint("space", "Select")] if current else []
         details = [Hint("enter", "Details")] if current else []
-        acts = [Hint("a", "Actions")] if current or self.selected else []
+        grouped = self._grouped
+        acts = []
+        if current or self.selected:
+            acts = [Hint("a", "Actions", off=grouped)]
         end = (None, Hint("?", "Help"), Hint("q", "Quit"))
         way = self._way_back()
         back = [] if way is None else [Hint("esc", way[0])]
@@ -958,7 +1062,7 @@ class TorrentsPage(Page):
             *read,
             *select,
             *acts,
-            *(() if away else (Hint("+", "Add"),)),
+            *(() if away else (Hint("+", "Add", off=grouped),)),
             *end,
         )
 
@@ -983,12 +1087,8 @@ class TorrentsPage(Page):
             self.selected.clear()
         elif key == "enter" and self._listing.current is not None:
             self._toggle_detail()
-        elif key == "r" and self.opened and self._detail is not None:
-            self._detail.due, self._detail.read_at = True, None
-            self.advance(0)
         elif key == "r" and self._listing.current is not None:
-            self._reread = frozenset({self._listing.current}), self.stage.now
-            self.stage.refresh()
+            self._read_again(self._listing.current)
         elif key in ("h", "a"):
             (self._copy_hashes if key == "h" else self._open_actions)()
         elif key == "escape":
@@ -998,6 +1098,15 @@ class TorrentsPage(Page):
         else:
             return self._listing.press_key(key)
         return True
+
+    def _read_again(self, current: str) -> None:
+        """The detail when open, else the list."""
+        if self.opened and self._detail is not None:
+            self._detail.due, self._detail.read_at = True, None
+            self.advance(0)
+        else:
+            self._reread = frozenset({current}), self.stage.now
+            self.stage.refresh()
 
     def _way_back(self) -> tuple[str, Callable[[], None]] | None:
         """What `esc` undoes now, as announced: one thing at a time, and
@@ -1044,9 +1153,11 @@ class TorrentsPage(Page):
 
     def _target(self) -> Target:
         """The torrents aimed at, those the filters hide counted."""
-        hashes = self.aimed()
-        unshown = frozenset(k for k in hashes if k not in self._torrents)
-        torrents = tuple(self._library[key] for key in hashes)
+        keys = self.aimed()
+        unshown = frozenset(
+            self._library[key].hash for key in keys if key not in self._torrents
+        )
+        torrents = tuple(self._library[key] for key in keys)
         forget = self.selected.difference_update
         return Target(torrents, unshown, forget, self._rows_of)
 
@@ -1056,7 +1167,7 @@ class TorrentsPage(Page):
         return {
             _TOP + line - listing.first
             for line in listing.shown
-            if listing.keys[line] in hashes
+            if self._library[listing.keys[line]].hash in hashes
         }
 
     def _copy_hashes(self) -> None:
@@ -1064,7 +1175,7 @@ class TorrentsPage(Page):
             copy_hashes(self.stage, self._target())
 
     def _open_actions(self) -> None:
-        if not self.aimed():
+        if not self.aimed() or together.refused(self.stage):
             return
         row = _TOP + self._listing.cursor - self._listing.first
         menu = torrent_menu(
@@ -1087,7 +1198,15 @@ class TorrentsPage(Page):
             self.selected.update(self._torrents)
 
     def _sort_by_neighbour(self, step: int) -> None:
+        columns = _COLUMNS
+        if self._grouped:
+            columns = (*_COLUMNS[:-1], "instance")
         field = self.order.field
-        here = _COLUMNS.index(field) if field in _COLUMNS else 2
-        field = _COLUMNS[(here + step) % len(_COLUMNS)]
-        self.sort_by(next(one for one in ORDERS if one.field == field))
+        here = columns.index(field) if field in columns else 2
+        field = columns[(here + step) % len(columns)]
+        self.sort_by(next(one for one in self.orders if one.field == field))
+
+
+def _same(these: Sequence[object], those: Sequence[object]) -> bool:
+    """The very same readings, in the same order."""
+    return len(these) == len(those) and all(map(is_, these, those))

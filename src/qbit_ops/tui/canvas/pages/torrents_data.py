@@ -8,7 +8,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from difflib import get_close_matches
 from enum import Enum
-from functools import partial
 from typing import NamedTuple
 
 from qbit_core.features.shared_files import FreedEstimate
@@ -208,6 +207,12 @@ ORDERS = (
     Order("wasted", "Wasted", "most first", "least first"),
     Order("freed", "Space Freed", "most first", "least first"),
 )
+#: With every instance on screen, the list knows one more order.
+TOGETHER_ORDERS = (
+    *ORDERS[:2],
+    Order("instance", "Instance", "A to Z", "Z to A", rises=True),
+    *ORDERS[2:],
+)
 
 
 def arranged(
@@ -215,16 +220,29 @@ def arranged(
     order: Order,
     *,
     reverse: bool,
-    trackers: TrackerReading | None = None,
+    reading: Callable[[TorrentSnapshot], TrackerReading | None],
+    instance: Callable[[TorrentSnapshot], str],
     freed: Mapping[str, int | None] | None = None,
 ) -> list[TorrentSnapshot]:
+    """`reading` and `instance` say what was read of the trackers of a
+    torrent, and the name of its instance."""
     if order.field == "activity":
-        key = partial(_activity, trackers=trackers)
-        return sorted(torrents, key=key, reverse=reverse)
+
+        def busy(torrent: TorrentSnapshot) -> tuple[int, float, int, str, str]:
+            return _activity(torrent, trackers=reading(torrent))
+
+        return sorted(torrents, key=busy, reverse=reverse)
     if order.field == "state":
         # Sorted twice: names break ties the same way in both directions.
         named = sorted(torrents, key=lambda t: (t.name.casefold(), t.hash))
         return sorted(named, key=_state_rank, reverse=reverse)
+    if order.field == "instance":
+
+        def where(torrent: TorrentSnapshot) -> tuple[str, str, str]:
+            name = instance(torrent).casefold()
+            return name, torrent.name.casefold(), torrent.hash
+
+        return sorted(torrents, key=where, reverse=reverse)
     rises = order.rises != reverse
     return list(
         sort_torrent_snapshots(

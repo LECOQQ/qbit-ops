@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import (
     LOST,
     Corner,
@@ -156,7 +157,7 @@ class Shell:
                 self.stage, connected=first_run, first_run=True
             )
             self.stage.show(sheet)
-        self.page.shown = True
+        (self.welcome or self.pages[self.current]).shown = True
         self.finished = False
         #: Whether the last image was drawn. Nothing acts unseen.
         self._fits = True
@@ -169,7 +170,9 @@ class Shell:
 
     @property
     def page(self) -> Page:
-        return self.welcome or self.pages[self.current]
+        return self.welcome or together.front(
+            self.stage, self.pages[self.current]
+        )
 
     def _finish(self) -> None:
         self.finished = True
@@ -189,7 +192,7 @@ class Shell:
                 window.arming.step()
         if not self._fits:
             self.stage.hold_notice()
-        lost = self.stage.state.connection in LOST
+        lost = together.connection(self.stage) in LOST
         if lost != (self._lost_at is not None):
             self._lost_at = now if lost else None
             self._changed_at = now
@@ -240,7 +243,7 @@ class Shell:
         if window is not None:
             # The bar steps back with the page. Without an answer its first
             # line stays lit: the corner is what says so.
-            window.draw(frame, top=int(self.stage.state.connection in LOST))
+            window.draw(frame, top=int(together.connection(self.stage) in LOST))
             hints = window.hints()
         busy = window is not None or self.page.typing
         always = () if busy else ALWAYS
@@ -276,6 +279,8 @@ class Shell:
         return frame
 
     def _corner(self) -> Corner:
+        if together.shown(self.stage):
+            return together.corner(self.stage)
         state, rows = self.stage.state, self.stage.instances()
         shown = next((each.name for each in rows if each.current), None)
         name = "qBittorrent"
@@ -297,7 +302,7 @@ class Shell:
         if part > 0:
             height = frame.height - 5
             frame.recede(0, 2, frame.width, height, _OLD * part)
-        if state.connection not in LOST:
+        if together.connection(self.stage) not in LOST:
             return
         row, palette = frame.height - 3, frame.palette
         frame.clear(0, row, frame.width, 1)
@@ -390,11 +395,14 @@ class Shell:
             return
         if window is not None or self.page.typing:
             (window or self.page).paste(text)
-        elif as_source(text):
+        elif as_source(text) and not together.refused(self.stage):
             self.stage.show(AddWindow(self.stage, text))
 
     def _open(self, key: str) -> None:
         stage = self.stage
+        # What changes one instance waits for one to be chosen.
+        if key in ("u", "+") and together.refused(stage):
+            return
         if key == "u" and self._offers_undo():
             undo_latest(stage)
             return
@@ -426,14 +434,16 @@ class Shell:
 
     def _show(self, number: int) -> None:
         self.stage.close()
-        self.page.leave()
+        left = self.pages[self.current]
+        left.leave()
         if number != self.current:
-            self.page.gone()
-        self.page.shown = False
+            left.gone()
+        left.shown = False
         self.current = number
-        self.page.shown = True
+        shown = self.pages[number]
+        shown.shown = True
         # What it left aside while hidden, before it is drawn.
-        self.page.advance(0)
+        shown.advance(0)
 
     def _heard(self) -> None:
         """A key or a click: a window still waiting to be read waits more."""
