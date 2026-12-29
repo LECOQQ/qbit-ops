@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,7 @@ from qbit_core.features.torrent_import import (
 from qbit_core.shared.bencode import decode_torrent
 from qbit_ops.cli.app import app
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.stage import Instance
 from qbit_ops.tui.canvas.typed import typed
 from qbit_ops.tui.canvas.windows.add import AddWindow, as_source
 from qbit_ops.tui.formatting import visible
@@ -23,6 +25,7 @@ from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
     library_client,
+    read_again,
     screen,
     shell_on,
     torrent,
@@ -1168,3 +1171,101 @@ def test_hostile_names_hide_neither_the_counts_nor_the_buttons(
     assert "2 new torrents" in shown and "3 unreadable: " in shown
     assert "Cancel" in shown and " Add " in shown
     assert "\x1b" not in shown and SECRET[:6] not in shown
+
+
+# -- the instance that receives ------------------------------------------------
+
+
+def _rows(*names: str) -> list[Instance]:
+    """Configured instances, the first one on screen."""
+    return [
+        Instance(name, "127.0.0.1:1", None, at == 0)
+        for at, name in enumerate(names)
+    ]
+
+
+def _among(
+    client: FakeQbitClient, rows: list[Instance], name: str = "seedbox"
+) -> Shell:
+    """A shell of the instance `name`, `rows` being those configured."""
+    controller = TuiController(
+        client_factory=lambda: client, host=HOST, name=name
+    )
+    shell = Shell(controller, instances=lambda: rows)
+    read_again(shell)
+    wait(shell, 6)
+    return shell
+
+
+def _row(shell: Shell) -> tuple[int, str] | None:
+    """The line of the add window that names the instance, and the name."""
+    for at, line in enumerate(screen(shell).split("\n")):
+        found = re.search(r"│\s+Instance\s+(\S.*?)\s+│", line)
+        if found:
+            return at, found[1]
+    return None
+
+
+@pytest.mark.parametrize("what", ["one torrent", "a folder"])
+def test_with_several_instances_the_one_that_receives_is_named(
+    client: FakeQbitClient, tmp_path: Path, what: str
+) -> None:
+    shell = _among(client, _rows("seedbox", "nas"))
+    shell.paste(MAGNET if what == "one torrent" else str(_folder(tmp_path)))
+    wait(shell, 1)
+
+    row = _row(shell)
+
+    assert row is not None and row[1] == "seedbox"
+    lines = screen(shell).split("\n")
+    assert "Category" in lines[row[0] + 1]
+    # It takes no cursor, from the keys nor from the pointer.
+    shell.press(lines[row[0]].index("Instance"), row[0])
+    _press(shell, "down", "right")
+    assert "films" in screen(shell)
+
+
+@pytest.mark.parametrize("names", [(), ("seedbox",)])
+def test_with_one_instance_nothing_is_added_to_the_window(
+    client: FakeQbitClient, names: tuple[str, ...]
+) -> None:
+    shell = _among(client, _rows(*names))
+    shell.paste(MAGNET)
+    wait(shell, 1)
+
+    assert "Add Torrents" in screen(shell)
+    assert _row(shell) is None
+
+
+def test_instances_listed_after_the_window_opens_are_named(
+    client: FakeQbitClient,
+) -> None:
+    rows: list[Instance] = []
+    shell = _among(client, rows)
+    shell.paste(MAGNET)
+    wait(shell, 1)
+    assert _row(shell) is None
+
+    rows += _rows("seedbox", "nas")
+    wait(shell, 0.1)
+
+    row = _row(shell)
+    assert row is not None and row[1] == "seedbox"
+
+
+def test_a_hostile_instance_name_hides_neither_counts_nor_buttons(
+    client: FakeQbitClient, tmp_path: Path
+) -> None:
+    name = "\x1b[2J" + "漢" * 70
+    shell = _among(client, _rows(name, "nas"), name)
+    shell.paste(str(_folder(tmp_path)))
+    wait(shell, 1)
+
+    shown = screen(shell)
+
+    row = _row(shell)
+    assert row is not None and row[1].startswith("\\x1b[2J漢")
+    assert row[1].endswith("…")
+    assert "2 new torrents" in shown
+    assert "Cancel" in shown and " Add " in shown
+    assert "\x1b" not in shown

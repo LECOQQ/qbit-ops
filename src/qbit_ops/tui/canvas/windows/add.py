@@ -21,9 +21,10 @@ from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.selection import normalize_tokens
-from qbit_ops.tui.canvas.frame import tail_of, width_of
+from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
+    Field,
     Note,
     SheetWindow,
     SwitchField,
@@ -59,6 +60,21 @@ class _Start(SwitchField):
     def click(self) -> None:
         self.turned = True
         super().click()
+
+
+class _Receiver(Field):
+    """The instance that receives: said, not chosen."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__("Instance")
+        self.name = name
+
+    def draw(
+        self, frame: Frame, x: int, y: int, width: int, *, here: bool
+    ) -> None:
+        super().draw(frame, x, y, width, here=here)
+        room = width - width_of(self.label) - 6
+        frame.write_right(x + width, y, clipped(visible(self.name), room))
 
 
 class AddWindow(SheetWindow):
@@ -98,8 +114,23 @@ class AddWindow(SheetWindow):
         self._sending = False
         self._source.paste(source)
         self._follow_source()
+        self._name_receiver()
 
     # -- what would be added -------------------------------------------------
+
+    def _name_receiver(self) -> None:
+        """With several instances, the first row under the source names the
+        one on screen. It takes no cursor."""
+        name = self.stage.controller.instance_name
+        if name is None or len(self.stage.instances()) < 2:
+            return
+        sources, fields = self.groups
+        if not isinstance(fields[0], _Receiver):
+            self.groups = (sources, (_Receiver(name), *fields))
+
+    def _press_field(self, field: Field) -> None:
+        if not isinstance(field, _Receiver):
+            super()._press_field(field)
 
     def _follow_source(self) -> None:
         """Until the switch is turned, it says what the source will do."""
@@ -109,6 +140,8 @@ class AddWindow(SheetWindow):
     def advance(self) -> None:
         """A change forgets what was read, then a pause reads it again."""
         controller = self.stage.controller
+        # The instances may be listed after the window opens.
+        self._name_receiver()
         if not self._lists_asked:
             self._lists_asked = self._ask_lists()
         request, now = self._request(), self.stage.now
