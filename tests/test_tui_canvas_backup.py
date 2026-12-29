@@ -643,6 +643,31 @@ def test_a_relative_file_says_its_folder(
 
 
 @pytest.mark.parametrize(
+    "typed",
+    [
+        "~/passkey=UNMISTAKABLE0123.json",
+        "passkey=UNMISTAKABLE0123.json",
+        "{home}/passkey=UNMISTAKABLE0123.json",
+    ],
+)
+def test_the_end_message_quotes_no_key_of_a_file_name(
+    home_folder: Path, monkeypatch: pytest.MonkeyPatch, typed: str
+) -> None:
+    monkeypatch.chdir(home_folder)
+    both = _Instances()
+    both.manage("down")
+    both.shell.press_key("b")
+
+    _type(both.shell, typed.format(home=home_folder))
+    both.shell.press_key("enter")
+    shown = screen(both.shell)
+
+    assert (home_folder / "passkey=UNMISTAKABLE0123.json").is_file()
+    assert "Backed up attic, 5 torrents to " in shown
+    assert "UNMISTAKABLE" not in shown
+
+
+@pytest.mark.parametrize(
     "connection",
     [ConnectionState.RECONNECTING, ConnectionState.AUTH_FAILED],
 )
