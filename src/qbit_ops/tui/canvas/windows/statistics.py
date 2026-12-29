@@ -39,8 +39,11 @@ class StatisticsWindow(Window):
             self._queue.ask(self.stage.controller)
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
-        self.title(frame, x, y, width, "Statistics")
-        top = y + 2
+        under = self.title(frame, x, y, width, "Statistics")
+        frame.write_centred(
+            x, under, width, "Whole library", frame.palette.faint
+        )
+        top = under + 2
         if together.shown(self.stage):
             held = _held(together.members(self.stage))
             snapshots = tuple(
@@ -105,8 +108,9 @@ class StatisticsWindow(Window):
         ends = [y]
         for column, groups in ((x, left), (x + half + 2, right)):
             line = y
-            for title, rows in groups:
-                line = draw_group(frame, column, line, half, title, rows)
+            for number, (title, rows) in enumerate(groups):
+                top = line + bool(number)
+                line = draw_group(frame, column, top, half, title, rows)
             ends.append(line)
         return max(ends)
 
