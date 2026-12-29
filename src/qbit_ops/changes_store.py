@@ -163,7 +163,8 @@ def record_and_apply(
     `name` is that of the instance `client` reaches, when it is not the one
     selected. Without a list of instances, none is kept.
 
-    `recorded` is given the entry of a change carried out whole, as kept.
+    `recorded` is given the entry as kept, whether the change was carried
+    out whole or not.
     """
     entry = _open_entry(client, operation, plan, warn, name)
     if not still_wanted():
@@ -183,24 +184,27 @@ def record_and_apply(
             or went_unanswered(error)
             or isinstance(error.__cause__, QbitAuthenticationError)
         ):
-            _close_entry(replace(entry, state="unconfirmed"), warn)
+            kept = _close_entry(replace(entry, state="unconfirmed"), warn)
         else:
-            _settle(client, entry, warn)
+            kept = _settle(client, entry, warn)
+        if kept is not None:
+            recorded(kept)
         raise
     if entry is None:
         return True
     if unanswered is not None and unanswered():
-        _close_entry(replace(entry, state="unconfirmed"), warn)
+        kept = _close_entry(replace(entry, state="unconfirmed"), warn)
     elif incomplete is not None and incomplete():
-        _settle(client, entry, warn)
+        kept = _settle(client, entry, warn)
     else:
         assert entry.record is not None
         # A removal judges shared files again as it applies, and an import
         # says only then how its torrents went in.
         record = with_outcome(entry.record, applied)
         closed = replace(entry, state="applied", record=record)
-        _close_entry(closed, warn)
-        recorded(closed)
+        kept = _close_entry(closed, warn)
+    if kept is not None:
+        recorded(kept)
     return True
 
 
@@ -274,8 +278,8 @@ def _open_entry(
 
 def _settle(
     client: Any, entry: JournalEntry, warn: Callable[[str], None]
-) -> None:
-    """Keep what a refused change altered.
+) -> JournalEntry | None:
+    """Keep what a refused change altered, and give the entry kept.
 
     An entry that shows nothing altered is kept whole when the change can
     be undone and has a note: what it names may stay, and no value shows
@@ -286,17 +290,15 @@ def _settle(
         noted = forget_uncreated(client, entry.record)
         record = keep_applied(client, noted)
     except Exception:
-        _close_entry(replace(entry, state="unconfirmed"), warn)
-        return
+        return _close_entry(replace(entry, state="unconfirmed"), warn)
     if record is None:
         final = irreversible_reason(MutationOperation(noted.action))
         if noted.kept and final is None:
-            _close_entry(replace(entry, state="unconfirmed"), warn)
-            return
+            return _close_entry(replace(entry, state="unconfirmed"), warn)
         _drop_entry(entry, warn)
-        return
+        return None
     state = "partial" if record.torrents else "unconfirmed"
-    _close_entry(replace(entry, state=state, record=record), warn)
+    return _close_entry(replace(entry, state=state, record=record), warn)
 
 
 def _drop_entry(entry: JournalEntry, warn: Callable[[str], None]) -> None:
@@ -306,11 +308,14 @@ def _drop_entry(entry: JournalEntry, warn: Callable[[str], None]) -> None:
         warn(NOT_UPDATED)
 
 
-def _close_entry(entry: JournalEntry, warn: Callable[[str], None]) -> None:
+def _close_entry(
+    entry: JournalEntry, warn: Callable[[str], None]
+) -> JournalEntry:
     try:
         _write(entry)
     except Exception:
         warn(NOT_UPDATED)
+    return entry
 
 
 def refusal(entry: JournalEntry, instance: str) -> str | None:
