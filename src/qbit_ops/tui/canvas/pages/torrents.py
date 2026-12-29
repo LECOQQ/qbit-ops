@@ -123,21 +123,20 @@ class TorrentsPage(Page):
     title = "Torrents"
     keys = (
         ("Move", "↑ ↓"),
-        ("Page by Page", "pgup pgdn"),
-        ("First, Last", "home end"),
-        ("Sort by the Next Column", "← →"),
-        ("Every Order", "s"),
+        ("Sort by Column", "← →"),
         ("Next View", "tab"),
         ("Previous View", "shift tab"),
-        ("Search", "/"),
-        ("Filters", "f"),
         ("Details", "enter"),
-        ("Read Them Again", "r"),
-        ("Copy the Hash", "h"),
+        ("Clear", "esc"),
+        None,
+        ("Filters", "f"),
+        ("Sort", "s"),
+        ("Copy Hash", "h"),
+        ("Read Again", "r"),
+        None,
         ("Select", "space"),
         ("Select All Shown", "ctrl a"),
-        ("Select None", "ctrl d"),
-        ("Show Them All Again", "esc"),
+        ("Deselect", "ctrl d"),
     )
 
     def __init__(self, stage: Stage) -> None:
