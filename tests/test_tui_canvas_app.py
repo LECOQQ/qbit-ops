@@ -19,8 +19,12 @@ from qbittorrentapi import APIConnectionError
 from rich.console import Console
 from textual import events
 from textual.pilot import Pilot
+from typer.testing import CliRunner, Result
 
 from qbit_core.features.history import LibraryReading
+from qbit_ops.cli.app import app as cli
+from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.config import ConfigError
 from qbit_ops.history_store import (
     HistoryRecorder,
     HistoryWrite,
@@ -31,6 +35,7 @@ from qbit_ops.history_store import (
 from qbit_ops.tui import state
 from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
+from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from tests.canvas_exit_probe import LOCAL
 from tests.canvas_library import HOST, library_client, torrent
@@ -888,3 +893,167 @@ async def test_a_double_click_never_takes_the_choice_that_just_appeared() -> (
         assert pointer.presses == 3
         assert under == 2
         assert _sent_deletes(client) == []
+
+
+# -- a defect of the program ---------------------------------------------------
+
+_INVITATION = (
+    "Found a bug? Tell us on GitHub: github.com/LECOQQ/qbit-ops/issues"
+)
+_SECRET = "UNMISTAKABLE-passkey"
+
+
+def _boom(*args: object, **kwargs: object) -> None:
+    raise RuntimeError(f"defect http://tracker.example/{_SECRET}/announce")
+
+
+def _run_the_preview(
+    monkeypatch: pytest.MonkeyPatch,
+    client: FakeQbitClient,
+    drive: Callable[[Pilot[Any]], Any] | None = None,
+) -> Result:
+    """`qbit-ops tui --canvas`, its application run without a terminal."""
+    real = CanvasApp.run
+
+    async def leave(pilot: Pilot[Any]) -> None:
+        if drive is None:
+            await pilot.pause()
+            pilot.app.exit()
+        else:
+            await drive(pilot)
+
+    monkeypatch.setattr(
+        CanvasApp,
+        "run",
+        lambda app: real(app, headless=True, size=SIZE, auto_pilot=leave),
+    )
+    monkeypatch.setattr(
+        "qbit_ops.cli.error_boundary.create_qbit_client",
+        lambda **settings: client,
+    )
+    return CliRunner().invoke(cli, ["tui", "--canvas", "--interval", "0.05"])
+
+
+@pytest.mark.parametrize("seeded", ["__init__", "draw", "press_key"])
+def test_a_defect_that_stops_the_preview_invites_a_report(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch, seeded: str
+) -> None:
+    monkeypatch.setattr(Shell, seeded, _boom)
+
+    async def press(pilot: Pilot[Any]) -> None:
+        await pilot.press("i")
+
+    result = _run_the_preview(
+        monkeypatch,
+        library_client(),
+        press if seeded == "press_key" else None,
+    )
+
+    assert result.exit_code == ExitCode.INTERNAL, result.output
+    said = result.output.splitlines()
+    assert said[-1] == _INVITATION
+    assert "Internal error: RuntimeError: defect <redacted-url>" in said[-2]
+    assert _SECRET not in result.output
+    assert "Traceback" not in result.output
+
+
+def test_a_defect_behind_a_read_leaves_the_preview_and_says_nothing(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(state.TuiController, "apply_refresh_success", _boom)
+    halted: list[bool] = []
+
+    async def quit_once_halted(pilot: Pilot[Any]) -> None:
+        app = pilot.app
+        assert isinstance(app, CanvasApp)
+        await _until(
+            pilot,
+            lambda: app.controller.state.connection
+            is state.ConnectionState.HALTED,
+        )
+        halted.append(app.is_running)
+        await pilot.press("q")
+
+    result = _run_the_preview(monkeypatch, library_client(), quit_once_halted)
+
+    assert halted == [True]
+    assert result.exit_code == 0, result.output
+    assert "issues" not in result.output
+
+
+def test_a_refusal_of_qbittorrent_invites_no_report(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = library_client()
+
+    def refused(*args: Any, **kwargs: Any) -> Any:
+        raise APIConnectionError("refused")
+
+    monkeypatch.setattr(client, "sync_maindata", refused)
+    monkeypatch.setattr(client, "torrents_info", refused)
+
+    async def quit_once_lost(pilot: Pilot[Any]) -> None:
+        app = pilot.app
+        assert isinstance(app, CanvasApp)
+        await _until(
+            pilot,
+            lambda: app.controller.state.connection
+            is state.ConnectionState.RECONNECTING,
+        )
+        # `ctrl+c` does not leave: it is `q` that does.
+        await pilot.press("ctrl+c", "q")
+
+    result = _run_the_preview(monkeypatch, client, quit_once_lost)
+
+    assert result.exit_code == 0, result.output
+    assert "issues" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("raised", "exit_code"),
+    [
+        (ConfigError("a setting is wrong"), ExitCode.INVALID_USAGE),
+        (KeyboardInterrupt(), 130),
+    ],
+    ids=["setting", "ctrl-c"],
+)
+def test_what_is_no_defect_invites_no_report(
+    own_state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raised: BaseException,
+    exit_code: int,
+) -> None:
+    def stop(**settings: object) -> None:
+        raise raised
+
+    monkeypatch.setattr("qbit_ops.tui.canvas.app.run_canvas", stop)
+
+    result = CliRunner().invoke(cli, ["tui", "--canvas"])
+
+    assert result.exit_code == exit_code, result.output
+    assert "issues" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("arguments", "seeded"),
+    [
+        (["tui"], "qbit_ops.tui.app.run_tui"),
+        (
+            ["torrents", "list"],
+            "qbit_ops.cli.error_boundary.create_qbit_client",
+        ),
+    ],
+    ids=["former-tui", "another-command"],
+)
+def test_a_defect_elsewhere_invites_no_report(
+    own_state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+    seeded: str,
+) -> None:
+    monkeypatch.setattr(seeded, _boom)
+
+    result = CliRunner().invoke(cli, arguments)
+
+    assert result.exit_code == ExitCode.INTERNAL, result.output
+    assert "issues" not in result.output
