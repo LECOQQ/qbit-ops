@@ -29,7 +29,7 @@ from qbit_core.features.trackers import (
 from qbit_core.features.undo import is_recordable_tracker
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.figures import counted, plural
-from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
@@ -43,7 +43,6 @@ from qbit_ops.tui.canvas.window import (
     highlight,
 )
 from qbit_ops.tui.canvas.windows.change import Change
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
 
 #: Seconds without a key before the instance is asked about a change.
@@ -205,7 +204,7 @@ class _Change:
         if failure is None:
             self.stage.tell(told)
         else:
-            self.stage.warn(f"{told}. {visible(failure)}")
+            self.stage.warn(f"{told}. {spelled(failure)}")
 
     def _refuse(self, said: str) -> None:
         self.refusal = _sentence(said)
@@ -224,7 +223,7 @@ def _form_line(form: str, count: int, width: int) -> str:
     """One way an address holds the old key, in `width` cells over two rows."""
     tail = f", {plural(count, 'torrent')}"
     # The two cells left over keep a second row from spilling into a third.
-    shown = without_keys(visible(form))
+    shown = without_keys(spelled(form))
     return f"{clipped(shown, width - width_of(tail) - 2)}{tail}"
 
 
@@ -462,7 +461,7 @@ class AddressSheet(_TrackerSheet):
         plan = shown.plan
         assert isinstance(plan, TrackerReplacementPlan | TrackerAdditionPlan)
         host = tracker_host_or_none(plan.target_tracker) or "the new address"
-        return without_keys(visible(host))
+        return without_keys(spelled(host))
 
     def _counts(self, shown: FreshTrackerPlan) -> tuple[int, int]:
         """Torrents that gain the address, and those that have it already."""

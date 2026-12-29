@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, bounded, clipped, width_of
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.sheet import Field, Note
 from qbit_ops.tui.canvas.stage import Stage, reason
 from qbit_ops.tui.canvas.window import capped
@@ -17,7 +17,6 @@ from qbit_ops.tui.canvas.windows.change import (
     done,
     named,
 )
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ActionOutcome, TorrentRequest
 
 #: Rows of a list on screen; the others are reached with the arrows.
@@ -50,7 +49,7 @@ class _Option(Field):
             frame.write(x, y, "✓", palette.text, bold=True)
         ink = palette.text if self.chosen else palette.soft
         room = width - width_of(self.count) - 6
-        label = clipped(visible(self.label), room)
+        label = clipped(spelled(self.label), room)
         frame.write(x + 3, y, label, ink, bold=self.chosen)
         faint = palette.soft if here else palette.faint
         frame.write_right(x + width, y, self.count, faint)
@@ -78,7 +77,7 @@ class _Tag(Field):
         ink = palette.text if here or self.on else palette.soft
         note = self.count if self.on is None else ""
         room = width - width_of(note) - 8
-        label = clipped(visible(self.name), room)
+        label = clipped(spelled(self.name), room)
         frame.write(x, y, label, ink, bold=here)
         frame.write(
             end - 4, y, "━━━━", palette.ok if self.on else palette.faint
@@ -265,7 +264,7 @@ class CategoryWindow(_ListSheet):
     def said(self, outcome: ActionOutcome) -> str:
         (plan,) = outcome.sent
         if plan.category:
-            category = clipped(visible(plan.category), 30)
+            category = clipped(spelled(plan.category), 30)
             return f"{done(plan)} to {category}"
         return f"Removed the category of {named(plan.changes)}"
 
@@ -325,7 +324,7 @@ class TagsWindow(_ListSheet):
         width = self.note_width - 1
         said = ""
         for number, tag in enumerate(tags, start=1):
-            name = visible(bounded(tag))
+            name = spelled(tag)
             more = len(tags) - number
             rest = f" and {counted(more)} more" if more else ""
             longer = f"{said}, {name}" if said else f"{verb} {name}"

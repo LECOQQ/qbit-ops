@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import time
 from collections.abc import Callable
@@ -14,8 +15,9 @@ import qbittorrentapi
 from qbit_core.features.category_moves import describe_category_moves
 from qbit_core.features.history import RecordedHistory
 from qbit_ops import changes_store
+from qbit_ops.tui import formatting
 from qbit_ops.tui.canvas.colours import mix
-from qbit_ops.tui.canvas.frame import Cell, width_of
+from qbit_ops.tui.canvas.frame import MOST_READ, Cell, Frame, width_of
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
@@ -2312,6 +2314,86 @@ def test_the_reason_of_a_failure_is_bounded() -> None:
 
     assert said.startswith("boom boom ") and said.endswith("…")
     assert len(said) < 5000
+
+
+# Controls, each four times longer spelled out, and stacked accents.
+_HOSTILE = ("\x1b" + "a" + "\u0301" * 8) * 30_000
+
+
+def _spelled_lengths(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The length of every text made visible from here on."""
+    lengths: list[int] = []
+    spell = formatting.make_control_characters_visible
+
+    def counted_spell(text: str, **kwargs: Any) -> str:
+        lengths.append(len(text))
+        return spell(text, **kwargs)
+
+    monkeypatch.setattr(
+        formatting, "make_control_characters_visible", counted_spell
+    )
+    return lengths
+
+
+@pytest.mark.parametrize(
+    ("keys", "aimed"),
+    [(("p",), 1), (("d",), 2), (("t",), 1), (("c", "down"), 1)],
+    ids=["confirmation", "delete", "tags", "category"],
+)
+def test_an_image_spells_out_only_the_start_of_a_text(
+    keys: tuple[str, ...], aimed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _filed("/mnt/films", tags=[_HOSTILE])
+    client.categories[_HOSTILE] = {"savePath": ""}
+    for one in client.torrents:
+        one["name"] = _HOSTILE
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, *range(1, aimed + 1))
+    _keys(shell, "a", *keys)
+    _read(shell)
+    window = shell.stage.window
+    assert window is not None
+    lengths = _spelled_lengths(monkeypatch)
+
+    window.draw(Frame(120, 36, shell.stage.palette))
+
+    assert lengths and max(lengths) <= MOST_READ + 1
+
+
+def test_a_failure_is_bounded_before_it_is_spelled_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lengths = _spelled_lengths(monkeypatch)
+
+    assert reason(ValueError(_HOSTILE)).startswith("\\x1ba")
+
+    assert lengths and max(lengths) <= MOST_READ + 1
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "stage",
+        "windows/add",
+        "windows/backup",
+        "windows/change",
+        "windows/connection",
+        "windows/delete",
+        "windows/labels",
+        "windows/tracker_change",
+        "windows/undo",
+    ],
+)
+def test_no_window_spells_a_text_out_before_bounding_it(name: str) -> None:
+    canvas = Path(__file__).parents[1] / "src/qbit_ops/tui/canvas"
+    tree = ast.parse((canvas / f"{name}.py").read_text(encoding="utf-8"))
+
+    assert not [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id == "visible"
+    ]
 
 
 @pytest.mark.parametrize(

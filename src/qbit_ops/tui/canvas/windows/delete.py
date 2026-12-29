@@ -13,7 +13,7 @@ from qbit_core.shared.parsers import format_bytes
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import (
@@ -29,7 +29,6 @@ from qbit_ops.tui.canvas.windows.change import (
     left_out,
     named,
 )
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import (
     DeleteChoice,
     DeleteOutcome,
@@ -161,7 +160,7 @@ def _frees_breaking(report: DeleteFilesReport, width: int) -> str:
     others = f" and {counted(more)} more" if more else ""
     said = f"{_frees(report)}, {breaks} "
     room = max(8, width - len(said) - len(others))
-    first = clipped(visible(next(iter(users.values()))), room)
+    first = clipped(spelled(next(iter(users.values()))), room)
     return f"{said}{first}{others}"
 
 
@@ -292,7 +291,7 @@ class DeleteWindow(Window):
         changes = () if shown is None else shown.torrents_only.changes
         read = {one.hash: one.name for one in changes}
         listed = self.target.torrents[:_NAMES]
-        return [visible(read.get(one.hash, one.name)) for one in listed]
+        return [spelled(read.get(one.hash, one.name)) for one in listed]
 
     def _draw_names(
         self, frame: Frame, x: int, y: int, width: int, names: Sequence[str]

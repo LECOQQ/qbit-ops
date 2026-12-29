@@ -17,12 +17,11 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.pages.history_data import cannot_undo
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Window, fitting
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import (
     ActionOutcome,
     FreshActionPlans,
@@ -99,7 +98,7 @@ class Target:
     @property
     def named(self) -> str:
         if len(self.torrents) == 1:
-            return clipped(visible(self.torrents[0].name), 40)
+            return clipped(spelled(self.torrents[0].name), 40)
         return f"{counted(len(self.torrents))} torrents"
 
 
@@ -117,7 +116,7 @@ def left_out(plan: BulkTorrentActionPlan) -> list[str]:
 def named(changes: Sequence[BulkTorrentChange]) -> str:
     """One torrent by its name, more by their number."""
     if len(changes) == 1:
-        return clipped(visible(changes[0].name), 40)
+        return clipped(spelled(changes[0].name), 40)
     return f"{counted(len(changes))} torrents"
 
 
@@ -250,8 +249,8 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
             return
         status = self._stage.state.status
         host = (status.host or "") if status else ""
-        name = visible(self._stage.controller.name or "")
-        instance = name or visible(host).partition("://")[2] or visible(host)
+        name = spelled(self._stage.controller.name or "")
+        instance = name or spelled(host).partition("://")[2] or spelled(host)
         send = self._sender(shown, tuple(self._requests()))
         self.sending, self.failure = True, ""
         # Whatever comes back is read before anything else is sent.
@@ -303,7 +302,7 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         stage = self._stage
         unrecorded = stage.controller.journal_failure
         if unrecorded:
-            stage.warn(f"{said}. {visible(unrecorded)}")
+            stage.warn(f"{said}. {spelled(unrecorded)}")
         else:
             stage.tell(said, undo, changed)
         if stage.window is self._window:
@@ -462,7 +461,7 @@ class ChangeSheet(SheetWindow):
             said.extend((line, palette.soft) for line in left_out(plan))
             if plan.moves is not None:
                 moves = describe_category_moves(plan.moves)
-                said.extend((visible(line), palette.warning) for line in moves)
+                said.extend((spelled(line), palette.warning) for line in moves)
         if shown is None and change.reading:
             said.append(("Reading the library…", palette.soft))
         first: list[tuple[str, Colour]] = [

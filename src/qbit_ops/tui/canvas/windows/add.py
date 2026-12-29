@@ -21,7 +21,13 @@ from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.selection import normalize_tokens
-from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    tail_of,
+    width_of,
+)
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
     Field,
@@ -32,7 +38,6 @@ from qbit_ops.tui.canvas.sheet import (
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.data import UNEXPECTED
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import FreshAddPlan, FreshImportPlan
 
 #: Seconds without a change before the instance is asked about a source.
@@ -77,7 +82,7 @@ class _Receiver(Field):
     ) -> None:
         super().draw(frame, x, y, width, here=here)
         room = width - width_of(self.label) - 6
-        frame.write_right(x + width, y, clipped(visible(self.name), room))
+        frame.write_right(x + width, y, clipped(spelled(self.name), room))
 
 
 class AddWindow(SheetWindow):
@@ -329,7 +334,7 @@ class AddWindow(SheetWindow):
         where = "qBittorrent chooses the folder"
         if plan.save_path:
             room = self.note_width - 3
-            where = f"In {tail_of(visible(plan.save_path), room)}"
+            where = f"In {tail_of(spelled(plan.save_path, end=True), room)}"
         return [*told, (_size(source), palette.soft), (where, palette.soft)]
 
     # -- adding it -------------------------------------------------------------
@@ -417,7 +422,7 @@ class AddWindow(SheetWindow):
         if error is not None:
             said = reason(error)
         elif outcome is not None:
-            said = visible(outcome.plain)
+            said = spelled(outcome.plain)
         self._not_added(_name(source), said)
 
     def _take_result(
@@ -436,7 +441,7 @@ class AddWindow(SheetWindow):
             return
         shows = self.stage.window is self
         journal = self.stage.controller.journal_failure
-        unsaved = "" if journal is None else visible(journal)
+        unsaved = "" if journal is None else spelled(journal)
         state = ", stopped" if stopped else ""
         pending = len(result.pending_hashes)
         if not result.failed and not pending:
@@ -501,12 +506,12 @@ class AddWindow(SheetWindow):
 
 
 def _name(source: AddSource) -> str:
-    return visible(source.name or source.host or "A torrent without a name")
+    return spelled(source.name or source.host or "A torrent without a name")
 
 
 def _safe(text: str) -> str:
     """Text a file or the server wrote, free of keys and of controls."""
-    return visible(sanitize_tracker_text(text))
+    return spelled(sanitize_tracker_text(text))
 
 
 def _file_name(path: str) -> str:
