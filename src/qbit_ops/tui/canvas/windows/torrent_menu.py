@@ -4,13 +4,11 @@ before a simple one."""
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from functools import partial
 from textwrap import wrap
 
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import (
-    TorrentSnapshot,
     is_errored_state,
     is_stopped_state,
 )
@@ -21,35 +19,16 @@ from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.stage import MOVING, Stage
 from qbit_ops.tui.canvas.window import Window
-from qbit_ops.tui.canvas.windows.change import Change, done
+from qbit_ops.tui.canvas.windows.change import (
+    Change,
+    Target,
+    done,
+    left_out,
+)
+from qbit_ops.tui.canvas.windows.labels import CategoryWindow, TagsWindow
+from qbit_ops.tui.canvas.windows.limits import LimitsWindow
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ActionOutcome, TorrentRequest, TuiBulkAction
-
-#: Why a torrent is left out of a plan, after "n are".
-_LEFT_OUT = {
-    "already_stopped": "already stopped",
-    "already_running": "already running",
-    "not_found": "gone from the library",
-}
-
-
-@dataclass(frozen=True)
-class Target:
-    """The torrents an action is asked of, as they were when asked."""
-
-    torrents: tuple[TorrentSnapshot, ...]
-    #: Of them, those the filters of the page hide.
-    hidden: int = 0
-
-    @property
-    def hashes(self) -> tuple[str, ...]:
-        return tuple(torrent.hash for torrent in self.torrents)
-
-    @property
-    def named(self) -> str:
-        if len(self.torrents) == 1:
-            return clipped(visible(self.torrents[0].name), 40)
-        return f"{counted(len(self.torrents))} torrents"
 
 
 def copy_hashes(stage: Stage, target: Target) -> None:
@@ -86,6 +65,9 @@ def torrent_menu(
     def asks(action: TuiBulkAction) -> Callable[[], None]:
         return lambda: stage.show(ConfirmWindow(stage, target, action))
 
+    def opens(window: type[CategoryWindow | TagsWindow | LimitsWindow]):
+        return lambda: stage.show(window(stage, target))
+
     many = len(target.torrents) > 1
     copies = f"Copy {counted(len(states))} Hashes" if many else "Copy Hash"
     groups = [
@@ -98,6 +80,11 @@ def torrent_menu(
                 asks("reannounce"),
                 off=" " * (not running),
             ),
+        ],
+        [
+            Entry("c", "Category…", opens(CategoryWindow)),
+            Entry("t", "Tags…", opens(TagsWindow)),
+            Entry("l", "Speed Limits…", opens(LimitsWindow)),
         ],
         [Entry("h", copies, partial(copy_hashes, stage, target))],
     ]
@@ -154,12 +141,7 @@ class ConfirmWindow(Window):
                 )
             else:
                 said.append((f"Nothing to {self.action}.", palette.text))
-            reasons: dict[str, int] = {}
-            for skip in plan.skipped:
-                reasons[skip.reason] = reasons.get(skip.reason, 0) + 1
-            for reason, count in reasons.items():
-                why = _LEFT_OUT.get(reason, reason.replace("_", " "))
-                said.append((f"{counted(count)} {why}.", palette.soft))
+            said.extend((line, palette.soft) for line in left_out(plan))
         elif change.reading:
             said.append(("Reading the library…", palette.soft))
         if self.target.hidden:
