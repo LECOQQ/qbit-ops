@@ -1,4 +1,5 @@
-"""The invitation to star the project. It never opens by itself."""
+"""The invitations to star the project and to report a bug. Neither ever
+opens by itself."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from qbit_ops.tui.canvas.strokes import draw_star
 from qbit_ops.tui.canvas.window import Window
 
 REPOSITORY = "github.com/LECOQQ/qbit-ops"
+ISSUES = f"{REPOSITORY}/issues"
 _STAR_WIDTH = 26
 
 
@@ -29,8 +31,18 @@ def has_browser(
     )
 
 
-class StarWindow(Window):
+class LinkWindow(Window):
+    """A question, a sentence and a link to open or to copy."""
+
     width = 52
+    #: The key that opens it, and closes it too.
+    key: str
+    heading: str
+    said: str
+    #: The address written in the window.
+    shown: str
+    #: What the browser is given.
+    address: str
 
     def __init__(
         self,
@@ -44,24 +56,26 @@ class StarWindow(Window):
         self._browse = browse
         self._refused = False
 
+    def picture(self, frame: Frame, x: int, y: int, width: int) -> int:
+        """Draw what stands above the question; the row the question takes."""
+        return y
+
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         palette = frame.palette
-        left = x + (width - _STAR_WIDTH // 2) // 2
-        y += 1 + draw_star(frame, left, y + 1, _STAR_WIDTH, self.age)
-        self.title(frame, x, y + 1, width, "Enjoying qbit-ops?")
-        said = "A star on GitHub helps others find it."
-        frame.write_centred(x, y + 2, width, said, palette.soft)
-        start = frame.write_centred(x, y + 4, width, REPOSITORY)
-        end = start + len(REPOSITORY)
-        frame.write(start, y + 5, "─" * len(REPOSITORY), palette.line)
-        self.zones.append(Zone(start, y + 4, end, y + 5, self._open))
+        top = self.picture(frame, x, y, width)
+        self.title(frame, x, top, width, self.heading)
+        frame.write_centred(x, top + 1, width, self.said, palette.soft)
+        start = frame.write_centred(x, top + 3, width, self.shown)
+        end = start + len(self.shown)
+        frame.write(start, top + 4, "─" * len(self.shown), palette.line)
+        self.zones.append(Zone(start, top + 3, end, top + 4, self._open))
         if self._refused:
             said = "No browser here: copy the address above"
-            frame.write_centred(x, y + 6, width, said, palette.warning)
+            frame.write_centred(x, top + 5, width, said, palette.warning)
         return self.buttons(
             frame,
             x + (width - 37) // 2,
-            y + 8,
+            top + 7,
             37,
             ("Open GitHub", self._open),
             ("Not Now", self.stage.close),
@@ -73,14 +87,36 @@ class StarWindow(Window):
     def press_key(self, key: str) -> bool:
         if key == "enter":
             self._open()
-        elif key in ("escape", "*"):
+        elif key in ("escape", self.key):
             self.stage.close()
         else:
             return False
         return True
 
     def _open(self) -> None:
-        if self._local and self._browse(f"https://{REPOSITORY}"):
+        if self._local and self._browse(self.address):
             self.stage.close()
         else:
             self._refused = True
+
+
+class StarWindow(LinkWindow):
+    key = "*"
+    heading = "Enjoying qbit-ops?"
+    said = "A star on GitHub helps others find it."
+    shown = REPOSITORY
+    address = f"https://{REPOSITORY}"
+
+    def picture(self, frame: Frame, x: int, y: int, width: int) -> int:
+        left = x + (width - _STAR_WIDTH // 2) // 2
+        return y + 2 + draw_star(frame, left, y + 1, _STAR_WIDTH, self.age)
+
+
+class BugWindow(LinkWindow):
+    """Nothing is sent from here: GitHub opens its empty form."""
+
+    key = "!"
+    heading = "Found a Bug?"
+    said = "Tell us on GitHub what happened."
+    shown = ISSUES
+    address = f"https://{ISSUES}/new?template=bug.yml"

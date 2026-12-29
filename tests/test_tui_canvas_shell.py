@@ -14,7 +14,12 @@ from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.shell import MIN_HEIGHT, MIN_WIDTH, Shell
 from qbit_ops.tui.canvas.stage import STILL
 from qbit_ops.tui.canvas.windows.help import EVERYWHERE
-from qbit_ops.tui.canvas.windows.star import StarWindow, has_browser
+from qbit_ops.tui.canvas.windows.star import (
+    BugWindow,
+    LinkWindow,
+    StarWindow,
+    has_browser,
+)
 from qbit_ops.tui.data import Reading
 from qbit_ops.tui.formatting import visible
 from tests.canvas_library import (
@@ -36,6 +41,7 @@ WINDOWS = {
     "settings": ",",
     "theme": "t",
     "star": "*",
+    "bug": "!",
     "help": "?",
 }
 
@@ -244,7 +250,7 @@ def test_every_key_the_footer_announces_does_something(opened: str) -> None:
 def test_a_window_closes(shell: Shell, key: str, way_out: str) -> None:
     shell.press_key(key)
     assert shell.stage.window is not None
-    if isinstance(shell.stage.window, StarWindow) and way_out == "enter":
+    if isinstance(shell.stage.window, LinkWindow) and way_out == "enter":
         return
 
     shell.press_key(way_out)
@@ -925,6 +931,7 @@ _EVERYWHERE_ORDER = (
     ("Settings", ","),
     ("Theme", "t"),
     ("Star on GitHub", "*"),
+    ("Report a Bug", "!"),
     ("Help", "?"),
     ("Quit", "q"),
 )
@@ -950,7 +957,7 @@ _HELP_KEYS = {
 _UNLISTED = frozenset({"pageup", "pagedown", "home", "end"})
 _KEYBOARD = (
     *string.ascii_lowercase,
-    *"0123456789/+*?,.-=",
+    *"0123456789/+*!?,.-=",
     *("space", "enter", "escape", "tab", "shift+tab", "backspace", "delete"),
     *("up", "down", "left", "right", "shift+left", "shift+right"),
     *("shift+up", "shift+down", "ctrl+a", "ctrl+d", "ctrl+r", "f1"),
@@ -1234,3 +1241,82 @@ def test_where_a_browser_would_show(
     environ: dict[str, str], platform: str, expected: bool
 ) -> None:
     assert has_browser(environ, platform) is expected
+
+
+# -- a bug -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("before", ["1", "2", "3", "4", "5", "?", "3 ?"])
+def test_the_bug_key_opens_its_window_and_closes_it(
+    shell: Shell, before: str
+) -> None:
+    for key in (*before.split(), "!"):
+        shell.press_key(key)
+        wait(shell, 1)
+
+    assert isinstance(shell.stage.window, BugWindow)
+
+    shell.press_key("!")
+
+    assert shell.stage.window is None
+
+
+def test_the_star_opens_from_the_help(shell: Shell) -> None:
+    for key in ("?", "*"):
+        shell.press_key(key)
+        wait(shell, 1)
+
+    assert isinstance(shell.stage.window, StarWindow)
+
+
+@pytest.mark.parametrize(("first", "other"), [("*", "!"), ("!", "*")])
+def test_a_key_does_not_pass_from_one_invitation_to_the_other(
+    shell: Shell, first: str, other: str
+) -> None:
+    shell.press_key(first)
+    window = shell.stage.window
+
+    shell.press_key(other)
+
+    assert shell.stage.window is window
+
+
+@pytest.mark.parametrize("key", ["*", "!"])
+def test_in_a_field_the_key_of_an_invitation_is_written(
+    shell: Shell, key: str
+) -> None:
+    for pressed in ("2", "/", "a", key):
+        shell.press_key(pressed)
+        wait(shell, 1)
+
+    assert shell.stage.window is None
+    assert f"a{key}" in screen(shell)
+
+
+def _bug(shell: Shell, *, local: bool) -> list[str]:
+    opened: list[str] = []
+
+    def browse(address: str) -> bool:
+        opened.append(address)
+        return True
+
+    shell.stage.show(BugWindow(shell.stage, local=local, browse=browse))
+    shell.press_key("enter")
+    wait(shell, 1)
+    return opened
+
+
+def test_the_bug_window_opens_the_form_and_adds_nothing(
+    shell: Shell,
+) -> None:
+    assert _bug(shell, local=True) == [
+        "https://github.com/LECOQQ/qbit-ops/issues/new?template=bug.yml"
+    ]
+    assert shell.stage.window is None
+
+
+def test_no_form_opens_on_a_distant_machine(shell: Shell) -> None:
+    assert _bug(shell, local=False) == []
+    said = screen(shell)
+    assert "github.com/LECOQQ/qbit-ops/issues" in said
+    assert "copy the address" in said
