@@ -959,9 +959,9 @@ class TorrentsPage(Page):
     def _target(self) -> Target:
         """The torrents aimed at, those the filters hide counted."""
         hashes = self.aimed()
-        hidden = sum(key not in self._torrents for key in hashes)
+        unshown = frozenset(k for k in hashes if k not in self._torrents)
         torrents = tuple(self._library[key] for key in hashes)
-        return Target(torrents, hidden, self.selected.difference_update)
+        return Target(torrents, unshown, self.selected.difference_update)
 
     def _copy_hashes(self) -> None:
         if self.aimed():

@@ -38,9 +38,10 @@ _NAMES = 4
 class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
     """The delete a window asks of some torrents."""
 
-    def __init__(self, window: Window, target: Target) -> None:
-        super().__init__(window, lambda: target.hashes)
-        self._forget = target.forget
+    def __init__(self, window: DeleteWindow) -> None:
+        super().__init__(window, lambda: window.target.hashes)
+        self._asking = window
+        self._forget = window.target.forget
         #: What was last chosen and confirmed.
         self._choice: DeleteChoice = "torrents"
 
@@ -65,7 +66,9 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
         if error is not None:
             said = UNCONFIRMED
             if isinstance(error, PartialDeleteError):
-                self._forget([one.hash for one in error.removed])
+                removed = [one.hash for one in error.removed]
+                self._forget(removed)
+                self._asking.target = self._asking.target.without(removed)
                 why = "qBittorrent did not answer"
                 if not outcome.unanswered:
                     why = reason(error)
@@ -166,7 +169,7 @@ class DeleteWindow(Window):
     def __init__(self, stage: Stage, target: Target) -> None:
         super().__init__(stage)
         self.target = target
-        self.change = Deletion(self, target)
+        self.change = Deletion(self)
         #: Under the cursor: a delete, `cancel`, or nothing yet.
         self.cursor: DeleteChoice | Literal["cancel"] | None = None
 
