@@ -12,6 +12,9 @@ from qbit_ops.tui.canvas.palettes import Palette
 #: Two changed cells this close are sent together: naming a second region
 #: costs the terminal more than repeating the few cells between them.
 _GAP = 6
+#: More characters than any place on screen shows. A server or a file can
+#: send millions, and every image would pay a pass over them.
+_MOST_SHOWN = 4000
 
 
 class Cell(NamedTuple):
@@ -33,8 +36,19 @@ def width_of(text: str) -> int:
     return sum(map(get_character_cell_size, text))
 
 
+def bounded(text: str, *, end: bool = False) -> str:
+    """The start of `text`, or its `end`, short enough to be worked on at
+    every image. An ellipsis says that it was cut."""
+    if len(text) <= _MOST_SHOWN:
+        return text
+    if end:
+        return f"…{text[-_MOST_SHOWN:]}"
+    return f"{text[:_MOST_SHOWN]}…"
+
+
 def clipped(text: str, width: int) -> str:
     """`text` within `width` cells, an ellipsis saying it was cut."""
+    text = bounded(text)
     if width_of(text) <= width:
         return text
     kept, used = "", 1
@@ -53,7 +67,7 @@ def wrapped(text: str, width: int, first: int | None = None) -> list[str]:
     rows: list[str] = []
     row = ""
     room = width if first is None else first
-    for word in text.split():
+    for word in bounded(text).split():
         longer = f"{row} {word}" if row else word
         if width_of(longer) <= room:
             row = longer
@@ -87,6 +101,7 @@ def wrapped_within(text: str, width: int, lines: int) -> list[str]:
 def tail_of(text: str, width: int) -> str:
     """The end of `text` within `width` cells, an ellipsis saying it was
     cut."""
+    text = bounded(text, end=True)
     if width_of(text) <= width:
         return text
     kept: list[str] = []

@@ -7,14 +7,24 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Sequence
 from typing import ClassVar, NamedTuple
+from unicodedata import category
 
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, stepped
-from qbit_ops.tui.canvas.frame import Cell, Frame, clipped, width_of, wrapped
+from qbit_ops.tui.canvas.frame import (
+    Cell,
+    Frame,
+    clipped,
+    width_of,
+    wrapped,
+)
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure
 
 _BUTTON_WIDTH = 18
+
+#: The most of a note's text that is read before it is wrapped.
+_MOST_READ = 40_000
 
 
 #: The most one step of the clock counts towards the time to read: a stall
@@ -280,11 +290,15 @@ type Row = Value | Share | Balance | Switch
 def capped(text: str, width: int, lines: int) -> list[str]:
     """`text` in `lines` rows of `width` cells at most, an ellipsis saying it
     was cut."""
-    # What takes no cell is not drawn, and must not part one blank from
-    # the next.
-    rows = wrapped(
-        "".join(c for c in text if c.isspace() or width_of(c)), width
-    )
+    # A format character is not drawn, and must not part one blank from
+    # the next. A combining accent stays with its letter. More is read
+    # than a text may show, for what is not drawn not to use it up.
+    read = text[:_MOST_READ]
+    unseen = {ord(c): None for c in set(read) if category(c) == "Cf"}
+    said = " ".join(read.translate(unseen).split())
+    if len(text) > len(read):
+        said += "…"
+    rows = wrapped(said, width)
     if len(rows) <= lines:
         return rows
     rest = " ".join(rows[lines - 1 :])

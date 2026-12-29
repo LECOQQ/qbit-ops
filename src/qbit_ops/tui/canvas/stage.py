@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, ClassVar, NamedTuple
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
 from qbit_ops.tui.canvas.chrome import Hint, Zone
-from qbit_ops.tui.canvas.frame import Frame
+from qbit_ops.tui.canvas.frame import Frame, bounded
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES, Palette
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiController, TuiState
@@ -48,7 +48,7 @@ def hold_nothing(
 def reason(error: Exception) -> str:
     """Why something failed, without what the server may have quoted."""
     said = visible(sanitize_tracker_text(failure_text(error)))
-    return said or type(error).__name__
+    return bounded(said) or type(error).__name__
 
 
 class Notice(NamedTuple):

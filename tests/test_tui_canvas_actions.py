@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,8 @@ from qbit_ops.tui.canvas.frame import Cell, width_of
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.canvas.stage import MOVING
+from qbit_ops.tui.canvas.stage import MOVING, reason
+from qbit_ops.tui.canvas.window import capped
 from qbit_ops.tui.canvas.windows.change import (
     UNCONFIRMED,
     ChangeSheet,
@@ -2180,6 +2182,45 @@ def test_a_folder_of_any_length_leaves_the_category_window_whole(
     _all_said(shell)
     _keys(shell, "enter")
     assert _categories_sent(client) == 1
+
+
+@pytest.mark.parametrize(
+    ("keys", "field"),
+    [(("c", "down"), "savePath"), (("d",), "name")],
+    ids=["category folder", "torrent name"],
+)
+def test_a_text_of_millions_of_characters_is_drawn_at_once(
+    keys: tuple[str, ...], field: str
+) -> None:
+    # A name is only measured and cut: far longer before it shows.
+    long = "a word " * 300_000 if field == "savePath" else "字" * 6_000_000
+    client = _filed(long if field == "savePath" else "/mnt/films")
+    if field == "name":
+        client.torrents[0]["name"] = long
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, 1)
+    _keys(shell, "a", *keys)
+    _show(shell)
+
+    started = time.perf_counter()
+    screen(shell)
+
+    # Seconds each when the whole text is wrapped or measured.
+    assert time.perf_counter() - started < 2.0
+
+
+def test_the_reason_of_a_failure_is_bounded() -> None:
+    said = reason(ValueError("boom " * 500_000))
+
+    assert said.startswith("boom boom ") and said.endswith("…")
+    assert len(said) < 5000
+
+
+def test_a_note_keeps_the_accent_written_after_its_letter() -> None:
+    name = "Ame\u0301lie \u200d \u200d au lait"
+
+    assert capped(name, 40, 2) == ["Ame\u0301lie au lait"]
 
 
 #: How each confirmation is asked, and the call which would send it.
