@@ -258,15 +258,16 @@ class DeleteWindow(Window):
         self.change.drawn()
         palette, inner = frame.palette, width - 4
         torrents = self.target.torrents
-        question = f"Delete {self.target.named}?"
-        if len(torrents) > 1:
-            question = f"Delete {counted(len(torrents))} torrents?"
+        names = self._first_names()
+        question = f"Delete {counted(len(torrents))} torrents?"
+        if len(torrents) == 1:
+            question = f"Delete {clipped(names[0], 40)}?"
         y = self.title(frame, x, y, width, clipped(question, width - 6))
         said = "You can't undo this. Hardlinks are not detected."
         frame.write_centred(x, y, width, said, palette.soft)
         y += 1
         if len(torrents) > 1:
-            y = self._draw_names(frame, x + 2, y, inner)
+            y = self._draw_names(frame, x + 2, y, inner, names)
         offered = self.choices()
         if offered:
             y = self._draw_choices(frame, x + 2, y, inner, offered)
@@ -278,14 +279,24 @@ class DeleteWindow(Window):
         y += 1 if lines else 0
         return self._draw_cancel(frame, x + 2, y, inner)
 
-    def _draw_names(self, frame: Frame, x: int, y: int, width: int) -> int:
+    def _first_names(self) -> list[str]:
+        """The names of the torrents listed, as the preview read them."""
+        shown = self.change.shown
+        changes = () if shown is None else shown.torrents_only.changes
+        read = {one.hash: one.name for one in changes}
+        listed = self.target.torrents[:_NAMES]
+        return [visible(read.get(one.hash, one.name)) for one in listed]
+
+    def _draw_names(
+        self, frame: Frame, x: int, y: int, width: int, names: Sequence[str]
+    ) -> int:
         torrents = self.target.torrents
         shown, more = torrents[:_NAMES], len(torrents) - _NAMES
         rows = len(shown) + (more > 0)
         draw_box(frame, x, y, width, rows, frame.palette.line)
         for row, torrent in enumerate(shown, start=y + 1):
             size = format_bytes(torrent.size)
-            name = clipped(visible(torrent.name), width - len(size) - 8)
+            name = clipped(names[row - y - 1], width - len(size) - 8)
             frame.write(x + 3, row, name, frame.palette.soft)
             figure(frame, x + width - 3, row, size, frame.palette.text)
         if more > 0:
