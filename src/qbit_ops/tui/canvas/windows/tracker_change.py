@@ -333,7 +333,12 @@ class _ChangeTogether(_Change):
             replies: list[_Reply] = []
             for part in shown.parts:
                 fresh = part.shown
-                if fresh is None or not fresh.plan.changes:
+                if fresh is None:
+                    # It may hold the tracker: it was not reached.
+                    unread = f"not read: {part.unread}"
+                    replies.append(_Reply(part, error=unread))
+                    continue
+                if not fresh.plan.changes:
                     continue
                 try:
                     outcome = part.member.controller.apply_tracker_plan(
@@ -392,7 +397,8 @@ class _ChangeTogether(_Change):
                 stage.close()
             return
         shown = self.shown
-        if len(differs) == len(replies) and isinstance(shown, _Across):
+        asked = sum(reply.part.shown is not None for reply in replies)
+        if len(differs) == asked and isinstance(shown, _Across):
             # Nothing was sent anywhere: what would be is shown instead.
             self.shown, self.moved = (
                 _added(
