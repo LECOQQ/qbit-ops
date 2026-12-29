@@ -418,8 +418,8 @@ class ChangeSheet(SheetWindow):
         size = sum(torrent.size for torrent in torrents)
         if size:
             about = f"{about}, {format_bytes(size)}"
-        soft = frame.palette.soft
-        frame.write_centred(x, y, width, clipped(about, width - 6), soft)
+        faint = frame.palette.faint
+        frame.write_centred(x, y, width, clipped(about, width - 6), faint)
         return y + 1
 
     def notes(self) -> Sequence[Note]:

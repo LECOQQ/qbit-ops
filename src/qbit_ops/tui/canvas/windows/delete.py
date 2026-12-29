@@ -264,7 +264,7 @@ class DeleteWindow(Window):
             question = f"Delete {clipped(names[0], 40)}?"
         y = self.title(frame, x, y, width, clipped(question, width - 6))
         said = "You can't undo this. Hardlinks are not detected."
-        frame.write_centred(x, y, width, said, palette.soft)
+        frame.write_centred(x, y, width, said, palette.faint)
         y += 1
         if len(torrents) > 1:
             y = self._draw_names(frame, x + 2, y, inner, names)
@@ -318,8 +318,8 @@ class DeleteWindow(Window):
         row = y + 1
         for number, (choice, label, note) in enumerate(offered):
             if number:
-                rule = "─" * (width - 4)
-                frame.write(x + 2, row, rule, palette.line)
+                rule = "─" * (width - 6)
+                frame.write(x + 3, row, rule, palette.line)
                 row += 1
             if self.cursor == choice:
                 for line in (row, row + 1):
@@ -329,8 +329,7 @@ class DeleteWindow(Window):
             ink = ink if ready else palette.faint
             frame.write_centred(x, row, width, label, ink, bold=ready)
             said = clipped(note, width - 4)
-            soft = palette.soft if ready else palette.faint
-            frame.write_centred(x, row + 1, width, said, soft)
+            frame.write_centred(x, row + 1, width, said, palette.faint)
             press = partial(self._press, choice)
             self.zones.append(Zone(x, row, x + width, row + 2, press))
             row += 2
