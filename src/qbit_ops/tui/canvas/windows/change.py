@@ -401,7 +401,7 @@ class ChangeSheet(SheetWindow):
             about = f"{about}, {format_bytes(size)}"
         soft = frame.palette.soft
         frame.write_centred(x, y, width, clipped(about, width - 6), soft)
-        return y + 2
+        return y + 1
 
     def notes(self) -> Sequence[Note]:
         palette, change = self.stage.palette, self.change

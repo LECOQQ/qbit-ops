@@ -1390,6 +1390,30 @@ def test_the_torrents_aimed_at_stay_bright_under_the_window(keys: str) -> None:
     assert any(after[n][1] != before[n][1] for n in aimed)
 
 
+@pytest.mark.parametrize(
+    ("keys", "subtitle"),
+    [
+        ("a c", "example-2.iso, "),
+        ("a t", "example-2.iso, "),
+        ("a l", "example-2.iso, "),
+        ("a d", "You can't undo this."),
+    ],
+)
+def test_nothing_stands_between_a_subtitle_and_what_follows(
+    keys: str, subtitle: str
+) -> None:
+    shell = shell_on(_files_client())
+    shell.press_key("2")
+    _aim(shell, 2)
+
+    _keys(shell, *keys.split())
+    wait(shell, 1)
+
+    lines = screen(shell).split("\n")
+    row = next(n for n, line in enumerate(lines) if subtitle in line)
+    assert "╭" in lines[row + 1]
+
+
 @pytest.mark.parametrize("calm", [False, True])
 def test_the_lines_just_changed_flash_for_a_moment(
     shell: Shell, client: FakeQbitClient, calm: bool
