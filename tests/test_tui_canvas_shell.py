@@ -693,7 +693,20 @@ def _inks(shell: Shell, row: int) -> list[object]:
 
 @pytest.mark.parametrize(
     "keys",
-    [("i",), ("*",), ("?",), ("2", "f"), ("2", "s"), ("4", "?"), ("+",)],
+    [
+        ("i",),
+        ("*",),
+        ("?",),
+        ("2", "f"),
+        ("2", "s"),
+        ("4", "?"),
+        ("+",),
+        (",",),
+        ("2", "enter", ","),
+        ("3", ","),
+        ("4", ","),
+        ("down", "enter"),
+    ],
     ids=" ".join,
 )
 def test_a_window_dims_the_top_bar_with_the_page(
