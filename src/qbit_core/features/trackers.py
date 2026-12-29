@@ -59,6 +59,7 @@ __all__ = [
     "check_passkey_pair",
     "check_passkey_template",
     "compared_and_shown_host",
+    "compute_tracker_aggregate_health",
     "describe_tracker_url",
     "export_tracker_state",
     "fill_passkey_template",

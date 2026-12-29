@@ -159,7 +159,8 @@ _FROZEN_SURFACE: dict[str, str] = {
         TrackerRemovalPlan TrackerReplacementChange TrackerReplacementPlan
         apply_tracker_addition apply_tracker_passkey_replacement
         apply_tracker_removal apply_tracker_replacement check_passkey_pair
-        check_passkey_template compared_and_shown_host describe_tracker_url
+        check_passkey_template compared_and_shown_host
+        compute_tracker_aggregate_health describe_tracker_url
         export_tracker_state fill_passkey_template has_tracker_host
         inspect_tracker
         make_control_characters_visible normalize_tracker_host
