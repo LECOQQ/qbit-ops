@@ -243,8 +243,9 @@ class RestoreWindow(_WarnedSheet):
         self._refused: tuple[str, str] | None = None
         self._changed = False
         self._sending = False
-        #: The preview on screen, and when it was first drawn there.
-        self._drawn: tuple[RestorePreview, float] | None = None
+        #: The preview on screen, and when the delay of "Restore" started:
+        #: `None` on the image that shows it first.
+        self._drawn: tuple[RestorePreview, float | None] | None = None
 
     def _typed(self) -> str:
         return self._from.value.strip()
@@ -296,10 +297,26 @@ class RestoreWindow(_WarnedSheet):
     def hidden(self) -> None:
         self._drawn = None
 
+    def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
+        """Asked once an image, before the sheet is drawn on it."""
+        x, y = super().place(frame, width, height)
+        preview = self._preview()
+        # The top edge is line `y - 1`: above the screen, part is unseen.
+        if preview is None or y < 1:
+            self._drawn = None
+        elif self._drawn is None or self._drawn[0] is not preview:
+            self._drawn = (preview, None)
+        elif self._drawn[1] is None:
+            # Not from before the first image was drawn: a stall there is
+            # no time spent reading it.
+            self._drawn = (preview, self.stage.now)
+        return x, y
+
     def _armed(self, preview: RestorePreview) -> bool:
         if self._drawn is None or self._drawn[0] is not preview:
             return False
-        return self.stage.now - self._drawn[1] >= _ARMED_AFTER
+        since = self._drawn[1]
+        return since is not None and self.stage.now - since >= _ARMED_AFTER
 
     def pace(self) -> float:
         preview = self._preview()
@@ -311,10 +328,6 @@ class RestoreWindow(_WarnedSheet):
         preview = self._preview()
         values: Sequence[str] = [""] * len(self._facts)
         created = kept = 0
-        if preview is None:
-            self._drawn = None
-        elif self._drawn is None or self._drawn[0] is not preview:
-            self._drawn = (preview, self.stage.now)
         if preview is not None:
             plan = preview.plan
             changed = {
