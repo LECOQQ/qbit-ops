@@ -12,7 +12,7 @@ from qbit_core.features.space import SpaceUsage
 from qbit_core.shared.parsers import format_bytes
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.pages.space_data import reports_together
-from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.canvas.stage import Page
 from qbit_ops.tui.state import TuiController
 
 
@@ -47,9 +47,10 @@ class Sizing:
     """The torrents a page targets on each instance, by their own hashes,
     and what each instance answered of them."""
 
-    def __init__(self, stage: Stage, shown: Callable[[], bool]) -> None:
-        self.stage = stage
-        self._shown = shown
+    def __init__(self, page: Page) -> None:
+        self.stage = page.stage
+        #: Nothing is wanted of a page that left the screen.
+        self._page = page
         self._parts: Mapping[str, tuple[str, ...]] = {}
         self._sized: dict[str, _Sized] = {}
 
@@ -81,7 +82,7 @@ class Sizing:
         known: _Sized | None,
     ) -> None:
         def wanted() -> bool:
-            return self._shown() and self._parts.get(name) == asked.hashes
+            return self._page.shown and self._parts.get(name) == asked.hashes
 
         def done(answer: Any, error: Exception | None) -> None:
             if error is not None:
