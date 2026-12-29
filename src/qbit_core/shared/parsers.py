@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from qbit_core.errors import InvalidInputError
 
 __all__ = [
+    "UNLIMITED_RATE",
     "format_byte_rate",
     "format_bytes",
     "format_exact_duration",

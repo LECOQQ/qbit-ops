@@ -43,11 +43,14 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
     armed_after = 1.0
 
     def __init__(self, window: DeleteWindow) -> None:
-        super().__init__(window, lambda: window.target.hashes)
+        super().__init__(window, self._hashes)
         self._asking = window
         self._forget = window.target.forget
         #: What was last chosen and confirmed.
         self._choice: DeleteChoice = "torrents"
+
+    def _hashes(self) -> tuple[str, ...]:
+        return self._asking.target.hashes
 
     def _displayed(self) -> object:
         """Another choice under the cursor is read again too."""

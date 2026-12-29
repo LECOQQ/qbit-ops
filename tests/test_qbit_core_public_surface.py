@@ -126,8 +126,9 @@ _FROZEN_SURFACE: dict[str, str] = {
         plan_torrent_add plan_torrent_import
     """,
     "qbit_core.features.torrents": """
-        BulkHashActionResult BulkTorrentActionPlan CategoryNotFoundError
-        HashActionOutcome HashActionStatus NO_RATE_LIMIT_MESSAGE
+        BulkHashActionResult BulkTorrentActionPlan BulkTorrentChange
+        CategoryNotFoundError HashActionOutcome HashActionStatus
+        NO_RATE_LIMIT_MESSAGE
         NO_TAG_NAME_MESSAGE TRACKER_HEALTH_FILTER_VALUES TorrentBulkAction
         PartialDeleteError
         apply_bulk_torrent_action build_bulk_action_plan_from_snapshot
@@ -216,7 +217,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.shared.parsers": """
         format_byte_rate format_bytes format_exact_duration parse_duration
         parse_duration_window parse_percentage parse_rate parse_ratio
-        parse_seed_count parse_size
+        parse_seed_count parse_size UNLIMITED_RATE
     """,
     "qbit_core.shared.private_file": """
         private_mode_note write_private_text close_to_others
