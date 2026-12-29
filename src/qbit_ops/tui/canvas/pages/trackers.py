@@ -263,6 +263,11 @@ class TrackersPage(Page):
         self._come_back()
         self._arrange()
 
+    def reset(self) -> None:
+        self._view, self.order, self.reverse = 0, BY_STATE, False
+        self._listing.reset()
+        self._arrange()
+
     def _show_view(self, number: int) -> None:
         self._view = number % len(VIEWS)
         self._listing.reset()

@@ -540,11 +540,14 @@ class OverviewPage(Page):
             entries = self._entries()
             entries[self._cursor(entries) or 0].press()
         elif key == "escape":
-            self._line = None
-            self._camera.follow_traffic()
+            self.reset()
         else:
             return False
         return True
+
+    def reset(self) -> None:
+        self._line = None
+        self._camera.follow_traffic()
 
     def _move(self, step: int) -> None:
         entries = self._entries()

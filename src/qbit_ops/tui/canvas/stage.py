@@ -140,6 +140,9 @@ class Page:
         """Nobody looks at it any more: another tab, another instance or
         the end of the program."""
 
+    def reset(self) -> None:
+        """Back to how the tab opens: its view, its order, its selection."""
+
     def pace(self) -> float:
         """Seconds until this page may look different with nothing done."""
         return STILL
