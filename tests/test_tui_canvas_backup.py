@@ -220,6 +220,33 @@ def test_nothing_is_sent_once_the_window_is_left(way: str) -> None:
     assert _limit_calls(both.clients["attic"]) == []
 
 
+@pytest.mark.parametrize("way", ["escape", "leaving", "another window"])
+def test_nothing_is_sent_when_it_is_left_while_the_mode_is_read(
+    way: str,
+) -> None:
+    left = [False]
+    both = _Instances(leaving=lambda: left[0])
+    both.manage("down")
+    client = both.clients["attic"]
+    read = client.transfer_speed_limits_mode
+
+    def then_left() -> str:
+        if way == "escape":
+            both.shell.press_key("escape")
+        elif way == "leaving":
+            left[0] = True
+        else:
+            both.shell.press_key("+")
+        return read()
+
+    client.transfer_speed_limits_mode = then_left  # type: ignore[method-assign]
+
+    both.shell.press_key("space")
+
+    assert both.writes() == {"home": [], "attic": []}
+    assert "Alternative limits" not in screen(both.shell)
+
+
 @pytest.mark.parametrize("way", ["another instance", "leaving"])
 def test_nothing_is_sent_from_the_overview_once_it_is_left(way: str) -> None:
     held, left = _Work(), [False]
