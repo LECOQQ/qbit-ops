@@ -1032,25 +1032,15 @@ class TorrentsPage(Page):
         acts = []
         if current or self.selected:
             acts = [Hint("a", "Actions", off=grouped)]
-        end = (None, Hint("?", "Help"), Hint("q", "Quit"))
+        end = (None, Hint("?", "Help"))
         way = self._way_back()
         back = [] if way is None else [Hint("esc", way[0])]
-        read = [Hint("r", "Read Again")] if current else []
+        hashes = Hint("h", copies)
         if self.opened and current:
-            hashes = Hint("h", copies)
-            return (move, views, *back, None, *read, hashes, *acts, *end)
+            read = Hint("r", "Read Again")
+            return (move, views, *back, None, read, hashes, *acts, *end)
         if self.selected:
-            return (
-                move,
-                views,
-                *back,
-                None,
-                *read,
-                *select,
-                Hint("h", copies),
-                *acts,
-                *end,
-            )
+            return (move, views, *back, None, *select, *acts, hashes, *end)
         away = bool(self._text or self._view)
         return (
             move,
@@ -1059,7 +1049,6 @@ class TorrentsPage(Page):
             *details,
             *back,
             None,
-            *read,
             *select,
             *acts,
             *(() if away else (Hint("+", "Add", off=grouped),)),

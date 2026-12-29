@@ -1625,7 +1625,8 @@ def test_r_reads_the_library_again_with_no_detail_open(
     shell.press_key("2")
     if marked:
         shell.press_key("space")
-    assert "r Read Again" in screen(shell).split("\n")[-1]
+    # A key of the help: the footer names it with the detail open only.
+    assert "Read Again" not in screen(shell).split("\n")[-1]
 
     shell.press_key("r")
 
@@ -1641,7 +1642,7 @@ def test_the_keys_of_a_selection_all_fit_at_120_columns(
 
     footer = screen(shell).split("\n")[-1]
 
-    for hint in ("r Read Again", "space Select", "a Actions", "h Copy Hash"):
+    for hint in ("↑↓ Move", "space Select", "a Actions", "h Copy Hash"):
         assert hint in footer
 
 
