@@ -354,10 +354,10 @@ qbit-ops tui --small-caps-titles
 - 💽 A free space that was not read is `unavailable` (`null` in JSON, empty
   in CSV) and changes neither the health nor the exit code. After a request
   with no answer (connection lost, timeout, or a gateway's `502`, `503` or
-  `504`), no other is sent in that run or cycle. Any other error or
-  unreadable answer costs that figure alone, and the paths in use are listed
-  even without the default one. A refused credential makes the whole report
-  unavailable.
+  `504`), or after a new login that fails, no other is sent in that run or
+  cycle. Any other error or unreadable answer costs that figure alone, and
+  the paths in use are listed even without the default one. A refused
+  credential makes the whole report unavailable.
 - 🚚 From Web API `2.16.0`, `status` shows the HTTP tracker announces
   waiting for a connection slot and the average time to read from disk a
   block a peer asked for (`load.queued_tracker_announces` and
