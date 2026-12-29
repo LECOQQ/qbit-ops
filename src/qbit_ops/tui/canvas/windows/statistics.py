@@ -8,6 +8,7 @@ from qbit_core.features.stats import LibraryStats, aggregate_library_stats
 from qbit_core.features.status import EngineLoad, InstanceStats
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted, days, ratio
 from qbit_ops.tui.canvas.frame import Frame
@@ -34,10 +35,17 @@ class StatisticsWindow(Window):
         self._queue = QueueReads(self)
 
     def advance(self) -> None:
-        self._queue.ask(self.stage.controller)
+        if not together.shown(self.stage):
+            self._queue.ask(self.stage.controller)
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.title(frame, x, y, width, "Statistics")
+        if together.shown(self.stage):
+            said = "Statistics show one instance at a time: o chooses one."
+            frame.write_centred(x, y + 2, width, said, frame.palette.faint)
+            return self.buttons(
+                frame, x + 2, y + 4, width - 4, ("Done", self.stage.close)
+            )
         snapshots = self.stage.controller.library
         top = y + 2
         if not snapshots:
