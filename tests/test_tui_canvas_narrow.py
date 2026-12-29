@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import pytest
 import qbittorrentapi
@@ -11,6 +13,7 @@ from qbit_ops import __version__
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.shell import ALWAYS, Shell
+from qbit_ops.tui.canvas.windows.backup import RestoreWindow
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.help import EVERYWHERE
 from qbit_ops.tui.canvas.windows.star import REPOSITORY
@@ -23,6 +26,12 @@ from tests.canvas_library import (
     wait,
 )
 from tests.support import FakeQbitClient
+from tests.test_tui_canvas_backup import (
+    _backup_file,
+    _categorised,
+    _Instances,
+    _type,
+)
 from tests.test_tui_canvas_history import (
     _events,
     _moved,
@@ -1349,6 +1358,99 @@ def test_a_narrow_statistics_window_holds_its_titles(
     assert "With Deleted Torrents" in said
     assert "Included" not in said
     assert "Deleted Torrents Included" in screen(shell, 100, 30)
+
+
+def _restore_window(folder: Path, **fields: Any) -> _Instances:
+    """The restore window of an instance, at 80 by 24, its preview read."""
+    both = _Instances()
+    _categorised(both.clients["attic"])
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(folder, **fields)))
+    wait(both.shell, 0.1)
+    _arm_small(both.shell)
+    return both
+
+
+def _arm_small(shell: Shell) -> None:
+    screen(shell, 80, 24)
+    wait(shell, 0.05)
+    screen(shell, 80, 24)
+    wait(shell, 1.1)
+
+
+def _offers_restore(shell: Shell) -> bool:
+    """Whether the footer at 80 by 24 offers "enter Restore", not dimmed."""
+    frame = shell.draw(80, 24)
+    row = frame.text().splitlines()[-1]
+    at = row.find("enter Restore")
+    return at >= 0 and frame.rows[-1][at].ink != shell.stage.palette.faint
+
+
+def test_the_fullest_restore_of_a_small_window_can_still_be_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "qbit_ops.changes_store.foretold_too_large", lambda *_: True
+    )
+    rules = {f"UNMISTAKABLE-{n}": {"enabled": True} for n in range(12)}
+    both = _restore_window(
+        tmp_path,
+        # Long enough to take a line of its own.
+        metadata={"qbit_host": f"https://{'seen.' * 20}example"},
+        rss_rules={**rules, "held": {"mustContain": "film"}},
+    )
+    shell, client = both.shell, both.clients["attic"]
+    window = shell.stage.window
+    assert isinstance(window, RestoreWindow)
+    client.rules["held"] = {"mustContain": "show"}
+    shell.press_key("enter")  # read again: the instance changed
+    _arm_small(shell)
+
+    def refused(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("gone " * 1000)
+
+    client.torrents_info = refused  # type: ignore[method-assign]
+    shell.press_key("enter")
+    _arm_small(shell)
+
+    said = screen(shell, 80, 24)
+
+    for warned in (
+        "Restore attic",
+        "gone",
+        "The instance changed",
+        "The 12 rules are on",
+        "another address:",
+        "https://seen.seen.",
+        "1 rule differs here",
+        "undo will not restore that change",
+        "This change may be too large",
+        "restore it.",
+    ):
+        assert warned in said
+    assert _offers_restore(shell)
+    # A figure is not a field: a click on one leaves the cursor on the path.
+    typed = window.field
+    row = next(
+        number
+        for number, line in enumerate(said.splitlines())
+        if "Tags Added" in line
+    )
+    shell.press(said.splitlines()[row].index("Tags Added"), row)
+    assert window.field is typed
+
+
+def test_a_small_restore_with_room_keeps_one_figure_to_a_line(
+    tmp_path: Path,
+) -> None:
+    shell = _restore_window(tmp_path).shell
+
+    lines = screen(shell, 80, 24).splitlines()
+
+    row = next(line for line in lines if "Categories Filled In" in line)
+    assert "RSS Rules Added" not in row and "Already the Same" not in row
+    assert _offers_restore(shell)
 
 
 def test_all_together_closes_a_tab_in_a_small_window_too() -> None:
