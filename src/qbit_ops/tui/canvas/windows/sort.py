@@ -26,7 +26,7 @@ class Sortable(Protocol):
 
 class SortWindow(Window):
     width = 44
-    veil = 0.4
+    veil = 0.0
 
     def __init__(self, stage: Stage, page: Sortable) -> None:
         super().__init__(stage)
