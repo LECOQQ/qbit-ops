@@ -25,6 +25,7 @@ from qbit_ops import changes_store
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.chrome import BOTH_TABS
+from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.frame import Cell, width_of
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
@@ -672,6 +673,40 @@ def test_the_menu_says_each_entry_and_marks_danger(shell: Shell) -> None:
     assert not any("! Remove" in line for line in lines)
     assert _cell(shell, "Remove").ink == shell.stage.palette.error
     assert _cell(shell, "Replace").ink != shell.stage.palette.error
+
+
+def _inks(shell: Shell, label: str) -> tuple[object, object]:
+    """How the entry named `label` and its key are inked."""
+    frame = shell.draw(120, 36)
+    for row, line in zip(frame.rows, frame.text().splitlines(), strict=True):
+        if f"│  {label}" in line:
+            at = line.index(f"│  {label}") + 3
+            return row[at].ink, row[line.index("│", at) - 3].ink
+    raise AssertionError(f"no entry: {label!r}")
+
+
+def test_the_key_under_the_cursor_is_inked_like_its_entry(
+    shell: Shell,
+) -> None:
+    _menu(shell, [])
+    palette = shell.stage.palette
+
+    assert _inks(shell, "Show") == (palette.text, palette.text)
+    assert _inks(shell, "Replace") == (palette.text, palette.faint)
+
+    shell.press_key("up")
+
+    assert _inks(shell, "Remove") == (palette.error, palette.error)
+    assert _inks(shell, "Show") == (palette.text, palette.faint)
+
+
+def test_an_entry_out_of_reach_is_dimmer_than_its_reason(shell: Shell) -> None:
+    _menu(shell, [])
+    palette = shell.stage.palette
+    dim = mix(palette.faint, palette.background, 0.45)
+
+    assert _inks(shell, "Announce") == (dim, dim)
+    assert _cell(shell, "Off").ink == palette.faint
 
 
 def _cell(shell: Shell, said: str) -> Cell:

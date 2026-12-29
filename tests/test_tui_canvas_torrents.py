@@ -1019,6 +1019,33 @@ def test_a_filtered_list_offers_to_select_what_it_shows(shell: Shell) -> None:
     assert "Select These 3" in screen(shell)
 
 
+def test_a_single_torrent_shown_is_offered_as_it() -> None:
+    shell, _ = _sorted_out()
+
+    _type(shell, "/category:music")
+
+    assert "ctrl a Select It " in screen(shell)
+
+
+def test_a_filter_that_leaves_nothing_out_offers_no_selection() -> None:
+    shell, _ = _sorted_out()
+
+    _type(shell, "/size:>1MiB")
+
+    assert _listed(shell) == [1, 2, 3]
+    assert "Select These" not in screen(shell)
+
+
+def test_the_dot_of_a_chosen_torrent_is_not_bold(shell: Shell) -> None:
+    shell.press_key("space")
+
+    frame = shell.draw(120, 36)
+
+    dots = [row[1] for row in frame.rows if row[1].glyph == "●"]
+    text = shell.stage.palette.text
+    assert [(dot.ink, dot.bold) for dot in dots] == [(text, False)]
+
+
 def test_escape_drops_the_selection_before_the_view(shell: Shell) -> None:
     shell.press_key("tab")
     shell.press_key("space")
