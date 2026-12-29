@@ -6,11 +6,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from functools import partial
 from operator import is_
-from typing import Any, NamedTuple
 
-from qbit_core.features.shared_files import DeleteFilesReport
 from qbit_core.features.space import DiskFreeSpace, SpaceUsage
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
@@ -43,19 +40,19 @@ from qbit_ops.tui.canvas.pages.space_data import (
     measured,
     neighbour,
     plan,
-    reports_together,
     shared_starts,
     space_together,
     telling_part,
     wrapped,
 )
 from qbit_ops.tui.canvas.pages.torrents_data import Mood
+from qbit_ops.tui.canvas.sizing import Sizing, by_instance
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots
 from qbit_ops.tui.canvas.windows.change import Target
 from qbit_ops.tui.canvas.windows.torrent_menu import torrent_menu
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import TuiController, TuiState
+from qbit_ops.tui.state import TuiState
 
 #: The first row of the map, and the rows the page keeps around it.
 _TOP, _AROUND = 6, 18
@@ -73,33 +70,6 @@ _LARGE_BLOCK = 80
 _FULL_RATE = 9 * 1024**2
 
 _FolderKey = tuple[str | None, str]
-
-
-class _Sized(NamedTuple):
-    """What one instance answered of the torrents targeted on it."""
-
-    hashes: tuple[str, ...]
-    #: The space reading it was asked at.
-    usage: SpaceUsage | None
-    #: What of its listing the answer rests on.
-    basis: object = None
-    report: DeleteFilesReport | None = None
-    failed: bool = False
-
-
-def _size(
-    controller: TuiController,
-    hashes: tuple[str, ...],
-    kept: _Sized | None,
-    wanted: Callable[[], bool],
-) -> tuple[object, DeleteFilesReport | None]:
-    """Off the interface thread: both walk the whole listing. The file lists
-    are read again only if what `kept` rests on has changed."""
-    basis = controller.freed_basis(hashes)
-    if kept is not None and basis == kept.basis:
-        return basis, kept.report
-    freed = controller.collect_freed(hashes, wanted)
-    return basis, None if freed is None else freed[1]
 
 
 def _free(state: TuiState) -> Sequence[DiskFreeSpace] | None:
@@ -153,7 +123,7 @@ class SpacePage(Page):
         #: each answered of it, and whether one is still to answer.
         self._parts: dict[str, tuple[str, ...]] = {}
         self._parted: tuple[str, ...] = ()
-        self._sized: dict[str, _Sized] = {}
+        self._sizing = Sizing(stage, lambda: self.shown)
         self._owed = False
 
     # -- what is on the map ----------------------------------------------------
@@ -166,7 +136,7 @@ class SpacePage(Page):
                 member.controller.clear_selection()
         self._owed = False
         if self.shown and together.shown(self.stage):
-            self._size_up()
+            self._owed = self._sizing.ask(self._targets())
 
     def pace(self) -> float:
         return MOVING if self._owed else STILL
@@ -176,71 +146,8 @@ class SpacePage(Page):
         target = self._aimed_at()
         if target is not self._parted:
             self._parted = target
-            found: dict[str, list[str]] = {}
-            for one in target:
-                instance, torrent_hash = together.split(one)
-                found.setdefault(instance, []).append(torrent_hash)
-            self._parts = {name: tuple(of) for name, of in found.items()}
+            self._parts = by_instance(target)
         return self._parts
-
-    def _size_up(self) -> None:
-        """Ask each targeted instance what deleting its torrents would free,
-        one at a time, and again once its space has been read since."""
-        targets = self._targets()
-        for member in together.members(self.stage):
-            name, usage = member.name, member.state.space.value
-            hashes = targets.get(name)
-            controller = member.controller
-            if hashes is None or not member.answering:
-                continue
-            known = self._sized.get(name)
-            if known is not None and known.hashes != hashes:
-                known = None
-            if known is not None and known.usage is usage:
-                continue
-            if not controller.may_read_data():
-                continue
-            self._owed = True
-            self._ask(name, controller, _Sized(hashes, usage), known)
-            return
-
-    def _ask(
-        self,
-        name: str,
-        controller: TuiController,
-        asked: _Sized,
-        known: _Sized | None,
-    ) -> None:
-        def wanted() -> bool:
-            return self.shown and self._parts.get(name) == asked.hashes
-
-        def done(answer: Any, error: Exception | None) -> None:
-            if error is not None:
-                self._sized[name] = asked._replace(failed=True)
-            elif answer[1] is not None:
-                basis, report = answer
-                self._sized[name] = asked._replace(basis=basis, report=report)
-
-        kept = None if known is None or known.failed else known
-        work = partial(_size, controller, asked.hashes, kept, wanted)
-        self.stage.read(work, done)
-
-    def _sizes(self) -> tuple[DeleteFilesReport | None, bool]:
-        """What the targeted instances answered, as one report, once each
-        has, and whether one could not be read."""
-        targets = self._targets()
-        reports = []
-        failed = False
-        for name, hashes in targets.items():
-            known = self._sized.get(name)
-            if known is None or known.hashes != hashes:
-                continue
-            failed = failed or known.failed
-            if known.report is not None:
-                reports.append(known.report)
-        if len(reports) < len(targets):
-            return None, failed
-        return reports_together(reports), failed
 
     def _number(self) -> int:
         """The place of the folder looked at among the tabs."""
@@ -752,7 +659,7 @@ class SpacePage(Page):
         grouped = together.shown(self.stage)
         report, failed = None, False
         if grouped:
-            report, failed = self._sizes()
+            report, failed = self._sizing.report(self._targets())
         else:
             freed = state.freed.current
             if freed is not None and freed[0] == target:
