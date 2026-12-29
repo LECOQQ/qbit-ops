@@ -379,3 +379,11 @@ def test_nothing_fades_around_a_part_of_the_page(
 
     assert shown in said
     assert boxes == []
+
+
+def test_the_detail_panel_is_framed_like_a_window() -> None:
+    frame = _opened(["enter"]).draw(120, 36)
+
+    corner = next(c for c in reversed(frame.rows[3]) if c.glyph == "╭")
+
+    assert corner.ink == frame.palette.border

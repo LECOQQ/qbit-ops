@@ -111,7 +111,7 @@ def draw_detail(
     """The panel, from the column `x` to the right edge."""
     palette, moment = frame.palette, datetime.now().astimezone()
     y, width, height = 3, frame.width - 2 - x, frame.height - 6
-    draw_box(frame, x, y, width, height - 2, palette.line)
+    draw_box(frame, x, y, width, height - 2, palette.border)
     left, room, bottom = x + 3, width - 6, y + height - 1
 
     seeds = torrent.swarm_seeds
