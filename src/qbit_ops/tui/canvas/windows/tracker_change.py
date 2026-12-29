@@ -36,6 +36,7 @@ from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
 from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
+from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.canvas.typed import typed_address
@@ -255,6 +256,8 @@ class _Across(FreshTrackerPlan):
     it would write on each, `parts` says what each receives."""
 
     parts: tuple[_Part, ...] = ()
+    #: A line per instance not read, said before the rest.
+    unread: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -458,23 +461,29 @@ def _added(parts: Sequence[_Part]) -> _Across:
             written_otherwise=sum(p.written_otherwise for p in rotations),
             forms=tuple(PasskeyUrlForm(*each) for each in forms.items()),
         )
-    notes = dict.fromkeys(note for each in read for note in each.notes)
-    notes.update(
-        dict.fromkeys(
-            f"On {spelled(part.member.name)}: not read: {part.unread}"
-            for part in parts
-            if part.unread
-        )
-    )
     return _Across(
         replace(first, changes=changes),
         0,
         bare=sum(each.bare for each in read),
         # The same other trackers may be on each: not added.
         elsewhere=max(each.elsewhere for each in read),
-        notes=tuple(notes),
+        notes=tuple(
+            dict.fromkeys(note for each in read for note in each.notes)
+        ),
         parts=tuple(parts),
+        unread=tuple(
+            f"On {spelled(part.member.name)}: not read: {part.unread}"
+            for part in parts
+            if part.unread
+        ),
     )
+
+
+def _unread(shown: FreshTrackerPlan, palette: Palette) -> list[Note]:
+    """What could not be read: ahead of what a low window can cut."""
+    if not isinstance(shown, _Across):
+        return []
+    return [(line, palette.warning) for line in shown.unread]
 
 
 def _per_instance(shown: FreshTrackerPlan) -> Sequence[str]:
@@ -660,6 +669,7 @@ class _TrackerSheet(SheetWindow):
         told.extend(
             (line, palette.soft) for line in _per_instance(change.shown)
         )
+        told[:0] = _unread(change.shown, palette)
         if change.moved:
             told.insert(0, ("Changed since the preview", palette.warning))
         return told
@@ -1072,6 +1082,7 @@ class RemoveWindow(Window):
         if change.moved:
             warnings.append(("Changed since the preview", palette.warning))
         if change.shown is not None:
+            warnings.extend(_unread(change.shown, palette))
             for line in _per_instance(change.shown):
                 warnings.append((line, palette.soft))
             for note in change.shown.notes:

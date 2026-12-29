@@ -512,8 +512,12 @@ class GroupedUndoWindow(UndoWindow):
         if self._previews is None:
             return (Said("Reading what would be put back…"),)
         said: list[Said] = []
-        for (member, entry), fresh in zip(
-            self._parts, self._previews, strict=True
+        # A low window cuts from the end: what was not read comes first.
+        for (member, entry), fresh in sorted(
+            zip(self._parts, self._previews, strict=True),
+            key=lambda each: (
+                not isinstance(each[1], str) or each[1] == ALREADY_UNDONE
+            ),
         ):
             name = spelled(member.name)
             if isinstance(fresh, str):
