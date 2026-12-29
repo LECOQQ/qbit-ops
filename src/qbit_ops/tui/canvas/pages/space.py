@@ -317,7 +317,11 @@ class SpacePage(Page):
                 frame.put(x + column, y, "─", line)
             z = frame.write(x, y, f"{clipped(text, width)} ", bold=True)
             if z + width_of(size) + 1 < x + width:
-                frame.write(z, y, f"{size} ", palette.soft)
+                end = frame.write(z, y, f"{size} ", palette.soft)
+                _, space, unit = size.rpartition(" ")
+                if space:
+                    at = end - width_of(unit) - 1
+                    frame.write(at, y, unit, palette.faint)
             if folder is not None:
                 opener = self._opener(folder)
                 zones.append(Zone(x, y, x + width, y + 1, opener))

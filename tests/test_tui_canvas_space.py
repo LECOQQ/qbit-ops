@@ -327,6 +327,19 @@ def test_the_tabs_are_the_folders_largest_first() -> None:
     ]
 
 
+def test_a_heading_of_the_map_steps_back_the_unit_of_its_size() -> None:
+    shell = _space(_client())
+    palette, frame = shell.stage.palette, shell.draw(120, 36)
+    row, at = next(
+        (number, line.index("TiB ─"))
+        for number, line in enumerate(frame.text().splitlines())
+        if "TiB ─" in line
+    )
+
+    assert frame.rows[row][at].ink == palette.faint
+    assert frame.rows[row][at - 2].ink == palette.soft
+
+
 def _dots(shell: Shell, tile: Tile) -> list[int]:
     """The dots of each column of the first row of `tile`: no name is there."""
     row = shell.draw(120, 36).rows[tile.y][tile.x : tile.x + tile.width]

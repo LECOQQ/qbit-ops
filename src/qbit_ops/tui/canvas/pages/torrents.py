@@ -623,7 +623,14 @@ class TorrentsPage(Page):
                 found = name[at : at + len(word)]
                 frame.write(start, y, found, palette.text, bold=True)
         size = format_bytes(torrent.size) if torrent.size > 0 else "unknown"
-        figure(frame, columns.size_end, y, rounded(size), palette.soft)
+        figure(
+            frame,
+            columns.size_end,
+            y,
+            rounded(size),
+            palette.soft,
+            unit_ink=faint,
+        )
         self._draw_state(frame, columns, y, torrent, state, faint)
         if narrow:
             return
@@ -653,7 +660,8 @@ class TorrentsPage(Page):
             frame.write_right(x + 14, y, percent(torrent.progress))
             left = seconds_left(torrent)
             if left is not None:
-                figure(frame, x + 21, y, short_time_left(left), palette.soft)
+                said = short_time_left(left)
+                figure(frame, x + 21, y, said, palette.soft, unit_ink=faint)
             return
         if state.mood in (Mood.WARNING, Mood.ERROR):
             ink = palette.warning
@@ -697,7 +705,8 @@ class TorrentsPage(Page):
         frame.write(x, y, "↓" if receives else "↑", mix(faint, ramp[1], 0.7))
         glow = min(1.0, 0.45 + 0.8 * strength(rate, 9 * 1024**2))
         said = rounded(format_byte_rate(rate).replace("iB/s", ""))
-        figure(frame, columns.rate_end, y, said, mix(faint, ramp[1], glow))
+        ink = mix(faint, ramp[1], glow)
+        figure(frame, columns.rate_end, y, said, ink, unit_ink=faint)
 
     def _draw_details(
         self, frame: Frame, y: int, torrent: TorrentSnapshot, large: int

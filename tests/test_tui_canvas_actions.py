@@ -12,6 +12,7 @@ import qbittorrentapi
 
 from qbit_core.features.history import RecordedHistory
 from qbit_ops import changes_store
+from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.frame import Cell
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
@@ -1889,3 +1890,49 @@ def test_time_behind_a_small_terminal_does_not_count_as_read() -> None:
     _enter(shell)
 
     assert _mutations(client) == []
+
+
+# -- the page behind a window ------------------------------------------------
+
+
+@pytest.mark.parametrize(("keys", "veil"), [("a", 0.4), ("a c", 0.65)])
+def test_the_papers_of_the_page_step_back_with_its_words(
+    shell: Shell, keys: str, veil: float
+) -> None:
+    palette = shell.stage.palette
+    at, row = _where(shell, "Search")
+    _, lit = _where(shell, "example-4.iso")
+    before = shell.draw(120, 36).rows
+    assert before[row][at].paper == palette.panel
+    cursor = [cell.paper for cell in before[lit][:20]]
+
+    _keys(shell, *keys.split())
+    wait(shell, 1)
+    after = shell.draw(120, 36).rows
+
+    assert after[row][at].paper == mix(palette.panel, palette.background, veil)
+    # The line the window is about keeps its own.
+    assert [cell.paper for cell in after[lit][:20]] == cursor
+
+
+def test_the_units_of_a_line_are_lighter_under_the_cursor() -> None:
+    loading = {"state": "downloading", "progress": 0.5, "dlspeed": 5_000_000}
+    held = [torrent(n, added_on=n, **loading) for n in (3, 4)]
+    shell = shell_on(library_client(torrents=held))
+    shell.press_key("2")
+    palette, frame = shell.stage.palette, shell.draw(120, 36)
+    units = {}
+    for number, line in enumerate(frame.text().splitlines()):
+        said = (
+            r"(example-\d)\.iso.*?([KMGT]iB)"
+            r".*% +\d+ (s|min|h|d)\b.*↓ +[\d.]+ (M)"
+        )
+        found = re.search(said, line)
+        if found:
+            row = frame.rows[number]
+            inks = tuple(row[found.start(part)].ink for part in (2, 3, 4))
+            units[found[1]] = inks
+
+    # The size, the time left and the rate of each line.
+    assert units["example-3"] == (palette.soft,) * 3
+    assert units["example-4"] == (palette.faint,) * 3
