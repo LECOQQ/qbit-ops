@@ -469,15 +469,23 @@ class DeleteWindow(Window):
         frame.write_centred(x, y, width, said, palette.faint)
         y += 1
         offered = self.choices()
-        # A short window draws no box around the names, no rule between the
-        # choices and no blank line before the way out.
-        short = narrow.short(frame.height)
         notes, ink_of_rest = self.lines(), palette.soft
         listing = len(torrents) > 1 or bool(self.target.owners)
+        # A short window where the whole question does not fit draws no box
+        # around the names, no rule between the choices and no blank line
+        # before the way out.
+        short = narrow.short(frame.height)
+        if short:
+            said_lines = len(fitting(notes, width - 10, 4, 4, ink_of_rest))
+            whole = y - top + said_lines + bool(said_lines) + 3
+            whole += 3 * len(offered) + 1 if offered else 0
+            if listing:
+                whole += len(self._rows(names)) + 2
+            short = whole > frame.height - _KEPT
         if listing and short:
             # The choices and their box, the notes and the way out follow.
             after = 2 * len(offered) + 2 if offered else 0
-            after += len(fitting(notes, width - 10, 4, 4, ink_of_rest)) + 3
+            after += said_lines + 3
             room = frame.height - _KEPT - (y - top) - after
             rows = self._rows(names, _listed(len(torrents), room))
             y = self._draw_rows(frame, x + 2, y, inner, rows, boxed=False)
