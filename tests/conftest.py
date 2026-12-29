@@ -66,6 +66,15 @@ def pytest_collection_modifyitems(
     config.hook.pytest_deselected(items=left_out)
 
 
+def _redirect_user_directories(
+    monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(home / ".local" / "state"))
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _isolate_qbit_configuration() -> Any:
     """Cut every path `qbit_ops.config` can take to a real instance.
@@ -100,21 +109,29 @@ def _isolate_qbit_configuration() -> Any:
     """
     monkeypatch = pytest.MonkeyPatch()
     isolated_home = Path(tempfile.mkdtemp(prefix="qbit-ops-isolated-home-"))
-    monkeypatch.setenv("HOME", str(isolated_home))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(isolated_home / ".config"))
-    monkeypatch.setenv("XDG_CACHE_HOME", str(isolated_home / ".cache"))
-    monkeypatch.setenv(
-        "XDG_STATE_HOME", str(isolated_home / ".local" / "state")
-    )
+    _redirect_user_directories(monkeypatch, isolated_home)
     monkeypatch.setenv(
         APP_ENV_FILE_VARIABLE, str(isolated_home / "absent" / ".env")
     )
     monkeypatch.setenv("QBIT_HOST", ISOLATED_QBIT_HOST)
     monkeypatch.setenv("QBIT_USER", "isolated-user")
     monkeypatch.setenv("QBIT_PASSWORD", "isolated-password")
-    yield
+    yield isolated_home
     monkeypatch.undo()
     shutil.rmtree(isolated_home, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_user_directories(_isolate_qbit_configuration: Path) -> Any:
+    """A home of its own for each test: the change journal, the history
+    and the caches one test writes are not there for the next.
+
+    Its own `MonkeyPatch`, so a test calling `monkeypatch.undo()` keeps it.
+    """
+    home = Path(tempfile.mkdtemp(dir=_isolate_qbit_configuration))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _redirect_user_directories(monkeypatch, home)
+        yield
 
 
 @pytest.fixture

@@ -80,6 +80,21 @@ def test_the_env_file_override_points_at_a_path_that_cannot_exist() -> None:
     assert not Path(override).exists()
 
 
+def test_each_test_writes_under_a_home_of_its_own(
+    _isolate_qbit_configuration: Path,
+) -> None:
+    """Not the one of the session, where an earlier test's journal and
+    history would still be."""
+    import os
+
+    home = Path(os.environ["HOME"])
+
+    assert home != _isolate_qbit_configuration
+    assert list(home.iterdir()) == []
+    for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+        assert Path(os.environ[name]).is_relative_to(home)
+
+
 def test_the_completion_cache_cannot_reach_a_real_cache_directory() -> None:
     """An operator's own `XDG_CACHE_HOME` would otherwise take the cache
     the suite writes into their real home."""
