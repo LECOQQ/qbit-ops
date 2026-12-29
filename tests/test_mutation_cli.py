@@ -11,6 +11,10 @@ import json
 import re
 
 import pytest
+from qbittorrentapi.exceptions import (
+    APIConnectionError,
+    InternalServerError500Error,
+)
 from typer.testing import CliRunner
 
 from qbit_ops.cli.app import app
@@ -226,6 +230,46 @@ def test_a_tracker_summary_says_would_only_in_a_preview(
     for label, value in expected.items():
         row = rf"^{label}\s+{value}\s*$"
         assert re.search(row, result.stdout, re.MULTILINE), result.stdout
+
+
+@pytest.mark.parametrize(
+    "error",
+    [APIConnectionError("no answer"), InternalServerError500Error("no")],
+    ids=["no answer", "one torrent"],
+)
+def test_a_tracker_lookup_that_fails_stops_the_removal_before_any_write(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    """A removal planned on part of the library would look complete."""
+    url = "https://tracker.example/announce"
+    hashes = [TORRENT_HASH, "b" * 40]
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=value) for value in hashes],
+        trackers_by_hash={
+            value: [{"url": url, "status": 2}] for value in hashes
+        },
+    )
+    read = client.torrents_trackers
+
+    def fail(torrent_hash: str) -> list[dict[str, object]]:
+        if torrent_hash == hashes[1]:
+            raise error
+        return read(torrent_hash)
+
+    monkeypatch.setattr(client, "torrents_trackers", fail)
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        ["trackers", "remove", "--tracker", url, "--no-dry-run", "--yes"],
+    )
+
+    assert result.exit_code != ExitCode.SUCCESS
+    assert isinstance(result.exception, SystemExit)
+    assert client.removed_trackers == []
 
 
 def test_the_json_summary_keeps_its_keys_and_types(
