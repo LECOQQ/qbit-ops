@@ -53,6 +53,7 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     views_of,
     without_addresses,
 )
+from qbit_ops.tui.canvas.sizing import Sizing, by_instance
 from qbit_ops.tui.canvas.stage import MOVING, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure, wave
 from qbit_ops.tui.canvas.typed import typed
@@ -205,6 +206,11 @@ class TorrentsPage(Page):
         #: The detail of the torrent under the cursor is on the right.
         self.opened = False
         self._detail: Detail | None = None
+        #: With several instances on screen: the selection by instance, what
+        #: each answered of it, and whether one is still to answer.
+        self._parts: dict[str, tuple[str, ...]] = {}
+        self._sizing = Sizing(stage, lambda: self.shown)
+        self._owed = False
 
     @property
     def orders(self) -> tuple[Order, ...]:
@@ -264,6 +270,10 @@ class TorrentsPage(Page):
             self._arrange()
         if self.opened and self.shown:
             self._read_detail()
+        self._owed = False
+        if self._grouped and self.shown and self.selected:
+            self._selection()
+            self._owed = self._sizing.ask(self._parts)
 
     def wants_estimate(self) -> bool:
         return self.order.field == "freed"
@@ -442,7 +452,8 @@ class TorrentsPage(Page):
     def pace(self) -> float:
         waits = self._search_at < float("inf")
         owed = self.opened and self._detail is not None and self._detail.due
-        return MOVING if waits or owed or self._flash()[1] else super().pace()
+        moving = waits or owed or self._owed or self._flash()[1]
+        return MOVING if moving else super().pace()
 
     def _flash(self) -> tuple[frozenset[str], float]:
         """The torrents just changed or read again, and how bright their
@@ -669,21 +680,29 @@ class TorrentsPage(Page):
         frame.write(x + 3, y, said, palette.faint)
 
     def wants_freed(self) -> tuple[str, ...]:
-        # What a delete would free is read on one instance.
-        if self._grouped:
-            return ()
+        # With several instances on screen, the page asks each itself.
+        return () if self._grouped else self._selection()
+
+    def _selection(self) -> tuple[str, ...]:
         if self.selected != self._sized_of:
             self._sized_of = frozenset(self.selected)
             self._sized = tuple(sorted(self._sized_of))
+            self._parts = by_instance(self._sized)
         return self._sized
 
     def _freed(self) -> str | None:
         """What deleting the selection with its files frees, `None` while
         nothing read says it."""
-        read = self.stage.state.freed.current
-        if read is None or self._grouped or read[0] != self.wants_freed():
+        if self._grouped:
+            self._selection()
+            report = self._sizing.report(self._parts)[0]
+        else:
+            read = self.stage.state.freed.current
+            if read is None or read[0] != self.wants_freed():
+                return None
+            report = read[1]
+        if report is None:
             return None
-        report = read[1]
         if not report.freed_bytes:
             # "At least nothing" would say nothing.
             unknown = report.freed_bytes is None or report.freed_is_minimum

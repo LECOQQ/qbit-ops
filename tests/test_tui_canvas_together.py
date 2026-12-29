@@ -428,7 +428,24 @@ def test_selecting_every_line_counts_each_instance() -> None:
     said = both.press("2", "ctrl+a")
 
     assert "2 selected   5.0 GiB" in said
-    assert "to free" not in said
+
+
+def test_a_selection_says_what_it_frees_judged_on_each_instance() -> None:
+    # The same files on two instances are two copies of them.
+    one = torrent(
+        1, size=2 * 2**30, completed=2 * 2**30, content_path="/data/a"
+    )
+    both = _Together(
+        home=library_client(torrents=[one]),
+        attic=library_client(torrents=[dict(one)]),
+    )
+    both.press("2", "ctrl+a")
+    wait(both.shell, 1)
+
+    said = screen(both.shell)
+
+    assert "2 selected   4.0 GiB to free" in said
+    assert both.writes() == {"home": [], "attic": []}
 
 
 def test_the_detail_is_read_on_the_instance_of_its_line() -> None:
