@@ -880,6 +880,31 @@ def test_every_warning_leaves_the_buttons_on_screen(
     assert shown.count("╭────────────────╮") == 2
 
 
+@pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
+def test_a_refused_send_keeps_the_warnings(
+    home_folder: Path, size: tuple[int, int]
+) -> None:
+    both = _restoring(
+        _backup_file(
+            home_folder, metadata={"qbit_host": "https://other.example"}
+        )
+    )
+    client = both.clients["attic"]
+
+    def lost(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(f"gone {_KEY_URL} " * 9)
+
+    client.torrents_info = lost  # type: ignore[method-assign]
+    both.shell.press_key("enter")
+
+    shown = screen(both.shell, *size)
+
+    for said in ("gone", "1 rule is on", "another address", "Restore attic"):
+        assert said in shown
+    assert "UNMISTAKABLE" not in shown
+    assert shown.count("╭────────────────╮") == 2
+
+
 def test_a_restore_on_an_empty_library_adds_the_rules_alone(
     home_folder: Path,
 ) -> None:
