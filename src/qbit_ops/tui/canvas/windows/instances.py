@@ -727,6 +727,8 @@ def _moved(
         if state.history.value is not None or state.history.failure is not None
     ]
     today = today_together(histories, heard - len(histories), local_today())
+    # An instance left out of the day is one value which is not known.
+    left_out = [None] if today.partial else []
     sent = [
         None if each is None else each.all_time_uploaded_bytes for each in stats
     ]
@@ -740,8 +742,8 @@ def _moved(
     rows = [
         Value(label, amount, ink)
         for label, amount, ink in (
-            ("Sent Today", _total([today.sent]), up),
-            ("Received Today", _total([today.received]), down),
+            ("Sent Today", _total([today.sent, *left_out]), up),
+            ("Received Today", _total([today.received, *left_out]), down),
             ("Sent in All", _total(sent), up),
             ("Received in All", _total(received), down),
         )

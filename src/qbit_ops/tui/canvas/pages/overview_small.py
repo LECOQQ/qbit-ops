@@ -187,7 +187,9 @@ def _library(frame: Frame, data: OverviewData, top: int) -> None:
         if amount is None:
             frame.write_right(_END, y, "–", palette.faint)
         else:
-            figure(frame, _END, y, format_bytes(amount), ink)
+            start = figure(frame, _END, y, format_bytes(amount), ink)
+            if data.partial:
+                frame.write_right(start - 1, y, "≥", ink)
     frame.write(2, top + 3, "Ratio", palette.soft)
     frame.write_right(_END, top + 3, ratio(data.ratio))
 

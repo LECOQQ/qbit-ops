@@ -93,12 +93,14 @@ class Disk:
 @dataclass(frozen=True)
 class OverviewData:
     """`sent_bytes` and `received_bytes` are of today, `None` when nothing
-    of it is known; `ratio` counts from the first day of the instance."""
+    of it is known, `partial` when an instance is left out of them; `ratio`
+    counts from the first day of the instance."""
 
     seeding: int = 0
     torrents: int = 0
     sent_bytes: int | None = None
     received_bytes: int | None = None
+    partial: bool = False
     ratio: float | None = None
     limited: bool = False
     attention: tuple[Attention, ...] = ()
@@ -160,6 +162,7 @@ def _summed(read: list[tuple[Source, InstanceStats]]) -> OverviewData:
         torrents=sum(len(source.library) for source, _ in read),
         sent_bytes=today.sent,
         received_bytes=today.received,
+        partial=today.partial,
         limited=all(stats.alternative_limits_enabled for _, stats in read),
         attention=_attention(read),
         arrivals=_arrivals(read),
