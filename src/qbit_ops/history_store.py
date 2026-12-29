@@ -228,20 +228,52 @@ class Visit(NamedTuple):
     changes: int | None = None
 
 
-def read_visit(host: str) -> Visit | None:
-    """The last visit of the history of `host`, `None` when not known."""
+#: What starts the fourth word of a visit file: the last backup.
+_BACKUP = b"backup="
+
+
+def _read_marks(host: str) -> tuple[Visit, int | None] | None:
+    """The visit and the last backup kept for `host`, `None` when the file
+    is not there or not readable."""
     try:
         with history_path(host).with_suffix(".visit").open("rb") as kept:
-            words = kept.read(64).split()
+            words = kept.read(96).split()
+        backup = None
+        if len(words) == 4 and words[3].startswith(_BACKUP):
+            backup = int(words.pop().removeprefix(_BACKUP))
         arrived, events, changes = (
             None if word == b"-" else int(word) for word in words
         )
     except (OSError, ValueError):
         return None
     visit = Visit(arrived, events, changes)
-    if not all(at is None or 0 <= at <= 32_503_680_000 for at in visit):
+    if not all(
+        at is None or 0 <= at <= 32_503_680_000 for at in (*visit, backup)
+    ):
         return None
-    return visit
+    return visit, backup
+
+
+def _keep_marks(host: str, visit: Visit, backup: int | None) -> None:
+    path = history_path(host).with_suffix(".visit")
+    words = " ".join("-" if at is None else str(at) for at in visit)
+    if backup is not None:
+        words = f"{words} {_BACKUP.decode()}{backup}"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_private_text(path, f"{words}\n", temp_prefix=".visit-")
+    except OSError:
+        return
+
+
+def read_visit(host: str) -> Visit | None:
+    """The last visit of the history of `host`, `None` when not known."""
+    marks = _read_marks(host)
+    if marks is None:
+        return None
+    visit, backup = marks
+    # A file that only holds a backup says of no visit.
+    return None if backup is not None and visit == Visit() else visit
 
 
 def note_visit(host: str, visit: Visit) -> None:
@@ -249,13 +281,26 @@ def note_visit(host: str, visit: Visit) -> None:
     history is kept. A place that cannot be written costs the mark alone."""
     if chosen_keep_history() == "off":
         return
-    path = history_path(host).with_suffix(".visit")
-    words = " ".join("-" if at is None else str(at) for at in visit)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        write_private_text(path, f"{words}\n", temp_prefix=".visit-")
-    except OSError:
+    marks = _read_marks(host)
+    _keep_marks(host, visit, None if marks is None else marks[1])
+
+
+def read_backup(host: str) -> int | None:
+    """When `host` was last backed up, `None` when not known or when no
+    history is kept."""
+    if chosen_keep_history() == "off":
+        return None
+    marks = _read_marks(host)
+    return None if marks is None else marks[1]
+
+
+def note_backup(host: str, at: int) -> None:
+    """Keep that `host` was backed up `at`, beside its history and past
+    what the history keeps, unless no history is kept."""
+    if chosen_keep_history() == "off":
         return
+    marks = _read_marks(host)
+    _keep_marks(host, Visit() if marks is None else marks[0], at)
 
 
 def recorder_for(host: str) -> HistoryRecorder:

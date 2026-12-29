@@ -26,7 +26,9 @@ from qbit_ops.history_store import (
     Visit,
     history_path,
     load_history,
+    note_backup,
     note_visit,
+    read_backup,
     read_visit,
     recorder_for,
 )
@@ -1258,3 +1260,37 @@ def test_what_is_out_of_shape_beside_the_events_damages_the_file(
         load_history(path)
 
     assert raised.value.reason == "damaged"
+
+
+def test_the_last_backup_is_kept_with_the_visit() -> None:
+    note_backup(HOST, 1_700_000_000)
+
+    # A backup is no visit of the History page.
+    assert read_backup(HOST) == 1_700_000_000
+    assert read_visit(HOST) is None
+
+    note_visit(HOST, Visit(1_800_000_000, None, 1_800_000_060))
+    note_backup(HOST, 1_750_000_000)
+    note_visit(HOST, Visit(1_800_000_001, None, 1_800_000_061))
+
+    assert read_backup(HOST) == 1_750_000_000
+    assert read_visit(HOST) == (1_800_000_001, None, 1_800_000_061)
+    assert read_backup("http://other.example") is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"1 2 3",
+        b"1 2 3 4",
+        b"1 2 3 backup=soon",
+        b"1 2 3 backup=-4",
+        b"1 2 3 backup=" + b"9" * 40,
+        b"\xff\xfe \xff \xfe",
+    ],
+)
+def test_a_backup_that_was_not_noted_is_not_known(content: bytes) -> None:
+    _visit().parent.mkdir(parents=True)
+    _visit().write_bytes(content)
+
+    assert read_backup(HOST) is None
