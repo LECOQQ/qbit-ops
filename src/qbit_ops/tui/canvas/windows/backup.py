@@ -88,13 +88,13 @@ class BackUpWindow(_WarnedSheet):
         self._rules = _Fact("RSS Rules")
         self._to = TextField("To", placeholder="a file")
         self._to.value = f"~/qbit-ops-{name}-{date.today().isoformat()}.json"
-        facts = [self._listed, self._rules]
         at = last_backup(controller)
+        last = _Fact("Last Backup")
+        last.text = "never"
         if at is not None:
-            last = _Fact("Last Backup")
             last.text = since(at, datetime.now().astimezone())
-            facts.append(last)
-        super().__init__(stage, (tuple(facts), (self._to,)))
+        facts = (self._listed, self._rules, last)
+        super().__init__(stage, (facts, (self._to,)))
         self.fields = [self._to]
         self.field = self._to
         self.heading = f"Back Up {spelled(name)}"

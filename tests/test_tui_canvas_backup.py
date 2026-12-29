@@ -2014,7 +2014,8 @@ def _back_up_window(both: _Instances) -> str:
 
 
 def _last_backup(said: str) -> str | None:
-    found = re.search(r"Last Backup +(today|yesterday|\d+ days ago)", said)
+    words = r"never|today|yesterday|\d+ days ago"
+    found = re.search(rf"Last Backup +({words})", said)
     return found and found.group(1)
 
 
@@ -2025,7 +2026,7 @@ def test_back_up_says_when_the_instance_was_last_backed_up(
     never = _back_up_window(both)
     both.shell.press_key("enter")
 
-    assert "Back Up home" in never and "Last Backup" not in never
+    assert "Back Up home" in never and _last_backup(never) == "never"
     assert _proposed(home_folder, "home").exists()
     assert _last_backup(_back_up_window(both)) == "today"
 
@@ -2065,10 +2066,10 @@ def test_a_backup_that_failed_is_not_the_last_backup(
     both.shell.press_key("enter")
 
     assert not _proposed(home_folder, "home").exists()
-    assert "Last Backup" not in _back_up_window(both)
+    assert _last_backup(_back_up_window(both)) == "never"
 
 
-def test_no_history_kept_means_no_last_backup(
+def test_no_history_kept_means_no_backup_is_known(
     home_folder: Path, state_folder: None
 ) -> None:
     note_backup(HOST, 1_700_000_000)
@@ -2079,4 +2080,5 @@ def test_no_history_kept_means_no_last_backup(
     both.shell.press_key("enter")
 
     assert _proposed(home_folder, "home").exists()
-    assert "Last Backup" not in before + _back_up_window(both)
+    after = _back_up_window(both)
+    assert _last_backup(before) == _last_backup(after) == "never"
