@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator, Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -20,6 +20,7 @@ from qbit_ops.tui.canvas.frame import (
     width_of,
     wrapped,
 )
+from qbit_ops.tui.canvas.pages.torrents_data import since
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Value, capped
@@ -28,6 +29,8 @@ from qbit_ops.tui.state import (
     BackupRestoreResult,
     RestorePreview,
     TuiController,
+    last_backup,
+    note_last_backup,
 )
 
 _KEYS_WARNING = "It holds your tracker keys: keep it like a password."
@@ -83,7 +86,13 @@ class BackUpWindow(_WarnedSheet):
         self._rules = _Fact("RSS Rules")
         self._to = TextField("To", placeholder="a file")
         self._to.value = f"~/qbit-ops-{name}-{date.today().isoformat()}.json"
-        super().__init__(stage, ((self._listed, self._rules), (self._to,)))
+        facts = [self._listed, self._rules]
+        at = last_backup(controller)
+        if at is not None:
+            last = _Fact("Last Backup")
+            last.text = since(at, datetime.now().astimezone())
+            facts.append(last)
+        super().__init__(stage, (tuple(facts), (self._to,)))
         self.fields = [self._to]
         self.field = self._to
         self.heading = f"Back Up {visible(name)}"
@@ -189,6 +198,7 @@ class BackUpWindow(_WarnedSheet):
             return
         if summary is None:
             return
+        note_last_backup(self._controller)
         # A file name may hold a key. The notice is one line: the file's
         # name must stay on it.
         safe = sanitize_tracker_text(self._full(typed))
@@ -243,7 +253,7 @@ class RestoreWindow(_WarnedSheet):
         self._refused: tuple[str, str] | None = None
         self._changed = False
         self._sending = False
-        self.arming = Arming(stage, _ARMED_AFTER)
+        self._arming = self.arming = Arming(stage, _ARMED_AFTER)
 
     def _typed(self) -> str:
         return self._from.value.strip()
@@ -294,13 +304,13 @@ class RestoreWindow(_WarnedSheet):
 
     def pace(self) -> float:
         preview = self._preview()
-        if preview is not None and not self.arming.armed(preview):
+        if preview is not None and not self._arming.armed(preview):
             return MOVING  # until the button lights up
         return super().pace()
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         preview = self._preview()
-        self.arming.drawn(None if self._sending else preview)
+        self._arming.drawn(None if self._sending else preview)
         values: Sequence[str] = [""] * len(self._facts)
         created = kept = 0
         if preview is not None:
@@ -431,13 +441,13 @@ class RestoreWindow(_WarnedSheet):
         preview = self._preview()
         if preview is None or not preview.plan.has_changes:
             return False
-        return self.arming.armed(preview)
+        return self._arming.armed(preview)
 
     def hints(self) -> Sequence[Hint | None]:
         hints = super().hints()
         preview = self._preview()
         held = preview is not None and preview.plan.has_changes
-        if not held or not self.arming.waiting:
+        if not held or not self._arming.waiting:
             return hints
         *before, leave = hints
         return (*before, Hint("enter", self.action, off=True), leave)
@@ -451,7 +461,7 @@ class RestoreWindow(_WarnedSheet):
         assert preview is not None
         self._sending, self._refused = True, None
         # Whatever comes back has to be read before it can be sent.
-        self.arming.reset()
+        self._arming.reset()
         if not self.stage.run(
             partial(self._controller.apply_restore, preview, self._wanted),
             partial(self._take_answer, self._typed()),

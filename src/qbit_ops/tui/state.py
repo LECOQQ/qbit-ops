@@ -198,7 +198,9 @@ from qbit_ops.history_store import (
     chosen_keep_history,
     history_path,
     load_history,
+    note_backup,
     note_visit,
+    read_backup,
     read_visit,
     recorder_for,
 )
@@ -3487,3 +3489,17 @@ def _classify_one_mutation_error(
     if failure.code == "authentication_failed":
         return (ErrorCategory.AUTHENTICATION, failure.message)
     return (ErrorCategory.UNAVAILABLE, failure.message)
+
+
+def note_last_backup(controller: TuiController) -> None:
+    """Keep that this instance was just backed up, filed as its history is."""
+    host = controller._recorder_host or controller._host
+    if host is not None:
+        note_backup(host, int(time.time()))
+
+
+def last_backup(controller: TuiController) -> datetime | None:
+    """When this instance was last backed up, `None` when not known."""
+    host = controller._recorder_host or controller._host
+    at = None if host is None else read_backup(host)
+    return None if at is None else datetime.fromtimestamp(at, UTC)

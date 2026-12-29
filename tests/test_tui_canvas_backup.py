@@ -7,7 +7,7 @@ import os
 import re
 import threading
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +19,13 @@ from typer.testing import CliRunner
 from qbit_core.features.backup import BackupExportError
 from qbit_ops import changes_store
 from qbit_ops.cli.app import app
+from qbit_ops.history_store import note_backup
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Instance, run_now
 from qbit_ops.tui.canvas.windows.backup import BackUpWindow, RestoreWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
+from qbit_ops.tui_preferences import TuiPreferences, save_tui_preferences
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -1925,3 +1927,88 @@ def test_another_instance_on_screen_gets_nothing_of_what_was_confirmed(
     assert reads == {"home": True, "attic": False}
     assert _writes(both.clients["attic"]) == []
     assert bool(_writes(both.clients["home"])) is (asked_for == "r")
+
+
+@pytest.fixture
+def state_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No history of another test."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+
+def _back_up_window(both: _Instances) -> str:
+    """The Back Up window of the instance on screen, opened anew."""
+    both.shell.press_key("escape")
+    both.shell.press_key("escape")
+    both.manage()
+    both.shell.press_key("b")
+    wait(both.shell, 0.1)
+    return screen(both.shell)
+
+
+def _last_backup(said: str) -> str | None:
+    found = re.search(r"Last Backup +(today|yesterday|\d+ days ago)", said)
+    return found and found.group(1)
+
+
+def test_back_up_says_when_the_instance_was_last_backed_up(
+    home_folder: Path, state_folder: None
+) -> None:
+    both = _Instances()
+    never = _back_up_window(both)
+    both.shell.press_key("enter")
+
+    assert "Back Up home" in never and "Last Backup" not in never
+    assert _proposed(home_folder, "home").exists()
+    assert _last_backup(_back_up_window(both)) == "today"
+
+
+@pytest.mark.parametrize(
+    ("days", "said"), [(1, "yesterday"), (12, "12 days ago")]
+)
+def test_the_last_backup_is_said_as_an_age(
+    state_folder: None, days: int, said: str
+) -> None:
+    noon = datetime.now().astimezone().replace(hour=12)
+    note_backup(HOST, int((noon - timedelta(days=days)).timestamp()))
+
+    assert _last_backup(_back_up_window(_Instances())) == said
+
+
+def test_the_history_kept_for_less_time_does_not_drop_the_last_backup(
+    state_folder: None,
+) -> None:
+    save_tui_preferences(TuiPreferences(keep_history="3months"))
+    noon = datetime.now().astimezone().replace(hour=12)
+    note_backup(HOST, int((noon - timedelta(days=400)).timestamp()))
+
+    assert _last_backup(_back_up_window(_Instances())) == "400 days ago"
+
+
+def test_a_backup_that_failed_is_not_the_last_backup(
+    home_folder: Path, state_folder: None
+) -> None:
+    both = _Instances()
+
+    def refused(*args: Any, **kwargs: Any) -> Any:
+        raise APIConnectionError("no")
+
+    _back_up_window(both)
+    both.clients["home"].torrents_info = refused  # type: ignore[method-assign]
+    both.shell.press_key("enter")
+
+    assert not _proposed(home_folder, "home").exists()
+    assert "Last Backup" not in _back_up_window(both)
+
+
+def test_no_history_kept_means_no_last_backup(
+    home_folder: Path, state_folder: None
+) -> None:
+    note_backup(HOST, 1_700_000_000)
+    save_tui_preferences(TuiPreferences(keep_history="off"))
+    both = _Instances()
+
+    before = _back_up_window(both)
+    both.shell.press_key("enter")
+
+    assert _proposed(home_folder, "home").exists()
+    assert "Last Backup" not in before + _back_up_window(both)
