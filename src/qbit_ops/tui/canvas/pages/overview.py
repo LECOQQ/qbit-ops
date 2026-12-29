@@ -435,9 +435,10 @@ class OverviewPage(Page):
             frame.write(x, top + 2, "nothing", palette.soft)
         for number, one in enumerate(self._data.arrivals):
             y = top + 2 + 2 * number
-            start = figure(
-                frame, x + width, y, time_left(one.seconds_left), palette.text
-            )
+            left = time_left(one.seconds_left)
+            if self._data.limited:
+                left = "limited"
+            start = figure(frame, x + width, y, left, palette.text)
             ink = palette.text if y == here else palette.soft
             name = clipped(one.name, start - x - 1)
             frame.write(x, y, name, ink, bold=y == here)
