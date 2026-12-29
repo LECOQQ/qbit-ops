@@ -5,17 +5,24 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
+import qbittorrentapi
 
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.shell import ALWAYS, Shell
+from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.help import EVERYWHERE
 from qbit_ops.tui.formatting import visible
 from tests.canvas_library import library_client, screen, shell_on, wait
 from tests.support import FakeQbitClient
-from tests.test_tui_canvas_history import _events, _moved
+from tests.test_tui_canvas_history import (
+    _events,
+    _moved,
+    _with_a_change,
+    journal,  # noqa: F401
+)
 from tests.test_tui_canvas_history import _shell as _history_shell
-from tests.test_tui_canvas_space import _client, _picture, _space
+from tests.test_tui_canvas_space import _client, _held, _picture, _space
 
 pytestmark = pytest.mark.tui
 
@@ -329,3 +336,139 @@ def test_the_map_stays_in_a_small_window_when_the_instance_is_lost(
     assert "×" in said.split("\n")[0]
     assert "example-1.iso" in said
     assert "Whole Disk" in said
+
+
+def _shared_films(count: int) -> FakeQbitClient:
+    """`count` films, the files of the first also used by a book."""
+    films = [_held(k, 10, category="films") for k in range(1, count + 1)]
+    book = _held(200, 1, category="books", content_path="/data/example-1.iso")
+    client = library_client(torrents=[*films, book])
+    client.tags = {"read"}
+    return client
+
+
+def _refuse(monkeypatch: pytest.MonkeyPatch, call: str) -> None:
+    """qBittorrent does not answer `call`."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise qbittorrentapi.APIConnectionError("cut")
+
+    monkeypatch.setattr(FakeQbitClient, call, refuse)
+
+
+def _armed(shell: Shell, size: tuple[int, int]) -> str:
+    """What shows, once it has been read and there long enough."""
+    for seconds in (0.05, 2):
+        screen(shell, *size)
+        wait(shell, seconds)
+    return screen(shell, *size)
+
+
+def _asked_from_elsewhere(
+    shell: Shell, size: tuple[int, int], count: int, keys: str
+) -> None:
+    """`keys` of the actions on `count` films, chosen then asked for from
+    the other folder: the notes then say they are not shown."""
+    screen(shell, *size)
+    for number in range(1, count + 1):
+        shell.stage.controller.toggle_selection(f"{number:040x}")
+    for key in ["tab", "tab", "a", *keys.split()]:
+        shell.press_key(key)
+        screen(shell, *size)
+        wait(shell, 0.05)
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+@pytest.mark.parametrize("refused", [False, True], ids=["asked", "refused"])
+@pytest.mark.parametrize("count", [2, 4, 9])
+def test_a_delete_of_shared_files_arms_in_a_small_window(
+    count: int,
+    refused: bool,
+    size: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if refused:
+        _refuse(monkeypatch, "torrents_delete")
+    shell = _space(_shared_films(count))
+    _asked_from_elsewhere(shell, size, count, "d")
+    window = shell.stage.window
+    assert isinstance(window, DeleteWindow)
+    _armed(shell, size)
+    shell.press_key("down")
+    said = _armed(shell, size)
+    if refused:
+        shell.press_key("enter")
+        wait(shell, 2)
+        _armed(shell, size)
+        shell.press_key("down")
+        said = _armed(shell, size)
+        assert "Not confirmed" in said
+
+    assert window.arming is not None and window.arming.whole
+    assert _whole(shell, *size)
+    for part in (
+        f"Delete {count} torrents?",
+        "You can't undo this.",
+        f"{count} of them not shown here.",
+        "The files stay on disk",
+        "keeps shared files",
+        "breaks",
+        "Cancel",
+    ):
+        assert part in said, part
+    assert "seedbox.exa" in said.split("\n")[0]
+    assert "enter Confirm" in said.split("\n")[-1]
+
+
+def _refused(shell: Shell, size: tuple[int, int]) -> str:
+    """The window of `shell` once sent and refused, still whole and armed."""
+    window = shell.stage.window
+    assert window is not None
+    _armed(shell, size)
+    shell.press_key("enter")
+    wait(shell, 2)
+    said = _armed(shell, size)
+
+    assert shell.stage.window is window
+    assert _whole(shell, *size)
+    assert window.arming is not None and window.arming.whole
+    assert "seedbox.exa" in said.split("\n")[0]
+    return said
+
+
+#: The keys of each other confirmation of a selection, and the request it
+#: sends.
+REFUSED = {
+    "category": ("c space", "torrents_set_category"),
+    "tags": ("t space", "torrents_add_tags"),
+    "limits": ("l right", "torrents_set_upload_limit"),
+    "reannounce": ("n", "torrents_reannounce"),
+    "pause": ("p", "torrents_pause"),
+}
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+@pytest.mark.parametrize(("keys", "call"), REFUSED.values(), ids=list(REFUSED))
+def test_every_confirmation_arms_with_a_refusal_to_say(
+    keys: str,
+    call: str,
+    size: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _refuse(monkeypatch, call)
+    shell = _space(_shared_films(9))
+    _asked_from_elsewhere(shell, size, 9, keys)
+
+    assert "Not confirmed" in _refused(shell, size)
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize("size", SMALL[:2])
+def test_an_undo_arms_with_a_refusal_to_say(size: tuple[int, int]) -> None:
+    client, shell = _with_a_change()
+    client.set_category_error = qbittorrentapi.APIConnectionError("cut")
+    screen(shell, *size)
+    shell.press_key("u")
+
+    assert "Undo" in _refused(shell, size)
+    assert client.torrents[0]["category"] == "linux"
