@@ -15,6 +15,7 @@ from qbit_ops.tui.canvas.shell import MIN_HEIGHT, MIN_WIDTH, Shell
 from qbit_ops.tui.canvas.stage import STILL
 from qbit_ops.tui.canvas.windows.help import EVERYWHERE
 from qbit_ops.tui.canvas.windows.star import (
+    OPENED,
     BugWindow,
     LinkWindow,
     StarWindow,
@@ -1329,3 +1330,36 @@ def test_no_form_opens_on_a_distant_machine(shell: Shell) -> None:
     said = screen(shell)
     assert "github.com/LECOQQ/qbit-ops/issues" in said
     assert "copy the address" in said
+
+
+@pytest.mark.parametrize("window", [StarWindow, BugWindow])
+def test_an_opened_browser_is_thanked_for_a_moment(
+    shell: Shell, window: type[LinkWindow]
+) -> None:
+    shell.stage.show(
+        window(shell.stage, local=True, browse=lambda address: True)
+    )
+    shell.press_key("enter")
+
+    wait(shell, 4.5)
+    said = shell.stage.notice
+    assert said is not None
+    assert (said.text, said.good) == (OPENED, True)
+    assert f"✓ {OPENED}" in screen(shell)
+
+    wait(shell, 1)
+    assert shell.stage.notice is None
+
+
+@pytest.mark.parametrize("window", [StarWindow, BugWindow])
+@pytest.mark.parametrize(("local", "opens"), [(True, False), (False, True)])
+def test_no_thanks_when_no_browser_opened(
+    shell: Shell, window: type[LinkWindow], local: bool, opens: bool
+) -> None:
+    shell.stage.show(
+        window(shell.stage, local=local, browse=lambda address: opens)
+    )
+
+    shell.press_key("enter")
+
+    assert shell.stage.notice is None
