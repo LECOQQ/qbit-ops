@@ -923,6 +923,14 @@ class TorrentsPage(Page):
         self._view = 0
         self.search("", pause=0)
 
+    def reset(self) -> None:
+        self.typing = False
+        self.selected.clear()
+        self._close_detail()
+        # Before the search is applied: the list is then arranged once.
+        self.order, self.reverse = ORDERS[0], False
+        self._show_all()
+
     def aimed(self) -> tuple[str, ...]:
         """What an action is about: the selection, in the order of the
         library, else the torrent under the cursor. Actions read it here:

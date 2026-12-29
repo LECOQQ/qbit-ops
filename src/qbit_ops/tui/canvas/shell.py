@@ -279,6 +279,13 @@ class Shell:
             idle = window is None and not front.typing
             self.finished = self.finished or (idle and key == "q")
             return
+        # Before the field of a search: it is not a character.
+        if window is None and key == "ctrl+r":
+            self.page.reset()
+            self.stage.tell(
+                "This page is back to how it opens. Nothing else changed."
+            )
+            return
         if front.typing:
             front.press_key(key)
             return

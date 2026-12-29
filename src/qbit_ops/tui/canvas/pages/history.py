@@ -222,6 +222,10 @@ class HistoryPage(Page):
 
     # -- keys ----------------------------------------------------------------
 
+    def reset(self) -> None:
+        self._wanted = None
+        self._show_view(0)
+
     def press_key(self, key: str) -> bool:
         self._read()
         if self._report is None:
@@ -238,8 +242,7 @@ class HistoryPage(Page):
             step = 1 if key == "tab" else -1
             self._show_view((self._view + step) % len(VIEWS))
         elif key == "escape" and self._moved:
-            self._wanted = None
-            self._show_view(0)
+            self.reset()
         elif key == "enter" and fact is not None and fact.target:
             self.stage.go_to(fact.target, fact.line)
         elif key == "u" and (undone := self._undoable) and undone.entry:
