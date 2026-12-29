@@ -1718,3 +1718,21 @@ def test_all_together_draws_every_tab_in_a_small_window(key: str) -> None:
 
     assert "qbit-ops needs" not in said
     assert "All Together" in said.split("\n")[0]
+
+
+@pytest.mark.parametrize("size", SMALL)
+@pytest.mark.parametrize("together", [False, True], ids=["one", "together"])
+def test_the_panel_of_a_small_detail_is_framed_like_a_window(
+    together: bool, size: tuple[int, int]
+) -> None:
+    shell = _Together().shell if together else shell_on(_library())
+    shell.press_key("2")
+    wait(shell, 2)
+    screen(shell, *size)
+    shell.press_key("enter")
+    wait(shell, 2)
+
+    frame = shell.draw(*size)
+
+    corner = next(c for c in reversed(frame.rows[4]) if c.glyph == "╭")
+    assert corner.ink == frame.palette.border
