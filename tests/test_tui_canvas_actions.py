@@ -34,7 +34,11 @@ from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.data import Reading, read_failure
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import TorrentRequest, TuiController
+from qbit_ops.tui.state import (
+    FreshDeletePlans,
+    TorrentRequest,
+    TuiController,
+)
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -1672,7 +1676,7 @@ def test_a_file_list_that_cannot_be_read_is_said_and_keeps_the_files(
     monkeypatch.setattr(client, "torrents_files", refuse)
     shell, window = _asked_to_delete(client, 1)
     shown = window.change.shown
-    assert shown is not None
+    assert isinstance(shown, FreshDeletePlans)
     report = shown.with_files.files
     assert report is not None
     assert [entry.reason for entry in report.shared] == ["unproven"]
@@ -2601,7 +2605,9 @@ def test_no_window_spells_a_text_out_before_bounding_it(path: Path) -> None:
     tree = ast.parse(path.read_text(encoding="utf-8"))
 
     assert not [
-        node.lineno for node in ast.walk(tree) if _spells_unbounded(node)
+        getattr(node, "lineno", None)
+        for node in ast.walk(tree)
+        if _spells_unbounded(node)
     ]
 
 
