@@ -259,6 +259,17 @@ def test_a_window_closes(shell: Shell, key: str, way_out: str) -> None:
     assert shell.stage.window is None
 
 
+@pytest.mark.parametrize("keys", [(), ("down",)], ids=["home", "a country"])
+def test_the_overview_offers_to_add(
+    shell: Shell, keys: tuple[str, ...]
+) -> None:
+    for key in keys:
+        shell.press_key(key)
+        wait(shell, 3)
+
+    assert "+ Add" in screen(shell).split("\n")[-1]
+
+
 def test_choosing_a_country_shows_its_torrents(shell: Shell) -> None:
     shell.press_key("down")
     wait(shell, 3)
