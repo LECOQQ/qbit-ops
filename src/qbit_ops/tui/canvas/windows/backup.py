@@ -34,6 +34,8 @@ from qbit_ops.tui.state import (
 )
 
 _KEYS_WARNING = "It holds your tracker keys: keep it like a password."
+#: What `read_restore_preview` says of a file that is no backup.
+_NOT_A_BACKUP = "This is not a qbit-ops backup."
 #: Cells a notice keeps for a path.
 _NOTICE_PATH = 44
 #: Seconds a preview is on screen before "Restore" sends it: longer than a
@@ -353,7 +355,8 @@ class RestoreWindow(_WarnedSheet):
             return [("Restoring…", palette.soft)]
         refused = []
         if self._refused is not None and self._refused[0] == typed:
-            refused.append((self._refused[1], palette.error))
+            ink = palette.warning if self._foreign() else palette.error
+            refused.append((self._refused[1], ink))
         preview = self._preview()
         if preview is None:
             if refused:
@@ -414,13 +417,18 @@ class RestoreWindow(_WarnedSheet):
         if not isinstance(field, _Fact):
             super()._press_field(field)
 
+    def _foreign(self) -> bool:
+        """Whether the file named now is no backup: nothing to try again."""
+        return self._refused == (self._typed(), _NOT_A_BACKUP)
+
     def _unread(self) -> bool:
-        """Whether the file named now could not be previewed."""
+        """Whether reading the file named now failed, which may pass."""
         refused = self._refused
         return (
             refused is not None
             and refused[0] == self._typed()
             and self._preview() is None
+            and not self._foreign()
         )
 
     @property

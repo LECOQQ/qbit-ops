@@ -1420,6 +1420,35 @@ def test_what_is_not_a_backup_is_refused(home_folder: Path, held: str) -> None:
     assert _writes(both.clients["attic"]) == []
 
 
+def test_what_is_not_a_backup_is_a_warning_with_nothing_to_send(
+    home_folder: Path,
+) -> None:
+    (home_folder / "held.json").write_text("not json")
+    both = _restoring("~/held.json")
+    wait(both.shell, 2)
+    frame = both.shell.draw(120, 36)
+    said = "This is not a qbit-ops backup."
+    row, line = next(
+        (row, line)
+        for row, line in enumerate(frame.text().splitlines())
+        if said in line
+    )
+
+    assert frame.rows[row][line.index(said)].ink == (
+        both.shell.stage.palette.warning
+    )
+    button = next(
+        (row, line.rindex("Restore"))
+        for row, line in enumerate(frame.text().splitlines())
+        if "Cancel" in line and "Restore" in line
+    )
+    assert frame.rows[button[0]][button[1]].ink == (
+        both.shell.stage.palette.faint
+    )
+    assert "Try Again" not in frame.text()
+    assert "enter" not in _last(both.shell)
+
+
 @pytest.mark.parametrize("typed", ["~/absent.json", "~/folder"])
 def test_a_path_that_names_no_file_reads_nothing(
     home_folder: Path, typed: str
