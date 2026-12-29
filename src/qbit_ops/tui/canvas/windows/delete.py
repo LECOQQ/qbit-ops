@@ -3,16 +3,21 @@ it frees. Nothing is chosen until the user chooses."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from functools import partial
 from typing import Literal
 
 from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
-from qbit_core.features.torrents import PartialDeleteError
+from qbit_core.features.torrents import (
+    BulkTorrentActionPlan,
+    PartialDeleteError,
+)
 from qbit_core.shared.parsers import format_bytes
+from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour
-from qbit_ops.tui.canvas.figures import counted
+from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.strokes import figure
@@ -24,6 +29,10 @@ from qbit_ops.tui.canvas.window import (
 )
 from qbit_ops.tui.canvas.windows.change import (
     UNCONFIRMED,
+    Grouped,
+    Part,
+    Parts,
+    Replies,
     Sending,
     Target,
     choosing_hints,
@@ -35,6 +44,7 @@ from qbit_ops.tui.state import (
     DeleteChoice,
     DeleteOutcome,
     FreshDeletePlans,
+    TuiController,
 )
 
 #: Names listed before the others are only counted.
@@ -79,26 +89,10 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
 
     def _sent(self, outcome: DeleteOutcome, instance: str) -> None:
         sent_to = f" on {instance}" if self.lost and instance else ""
-        error = outcome.error
-        if error is not None:
-            said = UNCONFIRMED
-            if isinstance(error, PartialDeleteError):
-                removed = [one.hash for one in error.removed]
-                self._forget(removed)
-                self._asking.target = self._asking.target.without(removed)
-                why = "qBittorrent did not answer"
-                if not outcome.unanswered:
-                    why = reason(error)
-                    cause = error.__cause__
-                    if isinstance(cause, Exception):
-                        why = reason(cause)
-                said = (
-                    f"Removed {named(error.removed)}, files kept. Not "
-                    f"confirmed for {named(error.unconfirmed)}: "
-                    f"{why.rstrip('.')}. Nothing was sent again."
-                )
-            elif not outcome.unanswered:
-                said = f"Failed: {reason(error)}"
+        if outcome.error is not None:
+            said, removed = _stopped(outcome)
+            self._forget(removed)
+            self._asking.target = self._asking.target.without(removed)
             if sent_to:
                 said = f"{said} Sent to {instance}."
             self._fail(said)
@@ -108,20 +102,195 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
         plan = outcome.applied
         assert plan is not None
         self._forget([one.hash for one in plan.changes])
-        said = f"Deleted {named(plan.changes)}"
-        report = plan.files
-        if report is None:
-            said = f"{said}, files kept"
-        else:
-            freed = report.freed_bytes
-            if freed is None:
-                said = f"{said}, freed space unknown"
+        self._tell(f"{_deleted([plan])}{sent_to}")
+
+
+class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
+    """`Deletion`, over several instances: shared files and freed space
+    are judged within each."""
+
+    armed_after = Deletion.armed_after
+
+    def __init__(self, window: DeleteWindow) -> None:
+        super().__init__(
+            window,
+            lambda: window.target.keys,
+            lambda: window.target,
+        )
+        self._asking = window
+        self._choice: DeleteChoice = "torrents"
+
+    def _displayed(self) -> object:
+        shown = super()._displayed()
+        return None if shown is None else (shown, self._asking.cursor)
+
+    def send(self, choice: DeleteChoice) -> None:
+        if not self.sending:
+            self._choice = choice
+            self.confirm()
+
+    def _share(
+        self,
+        asked: tuple[str, ...],
+        torrents: tuple[TorrentSnapshot, ...],
+    ) -> tuple[str, ...]:
+        return tuple(torrent.hash for torrent in torrents)
+
+    def _read_one(
+        self, controller: TuiController, asked: tuple[str, ...]
+    ) -> FreshDeletePlans | None:
+        return controller.collect_delete_plans(asked, self._wanted)
+
+    def _send_share(
+        self, controller: TuiController, part: Part[str, FreshDeletePlans]
+    ) -> DeleteOutcome | None:
+        assert part.fresh is not None
+        choice = self._choice
+        # Where nothing is shared, deleting the files deletes all of them.
+        if choice == "shared" and part.fresh.shared_too is None:
+            choice = "files"
+        return controller.apply_delete_plan(part.fresh, choice, self._wanted)
+
+    def _sent(
+        self,
+        outcome: Replies[str, FreshDeletePlans, DeleteOutcome],
+        instance: str,
+    ) -> None:
+        lines: list[str] = []
+        unrecorded: list[str] = []
+        applied: list[BulkTorrentActionPlan] = []
+        gone: list[str] = []
+        short = False
+        for reply in outcome.replies:
+            member = reply.part.member
+            name = spelled(member.name)
+            said, removed = "", []
+            sent = reply.outcome
+            if reply.part.unread:
+                said, short = reply.part.unread, True
+            elif reply.error:
+                said, short = f"Nothing sent: {reply.error}", True
+            elif not reply.due:
+                continue
+            elif sent is None:
+                said = "Nothing was sent: the connection changed."
+                short = True
+            elif sent.differs:
+                said = "The library changed: nothing was sent. Check again."
+                short = True
+            elif sent.error is not None:
+                said, removed = _stopped(sent)
+                short = True
             else:
-                least = "at least " if report.freed_is_minimum else ""
-                said = f"{said}, {least}{format_bytes(freed)} freed"
-            if report.shared and not plan.delete_shared_files:
-                said = f"{said}, shared files kept"
-        self._tell(f"{said}{sent_to}")
+                assert sent.applied is not None
+                applied.append(sent.applied)
+                said = f"{_deleted([sent.applied])}."
+                removed = [one.hash for one in sent.applied.changes]
+            lines.append(f"On {name}: {said}")
+            gone.extend(together.key(member.name, one) for one in removed)
+            journal = member.controller.journal_failure
+            if journal and sent is not None:
+                unrecorded.append(f"On {name}: {spelled(journal)}")
+        self._asking.target.forget(gone)
+        if short:
+            self._asking.target = self._asking.target.without(gone)
+            self._fail("\n".join([*lines, *unrecorded]))
+            # Read again: what is left can be chosen again.
+            self._asked = None
+            return
+        self._tell(_deleted(applied), unrecorded=" ".join(unrecorded))
+
+
+def _stopped(outcome: DeleteOutcome) -> tuple[str, list[str]]:
+    """What to say of a delete which stopped, and what it had removed."""
+    error = outcome.error
+    assert error is not None
+    if isinstance(error, PartialDeleteError):
+        why = "qBittorrent did not answer"
+        if not outcome.unanswered:
+            why = reason(error)
+            cause = error.__cause__
+            if isinstance(cause, Exception):
+                why = reason(cause)
+        said = (
+            f"Removed {named(error.removed)}, files kept. Not "
+            f"confirmed for {named(error.unconfirmed)}: "
+            f"{why.rstrip('.')}. Nothing was sent again."
+        )
+        return said, [one.hash for one in error.removed]
+    if outcome.unanswered:
+        return UNCONFIRMED, []
+    return f"Failed: {reason(error)}", []
+
+
+def _deleted(plans: Sequence[BulkTorrentActionPlan]) -> str:
+    """What the delete of these plans did."""
+    said = f"Deleted {named([one for p in plans for one in p.changes])}"
+    reports = [(plan, plan.files) for plan in plans if plan.files is not None]
+    if not reports:
+        return f"{said}, files kept"
+    report = _summed([report for _, report in reports])
+    freed = report.freed_bytes
+    if freed is None:
+        said = f"{said}, freed space unknown"
+    else:
+        least = "at least " if report.freed_is_minimum else ""
+        said = f"{said}, {least}{format_bytes(freed)} freed"
+    if any(
+        files.shared and not plan.delete_shared_files for plan, files in reports
+    ):
+        said = f"{said}, shared files kept"
+    return said
+
+
+def _summed(reports: Sequence[DeleteFilesReport]) -> DeleteFilesReport:
+    """The reports of several instances as one, unknown if one is."""
+    freed = [report.freed_bytes for report in reports]
+    known = [one for one in freed if one is not None]
+    return DeleteFilesReport(
+        shared=tuple(entry for r in reports for entry in r.shared),
+        freed_bytes=sum(known) if len(known) == len(freed) else None,
+        freed_is_minimum=any(r.freed_is_minimum for r in reports),
+        pathless=tuple(ref for r in reports for ref in r.pathless),
+        read_limit_reached=any(r.read_limit_reached for r in reports),
+    )
+
+
+def _said_of(
+    shown: FreshDeletePlans | Parts[str, FreshDeletePlans] | None,
+) -> Iterable[
+    tuple[
+        str,
+        Sequence[BulkTorrentActionPlan],
+        str,
+        DeleteFilesReport | None,
+    ]
+]:
+    """What the preview says of each instance: what its lines start with,
+    its plan, why none was read, and what deleting its files would keep."""
+    if shown is None:
+        return
+    if not isinstance(shown, Parts):
+        yield "", shown.plans, "", shown.with_files.files
+        return
+    for part in shown.parts:
+        start = f"On {spelled(part.member.name)}: "
+        fresh = part.fresh
+        if fresh is None:
+            yield start, (), part.unread, None
+        else:
+            yield start, fresh.plans, "", fresh.with_files.files
+
+
+def _previews(
+    shown: FreshDeletePlans | Parts[str, FreshDeletePlans] | None,
+) -> list[FreshDeletePlans]:
+    """The preview of each instance read."""
+    if shown is None:
+        return []
+    if isinstance(shown, Parts):
+        return [part.fresh for part in shown.parts if part.fresh is not None]
+    return [shown]
 
 
 def _frees(report: DeleteFilesReport) -> str:
@@ -189,7 +358,7 @@ class DeleteWindow(Window):
     def __init__(self, stage: Stage, target: Target) -> None:
         super().__init__(stage)
         self.target = target
-        self.change = Deletion(self)
+        self.change = GroupedDeletion(self) if target.owners else Deletion(self)
         #: Under the cursor: a delete, `cancel`, or nothing yet.
         self.cursor: DeleteChoice | Literal["cancel"] | None = None
 
@@ -208,20 +377,27 @@ class DeleteWindow(Window):
 
     def choices(self) -> list[tuple[DeleteChoice, str, str]]:
         """Each delete on offer: its name and what it does."""
-        shown = self.change.shown
-        if shown is None or not shown.torrents_only.changes:
+        read = _previews(self.change.shown)
+        if not any(one.torrents_only.changes for one in read):
             return []
         kind = "Torrent" if len(self.target.torrents) == 1 else "Torrents"
         offered: list[tuple[DeleteChoice, str, str]] = [
             ("torrents", f"Delete {kind} Only", "The files stay on disk")
         ]
-        report = shown.with_files.files
-        assert report is not None
+        report = _summed(
+            [one.with_files.files for one in read if one.with_files.files]
+        )
         offered.append(
             ("files", f"Delete {kind} and Files", _frees_keeping(report))
         )
-        everything = shown.shared_too and shown.shared_too.files
-        if everything:
+        if any(one.shared_too for one in read):
+            everything = _summed(
+                [
+                    plan.files
+                    for one in read
+                    if (plan := one.shared_too or one.with_files).files
+                ]
+            )
             offered.append(
                 (
                     "shared",
@@ -237,9 +413,9 @@ class DeleteWindow(Window):
         stays: the first to keep first."""
         palette, change = self.stage.palette, self.change
         said: list[tuple[str, Colour]] = [
-            (trouble, palette.error)
+            (line, palette.error)
             for trouble in (change.unread, change.failure)
-            if trouble
+            for line in trouble.splitlines()
         ]
         if self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
@@ -247,15 +423,21 @@ class DeleteWindow(Window):
         if change.sending:
             said.append(("Sending…", palette.soft))
         shown = change.shown
-        if shown is not None:
-            plan = shown.torrents_only
-            if not plan.changes:
-                said.append(("Nothing to delete.", palette.text))
-            said.extend((line, palette.soft) for line in left_out(plan))
-            report = shown.with_files.files
-            assert report is not None
-            said.extend((line, palette.warning) for line in _kept_lines(report))
-        elif change.reading:
+        for start, plans, unread, report in _said_of(shown):
+            if unread:
+                said.append((f"{start}{unread}", palette.error))
+            for plan in plans:
+                if not plan.changes:
+                    said.append((f"{start}Nothing to delete.", palette.text))
+                said.extend(
+                    (f"{start}{line}", palette.soft) for line in left_out(plan)
+                )
+            if report is not None:
+                said.extend(
+                    (f"{start}{line}", palette.warning)
+                    for line in _kept_lines(report)
+                )
+        if shown is None and change.reading:
             said.append(("Reading the library…", palette.soft))
         return said
 
@@ -273,8 +455,8 @@ class DeleteWindow(Window):
         said = "You can’t undo this. Hardlinks are not detected."
         frame.write_centred(x, y, width, said, palette.faint)
         y += 1
-        if len(torrents) > 1:
-            y = self._draw_names(frame, x + 2, y, inner, names)
+        if len(torrents) > 1 or self.target.owners:
+            y = self._draw_rows(frame, x + 2, y, inner, self._rows(names))
         offered = self.choices()
         if offered:
             y = self._draw_choices(frame, x + 2, y, inner, offered)
@@ -289,28 +471,50 @@ class DeleteWindow(Window):
 
     def _first_names(self) -> list[str]:
         """The names of the torrents listed, as the preview read them."""
-        shown = self.change.shown
-        changes = () if shown is None else shown.torrents_only.changes
-        read = {one.hash: one.name for one in changes}
+        read = {
+            one.hash: one.name
+            for fresh in _previews(self.change.shown)
+            for one in fresh.torrents_only.changes
+        }
         listed = self.target.torrents[:_NAMES]
         return [spelled(read.get(one.hash, one.name)) for one in listed]
 
-    def _draw_names(
-        self, frame: Frame, x: int, y: int, width: int, names: Sequence[str]
-    ) -> int:
-        torrents = self.target.torrents
-        shown, more = torrents[:_NAMES], len(torrents) - _NAMES
-        rows = len(shown) + (more > 0)
-        draw_box(frame, x, y, width, rows, frame.palette.line)
-        for row, torrent in enumerate(shown, start=y + 1):
-            size = format_bytes(torrent.size)
-            name = clipped(names[row - y - 1], width - len(size) - 8)
-            frame.write(x + 3, row, name, frame.palette.soft)
-            figure(frame, x + width - 3, row, size, frame.palette.text)
+    def _rows(self, names: Sequence[str]) -> list[tuple[str, str]]:
+        """What goes: the first torrents by their name and size or, with
+        every instance on screen, what each instance loses."""
+        if self.target.owners:
+            return [
+                (
+                    f"On {spelled(member.name)}",
+                    f"{plural(len(torrents), 'torrent')}, "
+                    f"{format_bytes(sum(one.size for one in torrents))}",
+                )
+                for member, torrents in self.target.shares()
+            ]
+        listed = self.target.torrents[:_NAMES]
+        rows = [
+            (name, format_bytes(torrent.size))
+            for name, torrent in zip(names, listed, strict=True)
+        ]
+        more = len(self.target.torrents) - _NAMES
         if more > 0:
-            said = f"and {counted(more)} more"
-            frame.write(x + 3, y + rows, said, frame.palette.soft)
-        return y + rows + 2
+            rows.append((f"and {counted(more)} more", ""))
+        return rows
+
+    def _draw_rows(
+        self,
+        frame: Frame,
+        x: int,
+        y: int,
+        width: int,
+        rows: Sequence[tuple[str, str]],
+    ) -> int:
+        draw_box(frame, x, y, width, len(rows), frame.palette.line)
+        for row, (label, value) in enumerate(rows, start=y + 1):
+            name = clipped(label, width - len(value) - 8)
+            frame.write(x + 3, row, name, frame.palette.soft)
+            figure(frame, x + width - 3, row, value, frame.palette.text)
+        return y + len(rows) + 2
 
     def _draw_choices(
         self,
