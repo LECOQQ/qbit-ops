@@ -1119,6 +1119,32 @@ def test_files_shared_by_two_deleted_torrents_are_counted_once() -> None:
     assert "2.0 GiB" in _notes(window)["files"]
 
 
+def test_a_delete_names_what_it_breaks_over_the_whole_line() -> None:
+    client = _files_client()
+    _carried_out(client, 3, name="Blender Open Movies Pack")
+
+    shell, window = _asked_to_delete(client, 2)
+
+    note = _notes(window)["shared"]
+    assert note.endswith(", breaks Blender Open Movies Pack")
+    assert note in screen(shell)
+
+
+def test_a_long_name_is_cut_before_the_count_of_the_others() -> None:
+    client = library_client(
+        torrents=[_on_disk(number, "shared.iso") for number in (1, 2, 3)]
+    )
+    _carried_out(client, 2, name="y" * 80)
+    _carried_out(client, 3, name="y" * 80)
+
+    shell, window = _asked_to_delete(client, 1)
+
+    note = _notes(window)["shared"]
+    assert note.endswith("y… and 1 more")
+    assert len(note) == 50
+    assert note in screen(shell)
+
+
 def test_a_size_not_read_promises_no_figure() -> None:
     client = _files_client()
     _carried_out(client, 1, state="missingFiles")
