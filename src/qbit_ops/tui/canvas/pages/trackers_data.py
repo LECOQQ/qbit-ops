@@ -524,11 +524,11 @@ STOPPED = Mark("·", "Stopped", "line")
 _MARKS = (FAILING, UNREGISTERED, SENDING, RECEIVING, QUIET, STOPPED)
 
 
-def _mark_of(tracker: Tracker, torrent: TorrentSnapshot) -> Mark:
+def _mark_of(tracker: Tracker, key: str, torrent: TorrentSnapshot) -> Mark:
     # The counts do not say which torrent failed, unless all of them did.
     if tracker.announces.failing == tracker.announces.total:
         return FAILING
-    if torrent.hash in tracker.figures.unregistered_hashes:
+    if key in tracker.figures.unregistered_hashes:
         return UNREGISTERED
     if torrent.upload_rate and torrent.upload_rate >= torrent.download_rate:
         return SENDING
@@ -545,7 +545,8 @@ def marked(
     for torrent_hash in tracker.figures.torrent_hashes:
         torrent = library.get(torrent_hash)
         if torrent is not None:
-            kinds.setdefault(_mark_of(tracker, torrent), []).append(torrent)
+            mark = _mark_of(tracker, torrent_hash, torrent)
+            kinds.setdefault(mark, []).append(torrent)
     return [
         (
             mark,
@@ -623,8 +624,8 @@ class Sums:
         library: Mapping[str, TorrentSnapshot],
     ) -> None:
         moving = {
-            torrent.hash: (torrent.upload_rate, torrent.download_rate)
-            for torrent in library.values()
+            key: (torrent.upload_rate, torrent.download_rate)
+            for key, torrent in library.items()
             if torrent.upload_rate or torrent.download_rate
         }
         kept = {}
