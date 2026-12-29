@@ -112,13 +112,14 @@ class UndoWindow(Window):
     def _ready(self) -> bool:
         if self._again:
             return True
+        assert self.arming is not None
+        return self._sendable() and self.arming.armed(self._fresh)
+
+    def _sendable(self) -> bool:
         fresh = self._fresh
         if fresh is None or self._sending or not fresh.plan.changes:
             return False
-        if not self.stage.controller.lists_client_of(fresh):
-            return False
-        assert self.arming is not None
-        return self.arming.armed(fresh)
+        return self.stage.controller.lists_client_of(fresh)
 
     def pace(self) -> float:
         waits = self._fresh is None and not self._refusal
@@ -228,10 +229,11 @@ class UndoWindow(Window):
         if self._sending:
             return (Hint("esc", "Close"),)
         action = "Try Again" if self._again else "Undo"
-        return (
-            *([Hint("enter", action)] if self._ready() else ()),
-            Hint("esc", "Cancel"),
-        )
+        assert self.arming is not None
+        ready, confirm = self._ready(), []
+        if ready or (self._sendable() and self.arming.waiting):
+            confirm = [Hint("enter", action, off=not ready)]
+        return (*confirm, Hint("esc", "Cancel"))
 
     def press_key(self, key: str) -> bool:
         """Every key stays here: nothing may quit, or act behind."""

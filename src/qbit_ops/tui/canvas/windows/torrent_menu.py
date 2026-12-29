@@ -190,7 +190,9 @@ class ConfirmWindow(Window):
     def hints(self) -> Sequence[Hint | None]:
         if self.change.sending:
             return (Hint("esc", "Close"),)
-        confirm = [Hint("enter", self.verb)] if self.change.ready else []
+        ready, confirm = self.change.ready, []
+        if ready or self.change.waiting:
+            confirm = [Hint("enter", self.verb, off=not ready)]
         return (*confirm, Hint("esc", "Cancel"))
 
     def press_key(self, key: str) -> bool:

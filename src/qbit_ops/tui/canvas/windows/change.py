@@ -15,6 +15,7 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
@@ -212,12 +213,18 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
 
     @property
     def ready(self) -> bool:
+        return self._sendable() and self._arming.armed(self._displayed())
+
+    @property
+    def waiting(self) -> bool:
+        """Whether only the time to read holds the confirmation back."""
+        return self._sendable() and self._arming.waiting
+
+    def _sendable(self) -> bool:
         shown = self.shown
         if self.sending or shown is None:
             return False
-        if not any(plan.changes for plan in shown.plans):
-            return False
-        return self._arming.armed(self._displayed())
+        return any(plan.changes for plan in shown.plans)
 
     def advance(self) -> None:
         """Read the preview of a request not read yet."""
@@ -394,6 +401,13 @@ class ChangeSheet(SheetWindow):
 
     def confirm(self) -> None:
         self.change.confirm()
+
+    def hints(self) -> Sequence[Hint | None]:
+        hints = super().hints()
+        if not self.change.waiting:
+            return hints
+        *before, cancel = hints
+        return (*before, Hint("enter", self.action, off=True), cancel)
 
     @property
     def frozen(self) -> bool:

@@ -30,6 +30,8 @@ class Hint(NamedTuple):
 
     key: str
     label: str
+    #: Shown greyed: it does nothing yet.
+    off: bool = False
 
 
 class Zone(NamedTuple):
@@ -163,5 +165,7 @@ def _width(hint: Hint) -> int:
 
 def _write_hint(frame: Frame, x: int, row: int, hint: Hint) -> int:
     palette = frame.palette
-    x = frame.write(x, row, hint.key, palette.soft, bold=True)
-    return frame.write(x + 1, row, hint.label, palette.faint)
+    key = palette.faint if hint.off else palette.soft
+    x = frame.write(x, row, hint.key, key, bold=not hint.off)
+    label = palette.border if hint.off else palette.faint
+    return frame.write(x + 1, row, hint.label, label)
