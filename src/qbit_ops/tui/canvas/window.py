@@ -17,6 +17,11 @@ from qbit_ops.tui.canvas.strokes import bar, figure
 _BUTTON_WIDTH = 18
 
 
+#: The most one step of the clock counts towards the time to read: a stall
+#: is no time spent reading.
+_LONGEST_READ_STEP = 0.1
+
+
 class Arming:
     """A confirmation stays off until what it confirms has been on screen,
     whole and unchanged, for `after` seconds. Every key or click before then
@@ -27,11 +32,20 @@ class Arming:
         self._stage, self._after = stage, after
         #: What is on screen, and the time of the first image of it.
         self._seen: tuple[object, float] | None = None
-        #: Since when it counts: the image after that one, as an image
-        #: reaches the screen only once drawn.
-        self._since: float | None = None
+        #: The seconds it has been read there: None on that first image, as
+        #: an image reaches the screen only once drawn.
+        self._read: float | None = None
+        #: The clock at its last step.
+        self._stepped_at = stage.now
         #: Whether all of the window fits on screen.
         self.whole = True
+
+    def step(self) -> None:
+        """The clock moved."""
+        step = self._stage.now - self._stepped_at
+        self._stepped_at = self._stage.now
+        if self._read is not None:
+            self._read += min(step, _LONGEST_READ_STEP)
 
     def drawn(self, said: object) -> None:
         """`said` is on screen. None while there is nothing to confirm."""
@@ -39,18 +53,18 @@ class Arming:
         if said is None or not self.whole:
             self.reset()
         elif self._seen is None or self._seen[0] != said:
-            self._seen, self._since = (said, now), None
-        elif self._since is None and now > self._seen[1]:
-            self._since = now
+            self._seen, self._read = (said, now), None
+        elif self._read is None and now > self._seen[1]:
+            self._read = 0.0
 
     def heard(self) -> None:
         """A key or a click arrived."""
-        if self._since is not None and self.waiting:
-            self._since = self._stage.now
+        if self._read is not None and self.waiting:
+            self._read = 0.0
 
     def reset(self) -> None:
         """What comes next has to be read again."""
-        self._seen = self._since = None
+        self._seen = self._read = None
 
     def armed(self, said: object) -> bool:
         seen = self._seen
@@ -61,8 +75,7 @@ class Arming:
         """Whether the time to read what is on screen is not over."""
         if self._seen is None:
             return False
-        since = self._since
-        return since is None or self._stage.now - since < self._after
+        return self._read is None or self._read < self._after
 
 
 class Window:

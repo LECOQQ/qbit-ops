@@ -1730,19 +1730,17 @@ def test_an_enter_as_the_preview_arrives_sends_nothing(change: str) -> None:
     assert _mutations(client) == []
 
 
-@pytest.mark.parametrize("drawn", [False, True])
+@pytest.mark.parametrize("images", [1, 2, 5])
 @pytest.mark.parametrize("change", _CONFIRMED)
 def test_an_enter_typed_while_the_interface_stalls_sends_nothing(
-    change: str, drawn: bool
+    change: str, images: int
 ) -> None:
     shell, client = _about_to_confirm(change)
-    screen(shell)
 
-    # Nothing is drawn for two seconds, and the key waits its turn, before
-    # or after the next image.
-    shell.advance(shell.stage.now + 2)
-    if drawn:
+    # Each image takes two seconds, and the key waits its turn.
+    for _ in range(images):
         screen(shell)
+        shell.advance(shell.stage.now + 2)
     _enter(shell)
 
     assert _mutations(client) == []
