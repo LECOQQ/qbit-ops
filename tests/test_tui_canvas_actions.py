@@ -583,6 +583,50 @@ def test_the_tags_switched_are_added_and_removed(
     ]
 
 
+def test_the_tags_sent_are_named_once_the_list_has_moved_on() -> None:
+    tags = [f"tag-{number:02}" for number in range(40)]
+    client = library_client(
+        torrents=[
+            torrent(1, state="uploading", tags="tag-30"),
+            torrent(2, state="uploading", tags="tag-30"),
+        ],
+        tags=tags,
+    )
+    shell = _opened(client, "t", 1, 2)
+
+    _keys(shell, "space", *["down"] * 30, "space", *["down"] * 8)
+    _read(shell)
+
+    drawn = screen(shell)
+    assert "tag-00" in drawn
+    assert "Adds tag-00. Removes tag-30." in drawn
+    _keys(shell, "enter")
+    assert _written(client) == [
+        (name, {"torrent_hashes": [_hash(1), _hash(2)], "tags": [tag]})
+        for name, tag in (("add_tags", "tag-00"), ("remove_tags", "tag-30"))
+    ]
+
+
+@pytest.mark.parametrize("name", ["label", "long" * 100])
+def test_more_tags_than_a_line_holds_are_counted(name: str) -> None:
+    tags = [f"{name}-{number:02}" for number in range(40)]
+    client = library_client(
+        torrents=[torrent(1, state="uploading", tags=tags[39])], tags=tags
+    )
+    shell = _opened(client, "t", 1)
+
+    _keys(shell, *["space", "down"] * 12, *["down"] * 27, "space")
+    _read(shell)
+
+    rows = screen(shell).splitlines()
+    (added,) = [row for row in rows if "Adds " in row]
+    found = re.search(r"Adds (.+) and (\d+) more\. *│", added)
+    assert found, added
+    assert len(found[1].split(", ")) + int(found[2]) == 12
+    assert any("Removes " in row and "Adds " not in row for row in rows)
+    assert any("Cancel" in row for row in rows)
+
+
 @pytest.mark.parametrize(
     ("keys", "up", "down"),
     [
