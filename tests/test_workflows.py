@@ -1287,8 +1287,9 @@ def test_the_tap_bump_stays_behind_the_publication() -> None:
     assert "permissions: {}" in publish["bump-tap"]
 
 
-def test_ci_keeps_the_four_checks_the_ruleset_requires() -> None:
-    """The ruleset of `main` names these jobs: one per supported Python."""
+def test_ci_checks_every_supported_python() -> None:
+    """The full list, that a push to `main` and the merge queue check. The
+    ruleset of `main` requires only `Check`, which needs these jobs."""
     check = _jobs(_read("ci.yml"))["check"]
 
     assert "name: Check CI (Python ${{ matrix.python-version }}, " in check
@@ -1305,6 +1306,8 @@ def test_the_jobs_that_share_the_suite_play_all_of_it() -> None:
 
     assert gates == "gates"
     assert parts == [f"tests {n}/{total}" for n in range(1, total + 1)]
+    # An `exclude` would take a part away from some of the Pythons.
+    assert "exclude:" not in check
     assert (
         "if: ${{ matrix.part == 'gates' }}\n        run: make ci-gates\n"
         in check
@@ -1653,7 +1656,8 @@ def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:
 
     assert "name: Check\n" in aggregate
     # A required check that is skipped counts as passed: it must always run.
-    assert "    if: ${{ always() }}\n" in aggregate
+    # The line of the job itself, not of a step.
+    assert re.search(r"^    if: \$\{\{ always\(\) \}\}$", aggregate, re.M)
     assert (
         "needs: [verified, check, windows, workflows, secrets, site]"
         in aggregate
