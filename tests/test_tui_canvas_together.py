@@ -1606,7 +1606,10 @@ def _tracked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Together:
 
     def client(*held: tuple[int, str]) -> FakeQbitClient:
         return library_client(
-            torrents=[torrent(number, state="uploading") for number, _ in held],
+            torrents=[
+                torrent(number, state="uploading", upspeed=200 * 1024)
+                for number, _ in held
+            ],
             trackers_by_hash={
                 torrent(number)["hash"]: [{"url": url, "status": 2, "msg": ""}]
                 for number, url in held
@@ -1640,6 +1643,9 @@ def test_the_trackers_of_every_instance_make_one_list(
 
     assert re.search(r" 3 ", _tracker_line(said, "alpha.example"))
     assert re.search(r" 1 ", _tracker_line(said, "bravo.example"))
+    # What moves on an instance is counted on its trackers.
+    assert "600 K" in _tracker_line(said, "alpha.example")
+    assert "200 K" in _tracker_line(said, "bravo.example")
     assert not any(both.writes().values())
 
     _lose(both, "attic")
@@ -1648,6 +1654,21 @@ def test_the_trackers_of_every_instance_make_one_list(
 
     assert re.search(r" 2 ", _tracker_line(said, "alpha.example"))
     assert not _tracker_line(said, "bravo.example")
+
+
+def test_an_unregistered_torrent_is_marked_on_the_instance_it_is_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    refused = {"url": _ALPHA, "status": 4, "msg": "unregistered torrent"}
+    both.clients["attic"].trackers_by_hash[_ONE] = [refused]
+    attic = both.controllers["attic"]
+    attic.apply_trackers(attic.collect_trackers())
+
+    said = both.press("3")
+
+    marks = [line for line in said.split("\n") if "! Unregistered" in line]
+    assert len(marks) == 1 and re.search(r"! Unregistered +1 ", marks[0])
 
 
 def _on_alpha(both: _Together, *keys: str, paste: str = "") -> str:
