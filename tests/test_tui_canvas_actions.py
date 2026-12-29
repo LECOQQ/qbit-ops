@@ -609,6 +609,92 @@ def test_the_tags_sent_are_named_once_the_list_has_moved_on() -> None:
     ]
 
 
+def _tagged(number: int, carried: str = "") -> FakeQbitClient:
+    """One torrent, and `number` tags to choose from."""
+    return library_client(
+        torrents=[torrent(1, state="uploading", tags=carried)],
+        tags=[f"tag-{n:02}" for n in range(number)],
+    )
+
+
+_SIZES = pytest.mark.parametrize(
+    ("width", "height"), [(120, 36), (80, 24)], ids=["large", "small"]
+)
+
+
+def _shown(shell: Shell, width: int, height: int) -> list[str]:
+    """The rows on screen. Below the size the shell opens at, those of the
+    window drawn alone."""
+    if (width, height) == (120, 36):
+        return screen(shell).splitlines()
+    window = shell.stage.window
+    assert window is not None
+    frame = Frame(width, height, shell.stage.palette)
+    window.draw(frame)
+    return frame.text().split("\n")
+
+
+@_SIZES
+@pytest.mark.parametrize("number", [3, 40], ids=["whole list", "cut list"])
+def test_no_line_names_the_tags_that_are_all_on_screen(
+    number: int, width: int, height: int
+) -> None:
+    shell = _opened(_tagged(number, "tag-01"), "t", 1)
+
+    _keys(shell, "space", "down", "space")
+
+    drawn = "\n".join(_shown(shell, width, height))
+    assert "tag-00" in drawn and "tag-01" in drawn
+    assert "Adds " not in drawn and "Removes " not in drawn
+
+
+@_SIZES
+def test_a_tag_sent_and_off_screen_is_named(width: int, height: int) -> None:
+    shell = _opened(_tagged(40), "t", 1)
+
+    _keys(shell, "space", *["down"] * 30)
+
+    rows = _shown(shell, width, height)
+    assert not any("tag-00" in row and "━" in row for row in rows)
+    assert any("Adds tag-00." in row for row in rows)
+
+
+@_SIZES
+def test_a_line_too_short_names_the_tags_off_screen_first(
+    width: int, height: int
+) -> None:
+    shell = _opened(_tagged(40), "t", 1)
+
+    # The last tag, then the first five: more than a line holds.
+    _keys(shell, "up", "space", *["down", "space"] * 5)
+
+    rows = _shown(shell, width, height)
+    assert not any("tag-39" in row and "━" in row for row in rows)
+    (added,) = [row for row in rows if "Adds " in row]
+    assert "tag-39" in added and " more." in added
+
+
+@_SIZES
+def test_the_window_keeps_its_height_as_the_line_comes_and_goes(
+    width: int, height: int
+) -> None:
+    shell = _opened(_tagged(40), "t", 1)
+    _keys(shell, "space")
+
+    def laid() -> tuple[list[int], bool]:
+        rows = _shown(shell, width, height)
+        held = [n for n, row in enumerate(rows) if "━" in row]
+        ways = [n for n, row in enumerate(rows) if "Cancel" in row]
+        return [held[0], *ways], any("Adds " in row for row in rows)
+
+    before, named = laid()
+    assert not named
+    _keys(shell, *["down"] * 30)
+    after, named = laid()
+    assert named
+    assert after == before
+
+
 @pytest.mark.parametrize("name", ["label", "long" * 100])
 def test_more_tags_than_a_line_holds_are_counted(name: str) -> None:
     tags = [f"{name}-{number:02}" for number in range(40)]
