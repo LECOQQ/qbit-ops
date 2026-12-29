@@ -7,13 +7,19 @@ from collections.abc import Iterator, Mapping, Sequence
 from datetime import date
 from functools import partial
 from pathlib import Path
-from textwrap import wrap
 from typing import Any
 
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    tail_of,
+    width_of,
+    wrapped,
+    wrapped_within,
+)
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Value
@@ -362,23 +368,20 @@ class RestoreWindow(_WarnedSheet):
         if not preview.plan.has_changes:
             told.insert(0, ("Nothing to restore.", palette.soft))
         # Wrapped here: a sheet cuts a lone note at `note_lines`. The server
-        # words a refusal, so that one stays bounded.
+        # words a refusal, so that one stays bounded. By cells: the file and
+        # the server can send characters of no width.
         return [
             *(
                 (line, ink)
                 for text, ink in refused
-                for line in wrap(
-                    text,
-                    self.note_width,
-                    break_on_hyphens=False,
-                    max_lines=self.note_lines,
-                    placeholder="…",
+                for line in wrapped_within(
+                    text, self.note_width, self.note_lines
                 )
             ),
             *(
                 (line, ink)
                 for text, ink in told
-                for line in wrap(text, self.note_width, break_on_hyphens=False)
+                for line in wrapped(text, self.note_width)
             ),
         ]
 

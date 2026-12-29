@@ -1140,6 +1140,32 @@ def test_every_warning_leaves_the_buttons_on_screen(
     assert shown.count("╭────────────────╮") == 2
 
 
+@pytest.mark.parametrize("times", [1700, 5000])
+@pytest.mark.parametrize("unseen", ["\u200d", "\u0301", "\u1160", "\ufe0f"])
+def test_a_character_of_no_width_in_the_address_takes_no_line(
+    home_folder: Path, unseen: str, times: int
+) -> None:
+    address = f"https://a{unseen * times}.example"
+    both = _restoring(
+        _backup_file(home_folder, metadata={"qbit_host": address})
+    )
+
+    shown = screen(both.shell, 120, 36)
+
+    for said in (
+        "Restore attic",
+        "1 rule is on",
+        "another address: ",
+        ".example",
+        "Categories Created",
+        "Other Category, Kept",
+        "╰" + "─" * (RestoreWindow.width - 2) + "╯",
+    ):
+        assert said in shown
+    assert shown.count("╭────────────────╮") == 2
+    assert "esc" in shown.splitlines()[-1]
+
+
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
 def test_a_refused_send_keeps_the_warnings(
     home_folder: Path, size: tuple[int, int]
