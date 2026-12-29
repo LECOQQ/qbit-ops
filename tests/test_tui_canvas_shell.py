@@ -624,7 +624,7 @@ def test_needs_you_stops_at_the_room_it_has() -> None:
         "1 torrent failed",
         "silent.example",
         "1 download stalled",
-        "Nobody can reach you",
+        "1 unregistered",
     ]
     assert "Arriving" in screen(shell)
 

@@ -270,12 +270,12 @@ def _attention(
         detail = _why_stalled([seeds_of(torrent) for _, torrent in stalled])
         first = key(stalled[0][0], stalled[0][1].hash)
         found.append(Attention(Severity.WARNING, title, detail, first))
+    found += _unregistered(read_trackers)
     for source, stats in read:
         if stats.connection_status == "firewalled":
             title = "Nobody can reach you"
             detail = _on(source.instance, "the port looks closed")
             found.append(Attention(Severity.WARNING, title, detail))
-    found += _unregistered(read_trackers)
     found[:0] = [
         Attention(
             Severity.ERROR,
