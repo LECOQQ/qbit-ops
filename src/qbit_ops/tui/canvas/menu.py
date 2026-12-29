@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import NamedTuple
 
-from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
+from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import stepped
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.stage import Stage
@@ -111,8 +111,7 @@ class Menu(Window):
         self.zones.append(Zone(x, line, x + width, line + 1, press))
 
     def hints(self) -> Sequence[Hint | None]:
-        moves = (Hint("↑↓", "Move"), Hint(BOTH_TABS, "Move"))
-        live = (*moves, Hint("enter", "Choose"))
+        live = (Hint("↑↓", "Move"), Hint("enter", "Choose"))
         return (*(live if self.chosen else ()), Hint("esc", "Close"))
 
     def press_key(self, key: str) -> bool:

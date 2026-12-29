@@ -381,14 +381,6 @@ class _TrackerSheet(SheetWindow):
     def confirm(self) -> None:
         self._change.confirm()
 
-    def hints(self) -> Sequence[Hint | None]:
-        shown = list(super().hints())
-        # `tab` walks the fields as the arrows do.
-        if not self.frozen:
-            at = shown.index(Hint("↑↓", "Move")) + 1
-            shown.insert(at, Hint(BOTH_TABS, "Move"))
-        return shown
-
 
 class AddressSheet(_TrackerSheet):
     """Replace the address of a tracker, or add a second one next to it."""

@@ -9,7 +9,7 @@ from functools import partial
 
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_ops.connecting import current_connection
-from qbit_ops.tui.canvas.chrome import BOTH_TABS, LOST, Hint, Zone, health
+from qbit_ops.tui.canvas.chrome import LOST, Hint, Zone, health
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, time_left
 from qbit_ops.tui.canvas.frame import Frame, clipped
@@ -58,9 +58,15 @@ def rates(state: TuiState) -> tuple[int, int] | None:
 
 
 def _write_rates(
-    frame: Frame, end: int, y: int, now: tuple[int, int], apart: int
+    frame: Frame,
+    end: int,
+    y: int,
+    now: tuple[int, int],
+    apart: int,
+    lead: int,
 ) -> None:
-    """Both directions, the second stopping before `end`."""
+    """Both directions, the second stopping before `end`, each sign
+    `lead` columns before the end of its figure."""
     palette = frame.palette
     ramps: tuple[tuple[str, Colour], ...] = (
         ("↑", palette.upload[1]),
@@ -70,7 +76,7 @@ def _write_rates(
         ramps, now, (end - apart, end), strict=True
     ):
         moves = ink if rate >= 1 else palette.faint
-        frame.write(stop - 8, y, sign, moves)
+        frame.write(stop - lead, y, sign, moves)
         said = format_byte_rate(rate).replace("iB/s", "")
         figure(frame, stop, y, said, moves)
 
@@ -133,6 +139,10 @@ class InstanceMenu(_Listing):
         """Under the corner that opened it."""
         return frame.width - 2 - width, 3
 
+    def draw(self, frame: Frame, top: int = 0) -> None:
+        """The bar stays lit: the menu hangs from its corner."""
+        super().draw(frame, top=2)
+
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         palette = frame.palette
         frame.write(x + 3, y, "Instances", palette.faint)
@@ -155,9 +165,9 @@ class InstanceMenu(_Listing):
         here = under == _ENTRY
         if here:
             highlight(frame, x + 1, line, width - 2)
-        ink = palette.text if here else palette.soft
-        frame.write(x + 6, line, "Manage Instances…", ink, bold=here)
-        frame.write_right(x + width - 3, line, "o", palette.faint)
+        frame.write(x + 3, line, "Manage Instances…", bold=here)
+        ink = palette.text if here else palette.faint
+        frame.write_right(x + width - 3, line, "o", ink)
         self.zones.append(Zone(x, line, x + width, line + 1, self._manage))
         return line + 1
 
@@ -189,13 +199,12 @@ class InstanceMenu(_Listing):
             return
         now = rates(state)
         if now is not None:
-            _write_rates(frame, end, y, now, 10)
+            _write_rates(frame, end, y, now, 10, 8)
 
     def hints(self) -> Sequence[Hint | None]:
         verb = "Open" if self._cursor() == _ENTRY else "Show"
         return (
             Hint("↑↓", "Move"),
-            Hint(BOTH_TABS, "Move"),
             Hint("enter", verb),
             None,
             Hint("o", "Manage"),
@@ -239,7 +248,7 @@ class InstancesWindow(_Listing):
             here = each.name == under
             if here:
                 highlight(frame, x + 3, line, inner - 2)
-            self._draw_row(frame, x + 4, line, end, each, here)
+            self._draw_row(frame, x + 5, line, end, each, here)
             press = partial(self._show, each.name)
             self.zones.append(Zone(x + 2, line, x + width - 2, line + 1, press))
         line = y + shown + 3
@@ -247,9 +256,9 @@ class InstancesWindow(_Listing):
         here = under == _ENTRY
         if here:
             highlight(frame, x + 3, line + 1, inner - 2)
-        ink = palette.text if here else palette.soft
-        frame.write(x + 7, line + 1, "Add an Instance…", ink, bold=here)
-        frame.write_right(end, line + 1, "+", palette.faint)
+        frame.write(x + 5, line + 1, "Add an Instance…", bold=here)
+        ink = palette.text if here else palette.faint
+        frame.write_right(end, line + 1, "+", ink)
         add = partial(self._connect, None)
         self.zones.append(Zone(x + 2, line, x + width - 2, line + 3, add))
         chosen = next((each for each in rows if each.name == under), None)
@@ -295,7 +304,7 @@ class InstancesWindow(_Listing):
             frame.write_right(end - 36, y, counted(total), ink)
         now = rates(state)
         if now is not None:
-            _write_rates(frame, end, y, now, 13)
+            _write_rates(frame, end, y, now, 13, 9)
 
     def _draw_details(
         self, frame: Frame, x: int, y: int, width: int, each: Instance
@@ -339,12 +348,12 @@ class InstancesWindow(_Listing):
 
     def hints(self) -> Sequence[Hint | None]:
         close = Hint("esc", "Close")
-        moves = (Hint("↑↓", "Move"), Hint(BOTH_TABS, "Move"))
+        move = Hint("↑↓", "Move")
         if self._cursor() == _ENTRY:
             add = Hint("+", "Add")
-            return (*moves, Hint("enter", "Add"), None, add, close)
+            return (move, Hint("enter", "Add"), None, add, close)
         return (
-            *moves,
+            move,
             Hint("enter", "Show"),
             None,
             Hint("e", "Edit"),
