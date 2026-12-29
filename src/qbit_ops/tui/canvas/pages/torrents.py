@@ -571,7 +571,9 @@ class TorrentsPage(Page):
         palette, zones = frame.palette, []
         order = self.order.field
         order = "activity" if order in _STATES else order
-        flow = "Flow" if order in _COLUMNS else self.order.label
+        # An order without a column of its own is titled over the waves.
+        hidden = "" if order in _COLUMNS else order
+        flow = self.order.label if hidden else "Flow"
         # The last columns touch: the arrow of one needs room on its left.
         last = 2 if order == "category" else 0
         ratio_end = columns.ratio_end - (2 if order == "seeds" else last)
@@ -579,14 +581,14 @@ class TorrentsPage(Page):
             ("Name", 3, False, "name"),
             ("Size", columns.size_end, True, "size"),
             ("State", columns.state, False, "activity"),
-            (flow, columns.flow, False, ""),
+            (flow, columns.flow, False, hidden),
             ("Ratio", ratio_end, True, "ratio"),
             ("Seeds", columns.seeds_end - last, True, "seeds"),
             ("Category", columns.category - last, False, "category"),
         ):
             if narrow and field not in ("name", "size", "activity"):
                 continue
-            sorts = field == order or title == flow != "Flow"
+            sorts = field == order
             said = f"{title} {'↑' if self.reverse else '↓'}" if sorts else title
             x -= width_of(said) if ends else 0
             ink = palette.soft if sorts else palette.faint
