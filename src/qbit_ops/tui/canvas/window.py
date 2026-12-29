@@ -43,6 +43,9 @@ class Window:
     def advance(self) -> None:
         """Move what moves by itself."""
 
+    def hidden(self) -> None:
+        """The terminal is too small for this window to be drawn."""
+
     def pace(self) -> float:
         """Seconds until the window may look different by itself."""
         return MOVING if self.age < 1.0 else STILL

@@ -1419,6 +1419,30 @@ def test_the_delay_starts_over(home_folder: Path, way: str) -> None:
     assert _writes(client) != []
 
 
+@pytest.mark.parametrize("small", [(119, 36), (120, 35)])
+def test_the_delay_starts_over_after_a_terminal_too_small(
+    home_folder: Path, small: tuple[int, int]
+) -> None:
+    both = _Instances()
+    client = _categorised(both.clients["attic"])
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+    screen(both.shell)
+    wait(both.shell, 0.05)
+    screen(both.shell, *small)
+    wait(both.shell, 3.0)
+    screen(both.shell)
+
+    both.shell.press_key("enter")
+
+    assert _writes(client) == []
+    _arm(both.shell)
+    both.shell.press_key("enter")
+    assert _writes(client) != []
+
+
 def test_the_window_repaints_until_the_button_is_lit(
     home_folder: Path,
 ) -> None:

@@ -203,6 +203,8 @@ class Shell:
         self._zones = []
         self._fits = width >= MIN_WIDTH and height >= MIN_HEIGHT
         if not self._fits:
+            if self.stage.window is not None:
+                self.stage.window.hidden()
             said = (
                 f"qbit-ops needs {MIN_WIDTH} x {MIN_HEIGHT}, "
                 f"this window is {width} x {height}"
