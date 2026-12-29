@@ -11,6 +11,9 @@ from qbit_ops.tui.canvas.pages.torrents_data import ORDERS, Order
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import Window, highlight
 
+#: The orders above the line which sets the others apart.
+_FIRST = 7
+
 
 class Sortable(Protocol):
     order: Order
@@ -40,8 +43,11 @@ class SortWindow(Window):
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         palette = frame.palette
         frame.write(x + 3, y, "Sort By", palette.faint)
-        frame.write(x + 3, y + 1, "─" * (width - 6), palette.line)
-        for line, order in enumerate(ORDERS, start=y + 2):
+        rule = "─" * (width - 6)
+        frame.write(x + 3, y + 1, rule, palette.line)
+        frame.write(x + 3, y + 2 + _FIRST, rule, palette.line)
+        for number, order in enumerate(ORDERS):
+            line = y + 2 + number + (number >= _FIRST)
             chosen = order is self._page.order
             end = x + width - 3
             if chosen:
@@ -62,7 +68,7 @@ class SortWindow(Window):
                         lambda order=order: self._page.sort_by(order),
                     )
                 )
-        return y + 2 + len(ORDERS)
+        return y + 3 + len(ORDERS)
 
     def _draw_ways(
         self, frame: Frame, end: int, line: int, order: Order
