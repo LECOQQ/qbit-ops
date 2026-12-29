@@ -37,6 +37,8 @@ from qbit_ops.tui.state import FreshAddPlan, FreshImportPlan
 #: Seconds without a change before the instance is asked about a source.
 _PAUSE = 0.5
 _NO_CATEGORY = "None"
+#: Far past any name a file system takes, far short of what slows a screen.
+_NAME_LIMIT = 1024
 
 
 class _Request(NamedTuple):
@@ -515,7 +517,16 @@ def _many(plan: TorrentImportPlan) -> str:
     if len(plan.ready) != 1:
         return f"{len(plan.ready)} torrents"
     (only,) = plan.ready
-    return _safe(only.display_name or only.source_name)
+    return _safe(_start(only.display_name or only.source_name)) or "1 torrent"
+
+
+def _start(name: str) -> str:
+    """The start of a giant name, taken before the cleaning, which takes
+    seconds on one. Cut at a blank only: half a word may be half a key,
+    which nothing would know as one."""
+    if len(name) <= _NAME_LIMIT:
+        return name
+    return "".join(name[: _NAME_LIMIT + 1].rsplit(maxsplit=1)[:-1])
 
 
 def _s(count: int) -> str:
