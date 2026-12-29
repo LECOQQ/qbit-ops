@@ -23,6 +23,7 @@ from qbit_ops.tui.canvas.windows.change import (
     Target,
     change_of,
     done,
+    inked,
     left_out,
     shares,
     troubles,
@@ -137,9 +138,9 @@ class ConfirmWindow(Window):
         palette, change = self.stage.palette, self.change
         said: list[tuple[str, Colour]] = []
         shown = change.shown
-        for start, torrents, plans, unread in shares(self.target, shown):
-            if unread:
-                said.append((f"{start}{unread}", palette.error))
+        for start, torrents, plans, lost in shares(self.target, shown):
+            if lost:
+                said.extend(inked([lost], palette, self.width - 10))
             for plan in plans:
                 if plan.changes:
                     changed = {one.hash for one in plan.changes}
@@ -165,7 +166,7 @@ class ConfirmWindow(Window):
             said.append((hidden, palette.warning))
         if change.sending:
             said.append(("Sending…", palette.soft))
-        return [*said, *troubles(change, palette)]
+        return [*said, *troubles(change, palette, self.width - 10)]
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.change.drawn()

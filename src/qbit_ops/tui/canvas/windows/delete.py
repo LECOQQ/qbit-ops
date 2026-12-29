@@ -38,7 +38,9 @@ from qbit_ops.tui.canvas.windows.change import (
     Target,
     choosing_hints,
     failure_line,
+    inked,
     left_out,
+    missed,
     named,
     stepped,
     troubles,
@@ -182,8 +184,10 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
             said, removed, failed = "", [], True
             sent = reply.outcome
             if reply.part.unread:
-                said = reply.part.unread
-            elif reply.error:
+                short = True
+                lines.append(missed(name, reply.part.unread))
+                continue
+            if reply.error:
                 said = f"Nothing sent: {reply.error}"
             elif not reply.due:
                 continue
@@ -276,24 +280,26 @@ def _said_of(
     tuple[
         str,
         Sequence[BulkTorrentActionPlan],
-        str,
+        Said | None,
         DeleteFilesReport | None,
     ]
 ]:
     """What the preview says of each instance: what its lines start with,
-    its plan, why none was read, and what deleting its files would keep."""
+    its plan, the line of one not read, and what deleting its files would
+    keep."""
     if shown is None:
         return
     if not isinstance(shown, Parts):
-        yield "", shown.plans, "", shown.with_files.files
+        yield "", shown.plans, None, shown.with_files.files
         return
     for part in shown.parts:
-        start = f"On {spelled(part.member.name)}: "
+        name = spelled(part.member.name)
+        start = f"On {name}: "
         fresh = part.fresh
         if fresh is None:
-            yield start, (), part.unread, None
+            yield start, (), missed(name, part.unread), None
         else:
-            yield start, fresh.plans, "", fresh.with_files.files
+            yield start, fresh.plans, None, fresh.with_files.files
 
 
 def _previews(
@@ -426,16 +432,16 @@ class DeleteWindow(Window):
         """What stands in the way, then what is not part of it and what
         stays: the first to keep first."""
         palette, change = self.stage.palette, self.change
-        said = troubles(change, palette)
+        said = troubles(change, palette, self.width - 10)
         if self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
             said.append((hidden, palette.warning))
         if change.sending:
             said.append(("Sending…", palette.soft))
         shown = change.shown
-        for start, plans, unread, report in _said_of(shown):
-            if unread:
-                said.append((f"{start}{unread}", palette.error))
+        for start, plans, lost, report in _said_of(shown):
+            if lost:
+                said.extend(inked([lost], palette, self.width - 10))
             for plan in plans:
                 if not plan.changes:
                     said.append((f"{start}Nothing to delete.", palette.text))

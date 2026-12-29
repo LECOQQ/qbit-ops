@@ -9,6 +9,7 @@ from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
+from qbit_ops.tui.canvas.pages.history_data import Said
 from qbit_ops.tui.canvas.sheet import Field, Note
 from qbit_ops.tui.canvas.stage import Stage, reason
 from qbit_ops.tui.canvas.window import capped
@@ -16,6 +17,8 @@ from qbit_ops.tui.canvas.windows.change import (
     ChangeSheet,
     Target,
     done,
+    inked,
+    missed,
     named,
 )
 from qbit_ops.tui.state import ActionOutcome, TorrentRequest
@@ -110,7 +113,8 @@ class _ListSheet(ChangeSheet):
         super().__init__(stage, target, [[_Waiting(self.reading)]])
         self._listed = False
         self._asking = False
-        self._unlisted = ""
+        #: Why there is no list.
+        self._unlisted: Said | None = None
         #: The first row shown, and whether the pointer chose the cursor.
         self._first = 0
         self._pointed = False
@@ -156,7 +160,7 @@ class _ListSheet(ChangeSheet):
                 return
             self._asking = self.stage.run(self._read_lists(), self._take_lists)
 
-    def _read_lists(self) -> Callable[[], _Lists | str]:
+    def _read_lists(self) -> Callable[[], _Lists | Said]:
         """What reads the lists of the instances of the torrents: the
         categories they all have, as no category is made, and every tag."""
         shares = self.target.shares()
@@ -164,14 +168,13 @@ class _ListSheet(ChangeSheet):
             return self.stage.controller.collect_instance_lists
         members = [member for member, _ in shares]
 
-        def read() -> _Lists | str:
+        def read() -> _Lists | Said:
             found: list[_Lists] = []
             for member in members:
                 try:
                     found.append(member.controller.collect_instance_lists())
                 except Exception as error:
-                    name = spelled(member.name)
-                    return f"On {name}: Not read: {reason(error)}"
+                    return missed(spelled(member.name), reason(error))
             categories = set.intersection(*(set(c) for c, _ in found))
             tags = dict.fromkeys(tag for _, listed in found for tag in listed)
             first = found[0][0]
@@ -180,12 +183,14 @@ class _ListSheet(ChangeSheet):
         return read
 
     def _take_lists(
-        self, lists: _Lists | str | None, error: Exception | None
+        self, lists: _Lists | Said | None, error: Exception | None
     ) -> None:
         self._asking = False
-        if error is not None or lists is None or isinstance(lists, str):
-            said = lists if isinstance(lists, str) else ""
-            self._unlisted = f"Not read: {reason(error)}" if error else said
+        if error is not None or lists is None or isinstance(lists, Said):
+            said = lists if isinstance(lists, Said) else None
+            if error is not None:
+                said = Said(f"Not read: {reason(error)}", True)
+            self._unlisted = said
             self.field.label = "Nothing to choose from."
             return
         self._listed = True
@@ -226,7 +231,8 @@ class _ListSheet(ChangeSheet):
     def remarks(self) -> Sequence[Note]:
         said = list(super().remarks())
         if self._unlisted:
-            said.insert(0, (self._unlisted, self.stage.palette.error))
+            palette, width = self.stage.palette, self.note_width
+            said[0:0] = inked([self._unlisted], palette, width)
         if self._cut:
             at = self.fields.index(self.field) + 1
             position = f"{counted(at)} of {counted(len(self.fields))}"

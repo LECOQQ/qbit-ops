@@ -53,6 +53,7 @@ from qbit_ops.tui.canvas.windows.change import (
     Change,
     choosing_hints,
     inked,
+    missed,
     stepped,
 )
 from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
@@ -258,7 +259,7 @@ class _Across(FreshTrackerPlan):
 
     parts: tuple[_Part, ...] = ()
     #: A line per instance not read, said before the rest.
-    unread: tuple[str, ...] = ()
+    unread: tuple[Said, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -339,8 +340,7 @@ class _ChangeTogether(_Change):
                 fresh = part.shown
                 if fresh is None:
                     # It may hold the tracker: it was not reached.
-                    unread = f"not read: {part.unread}"
-                    replies.append(_Reply(part, error=unread))
+                    replies.append(_Reply(part))
                     continue
                 if not fresh.plan.changes:
                     continue
@@ -367,21 +367,24 @@ class _ChangeTogether(_Change):
         stage, shows = self.stage, self.stage.window is self._window
         stage.refresh()
         replies: list[_Reply] = outcome
-        lines: list[str] = []
+        report: list[Said] = []
         sent: list[_Part] = []
         unrecorded: list[str] = []
         differs: dict[str, FreshTrackerPlan] = {}
         for reply in replies:
             member = reply.part.member
             name = spelled(member.name)
-            if reply.error:
-                lines.append(f"On {name}: {reply.error}")
+            if reply.part.shown is None:
+                report.append(missed(name, reply.part.unread))
+            elif reply.error:
+                report.append(Said(f"On {name}: {reply.error}", True))
             elif reply.outcome is None:
-                lines.append(f"On {name}: not changed, the connection changed")
+                why = "not changed, the connection changed"
+                report.append(Said(f"On {name}: {why}", True))
             elif not reply.outcome[0]:
                 differs[member.name] = reply.outcome[1]
-                said = "not changed, the preview no longer holds"
-                lines.append(f"On {name}: {said}")
+                why = "not changed, the preview no longer holds"
+                report.append(Said(f"On {name}: {why}", True))
             else:
                 sent.append(replace(reply.part, shown=reply.outcome[1]))
                 journal = member.controller.journal_failure
@@ -420,7 +423,6 @@ class _ChangeTogether(_Change):
             if not shows:
                 stage.warn("Not changed, the preview no longer holds")
             return
-        report = [Said(line, True) for line in lines]
         for part in sent:
             said = self._told(_added([part]))
             report.append(Said(f"On {spelled(part.member.name)}: {said}"))
@@ -473,18 +475,20 @@ def _added(parts: Sequence[_Part]) -> _Across:
         ),
         parts=tuple(parts),
         unread=tuple(
-            f"On {spelled(part.member.name)}: not read: {part.unread}"
+            missed(spelled(part.member.name), part.unread)
             for part in parts
             if part.unread
         ),
     )
 
 
-def _unread(shown: FreshTrackerPlan, palette: Palette) -> list[Note]:
+def _unread(
+    shown: FreshTrackerPlan, palette: Palette, width: int
+) -> list[Note]:
     """What could not be read: ahead of what a low window can cut."""
     if not isinstance(shown, _Across):
         return []
-    return [(line, palette.warning) for line in shown.unread]
+    return inked(shown.unread, palette, width)
 
 
 def _per_instance(shown: FreshTrackerPlan) -> Sequence[str]:
@@ -673,7 +677,7 @@ class _TrackerSheet(SheetWindow):
         if self._mistake():
             return [(self._mistake(), palette.warning)]
         if change.refusal:
-            return inked(change.refusal, palette)
+            return inked(change.refusal, palette, self.note_width)
         if change.shown is None:
             reading = [("Reading the library…", palette.soft)]
             return reading if change.asked else []
@@ -681,7 +685,7 @@ class _TrackerSheet(SheetWindow):
         told.extend(
             (line, palette.soft) for line in _per_instance(change.shown)
         )
-        told[:0] = _unread(change.shown, palette)
+        told[:0] = _unread(change.shown, palette, self.note_width)
         if change.moved:
             told.insert(0, ("Changed since the preview", palette.warning))
         return told
@@ -1099,12 +1103,12 @@ class RemoveWindow(Window):
         if change.moved:
             warnings.append(("Changed since the preview", palette.warning))
         if change.shown is not None:
-            warnings.extend(_unread(change.shown, palette))
+            warnings.extend(_unread(change.shown, palette, width - 4))
             for line in _per_instance(change.shown):
                 warnings.append((line, palette.soft))
             for note in change.shown.notes:
                 warnings.append((note, palette.warning))
-        warnings.extend(inked(change.refusal, palette))
+        warnings.extend(inked(change.refusal, palette, width - 4))
         rows = fitting(warnings, width - 4, _MOST_ROWS, room, palette.soft)
         for text, ink in rows:
             frame.write_centred(x, y, width, text, ink)

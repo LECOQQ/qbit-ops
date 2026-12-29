@@ -104,7 +104,13 @@ class _Together:
 
     def writes(self) -> dict[str, list[str]]:
         """What any client was asked to change."""
-        reads = ("torrents_info", "torrents_trackers", "torrents_files")
+        reads = (
+            "torrents_info",
+            "torrents_trackers",
+            "torrents_files",
+            "torrents_categories",
+            "torrents_tags",
+        )
         return {
             name: [
                 call
@@ -2047,7 +2053,7 @@ def test_an_instance_not_read_is_said_when_one_alone_receives(
 
     said = _on_alpha(both, "a", "d")
 
-    assert "On home: not read" in said
+    assert "On home: could not be read" in said
     assert not re.search(r"On attic: \d", said)
 
     both.press("down")
@@ -2055,7 +2061,7 @@ def test_an_instance_not_read_is_said_when_one_alone_receives(
     _confirmed(both)
 
     palette = both.shell.stage.palette
-    assert _colour(both, "On home: not read") == palette.error
+    assert _colour(both, "On home: could not be read") == palette.warning
     assert both.shell.stage.window is not None
 
 
@@ -2136,6 +2142,79 @@ def _asked_to_change(both: _Together, change: str, down: str) -> None:
         _on_alpha(both, "a", keys, paste=_NEW)
 
 
+@pytest.mark.parametrize("down", ["home", "attic"])
+@pytest.mark.parametrize(
+    "change", ["torrents", "files", "pause", "category", "tags", "undo"]
+)
+def test_an_instance_not_read_is_written_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str, down: str
+) -> None:
+    both = _journalled(
+        monkeypatch,
+        tmp_path,
+        **{
+            name: library_client(
+                torrents=[torrent(1, state="stalledUP")], tags=["kept"]
+            )
+            for name in ("home", "attic")
+        },
+    )
+    for client in both.clients.values():
+        client.categories["films"] = {"savePath": "/films"}
+    if change == "undo":
+        _pause(both, "example-1")
+        for client in both.clients.values():
+            client.calls.clear()
+        _down(both.clients[down])
+        _asked_to_undo(both)
+    else:
+        both.press("2", "/", *"example-1", "enter", "ctrl+a")
+        _down(both.clients[down])
+        if change in ("torrents", "files"):
+            _asked_to_delete(both, 1 if change == "torrents" else 2)
+        elif change == "pause":
+            _asked_to_pause(both)
+        else:
+            both.press("a", "c" if change == "category" else "t")
+            wait(both.shell, 0.5)
+            both.press(*(["down"] if change == "category" else []), "space")
+            _read_through(both)
+
+    lost = f"On {down}: could not be read"
+    assert _colour(both, lost) == both.shell.stage.palette.warning
+
+    _confirmed(both)
+    said = _read_through(both)
+
+    other = "attic" if down == "home" else "home"
+    written = both.writes()
+    assert not written[down] and written[other]
+    # Read again, it is said once, by the report or by the preview.
+    assert said.count("could not be read") == 1
+    assert _colour(both, lost) == both.shell.stage.palette.warning
+
+
+@pytest.mark.parametrize("why", ["Forbidden", "far too long " * 12])
+def test_why_an_instance_was_not_read_follows_only_where_it_is_whole(
+    why: str,
+) -> None:
+    both = _Together()
+
+    def lost(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(why)
+
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+    both.clients["attic"].torrents_info = lost  # type: ignore[method-assign]
+
+    said = _asked_to_pause(both)
+
+    assert "On attic: could not be read, nothing changes" in said
+    if why == "Forbidden":
+        assert "there. Forbidden." in said
+    else:
+        assert "far too long" not in said
+
+
 @pytest.mark.parametrize("change", ["replace", "add", "passkey", "remove"])
 def test_an_instance_not_read_keeps_a_tracker_change_from_succeeding(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str
@@ -2146,7 +2225,7 @@ def test_an_instance_not_read_keeps_a_tracker_change_from_succeeding(
     _confirmed(both)
 
     palette = both.shell.stage.palette
-    assert _colour(both, "On attic: not read") == palette.error
+    assert _colour(both, "On attic: could not be read") == palette.warning
     assert _colour(both, "On home: ") == palette.soft
     assert both.shell.stage.window is not None
     assert both.shell.stage.notice is None
@@ -2166,7 +2245,7 @@ def test_an_instance_not_read_leads_what_a_tracker_sheet_says(
     _asked_to_change(both, change, down="attic")
 
     said = screen(both.shell)
-    assert said.index("On attic: not read") < said.index(after)
+    assert said.index("On attic: could not be read") < said.index(after)
 
 
 @pytest.mark.parametrize("key", ["p", "t"], ids=["pause", "tags"])
@@ -2182,7 +2261,7 @@ def test_an_instance_not_read_leads_the_lines_of_a_preview(
 
     said = _read_through(both)
 
-    assert said.index("On attic: Not read") < said.index("On home:")
+    assert said.index("On attic: could not") < said.index("On home:")
 
 
 def test_an_instance_not_read_leads_what_u_would_put_back(
@@ -2196,7 +2275,7 @@ def test_an_instance_not_read_leads_what_u_would_put_back(
 
     said = _asked_to_undo(both)
 
-    assert said.index("On home: Not read") < said.index("On attic:")
+    assert said.index("On home: could not") < said.index("On attic:")
 
 
 def test_u_puts_back_a_tracker_change_on_every_instance(

@@ -18,7 +18,13 @@ from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    width_of,
+    wrapped,
+)
 from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
 from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
@@ -185,18 +191,47 @@ def failure_line(error: Exception) -> str:
     return why if why.startswith("Failed") else f"Failed: {why}"
 
 
-def inked(lines: Iterable[Said], palette: Palette) -> list[tuple[str, Colour]]:
-    """What came of a send: only what failed is inked as an error."""
+def not_read(name: str, why: str = "", width: int = 0) -> str:
+    """What is said of an instance which was not read. Why follows only
+    where it takes no line of its own."""
+    said = f"On {name}: could not be read, nothing changes there."
+    if why:
+        longer = f"{said} {why.rstrip('.')}."
+        if len(wrapped(longer, width)) == len(wrapped(said, width)):
+            return longer
+    return said
+
+
+def missed(name: str, why: str) -> Said:
+    """The line of an instance not read, in a preview or a report."""
+    return Said(not_read(name), True, unread=name, why=why)
+
+
+def inked(
+    lines: Iterable[Said], palette: Palette, width: int
+) -> list[tuple[str, Colour]]:
+    """The lines of a preview or of what came of a send, on `width` cells:
+    only what failed is inked as an error, an instance not read warns."""
     return [
-        (line.text, palette.error if line.warns else palette.soft)
+        (
+            (not_read(line.unread, line.why, width), palette.warning)
+            if line.unread
+            else (line.text, palette.error if line.warns else palette.soft)
+        )
         for line in lines
     ]
 
 
-def troubles(change: Sending, palette: Palette) -> list[tuple[str, Colour]]:
+def troubles(
+    change: Sending, palette: Palette, width: int
+) -> list[tuple[str, Colour]]:
     """Why there is no preview, then what came of the last send."""
     unread = [(line, palette.error) for line in change.unread.splitlines()]
-    return [*unread, *inked(change.report, palette)]
+    report = change.report
+    if change.shown is not None:
+        # The preview says anew which instances are not read.
+        report = tuple(line for line in report if not line.unread)
+    return [*unread, *inked(report, palette, width)]
 
 
 def choosing_hints(
@@ -480,6 +515,7 @@ class Part[Asked, Fresh]:
     asked: tuple[Asked, ...]
     #: `None` when it was not read.
     fresh: Fresh | None
+    #: Why it was not.
     unread: str = ""
 
 
@@ -594,8 +630,7 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
             try:
                 fresh = self._read_one(member.controller, share)
             except Exception as error:
-                unread = f"Not read: {reason(error)}"
-                parts.append(Part(member, share, None, unread))
+                parts.append(Part(member, share, None, reason(error)))
                 continue
             if fresh is None:
                 return None
@@ -676,6 +711,8 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
             name = spelled(reply.part.member.name)
             said, whole, plans = _replied(reply)
             short = short or not whole
+            if reply.part.unread:
+                lines.append(missed(name, reply.part.unread))
             lines.extend(Said(f"On {name}: {line}", not whole) for line in said)
             kept = reply.outcome.entries if reply.outcome else ()
             undoable = [one.path.name for one in kept if not cannot_undo(one)]
@@ -720,7 +757,8 @@ def _replied(
     """What to say of one instance, whether all it was to get reached it,
     and the plans which did."""
     if reply.part.unread:
-        return [reply.part.unread], False, ()
+        # Its line is said apart, as the preview says it.
+        return [], False, ()
     if reply.error:
         return [f"Nothing sent: {reply.error}"], False, ()
     if not reply.due:
@@ -753,22 +791,23 @@ def shares(target: Target, shown: Preview | None) -> Iterable[
         str,
         tuple[TorrentSnapshot, ...],
         Sequence[BulkTorrentActionPlan],
-        str,
+        Said | None,
     ]
 ]:
     """What a preview says of each instance it is of: what its lines start
-    with, the torrents aimed at there, their plans, and why none was
-    read."""
+    with, the torrents aimed at there, their plans, and the line of one
+    not read."""
     if shown is None:
         return
     if not isinstance(shown, Parts):
-        yield "", target.torrents, shown.plans, ""
+        yield "", target.torrents, shown.plans, None
         return
     torrents = {member.name: found for member, found in target.shares()}
     for part in shown.parts:
         plans = () if part.fresh is None else part.fresh.plans
         name = part.member.name
-        yield f"On {spelled(name)}: ", torrents[name], plans, part.unread
+        lost = missed(spelled(name), part.unread) if part.unread else None
+        yield f"On {spelled(name)}: ", torrents[name], plans, lost
 
 
 #: What the torrents do in a plan counted beside another.
@@ -893,9 +932,9 @@ class ChangeSheet(SheetWindow):
         shown = change.shown
         # Something to send, or a reading which may find something.
         pending = shown is None and change.reading
-        for start, torrents, plans, unread in shares(self.target, shown):
-            if unread:
-                said.append((f"{start}{unread}", palette.error))
+        for start, torrents, plans, lost in shares(self.target, shown):
+            if lost:
+                said.extend(inked([lost], palette, self.note_width))
             # Of several instances, the two plans of Tags are counted
             # together.
             for group in [plans] if start else [[plan] for plan in plans]:
@@ -919,7 +958,7 @@ class ChangeSheet(SheetWindow):
                         )
         if shown is None and change.reading and several:
             said.append(("Reading the library…", palette.soft))
-        first = troubles(change, palette)
+        first = troubles(change, palette, self.note_width)
         if (said or pending) and self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
             first.append((hidden, palette.warning))

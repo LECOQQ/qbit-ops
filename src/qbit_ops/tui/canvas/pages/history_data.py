@@ -717,6 +717,9 @@ class Said(NamedTuple):
     #: Of a line of names: the first ones, and how many there are.
     names: tuple[str, ...] = ()
     count: int = 0
+    #: Of a line of an instance which was not read: its name, and why.
+    unread: str = ""
+    why: str = ""
 
 
 def _by(
