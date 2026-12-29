@@ -11,7 +11,7 @@ from typing import Literal
 from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
 from qbit_core.features.torrents import PartialDeleteError
 from qbit_core.shared.parsers import format_bytes
-from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
@@ -325,7 +325,8 @@ class DeleteWindow(Window):
             enter = [Hint("enter", "Cancel")]
         elif self.cursor is not None and self.change.ready:
             enter = [Hint("enter", "Confirm")]
-        return (Hint("↑↓", "Choose"), *enter, Hint("esc", "Cancel"))
+        moves = (Hint("↑↓", "Choose"), Hint(BOTH_TABS, "Choose"))
+        return (*moves, *enter, Hint("esc", "Cancel"))
 
     def press_key(self, key: str) -> bool:
         """Every key stays here: nothing typed may quit."""
