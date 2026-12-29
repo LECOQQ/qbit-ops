@@ -318,6 +318,51 @@ def test_the_sort_menu_opens_above_the_footer_on_the_right(
     assert (bottom[left], bottom[width - 3]) == ("╰", "╯")
 
 
+def _sort_menu(shell: Shell) -> list[str]:
+    """What the sort menu's columns hold, from its title down."""
+    lines = screen(shell).split("\n")
+    left = 120 - 2 - SortWindow.width
+    top = next(n for n, line in enumerate(lines) if "Sort By" in line)
+    right = left + SortWindow.width - 1
+    return [line[left + 1 : right] for line in lines[top:]]
+
+
+def _sort_row(shell: Shell, order: Any) -> str:
+    (row,) = (
+        line.strip()
+        for line in _sort_menu(shell)
+        if line.lstrip(" ✓").startswith(f"{order.label}  ")
+    )
+    return row
+
+
+@pytest.mark.parametrize("chosen", [ORDERS[0], ORDERS[1]], ids=["1st", "2nd"])
+def test_the_sort_menu_says_what_each_order_puts_first(
+    shell: Shell, chosen: Any
+) -> None:
+    _page(shell).sort_by(chosen)
+    shell.press_key("s")
+
+    for order in ORDERS:
+        row = _sort_row(shell, order)
+        said = f"‹ {order.forward} ›" if order is chosen else order.forward
+        assert (row.endswith(said), "‹" in row) == (True, order is chosen)
+
+
+def test_the_arrow_to_the_other_way_is_the_lit_one(shell: Shell) -> None:
+    shell.press_key("s")
+    text, line = shell.stage.palette.text, shell.stage.palette.line
+
+    def arrows() -> list[object]:
+        cells = [cell for row in shell.draw(120, 36).rows for cell in row[74:]]
+        return [cell.ink for cell in cells if cell.glyph in "‹›"]
+
+    assert arrows() == [line, text]
+    shell.press_key("right")
+    assert _sort_row(shell, ORDERS[0]).endswith(f"‹ {ORDERS[0].backward} ›")
+    assert arrows() == [text, line]
+
+
 def test_a_measure_without_a_column_shows_while_it_sorts(shell: Shell) -> None:
     order = next(order for order in ORDERS if order.field == "added_on")
     assert "days ago" not in "".join(screen(shell).split("\n")[5:27])
