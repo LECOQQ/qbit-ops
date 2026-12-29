@@ -351,6 +351,11 @@ def read_torrent_import(
     """
     if not source.exists():
         raise TorrentImportError(f"{source} does not exist")
+    # Opening a pipe can wait for ever, and reading a device may never end.
+    if not (source.is_dir() or source.is_file()):
+        raise TorrentImportError(
+            f"{source} is neither a regular file nor a directory"
+        )
 
     if source.is_dir():
         raw_entries = _discover_directory(
