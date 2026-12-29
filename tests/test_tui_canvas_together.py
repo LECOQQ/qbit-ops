@@ -2035,6 +2035,51 @@ def test_an_instance_not_read_keeps_a_tracker_change_from_succeeding(
     assert sent["home"] and not sent["attic"]
 
 
+@pytest.mark.parametrize(
+    "change, after",
+    [("replace", "move to"), ("add", "also announce"), ("passkey", "/<key>")],
+)
+def test_an_instance_not_read_leads_what_a_tracker_sheet_says(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str, after: str
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+
+    _asked_to_change(both, change, down="attic")
+
+    said = screen(both.shell)
+    assert said.index("On attic: not read") < said.index(after)
+
+
+@pytest.mark.parametrize("key", ["p", "t"], ids=["pause", "tags"])
+def test_an_instance_not_read_leads_the_lines_of_a_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str
+) -> None:
+    both, _ = _retagging(monkeypatch, tmp_path)
+    _down(both.clients["attic"])
+    both.press("2", "ctrl+a", "a", key)
+    wait(both.shell, 0.5)
+    if key == "t":
+        both.press("space")
+
+    said = _read_through(both)
+
+    assert said.index("On attic: Not read") < said.index("On home:")
+
+
+def test_an_instance_not_read_leads_what_u_would_put_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both, _ = _retagging(monkeypatch, tmp_path)
+    _retagged(both)
+    both.press("escape")
+    # Listed after `attic`, which was sent to last.
+    _down(both.clients["home"])
+
+    said = _asked_to_undo(both)
+
+    assert said.index("On home: Not read") < said.index("On attic:")
+
+
 def test_u_puts_back_a_tracker_change_on_every_instance(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

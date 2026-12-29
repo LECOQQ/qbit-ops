@@ -600,7 +600,8 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
             if fresh is None:
                 return None
             parts.append(Part(member, share, fresh))
-        return Parts(tuple(parts))
+        # A low window cuts its lines from the end: the unread come first.
+        return Parts(tuple(sorted(parts, key=lambda part: not part.unread)))
 
     def _sender(
         self, shown: Parts[Asked, Fresh], asked: tuple[Asked, ...]
