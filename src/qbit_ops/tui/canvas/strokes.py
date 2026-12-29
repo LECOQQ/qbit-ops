@@ -56,12 +56,14 @@ def figure(
     ink: Colour,
     *,
     bold: bool = False,
+    unit_ink: Colour | None = None,
 ) -> int:
     """A number and its unit, stopping before `end`: the number carries
     the colour, the unit steps back. Returns where it starts."""
     number, _, unit = text.partition(" ")
     if unit:
-        end = frame.write_right(end, y, unit, frame.palette.faint) - 1
+        quiet = unit_ink or frame.palette.faint
+        end = frame.write_right(end, y, unit, quiet) - 1
     return frame.write_right(end, y, number, ink, bold=bold)
 
 

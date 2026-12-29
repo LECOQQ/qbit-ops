@@ -125,7 +125,7 @@ class Window:
         lit = self.lit()
         for number in range(top, frame.height - 2):
             if number not in lit:
-                frame.recede(0, number, frame.width, 1, part)
+                frame.recede(0, number, frame.width, 1, part, papers=True)
 
     def draw(self, frame: Frame, top: int = 0) -> None:
         """Over what `frame` holds, which steps back from line `top` down."""
