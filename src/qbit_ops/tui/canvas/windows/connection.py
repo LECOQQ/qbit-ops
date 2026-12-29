@@ -212,7 +212,8 @@ class ConnectWindow(SheetWindow):
         super().press_key(key)
         self._follow_method()
         if self.field is self.user and self.user.off:
-            self.field = self.method if key == "up" else self.secret
+            back = key in ("up", "shift+tab")
+            self.field = self.method if back else self.secret
         return True
 
     def _follow_method(self) -> None:
