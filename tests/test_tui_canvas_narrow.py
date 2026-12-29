@@ -397,6 +397,20 @@ def _asked_from_elsewhere(
         wait(shell, 0.05)
 
 
+def test_a_delete_that_fits_keeps_its_boxes_in_a_small_window() -> None:
+    shell = _space_shell("right", "space", "right", "space", "a", "d")
+    window = shell.stage.window
+    assert isinstance(window, DeleteWindow)
+    assert len(window.target.torrents) == 2
+
+    boxes = [
+        sum(row.count("╭") for row in _armed(shell, size).split("\n"))
+        for size in ((80, 24), (120, 36))
+    ]
+
+    assert boxes[0] == boxes[1]
+
+
 @pytest.mark.parametrize("size", SMALL[:2])
 @pytest.mark.parametrize("refused", [False, True], ids=["asked", "refused"])
 @pytest.mark.parametrize("count", [2, 4, 9])
