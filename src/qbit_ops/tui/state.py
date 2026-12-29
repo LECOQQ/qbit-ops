@@ -1610,8 +1610,13 @@ class TuiController:
             raise BackupExportError("The file cannot be read.")
         try:
             export = load_export_file(path)
-        except BackupExportError:
-            raise BackupExportError("This is not a qbit-ops backup.") from None
+        except BackupExportError as error:
+            # A read that fails may pass: only what was read says what it is.
+            raise BackupExportError(
+                "The file cannot be read."
+                if isinstance(error.__cause__, OSError)
+                else "This is not a qbit-ops backup."
+            ) from None
         try:
             with self._remote_operation(still_wanted) as client:
                 return self._restore_preview(client, export, still_wanted)
