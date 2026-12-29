@@ -399,9 +399,6 @@ class Shell:
 
     def _open(self, key: str) -> None:
         stage = self.stage
-        # What changes one instance waits for one to be chosen.
-        if key == "u" and together.refused(stage):
-            return
         if key == "u" and self._offers_undo():
             undo_latest(stage)
             return

@@ -28,7 +28,7 @@ from tests.canvas_library import (
     wait,
 )
 from tests.support import FakeQbitClient
-from tests.test_tui_canvas_history import _ago, _arrived, _at, _moved
+from tests.test_tui_canvas_history import _ago, _arrived, _at
 from tests.test_tui_canvas_space import GIB, _figure, _held, _page
 
 #: A name no instance should be able to use to hide anything.
@@ -694,18 +694,6 @@ def test_a_paste_opens_the_add_sheet_which_asks_the_instance() -> None:
     assert _added(both) == {"home": 0, "attic": 0}
 
 
-@pytest.mark.parametrize("key", ["u"])
-def test_no_change_starts_from_all_together(key: str) -> None:
-    both = _Together()
-    both.press("2")
-
-    said = both.press(key)
-
-    assert both.shell.stage.window is None
-    assert "Choose one instance with o first" in said
-    assert not any(both.writes().values())
-
-
 def test_the_footer_offers_actions_and_adding_in_all_together() -> None:
     both = _Together()
     both.press("2")
@@ -997,6 +985,116 @@ def test_each_instance_receives_only_its_own_lines() -> None:
     assert _paused(both) == {"home": [f"{2:040x}"], "attic": [_ONE]}
 
 
+def _journalled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Together:
+    """Two instances at their own addresses, and a journal of their own."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    both = _Together()
+    for port, client in enumerate(both.clients.values(), 1):
+        client.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
+    return both
+
+
+def _stopped_by_now(both: _Together) -> None:
+    """Each fake says what it was asked to pause is stopped."""
+    for name, client in both.clients.items():
+        for each in client.torrents:
+            if each["hash"] in _paused(both)[name]:
+                each["state"] = "stoppedUP"
+
+
+def _resumed(both: _Together) -> dict[str, list[str]]:
+    """The hashes each instance was asked to start again."""
+    return {
+        name: [
+            found
+            for sent in (*client.resumed_hashes, *client.started_hashes)
+            for found in ([sent] if isinstance(sent, str) else sent)
+        ]
+        for name, client in both.clients.items()
+    }
+
+
+def _pause(both: _Together, search: str) -> str:
+    """The lines `search` finds, paused."""
+    both.press("2", "/", *search, "enter", "ctrl+a")
+    _asked_to_pause(both)
+    said = _confirmed(both)
+    _stopped_by_now(both)
+    both.press("escape", "escape")
+    return said
+
+
+def _asked_to_undo(both: _Together, key: str = "u") -> str:
+    both.press(key)
+    return _read_through(both)
+
+
+def test_u_puts_back_what_one_confirmation_sent_to_each_instance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _journalled(monkeypatch, tmp_path)
+    assert "Undo Pause" in _pause(both, "example-1")
+
+    said = _asked_to_undo(both)
+    assert "On home: Paused" in said and "On attic: Paused" in said
+    said = _confirmed(both)
+
+    assert _resumed(both) == {"home": [_ONE], "attic": [_ONE]}
+    assert "Undone on home and attic" in said
+
+
+def test_u_after_a_change_on_one_instance_reaches_it_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _journalled(monkeypatch, tmp_path)
+    _pause(both, "example-4")  # on the first instance only
+    _pause(both, "tag:kept")  # on the second only
+
+    said = _asked_to_undo(both)
+    assert "On attic: Paused" in said and "On home" not in said
+    _confirmed(both)
+
+    assert _resumed(both) == {"home": [], "attic": [_ONE]}
+
+
+@pytest.mark.parametrize("down", ["home", "attic"])
+@pytest.mark.parametrize("when", ["before", "under"])
+def test_an_undo_with_a_server_down_leaves_the_other_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, down: str, when: str
+) -> None:
+    other = "attic" if down == "home" else "home"
+    both = _journalled(monkeypatch, tmp_path)
+    _pause(both, "example-1")
+    if when == "before":
+        _down(both.clients[down])
+    said = _asked_to_undo(both)
+    assert f"On {other}: Paused" in said
+    if when == "under":
+        _down(both.clients[down])
+
+    said = _confirmed(both)
+
+    assert _resumed(both) == {down: [], other: [_ONE]}
+    assert f"On {down}: " in said and f"On {other}: Undone" in said
+
+
+def test_the_history_puts_back_the_whole_change_from_all_together(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _journalled(monkeypatch, tmp_path)
+    _pause(both, "example-1")
+    for name, controller in both.controllers.items():
+        _recorded(both, name, _sent(1))
+        controller.apply_changes(controller.collect_changes())
+    assert "u Undo" in both.press("5")
+
+    said = _asked_to_undo(both)
+    assert "On home: Paused" in said and "On attic: Paused" in said
+    _confirmed(both)
+
+    assert _resumed(both) == {"home": [_ONE], "attic": [_ONE]}
+
+
 @pytest.mark.parametrize("key", ["3"])
 def test_a_page_of_one_instance_reads_and_sends_nothing(key: str) -> None:
     both = _Together()
@@ -1245,23 +1343,6 @@ def test_an_arrival_opens_its_torrent_on_its_own_instance() -> None:
     both.press("5", "enter")
 
     assert both.torrents._listing.current == f"{1:040x}\0attic"
-
-
-def test_the_history_of_all_together_undoes_nothing() -> None:
-    both = _Together()
-    _recorded(both, "home", _sent(1), _moved(0))
-    _recorded(both, "attic", _sent(1))
-
-    both.press("5")
-
-    offered = [
-        hint.off for hint in both.shell.page.hints() if hint and hint.key == "u"
-    ]
-    assert offered == [True]
-    said = both.press("u")
-    assert both.shell.stage.window is None
-    assert "Choose one instance with o first" in said
-    assert not any(both.writes().values())
 
 
 # -- space --------------------------------------------------------------------

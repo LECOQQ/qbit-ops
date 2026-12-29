@@ -135,6 +135,9 @@ class Stage:
     """Read the list of instances again, and what each of them says."""
     heard: frozenset[str] = frozenset()
     """All together: the instances which answered when one last did."""
+    lots: dict[str, frozenset[str]] = field(default_factory=dict)
+    """By the file of each journal entry one confirmation over several
+    instances wrote, all of them: `u` puts them back together."""
     leave: Callable[..., None] = lambda typed: None
     """`leave(typed)`: an edit of an instance is written; what it was
     connected with sends nothing more."""
