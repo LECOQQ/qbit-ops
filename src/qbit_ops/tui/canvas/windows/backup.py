@@ -46,7 +46,24 @@ class _Fact(Field):
         Value(self.label, self.text, self.ink).draw(frame, x, y, width)
 
 
-class BackUpWindow(SheetWindow):
+class _WarnedSheet(SheetWindow):
+    """A sheet whose warnings stand off its buttons: its fullest one still
+    fits the smallest terminal."""
+
+    def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
+        end = super()._draw_notes(frame, x, y)
+        if end == y:
+            return end
+        self._silent = self.note_lines - (end + 1 - y)
+        return end + 1
+
+    def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
+        x, top = super().place(frame, width, height)
+        # A sheet grown downward still ends on screen.
+        return x, min(top, frame.height - 3 - height)
+
+
+class BackUpWindow(_WarnedSheet):
     """What a backup of one instance holds, and where to write it."""
 
     width = 66
@@ -185,7 +202,7 @@ _ROWS = (
 )
 
 
-class RestoreWindow(SheetWindow):
+class RestoreWindow(_WarnedSheet):
     """What a backup would bring back to one instance, before it does."""
 
     width = 66
