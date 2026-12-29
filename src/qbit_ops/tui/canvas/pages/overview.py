@@ -700,7 +700,7 @@ class OverviewPage(Page):
             *([Hint("enter", "Its Peers")] if self._peers_of() else ()),
             *([Hint("esc", "Back")] if away else ()),
             None,
-            Hint("+", "Add", off=together.shown(self.stage)),
+            Hint("+", "Add"),
             None,
             Hint("?", "Help"),
             Hint("q", "Quit"),

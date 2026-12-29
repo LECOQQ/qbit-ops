@@ -286,7 +286,7 @@ def test_the_overview_sums_every_instance() -> None:
     adds = [
         hint.off for hint in both.shell.page.hints() if hint and hint.key == "+"
     ]
-    assert adds == [True]
+    assert adds == [False]
 
 
 def test_each_instance_counts_what_it_shares_with_another() -> None:
@@ -635,7 +635,65 @@ def test_words_search_every_instance() -> None:
     assert both.torrents.found == 2
 
 
-@pytest.mark.parametrize("key", ["a", "u", "+"])
+def _instance_line(said: str) -> str:
+    """The row of the sheet, under the header of the list which names the
+    column too."""
+    return [line for line in said.split("\n") if "Instance" in line][-1]
+
+
+def _added(both: _Together) -> dict[str, int]:
+    return {
+        name: sum(call == "torrents_add" for call, _, _ in client.calls)
+        for name, client in both.clients.items()
+    }
+
+
+def test_an_add_is_read_from_and_sent_to_the_instance_chosen() -> None:
+    attic = library_client(torrents=[torrent(7)])
+    attic.categories["films"] = {"savePath": "/films"}
+    both = _Together(home=library_client(), attic=attic)
+    both.press("2", "+")
+    # Torrent 7 is on the second instance only.
+    both.shell.paste(f"magnet:?xt=urn:btih:{7:040x}&dn=Seventh")
+    said = both.press(*[""] * 4)
+    assert "home" in _instance_line(said)
+    assert "Already here" not in said
+
+    said = both.press("down", "right", "", "", "")
+    assert "attic" in _instance_line(said)
+    assert "Already here" in said
+    said = both.press("down", "right")
+    assert "films" in said
+
+    # A source neither has, chosen for the second: only it receives it.
+    both.press("up", "up", *["backspace"] * 80)
+    both.shell.paste(f"magnet:?xt=urn:btih:{'9' * 40}&dn=New")
+    both.press("", "", "", "enter", "")
+
+    assert _added(both) == {"home": 0, "attic": 1}
+
+
+def test_an_add_offers_only_the_instances_which_answer() -> None:
+    both = _Together()
+    _lose(both, "home")
+    both.press("2", "+", "down")
+
+    said = both.press("right")
+
+    assert "attic" in _instance_line(said)
+    assert "home" not in _instance_line(said)
+
+
+def test_a_paste_opens_the_add_sheet_which_asks_the_instance() -> None:
+    both = _Together()
+
+    both.shell.paste("magnet:?xt=urn:btih:" + "a" * 40)
+
+    assert "home" in _instance_line(screen(both.shell))
+    assert _added(both) == {"home": 0, "attic": 0}
+
+
+@pytest.mark.parametrize("key", ["a", "u"])
 def test_no_change_starts_from_all_together(key: str) -> None:
     both = _Together()
     both.press("2")
@@ -647,15 +705,6 @@ def test_no_change_starts_from_all_together(key: str) -> None:
     assert not any(both.writes().values())
 
 
-def test_nothing_pasted_opens_the_add_sheet() -> None:
-    both = _Together()
-
-    both.shell.paste("magnet:?xt=urn:btih:" + "a" * 40)
-
-    assert both.shell.stage.window is None
-    assert "Choose one instance with o first" in screen(both.shell)
-
-
 def test_the_footer_greys_what_needs_one_instance() -> None:
     both = _Together()
     both.press("2")
@@ -663,9 +712,10 @@ def test_the_footer_greys_what_needs_one_instance() -> None:
     frame = both.shell.draw(120, 36)
     last = frame.text().split("\n")[-1]
 
-    for said in ("a Actions", "+ Add"):
+    # Adding asks which instance, so it is not greyed.
+    for said, greyed in (("a Actions", True), ("+ Add", False)):
         at = last.index(said)
-        assert frame.rows[35][at].ink == frame.palette.faint
+        assert (frame.rows[35][at].ink == frame.palette.faint) is greyed
 
 
 @pytest.mark.parametrize("key", ["3"])

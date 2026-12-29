@@ -1084,7 +1084,7 @@ class TorrentsPage(Page):
             None,
             *select,
             *acts,
-            *(() if away else (Hint("+", "Add", off=grouped),)),
+            *(() if away else (Hint("+", "Add"),)),
             *end,
         )
 

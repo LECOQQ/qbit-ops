@@ -394,13 +394,13 @@ class Shell:
             return
         if window is not None or self.page.typing:
             (window or self.page).paste(text)
-        elif as_source(text) and not together.refused(self.stage):
+        elif as_source(text):
             self.stage.show(AddWindow(self.stage, text))
 
     def _open(self, key: str) -> None:
         stage = self.stage
         # What changes one instance waits for one to be chosen.
-        if key in ("u", "+") and together.refused(stage):
+        if key == "u" and together.refused(stage):
             return
         if key == "u" and self._offers_undo():
             undo_latest(stage)
