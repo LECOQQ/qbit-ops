@@ -5,10 +5,12 @@ from __future__ import annotations
 import ast
 import json
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 import pytest
+from qbittorrentapi import NotFound404Error
 from typer.testing import CliRunner
 
 from qbit_core.features import shared_files
@@ -1138,6 +1140,67 @@ def test_deselected_files_may_free_more_than_counted(
     assert estimate.freed[A] == 1000
     assert (A in estimate.at_least) is more
     assert _freed(torrents, A)[2] is more
+
+
+def test_an_estimate_tells_a_shared_torrent_from_one_with_nothing() -> None:
+    client = _client(
+        [
+            _torrent(A, "/data/film"),
+            _torrent(B, "/data/film"),
+            _torrent(C, "/data/other", completed=0),
+        ]
+    )
+
+    estimate = shared_files.estimate_freed_bytes(client)
+
+    assert estimate.freed == {A: 0, B: 0, C: 0}
+    assert estimate.shared == {A, B}
+
+
+def test_a_lent_estimate_reads_each_file_list_once() -> None:
+    client = _client([_loose(A), _torrent(C, "/data/film")])
+    client.files_by_hash[A] = ["one.nfo"]
+    kept: dict[str, Any] = {}
+
+    def estimate() -> shared_files.FreedEstimate:
+        return shared_files.estimate_freed_bytes_lent(
+            lambda: nullcontext(client), client.torrents, kept
+        )
+
+    def reads() -> int:
+        return sum(call[0] == "torrents_files" for call in client.calls)
+
+    first = estimate()
+
+    assert first == estimate()
+    assert reads() == 1
+    assert not any(call[0] == "torrents_info" for call in client.calls)
+    assert first == shared_files.estimate_freed_bytes(client)
+
+    # Other files, or metadata just arrived: the list is read again.
+    client.torrents[0]["total_size"] = 5000
+    before = reads()
+    estimate()
+    assert reads() == before + 1
+
+
+def test_a_lent_estimate_does_not_ask_again_for_a_list_refused() -> None:
+    client = _client([_loose(A), _torrent(C, "/data/film")])
+    asked: list[str] = []
+
+    def refused(torrent_hash: str) -> list[dict[str, Any]]:
+        asked.append(torrent_hash)
+        raise NotFound404Error
+
+    client.torrents_files = refused
+    kept: dict[str, Any] = {}
+    for _ in range(2):
+        estimate = shared_files.estimate_freed_bytes_lent(
+            lambda: nullcontext(client), client.torrents, kept
+        )
+
+    assert estimate.freed[A] is None
+    assert asked == [A]
 
 
 def test_a_shared_torrent_frees_nothing_rather_than_at_least() -> None:

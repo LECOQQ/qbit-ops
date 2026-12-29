@@ -30,6 +30,7 @@ __all__ = [
     "MAX_FILE_LIST_READS",
     "MAX_USED_BY",
     "DeleteFilesReport",
+    "FileLists",
     "FreedEstimate",
     "SharedFiles",
     "SharedReason",
@@ -38,6 +39,7 @@ __all__ = [
     "bytes_on_disk",
     "bytes_selected",
     "estimate_freed_bytes",
+    "estimate_freed_bytes_lent",
     "judge_delete_files",
     "judge_delete_files_lent",
     "judgement_basis",
@@ -149,13 +151,15 @@ class FreedEstimate:
     """Bytes a delete with data of each torrent alone would free, keyed by
     lowercase hash: `0` when others use its files, `None` when unknown.
 
-    `at_least` holds the torrents that may free more, and
-    `unknown_because` says why each `None` is one.
+    `at_least` holds the torrents that may free more,
+    `unknown_because` says why each `None` is one, and `shared` tells a
+    `0` owed to others from one with nothing on disk.
     """
 
     freed: dict[str, int | None]
     at_least: frozenset[str] = frozenset()
     unknown_because: Mapping[str, UnknownFreed] = field(default_factory=dict)
+    shared: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -575,7 +579,12 @@ def estimate_freed_bytes(
 
     Reads the library once, then at most `MAX_FILE_LIST_READS` file lists.
     """
-    entries = [_entry(item) for item in client.torrents_info()]
+    return _estimate(client, [_entry(item) for item in client.torrents_info()])
+
+
+def _estimate(
+    client: QbitTorrentContentReader, entries: Sequence[_Entry]
+) -> FreedEstimate:
     if _indistinct(entries):
         return FreedEstimate(
             freed={entry.key: None for entry in entries},
@@ -595,6 +604,7 @@ def estimate_freed_bytes(
     freed: dict[str, int | None] = {}
     at_least: set[str] = set()
     because: dict[str, UnknownFreed] = {}
+    shared: set[str] = set()
     for entry in entries:
         paths = claims.get(entry.key, ())
         if entry.path is None or _others((pathless,), entry.key):
@@ -604,6 +614,7 @@ def estimate_freed_bytes(
         if entry.path is not None and entry.key not in unread:
             if _others(proven.overlapping(paths), entry.key):
                 freed[entry.key] = 0
+                shared.add(entry.key)
                 continue
         if (
             entry.path is None
@@ -619,7 +630,7 @@ def estimate_freed_bytes(
             because[entry.key] = UnknownFreed.SIZE_ON_DISK
         elif entry.partial:
             at_least.add(entry.key)
-    return FreedEstimate(freed, frozenset(at_least), because)
+    return FreedEstimate(freed, frozenset(at_least), because, frozenset(shared))
 
 
 class _LentFileReads:
@@ -657,6 +668,62 @@ class _LentFileReads:
             ):
                 self.stopped = cause
             raise
+
+
+#: Per torrent hash, what its file list was asked about and what it answered,
+#: `None` for an error.
+FileLists = dict[str, tuple[object, list[Any] | None]]
+
+
+class _KeptFileReads:
+    """The reads of `files`, each answer kept in `kept` and asked again only
+    once the content path or the total size of its torrent changed."""
+
+    def __init__(
+        self, files: _LentFileReads, library: list[Any], kept: FileLists
+    ) -> None:
+        self._files, self._kept = files, kept
+        self._asked = {
+            get_field_as_string(item, "hash"): (
+                _text(item, "content_path"),
+                _count(item, "total_size"),
+            )
+            for item in library
+        }
+
+    def torrents_files(self, torrent_hash: str) -> list[Any]:
+        asked = self._asked[torrent_hash]
+        held = self._kept.get(torrent_hash)
+        if held is None or held[0] != asked:
+            try:
+                held = asked, self._files.torrents_files(torrent_hash)
+            except Exception:
+                if self._files.stopped is None:
+                    self._kept[torrent_hash] = asked, None
+                raise
+            self._kept[torrent_hash] = held
+        if held[1] is None:
+            raise LookupError(torrent_hash)
+        return held[1]
+
+
+def estimate_freed_bytes_lent(
+    lend: Callable[[], AbstractContextManager[Any]],
+    library: Iterable[Any],
+    kept: FileLists,
+) -> FreedEstimate:
+    """`estimate_freed_bytes` of a listing already held, for a caller which
+    asks again at each listing: `kept` spares the file lists already read,
+    and each other is lent a client as in `judge_delete_files_lent`."""
+    listed = list(library)
+    files = _LentFileReads(lend)
+    estimate = _estimate(
+        cast(QbitTorrentContentReader, _KeptFileReads(files, listed, kept)),
+        [_entry(item) for item in listed],
+    )
+    if files.stopped is not None:
+        raise files.stopped
+    return estimate
 
 
 def judge_delete_files_lent(
