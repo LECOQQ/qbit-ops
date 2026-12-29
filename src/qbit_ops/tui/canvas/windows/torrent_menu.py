@@ -9,7 +9,7 @@ from textwrap import wrap
 
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import (
-    is_errored_state,
+    classify_torrent_state,
     is_stopped_state,
 )
 from qbit_ops.tui.canvas.chrome import Hint
@@ -59,7 +59,8 @@ def torrent_menu(
     states = [torrent.state for torrent in target.torrents]
     running = not all(map(is_stopped_state, states))
     resumable = any(
-        is_stopped_state(state) or is_errored_state(state) for state in states
+        is_stopped_state(state) or classify_torrent_state(state) == "errored"
+        for state in states
     )
 
     def asks(action: TuiBulkAction) -> Callable[[], None]:
@@ -107,8 +108,11 @@ class ConfirmWindow(Window):
         self.target = target
         self.action: TuiBulkAction = action
         self.verb = action.capitalize()
-        request = TorrentRequest(action, target.hashes)
-        self.change = Change(self, lambda: (request,), self._success)
+        self._request = TorrentRequest(action, target.hashes)
+        self.change = Change(self, self._requests, self._success)
+
+    def _requests(self) -> Sequence[TorrentRequest]:
+        return (self._request,)
 
     def _success(self, outcome: ActionOutcome) -> str:
         (plan,) = outcome.sent
