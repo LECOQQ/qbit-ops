@@ -8,7 +8,7 @@ before it is written. No key and no whole address is ever drawn.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from functools import partial
 from typing import Literal
 from urllib.parse import urlsplit
@@ -301,11 +301,16 @@ class _TrackerSheet(SheetWindow):
         fields: Sequence[Field],
         heading: str,
         subtitle: str,
+        lit: Callable[[], Collection[int]],
     ) -> None:
         super().__init__(stage, (fields,))
         self._heading, self._subtitle = heading, subtitle
+        self._lit = lit
         self._change = _Change(self, self._told)
         self._arming = self.arming = Arming(stage, Change.armed_after)
+
+    def lit(self) -> Collection[int]:
+        return self._lit()
 
     def _request(self) -> TrackerChange | None:
         """The change as the fields write it, once they are whole."""
@@ -399,7 +404,11 @@ class AddressSheet(_TrackerSheet):
     """Replace the address of a tracker, or add a second one next to it."""
 
     def __init__(
-        self, stage: Stage, tracker: Tracker, kind: Literal["replace", "add"]
+        self,
+        stage: Stage,
+        tracker: Tracker,
+        kind: Literal["replace", "add"],
+        lit: Callable[[], Collection[int]],
     ) -> None:
         self._kind: Literal["replace", "add"] = kind
         self._tracker = tracker
@@ -417,7 +426,8 @@ class AddressSheet(_TrackerSheet):
         if kind == "add":
             heading = "Add a Second Tracker"
             subtitle = f"Next to {tracker.name}, on {said}"
-        super().__init__(stage, (self._address, self._key), heading, subtitle)
+        fields = (self._address, self._key)
+        super().__init__(stage, fields, heading, subtitle, lit)
 
     def _takes_key(self) -> bool:
         return PASSKEY_PLACEHOLDER in self._address.value
@@ -527,7 +537,12 @@ class PasskeySheet(_TrackerSheet):
 
     verb = "Change"
 
-    def __init__(self, stage: Stage, tracker: Tracker) -> None:
+    def __init__(
+        self,
+        stage: Stage,
+        tracker: Tracker,
+        lit: Callable[[], Collection[int]],
+    ) -> None:
         self._tracker = tracker
         self._old = _KeyField("Old Passkey")
         self._new = _KeyField("New Passkey")
@@ -536,6 +551,7 @@ class PasskeySheet(_TrackerSheet):
             (self._old, self._new),
             "Change Passkey",
             f"{tracker.name}, {_announced(stage, tracker)}",
+            lit,
         )
 
     def _mistake(self) -> str:
@@ -598,9 +614,15 @@ class RemoveWindow(Window):
 
     width = 52
 
-    def __init__(self, stage: Stage, tracker: Tracker) -> None:
+    def __init__(
+        self,
+        stage: Stage,
+        tracker: Tracker,
+        lit: Callable[[], Collection[int]],
+    ) -> None:
         super().__init__(stage)
         self._tracker = tracker
+        self._lit = lit
         self._request = TrackerChange("remove", tracker.identity)
         self._change = _Change(
             self, self._told, pause=0.0, forget=self._choose_again
@@ -611,6 +633,9 @@ class RemoveWindow(Window):
 
     def advance(self) -> None:
         self._change.advance(self._request)
+
+    def lit(self) -> Collection[int]:
+        return self._lit()
 
     def _choose_again(self) -> None:
         self.on_removal = False
