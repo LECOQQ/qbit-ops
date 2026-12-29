@@ -2461,20 +2461,36 @@ async def test_a_connection_of_the_shell_takes_nothing_of_a_file_left_aside(
 
 
 @pytest.mark.parametrize(
-    "exported, shared",
-    [("http://nas.invalid:8080", False), ("http://old.invalid:8080", True)],
-    ids=["left aside for another", "read by all"],
+    "exported, launched, written, taken, waits",
+    [
+        ("http://nas.invalid:8080", False, "HTTP_PROXY={}\n", False, True),
+        ("http://old.invalid:8080", False, "HTTP_PROXY={}\n", True, False),
+        ("http://nas.invalid:8080", False, "MY_OWN_LINE={}\n", False, False),
+        # The session keeps the proxy it was launched with.
+        ("http://nas.invalid:8080", True, "MY_OWN_LINE={}\n", True, True),
+    ],
+    ids=[
+        "left aside for another",
+        "read by all",
+        "no proxy nor certificate",
+        "a proxy taken out",
+    ],
 )
 async def test_a_save_takes_the_settings_every_instance_reads(
     target: Path,
     server: _FakeQbit,
     monkeypatch: pytest.MonkeyPatch,
     exported: str,
-    shared: bool,
+    launched: bool,
+    written: str,
+    taken: bool,
+    waits: bool,
 ) -> None:
     _without_shared_settings(monkeypatch)
     monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
     monkeypatch.setenv("QBIT_NAS_HOST", exported)
+    # A warning of its own for `home`, said before the file is read again.
+    monkeypatch.setenv("QBIT_HOME_HOST", _address(server))
     _saved_home(target, _address(server))
     connections = target.read_text().replace(
         "INSTANCES=home", "INSTANCES=home,nas"
@@ -2484,26 +2500,31 @@ async def test_a_save_takes_the_settings_every_instance_reads(
         "QBIT_NAS_USER=admin\n"
         f"QBIT_NAS_PASSWORD={PASSWORD}\n"
     )
-    target.write_text(connections)
+    proxy = _FakeQbit()
+    launch = f"HTTP_PROXY={_address(proxy)}\n" if launched else ""
+    target.write_text(connections + launch)
     _forget_project_env_history()
     config.select_instance("home")
     saves = _saves_of(monkeypatch)
-    proxy = _FakeQbit()
     try:
         config.load_qbit_config()
         app = _saving_app([], _other_library())
         async with app.run_test(size=SIZE) as pilot:
             await _until(pilot, lambda: app.instances.value is not None)
-            # A proxy is written by hand, then `home` saved from the canvas.
-            target.write_text(f"{connections}HTTP_PROXY={_address(proxy)}\n")
+            # The file is changed by hand, then `home` saved from the canvas.
+            target.write_text(connections + written.format(_address(proxy)))
             await pilot.press("o", "o", "e", "enter")
             await _until(pilot, lambda: bool(saves))
 
-            taken = _address(proxy) if shared else None
             # Read first: a failure must not print the environment.
             in_use = os.environ.get("HTTP_PROXY")
-            assert in_use == taken
-            assert bool(saves[0].warnings) is not shared
+            assert in_use == (_address(proxy) if taken else None)
+            warnings = saves[0].warnings
+            assert (connecting.SETTINGS_WAIT in warnings) is waits
+            # Only the first warning is shown.
+            if waits:
+                assert warnings.index(connecting.SETTINGS_WAIT) == 0
+                assert len(warnings) > 1
     finally:
         proxy.close()
         _forget_project_env_history()
