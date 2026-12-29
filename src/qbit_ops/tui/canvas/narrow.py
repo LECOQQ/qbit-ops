@@ -153,6 +153,31 @@ def torrent_rows(height: int, *, tiny: bool) -> tuple[int, int]:
     return height - 13, height - 8
 
 
+class InstanceRow(NamedTuple):
+    """A row of the window of the instances: the cells of a name, where the
+    address starts, the cells kept after it, and where the count of torrents
+    stops, from the end of the row. A tight row counts without the word."""
+
+    name: int
+    host: int
+    after: int
+    count: int
+    word: bool
+
+
+def instance_row(cells: int) -> InstanceRow:
+    """The places of a row of the instances `cells` wide."""
+    if cells < 78:
+        return InstanceRow(12, 16, 32, 26, False)
+    return InstanceRow(14, 18, 40, 36, True)
+
+
+def version_named(width: int) -> bool:
+    """Whether a window `width` wide labels the version of qBittorrent with
+    the name of the program."""
+    return width < 90
+
+
 #: Cells of the column at the left of the small Overview, its margin apart.
 OVERVIEW_COLUMN = 36
 #: The row of its first section.
