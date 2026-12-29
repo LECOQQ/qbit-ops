@@ -96,6 +96,7 @@ from qbit_core.shared.torrent_states import (
 __all__ = [
     "BulkHashActionResult",
     "BulkTorrentActionPlan",
+    "BulkTorrentChange",
     "CategoryNotFoundError",
     "HashActionOutcome",
     "HashActionStatus",
