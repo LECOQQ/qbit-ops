@@ -67,7 +67,8 @@ class _Limit(Field):
         elif self.value == UNLIMITED_RATE:
             said = "No Limit"
         else:
-            said = format_byte_rate(self.value)
+            # A round rate is written whole: `1 MiB/s`.
+            said = format_byte_rate(self.value).replace(".0 ", " ")
         if here:
             frame.write_right(end, y, "›", palette.soft)
             end -= 2
