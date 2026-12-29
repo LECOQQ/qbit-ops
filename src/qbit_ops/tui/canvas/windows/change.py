@@ -3,7 +3,7 @@ and its sending."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from textwrap import wrap
 from typing import Protocol
@@ -75,10 +75,16 @@ class Target:
     unshown: frozenset[str] = frozenset()
     #: Drops those removed from the selection of the page.
     forget: Callable[[Sequence[str]], None] = lambda hashes: None
+    #: The lines of the screen the torrents of some hashes are on.
+    rows: Callable[[Collection[str]], Collection[int]] = lambda hashes: ()
 
     @property
     def hashes(self) -> tuple[str, ...]:
         return tuple(torrent.hash for torrent in self.torrents)
+
+    def on_screen(self) -> Collection[int]:
+        """The lines of the screen these torrents are on."""
+        return self.rows(frozenset(self.hashes))
 
     @property
     def hidden(self) -> int:
@@ -353,6 +359,9 @@ class ChangeSheet(SheetWindow):
     @property
     def action(self) -> str:
         return "Set"
+
+    def lit(self) -> Collection[int]:
+        return self.target.on_screen()
 
     def ready(self) -> bool:
         return self.change.ready

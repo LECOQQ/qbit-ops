@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -947,7 +947,17 @@ class TorrentsPage(Page):
         hashes = self.aimed()
         unshown = frozenset(k for k in hashes if k not in self._torrents)
         torrents = tuple(self._library[key] for key in hashes)
-        return Target(torrents, unshown, self.selected.difference_update)
+        forget = self.selected.difference_update
+        return Target(torrents, unshown, forget, self._rows_of)
+
+    def _rows_of(self, hashes: Collection[str]) -> set[int]:
+        """The lines of the screen the torrents of `hashes` are on."""
+        listing = self._listing
+        return {
+            _TOP + line - listing.first
+            for line in listing.shown
+            if listing.keys[line] in hashes
+        }
 
     def _copy_hashes(self) -> None:
         if self.aimed():
@@ -961,7 +971,6 @@ class TorrentsPage(Page):
             self.stage,
             self._target(),
             at=lambda: (44, row + 1),
-            lit=lambda: row,
         )
         self.stage.show(menu)
 

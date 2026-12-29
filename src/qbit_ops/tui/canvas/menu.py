@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from functools import partial
 from typing import NamedTuple
 
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
-from qbit_ops.tui.canvas.colours import stepped
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import Window, draw_box, highlight
@@ -33,7 +32,7 @@ class Menu(Window):
     """The entries, the cursor on the first one that can be chosen.
 
     `at` says where the menu would like to be, its left column and its
-    first line; `lit` which line of the page stays as bright as it was.
+    first line; `lit` which lines of the page stay as bright as they were.
     """
 
     veil = 0.4
@@ -46,7 +45,7 @@ class Menu(Window):
         groups: Sequence[Sequence[Entry]],
         *,
         at: Callable[[], tuple[int, int]],
-        lit: Callable[[], int | None] = lambda: None,
+        lit: Callable[[], Collection[int]] = lambda: (),
     ) -> None:
         super().__init__(stage)
         self.heading = title
@@ -63,15 +62,14 @@ class Menu(Window):
             max(3, min(top, frame.height - 4 - height)),
         )
 
+    def lit(self) -> Collection[int]:
+        return self._lit()
+
     def draw(self, frame: Frame, top: int = 0) -> None:
         width = min(self.width, frame.width - 4)
         height = sum(len(group) + 1 for group in self.groups) + 1
         self.zones.clear()
-        part = self.veil * stepped(self.age / 0.3)
-        lit = self._lit()
-        for number in range(top, frame.height - 2):
-            if number != lit:
-                frame.recede(0, number, frame.width, 1, part)
+        self.step_back(frame, top)
         x, y = self.place(frame, width, height)
         draw_box(frame, x, y - 1, width, height, frame.palette.border)
         self.body(frame, x, y, width)
