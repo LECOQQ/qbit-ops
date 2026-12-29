@@ -569,7 +569,9 @@ class OverviewPage(Page):
             if amount is None:
                 frame.write_right(end, y, "–", palette.faint)
             else:
-                figure(frame, end, y, format_bytes(amount), ink)
+                start = figure(frame, end, y, format_bytes(amount), ink)
+                if data.partial:
+                    frame.write_right(start - 1, y, "≥", ink)
         frame.write(x, top + 5, "Ratio", palette.soft)
         frame.write_right(end, top + 5, ratio(data.ratio))
 

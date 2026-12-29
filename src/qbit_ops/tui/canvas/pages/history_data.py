@@ -54,30 +54,37 @@ def report_of(history: RecordedHistory, today: date) -> HistoryReport:
 
 
 def _day_together(same: Sequence[HistoryDay], unread: int) -> HistoryDay:
-    """One day of several instances as one. A day one of them has no record
-    of, with nothing sent by the others, is unknown rather than a day of
-    nothing."""
+    """One day of several instances as one, partial when one of them has no
+    record of it. With nothing sent by the others, such a day is unknown
+    rather than a day of nothing."""
     known = [day for day in same if day.sent is not None]
     short = bool(unread) or len(known) < len(same)
     sent = sum(day.sent or 0 for day in known)
     if not known or (short and not sent):
         return HistoryDay(same[0].day)
     received = sum(day.received or 0 for day in known)
-    partial = any(day.partial for day in known)
+    partial = short or any(day.partial for day in known)
     return HistoryDay(same[0].day, sent, received, partial)
 
 
 def today_together(
     histories: Sequence[RecordedHistory], unread: int, today: date
 ) -> HistoryDay:
-    """The day `today` of several instances, as `history_together` has it."""
-    if not histories:
-        return HistoryDay(today)
+    """What the instances which have a record of `today` moved in it. Here
+    `partial` only says that one of them is left out."""
     same = [
         report_history(history, since=today, until=today).days[0]
         for history in histories
     ]
-    return _day_together(same, unread)
+    known = [day for day in same if day.sent is not None]
+    if not known:
+        return HistoryDay(today)
+    return HistoryDay(
+        today,
+        sum(day.sent or 0 for day in known),
+        sum(day.received or 0 for day in known),
+        bool(unread) or len(known) < len(same),
+    )
 
 
 def amount(size: int) -> str:
@@ -112,12 +119,17 @@ class Total(NamedTuple):
     value: str
 
 
-def totals_of(report: HistoryReport) -> tuple[Total, ...]:
-    """The year in four figures."""
+def totals_of(
+    report: HistoryReport, *, short: bool = False
+) -> tuple[Total, ...]:
+    """The year in four figures. `short`: an instance is left out of it."""
     known = [day for day in report.days if day.sent is not None]
     best = max(known, key=lambda day: day.sent or 0, default=None)
-    sent = "unknown" if report.sent is None else amount(report.sent)
-    received = "unknown" if report.received is None else amount(report.received)
+    least = "≥ " if short else ""
+    sent, received = (
+        "unknown" if moved is None else f"{least}{amount(moved)}"
+        for moved in (report.sent, report.received)
+    )
     totals = [Total("↑", "Sent", sent), Total("↓", "Received", received)]
     if best is not None and best.sent:
         said = f"{amount(best.sent)}, {best.day:%b} {best.day.day}"
@@ -988,10 +1000,10 @@ class InstanceHistory(NamedTuple):
 
 def history_together(
     readings: Sequence[InstanceHistory], unread: int, today: date, now: float
-) -> tuple[HistoryReport, tuple[Fact, ...]]:
+) -> tuple[HistoryReport, tuple[Fact, ...], bool]:
     """The history of several instances as one: their days add up, their
     facts go by date, each naming its instance. `unread` counts those not
-    read yet.
+    read yet. The last value says one of them is left out of the year.
     """
     reports = [report_of(one.history, today) for one in readings]
     days = [
@@ -1017,4 +1029,5 @@ def history_together(
                 fact.line = together.key(one.instance, fact.line)
         facts += found
     facts.sort(key=lambda fact: fact.at, reverse=True)
-    return report, tuple(facts)
+    short = bool(unread) or len(sent_of) < len(reports)
+    return report, tuple(facts), short

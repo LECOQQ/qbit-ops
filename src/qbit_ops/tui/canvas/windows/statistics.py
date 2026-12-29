@@ -89,12 +89,15 @@ class StatisticsWindow(Window):
         # The limits, the queue and the load are of one instance.
         instance = None if grouped else self.stage.state.instance_stats
         if grouped:
-            held = _held(together.members(self.stage))
+            members = together.members(self.stage)
+            held = _held(members)
             if held:
                 column = right if snapshots else left
                 title = "Instances, Deleted Torrents Included"
                 title = title if owned else apart
-                column.append((title, _all_instances_rows(frame, held)))
+                missing = len(held) < len(members)
+                rows = _all_instances_rows(frame, held, missing)
+                column.append((title, rows))
         if instance is not None:
             column = right if snapshots else left
             title = "Instance, Deleted Torrents Included"
@@ -139,9 +142,10 @@ def _held(members: Sequence[together.Member]) -> list[together.Member]:
 
 
 def _all_instances_rows(
-    frame: Frame, held: Sequence[together.Member]
+    frame: Frame, held: Sequence[together.Member], missing: bool
 ) -> list[Row]:
-    """What every instance has moved since it was set up, summed."""
+    """What every instance has moved since it was set up, summed, `≥` when
+    one was not read."""
     stats = [
         member.state.instance_stats
         for member in held
@@ -150,7 +154,7 @@ def _all_instances_rows(
     sent = sum(each.all_time_uploaded_bytes for each in stats)
     received = sum(each.all_time_downloaded_bytes for each in stats)
     return [
-        *_exchanged(frame, sent, received),
+        *_exchanged(frame, sent, received, "≥ " if missing else ""),
         Value("Ratio", ratio(sent / received if received else None)),
     ]
 
@@ -228,12 +232,15 @@ def _load_rows(load: EngineLoad) -> list[Row]:
     return rows
 
 
-def _exchanged(frame: Frame, sent: int, received: int) -> list[Row]:
+def _exchanged(
+    frame: Frame, sent: int, received: int, least: str = ""
+) -> list[Row]:
     palette = frame.palette
+    up, down = palette.upload[1], palette.download[1]
     return [
         Balance(sent / max(1, sent + received)),
-        Value("Uploaded", format_bytes(sent), palette.upload[1]),
-        Value("Downloaded", format_bytes(received), palette.download[1]),
+        Value("Uploaded", f"{least}{format_bytes(sent)}", up),
+        Value("Downloaded", f"{least}{format_bytes(received)}", down),
     ]
 
 

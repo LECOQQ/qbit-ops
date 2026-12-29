@@ -97,6 +97,7 @@ class HistoryPage(Page):
         self._today: date | None = None
         self._report: HistoryReport | None = None
         self._facts: tuple[Fact, ...] = ()
+        self._short = False
         self._peak = 0
         #: How many facts each view has, and on which days this one does.
         self._counts: list[int] = []
@@ -157,8 +158,9 @@ class HistoryPage(Page):
             _, history, changes, library = readings[0]
             report = report_of(history, today)
             self._facts = facts_of(report, history.state, changes, library, now)
+            self._short = False
         else:
-            report, self._facts = history_together(
+            report, self._facts, self._short = history_together(
                 readings, len(members) - len(readings), today, now
             )
         self._report = report
@@ -457,7 +459,7 @@ class HistoryPage(Page):
             "Best Day": palette.upload[1],
             "Days Known": mix(palette.background, palette.faint, 0.8),
         }
-        for total in totals_of(report):
+        for total in totals_of(report, short=self._short):
             x = frame.write(x, row, total.sign, inks[total.name], bold=True)
             x = frame.write(x + 1, row, total.name, palette.faint)
             x = frame.write(x + 1, row, total.value, palette.soft) + 4

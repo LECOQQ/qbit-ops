@@ -510,6 +510,49 @@ def test_a_day_without_a_record_is_not_a_day_of_nothing() -> None:
     assert re.search(r"Received Today +– ", said)
 
 
+@pytest.mark.parametrize("size", [(80, 24), (144, 44)])
+def test_a_sum_of_the_day_is_short_of_an_instance_without_a_record(
+    size: tuple[int, int],
+) -> None:
+    both = _Together()
+    _recorded(both, "home", _sent(4, 16))
+    _recorded(both, "attic", RecordedHistory())
+
+    wait(both.shell, 0.2)
+    # A small Overview has no room for its Library under 24 rows.
+    overview = both.shell.draw(size[0], max(size[1], 35)).text()
+    both.press("o", "o")
+    window = both.shell.draw(*size).text()
+    both.press("escape", "5")
+    history = both.shell.draw(*size).text()
+
+    assert re.search(r"Sent +≥ 4\.0 GiB", overview)
+    assert re.search(r"Received +≥ 1\.0 GiB", overview)
+    assert re.search(r"Sent Today +≥ 4\.0 GiB", window)
+    assert re.search(r"Received Today +≥ 1\.0 GiB", window)
+    # The history: the day on screen, and the year where it has room.
+    if size == (80, 24):
+        assert "↑ ≥ 4.0 GiB" in history
+    else:
+        assert "More moved while" in history
+        year = r"↑ Sent ≥ 20\.0 GiB +↓ Received ≥ 2\.0 GiB"
+        assert re.search(year, history)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (144, 44)])
+def test_the_totals_of_statistics_are_short_of_an_instance_not_read(
+    size: tuple[int, int],
+) -> None:
+    both = _Together()
+    both.controllers["attic"].state.instance_stats = None
+
+    both.press("i")
+    said = both.shell.draw(*size).text()
+
+    assert re.search(r"Uploaded +≥ 2\.7 TiB", said)
+    assert re.search(r"Downloaded +≥ 931\.3 GiB", said)
+
+
 def _partly_known() -> _Together:
     """`attic` gives neither its free space, a size nor what it wasted."""
     return _Together(
