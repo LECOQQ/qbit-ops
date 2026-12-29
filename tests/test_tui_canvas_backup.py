@@ -159,6 +159,47 @@ def test_what_is_said_is_what_was_read_back() -> None:
     assert "limits are on for" not in said
 
 
+def test_what_was_said_of_a_row_leaves_with_the_mode_it_said() -> None:
+    both = _Instances()
+    client = both.clients["attic"]
+    both.manage("down")
+    both.shell.press_key("space")
+    both.controllers["attic"].refresh()
+    assert "limits are on for attic" in screen(both.shell)
+
+    client.alt_speed_limits = False  # switched off elsewhere
+    both.controllers["attic"].refresh()
+
+    assert "limits are on" not in screen(both.shell)
+
+
+def test_what_was_said_of_a_row_leaves_when_it_goes_silent() -> None:
+    both = _Instances()
+    both.manage("down")
+    both.shell.press_key("space")
+    assert "limits are on for attic" in screen(both.shell)
+
+    both.controllers["attic"].apply_refresh_failure(
+        qbittorrentapi.APIConnectionError("gone")
+    )
+
+    said = screen(both.shell)
+    assert "limits are on" not in said
+    assert "Check that qBittorrent is running there" in said
+
+
+def test_a_refusal_of_a_row_leaves_when_it_answers_again() -> None:
+    both = _Instances()
+    both.controllers["attic"].state.connection = ConnectionState.RECONNECTING
+    both.manage("down")
+    both.shell.press_key("space")
+    assert "attic is not answering." in screen(both.shell)
+
+    both.controllers["attic"].refresh()
+
+    assert "attic is not answering." not in screen(both.shell)
+
+
 @pytest.mark.parametrize("where", ["overview", "window"])
 def test_two_quick_presses_send_one_change(where: str) -> None:
     held = _Work()
