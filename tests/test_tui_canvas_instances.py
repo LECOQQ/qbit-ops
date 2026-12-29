@@ -1585,6 +1585,36 @@ def test_the_foot_of_the_welcome_says_to_move_once(target: Path) -> None:
     assert foot.count("Move") == 1 and "tab" not in foot
 
 
+@pytest.mark.parametrize(
+    "keys", [("o",), ("o", "o"), ("o", "o", "e"), ("o", "o", "+")]
+)
+def test_ctrl_r_does_nothing_under_a_window_of_the_instances(
+    keys: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = Current("https://saved.example", "admin")
+    monkeypatch.setattr(instances, "current_connection", lambda name: saved)
+    shell, _shown, _looked = _listed_shell(*_pair())
+    for key in keys:
+        shell.press_key(key)
+    before = screen(shell)
+
+    shell.press_key("ctrl+r")
+
+    assert shell.stage.notice is None
+    assert screen(shell) == before
+
+
+def test_ctrl_r_does_nothing_on_the_welcome(target: Path) -> None:
+    shell, _said = _welcome()
+    _type(shell, "https://host")
+    before = screen(shell)
+
+    shell.press_key("ctrl+r")
+
+    assert shell.stage.notice is None
+    assert screen(shell) == before
+
+
 def _spot(
     shell: Shell, said: str, size: tuple[int, int] = (120, 36)
 ) -> tuple[int, int]:
