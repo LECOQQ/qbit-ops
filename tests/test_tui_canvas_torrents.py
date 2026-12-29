@@ -287,6 +287,29 @@ def test_a_title_sorts_then_turns_around(shell: Shell) -> None:
     assert _listed(shell)[0] == 3
 
 
+@pytest.mark.parametrize(
+    "field", ["down", "up", "added_on", "seeding_time", "wasted", "freed"]
+)
+def test_the_title_of_an_order_without_a_column_turns_it_around(
+    shell: Shell, field: str
+) -> None:
+    order = next(one for one in ORDERS if one.field == field)
+    _page(shell).sort_by(order)
+    turned = []
+    for _ in range(2):
+        shell.press(screen(shell).split("\n")[4].index(order.label), 4)
+        page = _page(shell)
+        turned.append((page.order, page.reverse))
+
+    assert turned == [(order, True), (order, False)]
+
+
+def test_the_title_over_the_waves_is_no_order(shell: Shell) -> None:
+    shell.press(screen(shell).split("\n")[4].index("Flow"), 4)
+
+    assert (_page(shell).order, _page(shell).reverse) == (ORDERS[0], False)
+
+
 def test_the_arrows_go_from_column_to_column(shell: Shell) -> None:
     sorted_by = []
     for _ in range(6):
