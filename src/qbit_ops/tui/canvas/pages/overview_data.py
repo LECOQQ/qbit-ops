@@ -8,6 +8,8 @@ from enum import Enum
 from functools import lru_cache
 from typing import NamedTuple
 
+from packaging.version import InvalidVersion, Version
+
 from qbit_core.features.history import RecordedHistory
 from qbit_core.features.peers import (
     PeerGroup,
@@ -30,6 +32,8 @@ from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiState
 
+#: From this Web API, qBittorrent 5.2, a refusal has a status of its own.
+_REFUSAL_TOLD = Version("2.14.1")
 ARRIVALS_SHOWN = 2
 ATTENTION_SHOWN = 4
 #: Cells a line of "Needs you" has on the narrowest screen.
@@ -254,9 +258,11 @@ def _attention(
     ]
     # Offline, every tracker fails: that is already said.
     found += _silent_trackers(
-        trackers
-        for source, trackers in read_trackers
-        if source.instance not in offline
+        [
+            (source, trackers)
+            for source, trackers in read_trackers
+            if source.instance not in offline
+        ]
     )
     stalled = [pair for pair in torrents if pair[1].state == "stalledDL"]
     if stalled:
@@ -288,25 +294,50 @@ def _on(instance: str, alone: str) -> str:
     return clipped(f"on {visible(instance)}", _ATTENTION_WIDTH)
 
 
-def _silent_trackers(readings: Iterable[TrackerReading]) -> list[Attention]:
+def _silent_trackers(
+    readings: Sequence[tuple[Source, TrackerReading]],
+) -> list[Attention]:
     """The trackers whose announces fail and none got an answer, on any
-    instance, each counted once. A refusal and a timeout look alike before
-    qBittorrent 5.2: "failing" is true of both."""
-    silent = list(
-        dict.fromkeys(
-            host
-            for trackers in readings
-            for host, answers in trackers.answers.items()
-            if not answers
-        )
-    )
+    instance, each counted once. One alone is named, with its torrents."""
+    silent: dict[str, list[tuple[Source, TrackerReading]]] = {}
+    for source, trackers in readings:
+        for host, answers in trackers.answers.items():
+            if not answers:
+                silent.setdefault(host, []).append((source, trackers))
     if not silent:
         return []
+    first = next(iter(silent))
     title = f"{plural(len(silent), 'tracker')} failing"
     detail = "their announces fail"
     if len(silent) == 1:
-        detail = clipped(visible(silent[0]), _ATTENTION_WIDTH)
-    return [Attention(Severity.ERROR, title, detail, tracker=silent[0])]
+        title = clipped(visible(first), _ATTENTION_WIDTH)
+        detail = _how_silent(first, silent[first])
+    return [Attention(Severity.ERROR, title, detail, tracker=first)]
+
+
+def _how_silent(
+    host: str, readings: Sequence[tuple[Source, TrackerReading]]
+) -> str:
+    count = sum(
+        each.torrent_count
+        for _, trackers in readings
+        for each in trackers.report.trackers
+        if each.identity == host
+    )
+    # A refusal and no answer look alike before qBittorrent 5.2.
+    said = "fails on"
+    if all(_tells_a_refusal(source.state) for source, _ in readings):
+        said = "no answer,"
+    return f"{said} {plural(count, 'torrent')}"
+
+
+def _tells_a_refusal(state: TuiState) -> bool:
+    status = state.status
+    try:
+        version = Version((status and status.api_version) or "")
+    except InvalidVersion:
+        return False
+    return version >= _REFUSAL_TOLD
 
 
 def _unregistered(
