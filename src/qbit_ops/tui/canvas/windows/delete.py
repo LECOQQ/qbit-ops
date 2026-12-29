@@ -395,12 +395,24 @@ class DeleteWindow(Window):
 
     # -- what the window says ------------------------------------------------
 
+    def _going(self) -> Target:
+        """The torrents a confirmation can delete: an instance which was not
+        read keeps its own, as its line says."""
+        shown = self.change.shown
+        if not isinstance(shown, Parts):
+            return self.target
+        lost = {part.member.name for part in shown.parts if part.unread}
+        owned = zip(self.target.owners, self.target.keys, strict=True)
+        return self.target.without(
+            [key for owner, key in owned if owner.name in lost]
+        )
+
     def choices(self) -> list[tuple[DeleteChoice, str, str]]:
         """Each delete on offer: its name and what it does."""
         read = _previews(self.change.shown)
         if not any(one.torrents_only.changes for one in read):
             return []
-        kind = "Torrent" if len(self.target.torrents) == 1 else "Torrents"
+        kind = "Torrent" if len(self._going().torrents) == 1 else "Torrents"
         offered: list[tuple[DeleteChoice, str, str]] = [
             ("torrents", f"Delete {kind} Only", "The files stay on disk")
         ]
@@ -433,8 +445,10 @@ class DeleteWindow(Window):
         stays: the first to keep first."""
         palette, change = self.stage.palette, self.change
         said = troubles(change, palette, self.width - 10)
-        if self.target.hidden:
-            hidden = f"{counted(self.target.hidden)} of them not shown here."
+        going = self._going()
+        unshown = (going if going.torrents else self.target).hidden
+        if unshown:
+            hidden = f"{counted(unshown)} of them not shown here."
             said.append((hidden, palette.warning))
         if change.sending:
             said.append(("Sending…", palette.soft))
@@ -462,8 +476,11 @@ class DeleteWindow(Window):
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.change.drawn()
         top, palette, inner = y, frame.palette, width - 4
-        torrents = self.target.torrents
-        names = self._first_names()
+        going = self._going()
+        # While none was read, the question stays the one asked.
+        asked = going if going.torrents else self.target
+        torrents = asked.torrents
+        names = self._first_names(asked)
         question = f"Delete {counted(len(torrents))} torrents?"
         if len(torrents) == 1:
             question = f"Delete {clipped(names[0], 40)}?"
@@ -473,7 +490,10 @@ class DeleteWindow(Window):
         y += 1
         offered = self.choices()
         notes, ink_of_rest = self.lines(), palette.soft
-        listing = len(torrents) > 1 or bool(self.target.owners)
+        # No card while nothing is to be lost anywhere.
+        listing = bool(going.torrents) and (
+            len(torrents) > 1 or bool(self.target.owners)
+        )
         # A short window where the whole question does not fit draws no box
         # around the names, no rule between the choices and no blank line
         # before the way out.
@@ -483,17 +503,19 @@ class DeleteWindow(Window):
             whole = y - top + said_lines + bool(said_lines) + 3
             whole += 3 * len(offered) + 1 if offered else 0
             if listing:
-                whole += len(self._rows(names)) + 2
+                whole += len(self._rows(going, names)) + 2
             short = whole > frame.height - narrow.KEPT_LINES
         if listing and short:
             # The choices and their box, the notes and the way out follow.
             after = 2 * len(offered) + 2 if offered else 0
             after += said_lines + 3
             room = frame.height - narrow.KEPT_LINES - (y - top) - after
-            rows = self._rows(names, _listed(len(torrents), room), room)
+            named = _listed(len(torrents), room)
+            rows = self._rows(going, names, named, room)
             y = self._draw_rows(frame, x + 2, y, inner, rows, boxed=False)
         elif listing:
-            y = self._draw_rows(frame, x + 2, y, inner, self._rows(names))
+            rows = self._rows(going, names)
+            y = self._draw_rows(frame, x + 2, y, inner, rows)
         if offered:
             y = self._draw_choices(
                 frame, x + 2, y, inner, offered, ruled=not short
@@ -507,18 +529,19 @@ class DeleteWindow(Window):
         y += 1 if lines and not short else 0
         return self._draw_cancel(frame, x + 2, y, inner)
 
-    def _first_names(self) -> list[str]:
+    def _first_names(self, asked: Target) -> list[str]:
         """The names of the torrents listed, as the preview read them."""
         read = {
             one.hash: one.name
             for fresh in _previews(self.change.shown)
             for one in fresh.torrents_only.changes
         }
-        listed = self.target.torrents[:_NAMES]
+        listed = asked.torrents[:_NAMES]
         return [spelled(read.get(one.hash, one.name)) for one in listed]
 
     def _rows(
         self,
+        going: Target,
         names: Sequence[str],
         named: int = _NAMES,
         room: int | None = None,
@@ -526,14 +549,14 @@ class DeleteWindow(Window):
         """What goes: the first `named` torrents by their name and size or,
         with every instance on screen, what each instance loses. In `room`
         lines, the instances left out are counted."""
-        if self.target.owners:
+        if going.owners:
             losses = [
                 (
                     f"On {spelled(member.name)}",
                     f"{plural(len(torrents), 'torrent')}, "
                     f"{format_bytes(sum(one.size for one in torrents))}",
                 )
-                for member, torrents in self.target.shares()
+                for member, torrents in going.shares()
             ]
             # Two lines take no less than a first one and the count.
             if room is None or len(losses) <= max(room, 2):
@@ -541,12 +564,12 @@ class DeleteWindow(Window):
             kept = max(1, room - 1)
             more = f"and {counted(len(losses) - kept)} more instances"
             return [*losses[:kept], (more, "")]
-        listed = self.target.torrents[:named]
+        listed = going.torrents[:named]
         rows = [
             (name, format_bytes(torrent.size))
             for name, torrent in zip(names[:named], listed, strict=True)
         ]
-        more = len(self.target.torrents) - len(listed)
+        more = len(going.torrents) - len(listed)
         if more > 0:
             rows.append((f"and {counted(more)} more", ""))
         return rows
