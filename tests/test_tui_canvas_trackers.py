@@ -1021,6 +1021,8 @@ def test_nothing_is_chosen_when_a_removal_opens() -> None:
     assert (cancel.ink, cancel.bold) == (palette.text, True)
     assert palette.hover not in (removal.paper, cancel.paper)
     assert "! Remove" not in screen(shell)
+    # The sentence under the title is quieter than what can be chosen.
+    assert _cell(shell, "The torrents and their files").ink == palette.faint
 
 
 def test_enter_with_nothing_chosen_removes_nothing() -> None:

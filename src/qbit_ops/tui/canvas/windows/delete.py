@@ -270,7 +270,7 @@ class DeleteWindow(Window):
         if len(torrents) == 1:
             question = f"Delete {clipped(names[0], 40)}?"
         y = self.title(frame, x, y, width, clipped(question, width - 6))
-        said = "You can't undo this. Hardlinks are not detected."
+        said = "You can’t undo this. Hardlinks are not detected."
         frame.write_centred(x, y, width, said, palette.faint)
         y += 1
         if len(torrents) > 1:
