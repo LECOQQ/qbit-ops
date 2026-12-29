@@ -470,6 +470,37 @@ def test_the_list_sorts_by_the_space_a_delete_would_free(
     assert _listed(shell) == [2, 3, 4, 6, 1, 5]
 
 
+@pytest.mark.parametrize(
+    ("held", "of", "written"),
+    [
+        (int(263.3 * 2**30), 1, "263 GiB"),
+        (int(102.4 * 2**20), 1, "102 MiB"),
+        (int(39.5 * 2**20), 1, "39.5 MiB"),
+        (int(263.3 * 2**30), 2, "≥ 263 GiB"),
+    ],
+    ids=["GiB", "MiB", "small", "at least"],
+)
+def test_the_space_freed_is_written_as_the_size_is(
+    held: int, of: int, written: str
+) -> None:
+    alone = torrent(
+        1,
+        size=held,
+        total_size=of * held,
+        completed=held,
+        content_path="/data/one",
+    )
+    client = library_client(torrents=[alone])
+    shell = _by_space_freed(client)
+    _read_estimate(shell)
+
+    lines = screen(shell).split("\n")[:27]
+    line = next(line for line in lines if "example-1.iso" in line)
+    said = _measures(shell)[1][0]
+
+    assert (said, line.count(written.removeprefix("≥ "))) == (written, 2)
+
+
 def test_a_space_not_read_yet_is_not_said_to_be_nothing(
     holding: FakeQbitClient,
 ) -> None:
