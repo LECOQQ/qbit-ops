@@ -678,7 +678,6 @@ class SpacePage(Page):
             None,
             Hint("space", "Select"),
             Hint("a", "Actions"),
-            Hint("+", "Add"),
             None,
             Hint("?", "Help"),
         )
