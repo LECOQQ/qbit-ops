@@ -648,6 +648,13 @@ FEET: list[tuple[str, Callable[[], Shell], tuple[int, int], str]] = [
         "  tab View  enter Torrents  esc Back    r Replace  a Actions    "
         "? Help  i Stats   * Star   t Theme",
     ),
+    (
+        "overview",
+        lambda: _overview((80, 24)),
+        (80, 24),
+        "  ←→ Turn  tab/shift tab Section  o Instances  + Add  ? Help  "
+        "i Stats   * Star",
+    ),
 ]
 
 

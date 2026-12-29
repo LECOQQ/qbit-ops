@@ -879,6 +879,7 @@ class OverviewPage(Page):
             *([Hint("enter", "Its Peers")] if self._peers_of() else ()),
             *([Hint("esc", "Back")] if away else ()),
             None,
+            *([Hint("o", "Instances")] if self._small else ()),
             Hint("+", "Add"),
             None,
             Hint("?", "Help"),
