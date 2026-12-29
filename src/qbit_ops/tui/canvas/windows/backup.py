@@ -264,8 +264,10 @@ class RestoreWindow(_WarnedSheet):
     def _count_reading(self) -> None:
         step = self.stage.now - self._stepped_at
         self._stepped_at = self.stage.now
-        if self._drawn is not None and self._drawn[1] is not None:
-            preview, read = self._drawn
+        if self._drawn is None:
+            return
+        preview, read = self._drawn
+        if read is not None:
             self._drawn = (preview, read + min(step, _LONGEST_READ_STEP))
 
     def advance(self) -> None:

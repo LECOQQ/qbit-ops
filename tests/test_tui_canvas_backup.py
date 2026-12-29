@@ -1542,9 +1542,7 @@ def test_the_delay_starts_over_after_a_terminal_too_small(
 
 
 @pytest.mark.parametrize("images", [1, 2, 5])
-def test_stalls_do_not_light_the_button(
-    home_folder: Path, images: int
-) -> None:
+def test_stalls_do_not_light_the_button(home_folder: Path, images: int) -> None:
     both = _Instances()
     client = _categorised(both.clients["attic"])
     both.manage("down")
