@@ -703,7 +703,7 @@ class RemoveWindow(Window):
         title = clipped(f"Remove {self._tracker.name}?", width - 4)
         frame.write_centred(x, y, width, title, bold=True)
         said = "The torrents and their files stay."
-        frame.write_centred(x, y + 1, width, said, palette.soft)
+        frame.write_centred(x, y + 1, width, said, palette.faint)
         ready, removing = self._ready(), self.cursor == "remove"
         line = self._button(
             frame,

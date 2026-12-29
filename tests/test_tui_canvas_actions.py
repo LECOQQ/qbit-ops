@@ -1799,7 +1799,7 @@ def test_the_torrents_aimed_at_stay_bright_under_the_window(keys: str) -> None:
         ("a c", "example-2.iso, "),
         ("a t", "example-2.iso, "),
         ("a l", "example-2.iso, "),
-        ("a d", "You can't undo this."),
+        ("a d", "You can’t undo this."),
     ],
 )
 def test_nothing_stands_between_a_subtitle_and_what_follows(
