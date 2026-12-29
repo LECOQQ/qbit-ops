@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.connecting import current_connection
 from qbit_ops.tui.canvas.chrome import LOST, Hint, Zone, health
 from qbit_ops.tui.canvas.colours import Colour
@@ -23,6 +24,7 @@ from qbit_ops.tui.canvas.limits import (
 from qbit_ops.tui.canvas.queue import QueueReads, queue_said
 from qbit_ops.tui.canvas.stage import STILL, Instance, Stage
 from qbit_ops.tui.canvas.strokes import figure
+from qbit_ops.tui.canvas.together import ALL_TOGETHER, TOGETHER
 from qbit_ops.tui.canvas.window import (
     Switch,
     Value,
@@ -68,6 +70,39 @@ def rates(state: TuiState) -> tuple[int, int] | None:
         if up is not None and down is not None:
             return up, down
     return None
+
+
+def _configured(rows: Sequence[Instance]) -> list[Instance]:
+    """The instances themselves, without the row for all of them."""
+    return [each for each in rows if each.name != TOGETHER]
+
+
+def _answering(rows: Sequence[Instance]) -> list[Instance]:
+    """Those not known to be silent."""
+    return [
+        each
+        for each in _configured(rows)
+        if each.state is None or each.state.connection not in LOST
+    ]
+
+
+def _write_figures(
+    frame: Frame,
+    end: int,
+    y: int,
+    total: int | None,
+    now: tuple[int, int] | None,
+    here: bool,
+) -> None:
+    """How many torrents and both rates, at the end of a row."""
+    palette = frame.palette
+    if total is not None:
+        word = "torrent" if total == 1 else "torrents"
+        frame.write(end - 35, y, word, palette.faint)
+        ink = palette.soft if here else palette.faint
+        frame.write_right(end - 36, y, counted(total), ink)
+    if now is not None:
+        _write_rates(frame, end, y, now, 13, 9)
 
 
 def _write_rates(
@@ -169,10 +204,17 @@ class InstanceMenu(_Listing):
             here = each.name == under
             if here:
                 highlight(frame, x + 1, line, width - 2)
-            self._draw_row(frame, x + 3, line, x + width - 3, each, here)
+            end = x + width - 3
+            if each.name == TOGETHER:
+                self._draw_everyone(frame, x + 3, line, end, each, here)
+            else:
+                self._draw_row(frame, x + 3, line, end, each, here)
             press = partial(self._show, each.name)
             self.zones.append(Zone(x, line, x + width, line + 1, press))
             line += 1
+            if each.name == TOGETHER:
+                frame.write(x + 3, line, "─" * (width - 6), palette.line)
+                line += 1
         frame.write(x + 3, line, "─" * (width - 6), palette.line)
         line += 1
         here = under == _ENTRY
@@ -213,6 +255,28 @@ class InstanceMenu(_Listing):
         now = rates(state)
         if now is not None:
             _write_rates(frame, end, y, now, 10, 8)
+
+    def _draw_everyone(
+        self,
+        frame: Frame,
+        x: int,
+        y: int,
+        end: int,
+        each: Instance,
+        here: bool,
+    ) -> None:
+        """All of them at once, and how many answer when not all do."""
+        palette = frame.palette
+        if each.current:
+            frame.write(x, y, "✓", bold=True)
+        lit = here or each.current
+        ink = palette.text if lit else palette.soft
+        frame.write(x + 3, y, ALL_TOGETHER, ink, bold=lit)
+        rows = self.stage.instances()
+        answering, total = len(_answering(rows)), len(_configured(rows))
+        if answering < total:
+            ink = palette.soft if here else palette.faint
+            frame.write_right(end, y, f"{answering} of {total}", ink)
 
     def hints(self) -> Sequence[Hint | None]:
         verb = "Open" if self._cursor() == _ENTRY else "Show"
@@ -309,7 +373,10 @@ class InstancesWindow(_Listing):
             here = each.name == under
             if here:
                 highlight(frame, x + 3, line, inner - 2)
-            self._draw_row(frame, x + 5, line, end, each, here)
+            if each.name == TOGETHER:
+                self._draw_everyone(frame, x + 5, line, end, each, here)
+            else:
+                self._draw_row(frame, x + 5, line, end, each, here)
             press = partial(self._show, each.name)
             self.zones.append(Zone(x + 2, line, x + width - 2, line + 1, press))
         line = y + shown + 3
@@ -323,7 +390,9 @@ class InstancesWindow(_Listing):
         add = partial(self._connect, None)
         self.zones.append(Zone(x + 2, line, x + width - 2, line + 3, add))
         chosen = next((each for each in rows if each.name == under), None)
-        if chosen is not None:
+        if chosen is not None and chosen.name == TOGETHER:
+            self._draw_sums(frame, x, line + 3, width)
+        elif chosen is not None:
             self._draw_details(frame, x, line + 3, width, chosen)
         # As tall on the entry as on an instance, so that nothing jumps.
         return line + _DETAILS + 7
@@ -357,15 +426,63 @@ class InstancesWindow(_Listing):
             start = frame.write_right(end, y, said, palette.soft)
             frame.write(start - 2, y, "×", palette.error, bold=True)
             return
-        total = state.total_torrents
-        if total is not None:
-            word = "torrent" if total == 1 else "torrents"
-            frame.write(end - 35, y, word, palette.faint)
-            ink = palette.soft if here else palette.faint
-            frame.write_right(end - 36, y, counted(total), ink)
-        now = rates(state)
-        if now is not None:
-            _write_rates(frame, end, y, now, 13, 9)
+        total, now = state.total_torrents, rates(state)
+        _write_figures(frame, end, y, total, now, here)
+
+    def _draw_everyone(
+        self,
+        frame: Frame,
+        x: int,
+        y: int,
+        end: int,
+        each: Instance,
+        here: bool,
+    ) -> None:
+        """All of them at once: the sum of those which answer."""
+        palette = frame.palette
+        if each.current:
+            frame.write(x, y, "✓", bold=True)
+        lit = here or each.current
+        ink = palette.text if lit else palette.soft
+        frame.write(x + 3, y, ALL_TOGETHER, ink, bold=here)
+        rows = self.stage.instances()
+        heard = _answering(rows)
+        said = f"{len(heard)} of {len(_configured(rows))} answering"
+        frame.write(x + 18, y, said, palette.faint)
+        states = [other.state for other in heard if other.state is not None]
+        totals = [s.total_torrents for s in states]
+        known = [total for total in totals if total is not None]
+        measured = [now for now in map(rates, states) if now is not None]
+        _write_figures(
+            frame,
+            end,
+            y,
+            sum(known) if known else None,
+            (
+                (sum(u for u, _ in measured), sum(d for _, d in measured))
+                if measured
+                else None
+            ),
+            here,
+        )
+
+    def _draw_sums(self, frame: Frame, x: int, y: int, width: int) -> None:
+        """What the instances which answer hold and moved, together."""
+        member = self.stage.member
+        heard = _answering(self.stage.instances())
+        states = [each.state for each in heard if each.state is not None]
+        library = [
+            torrent
+            for each in heard
+            if member is not None
+            for torrent in member(each.name).library
+        ]
+        half = (width - 6) // 2
+        held = _held(library, states)
+        draw_group(frame, x + 2, y, half, "Library", held)
+        moved = _moved(frame, library, states)
+        second = x + 4 + half
+        draw_group(frame, second, y, width - 6 - half, "Traffic", moved)
 
     def _draw_details(
         self, frame: Frame, x: int, y: int, width: int, each: Instance
@@ -424,6 +541,9 @@ class InstancesWindow(_Listing):
         if self._cursor() == _ENTRY:
             add = Hint("+", "Add")
             return (move, Hint("enter", "Add"), None, add, close)
+        if self._cursor() == TOGETHER:
+            add = Hint("+", "Add")
+            return (move, Hint("enter", "Show"), None, add, close)
         return (
             move,
             Hint("enter", "Show"),
@@ -442,7 +562,7 @@ class InstancesWindow(_Listing):
             self._connect(None)
         elif key == "e":
             under = self._cursor()
-            if under != _ENTRY:
+            if under not in (_ENTRY, TOGETHER):
                 self._connect(under)
         elif key == "space":
             self._switch_limits()
@@ -457,10 +577,8 @@ class InstancesWindow(_Listing):
     def _row(self) -> tuple[Instance, TuiController] | None:
         """The instance under the cursor and its own connection."""
         under = self._cursor()
-        row = next(
-            (each for each in self.stage.instances() if each.name == under),
-            None,
-        )
+        rows = _configured(self.stage.instances())
+        row = next((each for each in rows if each.name == under), None)
         if row is None:
             return None
         if row.current:
@@ -533,9 +651,63 @@ class InstancesWindow(_Listing):
                 connected=stage.connected,
                 editing=editing,
                 saved=current_connection(editing) if editing else None,
-                names=[each.name for each in stage.instances()],
+                names=[each.name for each in _configured(stage.instances())],
             )
         )
+
+
+def _held(
+    library: Sequence[TorrentSnapshot], states: Sequence[TuiState]
+) -> list[Value]:
+    #: Of those which run, whether each one is complete.
+    done = [
+        torrent.progress >= 1
+        for torrent in library
+        if not (torrent.is_paused or torrent.has_error)
+    ]
+    stats = [s.instance_stats for s in states if s.instance_stats]
+    free = [each.free_space_bytes for each in stats]
+    room = [space for space in free if space is not None]
+    size = sum(max(0, torrent.size) for torrent in library)
+    peers = sum(each.connected_peers for each in stats)
+    return [
+        Value("Torrents", counted(len(library))),
+        Value("Downloading", counted(done.count(False))),
+        Value("Seeding", counted(done.count(True))),
+        Value("Size", format_bytes(size)),
+        Value("Free Space", format_bytes(sum(room)) if room else _NOTHING),
+        Value("Peers", counted(peers) if stats else _NOTHING),
+    ]
+
+
+def _moved(
+    frame: Frame,
+    library: Sequence[TorrentSnapshot],
+    states: Sequence[TuiState],
+) -> list[Value]:
+    stats = [s.instance_stats for s in states if s.instance_stats]
+    sent = sum(each.session_uploaded_bytes for each in stats)
+    received = sum(each.session_downloaded_bytes for each in stats)
+    all_sent = sum(each.all_time_uploaded_bytes for each in stats)
+    all_received = sum(each.all_time_downloaded_bytes for each in stats)
+    up, down = frame.palette.upload[1], frame.palette.download[1]
+    rows = [
+        Value(label, format_bytes(amount) if stats else _NOTHING, ink)
+        for label, amount, ink in (
+            ("Sent", sent, up),
+            ("Received", received, down),
+            ("Sent in All", all_sent, up),
+            ("Received in All", all_received, down),
+        )
+    ]
+    ratio = f"{all_sent / all_received:.2f}" if all_received else "none"
+    known = [t.wasted for t in library if t.wasted is not None]
+    wasted = format_bytes(sum(known)) if known else _NOTHING
+    return [
+        *rows,
+        Value("Ratio", ratio if stats else _NOTHING),
+        Value("Wasted", wasted),
+    ]
 
 
 def _since_it_started(frame: Frame, state: TuiState) -> list[Value]:
