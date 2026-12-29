@@ -922,6 +922,10 @@ class UndoOutcome:
     changes: ChangesRead | None = None
 
 
+#: Characters kept of each end of the address a backup file names.
+_ADDRESS_END = 500
+
+
 @dataclass(frozen=True)
 class TorrentRequest:
     """One change asked of the torrents aimed at."""
@@ -1071,6 +1075,11 @@ def _other_address(export: Mapping[str, Any], host: str | None) -> str | None:
         return ""
     if host is None or theirs == redact_tracker_identity(host):
         return None
+    # Whoever made the file chose it: cleaned and bounded here, once. A line
+    # separator takes no cell, yet a wrapped line is split on it.
+    theirs = " ".join(theirs.split())
+    if len(theirs) > 2 * _ADDRESS_END:
+        theirs = f"{theirs[:_ADDRESS_END]}…{theirs[-_ADDRESS_END:]}"
     return theirs
 
 

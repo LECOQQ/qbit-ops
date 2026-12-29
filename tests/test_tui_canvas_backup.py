@@ -1182,7 +1182,22 @@ def test_every_warning_leaves_the_buttons_on_screen(
 
 
 @pytest.mark.parametrize("times", [1700, 5000])
-@pytest.mark.parametrize("unseen", ["\u200d", "\u0301", "\u1160", "\ufe0f"])
+@pytest.mark.parametrize(
+    "unseen",
+    [
+        "\u200d",
+        "\u0301",
+        "\u1160",
+        "\ufe0f",
+        # Of no width either, and where a text is split into words.
+        "\u2028",
+        "\u2029",
+        "\u200d\u2028",
+        "\u200d\u2029",
+        "\u0301\u2028",
+        "\u0301\u2029",
+    ],
+)
 def test_a_character_of_no_width_in_the_address_takes_no_line(
     home_folder: Path, unseen: str, times: int
 ) -> None:
@@ -1205,6 +1220,21 @@ def test_a_character_of_no_width_in_the_address_takes_no_line(
         assert said in shown
     assert shown.count("╭────────────────╮") == 2
     assert "esc" in shown.splitlines()[-1]
+
+
+def test_a_long_address_is_bounded_as_the_preview_is_read(
+    home_folder: Path,
+) -> None:
+    address = f"https://seen-first.{'a' * 2_000_000}.seen-last.example"
+    path = _backup_file(home_folder, metadata={"qbit_host": address})
+    controller = TuiController(client_factory=library_client, host=HOST)
+
+    preview = controller.read_restore_preview(path)
+
+    assert preview is not None and preview.other_address is not None
+    assert preview.other_address.startswith("https://seen-first.")
+    assert preview.other_address.endswith(".seen-last.example")
+    assert len(preview.other_address) <= 1200
 
 
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
