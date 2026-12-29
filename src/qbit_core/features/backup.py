@@ -826,6 +826,8 @@ class BackupRestorePlan:
     rule_changes: tuple[BackupRestoreRuleChange, ...] = ()
     identical_rules: tuple[str, ...] = ()
     differing_rules: tuple[str, ...] = ()
+    # Torrents whose category is not the one recorded, and stays.
+    kept_categories: tuple[str, ...] = ()
 
     @property
     def rules_matched(self) -> int:
@@ -865,6 +867,10 @@ class BackupRestoreResult:
     rules_restored: int = 0
     # Added by someone else since the preview, as recorded.
     rules_unchanged: tuple[str, ...] = ()
+    # Torrents at least one change was written to.
+    torrents_restored: int = 0
+    # The caller no longer wanted the restore: the rest was not sent.
+    stopped: bool = False
 
 
 def _read_live_rules(client: Any) -> dict[str, dict[str, Any]]:
@@ -939,7 +945,10 @@ def _sort_rules(
 
 
 def plan_backup_restore(
-    client: Any, export: dict[str, Any]
+    client: Any,
+    export: dict[str, Any],
+    *,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> BackupRestorePlan:
     """Plan an additive restore from `export`.
 
@@ -986,8 +995,12 @@ def plan_backup_restore(
     category_changes: list[BackupRestoreCategoryChange] = []
     tag_changes: list[BackupRestoreTagChange] = []
     tracker_changes: list[BackupRestoreTrackerChange] = []
+    kept_categories: list[str] = []
+    entries = export.get("torrents", [])
 
-    for entry in export.get("torrents", []):
+    for index, entry in enumerate(entries):
+        if on_progress is not None:
+            on_progress(index, len(entries))
         if not isinstance(entry, dict):
             continue
         export_hash = str(entry.get("hash", "")).strip()
@@ -1013,6 +1026,8 @@ def plan_backup_restore(
             )
             if desired_category not in existing_categories:
                 categories_needed.add(desired_category)
+        elif desired_category not in ("", current_category):
+            kept_categories.append(torrent_hash)
 
         desired_tags = {str(tag) for tag in entry.get("tags", []) or []}
         current_tags = set(get_field_as_tag_list(live_torrent))
@@ -1053,19 +1068,33 @@ def plan_backup_restore(
         rule_changes=tuple(rule_changes),
         identical_rules=tuple(identical_rules),
         differing_rules=tuple(differing_rules),
+        kept_categories=tuple(kept_categories),
     )
 
 
 def apply_backup_restore(
-    client: Any, plan: BackupRestorePlan
+    client: Any,
+    plan: BackupRestorePlan,
+    *,
+    still_wanted: Callable[[], bool] = lambda: True,
 ) -> BackupRestoreResult:
     """Apply `plan`. Every action's outcome is recorded independently --
     one failure (e.g. a category that can't be created) never hides or
-    blocks the others."""
+    blocks the others. `still_wanted` is asked before each write: on no,
+    nothing more is sent."""
     categories_created: list[str] = []
     failures: list[BackupRestoreFailure] = []
+    written: set[str] = set()
+    stopped = False
+
+    def go_on() -> bool:
+        nonlocal stopped
+        stopped = stopped or not still_wanted()
+        return not stopped
 
     for category in plan.categories_to_create:
+        if not go_on():
+            break
         try:
             client.torrents_create_category(name=category)
             categories_created.append(category)
@@ -1081,11 +1110,14 @@ def apply_backup_restore(
 
     categories_restored = 0
     for change in plan.category_changes:
+        if not go_on():
+            break
         try:
             client.torrents_set_category(
                 torrent_hashes=change.hash, category=change.category
             )
             categories_restored += 1
+            written.add(change.hash)
         except Exception as error:
             failures.append(
                 BackupRestoreFailure(
@@ -1099,11 +1131,14 @@ def apply_backup_restore(
 
     tags_restored = 0
     for change in plan.tag_changes:
+        if not go_on():
+            break
         try:
             client.torrents_add_tags(
                 torrent_hashes=change.hash, tags=list(change.added_tags)
             )
             tags_restored += 1
+            written.add(change.hash)
         except Exception as error:
             failures.append(
                 BackupRestoreFailure(
@@ -1117,11 +1152,14 @@ def apply_backup_restore(
 
     trackers_restored = 0
     for change in plan.tracker_changes:
+        if not go_on():
+            break
         try:
             client.torrents_add_trackers(
                 torrent_hash=change.hash, urls=list(change.added_trackers)
             )
             trackers_restored += 1
+            written.add(change.hash)
         except Exception as error:
             failures.append(
                 BackupRestoreFailure(
@@ -1135,7 +1173,7 @@ def apply_backup_restore(
 
     # Last: an enabled rule may start downloading into the categories.
     rules_restored, rules_unchanged = _add_rules(
-        client, plan.rule_changes, failures
+        client, plan.rule_changes, failures, go_on
     )
 
     return BackupRestoreResult(
@@ -1146,6 +1184,8 @@ def apply_backup_restore(
         failures=tuple(failures),
         rules_restored=rules_restored,
         rules_unchanged=rules_unchanged,
+        torrents_restored=len(written),
+        stopped=stopped,
     )
 
 
@@ -1153,10 +1193,11 @@ def _add_rules(
     client: Any,
     changes: tuple[BackupRestoreRuleChange, ...],
     failures: list[BackupRestoreFailure],
+    go_on: Callable[[], bool],
 ) -> tuple[int, tuple[str, ...]]:
     """Add each rule whose name is still free. Return how many were, and
     the names found there as recorded."""
-    if not changes:
+    if not changes or not go_on():
         return 0, ()
 
     def _failed(change: BackupRestoreRuleChange, message: str) -> None:
@@ -1201,6 +1242,8 @@ def _add_rules(
                 "since the preview.",
             )
         else:
+            if not go_on():
+                break
             try:
                 client.rss_set_rule(
                     rule_name=change.name, rule_def=dict(change.definition)

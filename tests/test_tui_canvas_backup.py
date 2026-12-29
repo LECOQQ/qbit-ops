@@ -12,14 +12,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
 from qbittorrentapi import APIConnectionError
 from typer.testing import CliRunner
 
 from qbit_core.features.backup import BackupExportError
+from qbit_ops import changes_store
 from qbit_ops.cli.app import app
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance, run_now
-from qbit_ops.tui.canvas.windows.backup import BackUpWindow
+from qbit_ops.tui.canvas.windows.backup import BackUpWindow, RestoreWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.canvas_library import (
@@ -340,8 +342,7 @@ def _exported(client: FakeQbitClient) -> bool:
 
 
 def _type(shell: Shell, path: str) -> None:
-    window = shell.stage.window
-    assert isinstance(window, BackUpWindow)
+    assert isinstance(shell.stage.window, (BackUpWindow, RestoreWindow))
     for _ in range(200):
         shell.press_key("backspace")
     for character in path:
@@ -625,3 +626,441 @@ async def test_the_application_backs_up_the_instance_of_the_row(
         written = json.loads(_proposed(home_folder, "nas").read_text())
         assert written["summary"]["torrents"] == 2
         assert written["metadata"]["qbit_user"] == "operator"
+
+
+# -- restoring ----------------------------------------------------------------
+
+_WRITE_CALLS = (
+    "torrents_create_category",
+    "torrents_set_category",
+    "torrents_add_tags",
+    "torrents_add_trackers",
+    "rss_set_rule",
+)
+
+
+def _hash(number: int) -> str:
+    return f"{number:040x}"
+
+
+def _backup_file(folder: Path, **fields: Any) -> Path:
+    """One torrent to fill in, one whose category stays, one as it is, one
+    not there, and one rule."""
+    held = {
+        "metadata": {"qbit_host": HOST},
+        "torrents": [
+            {
+                "hash": _hash(1),
+                "category": "films",
+                "tags": ["kept"],
+                "trackers": [{"url": _KEY_URL}],
+            },
+            {"hash": _hash(2), "category": "films"},
+            {"hash": _hash(3)},
+            {"hash": "f" * 40},
+        ],
+        "rss_rules": {"UNMISTAKABLE-rule": {"enabled": True}},
+        **fields,
+    }
+    path = folder / "held.json"
+    path.write_text(json.dumps(held))
+    return path
+
+
+def _categorised(client: FakeQbitClient) -> FakeQbitClient:
+    client.torrents[1]["category"] = "other"
+    return client
+
+
+def _writes(client: FakeQbitClient) -> list[str]:
+    return [name for name, _, _ in client.calls if name in _WRITE_CALLS]
+
+
+def _restoring(path: Path | str, **shell: Any) -> _Instances:
+    """The restore window of `attic`, `path` typed and read."""
+    both = _Instances(**shell)
+    _categorised(both.clients["attic"])
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(path))
+    wait(both.shell, 0.1)
+    return both
+
+
+def _value(shell: Shell, label: str) -> str:
+    found = re.search(rf"{label}\s+(\S+)", screen(shell))
+    return "" if found is None else found[1].strip("│")
+
+
+def test_r_previews_then_restores_the_instance_of_the_row(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    preview = screen(both.shell)
+    assert _writes(both.clients["attic"]) == []
+
+    both.shell.press_key("enter")
+
+    assert "Restore attic" in preview
+    assert "UNMISTAKABLE" not in preview
+    assert "1 rule is on" in preview
+    assert _writes(both.clients["attic"]) == [
+        "torrents_create_category",
+        "torrents_set_category",
+        "torrents_add_tags",
+        "torrents_add_trackers",
+        "rss_set_rule",
+    ]
+    assert _writes(both.clients["home"]) == []
+    assert both.shell.stage.window is None
+    assert "Restored attic: 1 torrent and 1 RSS rule changed" in screen(
+        both.shell
+    )
+
+
+def test_the_preview_counts_what_changes_and_what_does_not_come_back(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+
+    counts = {
+        label: _value(both.shell, label)
+        for label in (
+            "Categories Filled In",
+            "Tags Added",
+            "Trackers Added",
+            "RSS Rules Added",
+            "Already the Same",
+            "Not Here, Left Out",
+            "Other Category, Kept",
+        )
+    }
+
+    assert list(counts.values()) == ["1", "1", "1", "1", "1", "1", "1"]
+
+
+def test_a_category_that_stays_is_listed_only_when_there_is_one(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+    both.manage()
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+
+    assert "Other Category" not in screen(both.shell)
+    assert _value(both.shell, "Already the Same") == "1"
+
+
+@pytest.mark.parametrize(
+    ("address", "said"),
+    [
+        (HOST, None),
+        (f"{HOST}/", None),
+        ("https://other.example:8080", "https://other.example:8080"),
+        ("http://[", "one that cannot"),
+        ("https://u:UNMISTAKABLE-pass@b.example", "https://b.example"),
+        ("https://a\x1b[2J\u202eb.example", "another address"),
+        (12, None),
+    ],
+)
+def test_a_file_of_another_address_is_said(
+    home_folder: Path, address: Any, said: str | None
+) -> None:
+    both = _restoring(
+        _backup_file(home_folder, metadata={"qbit_host": address})
+    )
+
+    shown = screen(both.shell)
+
+    assert ("another address" in shown) is (said is not None)
+    assert said is None or said in shown
+    assert "Restore attic" in shown
+    assert "\x1b" not in shown and "\u202e" not in shown
+    assert "UNMISTAKABLE" not in shown
+
+
+@pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
+def test_every_warning_leaves_the_buttons_on_screen(
+    home_folder: Path, size: tuple[int, int]
+) -> None:
+    path = _backup_file(
+        home_folder,
+        metadata={"qbit_host": "https://" + "long." * 40 + "example"},
+    )
+    both = _restoring(path)
+    both.clients["attic"].torrents[0]["category"] = "theirs"
+    both.shell.press_key("enter")
+
+    shown = screen(both.shell, *size)
+
+    for said in ("The instance changed", "1 rule is on", "another address"):
+        assert said in shown
+    assert "Restore attic" in shown
+    assert shown.count("╭────────────────╮") == 2
+
+
+def test_a_restore_on_an_empty_library_adds_the_rules_alone(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+    client = both.clients["attic"]
+    client.torrents = []
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+    assert _value(both.shell, "Not Here, Left Out") == "4"
+
+    both.shell.press_key("enter")
+
+    assert _writes(client) == ["rss_set_rule"]
+    assert "Restored attic: 1 RSS rule changed" in screen(both.shell)
+
+
+def test_a_lost_instance_is_said_and_nothing_is_sent(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+    client = both.clients["attic"]
+    both.manage("down")
+
+    def lost(*args: Any, **kwargs: Any) -> Any:
+        raise qbittorrentapi.APIConnectionError(f"gone {_KEY_URL}")
+
+    client.torrents_info = lost  # type: ignore[method-assign]
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+    both.shell.press_key("enter")
+
+    said = screen(both.shell)
+    assert isinstance(both.shell.stage.window, RestoreWindow)
+    assert "UNMISTAKABLE" not in said and "Reading" not in said
+    assert _writes(client) == []
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        "not json",
+        "[]",
+        '{"torrents": 3}',
+        '{"torrents": [{"hash": "a", "tags": "one"}]}',
+        "[" * 100_000,
+    ],
+    ids=["text", "list", "no torrents", "tags", "nested"],
+)
+def test_what_is_not_a_backup_is_refused(home_folder: Path, held: str) -> None:
+    (home_folder / "held.json").write_text(held)
+    both = _restoring("~/held.json")
+
+    both.shell.press_key("enter")
+
+    assert "This is not a qbit-ops backup." in screen(both.shell)
+    assert isinstance(both.shell.stage.window, RestoreWindow)
+    assert both.clients["attic"].calls.count(("rss_rules", (), {})) == 0
+    assert _writes(both.clients["attic"]) == []
+
+
+@pytest.mark.parametrize("typed", ["~/absent.json", "~/folder"])
+def test_a_path_that_names_no_file_reads_nothing(
+    home_folder: Path, typed: str
+) -> None:
+    (home_folder / "folder").mkdir()
+    both = _restoring(typed)
+
+    both.shell.press_key("enter")
+
+    assert "No file there." in screen(both.shell)
+    assert _writes(both.clients["attic"]) == []
+
+
+def test_a_file_that_adds_nothing_cannot_be_restored(
+    home_folder: Path,
+) -> None:
+    both = _restoring(
+        _backup_file(home_folder, torrents=[{"hash": _hash(3)}], rss_rules=None)
+    )
+
+    both.shell.press_key("enter")
+
+    said = screen(both.shell)
+    assert "Nothing to restore." in said
+    assert "they could not be read" in said
+    assert isinstance(both.shell.stage.window, RestoreWindow)
+
+
+def test_a_change_in_the_instance_is_shown_before_anything_is_sent(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    client = both.clients["attic"]
+    # Someone files the torrent meanwhile: the restore must not move it.
+    client.torrents[0]["category"] = "theirs"
+
+    both.shell.press_key("enter")
+
+    assert _writes(client) == []
+    assert "The instance changed" in screen(both.shell)
+    assert _value(both.shell, "Categories Filled In") == "0"
+
+    both.shell.press_key("enter")
+
+    assert "torrents_set_category" not in _writes(client)
+    assert "torrents_add_tags" in _writes(client)
+
+
+def test_a_preview_is_not_written_on_a_connection_opened_since(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    both.controllers["attic"].reset_connection(HOST)
+
+    both.shell.press_key("enter")
+
+    assert "The instance changed" in screen(both.shell)
+    assert _writes(both.clients["attic"]) == []
+
+
+@pytest.mark.parametrize("way", ["escape", "leaving", "another window"])
+def test_nothing_is_restored_once_the_restore_window_is_left(
+    home_folder: Path, way: str
+) -> None:
+    held, left = _Work(), [False]
+    both = _restoring(
+        _backup_file(home_folder), run=held, leaving=lambda: left[0]
+    )
+    held.finish()  # the preview
+    both.shell.press_key("enter")
+    assert held.waiting
+
+    if way == "escape":
+        both.shell.press_key("escape")
+    elif way == "leaving":
+        left[0] = True
+    else:
+        both.shell.stage.close()
+    held.finish()
+
+    assert _writes(both.clients["attic"]) == []
+    assert "Restored" not in screen(both.shell)
+
+
+@pytest.mark.parametrize(
+    "during",
+    ["torrents_create_category", "torrents_add_tags"],
+)
+def test_leaving_during_a_restore_sends_nothing_more(
+    home_folder: Path, during: str
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    client = both.clients["attic"]
+    send = getattr(client, during)
+
+    def then_left(*args: Any, **kwargs: Any) -> Any:
+        both.shell.press_key("escape")
+        return send(*args, **kwargs)
+
+    setattr(client, during, then_left)
+
+    both.shell.press_key("enter")
+
+    assert _writes(client)[-1] == during
+    assert "Restore of attic stopped" in screen(both.shell)
+
+
+def test_leaving_stops_the_preview_of_a_large_library(
+    home_folder: Path,
+) -> None:
+    client = library_client()
+    left = [False]
+    read = client.torrents_trackers
+
+    def one(torrent_hash: str) -> Any:
+        left[0] = True
+        return read(torrent_hash)
+
+    client.torrents_trackers = one  # type: ignore[method-assign]
+    controller = TuiController(client_factory=lambda: client)
+    trackers = [{"url": _KEY_URL}]
+    path = _backup_file(
+        home_folder,
+        torrents=[{"hash": _hash(n), "trackers": trackers} for n in (1, 2, 3)],
+    )
+
+    held = controller.read_restore_preview(path, lambda: not left[0])
+
+    assert held is None
+    assert client.torrents_trackers_calls == 1
+
+
+def test_what_failed_is_counted_and_quotes_no_key(home_folder: Path) -> None:
+    both = _restoring(_backup_file(home_folder))
+    both.clients["attic"].add_tags_error = RuntimeError(f"refused {_KEY_URL}")
+
+    both.shell.press_key("enter")
+
+    said = screen(both.shell)
+    assert "attic: 1 failed" in said and "UNMISTAKABLE" not in said
+
+
+def test_a_restore_is_kept_in_the_history(
+    home_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(home_folder / "state"))
+    both = _restoring(_backup_file(home_folder))
+
+    both.shell.press_key("enter")
+
+    (entry,) = changes_store.read_journal()
+    assert entry.state == "applied"
+    assert entry.record is not None
+    assert entry.record.action == "backup_restore"
+
+
+def test_the_preview_waits_for_the_work_under_way(home_folder: Path) -> None:
+    held = _Work()
+    both = _Instances(run=held)
+    held(lambda: None, lambda *_: None)  # another request under way
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+    assert _value(both.shell, "Tags Added") == ""
+
+    held.finish()
+    wait(both.shell, 0.1)
+    held.finish()
+
+    assert _value(both.shell, "Tags Added") == "1"
+
+
+async def test_the_application_restores_the_instance_of_the_row(
+    listed: None, home_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, nas = library_client(), _other_library()
+    tagged = nas.torrents[0]["hash"]
+    path = _backup_file(
+        home_folder,
+        torrents=[{"hash": tagged, "tags": ["kept"]}],
+        rss_rules=None,
+    )
+    app = _app(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("o", "o")
+        await _until(pilot, lambda: "2 torrents" in _screen(app))
+        await pilot.press("down", "r")
+        assert isinstance(app.shell.stage.window, RestoreWindow)
+        app.shell.paste(str(path))
+        await _until(
+            pilot,
+            lambda: (re.search(r"Tags Added\s+1\b", _screen(app)) is not None),
+        )
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: "Restored nas" in _screen(app))
+        assert nas.added_tags == [(tagged, ["kept"])]
+        assert home.added_tags == []

@@ -35,9 +35,14 @@ from qbit_core.errors import (
 )
 from qbit_core.features.backup import (
     BackupExportError,
+    BackupRestorePlan,
+    BackupRestoreResult,
+    apply_backup_restore,
     count_rss_rules,
     export_destination_problem,
     export_instance_state,
+    load_export_file,
+    plan_backup_restore,
     write_export_file,
 )
 from qbit_core.features.explain import (
@@ -113,6 +118,7 @@ from qbit_core.features.trackers import (
     plan_tracker_addition,
     plan_tracker_removal,
     plan_tracker_replacement,
+    redact_tracker_identity,
     sanitize_tracker_text,
 )
 from qbit_core.features.transfer import (
@@ -894,6 +900,36 @@ class UndoOutcome:
     changes: ChangesRead | None = None
 
 
+@dataclass(frozen=True)
+class RestorePreview:
+    """What restoring a backup would write, and the client it was read
+    from."""
+
+    plan: BackupRestorePlan
+    #: The file as read: it holds tracker keys.
+    export: Mapping[str, Any] = field(repr=False)
+    client_identity: int
+    #: The address the file was made from, when it is another one.
+    other_address: str | None = None
+    #: What undo will not give back, as the commands say it.
+    notes: tuple[str, ...] = ()
+
+
+def _other_address(export: Mapping[str, Any], host: str | None) -> str | None:
+    """The address `export` was made from, when it is not `host`."""
+    metadata = export.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return None
+    written = metadata.get("qbit_host")
+    if host is None or not isinstance(written, str) or not written.strip():
+        return None
+    try:
+        theirs = redact_tracker_identity(written)
+    except ValueError:
+        return "one that cannot be read"
+    return theirs if theirs != redact_tracker_identity(host) else None
+
+
 class _AbandonedReadError(Exception):
     """A queued read nobody waits for any more: nothing was sent."""
 
@@ -1358,6 +1394,105 @@ class TuiController:
         _refuse_destination(path)
         _write_to_the_end(path, exported)
         return exported["summary"]
+
+    def read_restore_preview(
+        self, path: Path, still_wanted: Callable[[], bool] = lambda: True
+    ) -> RestorePreview | None:
+        """What restoring `path` would write. Reads only, on worker threads.
+        `None`: no longer wanted."""
+        if not os.access(path, os.R_OK):
+            raise BackupExportError("The file cannot be read.")
+        try:
+            export = load_export_file(path)
+        except BackupExportError:
+            raise BackupExportError("This is not a qbit-ops backup.") from None
+        try:
+            with self._remote_operation(still_wanted) as client:
+                return self._restore_preview(client, export, still_wanted)
+        except _AbandonedReadError:
+            return None
+
+    def _restore_preview(
+        self,
+        client: QbitClient,
+        export: Mapping[str, Any],
+        still_wanted: Callable[[], bool],
+    ) -> RestorePreview:
+        def keep_on(completed: int, total: int) -> None:
+            if not still_wanted():
+                raise _AbandonedReadError
+
+        plan = plan_backup_restore(client, dict(export), on_progress=keep_on)
+        notes = (
+            foretold(MutationOperation.BACKUP_RESTORE, plan)
+            if plan.has_changes
+            else ()
+        )
+        return RestorePreview(
+            plan,
+            export,
+            self._client_identity,
+            _other_address(export, self._host),
+            notes,
+        )
+
+    def apply_restore(
+        self,
+        shown: RestorePreview,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> RestorePreview | BackupRestoreResult | None:
+        """Write what `shown` says, if a new read still says it. Blocking,
+        worker threads only.
+
+        A preview: nothing sent, and it is what would be written now.
+        `None`: nothing sent, `still_wanted` said no.
+        """
+        try:
+            with self._remote_operation(still_wanted) as client:
+                fresh = self._restore_preview(
+                    client, shown.export, still_wanted
+                )
+                # A connection opened since is a difference too.
+                if fresh != shown:
+                    return fresh
+                if not still_wanted():
+                    return None
+                # Set first: a restore failing halfway has still changed
+                # things.
+                self._reread_library = True
+                if fresh.plan.tracker_changes:
+                    self.trackers_owed = True
+                self.state.journal_failure = None
+                done: list[BackupRestoreResult] = []
+
+                def restore() -> None:
+                    done.append(
+                        apply_backup_restore(
+                            client, fresh.plan, still_wanted=still_wanted
+                        )
+                    )
+
+                record_and_apply(
+                    client,
+                    MutationOperation.BACKUP_RESTORE,
+                    fresh.plan,
+                    restore,
+                    warn=self._keep_journal_failure,
+                    incomplete=lambda: any(
+                        bool(result.failures) or result.stopped
+                        for result in done
+                    ),
+                    unanswered=lambda: any(
+                        failure.unanswered
+                        for result in done
+                        for failure in result.failures
+                    ),
+                    still_wanted=still_wanted,
+                    name=self._name,
+                )
+                return done[0] if done else None
+        except _AbandonedReadError:
+            return None
 
     def collect_transfer_rates(
         self, still_wanted: Callable[[], bool] | None = None
