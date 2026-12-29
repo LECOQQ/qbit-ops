@@ -637,6 +637,8 @@ class Fact(NamedTuple):
 
 class Card(NamedTuple):
     name: str
+    #: The name where a line has no room for where the small ones are.
+    brief: str
     selected: bool
     mood: Mood
     phrase: str
@@ -735,15 +737,16 @@ def card(
     size, unknown = _summed(torrent.size for torrent in listed)
     alone = len(listed) == 1
     if alone:
-        name = spelled(listed[0].name)
+        name = brief = spelled(listed[0].name)
         mood, phrase = (
             _why(named[0], torrents[0], library)
             if torrents
             else (Mood.QUIET, "")
         )
     else:
-        name = plural(len(listed), "torrent")
+        name = brief = plural(len(listed), "torrent")
         name += " selected" if selected else f", the small ones in {folder}"
+        brief += " selected" if selected else " together"
         mood, phrase = _several(named, library)
     facts = [Fact("Size", measured(size, unknown))]
     held, unread = _summed(torrent.on_disk for torrent in listed)
@@ -782,7 +785,7 @@ def card(
     if size is not None and library.size:
         share = f"{size / library.size:.1%}"
     facts.append(Fact("Of Library", share))
-    return Card(name, selected, mood, phrase, tuple(facts))
+    return Card(name, brief, selected, mood, phrase, tuple(facts))
 
 
 def addition(
