@@ -644,12 +644,46 @@ def test_open_on_offers_every_page_drawn_here_and_no_other(
 ) -> None:
     shell = shell_on(library_client())
     drawn = [page.title for page in shell.pages if page.delivered]
-    assert drawn[:2] == ["Overview", "Torrents"]
+    assert drawn == ["Overview", "Torrents", "Trackers", "Space"]
     assert _offered(shell) == drawn
 
     monkeypatch.setattr(TorrentsPage, "delivered", False)
 
     assert "Torrents" not in _offered(shell_on(library_client()))
+
+
+@pytest.mark.parametrize(
+    ("way", "title"),
+    [("2 enter", "Torrents"), ("3", "Trackers"), ("4", "Space")],
+    ids=["torrent", "trackers", "space"],
+)
+def test_the_settings_opened_over_a_page_are_for_it_too(
+    way: str, title: str
+) -> None:
+    shell, retimed, _ = _listening_shell()
+    _press(shell, way)
+    wait(shell, 1)
+    page, keys = shell.page, screen(shell).split("\n")[-1]
+
+    # Motion off, then Open On: this very page.
+    _press(shell, ", down space down")
+    for _ in shell.pages:
+        if f"‹ {title} ›" in screen(shell):
+            break
+        shell.press_key("right")
+    assert f"‹ {title} ›" in screen(shell)
+    # Refresh Every, one step up.
+    _press(shell, "down right enter")
+    wait(shell, 10)
+
+    assert shell.stage.window is None
+    assert shell.page is page
+    assert screen(shell).split("\n")[-1] == keys
+    assert shell.stage.calm is True
+    assert retimed == [10.0]
+    again = shell_on(library_client())
+    assert again.page.title == title and again.page.shown
+    assert again.stage.calm is True
 
 
 def test_the_tui_opens_on_the_page_kept() -> None:
