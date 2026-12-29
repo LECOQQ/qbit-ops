@@ -131,6 +131,45 @@ def test_the_overview_says_what_every_instance_sent_today() -> None:
     assert re.search(r"Received +2\.0 GiB", said)
 
 
+@pytest.mark.parametrize(
+    ("versions", "said_of_it"),
+    [
+        (("2.14.1", "2.14.1"), "no answer, 2 torrents"),
+        # One of them cannot tell a refusal from no answer.
+        (("2.14.1", "2.9.3"), "fails on 2 torrents"),
+    ],
+    ids=["both-tell", "one-cannot"],
+)
+def test_a_silent_tracker_counts_its_torrents_on_every_instance(
+    versions: tuple[str, str], said_of_it: str
+) -> None:
+    gone = [
+        {
+            "url": "https://gone.example/announce",
+            "msg": "Connection timed out",
+            "status": 4,
+        }
+    ]
+    both = _Together(
+        **{
+            name: library_client(
+                torrents=[torrent(number)],
+                trackers_by_hash={torrent(number)["hash"]: gone},
+                api_version=version,
+            )
+            for name, number, version in zip(
+                ("home", "attic"), (1, 2), versions, strict=True
+            )
+        }
+    )
+    for controller in both.controllers.values():
+        controller.apply_trackers(controller.collect_trackers())
+
+    said = both.press("1")
+
+    assert "gone.example" in said and said_of_it in said
+
+
 def _listed(said: str) -> str:
     """The lines of the list."""
     return "\n".join(said.split("\n")[5:24])

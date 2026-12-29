@@ -546,10 +546,16 @@ def _needs(shell: Shell) -> list[tuple[str, str]]:
     ("answers", "settings", "needs"),
     [
         ((_WORKING, _WORKING), {}, []),
+        # Before qBittorrent 5.2 a refusal and no answer look alike.
         (
             (_FAILING, _FAILING),
             {},
-            [("1 tracker failing", "tracker.example")],
+            [("tracker.example", "fails on 2 torrents")],
+        ),
+        (
+            (_FAILING, _FAILING),
+            {"api_version": "2.14.1"},
+            [("tracker.example", "no answer, 2 torrents")],
         ),
         (
             (_FAILING, _SILENT),
@@ -616,7 +622,7 @@ def test_needs_you_stops_at_the_room_it_has() -> None:
 
     assert [title for title, _ in _needs(shell)] == [
         "1 torrent failed",
-        "1 tracker failing",
+        "silent.example",
         "1 download stalled",
         "Nobody can reach you",
     ]
