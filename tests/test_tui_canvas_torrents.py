@@ -442,6 +442,38 @@ def test_a_measure_without_a_column_shows_while_it_sorts(shell: Shell) -> None:
     assert _listed(shell)[:4] == [2, 3, 7, 1]
 
 
+@pytest.mark.parametrize(
+    ("field", "read", "amount", "figure", "word"),
+    [
+        ("added_on", "added_on", 5 * 86400, "5 days ago", "today"),
+        ("seeding_time", "seeding_time", 3 * 86400, "3 days", "unknown"),
+        ("wasted", "total_wasted", 5_000, "4.9 KiB", "unknown"),
+    ],
+)
+def test_a_word_in_place_of_the_waves_steps_back_from_a_figure(
+    field: str, read: str, amount: int, figure: str, word: str
+) -> None:
+    now = int(datetime.now().timestamp())
+    # A date counts back from now, and a value nobody set is -1.
+    held, other = (now - amount, now) if field == "added_on" else (amount, -1)
+    client = library_client(
+        torrents=[
+            torrent(number, **{read: held if number % 2 else other})
+            for number in range(1, 5)
+        ]
+    )
+    shell = shell_on(client)
+    shell.press_key("2")
+    _page(shell).sort_by(next(o for o in ORDERS if o.field == field))
+
+    under, palette = _under_cursor(shell), shell.stage.palette
+    off_cursor = {
+        said for number, said in _measures(shell).items() if number != under
+    }
+
+    assert off_cursor == {(figure, palette.soft), (word, palette.faint)}
+
+
 _FREED = next(order for order in ORDERS if order.field == "freed")
 
 
