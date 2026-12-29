@@ -840,6 +840,7 @@ def test_a_category_that_stays_is_listed_only_when_there_is_one(
         ("http://[", "one that cannot"),
         ("https://u:UNMISTAKABLE-pass@b.example", "https://b.example"),
         ("https://a\x1b[2J\u202eb.example", "another address"),
+        ("https://b\u202e.example", "https://b\\u202e.example"),
         (12, None),
     ],
 )
