@@ -623,6 +623,81 @@ def test_needs_you_stops_at_the_room_it_has() -> None:
     assert "Arriving" in screen(shell)
 
 
+def _warned(*, state: str) -> Shell:
+    """Two downloads on their way and what needs someone: a fourth warning
+    when the last torrent's `state` is "error"."""
+    torrents = [
+        torrent(1, state="downloading", progress=0.9, dlspeed=1_000_000),
+        torrent(2, state="downloading", progress=0.5, dlspeed=1_000_000),
+        torrent(3, state="stalledDL"),
+        torrent(4, state=state),
+    ]
+    answers = [_WORKING, _WORKING, _SILENT, _REFUSED]
+    trackers = {
+        item["hash"]: [
+            {"url": "https://tracker.example/announce", "msg": "", **answer}
+        ]
+        for item, answer in zip(torrents, answers, strict=True)
+    }
+    shell = shell_on(
+        library_client(torrents=torrents, trackers_by_hash=trackers)
+    )
+    controller = shell.stage.controller
+    controller.apply_trackers(controller.collect_trackers())
+    wait(shell, 3)
+    return shell
+
+
+def _line_of(lines: list[str], text: str) -> int:
+    return next(k for k, line in enumerate(lines) if text in line)
+
+
+@pytest.mark.parametrize("size", [(120, 36), (160, 45)])
+def test_four_warnings_leave_a_line_before_the_next_section(
+    size: tuple[int, int],
+) -> None:
+    shell = _warned(state="error")
+    assert len(_needs(shell)) == 4
+
+    lines = screen(shell, *size).split("\n")
+
+    column = lines[_line_of(lines, "Arriving")].index("Arriving")
+    for title in ("Arriving", "Library"):
+        assert not lines[_line_of(lines, title) - 1][column:].strip()
+
+    arrival = _line_of(lines, "example-2.iso")
+    shell.press(column, arrival)
+    wait(shell, 3)
+
+    assert shell.page.title == "Torrents"
+    assert "▎" in next(
+        line
+        for line in screen(shell, *size).split("\n")
+        if "example-2.iso" in line
+    )
+
+
+def test_a_fourth_warning_leaves_the_cursor_on_what_it_was_on() -> None:
+    shell = _warned(state="uploading")
+    for key in ("tab", "tab", "down"):
+        shell.press_key(key)
+        wait(shell, 1)
+
+    def under_cursor() -> str:
+        said = screen(shell).split("\n")
+        return next(line for line in said if "▎" in line)
+
+    assert "example-2.iso" in under_cursor()
+    client = shell.stage.controller._client
+    assert client is not None
+    client.torrents[3]["state"] = "error"
+    read_again(shell)
+    wait(shell, 3)
+
+    assert len(_needs(shell)) == 4
+    assert "example-2.iso" in under_cursor()
+
+
 @pytest.mark.parametrize(
     ("seeds", "alone"),
     [

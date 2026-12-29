@@ -29,6 +29,7 @@ from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.globe import STEP, Sphere
 from qbit_ops.tui.canvas.limits import switch_limits
 from qbit_ops.tui.canvas.pages.overview_data import (
+    ATTENTION_SHOWN,
     FOUND_BY,
     Attention,
     OverviewData,
@@ -454,6 +455,13 @@ class OverviewPage(Page):
     def _open_statistics(self) -> None:
         self.stage.show(StatisticsWindow(self.stage))
 
+    def _line_of(self, top: int) -> int:
+        """The line of the screen of what is placed at `top`: under four
+        warnings, what follows them is a line lower, to stay apart."""
+        if top >= _ARRIVING and len(self._data.attention) == ATTENTION_SHOWN:
+            return top + 1
+        return top
+
     def _draw_right(self, frame: Frame) -> list[Zone]:
         told = self._told_at
         if told is None:
@@ -470,18 +478,21 @@ class OverviewPage(Page):
                 (_DISKS, self._draw_disks),
             )
         ):
-            draw(frame, x, top, here.top if here else None)
+            line = self._line_of(top)
+            draw(frame, x, line, self._line_of(here.top) if here else None)
             part = self._since(told, 0.3 * number)
             lines = 10 if top == _NEEDS else 7
             if top == _DISKS:
                 lines = 2 + self._disk_lines()
-            frame.appear(x, top, layout.right, lines, part)
+            frame.appear(x, line, layout.right, lines, part)
         if here is not None:
-            frame.write(x - 2, here.top, "▎")
-        return [
-            Zone(x - 2, one.top, frame.width, one.top + one.lines, one.press)
-            for one in entries
-        ]
+            frame.write(x - 2, self._line_of(here.top), "▎")
+        zones = []
+        for one in entries:
+            line = self._line_of(one.top)
+            end = line + one.lines
+            zones.append(Zone(x - 2, line, frame.width, end, one.press))
+        return zones
 
     def _draw_attention(
         self, frame: Frame, x: int, top: int, here: int | None
@@ -539,7 +550,7 @@ class OverviewPage(Page):
 
     def _disk_lines(self) -> int:
         """The lines under "Disks", above the line of the messages."""
-        room = self._layout.height - 3 - (_DISKS + 2)
+        room = self._layout.height - 3 - (self._line_of(_DISKS) + 2)
         return min(len(self._data.disks), room)
 
     def _draw_disks(
