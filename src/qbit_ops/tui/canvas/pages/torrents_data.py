@@ -121,8 +121,8 @@ def _downloading(torrent: TorrentSnapshot) -> Condition:
             )
         return Condition(Mood.WARNING, "Stalled", f"{at}: nothing arrives.")
     said = "Downloading"
-    if torrent.connected_seeds:
-        said += f" from {plural(torrent.connected_seeds, 'seed')}"
+    if seeds:
+        said += f" from {plural(seeds, 'seed')}"
     left = seconds_left(torrent)
     if left is not None:
         said += f", done in about {time_left(left)}"

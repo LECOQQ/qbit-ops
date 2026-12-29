@@ -1832,6 +1832,25 @@ def test_a_state_in_a_word(
     assert said.why.endswith(".")
 
 
+@pytest.mark.parametrize(
+    ("seeds", "counted"),
+    [
+        ({"num_complete": 44}, "from 44 seeds, "),
+        ({"num_seeds": 1}, "from 1 seed, "),
+        ({"num_seeds": 3, "num_complete": 44}, "from 44 seeds, "),
+        ({}, "Downloading, "),
+    ],
+)
+def test_a_download_names_the_seeds_the_column_counts(
+    seeds: dict[str, int], counted: str
+) -> None:
+    fields = {"state": "downloading", "progress": 0.5, "dlspeed": 9}
+
+    said = condition(build_torrent_snapshot(torrent(1, **fields, **seeds)))
+
+    assert counted in said.why
+
+
 def test_what_the_trackers_say_is_told_once_they_are_read() -> None:
     idle = [torrent(n) for n in (1, 2, 3)]
     client = library_client(
