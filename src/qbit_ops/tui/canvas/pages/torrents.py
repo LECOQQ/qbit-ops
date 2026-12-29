@@ -698,9 +698,9 @@ class TorrentsPage(Page):
                 datetime.now().astimezone(),
                 self._estimate,
             )
-            # Words for a size which is not one step back.
-            words = self.order.field == "freed" and said[:1].isalpha()
-            ink = faint if words else frame.palette.soft
+            # A figure, or the least it can be, is read: words step back.
+            measured = said.removeprefix("≥ ")[:1].isdigit()
+            ink = frame.palette.soft if measured else faint
             frame.write(columns.flow, y, said, ink)
             return
         receives = torrent.download_rate > 0
