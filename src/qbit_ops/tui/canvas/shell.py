@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import (
     LOST,
     Corner,
@@ -53,7 +53,8 @@ from qbit_ops.tui.canvas.windows.undo import undo_latest
 from qbit_ops.tui.state import ConnectionState, TuiController
 from qbit_ops.tui_preferences import load_tui_preferences
 
-MIN_WIDTH, MIN_HEIGHT = 120, 36
+#: What a page not laid out below the full size needs.
+MIN_WIDTH, MIN_HEIGHT = narrow.FULL_WIDTH, narrow.FULL_HEIGHT
 
 ALWAYS = (Hint("i", "Stats"), Hint("*", "Star"), Hint("t", "Theme"))
 
@@ -158,8 +159,6 @@ class Shell:
             self.stage.show(sheet)
         (self.welcome or self.pages[self.current]).shown = True
         self.finished = False
-        #: Whether the last image was drawn. Nothing acts unseen.
-        self._fits = True
         #: The size of the last image.
         self._size: tuple[int, int] | None = None
         self._zones: list[Zone] = []
@@ -173,6 +172,16 @@ class Shell:
 
     def _finish(self) -> None:
         self.finished = True
+
+    @property
+    def _fits(self) -> bool:
+        """Whether the page in front is drawn at the size of the last image.
+        Nothing acts unseen."""
+        if self._size is None:
+            return True
+        width, height = self._size
+        least_width, least_height = narrow.needed(self.page.title)
+        return width >= least_width and height >= least_height
 
     # -- time ----------------------------------------------------------------
 
@@ -207,7 +216,6 @@ class Shell:
     def draw(self, width: int, height: int) -> Frame:
         frame = Frame(width, height, self.stage.palette)
         self._zones = []
-        self._fits = width >= MIN_WIDTH and height >= MIN_HEIGHT
         if (width, height) != self._size:
             self._size = (width, height)
             # What a window offers may be elsewhere: it is read again.
@@ -217,8 +225,9 @@ class Shell:
         if not self._fits:
             if self.stage.window is not None:
                 self.stage.window.hidden()
+            least_width, least_height = narrow.needed(self.page.title)
             said = (
-                f"qbit-ops needs {MIN_WIDTH} x {MIN_HEIGHT}, "
+                f"qbit-ops needs {least_width} x {least_height}, "
                 f"this window is {width} x {height}"
             )
             said = clipped(said, width)
@@ -243,7 +252,7 @@ class Shell:
             window.draw(frame, top=int(together.connection(self.stage) in LOST))
             hints = window.hints()
         busy = window is not None or self.page.typing
-        always = () if busy else ALWAYS
+        always = () if busy else narrow.everywhere(ALWAYS, width)
         for start, end, key in draw_footer(frame, hints, always):
             if len(key) == 1 or key in ("enter", "esc"):
                 name = "escape" if key == "esc" else key
@@ -351,8 +360,13 @@ class Shell:
                 if key in ("q", "escape"):
                     window.press_key("escape")
                 return
-            idle = window is None and not front.typing
-            self.finished = self.finished or (idle and key == "q")
+            if window is None and not front.typing:
+                self.finished = self.finished or key == "q"
+                width, height = self._size or (0, 0)
+                # The page is too wide, not the terminal too small: another
+                # one may be drawn.
+                if width >= narrow.MIN_WIDTH and height >= narrow.MIN_HEIGHT:
+                    self._turn(_AZERTY_DIGITS.get(key, key))
             return
         self._heard()
         # Before the field of a search: it is not a character.
@@ -375,16 +389,22 @@ class Shell:
             return
         if key == "q":
             self.finished = True
-        elif key.isdecimal() and 1 <= int(key) <= len(self.pages):
+        elif key == "/":
+            self.go_to("Torrents")
+            self.page.press_key(key)
+        elif not self._turn(key):
+            self._open(key)
+
+    def _turn(self, key: str) -> bool:
+        """Another tab, by its digit or the one beside this one."""
+        if key.isdecimal() and 1 <= int(key) <= len(self.pages):
             self._show(int(key) - 1)
         elif key in ("shift+left", "shift+right"):
             step = 1 if key == "shift+right" else -1
             self._show((self.current + step) % len(self.pages))
-        elif key == "/":
-            self.go_to("Torrents")
-            self.page.press_key(key)
         else:
-            self._open(key)
+            return False
+        return True
 
     def paste(self, text: str) -> None:
         window = self.stage.window

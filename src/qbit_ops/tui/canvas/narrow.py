@@ -38,6 +38,11 @@ def everywhere[T](keys: tuple[T, ...], width: int) -> tuple[T, ...]:
     return keys if width >= _WIDE_FOOT else keys[:-1]
 
 
+def tab_gap(width: int) -> int:
+    """The columns between two folders of Space."""
+    return 3 if tight(width) else 4
+
+
 def folder_room(width: int) -> int:
     """The columns of a folder's name in the footer."""
     return 12 if width >= _WIDE_FOOT else 6

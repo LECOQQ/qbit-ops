@@ -8,7 +8,7 @@ from qbit_core.features.stats import LibraryStats, aggregate_library_stats
 from qbit_core.features.status import EngineLoad, InstanceStats
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted, days, ratio
 from qbit_ops.tui.canvas.frame import Frame, spelled
@@ -59,6 +59,8 @@ class StatisticsWindow(Window):
             frame.write_centred(x, top, width, said, frame.palette.faint)
             top += 2
         end = self._draw_groups(frame, x + 2, top, width - 4, snapshots)
+        if narrow.short(frame.height):  # the footer says "Done"
+            return end
         return self.buttons(
             frame, x + 2, end, width - 4, ("Done", self.stage.close)
         )
@@ -105,6 +107,9 @@ class StatisticsWindow(Window):
         load = None if grouped else self.stage.state.load
         if load is not None and (rows := _load_rows(load)):
             left.append(("Load", rows))
+        if narrow.short(frame.height):  # the figures of the library stay
+            left = [each for each in left if each[0] != "Load"]
+            right = [each for each in right if each[0] != "Instance Settings"]
         ends = [y]
         for column, groups in ((x, left), (x + half + 2, right)):
             line = y
