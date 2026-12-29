@@ -110,6 +110,17 @@ class ImportFailure:
     info_hash: str
     source_name: str
     message: str
+    #: The class of the error `message` names, if it names one.
+    error_type: str = ""
+
+    @property
+    def plain(self) -> str:
+        """`message` for a screen: without the class of the error."""
+        return _without_type(self.message, self.error_type)
+
+
+def _without_type(message: str, error_type: str) -> str:
+    return message.replace(f" ({error_type})", "") if error_type else message
 
 
 @dataclass(frozen=True)
@@ -489,7 +500,8 @@ def apply_torrent_import(
                 use_auto_torrent_management=False,
             )
         except Exception as error:
-            failed.extend(_refused(batch, _error_message(error, len(batch))))
+            why = _error_message(error, len(batch))
+            failed.extend(_refused(batch, why, type(error).__name__))
             continue
         batch_imported, batch_pending, batch_failed = _read_answer(
             batch, answer
@@ -507,13 +519,16 @@ def apply_torrent_import(
 
 
 def _refused(
-    batch: Sequence[TorrentImportCandidate], message: str
+    batch: Sequence[TorrentImportCandidate],
+    message: str,
+    error_type: str = "",
 ) -> list[ImportFailure]:
     return [
         ImportFailure(
             info_hash=candidate.info_hash,
             source_name=candidate.source_name,
             message=message,
+            error_type=error_type,
         )
         for candidate in batch
     ]
@@ -672,6 +687,13 @@ class AddOutcome:
     position: int
     status: str
     message: str = ""
+    #: The class of the error `message` names, if it names one.
+    error_type: str = ""
+
+    @property
+    def plain(self) -> str:
+        """`message` for a screen: without the class of the error."""
+        return _without_type(self.message, self.error_type)
 
 
 class _BadSource(ValueError):
@@ -1076,9 +1098,8 @@ def apply_torrent_add(
                 use_auto_torrent_management=automatic,
             )
         except Exception as error:
-            outcomes.append(
-                AddOutcome(source.position, "failed", _add_error(error))
-            )
+            why, raised = _add_error(error), type(error).__name__
+            outcomes.append(AddOutcome(source.position, "failed", why, raised))
             continue
         outcomes.append(_add_outcome(source, answer))
     return tuple(outcomes)

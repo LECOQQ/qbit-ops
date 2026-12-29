@@ -389,11 +389,14 @@ async def test_a_defect_while_applying_a_reading_is_shown_not_raised(
     app = _app(library_client())
 
     def defect(result: object) -> None:
-        raise RuntimeError("a defect")
+        raise RuntimeError("'str' object has no attribute 'keys'")
 
     monkeypatch.setattr(app.controller, "apply_refresh_success", defect)
     async with app.run_test(size=SIZE) as pilot:
-        await _until(pilot, lambda: "a defect" in _screen(app))
+        await _until(pilot, lambda: "Restart qbit-ops." in _screen(app))
+        seen = _screen(app)
+        assert "Internal error" in seen
+        assert "RuntimeError" not in seen and "'str'" not in seen
 
 
 async def test_only_reading_calls_reach_the_instance() -> None:
