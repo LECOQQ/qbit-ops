@@ -35,6 +35,7 @@ from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.history_store import Visit
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural, rounded
 from qbit_ops.tui.canvas.frame import wrapped
 from qbit_ops.tui.formatting import visible
@@ -103,13 +104,17 @@ class DaySums(NamedTuple):
     note: str = ""
 
 
-def sums_of(day: HistoryDay) -> DaySums:
+def sums_of(day: HistoryDay, *, lacking: bool = False) -> DaySums:
+    """`lacking` says that one instance of several has no record of the
+    day."""
     if day.sent is None or day.received is None:
         return DaySums((), "Unknown: qbit-ops was not recording.")
     net = day.sent - day.received
     gain = "Buffer gained" if net >= 0 else "Buffer spent"
     note = ""
-    if day.partial:
+    if lacking:
+        note = "Not all instances were recorded."
+    elif day.partial:
         note = "More moved while nothing was read."
     return DaySums(
         (
@@ -175,6 +180,8 @@ class Fact:
     unfinished: bool = False
     #: A silence that has not ended.
     ongoing: bool = False
+    #: The instance it comes from, empty while one is on screen.
+    instance: str = ""
 
 
 def read_up_to(
@@ -853,8 +860,8 @@ def nothing_on(day: date) -> Fact:
     return Fact(0, day, "", Kind.CHANGE, text, key=f"nothing {day}")
 
 
-def why_nothing(day: HistoryDay, view: int) -> str:
-    if day.sent is None:
+def why_nothing(day: HistoryDay, view: int, *, lacking: bool = False) -> str:
+    if day.sent is None or lacking:
         return "qbit-ops was not recording, or nothing happened."
     return "Nothing of this kind." if view else "Nothing arrived or changed."
 
@@ -895,4 +902,68 @@ def _together(arrivals: Sequence[Fact]) -> Fact:
         line=next((one.line for one in arrivals if one.line), ""),
         key=f"arrived {latest.day}",
         torrent=None,
+        # Said only when they all come from it.
+        instance=(
+            latest.instance
+            if all(one.instance == latest.instance for one in arrivals)
+            else ""
+        ),
     )
+
+
+# -- all together ------------------------------------------------------------
+
+
+class InstanceHistory(NamedTuple):
+    """What was read of one instance."""
+
+    instance: str
+    history: RecordedHistory
+    journal: Sequence[JournalEntry]
+    torrents: Iterable[TorrentSnapshot]
+
+
+def history_together(
+    readings: Sequence[InstanceHistory], unread: int, today: date, now: float
+) -> tuple[HistoryReport, tuple[Fact, ...], frozenset[date]]:
+    """The history of several instances as one: their days add up, their
+    facts go by date, each naming its instance. `unread` counts those not
+    read yet.
+
+    Also the days one of them has no record of: what is said of them is
+    the least that moved, and with nothing sent they are unknown.
+    """
+    reports = [report_of(one.history, today) for one in readings]
+    days, lacking = [], set()
+    for same in zip(*(report.days for report in reports), strict=True):
+        known = [day for day in same if day.sent is not None]
+        short = bool(unread) or len(known) < len(same)
+        sent = sum(day.sent or 0 for day in known)
+        if not known or (short and not sent):
+            days.append(HistoryDay(same[0].day))
+            continue
+        if short:
+            lacking.add(same[0].day)
+        received = sum(day.received or 0 for day in known)
+        partial = short or any(day.partial for day in known)
+        days.append(HistoryDay(same[0].day, sent, received, partial))
+    sent_of = [one.sent for one in reports if one.sent is not None]
+    received_of = [one.received for one in reports if one.received is not None]
+    report = replace(
+        reports[0],
+        days=tuple(days),
+        sent=sum(sent_of) if sent_of else None,
+        received=sum(received_of) if received_of else None,
+        events=(),
+    )
+    facts: list[Fact] = []
+    for one, own in zip(readings, reports, strict=True):
+        found = facts_of(own, one.history.state, one.journal, one.torrents, now)
+        for fact in found:
+            fact.instance = one.instance
+            fact.key = f"{fact.key}\0{one.instance}"
+            if fact.target == "Torrents" and fact.line:
+                fact.line = together.key(one.instance, fact.line)
+        facts += found
+    facts.sort(key=lambda fact: fact.at, reverse=True)
+    return report, tuple(facts), frozenset(lacking)
