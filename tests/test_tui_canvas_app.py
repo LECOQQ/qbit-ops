@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import replace
 from datetime import timedelta
 from io import StringIO
@@ -27,9 +28,11 @@ from qbit_ops.history_store import (
     load_history,
     read_visit,
 )
+from qbit_ops.tui import state
 from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
 from tests.canvas_exit_probe import LOCAL
 from tests.canvas_library import HOST, library_client, torrent
+from tests.integration._bencode import bencode
 from tests.support import FakeQbitClient
 
 pytestmark = pytest.mark.tui
@@ -158,6 +161,41 @@ async def test_an_addition_that_waits_ends_with_the_tui() -> None:
         answer.set()
 
     assert "torrents_add" not in [name for name, *_ in client.calls]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes")
+async def test_a_pipe_given_to_add_does_not_hold_the_next_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipe = tmp_path / "pipe.zip"
+    os.mkfifo(pipe)
+    folder = tmp_path / "batch"
+    folder.mkdir()
+    info = {"name": "a", "length": 1, "piece length": 1, "pieces": b"0" * 20}
+    (folder / "a.torrent").write_bytes(bencode({"info": info}))
+    ended: list[Path] = []
+    real = state.read_torrent_import
+
+    def read(source: Path, **options: Any) -> Any:
+        try:
+            return real(source, **options)
+        finally:
+            ended.append(source)
+
+    monkeypatch.setattr(state, "read_torrent_import", read)
+    app = _app(library_client())
+    async with app.run_test(size=SIZE) as pilot:
+        try:
+            await _until(pilot, lambda: "United States" in _screen(app))
+            app.canvas.post_message(events.Paste(str(pipe)))
+            await _until(pilot, lambda: ended == [pipe])
+            app.canvas.post_message(events.Paste(str(folder)))
+            await _until(pilot, lambda: "1 new torrent" in _screen(app))
+        finally:
+            if not ended:
+                # A writer that comes and goes lets the reader out.
+                with suppress(OSError):
+                    os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
 
 
 async def test_another_instance_opens_without_the_sheet_of_the_first() -> None:
