@@ -35,6 +35,7 @@ from qbit_ops.history_store import (
 from qbit_ops.tui import state
 from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
+from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from tests.canvas_exit_probe import LOCAL
@@ -955,6 +956,26 @@ def test_a_defect_that_stops_the_preview_invites_a_report(
     assert "Internal error: RuntimeError: defect <redacted-url>" in said[-2]
     assert _SECRET not in result.output
     assert "Traceback" not in result.output
+
+
+def test_the_first_defect_is_the_one_reported(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def on_the_way_out(*args: object) -> None:
+        raise ValueError("second")
+
+    monkeypatch.setattr(Shell, "draw", _boom)
+    monkeypatch.setattr(
+        CanvasScreen, "on_unmount", on_the_way_out, raising=False
+    )
+
+    result = _run_the_preview(monkeypatch, library_client())
+
+    assert result.exit_code == ExitCode.INTERNAL, result.output
+    said = result.output.splitlines()
+    assert said.count(_INVITATION) == 1
+    assert "Internal error: RuntimeError" in said[-2]
+    assert "ValueError" not in result.output
 
 
 def test_a_defect_behind_a_read_leaves_the_preview_and_says_nothing(

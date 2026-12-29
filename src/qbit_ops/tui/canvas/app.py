@@ -887,5 +887,6 @@ def run_canvas(
         app.run()
     finally:
         app.close_history()
-    if app.defect is not None:
-        raise app.defect
+        # In the `finally`: it takes the place of what the way out raised.
+        if app.defect is not None:
+            raise app.defect
