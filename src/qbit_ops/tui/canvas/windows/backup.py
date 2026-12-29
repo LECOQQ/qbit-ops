@@ -63,10 +63,17 @@ class _WarnedSheet(SheetWindow):
     """A sheet whose warnings stand off its buttons: its fullest one still
     fits the smallest terminal."""
 
+    _top = 0
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        self._top = y
+        return super().body(frame, x, y, width)
+
     def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
         end = super()._draw_notes(frame, x, y)
-        # A short window draws no button to stand off.
-        if end == y or narrow.short(frame.height):
+        # A short window draws no button: the line is left only if it fits.
+        full = end + 1 - self._top > frame.height - 4
+        if end == y or (full and narrow.short(frame.height)):
             return end
         self._silent = self.note_lines - (end + 1 - y)
         return end + 1
