@@ -118,6 +118,13 @@ class LimitsWindow(ChangeSheet):
         )
         super().__init__(stage, target, [[self._up, self._down]])
 
+    def hints(self) -> Sequence[Hint | None]:
+        shown = list(super().hints())
+        # A rate can be typed, with its unit, in either field.
+        if not self.frozen:
+            shown.insert(1, Hint("type", "Your Own"))
+        return shown
+
     def requests(self) -> Sequence[TorrentRequest]:
         up, down = self._up, self._down
         if up.unfinished or down.unfinished:
