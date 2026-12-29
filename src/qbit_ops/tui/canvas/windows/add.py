@@ -36,7 +36,13 @@ from qbit_ops.tui.canvas.sheet import (
     SwitchField,
     TextField,
 )
-from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
+from qbit_ops.tui.canvas.stage import (
+    MOVING,
+    NO_ANSWER,
+    STILL,
+    Stage,
+    reason,
+)
 from qbit_ops.tui.data import UNEXPECTED
 from qbit_ops.tui.state import FreshAddPlan, FreshImportPlan
 
@@ -213,7 +219,7 @@ class AddWindow(SheetWindow):
         said = reason(error)
         if not is_batch(self._asked.source):
             return said
-        if said != UNEXPECTED:
+        if said not in (UNEXPECTED, NO_ANSWER):
             path = str(PurePath(self._asked.source))
             said = _safe(failure_text(error).replace(path, "the source"))
         return said[:1].upper() + said[1:]

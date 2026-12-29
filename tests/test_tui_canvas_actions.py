@@ -2411,6 +2411,18 @@ def test_a_defect_is_said_in_plain_words(failure: Exception) -> None:
     assert read_failure(failure) in ("", "an unexpected error")
 
 
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [
+        (TimeoutError(), "no answer in time"),
+        (TimeoutError("the lock stayed held"), "the lock stayed held"),
+    ],
+    ids=["wordless", "worded"],
+)
+def test_a_timeout_says_what_it_can(failure: Exception, said: str) -> None:
+    assert reason(failure) == said
+
+
 def test_a_read_that_names_types_is_said_in_plain_words() -> None:
     failure = AttributeError("'str' object has no attribute 'keys'")
 
