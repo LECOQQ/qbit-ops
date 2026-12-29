@@ -1363,6 +1363,24 @@ def test_a_failed_preview_is_read_again(home_folder: Path) -> None:
     assert _writes(client) == []
 
 
+def test_categories_answered_by_a_text_are_said_unreadable(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+    client = both.clients["attic"]
+    client.torrents_categories = lambda: "Forbidden"  # type: ignore
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+
+    said = " ".join(screen(both.shell).replace("│", " ").split())
+
+    assert "not a list of categories" in said
+    assert "'str'" not in said and "unexpected" not in said
+    assert _writes(client) == []
+
+
 @pytest.mark.parametrize(
     "held",
     [
