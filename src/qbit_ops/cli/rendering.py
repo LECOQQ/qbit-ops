@@ -446,6 +446,11 @@ def print_before_question(line: str) -> None:
     err_console.print(literal(line))
 
 
+def print_under_error(line: str) -> None:
+    """Say on stderr, under an error message, what may follow it."""
+    err_console.print(literal(line))
+
+
 def print_unreported_wasted(unreported: bool, instance: str = "") -> None:
     """Say why a wasted bound found nothing on this server.
 
