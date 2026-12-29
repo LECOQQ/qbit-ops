@@ -38,14 +38,15 @@ def switch_limits(
     name: str | None,
     *,
     wanted: Callable[[], bool],
-    say: Callable[[str, bool], None],
+    say: Callable[[str, bool | None], None],
 ) -> None:
     """Ask for the opposite of what the screen shows, and say what the
-    instance answers: `say(text, good)`."""
+    instance answers: `say(text, mode)`, `mode` being the one read back.
+    Without it, `text` says why."""
     of_it = "" if name is None else f" for {visible(name)}"
     why = unreachable(controller.state, name)
     if why is not None:
-        say(why, False)
+        say(why, None)
         return
     stats = controller.state.instance_stats
     assert stats is not None
@@ -54,10 +55,10 @@ def switch_limits(
     def done(read: bool | None, error: Exception | None) -> None:
         if error is not None:
             said = f"Alternative limits{of_it} not confirmed: {reason(error)}"
-            say(said, False)
+            say(said, None)
         elif read is not None:
             on = "on" if read else "off"
-            say(f"Alternative limits are {on}{of_it}", True)
+            say(f"Alternative limits are {on}{of_it}", read)
         stage.refresh()
 
     stage.run(

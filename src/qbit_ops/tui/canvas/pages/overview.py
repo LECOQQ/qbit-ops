@@ -643,7 +643,9 @@ class OverviewPage(Page):
             stage.controller,
             name,
             wanted=lambda: not stage.leaving() and on_screen() == name,
-            say=lambda text, good: (stage.tell if good else stage.warn)(text),
+            say=lambda text, mode: (stage.warn if mode is None else stage.tell)(
+                text
+            ),
         )
 
     def _move(self, step: int) -> None:
