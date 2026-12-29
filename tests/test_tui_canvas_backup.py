@@ -704,6 +704,60 @@ def test_a_relative_file_says_its_folder(
     assert "/here/mine.json" in screen(both.shell)
 
 
+def _under(shell: Shell, said: str) -> tuple[str, str]:
+    """What the sheet holds on the line under `said`, and the line after."""
+    lines = screen(shell).split("\n")
+    at = next(at for at, line in enumerate(lines) if said in line)
+    where = lines[at].index(said)
+    left = lines[at].rfind("│", 0, where)
+    right = lines[at].index("│", where)
+    return lines[at + 1][left + 1 : right], lines[at + 2]
+
+
+def _row_of(shell: Shell, said: str) -> int:
+    lines = screen(shell).split("\n")
+    return next(at for at, line in enumerate(lines) if said in line)
+
+
+def test_the_warnings_of_a_backup_stand_off_its_buttons(
+    home_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (home_folder / "here").mkdir()
+    monkeypatch.chdir(home_folder / "here")
+    both = _Instances()
+    both.manage()
+    both.shell.press_key("b")
+    wait(both.shell, 0.1)
+    under, then = _under(both.shell, "keep it like a password.")
+    assert not under.strip() and "╭────────────────╮" in then
+    top = _row_of(both.shell, "Back Up home")
+
+    _type(both.shell, "mine.json")
+
+    under, then = _under(both.shell, "/here")
+    assert not under.strip() and "╭────────────────╮" in then
+    # The line that appears does not move what is above it.
+    assert _row_of(both.shell, "Back Up home") == top
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"metadata": {"qbit_host": "https://other.example"}},
+    ],
+)
+def test_the_warnings_of_a_restore_stand_off_its_buttons(
+    home_folder: Path, fields: dict[str, Any]
+) -> None:
+    both = _restoring(_backup_file(home_folder, **fields))
+
+    # The last of the notes, several lines down.
+    under, then = _under(both.shell, "will not restore that change.")
+
+    assert not under.strip() and "╭────────────────╮" in then
+
+
 @pytest.mark.parametrize(
     "typed",
     [
@@ -1039,6 +1093,8 @@ def test_every_warning_leaves_the_buttons_on_screen(
         "1 rule differs",
         "Categories Created",
         "Other Category, Kept",
+        # The whole sheet is on screen, down to its own bottom edge.
+        "╰" + "─" * (RestoreWindow.width - 2) + "╯",
         "Restore attic",
     ):
         assert said in shown
