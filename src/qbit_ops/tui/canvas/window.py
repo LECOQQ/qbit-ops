@@ -54,6 +54,10 @@ class Window:
     def hints(self) -> Sequence[Hint | None]:
         return (Hint("enter", "Done"),)
 
+    def cancel(self) -> None:
+        """Close, keeping nothing that was only tried."""
+        self.stage.close()
+
     def press_key(self, key: str) -> bool:
         if key in ("enter", "escape"):
             self.stage.close()

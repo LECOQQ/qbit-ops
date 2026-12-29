@@ -304,10 +304,6 @@ class SheetWindow(Window):
         if isinstance(self.field, TextField) and not self.frozen:
             self.field.paste(text)
 
-    def cancel(self) -> None:
-        """Leave, by `escape` or the button on the left."""
-        self.stage.close()
-
     def _press_field(self, field: Field) -> None:
         if not self.frozen:
             self.field = field

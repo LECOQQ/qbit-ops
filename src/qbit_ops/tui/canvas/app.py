@@ -263,8 +263,10 @@ class CanvasApp(SafeTraceApp):
         if name == self.instance:
             return
         self.instance, self.controller = name, self._member(name)
-        # What its window has not started must not be, once out of sight.
-        self.shell.stage.close()
+        # What its window has not started must not be, once out of sight,
+        # and what it was only trying is put back.
+        if window := self.shell.stage.window:
+            window.cancel()
         self._replace_shell()
 
     def _member(self, name: str) -> TuiController:

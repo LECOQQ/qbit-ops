@@ -75,11 +75,14 @@ class ThemeWindow(Window):
         elif key in ("enter", "t"):
             self._keep(self.stage.palette.name)
         elif key == "escape":
-            self.stage.palette = self._before
-            self.stage.close()
+            self.cancel()
         else:
             return False
         return True
+
+    def cancel(self) -> None:
+        self.stage.palette = self._before
+        super().cancel()
 
     def _keep(self, name: str) -> None:
         self.stage.palette = PALETTES[name]

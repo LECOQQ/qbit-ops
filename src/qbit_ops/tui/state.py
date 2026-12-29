@@ -2226,6 +2226,7 @@ class TuiController:
                     partial(apply_undo, client, fresh.plan),
                     warn=warnings.append,
                     still_wanted=still_wanted,
+                    name=self._name,
                 ):
                     return None
                 mark_undone(
