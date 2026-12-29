@@ -83,6 +83,8 @@ class BackUpWindow(_WarnedSheet):
         self.heading = f"Back Up {visible(name)}"
         self._controller, self._name = controller, name
         total = controller.state.total_torrents
+        #: The client of the listing these counts come from: the one read.
+        self._shown_by = controller.listed_client_identity
         self._listed.text = "–" if total is None else _torrents(total)
         self._rules.text = "…"
         self._counting = False
@@ -153,7 +155,12 @@ class BackUpWindow(_WarnedSheet):
         path = Path(os.path.expanduser(typed))
         self._sending = True
         if not self.stage.run(
-            partial(self._controller.write_backup, path, self._wanted),
+            partial(
+                self._controller.write_backup,
+                path,
+                self._wanted,
+                shown_by=self._shown_by,
+            ),
             lambda summary, error: self._take_summary(typed, summary, error),
         ):
             self._sending = False

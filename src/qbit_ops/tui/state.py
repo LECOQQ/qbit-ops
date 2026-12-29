@@ -1388,11 +1388,19 @@ class TuiController:
             return None
 
     def write_backup(
-        self, path: Path, still_wanted: Callable[[], bool] = lambda: True
+        self,
+        path: Path,
+        still_wanted: Callable[[], bool] = lambda: True,
+        *,
+        shown_by: int | None = None,
     ) -> Mapping[str, Any] | None:
         """Export the instance to `path`, which must not exist, and return
         the summary of what it holds. Worker threads only. `None`: nothing
-        was written."""
+        was written.
+
+        With `shown_by`, the `client_identity` of the listing that was on
+        screen, a client built since is not read.
+        """
         _refuse_destination(path)
         config = (
             load_qbit_config(apply_settings=False)
@@ -1406,6 +1414,10 @@ class TuiController:
 
         try:
             with self._remote_operation(still_wanted) as client:
+                if shown_by not in (None, self._client_identity):
+                    raise BackupExportError(
+                        "The instance reconnected: close this, then reopen."
+                    )
                 version, api = read_server_versions(client)
                 # The file names the instance it was read from, which the
                 # configuration may no longer do.
