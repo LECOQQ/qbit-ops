@@ -2181,3 +2181,41 @@ def test_instances_all_silent_before_an_estimate_say_unknown() -> None:
     page.sort_by(next(o for o in page.orders if o.field == "freed"))
 
     assert _freed_said(both) == [("unknown", "home")]
+
+
+@pytest.mark.parametrize("carried_out", [False, True])
+def test_an_undo_tried_again_ends_once_everything_is_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, carried_out: bool
+) -> None:
+    """`carried_out`: the call which failed had reached the instance."""
+    both = _journalled(monkeypatch, tmp_path)
+    _pause(both, "example-1")
+    attic = both.clients["attic"]
+    start, resume = attic.torrents_start, attic.torrents_resume
+
+    def failing(torrent_hashes: Any) -> None:
+        if not carried_out:
+            raise RuntimeError("Forbidden")
+        for each in attic.torrents:
+            if each["hash"] in torrent_hashes:
+                each["state"] = "stalledUP"
+        raise APIConnectionError("gone")
+
+    attic.torrents_start = attic.torrents_resume = failing  # type: ignore[method-assign]
+    _asked_to_undo(both)
+    _confirmed(both)
+    assert both.shell.stage.window is not None
+    attic.torrents_start, attic.torrents_resume = start, resume  # type: ignore[method-assign]
+
+    # Try Again, then confirm what is left, if anything is.
+    both.press("enter")
+    said = _read_through(both)
+    if not carried_out:
+        soft = both.shell.draw(120, 36).palette.soft
+        assert _colour(both, "On home: Already undone.") == soft
+        said = _confirmed(both)
+
+    assert both.shell.stage.window is None, said
+    assert both.shell.stage.notice is not None
+    home = _resumed(both)["home"]
+    assert home == [_ONE]

@@ -20,10 +20,18 @@ from qbit_ops.tui.canvas.pages.history_data import (
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Window
 from qbit_ops.tui.canvas.windows.change import Change
-from qbit_ops.tui.state import ChangesRead, FreshUndoPlan, UndoOutcome
+from qbit_ops.tui.state import (
+    ALREADY_UNDONE,
+    ChangesRead,
+    FreshUndoPlan,
+    UndoOutcome,
+)
 
 #: Wait after a request another one held back.
 _PAUSE = 0.3
+#: Said of an instance with nothing to put back: with `ALREADY_UNDONE`, it
+#: counts as done.
+_NOTHING = "Nothing to put back."
 
 
 def undo_latest(stage: Stage) -> None:
@@ -318,6 +326,7 @@ class GroupedUndoWindow(UndoWindow):
         #: What each part would put back, or why none, once read.
         self._previews: tuple[FreshUndoPlan | str, ...] | None = None
         self._listed: tuple[int, ...] = ()
+        self._tried = False
 
     # -- what would be put back ----------------------------------------------
 
@@ -357,6 +366,21 @@ class GroupedUndoWindow(UndoWindow):
                     if isinstance(fresh, FreshUndoPlan)
                 ]
                 self._again = not plans
+                if self._tried and not any(
+                    fresh.plan.changes for _, fresh in plans
+                ):
+                    # Nothing is left to send: it ends here, unless a part
+                    # says why it was not read.
+                    if all(
+                        isinstance(one, FreshUndoPlan) or one == ALREADY_UNDONE
+                        for one in read
+                    ):
+                        outcomes = tuple(
+                            one if isinstance(one, str) else _NOTHING
+                            for one in read
+                        )
+                        self._take_all(read, outcomes, None)
+                        return
                 if any(
                     not member.controller.lists_client_of(fresh)
                     for member, fresh in plans
@@ -412,7 +436,7 @@ class GroupedUndoWindow(UndoWindow):
                 )
             )
 
-        self._sending = True
+        self._sending = self._tried = True
         self.arming.reset()
         if not stage.run(
             send,
@@ -439,13 +463,22 @@ class GroupedUndoWindow(UndoWindow):
             self._parts, previews, outcomes, strict=True
         ):
             name = spelled(member.name)
-            if isinstance(outcome, str):
+            settled = (ALREADY_UNDONE, _NOTHING)
+            if isinstance(outcome, str) and outcome not in settled:
                 unsent = True
                 lines.append(Said(f"On {name}: {outcome}", True))
                 continue
+            assert entry.record is not None
+            if isinstance(outcome, str):
+                # Nothing is left to send there: done, save for what stayed.
+                left = ""
+                if isinstance(fresh, FreshUndoPlan):
+                    left = left_behind(entry.record, fresh.plan)
+                warns = warns or bool(left)
+                lines.append(Said(f"On {name}: {left or outcome}", bool(left)))
+                continue
             assert isinstance(fresh, FreshUndoPlan)
             member.controller.apply_changes(outcome.changes)
-            assert entry.record is not None
             left = left_behind(entry.record, fresh.plan)
             warned = [spelled(one) for one in outcome.warnings[:1]]
             said = [one for one in (left, *warned) if one]
@@ -483,7 +516,8 @@ class GroupedUndoWindow(UndoWindow):
         ):
             name = spelled(member.name)
             if isinstance(fresh, str):
-                said.append(Said(f"On {name}: {fresh}", True))
+                warns = fresh != ALREADY_UNDONE
+                said.append(Said(f"On {name}: {fresh}", warns))
                 continue
             title = title_of(entry, member.controller.library)
             said.append(Said(f"On {name}: {title}"))
@@ -509,7 +543,7 @@ def _put_back(
     if isinstance(fresh, str):
         return fresh
     if not fresh.plan.changes:
-        return "Nothing to put back."
+        return _NOTHING
     try:
         outcome = member.controller.apply_undo_plan(
             fresh, still_wanted=still_wanted
