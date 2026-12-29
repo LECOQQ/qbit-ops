@@ -1166,6 +1166,13 @@ The lookups of these four also stop at the first one that gets no answer, a
 it is asked for again: the torrents left are counted with that one as
 unreadable, and no request is sent for them.
 
+`trackers status`, `trackers list` and `explain tracker` warn on stderr, in
+every format, of the torrents whose trackers could not be read, and say when
+the lookups stopped. For a tracker it did not see in such a partial read,
+`explain tracker` does not call it absent: it says how many torrents were not
+read, adds `unread_torrents` and `collection_errors` to the `json`, and keeps
+exit `3`.
+
 ## 📊 Library statistics
 
 `torrents stats` answers, in one command, *what does my library weigh,

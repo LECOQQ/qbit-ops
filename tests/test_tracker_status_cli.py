@@ -233,6 +233,57 @@ def test_a_reading_cut_short_is_not_worded_as_one_failed_lookup(
     assert failed != stopped
 
 
+@pytest.mark.parametrize(
+    ("cut_short", "unread", "errors"), [(True, 0, 3), (False, 1, 0)]
+)
+def test_an_unseen_tracker_of_a_partial_read_is_not_called_absent(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    cut_short: bool,
+    unread: int,
+    errors: int,
+) -> None:
+    def serve() -> None:
+        configure_qbit_backend(
+            client=_interrupted(monkeypatch, _lost())
+            if cut_short
+            else _old_server(501, "https://late.example/announce")
+        )
+
+    serve()
+    table = runner.invoke(
+        app, ["explain", "tracker", "--tracker", "late.example"]
+    )
+    serve()
+    payload = _explain(runner, "late.example")
+
+    assert table.exit_code == payload.exit_code == 3
+    assert json.loads(payload.stdout) == {
+        "explanation": None,
+        "tracker": "late.example",
+        "unread_torrents": unread,
+        "collection_errors": errors,
+    }
+    # The sentence of the whole library, with what it did not cover.
+    assert f"{unread + errors} torrent" in " ".join(table.stdout.split())
+
+
+def test_an_unseen_tracker_of_a_whole_read_keeps_its_answer(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=_old_server(2))
+
+    result = _explain(runner, "late.example")
+
+    assert result.exit_code == ExplainExitCode.TARGET_UNAVAILABLE
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "explanation": None,
+        "tracker": "late.example",
+    }
+
+
 def test_status_table_shows_the_unregistered_and_unread_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
