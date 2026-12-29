@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from textwrap import wrap
+from typing import Protocol
 
 from qbit_core.features.category_moves import describe_category_moves
 from qbit_core.features.torrents import (
@@ -71,6 +72,8 @@ class Target:
     torrents: tuple[TorrentSnapshot, ...]
     #: Of them, those the filters of the page hide.
     hidden: int = 0
+    #: Drops those removed from the selection of the page.
+    forget: Callable[[Sequence[str]], None] = lambda hashes: None
 
     @property
     def hashes(self) -> tuple[str, ...]:
@@ -105,7 +108,19 @@ def done(plan: BulkTorrentActionPlan) -> str:
     return f"{_DONE[plan.action]} {named(plan.changes)}"
 
 
-class Change:
+class Preview(Protocol):
+    @property
+    def plans(self) -> tuple[BulkTorrentActionPlan, ...]: ...
+
+
+class Outcome[Shown](Protocol):
+    @property
+    def fresh(self) -> Shown: ...
+    @property
+    def differs(self) -> bool: ...
+
+
+class Sending[Asked, Shown: Preview, Sent: Outcome]:
     """The preview of what a window asks, read again for each new request,
     and its sending. `confirm` sends only what a second read still says.
 
@@ -113,19 +128,15 @@ class Change:
     """
 
     def __init__(
-        self,
-        window: Window,
-        requests: Callable[[], Sequence[TorrentRequest]],
-        said: Callable[[ActionOutcome], str],
+        self, window: Window, requests: Callable[[], Sequence[Asked]]
     ) -> None:
         self._window = window
         self._stage = window.stage
         self._requests = requests
-        self._said = said
         self._generation = self._stage.controller.connection_generation
         #: The preview of `_asked`, once read.
-        self._shown: FreshActionPlans | None = None
-        self._asked: tuple[TorrentRequest, ...] | None = None
+        self._shown: Shown | None = None
+        self._asked: tuple[Asked, ...] | None = None
         self._reading = False
         self.sending = False
         #: Why there is no preview.
@@ -139,8 +150,26 @@ class Change:
         controller = self._stage.controller
         return controller.connection_generation != self._generation
 
+    # -- what each kind of change does of its own ----------------------------
+
+    def _collect(self, asked: tuple[Asked, ...]) -> Shown | None:
+        """Read the preview of `asked`. Worker threads only."""
+        raise NotImplementedError
+
+    def _sender(
+        self, shown: Shown, asked: tuple[Asked, ...]
+    ) -> Callable[[], Sent | None]:
+        """What sends `shown`, to run on a worker thread."""
+        raise NotImplementedError
+
+    def _sent(self, outcome: Sent, instance: str) -> None:
+        """Tell what came of a send which went past its second read."""
+        raise NotImplementedError
+
+    # -- the preview and the send ---------------------------------------------
+
     @property
-    def shown(self) -> FreshActionPlans | None:
+    def shown(self) -> Shown | None:
         """The preview of what the window asks now."""
         if self.lost or self._asked != tuple(self._requests()):
             return None
@@ -170,10 +199,8 @@ class Change:
         if not requests:
             return
         self._reading = True
-        controller = self._stage.controller
         if not self._stage.run(
-            lambda: controller.collect_action_plans(requests, self._wanted),
-            self._take_preview,
+            lambda: self._collect(requests), self._take_preview
         ):
             self._asked, self._reading = None, False
 
@@ -181,16 +208,13 @@ class Change:
         shown = self.shown
         if shown is None or not self.ready:
             return
-        requests = tuple(self._requests())
-        controller = self._stage.controller
         status = self._stage.state.status
         host = (status.host or "") if status else ""
         instance = visible(host).partition("://")[2] or visible(host)
+        send = self._sender(shown, tuple(self._requests()))
         self.sending, self.failure = True, ""
         if not self._stage.run(
-            lambda: controller.apply_action_plans(
-                shown, requests, self._wanted
-            ),
+            send,
             lambda outcome, error: self._take_outcome(outcome, error, instance),
         ):
             self.sending = False
@@ -202,17 +226,14 @@ class Change:
         return here and not self.lost
 
     def _take_preview(
-        self, shown: FreshActionPlans | None, error: Exception | None
+        self, shown: Shown | None, error: Exception | None
     ) -> None:
         self._reading = False
         self._shown = shown
         self.unread = "" if error is None else f"Not read: {reason(error)}"
 
     def _take_outcome(
-        self,
-        outcome: ActionOutcome | None,
-        error: Exception | None,
-        instance: str,
+        self, outcome: Sent | None, error: Exception | None, instance: str
     ) -> None:
         self.sending = False
         self._stage.refresh()
@@ -225,7 +246,51 @@ class Change:
         elif outcome.differs:
             self._shown = outcome.fresh
             self._fail("The library changed: nothing was sent. Check again.")
-        elif outcome.left:
+        else:
+            self._sent(outcome, instance)
+
+    def _fail(self, said: str) -> None:
+        self.failure = said
+        if self._stage.window is not self._window:
+            self._stage.warn(said)
+
+    def _tell(self, said: str, undo: str = "") -> None:
+        stage = self._stage
+        unrecorded = stage.controller.journal_failure
+        if unrecorded:
+            stage.warn(f"{said}. {visible(unrecorded)}")
+        else:
+            stage.tell(said, undo)
+        if stage.window is self._window:
+            stage.close()
+
+
+class Change(Sending[TorrentRequest, FreshActionPlans, ActionOutcome]):
+    """The requests a window makes of some torrents."""
+
+    def __init__(
+        self,
+        window: Window,
+        requests: Callable[[], Sequence[TorrentRequest]],
+        said: Callable[[ActionOutcome], str],
+    ) -> None:
+        super().__init__(window, requests)
+        self._said = said
+
+    def _collect(
+        self, asked: tuple[TorrentRequest, ...]
+    ) -> FreshActionPlans | None:
+        controller = self._stage.controller
+        return controller.collect_action_plans(asked, self._wanted)
+
+    def _sender(
+        self, shown: FreshActionPlans, asked: tuple[TorrentRequest, ...]
+    ) -> Callable[[], ActionOutcome | None]:
+        controller = self._stage.controller
+        return lambda: controller.apply_action_plans(shown, asked, self._wanted)
+
+    def _sent(self, outcome: ActionOutcome, instance: str) -> None:
+        if outcome.left:
             said = UNCONFIRMED
             if not outcome.unanswered:
                 why = outcome.error
@@ -249,21 +314,6 @@ class Change:
                 if instance:
                     said = f"{said} on {instance}"
             self._tell(said, undo)
-
-    def _fail(self, said: str) -> None:
-        self.failure = said
-        if self._stage.window is not self._window:
-            self._stage.warn(said)
-
-    def _tell(self, said: str, undo: str) -> None:
-        stage = self._stage
-        unrecorded = stage.controller.journal_failure
-        if unrecorded:
-            stage.warn(f"{said}. {visible(unrecorded)}")
-        else:
-            stage.tell(said, undo)
-        if stage.window is self._window:
-            stage.close()
 
 
 class ChangeSheet(SheetWindow):

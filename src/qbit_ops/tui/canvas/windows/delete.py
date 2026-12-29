@@ -1,0 +1,352 @@
+"""The question before a delete: what goes, what stays on disk, and what
+it frees. Nothing is chosen until the user chooses."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from functools import partial
+from textwrap import wrap
+from typing import Literal
+
+from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
+from qbit_core.features.torrents import PartialDeleteError
+from qbit_core.shared.parsers import format_bytes
+from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.colours import Colour
+from qbit_ops.tui.canvas.figures import counted
+from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
+from qbit_ops.tui.canvas.window import Window, draw_box, highlight
+from qbit_ops.tui.canvas.windows.change import (
+    UNCONFIRMED,
+    Sending,
+    Target,
+    left_out,
+    named,
+)
+from qbit_ops.tui.formatting import visible
+from qbit_ops.tui.state import (
+    DeleteChoice,
+    DeleteOutcome,
+    FreshDeletePlans,
+)
+
+#: Names listed before the others are only counted.
+_NAMES = 4
+
+
+class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
+    """The delete a window asks of some torrents."""
+
+    def __init__(self, window: Window, target: Target) -> None:
+        super().__init__(window, lambda: target.hashes)
+        self._forget = target.forget
+        #: What was last chosen and confirmed.
+        self._choice: DeleteChoice = "torrents"
+
+    def send(self, choice: DeleteChoice) -> None:
+        if not self.sending:
+            self._choice = choice
+            self.confirm()
+
+    def _collect(self, asked: tuple[str, ...]) -> FreshDeletePlans | None:
+        controller = self._stage.controller
+        return controller.collect_delete_plans(asked, self._wanted)
+
+    def _sender(
+        self, shown: FreshDeletePlans, asked: tuple[str, ...]
+    ) -> Callable[[], DeleteOutcome | None]:
+        controller, choice = self._stage.controller, self._choice
+        return lambda: controller.apply_delete_plan(shown, choice, self._wanted)
+
+    def _sent(self, outcome: DeleteOutcome, instance: str) -> None:
+        sent_to = f" on {instance}" if self.lost and instance else ""
+        error = outcome.error
+        if error is not None:
+            said = UNCONFIRMED
+            if isinstance(error, PartialDeleteError):
+                self._forget([one.hash for one in error.removed])
+                why = "qBittorrent did not answer"
+                if not outcome.unanswered:
+                    why = reason(error)
+                    cause = error.__cause__
+                    if isinstance(cause, Exception):
+                        why = reason(cause)
+                said = (
+                    f"Removed {named(error.removed)}, files kept. Not "
+                    f"confirmed for {named(error.unconfirmed)}: "
+                    f"{why.rstrip('.')}. Nothing was sent again."
+                )
+            elif not outcome.unanswered:
+                said = f"Failed: {reason(error)}"
+            if sent_to:
+                said = f"{said} Sent to {instance}."
+            self._fail(said)
+            # Read again: what is left can be chosen again.
+            self._asked = None
+            return
+        plan = outcome.applied
+        assert plan is not None
+        self._forget([one.hash for one in plan.changes])
+        said = f"Deleted {named(plan.changes)}"
+        report = plan.files
+        if report is None:
+            said = f"{said}, files kept"
+        else:
+            freed = report.freed_bytes
+            if freed is None:
+                said = f"{said}, freed space unknown"
+            else:
+                least = "at least " if report.freed_is_minimum else ""
+                said = f"{said}, {least}{format_bytes(freed)} freed"
+            if report.shared and not plan.delete_shared_files:
+                said = f"{said}, shared files kept"
+        self._tell(f"{said}{sent_to}")
+
+
+def _frees(report: DeleteFilesReport) -> str:
+    freed = report.freed_bytes
+    if freed is None:
+        return "Frees an unknown amount"
+    least = "at least " if report.freed_is_minimum else ""
+    return f"Frees {least}{format_bytes(freed)}"
+
+
+def _proven(report: DeleteFilesReport) -> bool:
+    """Whether every file kept is one another torrent is seen to use."""
+    return all(
+        entry.reason is SharedReason.SHARED and entry.used_by
+        for entry in report.shared
+    )
+
+
+def _frees_keeping(report: DeleteFilesReport) -> str:
+    if not report.shared:
+        return _frees(report)
+    if report.freed_bytes == 0 and not report.freed_is_minimum:
+        word = "shared" if _proven(report) else "kept"
+        return f"Frees nothing: the files are {word}"
+    return f"{_frees(report)}, keeps shared files"
+
+
+def _frees_breaking(report: DeleteFilesReport) -> str:
+    users = {
+        ref.hash: ref.name for entry in report.shared for ref in entry.used_by
+    }
+    breaks = "breaks" if _proven(report) else "may break"
+    if not users:
+        return f"{_frees(report)}, {breaks} other torrents"
+    first = clipped(visible(next(iter(users.values()))), 20)
+    more = len(users) - 1
+    more += max(entry.used_by_unnamed for entry in report.shared)
+    others = f" and {counted(more)} more" if more else ""
+    return f"{_frees(report)}, {breaks} {first}{others}"
+
+
+def _kept_lines(report: DeleteFilesReport) -> list[str]:
+    """What the choices do not say: the files kept without being seen
+    shared, and what could not be read."""
+    unproven = sum(
+        entry.reason is not SharedReason.SHARED for entry in report.shared
+    )
+    lines = []
+    if unproven:
+        lines.append(f"Files kept for {counted(unproven)}: not proven unused.")
+    if report.pathless:
+        count = counted(len(report.pathless))
+        lines.append(f"No reliable path for {count} elsewhere.")
+    if report.read_limit_reached:
+        lines.append("Not every file list could be read.")
+    return lines
+
+
+class DeleteWindow(Window):
+    width = 58
+
+    def __init__(self, stage: Stage, target: Target) -> None:
+        super().__init__(stage)
+        self.target = target
+        self.change = Deletion(self, target)
+        #: Under the cursor: a delete, `cancel`, or nothing yet.
+        self.cursor: DeleteChoice | Literal["cancel"] | None = None
+
+    def advance(self) -> None:
+        self.change.advance()
+
+    def pace(self) -> float:
+        if self.change.reading or self.change.sending:
+            return MOVING
+        return super().pace()
+
+    # -- what the window says ------------------------------------------------
+
+    def choices(self) -> list[tuple[DeleteChoice, str, str]]:
+        """Each delete on offer: its name and what it does."""
+        shown = self.change.shown
+        if shown is None or not shown.torrents_only.changes:
+            return []
+        kind = "Torrent" if len(self.target.torrents) == 1 else "Torrents"
+        offered: list[tuple[DeleteChoice, str, str]] = [
+            ("torrents", f"Delete {kind} Only", "The files stay on disk")
+        ]
+        report = shown.with_files.files
+        assert report is not None
+        offered.append(
+            ("files", f"Delete {kind} and Files", _frees_keeping(report))
+        )
+        everything = shown.shared_too and shown.shared_too.files
+        if everything:
+            offered.append(
+                (
+                    "shared",
+                    "Delete Shared Files Too",
+                    _frees_breaking(everything),
+                )
+            )
+        return offered
+
+    def lines(self) -> Sequence[tuple[str, Colour]]:
+        """What is not part of it, what stays, and what stands in the way."""
+        palette, change = self.stage.palette, self.change
+        said: list[tuple[str, Colour]] = []
+        shown = change.shown
+        if shown is not None:
+            plan = shown.torrents_only
+            if not plan.changes:
+                said.append(("Nothing to delete.", palette.text))
+            said.extend((line, palette.soft) for line in left_out(plan))
+            report = shown.with_files.files
+            assert report is not None
+            said.extend((line, palette.warning) for line in _kept_lines(report))
+        elif change.reading:
+            said.append(("Reading the library…", palette.soft))
+        if self.target.hidden:
+            hidden = f"{counted(self.target.hidden)} of them not shown here."
+            said.append((hidden, palette.warning))
+        if change.sending:
+            said.append(("Sending…", palette.soft))
+        for trouble in (change.unread, change.failure):
+            if trouble:
+                said.append((trouble, palette.error))
+        return said
+
+    # -- the image -----------------------------------------------------------
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        palette, inner = frame.palette, width - 4
+        torrents = self.target.torrents
+        question = f"Delete {self.target.named}?"
+        if len(torrents) > 1:
+            question = f"Delete {counted(len(torrents))} torrents?"
+        y = self.title(frame, x, y, width, clipped(question, width - 6))
+        said = "You can't undo this. Hardlinks are not detected."
+        frame.write_centred(x, y, width, said, palette.soft)
+        y += 2
+        if len(torrents) > 1:
+            y = self._draw_names(frame, x + 2, y, inner)
+        offered = self.choices()
+        if offered:
+            y = self._draw_choices(frame, x + 2, y, inner, offered)
+        lines = self.lines()
+        for text, ink in lines:
+            for line in wrap(text, width - 10, max_lines=4, placeholder="…"):
+                frame.write(x + 5, y, line, ink)
+                y += 1
+        y += 1 if lines else 0
+        return self._draw_cancel(frame, x + 2, y, inner)
+
+    def _draw_names(self, frame: Frame, x: int, y: int, width: int) -> int:
+        torrents = self.target.torrents
+        shown, more = torrents[:_NAMES], len(torrents) - _NAMES
+        rows = len(shown) + (more > 0)
+        draw_box(frame, x, y, width, rows, frame.palette.line)
+        for row, torrent in enumerate(shown, start=y + 1):
+            size = format_bytes(torrent.size)
+            name = clipped(visible(torrent.name), width - len(size) - 8)
+            frame.write(x + 3, row, name, frame.palette.soft)
+            frame.write_right(x + width - 3, row, size, frame.palette.soft)
+        if more > 0:
+            said = f"and {counted(more)} more"
+            frame.write(x + 3, y + rows, said, frame.palette.soft)
+        return y + rows + 2
+
+    def _draw_choices(
+        self,
+        frame: Frame,
+        x: int,
+        y: int,
+        width: int,
+        offered: Sequence[tuple[DeleteChoice, str, str]],
+    ) -> int:
+        palette = frame.palette
+        rows = 3 * len(offered) - 1
+        draw_box(frame, x, y, width, rows, palette.line)
+        row = y + 1
+        for number, (choice, label, note) in enumerate(offered):
+            if number:
+                rule = "─" * (width - 4)
+                frame.write(x + 2, row, rule, palette.line)
+                row += 1
+            if self.cursor == choice:
+                for line in (row, row + 1):
+                    highlight(frame, x + 1, line, width - 2)
+            ink = palette.text if choice == "torrents" else palette.error
+            frame.write_centred(x, row, width, label, ink, bold=True)
+            said = clipped(note, width - 4)
+            frame.write_centred(x, row + 1, width, said, palette.soft)
+            press = partial(self._press, choice)
+            self.zones.append(Zone(x, row, x + width, row + 2, press))
+            row += 2
+        return y + rows + 2
+
+    def _draw_cancel(self, frame: Frame, x: int, y: int, width: int) -> int:
+        palette = frame.palette
+        draw_box(frame, x, y, width, 1, palette.line)
+        if self.cursor == "cancel":
+            highlight(frame, x + 1, y + 1, width - 2)
+        label = "Close" if self.change.sending else "Cancel"
+        frame.write_centred(x, y + 1, width, label, bold=True)
+        self.zones.append(Zone(x, y, x + width, y + 3, self.stage.close))
+        return y + 3
+
+    # -- keys and pointer ----------------------------------------------------
+
+    def _press(self, choice: DeleteChoice) -> None:
+        """Send it. What is shown next is chosen anew."""
+        if not self.change.sending:
+            self.cursor = None
+            self.change.send(choice)
+
+    def hints(self) -> Sequence[Hint | None]:
+        if self.change.sending:
+            return (Hint("esc", "Close"),)
+        enter = []
+        if self.cursor == "cancel":
+            enter = [Hint("enter", "Cancel")]
+        elif self.cursor is not None and self.change.ready:
+            enter = [Hint("enter", "Confirm")]
+        return (Hint("↑↓", "Choose"), *enter, Hint("esc", "Cancel"))
+
+    def press_key(self, key: str) -> bool:
+        """Every key stays here: nothing typed may quit."""
+        if key == "escape" or (key == "enter" and self.cursor == "cancel"):
+            self.stage.close()
+        elif self.change.sending:
+            pass
+        elif key == "enter":
+            if self.cursor is not None and self.cursor != "cancel":
+                self._press(self.cursor)
+        elif key in ("up", "down", "tab", "shift+tab"):
+            self._move(1 if key in ("down", "tab") else -1)
+        return True
+
+    def _move(self, step: int) -> None:
+        order: list[DeleteChoice | Literal["cancel"]] = [
+            choice for choice, _, _ in self.choices()
+        ]
+        order.append("cancel")
+        if self.cursor in order:
+            here = order.index(self.cursor) + step
+        else:
+            here = 0 if step > 0 else -1
+        self.cursor = order[here % len(order)]

@@ -713,7 +713,10 @@ class SpacePage(Page):
         tile = block.tile
         menu = torrent_menu(
             self.stage,
-            Target(torrents),
+            Target(
+                torrents,
+                forget=self.stage.controller.clear_selection_for,
+            ),
             at=lambda: (tile.x + 2, tile.y + 1),
         )
         self.stage.show(menu)
