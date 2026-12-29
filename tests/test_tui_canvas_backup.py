@@ -921,6 +921,31 @@ def test_a_lost_instance_is_said_and_nothing_is_sent(
     assert _writes(client) == []
 
 
+def test_a_failed_preview_is_read_again(home_folder: Path) -> None:
+    both = _Instances()
+    client = both.clients["attic"]
+    read = client.torrents_info
+
+    def lost_once(*args: Any, **kwargs: Any) -> Any:
+        client.torrents_info = read  # type: ignore[method-assign]
+        raise qbittorrentapi.APIConnectionError("gone")
+
+    client.torrents_info = lost_once  # type: ignore[method-assign]
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+    screen(both.shell)
+    assert "enter Try Again" in _last(both.shell)
+
+    both.shell.press_key("enter")
+    wait(both.shell, 0.1)
+
+    assert _value(both.shell, "Tags Added") == "1"
+    assert "enter Try Again" not in _last(both.shell)
+    assert _writes(client) == []
+
+
 @pytest.mark.parametrize(
     "held",
     [
