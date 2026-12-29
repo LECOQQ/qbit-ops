@@ -23,6 +23,7 @@ from textual.timer import Timer
 from textual.worker import Worker, WorkerState
 
 from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
+from qbit_core.features.status import StatusSnapshot
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
 from qbit_ops.app_services import (
@@ -190,6 +191,8 @@ class CanvasApp(SafeTraceApp):
         ] = {}
         #: What the page asks about now: a read for anything else stops.
         self._freed_aim: tuple[str, ...] = ()
+        #: The refresh each estimate of the whole library was asked at.
+        self._estimated: dict[TuiController, StatusSnapshot | None] = {}
         self._work_done: Callable[[Any, Exception | None], None] | None = None
         self._leaving = False
 
@@ -243,6 +246,7 @@ class CanvasApp(SafeTraceApp):
         self._retime(self._refresh_interval)
         self.set_interval(SAMPLE_SECONDS, self._sample_rates)
         self.set_interval(MOVING, self._read_freed)
+        self.set_interval(MOVING, self._read_estimate)
         self._start("instances", describe_instances, None)
         self._refresh_library()
 
@@ -520,6 +524,7 @@ class CanvasApp(SafeTraceApp):
             "rates": self._apply_rates,
             "record": self._apply_recorded,
             "freed": self._apply_freed,
+            "estimate": self._apply_estimate,
             "work": self._end_work,
             "detail": self._end_read,
         }.get(name)
@@ -792,6 +797,43 @@ class CanvasApp(SafeTraceApp):
         elif asked is not None and asked[0] == freed[0]:
             self._freed_asked[controller] = (asked[0], asked[1], rests_on)
         controller.apply_freed(freed)
+
+    def _read_estimate(self) -> None:
+        """What a delete of each torrent would free, once per refresh while
+        the page shows it, and dropped once it does not."""
+        controller = self.controller
+        if not self.shell.page.wants_estimate():
+            if self._estimated.pop(controller, None) is not None:
+                controller.forget_estimate()
+            return
+        status = controller.state.status
+        if (
+            controller.state.connection is not ConnectionState.CONNECTED
+            or not controller.may_read_data()
+            or self._estimated.get(controller) is status
+        ):
+            return
+
+        def wanted() -> bool:
+            return not self._leaving and controller is self.controller
+
+        read = partial(controller.collect_estimate, wanted)
+        if self._start("estimate", read, controller):
+            self._estimated[controller] = status
+
+    def _apply_estimate(
+        self,
+        controller: TuiController,
+        estimate: Any,
+        error: Exception | None,
+    ) -> None:
+        if error is not None:
+            controller.apply_read_failure("estimate", error)
+            return
+        if estimate is None:
+            # Given up before it was read: asked again at once.
+            self._estimated.pop(controller, None)
+        controller.apply_estimate(estimate)
 
     def _read_peers(self) -> None:
         """Once per refresh, and only if the page on screen shows them."""

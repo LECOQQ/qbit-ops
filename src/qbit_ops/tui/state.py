@@ -63,7 +63,10 @@ from qbit_core.features.peers import (
 )
 from qbit_core.features.shared_files import (
     DeleteFilesReport,
+    FileLists,
+    FreedEstimate,
     SharedFiles,
+    estimate_freed_bytes_lent,
     judge_delete_files,
     judge_delete_files_lent,
     judgement_basis,
@@ -798,6 +801,8 @@ class TuiState:
     space: Reading[SpaceUsage] = Reading()
     """The library by save path and category."""
     free_space: Reading[tuple[DiskFreeSpace, ...]] = Reading()
+    estimate: Reading[FreedEstimate] = Reading()
+    """What a delete of each torrent alone would free, while a page asks."""
     freed: Reading[tuple[tuple[str, ...], DeleteFilesReport]] = Reading()
     """What the delete last looked at would free, and of which torrents."""
     freed_failed: tuple[str, ...] = ()
@@ -1168,6 +1173,8 @@ class TuiController:
         self._remote_in_flight = 0
         self._max_concurrent_remote = 0
         self._raw_torrents: list[Any] = []
+        # The file lists read for `state.estimate`, replaced with it.
+        self._file_lists: FileLists = {}
         self._snapshots: tuple[TorrentSnapshot, ...] = ()
         self._detail_request_id = 0
         self._refresh_cache = TuiRefreshCache()
@@ -1244,6 +1251,7 @@ class TuiController:
         self.state.space = Reading()
         self.state.free_space = Reading()
         self.state.freed = Reading()
+        self.forget_estimate()
         self.state.load = None
         self.state.queue = None
         self._recorder = None
@@ -1886,6 +1894,36 @@ class TuiController:
         """The failure is about `hashes` alone: others are still to be read."""
         self.apply_read_failure("freed", error)
         self.state.freed_failed = hashes
+
+    def collect_estimate(
+        self, still_wanted: Callable[[], bool] = lambda: True
+    ) -> FreedEstimate | None:
+        """What a delete of each torrent on screen would free. Reads each
+        file list once, and deletes nothing. `None` once `still_wanted` says
+        no."""
+
+        def wanted() -> bool:
+            return self.may_read_data() and still_wanted()
+
+        if not wanted():
+            return None
+        try:
+            estimate = estimate_freed_bytes_lent(
+                partial(self._remote_operation, wanted),
+                self._raw_torrents,
+                self._file_lists,
+            )
+        except _AbandonedReadError:
+            return None
+        return estimate if wanted() else None
+
+    def apply_estimate(self, estimate: FreedEstimate | None) -> None:
+        if estimate is not None:
+            self.state.estimate = Reading(estimate)
+
+    def forget_estimate(self) -> None:
+        self.state.estimate = Reading()
+        self._file_lists = {}
 
     def collect_changes(self) -> ChangesRead | None:
         """The undo journal of this instance: no API call."""

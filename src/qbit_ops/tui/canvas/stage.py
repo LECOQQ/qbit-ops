@@ -208,6 +208,10 @@ class Page:
         """The torrents whose delete the page sizes up, none for most."""
         return ()
 
+    def wants_estimate(self) -> bool:
+        """Whether the page shows what a delete of each torrent would free."""
+        return False
+
     def open_on(self, key: str) -> None:
         """The tab opens to show the line `key`."""
 

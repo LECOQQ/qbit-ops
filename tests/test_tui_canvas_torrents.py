@@ -247,8 +247,7 @@ def test_nothing_is_said_of_a_library_nobody_read() -> None:
 def test_every_order_of_the_command_line_is_there() -> None:
     fields = {order.field for order in ORDERS}
 
-    # What deleting would free is read from the files, not from the list.
-    assert fields == {"activity", *TorrentSortField} - {"freed"}
+    assert fields == {"activity", *TorrentSortField}
 
 
 @pytest.mark.parametrize("order", ORDERS, ids=lambda order: order.field)
@@ -396,6 +395,89 @@ def test_a_measure_without_a_column_shows_while_it_sorts(shell: Shell) -> None:
     assert order.label in lines[4]
     assert "days ago" in lines[5]
     assert _listed(shell)[:4] == [2, 3, 7, 1]
+
+
+_FREED = next(order for order in ORDERS if order.field == "freed")
+
+
+@pytest.fixture
+def holding() -> FakeQbitClient:
+    """Two torrents on one file, one with nothing yet, one of unknown size
+    and one which did not fetch every file."""
+    held = (
+        ("one", {"completed": 5_000}),
+        ("pair", {"completed": 9_000}),
+        ("pair", {"completed": 9_000}),
+        ("four", {"completed": 0}),
+        ("five", {}),
+        ("six", {"completed": 2_000, "size": 2_000, "total_size": 4_000}),
+    )
+    torrents = [
+        torrent(n, save_path="/data", content_path=f"/data/{path}", **fields)
+        for n, (path, fields) in enumerate(held, 1)
+    ]
+    client = library_client(torrents=torrents)
+    client.files_by_hash = {one["hash"]: ["a.bin"] for one in torrents}
+    return client
+
+
+def _by_space_freed(client: FakeQbitClient) -> Shell:
+    shell = shell_on(client)
+    shell.press_key("2")
+    _page(shell).sort_by(_FREED)
+    return shell
+
+
+def _read_estimate(shell: Shell) -> None:
+    controller = shell.stage.controller
+    controller.apply_estimate(controller.collect_estimate())
+    wait(shell, 0.1)
+
+
+def _measures(shell: Shell) -> dict[int, tuple[str, object]]:
+    """What each torrent on screen says in the place of its waves, and the
+    ink it starts with."""
+    rows = shell.draw(120, 36).rows
+    said = {}
+    for y, line in enumerate(screen(shell).split("\n")[:27]):
+        number = re.search(r"example-(\d+)\.iso", line[:40])
+        if number:
+            words = line[77:96].strip()
+            said[int(number[1])] = (words, rows[y][77].ink)
+    return said
+
+
+def test_the_list_sorts_by_the_space_a_delete_would_free(
+    holding: FakeQbitClient,
+) -> None:
+    shell = _by_space_freed(holding)
+    _read_estimate(shell)
+    soft, faint = shell.stage.palette.soft, shell.stage.palette.faint
+    shell.press_key("down")
+    shell.press_key("down")
+
+    assert _listed(shell) == [1, 6, 2, 3, 4, 5]
+    # Words step back, but on the line of the cursor.
+    assert _measures(shell) == {
+        1: ("4.9 KiB", soft),
+        6: ("≥ 2.0 KiB", soft),
+        2: ("nothing, shared", soft),
+        3: ("nothing, shared", faint),
+        4: ("0 B", soft),
+        5: ("unknown", faint),
+    }
+    _page(shell).sort_by(_FREED, reverse=True)
+    assert _listed(shell) == [2, 3, 4, 6, 1, 5]
+
+
+def test_a_space_not_read_yet_is_not_said_to_be_nothing(
+    holding: FakeQbitClient,
+) -> None:
+    shell = _by_space_freed(holding)
+
+    assert _listed(shell) == [1, 2, 3, 4, 5, 6]
+    said = {words for words, _ink in _measures(shell).values()}
+    assert said == {"not read yet"}
 
 
 # -- search ------------------------------------------------------------------
