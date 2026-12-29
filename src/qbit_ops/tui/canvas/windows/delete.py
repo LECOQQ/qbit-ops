@@ -251,7 +251,7 @@ class DeleteWindow(Window):
         y = self.title(frame, x, y, width, clipped(question, width - 6))
         said = "You can't undo this. Hardlinks are not detected."
         frame.write_centred(x, y, width, said, palette.soft)
-        y += 2
+        y += 1
         if len(torrents) > 1:
             y = self._draw_names(frame, x + 2, y, inner)
         offered = self.choices()
