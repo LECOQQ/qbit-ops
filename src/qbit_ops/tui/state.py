@@ -13,6 +13,7 @@ makes `"delete"` inexpressible at runtime, since the import scan in
 
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 from collections import deque
@@ -893,6 +894,11 @@ class _AbandonedReadError(Exception):
     """A queued read nobody waits for any more: nothing was sent."""
 
 
+# One count for the process, so that no two controllers share a client's
+# identity: a plan read by one is never taken by another.
+_CLIENT_IDENTITIES = itertools.count(1)
+
+
 class TuiController:
     """Own `TuiState` and every state-mutating operation the TUI needs.
 
@@ -931,7 +937,7 @@ class TuiController:
         # an earlier one left behind is ignored when read.
         self._client_generation = 0
         self._refusal_generation = 0
-        # One more for each client built, under `_client_lock`: two
+        # A new one for each client built, under `_client_lock`: two
         # instances can share a host label and a connection generation.
         self._client_identity = 0
         # The client that read the listing on screen.
@@ -1168,7 +1174,7 @@ class TuiController:
                     self._refusal_generation = generation
                     raise
                 self._client, self._client_generation = client, generation
-                self._client_identity += 1
+                self._client_identity = next(_CLIENT_IDENTITIES)
             return client
 
     # -- periodic refresh -------------------------------------------------
