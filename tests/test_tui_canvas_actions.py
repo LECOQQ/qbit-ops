@@ -821,6 +821,22 @@ def test_only_the_limit_changed_is_sent(
     assert client.download_limits == ([([_hash(1)], down)] if down else [])
 
 
+@pytest.mark.parametrize(
+    ("limit", "written"),
+    [(1024**2, "1 MiB/s"), (1536 * 1024, "1.5 MiB/s")],
+)
+def test_a_round_limit_is_written_without_decimals(
+    limit: int, written: str
+) -> None:
+    client = library_client(
+        torrents=[torrent(1, up_limit=limit, state="uploading")]
+    )
+
+    shell = _opened(client, "l", 1)
+
+    assert f"‹ {written} ›" in screen(shell)
+
+
 def test_limits_that_differ_are_left_alone_until_changed() -> None:
     client = _labelled()
     shell = _opened(client, "l", 1, 2)
