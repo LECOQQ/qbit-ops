@@ -111,14 +111,12 @@ class Shell:
             SpacePage(self.stage),
             HistoryPage(self.stage),
         )
-        opened = [page for page in self.pages if page.delivered]
-        self.stage.openable = tuple(page.title for page in opened)
-        #: A page asked for and not drawn here yet leaves the first one.
+        self.stage.openable = tuple(page.title for page in self.pages)
         self.current = next(
             (
-                self.pages.index(page)
-                for page in opened
-                if page.title.lower() == kept.open_on
+                number
+                for number, title in enumerate(self.stage.openable)
+                if title.lower() == kept.open_on
             ),
             0,
         )

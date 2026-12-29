@@ -126,8 +126,6 @@ class Page:
     keys: ClassVar[Sequence[tuple[str, str] | None]] = ()
     #: Whether it shows the peers, which cost one call per torrent.
     shows_peers: ClassVar[bool] = False
-    #: `False` for a tab drawn by the current TUI only.
-    delivered: ClassVar[bool] = True
     #: While true, every key is a character for the page.
     typing: bool = False
     #: Whether it is the tab on screen.
