@@ -22,7 +22,6 @@ import re
 import shutil
 import subprocess
 import threading
-import time
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -652,10 +651,11 @@ def test_tracker_completion_never_probes_even_on_an_empty_cache(
 ) -> None:
     calls = configure_qbit_backend(config=make_config(host=HOST))
 
-    started = time.perf_counter()
     result = _complete("qbit-ops torrents list --tracker ", 4)
-    elapsed = time.perf_counter() - started
 
     assert result == []
     assert calls == []
-    assert elapsed < 0.1
+    # A probe leaves a witness, even one still running when the Tab ends.
+    entry = read_instance_vocabulary(HOST)
+    assert not entry.cold_start_probe_failed
+    assert not entry.cold_start_probe_succeeded

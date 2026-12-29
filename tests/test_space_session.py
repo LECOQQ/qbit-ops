@@ -27,10 +27,9 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import status as status_module
 
 _KEY = "UNMISTAKABLE-SESSION-KEY"
-# Longer than the timeout given to a request when the server stays silent.
-_SILENCE = 0.6
+# The timeout of a request the server stays silent on, until the test ends.
 _TIMEOUT = 0.2
-# Otherwise an answer that a busy machine delays must not read as none.
+# Any other one: an answer a busy machine delays must not read as none.
 _PATIENCE = 30.0
 
 _DEFAULT = "/data"
@@ -95,6 +94,16 @@ class _Server(ThreadingHTTPServer):
         # Requests refused for carrying no valid session or key.
         self.rebuffed: list[str] = []
         self.paths_asked: list[str] = []
+        # Set when the test ends: a silent answer is given up then.
+        self.over = threading.Event()
+
+
+def _target(url: str, form: str) -> str:
+    """What a request is about: its endpoint, or the path it asks of."""
+    endpoint = url.partition("/api/v2/")[2].partition("?")[0]
+    if endpoint == "app/getFreeSpaceAtPath":
+        return parse_qs(form)["path"][0]
+    return endpoint
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -133,9 +142,7 @@ class _Handler(BaseHTTPRequestHandler):
             server.session = f"session-{server.logins}"
             self._reply(200, "Ok.", server.session)
             return
-        target = endpoint
-        if endpoint == "app/getFreeSpaceAtPath":
-            target = parse_qs(form)["path"][0]
+        target = _target(self.path, form)
         if target in server.expiring:
             server.expiring.discard(target)
             server.session = None
@@ -157,7 +164,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if failure == "slow":
             # Not `time.sleep`, which a watch test replaces.
-            threading.Event().wait(_SILENCE)
+            self.server.over.wait(_PATIENCE)
         self.close_connection = True
 
     def _allowed(self) -> bool:
@@ -204,15 +211,24 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Server]:
     monkeypatch.delenv("QBIT_API_KEY", raising=False)
     create = error_boundary.create_qbit_client
 
-    def create_timed(*args: Any, **kwargs: Any) -> Any:
-        slow = "slow" in fake.failing.values()
-        kwargs["request_timeout"] = _TIMEOUT if slow else _PATIENCE
+    def create_patient(*args: Any, **kwargs: Any) -> Any:
+        kwargs["request_timeout"] = _PATIENCE
         return create(*args, **kwargs)
 
-    monkeypatch.setattr(error_boundary, "create_qbit_client", create_timed)
+    send = requests.Session.send
+
+    def send_timed(session: Any, request: Any, **kwargs: Any) -> Any:
+        about = _target(request.url, request.body or "")
+        if fake.failing.get(about) == "slow":
+            kwargs["timeout"] = _TIMEOUT
+        return send(session, request, **kwargs)
+
+    monkeypatch.setattr(error_boundary, "create_qbit_client", create_patient)
+    monkeypatch.setattr(requests.Session, "send", send_timed)
     try:
         yield fake
     finally:
+        fake.over.set()
         fake.shutdown()
         fake.server_close()
 
