@@ -1597,8 +1597,10 @@ def _bulk_action_skip_reason(
         # Only the directions actually asked for count: a `--down`-only
         # throttle must not be skipped because the untouched upload
         # limit happens to differ.
+        # A limit read below zero is no limit, as zero is.
         if all(
-            target is None or target == current for target, current in requested
+            target is None or target == max(0, current)
+            for target, current in requested
         ):
             return "already_at_limit"
 
