@@ -10,7 +10,7 @@ from typing import ClassVar, NamedTuple
 
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, stepped
-from qbit_ops.tui.canvas.frame import Cell, Frame, clipped
+from qbit_ops.tui.canvas.frame import Cell, Frame, clipped, width_of, wrapped
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure
 
@@ -19,17 +19,20 @@ _BUTTON_WIDTH = 18
 
 class Arming:
     """A confirmation stays off until what it confirms has been on screen,
-    unchanged, for `after` seconds. Every key or click before then starts the
-    wait over, so a held key or a double click never gets through."""
+    whole and unchanged, for `after` seconds. Every key or click before then
+    starts the wait over, so a held key or a double click never gets
+    through."""
 
     def __init__(self, stage: Stage, after: float) -> None:
         self._stage, self._after = stage, after
         #: What is on screen, and since when.
         self._seen: tuple[object, float] | None = None
+        #: Whether all of the window fits on screen.
+        self.whole = True
 
     def drawn(self, said: object) -> None:
         """`said` is on screen. None while there is nothing to confirm."""
-        if said is None:
+        if said is None or not self.whole:
             self.reset()
         elif self._seen is None or self._seen[0] != said:
             self._seen = (said, self._stage.now)
@@ -135,6 +138,9 @@ class Window:
         self.zones.clear()
         self.step_back(frame, top)
         x, y = self.place(frame, width, height)
+        if self.arming is not None:
+            # The footer has the last two lines.
+            self.arming.whole = y + height < frame.height - 2
         draw_box(frame, x, y - 1, width, height, frame.palette.border)
         self.body(frame, x, y, width)
 
@@ -224,6 +230,45 @@ class Balance(NamedTuple):
 
 
 type Row = Value | Share | Balance
+
+
+def capped(text: str, width: int, lines: int) -> list[str]:
+    """`text` in `lines` rows of `width` cells at most, an ellipsis saying it
+    was cut."""
+    # What takes no cell is not drawn, and must not part one blank from
+    # the next.
+    rows = wrapped(
+        "".join(c for c in text if c.isspace() or width_of(c)), width
+    )
+    if len(rows) <= lines:
+        return rows
+    rest = " ".join(rows[lines - 1 :])
+    return [*rows[: lines - 1], f"{wrapped(rest, width - 1)[0]}…"]
+
+
+def fitting(
+    notes: Sequence[tuple[str, Colour]],
+    width: int,
+    most: int,
+    room: int,
+    rest: Colour,
+) -> list[tuple[str, Colour]]:
+    """The rows of `notes`, `most` for each at most. In `room` rows only, the
+    first notes are kept whole and a last row counts the others."""
+    blocks = [
+        [(row, ink) for row in capped(text, width, most)] for text, ink in notes
+    ]
+    every = [line for block in blocks for line in block]
+    if len(every) <= room:
+        return every
+    kept: list[tuple[str, Colour]] = []
+    left = len(blocks)
+    for block in blocks:
+        if len(kept) + len(block) >= room:
+            break
+        kept += block
+        left -= 1
+    return [*kept, (f"… and {left} more", rest)]
 
 
 def draw_box(
