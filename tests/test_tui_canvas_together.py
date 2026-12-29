@@ -505,6 +505,49 @@ def test_a_day_without_a_record_is_not_a_day_of_nothing() -> None:
     assert re.search(r"Received Today +– ", said)
 
 
+def _partly_known() -> _Together:
+    """`attic` gives neither its free space, a size nor what it wasted."""
+    return _Together(
+        home=library_client(
+            torrents=[torrent(1, size=2**30, total_wasted=1024)]
+        ),
+        attic=library_client(
+            free_space=-1,
+            torrents=[torrent(7, size=-1)],
+        ),
+    )
+
+
+def test_a_sum_says_it_is_short_of_an_unknown_value() -> None:
+    both = _partly_known()
+
+    said = both.press("o", "o")
+
+    assert re.search(r"Free Space +≥ 931\.3 GiB", said)
+    assert re.search(r"Size +≥ 1\.0 GiB", said)
+    assert re.search(r"Wasted +≥ 1\.0 KiB", said)
+
+
+def test_statistics_say_wasted_is_short_of_an_unknown_value() -> None:
+    both = _partly_known()
+
+    said = both.press("i")
+
+    assert re.search(r"Wasted +≥ 1\.0 KiB", said)
+
+
+def test_the_totals_in_all_are_short_of_an_instance_without_them() -> None:
+    both = _Together()
+    both.controllers["attic"].state.instance_stats = None
+
+    said = both.press("o", "o")
+
+    assert re.search(r"Sent in All +≥ 2\.7 TiB", said)
+    assert re.search(r"Received in All +≥ 931\.3 GiB", said)
+    assert re.search(r"Free Space +≥ 931\.3 GiB", said)
+    assert re.search(r"Peers +≥ ", said)
+
+
 def test_nothing_of_one_instance_is_done_on_the_row_of_all() -> None:
     both = _Together()
     both.press("o", "o")
@@ -2201,9 +2244,7 @@ def _tagging(client: FakeQbitClient, name: str, writes: _Writes) -> None:
             call(torrent_hashes=torrent_hashes, tags=tags)
             writes.append((name, kind))
             for each in client.torrents:
-                held = {
-                    tag.strip() for tag in each["tags"].split(",") if tag
-                }
+                held = {tag.strip() for tag in each["tags"].split(",") if tag}
                 held = held | set(tags) if kind == "add" else held - set(tags)
                 each["tags"] = ", ".join(sorted(held))
 

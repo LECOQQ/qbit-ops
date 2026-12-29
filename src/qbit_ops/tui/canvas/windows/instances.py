@@ -3,7 +3,7 @@ that manages them."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from typing import NamedTuple
@@ -670,19 +670,31 @@ def _held(
         for torrent in library
         if not (torrent.is_paused or torrent.has_error)
     ]
-    stats = [s.instance_stats for s in states if s.instance_stats]
-    free = [each.free_space_bytes for each in stats]
-    room = [space for space in free if space is not None]
-    size = sum(max(0, torrent.size) for torrent in library)
-    peers = sum(each.connected_peers for each in stats)
+    stats = [s.instance_stats for s in states]
+    free = [None if each is None else each.free_space_bytes for each in stats]
+    sizes = [t.size if t.size >= 0 else None for t in library]
+    peers = [None if each is None else each.connected_peers for each in stats]
     return [
         Value("Torrents", counted(len(library))),
         Value("Downloading", counted(done.count(False))),
         Value("Seeding", counted(done.count(True))),
-        Value("Size", format_bytes(size)),
-        Value("Free Space", format_bytes(sum(room)) if room else _NOTHING),
-        Value("Peers", counted(peers) if stats else _NOTHING),
+        Value("Size", _total(sizes) if sizes else format_bytes(0)),
+        Value("Free Space", _total(free)),
+        Value("Peers", _total(peers, counted)),
     ]
+
+
+def _total(
+    values: Iterable[int | None], written: Callable[[int], str] = format_bytes
+) -> str:
+    """The sum of the known values, `≥` when one is not known: an unknown one
+    is not one of nothing."""
+    each = list(values)
+    known = [value for value in each if value is not None]
+    if not known:
+        return _NOTHING
+    said = written(sum(known))
+    return said if len(known) == len(each) else f"≥ {said}"
 
 
 def _moved(
@@ -691,7 +703,7 @@ def _moved(
     states: Sequence[TuiState],
     heard: int,
 ) -> list[Value]:
-    stats = [s.instance_stats for s in states if s.instance_stats]
+    stats = [s.instance_stats for s in states]
     # From the history each recorded: a file which cannot be read is a day
     # without a record, one not read yet is missing.
     histories = [
@@ -700,25 +712,30 @@ def _moved(
         if state.history.value is not None or state.history.failure is not None
     ]
     today = today_together(histories, heard - len(histories), local_today())
-    all_sent = sum(each.all_time_uploaded_bytes for each in stats)
-    all_received = sum(each.all_time_downloaded_bytes for each in stats)
+    sent = [
+        None if each is None else each.all_time_uploaded_bytes for each in stats
+    ]
+    received = [
+        None if each is None else each.all_time_downloaded_bytes
+        for each in stats
+    ]
+    all_sent = sum(value or 0 for value in sent)
+    all_received = sum(value or 0 for value in received)
     up, down = frame.palette.upload[1], frame.palette.download[1]
     rows = [
-        Value(label, _NOTHING if amount is None else format_bytes(amount), ink)
+        Value(label, amount, ink)
         for label, amount, ink in (
-            ("Sent Today", today.sent, up),
-            ("Received Today", today.received, down),
-            ("Sent in All", all_sent if stats else None, up),
-            ("Received in All", all_received if stats else None, down),
+            ("Sent Today", _total([today.sent]), up),
+            ("Received Today", _total([today.received]), down),
+            ("Sent in All", _total(sent), up),
+            ("Received in All", _total(received), down),
         )
     ]
     ratio = f"{all_sent / all_received:.2f}" if all_received else "none"
-    known = [t.wasted for t in library if t.wasted is not None]
-    wasted = format_bytes(sum(known)) if known else _NOTHING
     return [
         *rows,
-        Value("Ratio", ratio if stats else _NOTHING),
-        Value("Wasted", wasted),
+        Value("Ratio", ratio if any(stats) else _NOTHING),
+        Value("Wasted", _total(t.wasted for t in library)),
     ]
 
 
