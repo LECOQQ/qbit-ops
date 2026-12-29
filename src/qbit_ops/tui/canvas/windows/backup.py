@@ -159,8 +159,10 @@ class BackUpWindow(SheetWindow):
             return
         if summary is None:
             return
-        # The notice is one line: the file's name must stay on it.
-        where = tail_of(visible(self._full(typed)), _NOTICE_PATH)
+        # A file name may hold a key. The notice is one line: the file's
+        # name must stay on it.
+        safe = sanitize_tracker_text(self._full(typed))
+        where = tail_of(visible(safe), _NOTICE_PATH)
         if summary["rss_rules"] is None:
             self.stage.warn(
                 f"Backed up {name} to {where} without its RSS rules: "
