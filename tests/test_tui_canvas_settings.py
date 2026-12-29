@@ -622,6 +622,34 @@ def test_the_theme_kept_by_done_is_saved() -> None:
     assert load_tui_preferences() == TuiPreferences(theme=tried)
 
 
+def test_ctrl_r_undoes_no_setting() -> None:
+    shell, retimed, _ = _listening_shell()
+    # Another theme, first page and refresh.
+    _press(shell, ", right down down right down right enter")
+    theme = shell.stage.palette.name
+
+    for number in range(1, len(shell.pages) + 1):
+        _press(shell, f"{number} ctrl+r")
+        assert shell.current == number - 1
+
+    assert load_tui_preferences() == TuiPreferences(
+        theme=theme, open_on="torrents", refresh_seconds=10
+    )
+    assert (shell.stage.palette.name, shell.stage.interval) == (theme, 10.0)
+    assert retimed == [10.0]
+
+
+def test_ctrl_r_leaves_the_open_settings_as_they_are() -> None:
+    shell, _, _ = _listening_shell()
+    _press(shell, f", right {_TO_REFRESH} right")
+    before = screen(shell)
+
+    shell.press_key("ctrl+r")
+
+    assert screen(shell) == before
+    assert isinstance(shell.stage.window, SettingsWindow)
+
+
 @pytest.mark.parametrize("moves", [True, False], ids=["moving", "still"])
 def test_motion_holds_the_page_on_screen_still_at_once(moves: bool) -> None:
     shell, _, _ = _listening_shell()
