@@ -612,6 +612,27 @@ def test_a_selection_of_another_folder_is_said_not_shown() -> None:
     assert "1 of them not shown here." in screen(shell)
 
 
+def test_a_torrent_tagged_keep_says_so_before_it_is_deleted() -> None:
+    client = library_client(
+        torrents=[_held(1, 8, tags="Keep, old"), _held(2, 4)]
+    )
+    shell = _space(client)
+
+    assert _fact(shell, "Tagged Keep") == "yes"
+
+    for number in (1, 2):
+        shell.stage.controller.toggle_selection(f"{number:040x}")
+    _sized(shell)
+
+    assert _fact(shell, "Tagged Keep") == "1"
+
+
+def test_a_torrent_without_the_tag_says_nothing_of_it() -> None:
+    shell = _space(library_client(torrents=[_held(1, 8, tags="keepsake")]))
+
+    assert "Tagged Keep" not in screen(shell)
+
+
 def test_tab_goes_round_the_folders() -> None:
     shell = _space(_client())
 

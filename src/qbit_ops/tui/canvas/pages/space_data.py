@@ -52,6 +52,8 @@ _LABEL_WIDTH = 24
 _PLAIN_WORD = 14
 #: The key of the block of the small ones: no hash holds a null.
 _REST = "\0"
+#: The tag of what is not to be deleted, in any case.
+_KEEP = "keep"
 
 
 # -- what a torrent is doing --------------------------------------------------
@@ -753,6 +755,14 @@ def card(
     if (held, unread) != (size, unknown):
         # Deleting cannot free the size of a torrent not fetched whole.
         facts.append(Fact("On Disk", measured(held, unread)))
+    tagged = sum(
+        any(tag.casefold() == _KEEP for tag in torrent.tags)
+        for torrent in torrents
+        if torrent.tags
+    )
+    if tagged:
+        said = "yes" if alone else counted(tagged)
+        facts.append(Fact("Tagged Keep", said, Tone.WARNING))
     kept = len(report.shared) if report is not None else 0
     if kept:
         said = "kept" if alone else f"{counted(kept)} kept"
