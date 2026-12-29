@@ -1018,6 +1018,9 @@ def _with_a_change(**fields: Any) -> tuple[LiveClient, Shell]:
 def _read(shell: Shell) -> None:
     """Leave the screen up long enough for a confirmation to light."""
     screen(shell)
+    # The delay counts from the next image.
+    wait(shell, 0.05)
+    screen(shell)
     wait(shell, 0.8)
 
 
