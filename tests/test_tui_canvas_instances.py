@@ -1768,6 +1768,61 @@ def test_an_erased_user_of_a_saved_connection_is_not_suggested_again(
     assert target.read_text() == before
 
 
+def test_a_user_of_spaces_is_refused_before_any_request(
+    target: Path, server: _FakeQbit
+) -> None:
+    shell, said = _welcome()
+    _type(shell, _address(server))
+    shell.press_key("down")
+    shell.press_key("down")
+    _type(shell, "  ")
+    shell.press_key("down")
+    _type(shell, PASSWORD)
+
+    shell.press_key("enter")
+
+    assert not said and not server.requests
+    assert not target.exists()
+
+
+def test_the_suggested_user_stays_written_while_a_key_signs_in(
+    target: Path,
+) -> None:
+    shell, _said = _welcome()
+    shell.press_key("down")
+    shell.press_key("right")
+    assert "API Key" in screen(shell)
+
+    column, row = _spot(shell, "admin")
+
+    frame = shell.draw(120, 36)
+    assert frame.rows[row][column].ink == frame.palette.faint
+
+
+@pytest.mark.parametrize("with_key", [False, True], ids=["password", "key"])
+@pytest.mark.parametrize("pressed", ["tab", "shift+tab"])
+def test_tab_walks_every_field_of_the_sheet_both_ways(
+    with_key: bool, pressed: str
+) -> None:
+    shell, _said = _sheet(names=("home",))
+    if with_key:
+        for key in ("down", "down", "right", "up", "up"):
+            shell.press_key(key)
+    window = shell.stage.window
+    assert isinstance(window, ConnectWindow)
+    signs = ["API Key"] if with_key else ["User", "Password"]
+    others = ["Name", "Sign In With", *signs]
+    if pressed == "shift+tab":
+        others.reverse()
+
+    walked = []
+    for _ in range(len(others) + 1):
+        shell.press_key(pressed)
+        walked.append(window.field.label)
+
+    assert walked == [*others, "Address"]
+
+
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
 def test_the_window_says_what_each_instance_gives(
     size: tuple[int, int],

@@ -714,6 +714,29 @@ def test_escape_leaves_the_menu_without_acting(shell: Shell) -> None:
     assert pressed == [] and shell.stage.window is None
 
 
+@pytest.mark.parametrize(
+    ("key", "walked"),
+    [
+        ("tab", ["Replace", "Remove", "Show"]),
+        ("shift+tab", ["Remove", "Replace", "Show"]),
+    ],
+)
+def test_tab_walks_the_menu_both_ways(
+    shell: Shell, key: str, walked: list[str]
+) -> None:
+    _menu(shell, [])
+    menu = shell.stage.window
+    assert isinstance(menu, Menu)
+
+    seen = []
+    for _ in walked:
+        shell.press_key(key)
+        assert menu.chosen is not None
+        seen.append(menu.chosen.label)
+
+    assert seen == walked
+
+
 # -- acting on a tracker -----------------------------------------------------
 
 NEW = "https://delta.example/announce"
