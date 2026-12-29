@@ -105,6 +105,104 @@ def _listed(said: str) -> str:
     return "\n".join(said.split("\n")[5:24])
 
 
+# -- the overview -------------------------------------------------------------
+
+
+def test_the_overview_sums_every_instance() -> None:
+    both = _Together()
+
+    said = screen(both.shell)
+
+    assert re.search(r"Seeding +4 of 7", said)
+    assert re.search(r"Sent +5\.5 TiB", said)
+    assert re.search(r"home +931\.3 GiB free", said)
+    assert re.search(r"attic +931\.3 GiB free", said)
+    adds = [
+        hint.off for hint in both.shell.page.hints() if hint and hint.key == "+"
+    ]
+    assert adds == [True]
+
+
+def test_each_instance_counts_what_it_shares_with_another() -> None:
+    both = _Together(home=library_client(), attic=library_client())
+    for controller in both.controllers.values():
+        controller.apply_peer_traffic(controller.collect_peer_traffic())
+    wait(both.shell, 6)
+
+    said = screen(both.shell)
+
+    assert re.search(r"Seeding +4 of 10", said)
+    assert "2 downloads stalled" in said
+    assert re.search(r"4 countries +8 peers", said)
+    assert said.count("example-1.iso") == 2
+    # The second arrival is the line of the second instance.
+    both.press("tab", "tab", "down", "enter")
+    cursor = both.torrents._listing.current
+    assert cursor == f"{1:040x}\0home"
+
+
+def test_the_overview_sums_the_rates_of_each_second() -> None:
+    both = _Together()
+    for controller in both.controllers.values():
+        controller.state.rate_history.record_transfer(
+            download=1024**2, upload=2 * 1024**2
+        )
+    # A second which one instance has not answered yet is not drawn.
+    ticks = {
+        name: each.open_rate_slot() for name, each in both.controllers.items()
+    }
+    both.controllers["attic"].state.rate_history.settle(
+        ticks["attic"], download=1024**3, upload=1024**3
+    )
+
+    said = screen(both.shell)
+
+    assert re.search(r"↑ +4\.0 MiB/s", said)
+    assert re.search(r"↓ +2\.0 MiB/s", said)
+
+
+def test_the_overview_leaves_out_a_silent_instance_and_says_so() -> None:
+    both = _Together()
+
+    _lose(both, "attic")
+    wait(both.shell, 0.2)
+    said = screen(both.shell)
+
+    assert "1 of 2 answering" in said
+    assert re.search(r"Seeding +2 of 5", said)
+    assert not re.search(r"attic +\S+ GiB free", said)
+
+
+def test_the_overview_names_the_instance_which_needs_someone() -> None:
+    both = _Together(
+        home=library_client(),
+        attic=library_client(connection_status="disconnected"),
+    )
+
+    said = screen(both.shell)
+
+    assert "qBittorrent is offline" in said
+    assert "on attic" in said
+
+
+def test_no_limit_is_switched_from_all_together() -> None:
+    both = _Together()
+
+    said = both.press("space")
+
+    assert "All Together only reads" in said
+    for client in both.clients.values():
+        assert not client.speed_limits_mode_writes
+
+
+def test_statistics_read_one_instance_at_a_time() -> None:
+    both = _Together()
+
+    said = both.press("i")
+
+    assert "Statistics show one instance at a time" in said
+
+
 # -- the menu and the window --------------------------------------------------
 
 
@@ -330,6 +428,24 @@ def test_one_instance_alone_keeps_its_categories() -> None:
     titles = said.split("\n")[4]
     assert "Category" in titles and "Instance" not in titles
     assert "+ Add" in said.split("\n")[-1]
+
+
+def test_one_instance_alone_is_shown_without_all_together() -> None:
+    alone = _Together(home=library_client())
+    alone.current = "home"
+
+    for keys in ((), ("o",), ("o",), ("escape",), ("i",), ("escape",), ("2",)):
+        said = alone.press(*keys)
+
+        assert "All Together" not in said
+        assert "answering" not in said and "one instance" not in said
+    alone.press("1")
+    adds = [
+        hint.off
+        for hint in alone.shell.page.hints()
+        if hint and hint.key == "+"
+    ]
+    assert adds == [False]
 
 
 def test_every_size_draws_together() -> None:

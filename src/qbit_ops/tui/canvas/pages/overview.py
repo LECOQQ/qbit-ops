@@ -5,15 +5,17 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
+from itertools import zip_longest
+from operator import is_
 from typing import NamedTuple
 
 from qbit_core.features.peers import PeerTraffic
-from qbit_core.features.status import StatusSnapshot
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_ops import __version__
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.atlas import load_atlas
 from qbit_ops.tui.canvas.camera import Camera
-from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, LOST, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, eased, mix
 from qbit_ops.tui.canvas.figures import (
     counted,
@@ -31,9 +33,12 @@ from qbit_ops.tui.canvas.pages.overview_data import (
     Attention,
     OverviewData,
     Severity,
+    Source,
     client_rows,
+    merged_traffic,
     rate_words,
     read_overview,
+    read_together,
     short_paths,
 )
 from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL, Page, Stage
@@ -129,9 +134,10 @@ class OverviewPage(Page):
         self._age = 0.0
         self._told_at: float | None = None
         self._chosen_at = 0.0
-        self._status: StatusSnapshot | None = None
-        self._trackers: object = None
-        self._free: object = None
+        #: What the data was last read from, and the peers last merged.
+        self._read: tuple[object, ...] = ()
+        self._peers: list[tuple[str, PeerTraffic]] = []
+        self._merged: PeerTraffic | None = None
         self._data = OverviewData()
         self._order: list[str] = []
         self._line: int | None = None
@@ -143,18 +149,8 @@ class OverviewPage(Page):
 
     def advance(self, dt: float) -> None:
         self._age += dt
-        state = self.stage.state
-        if state.status is not None and (
-            state.status is not self._status
-            or state.trackers is not self._trackers
-            or state.free_space is not self._free
-        ):
-            self._status, self._trackers = state.status, state.trackers
-            self._free = state.free_space
-            self._data = read_overview(state, self.stage.controller.library)
-            if self._told_at is None:
-                self._told_at = self._age
-        traffic = state.peer_traffic
+        self._read_again()
+        traffic = self._traffic()
         if not self.stage.peers_by_country:
             traffic = _NO_PEERS
         # Settings may stop or start what moves while the page is kept.
@@ -162,6 +158,89 @@ class OverviewPage(Page):
         self._flow.advance(dt, traffic)
         self._camera.advance(dt, self._flow.traffic())
         self._rank_countries()
+
+    def _read_again(self) -> None:
+        """Read the overview when something it shows has changed."""
+        found = together.members(self.stage)
+        if all(member.state.status is None for member in found):
+            return
+        read = tuple(
+            part
+            for member in found
+            for part in (
+                member.state.status,
+                member.state.trackers,
+                member.state.free_space,
+                member.state.connection,
+            )
+        )
+        if len(read) == len(self._read) and all(map(is_, read, self._read)):
+            return
+        self._read = read
+        if together.shown(self.stage):
+            sources = [
+                Source(each.name, each.state, each.controller.library)
+                for each in found
+            ]
+            said = together.answering(found)
+            self._data = read_together(sources, said)
+        else:
+            controller = self.stage.controller
+            self._data = read_overview(controller.state, controller.library)
+        if self._told_at is None:
+            self._told_at = self._age
+
+    def _traffic(self) -> PeerTraffic | None:
+        """The peers last read, those of every instance merged by
+        country."""
+        if not together.shown(self.stage):
+            return self.stage.state.peer_traffic
+        read = [
+            (member.name, traffic)
+            for member in together.members(self.stage)
+            if (traffic := member.state.peer_traffic) is not None
+            and member.state.connection not in LOST
+        ]
+        # Merged once per reading: it is asked for at every image.
+        if len(read) != len(self._peers) or any(
+            new[1] is not old[1]
+            for new, old in zip(read, self._peers, strict=True)
+        ):
+            self._peers = read
+            self._merged = merged_traffic(read) if read else None
+        return self._merged
+
+    def _rates(self) -> list[tuple[float, float] | None]:
+        """The rates of each second, those of every instance summed."""
+        found = together.members(self.stage)
+        if len(found) > 1:
+            found = [
+                each for each in found if each.state.connection not in LOST
+            ]
+        series = [
+            [
+                None if up is None or down is None else (float(up), float(down))
+                for up, down in zip(
+                    member.state.rate_history.uploads,
+                    member.state.rate_history.downloads,
+                    strict=True,
+                )
+            ]
+            for member in found
+        ]
+        # The second asked just now waits for every answer.
+        if any(rates and rates[-1] is None for rates in series):
+            series = [rates[:-1] for rates in series]
+        summed: list[tuple[float, float] | None] = []
+        for second in zip_longest(*(reversed(rates) for rates in series)):
+            known = [each for each in second if each is not None]
+            summed.append(
+                (sum(up for up, _ in known), sum(down for _, down in known))
+                if known
+                else None
+            )
+        summed.reverse()
+        return summed
 
     def _rank_countries(self) -> None:
         countries, chosen = self._flow.countries, self._camera.country
@@ -230,13 +309,7 @@ class OverviewPage(Page):
         return self._draw_right(frame)
 
     def _draw_rates(self, frame: Frame) -> None:
-        history = self.stage.state.rate_history
-        rates = [
-            None if up is None or down is None else (float(up), float(down))
-            for up, down in zip(history.uploads, history.downloads, strict=True)
-        ]
-        if rates and rates[-1] is None:
-            rates.pop()  # asked this very second
+        rates = self._rates()
         if not any(rates):
             return
         palette = frame.palette
@@ -278,10 +351,10 @@ class OverviewPage(Page):
             for code in self._order
             if code in self._flow.countries
         ]
-        state = self.stage.state
-        traffic = state.peer_traffic
+        traffic = self._traffic()
         if traffic is None:
-            if state.peers_unread:
+            found = together.members(self.stage)
+            if any(each.state.peers_unread for each in found):
                 said = "Peers could not be read"
                 frame.write(2, top, said, palette.faint)
             return
@@ -436,7 +509,7 @@ class OverviewPage(Page):
         for number, one in enumerate(self._data.arrivals):
             y = top + 2 + 2 * number
             left = time_left(one.seconds_left)
-            if self._data.limited:
+            if one.limited:
                 left = "limited"
             start = figure(frame, x + width, y, left, palette.text)
             ink = palette.text if y == here else palette.soft
@@ -450,6 +523,8 @@ class OverviewPage(Page):
         palette, data = frame.palette, self._data
         end = x + self._layout.right
         self._draw_title(frame, x, top, "Library", here)
+        if data.answering:
+            frame.write_right(end, top, data.answering, palette.warning)
         said = f"{counted(data.seeding)} of {counted(data.torrents)}"
         frame.write(x, top + 2, "Seeding", palette.soft)
         frame.write_right(end, top + 2, said)
@@ -508,7 +583,7 @@ class OverviewPage(Page):
         """The chosen country, in place of the right column."""
         layout, palette = self._layout, frame.palette
         flow = self._flow.countries[code]
-        traffic = self.stage.state.peer_traffic
+        traffic = self._traffic()
         read = {one.code: one for one in traffic.countries} if traffic else {}
         country = read.get(code)
         torrents = country.torrents if country else ()
@@ -539,9 +614,10 @@ class OverviewPage(Page):
             frame.write(x, 9, "Moving Now", palette.faint)
         wanted = {one.torrent_hash for one in moving}
         names = {
-            torrent.hash: torrent.name
-            for torrent in self.stage.controller.library
-            if torrent.hash in wanted
+            named: torrent.name
+            for member in together.members(self.stage)
+            for torrent in member.controller.library
+            if (named := together.key(member.name, torrent.hash)) in wanted
         }
         for line, one in enumerate(moving, start=11):
             sends = one.upload_rate >= one.download_rate
@@ -599,7 +675,8 @@ class OverviewPage(Page):
             *([Hint("enter", "Peers")] if self._peers_of() else ()),
             *([Hint("esc", "Back")] if away else ()),
             None,
-            Hint("+", "Add"),
+            Hint("+", "Add", off=together.shown(self.stage)),
+            None,
             Hint("?", "Help"),
             Hint("q", "Quit"),
         )
@@ -627,8 +704,10 @@ class OverviewPage(Page):
 
     def _peers_of(self) -> str | None:
         """The country `enter` lists the peers of: the one chosen, unless a
-        line of the right column is."""
-        return None if self._line is not None else self._camera.country
+        line of the right column is. The list is of one instance."""
+        if self._line is not None or together.shown(self.stage):
+            return None
+        return self._camera.country
 
     def reset(self) -> None:
         self._line = None
@@ -636,6 +715,8 @@ class OverviewPage(Page):
 
     def _switch_limits(self) -> None:
         stage = self.stage
+        if together.refused(stage):
+            return
 
         def on_screen() -> str | None:
             rows = stage.instances()
