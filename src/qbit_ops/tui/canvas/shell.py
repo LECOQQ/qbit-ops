@@ -215,6 +215,8 @@ class Shell:
             if window is not None and window.arming is not None:
                 window.arming.reset()
         if not self._fits:
+            if self.stage.window is not None:
+                self.stage.window.hidden()
             said = (
                 f"qbit-ops needs {MIN_WIDTH} x {MIN_HEIGHT}, "
                 f"this window is {width} x {height}"
