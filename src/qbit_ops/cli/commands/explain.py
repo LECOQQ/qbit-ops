@@ -159,18 +159,25 @@ def explain_tracker_command(
 
     if report is None:
         normalized = normalize_tracker_host(tracker)
+        payload = {"explanation": None, "tracker": normalized}
+        sentence = f"No observations found for tracker: {normalized}"
+        # Torrents left out may announce to it: absent is not known.
+        for reading in partial:
+            payload |= {
+                "unread_torrents": reading.unread_torrents,
+                "collection_errors": reading.collection_errors,
+            }
+            missed = reading.unread_torrents + reading.collection_errors
+            torrents = "torrent was" if missed == 1 else "torrents were"
+            sentence += (
+                f" among the torrents read; {missed} {torrents} not read."
+            )
         if output_format == OutputFormat.json:
-            rendering.print_json_output(
-                {"explanation": None, "tracker": normalized}
-            )
+            rendering.print_json_output(payload)
         elif output_format == OutputFormat.jsonl:
-            rendering.print_jsonl_output(
-                {"explanation": None, "tracker": normalized}
-            )
+            rendering.print_jsonl_output(payload)
         else:
-            rendering.print_line(
-                f"No observations found for tracker: {normalized}"
-            )
+            rendering.print_line(sentence)
         raise typer.Exit(code=ExplainExitCode.TARGET_UNAVAILABLE)
 
     rendering.render_explanation_report(
