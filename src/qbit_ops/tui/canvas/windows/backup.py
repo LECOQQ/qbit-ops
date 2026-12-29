@@ -15,7 +15,7 @@ from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, tail_of
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
-from qbit_ops.tui.canvas.stage import Stage, reason
+from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Value
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import (
@@ -27,6 +27,9 @@ from qbit_ops.tui.state import (
 _KEYS_WARNING = "It holds your tracker keys: keep it like a password."
 #: Cells a notice keeps for a path.
 _NOTICE_PATH = 44
+#: Seconds a preview is on screen before "Restore" sends it: longer than a
+#: terminal waits before it repeats a held key.
+_ARMED_AFTER = 1.0
 
 
 class _Fact(Field):
@@ -207,6 +210,8 @@ class RestoreWindow(SheetWindow):
         self._refused: tuple[str, str] | None = None
         self._changed = False
         self._sending = False
+        #: The preview on screen, and when it was first drawn there.
+        self._drawn: tuple[RestorePreview, float] | None = None
 
     def _typed(self) -> str:
         return self._from.value.strip()
@@ -255,10 +260,25 @@ class RestoreWindow(SheetWindow):
     def _wanted_of(self, typed: str) -> bool:
         return self._wanted() and self._typed() == typed
 
+    def _armed(self, preview: RestorePreview) -> bool:
+        if self._drawn is None or self._drawn[0] is not preview:
+            return False
+        return self.stage.now - self._drawn[1] >= _ARMED_AFTER
+
+    def pace(self) -> float:
+        preview = self._preview()
+        if preview is not None and not self._armed(preview):
+            return MOVING  # until the button lights up
+        return super().pace()
+
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         preview = self._preview()
         values: Sequence[str] = [""] * len(self._facts)
         kept = 0
+        if preview is None:
+            self._drawn = None
+        elif self._drawn is None or self._drawn[0] is not preview:
+            self._drawn = (preview, self.stage.now)
         if preview is not None:
             plan = preview.plan
             changed = {
@@ -352,12 +372,22 @@ class RestoreWindow(SheetWindow):
 
     def ready(self) -> bool:
         preview = self._preview()
-        return preview is not None and preview.plan.has_changes
+        if preview is None or not preview.plan.has_changes:
+            return False
+        return self._armed(preview)
+
+    def _press_action(self) -> None:
+        if not self.ready():
+            # A held key repeats: each press starts the delay over.
+            self._drawn = None
+        super()._press_action()
 
     def confirm(self) -> None:
         preview = self._preview()
         assert preview is not None
         self._sending, self._refused = True, None
+        # Whatever comes back has to be read before it can be sent.
+        self._drawn = None
         if not self.stage.run(
             partial(self._controller.apply_restore, preview, self._wanted),
             partial(self._take_answer, self._typed()),
