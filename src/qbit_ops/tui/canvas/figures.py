@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from qbit_core.shared.parsers import format_byte_rate
+
 _KIB = 1024
 _MIB = 1024 * 1024
 
@@ -35,6 +37,11 @@ def rounded(text: str) -> str:
     if number.replace(".", "", 1).isdecimal() and float(number) >= 99.95:
         number = f"{float(number):.0f}"
     return f"{number}{space}{unit}"
+
+
+def whole_rate(rate: int) -> str:
+    """A rate limit, a round one written whole: `1 MiB/s`."""
+    return format_byte_rate(rate).replace(".0 ", " ")
 
 
 def time_left(seconds: float) -> str:
