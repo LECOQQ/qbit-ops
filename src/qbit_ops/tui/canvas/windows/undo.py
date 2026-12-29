@@ -21,7 +21,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Window
-from qbit_ops.tui.canvas.windows.change import Change
+from qbit_ops.tui.canvas.windows.change import Change, not_read
 from qbit_ops.tui.state import (
     ALREADY_UNDONE,
     ChangesRead,
@@ -34,6 +34,10 @@ _PAUSE = 0.3
 #: Said of an instance with nothing to put back: with `ALREADY_UNDONE`, it
 #: counts as done.
 _NOTHING = "Nothing to put back."
+
+
+class _Unread(str):
+    """Why an instance was not read."""
 
 
 def undo_latest(stage: Stage) -> None:
@@ -483,7 +487,10 @@ class GroupedUndoWindow(UndoWindow):
             settled = (ALREADY_UNDONE, _NOTHING)
             if isinstance(outcome, str) and outcome not in settled:
                 unsent = True
-                lines.append(Said(f"On {name}: {outcome}", True))
+                why = f"On {name}: {outcome}"
+                if isinstance(outcome, _Unread):
+                    why = not_read(name, outcome, self.width - 6)
+                lines.append(Said(why, True))
                 continue
             assert entry.record is not None
             if isinstance(outcome, str):
@@ -557,6 +564,10 @@ class GroupedUndoWindow(UndoWindow):
             ),
         ):
             name = spelled(member.name)
+            if isinstance(fresh, _Unread):
+                lost = not_read(name, fresh, self.width - 6)
+                said.append(Said(lost, True))
+                continue
             if isinstance(fresh, str):
                 warns = fresh != ALREADY_UNDONE
                 said.append(Said(f"On {name}: {fresh}", warns))
@@ -573,7 +584,7 @@ def _collected(
     try:
         return member.controller.collect_undo_plan(entry)
     except Exception as error:
-        return f"Not read: {reason(error)}"
+        return _Unread(reason(error))
 
 
 def _put_back(
