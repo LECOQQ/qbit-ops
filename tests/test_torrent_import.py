@@ -3,6 +3,7 @@
 import hashlib
 import os
 import threading
+import tracemalloc
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -607,6 +608,28 @@ def test_what_was_read_is_compared_with_the_client_later(
 
     assert plan.existing_hashes == (_info_hash(data),)
     assert (plan.discovered, plan.ready) == (1, ())
+
+
+@pytest.mark.parametrize("given", ["folder", "file"])
+def test_an_oversized_file_is_not_read_whole(
+    tmp_path: Path, given: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "qbit_core.features.torrent_import.MAX_TORRENT_FILE_SIZE", 1024
+    )
+    path = tmp_path / "big.torrent"
+    with path.open("wb") as handle:
+        handle.truncate(8 * 1024 * 1024)
+
+    tracemalloc.start()
+    try:
+        read = read_torrent_import(tmp_path if given == "folder" else path)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert [e.source_name for e in read.invalid_entries] == ["big.torrent"]
+    assert peak < 1024 * 1024
 
 
 @pytest.mark.parametrize(

@@ -142,11 +142,17 @@ class _RawEntry:
     error: str | None = None
 
 
+def _head(path: Path) -> bytes:
+    """One byte past the limit is enough to refuse a file of any size."""
+    with path.open("rb") as handle:
+        return handle.read(MAX_TORRENT_FILE_SIZE + 1)
+
+
 def _discover_file(source: Path) -> list[_RawEntry]:
     if source.suffix.lower() != ".torrent":
         raise TorrentImportError(f"{source} is not a .torrent file")
     try:
-        data = source.read_bytes()
+        data = _head(source)
     except OSError as error:
         raise TorrentImportError(f"Unable to read {source}: {error}") from error
     if len(data) > MAX_TORRENT_FILE_SIZE:
@@ -176,7 +182,7 @@ def _discover_directory(
     for path in torrent_paths:
         between_files()
         try:
-            data = path.read_bytes()
+            data = _head(path)
         except OSError as error:
             entries.append(
                 _RawEntry(name=path.name, data=None, error=str(error))
