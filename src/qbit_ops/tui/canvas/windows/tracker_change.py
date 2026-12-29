@@ -27,7 +27,7 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
 )
 from qbit_core.features.undo import is_recordable_tracker
-from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
+from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
 from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
@@ -774,7 +774,6 @@ class RemoveWindow(Window):
             enter = [Hint("enter", "Confirm", off=True)]
         return (
             Hint("↑↓", "Choose"),
-            Hint(BOTH_TABS, "Choose"),
             *enter,
             Hint("esc", "Cancel"),
         )

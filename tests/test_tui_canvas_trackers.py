@@ -24,7 +24,6 @@ from qbit_core.shared.parsers import format_byte_rate
 from qbit_ops import changes_store
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
 from qbit_ops.tui.canvas.app import CanvasApp
-from qbit_ops.tui.canvas.chrome import BOTH_TABS
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.frame import Cell, width_of
 from qbit_ops.tui.canvas.menu import Entry, Menu
@@ -1182,13 +1181,16 @@ def test_the_line_of_a_tracker_stays_bright_under_its_window(
     assert shell.draw(120, 36).rows[y][x].ink == bright
 
 
-def test_the_foot_of_a_removal_names_both_tabs_where_they_choose() -> None:
+def test_the_foot_of_a_removal_says_to_choose_once() -> None:
     shell = shell_with(client_of())
     _ask(shell, "a", "d")
 
     window = shell.stage.window
     assert window is not None
-    assert BOTH_TABS in [hint.key for hint in window.hints() if hint]
+    chooses = [
+        hint.key for hint in window.hints() if hint and hint.label == "Choose"
+    ]
+    assert chooses == ["↑↓"]
 
 
 _KEYED = (
