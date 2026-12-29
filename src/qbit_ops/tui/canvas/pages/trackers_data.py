@@ -5,15 +5,20 @@ from __future__ import annotations
 import re
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from enum import Enum
 from typing import NamedTuple
 
 from qbit_core.features.history import MIDNIGHT_SLACK_SECONDS, Silence
 from qbit_core.features.tracker_status import TrackerAggregate
-from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_core.features.trackers import (
+    compute_tracker_aggregate_health,
+    sanitize_tracker_text,
+)
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, days, plural, rounded
 from qbit_ops.tui.canvas.frame import spelled
 from qbit_ops.tui.data import TrackerReading
@@ -62,6 +67,152 @@ def not_read(reading: TrackerReading) -> int:
     """Torrents of the library the counts leave out."""
     report = reading.report
     return report.unread_torrents + report.collection_errors
+
+
+def merged(
+    readings: Sequence[tuple[str, TrackerReading | None, int]],
+) -> TrackerReading | None:
+    """What several instances read of their trackers, as one reading: each
+    torrent is named by its instance and its hash, and a tracker adds up
+    what it has on each. A tracker silent on one instance is silent, as on
+    the Overview.
+
+    `readings` gives, per instance, its name, its reading and the size of
+    its library, counted as not read while it has none. `None` when no
+    instance has a reading.
+    """
+    read = [(name, reading) for name, reading, _ in readings if reading]
+    if not read:
+        return None
+    figures: dict[str, list[TrackerAggregate]] = {}
+    for name, reading in read:
+        for each in reading.report.trackers:
+            figures.setdefault(each.identity, []).append(
+                replace(
+                    each,
+                    torrent_hashes=_keyed(name, each.torrent_hashes),
+                    unregistered_hashes=_keyed(name, each.unregistered_hashes),
+                )
+            )
+    reports = [reading.report for _, reading in read]
+    missing = sum(size for _, reading, size in readings if reading is None)
+    report = replace(
+        reports[0],
+        generated_at=max(each.generated_at for each in reports),
+        scanned_torrents=sum(each.scanned_torrents for each in reports),
+        matched_torrents=sum(each.matched_torrents for each in reports),
+        trackers=tuple(map(_added_up, figures.values())),
+        collection_errors=sum(each.collection_errors for each in reports),
+        unread_torrents=missing + sum(each.unread_torrents for each in reports),
+    )
+    announcing: Counter[str] = Counter()
+    for _, reading in read:
+        announcing.update(reading.announcing)
+    return TrackerReading(
+        report=report,
+        unregistered=frozenset(
+            together.key(name, torrent)
+            for name, reading in read
+            for torrent in reading.unregistered
+        ),
+        answers={
+            host: all(one.answers.get(host, True) for _, one in read)
+            for _, reading in read
+            for host in reading.answers
+        },
+        silent=frozenset(
+            together.key(name, torrent)
+            for name, reading in read
+            for torrent in reading.silent
+        ),
+        hosts={
+            together.key(name, torrent): hosts
+            for name, reading in read
+            for torrent, hosts in reading.hosts.items()
+        },
+        active={
+            together.key(name, torrent): urls
+            for name, reading in read
+            for torrent, urls in reading.active.items()
+        },
+        announcing=announcing,
+    )
+
+
+def _keyed(instance: str, hashes: Iterable[str]) -> frozenset[str]:
+    return frozenset(together.key(instance, each) for each in hashes)
+
+
+def _added_up(parts: Sequence[TrackerAggregate]) -> TrackerAggregate:
+    """One tracker over several instances, from what it is on each."""
+    first = parts[0]
+    if len(parts) == 1:
+        return first
+    sent = [part.uploaded_bytes for part in parts]
+    received = [part.downloaded_bytes for part in parts]
+    uploaded = None if None in sent else sum(filter(None, sent))
+    downloaded = None if None in received else sum(filter(None, received))
+    ratio = buffer = None
+    if uploaded is not None and downloaded is not None:
+        ratio = uploaded / downloaded if downloaded > 0 else None
+        buffer = uploaded - downloaded
+    healthy = sum(part.healthy_count for part in parts)
+    warning = sum(part.warning_count for part in parts)
+    critical = sum(part.critical_count for part in parts)
+    disabled = sum(part.disabled_count for part in parts)
+    unknown = sum(part.unknown_count for part in parts)
+    heard = {part.answering for part in parts}
+    return replace(
+        first,
+        health=compute_tracker_aggregate_health(
+            healthy=healthy,
+            warning=warning,
+            critical=critical,
+            disabled=disabled,
+            unknown=unknown,
+        ),
+        torrent_count=sum(part.torrent_count for part in parts),
+        exclusive_torrent_count=sum(
+            part.exclusive_torrent_count for part in parts
+        ),
+        endpoint_count=sum(part.endpoint_count for part in parts),
+        healthy_count=healthy,
+        warning_count=warning,
+        critical_count=critical,
+        disabled_count=disabled,
+        unknown_count=unknown,
+        representative_message=next(
+            filter(None, (part.representative_message for part in parts)), None
+        ),
+        total_size_bytes=sum(part.total_size_bytes for part in parts),
+        downloaded_bytes=downloaded,
+        uploaded_bytes=uploaded,
+        aggregate_ratio=ratio,
+        seeding_time_total_seconds=sum(
+            part.seeding_time_total_seconds for part in parts
+        ),
+        buffer_bytes=buffer,
+        unregistered_count=sum(part.unregistered_count for part in parts),
+        unregistered_message=next(
+            filter(None, (part.unregistered_message for part in parts)), None
+        ),
+        unregistered_size_bytes=sum(
+            part.unregistered_size_bytes for part in parts
+        ),
+        download_rate_bytes=sum(part.download_rate_bytes for part in parts),
+        upload_rate_bytes=sum(part.upload_rate_bytes for part in parts),
+        state_counts={
+            group: sum(part.state_counts.get(group, 0) for part in parts)
+            for group in first.state_counts
+        },
+        torrent_hashes=frozenset().union(
+            *(part.torrent_hashes for part in parts)
+        ),
+        unregistered_hashes=frozenset().union(
+            *(part.unregistered_hashes for part in parts)
+        ),
+        answering=False if False in heard else True if True in heard else None,
+    )
 
 
 class Announces(NamedTuple):

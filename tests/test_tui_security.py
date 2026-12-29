@@ -198,8 +198,11 @@ def test_a_riskier_change_passes_by_its_reread_preview_and_confirmation() -> (
         for node in ast.walk(applying)
         if isinstance(node, ast.Attribute)
     }
+    # One instance is sent from `_tracker_sender`, each of several from the
+    # `send` it returns, and only a confirmation runs `_tracker_sender`.
     asked = [f.name for f, _ in _tui_calls_to("apply_tracker_plan")]
-    assert asked == ["confirm"]
+    assert sorted(asked) == ["_tracker_sender", "_tracker_sender", "send"]
+    assert [f.name for f, _ in _tui_calls_to("_tracker_sender")] == ["confirm"]
 
 
 def test_a_delete_passes_by_its_reread_preview_and_confirmation() -> None:

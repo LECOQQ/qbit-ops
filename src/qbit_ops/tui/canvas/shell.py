@@ -169,9 +169,7 @@ class Shell:
 
     @property
     def page(self) -> Page:
-        return self.welcome or together.front(
-            self.stage, self.pages[self.current]
-        )
+        return self.welcome or self.pages[self.current]
 
     def _finish(self) -> None:
         self.finished = True

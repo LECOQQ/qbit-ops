@@ -7,19 +7,15 @@ while one instance is on screen, its name is empty and the hash is enough.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import NamedTuple
 
-from qbit_ops.tui.canvas.chrome import Corner, Hint, Zone
-from qbit_ops.tui.canvas.frame import Frame
-from qbit_ops.tui.canvas.stage import Instance, Page, Stage
+from qbit_ops.tui.canvas.chrome import Corner
+from qbit_ops.tui.canvas.stage import Instance, Stage
 from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
 
 #: The name of the row which stands for every instance: none is named so.
 TOGETHER = ""
 ALL_TOGETHER = "All Together"
-#: The tabs which show every instance at once.
-_TOGETHER_PAGES = ("Overview", "Torrents", "Space", "History")
 
 
 class Member(NamedTuple):
@@ -98,41 +94,9 @@ def corner(stage: Stage) -> Corner:
 
 
 def refused(stage: Stage) -> bool:
-    """Whether a change cannot start because every instance is on screen,
-    said when so."""
+    """Whether the speed limits cannot be switched because every instance
+    is on screen, said when so."""
     if not shown(stage):
         return False
-    stage.warn("Choose one instance with o first: All Together only reads.")
+    stage.warn("Choose one instance with o to switch its speed limits.")
     return True
-
-
-def front(stage: Stage, page: Page) -> Page:
-    """`page`, or what stands for it while it cannot show every instance."""
-    if page.title in _TOGETHER_PAGES or not shown(stage):
-        return page
-    return _Closed(stage, page)
-
-
-class _Closed(Page):
-    """A tab which shows one instance at a time, opened while all are on
-    screen: it reads nothing and sends nothing."""
-
-    def __init__(self, stage: Stage, page: Page) -> None:
-        super().__init__(stage)
-        self._said = f"{page.title} shows one instance at a time."
-
-    def draw(self, frame: Frame) -> list[Zone]:
-        palette, middle = frame.palette, frame.height // 2
-        frame.write_centred(0, middle - 1, frame.width, self._said)
-        frame.write_centred(
-            0, middle + 1, frame.width, "o chooses one.", palette.faint
-        )
-        return []
-
-    def hints(self) -> Sequence[Hint | None]:
-        return (
-            Hint("o", "Instances"),
-            None,
-            Hint("?", "Help"),
-            Hint("q", "Quit"),
-        )

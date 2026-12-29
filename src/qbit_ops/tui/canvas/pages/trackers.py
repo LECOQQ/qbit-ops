@@ -15,6 +15,7 @@ from qbit_core.shared.parsers import format_byte_rate
 from qbit_core.shared.query import parse_query
 from qbit_core.shared.selection import TorrentFilter
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.figures import counted, plural, ratio, rounded
@@ -42,6 +43,7 @@ from qbit_ops.tui.canvas.pages.trackers_data import (
     arranged,
     fit_marks,
     marked,
+    merged,
     not_read,
     seeding_time,
     signed_size,
@@ -60,7 +62,8 @@ from qbit_ops.tui.canvas.windows.tracker_change import (
     PasskeySheet,
     RemoveWindow,
 )
-from qbit_ops.tui.state import ConnectionState
+from qbit_ops.tui.data import TrackerReading
+from qbit_ops.tui.state import ConnectionState, TuiController
 
 _QUIET_RATE = 1024**2
 #: Columns the legend takes on the left of the marks.
@@ -165,6 +168,80 @@ class _Scale:
                 frame.put(x + column, y, glyph, ink)
 
 
+def _same(found: Sequence[object], held: Sequence[object]) -> bool:
+    """Whether the very same readings are held, none gone and none more."""
+    return len(found) == len(held) and all(map(is_, found, held))
+
+
+def _ask_again(
+    stage: Stage, controller: TuiController, hashes: tuple[str, ...]
+) -> int | None:
+    """Reannounce what one instance holds of a tracker; `None` when not
+    sent."""
+    read = controller.collect_aim_read(still_wanted=lambda: not stage.leaving())
+    plan = controller.build_bulk_plan("reannounce", hashes, read=read)
+    sent = controller.apply_bulk_plan(
+        plan,
+        should_proceed=lambda: (
+            not stage.leaving()
+            and read.client_identity
+            == controller.client_identity
+            == controller.listed_client_identity
+        ),
+    )
+    return len(plan.changes) if sent else None
+
+
+#: What came of reannouncing on one instance: how many, or why not.
+_Reannounced = tuple[together.Member, int | None, str]
+
+
+def _ask_each(
+    stage: Stage, asked: Sequence[tuple[together.Member, tuple[str, ...]]]
+) -> list[_Reannounced]:
+    replies: list[_Reannounced] = []
+    for member, hashes in asked:
+        try:
+            count = _ask_again(stage, member.controller, hashes)
+        except Exception as error:
+            replies.append((member, None, without_keys(reason(error))))
+        else:
+            replies.append((member, count, ""))
+    return replies
+
+
+def _tell_reannounced(
+    stage: Stage,
+    tracker: str,
+    replies: list[_Reannounced],
+    error: Exception | None,
+) -> None:
+    """One sentence for what went through, one per instance for what did
+    not."""
+    stage.refresh()
+    if error is not None:
+        stage.warn(f"{tracker}: {without_keys(reason(error))}")
+        return
+    done, lines = 0, list[str]()
+    for member, count, why in replies:
+        journal = member.controller.journal_failure
+        wrong = why
+        if not wrong and count is None:
+            wrong = "not reannounced"
+        elif not wrong and journal is not None:
+            wrong = spelled(journal)
+        done += count or 0
+        if wrong:
+            where = f"On {spelled(member.name)}" if member.name else tracker
+            lines.append(f"{where}: {wrong}")
+    if done:
+        lines.insert(0, f"Reannounced {plural(done, 'torrent')} of {tracker}")
+        if len(lines) == 1:
+            stage.tell(lines[0])
+            return
+    stage.warn(". ".join(lines))
+
+
 class TrackersPage(Page):
     title = "Trackers"
     keys = (
@@ -183,8 +260,11 @@ class TrackersPage(Page):
         super().__init__(stage)
         self.order, self.reverse = BY_STATE, False
         self._view = 0
-        self._reading: object = None
-        self._status: object = None
+        #: What was last read from each instance on screen, and the one
+        #: reading it adds up to.
+        self._reading: tuple[object, ...] = ()
+        self._status: tuple[object, ...] = ()
+        self._merged: TrackerReading | None = None
         self._all: list[Tracker] = []
         self._trackers: dict[str, Tracker] = {}
         self._torrents: dict[str, TorrentSnapshot] = {}
@@ -217,22 +297,44 @@ class TrackersPage(Page):
             return
         self._away = False
         # A wave never joins readings across one that was not taken.
-        if self.stage.state.status is not self._status:
+        found = together.members(self.stage)
+        if not _same([each.state.status for each in found], self._status):
             self._sums = Sums()
         self._read()
 
     def _read(self) -> None:
-        state = self.stage.state
-        read = state.trackers is not self._reading
-        listed = state.status is not self._status
+        found = together.members(self.stage)
+        trackers = tuple(each.state.trackers for each in found)
+        status = tuple(each.state.status for each in found)
+        read = not _same(trackers, self._reading)
+        listed = not _same(status, self._status)
         if not read and not listed:
             return
-        self._reading, self._status = state.trackers, state.status
+        self._reading, self._status = trackers, status
         if listed:
-            library = self.stage.controller.library
-            self._torrents = {torrent.hash: torrent for torrent in library}
-        if read:
-            reading = state.trackers.current
+            self._torrents = {
+                together.key(each.name, torrent.hash): torrent
+                for each in found
+                for torrent in each.controller.library
+            }
+        # An instance without a reading counts its library as not read.
+        unsized = together.shown(self.stage) and any(
+            each.current is None for each in trackers
+        )
+        if read or (listed and unsized):
+            reading = trackers[0].current
+            if together.shown(self.stage):
+                reading = merged(
+                    [
+                        (
+                            each.name,
+                            each.state.trackers.current,
+                            len(each.controller.library),
+                        )
+                        for each in found
+                    ]
+                )
+            self._merged = reading
             self._all = [] if reading is None else trackers_of(reading)
             hosts = () if reading is None else reading.hosts.values()
             self._hosts = tuple(dict.fromkeys(chain.from_iterable(hosts)))
@@ -332,19 +434,22 @@ class TrackersPage(Page):
 
     def _unread(self) -> str:
         """How much of the library the counts leave out, or nothing."""
-        reading = self.stage.state.trackers.current
+        reading = self._merged
         if reading is None or not reading.partial:
             return ""
         return f"{plural(not_read(reading), 'torrent')} not read"
 
     def _draw_nothing(self, frame: Frame) -> None:
-        trackers = self.stage.state.trackers
+        failures = (
+            each.state.trackers.failure for each in together.members(self.stage)
+        )
+        failure = next(filter(None, failures), None)
         said = "Reading the trackers…"
-        if trackers.failure is not None:
-            said = f"Trackers not read: {spelled(trackers.failure)}"
+        if failure is not None:
+            said = f"Trackers not read: {spelled(failure)}"
         elif unread := self._unread():
             said = unread
-        elif trackers.value is not None:
+        elif self._merged is not None:
             said = "No tracker yet"
         frame.write(3, 6, clipped(said, frame.width - 6), frame.palette.soft)
 
@@ -469,16 +574,26 @@ class TrackersPage(Page):
     # -- the tracker under the cursor ----------------------------------------
 
     def _since(self, tracker: Tracker) -> str:
-        """When the history says this tracker stopped answering."""
-        history = self.stage.state.history.current
-        reading = self.stage.state.trackers.current
-        if history is None or history.state is None or reading is None:
-            return ""
+        """When the history says this tracker stopped answering: the
+        earliest of the instances where it does not, and nothing unless each
+        of them saw it begin."""
         host = tracker.figures.identity
-        if not history.state.saw_start(host):
-            return ""
-        silence = history.state.silent_trackers.get(host)
-        return silent_since(silence, reading.report.generated_at)
+        silences: list[tuple[int, str]] = []
+        for member in together.members(self.stage):
+            reading = member.state.trackers.current
+            if reading is None or reading.answers.get(host) is not False:
+                continue
+            history = member.state.history.current
+            if history is None or history.state is None:
+                return ""
+            if not history.state.saw_start(host):
+                return ""
+            silence = history.state.silent_trackers[host]
+            said = silent_since(silence, reading.report.generated_at)
+            if not said:
+                return ""
+            silences.append((silence.since, said))
+        return min(silences)[1] if silences else ""
 
     def _draw_detail(
         self, frame: Frame, tracker: Tracker, y: int
@@ -648,7 +763,7 @@ class TrackersPage(Page):
         return why
 
     def _judge_search(self, tracker: Tracker) -> str:
-        reading = self.stage.state.trackers.current
+        reading = self._merged
         assert reading is not None
         host = tracker.identity
         if tracker.condition is Condition.OFF:
@@ -675,7 +790,7 @@ class TrackersPage(Page):
         figures = tracker.figures
         if not figures.unregistered_count or self._no_search(tracker):
             return False
-        reading = self.stage.state.trackers.current
+        reading = self._merged
         assert reading is not None
         shown = figures.torrent_hashes & reading.unregistered
         return shown == figures.unregistered_hashes
@@ -752,8 +867,26 @@ class TrackersPage(Page):
         """The line of the tracker a menu or a window is about."""
         return (self._menu_at[1],)
 
+    def _holders(self, tracker: Tracker) -> list[together.Member]:
+        """The instances a change of a tracker goes to, none while one is on
+        screen: those which have it, and those not read yet. Never none of
+        several, which would read as one."""
+        if not together.shown(self.stage):
+            return []
+        host = tracker.figures.identity
+        found = together.members(self.stage)
+        return [
+            member
+            for member in found
+            if (reading := member.state.trackers.current) is None
+            or any(
+                each.identity == host and each.torrent_count
+                for each in reading.report.trackers
+            )
+        ] or found
+
     def _can_act(self) -> bool:
-        if self.stage.state.connection is ConnectionState.CONNECTED:
+        if together.connection(self.stage) is ConnectionState.CONNECTED:
             return True
         self.stage.warn(
             "qBittorrent is not answering. Actions wait until it is back."
@@ -764,53 +897,44 @@ class TrackersPage(Page):
         self, tracker: Tracker, kind: Literal["replace", "add"]
     ) -> None:
         if self._can_act():
+            holders = self._holders(tracker)
             self.stage.show(
-                AddressSheet(self.stage, tracker, kind, self._targeted)
+                AddressSheet(self.stage, tracker, kind, self._targeted, holders)
             )
 
     def _change_passkey(self, tracker: Tracker) -> None:
         if self._can_act():
-            self.stage.show(PasskeySheet(self.stage, tracker, self._targeted))
+            holders = self._holders(tracker)
+            self.stage.show(
+                PasskeySheet(self.stage, tracker, self._targeted, holders)
+            )
 
     def _remove(self, tracker: Tracker) -> None:
         if self._can_act():
-            self.stage.show(RemoveWindow(self.stage, tracker, self._targeted))
+            holders = self._holders(tracker)
+            self.stage.show(
+                RemoveWindow(self.stage, tracker, self._targeted, holders)
+            )
 
     def _reannounce(self, tracker: Tracker) -> None:
-        """Changes nothing: asked at once, on the torrents as they are now."""
+        """Changes nothing: asked at once, on the torrents as they are now,
+        each instance those it holds."""
         if not self._can_act():
             return
-        stage, controller = self.stage, self.stage.controller
-        hashes = tuple(sorted(tracker.figures.torrent_hashes))
+        stage = self.stage
+        lots: dict[str, list[str]] = {}
+        for name in tracker.figures.torrent_hashes:
+            instance, torrent = together.split(name)
+            lots.setdefault(instance, []).append(torrent)
+        # One gone silent since the reading is asked, and says so.
+        asked = [
+            (member, tuple(sorted(lots[member.name])))
+            for member in together.every(stage)
+            if member.name in lots
+        ]
 
-        def ask() -> int | None:
-            read = controller.collect_aim_read(
-                still_wanted=lambda: not stage.leaving()
-            )
-            plan = controller.build_bulk_plan("reannounce", hashes, read=read)
-            sent = controller.apply_bulk_plan(
-                plan,
-                should_proceed=lambda: (
-                    not stage.leaving()
-                    and read.client_identity
-                    == controller.client_identity
-                    == controller.listed_client_identity
-                ),
-            )
-            return len(plan.changes) if sent else None
-
-        def told(count: int | None, error: Exception | None) -> None:
-            stage.refresh()
-            if error is not None:
-                stage.warn(f"{tracker.name}: {without_keys(reason(error))}")
-            elif count is None:
-                stage.warn(f"{tracker.name}: not reannounced")
-            elif controller.journal_failure is not None:
-                stage.warn(spelled(controller.journal_failure))
-            else:
-                said = plural(count, "torrent")
-                stage.tell(f"Reannounced {said} of {tracker.name}")
-
+        ask = partial(_ask_each, stage, asked)
+        told = partial(_tell_reannounced, stage, tracker.name)
         if not stage.run(ask, told):
             stage.warn("Not reannounced, another request is not over")
 
