@@ -1051,6 +1051,40 @@ def test_u_shows_what_would_be_put_back_and_sends_nothing() -> None:
     assert client.set_categories == []
 
 
+def inside_the_undo_window(said: str) -> list[str]:
+    """The lines of the undo window between its sides, from its title."""
+    lines = said.split("\n")
+    for top, line in enumerate(lines):
+        if found := re.search(r"│ +Undo +│", line):
+            left, right = found.start(), found.end() - 1
+            return [
+                one[left + 1 : right]
+                for one in lines[top:]
+                if one[left : left + 1] == "│"
+            ]
+    raise AssertionError("no undo window on screen")
+
+
+@pytest.mark.parametrize("size", [(80, 24), (144, 44)])
+@pytest.mark.usefixtures("journal")
+def test_the_undo_window_keeps_its_margins_and_one_line_under_its_title(
+    size: tuple[int, int],
+) -> None:
+    _, shell = _with_a_change()
+    screen(shell, *size)
+    _press(shell, "u")
+
+    title, under, heading, *rest = inside_the_undo_window(screen(shell, *size))
+
+    assert title.strip() == "Undo" and not under.strip()
+    # The preview follows its heading, up to the line above the buttons.
+    said = rest[: next(k for k, line in enumerate(rest) if not line.strip())]
+    assert said
+    for line in (heading, *said):
+        assert line.startswith("  ") and line.endswith("  ")
+    assert not heading.startswith("   ") and not said[0].startswith("   ")
+
+
 @pytest.mark.usefixtures("journal")
 def test_enter_puts_the_change_back_and_the_journal_says_so() -> None:
     client, shell = _with_a_change()

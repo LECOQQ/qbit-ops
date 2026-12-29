@@ -34,9 +34,14 @@ from tests.canvas_library import (
     torrent,
     wait,
 )
-from tests.support import FakeQbitClient
+from tests.support import FakeQbitClient, make_torrent
 from tests.test_tui_canvas_actions import _ink, _where
-from tests.test_tui_canvas_history import _ago, _arrived, _at
+from tests.test_tui_canvas_history import (
+    _ago,
+    _arrived,
+    _at,
+    inside_the_undo_window,
+)
 from tests.test_tui_canvas_space import GIB, _figure, _held, _page
 
 #: A name no instance should be able to use to hide anything.
@@ -1141,10 +1146,14 @@ def test_each_instance_receives_only_its_own_lines() -> None:
     assert _paused(both) == {"home": [f"{2:040x}"], "attic": [_ONE]}
 
 
-def _journalled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Together:
+def _journalled(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    **clients: FakeQbitClient,
+) -> _Together:
     """Two instances at their own addresses, and a journal of their own."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    both = _Together()
+    both = _Together(**clients)
     for port, client in enumerate(both.clients.values(), 1):
         client.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
     return both
@@ -1183,6 +1192,73 @@ def _pause(both: _Together, search: str) -> str:
 def _asked_to_undo(both: _Together, key: str = "u") -> str:
     both.press(key)
     return _read_through(both)
+
+
+def _releases(length: int) -> FakeQbitClient:
+    """Five seeds whose names are `length` characters long."""
+    return library_client(
+        torrents=[
+            make_torrent(
+                hash=f"{number:040x}",
+                name=f"release-{number}-".ljust(length, "x"),
+                state="uploading",
+            )
+            for number in range(1, 6)
+        ]
+    )
+
+
+@pytest.mark.parametrize("size", [(80, 24), (144, 44)])
+@pytest.mark.parametrize("length", [40, 90])
+def test_the_names_of_an_undo_end_on_the_whole_count_of_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    size: tuple[int, int],
+    length: int,
+) -> None:
+    both = _journalled(
+        monkeypatch,
+        tmp_path,
+        home=_releases(length),
+        attic=_releases(length),
+    )
+    _pause(both, "release")
+    _asked_to_undo(both)
+
+    inside = inside_the_undo_window(screen(both.shell, *size))
+
+    names = [
+        line.rstrip() for line in inside if line.lstrip().startswith("release")
+    ]
+    assert len(names) == 2
+    assert all(line.endswith(" and 4 more") for line in names)
+    # A name is cut only when not one of them fits.
+    assert all(("…" in line) == (length == 90) for line in names)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (144, 44)])
+def test_the_heading_of_an_undo_counts_the_instances_which_do_not_fit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, size: tuple[int, int]
+) -> None:
+    places = ("attic", "cellar", "office")
+    both = _journalled(
+        monkeypatch,
+        tmp_path,
+        **{
+            f"{place}-seedbox-of-the-whole-family": library_client(
+                torrents=[torrent(1, state="uploading")]
+            )
+            for place in places
+        },
+    )
+    _pause(both, "example-1")
+    said = _asked_to_undo(both)
+    assert "Undo" in said
+
+    heading = inside_the_undo_window(screen(both.shell, *size))[2].strip()
+
+    assert heading.startswith("On ") and heading.endswith(" and 2 more")
+    assert "seedbox-of-the-whole" in heading
 
 
 def test_u_puts_back_what_one_confirmation_sent_to_each_instance(

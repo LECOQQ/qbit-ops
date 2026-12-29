@@ -37,7 +37,7 @@ from qbit_ops.changes_store import JournalEntry
 from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural, rounded
-from qbit_ops.tui.canvas.frame import spelled, wrapped
+from qbit_ops.tui.canvas.frame import clipped, spelled, width_of, wrapped
 
 #: A year, today included.
 DAYS = 365
@@ -702,10 +702,15 @@ class Said(NamedTuple):
 
     text: str
     warns: bool = False
+    #: Of a line of names: the first ones, and how many there are.
+    names: tuple[str, ...] = ()
+    count: int = 0
 
 
-def _by(words: Iterable[tuple[str, str]]) -> Iterable[tuple[str, str]]:
-    """`(what, name)` pairs as one line a `what`, with its first names."""
+def _by(
+    words: Iterable[tuple[str, str]],
+) -> Iterable[tuple[str, Sequence[str]]]:
+    """`(what, name)` pairs as one line a `what`, with its names."""
     groups: dict[str, list[str]] = {}
     for what, name in words:
         groups.setdefault(what, []).append(spelled(name))
@@ -713,15 +718,40 @@ def _by(words: Iterable[tuple[str, str]]) -> Iterable[tuple[str, str]]:
         if number == _GROUPS:
             rest = list(groups.values())[number:]
             count = plural(sum(map(len, rest)), "other torrent")
-            yield f"And {count}, with other values", ""
+            yield f"And {count}, with other values", ()
             return
-        named = ", ".join(names[:_NAMES])
-        if len(names) > _NAMES:
-            named += f" and {counted(len(names) - _NAMES)} more"
-        yield f"{what}: {plural(len(names), 'torrent')}", named
+        yield f"{what}: {plural(len(names), 'torrent')}", names
 
 
 _GROUPS, _NAMES = 4, 3
+
+
+def _more(rest: int) -> str:
+    return f" and {counted(rest)} more" if rest else ""
+
+
+def _named(names: Sequence[str]) -> Said:
+    """The first names of a line, and how many are left."""
+    first = tuple(names[:_NAMES])
+    text = f"  {', '.join(first)}{_more(len(names) - len(first))}"
+    return Said(text, names=first, count=len(names))
+
+
+def named_within(
+    names: Sequence[str], count: int, width: int, *, lead: str, joint: str
+) -> str:
+    """`lead` and the first of `names` which fit in `width` cells, then how
+    many more of `count`, written in full. A first name too long is cut."""
+    used, shown = width_of(lead) - width_of(joint), 0
+    for number, name in enumerate(names, 1):
+        used += width_of(joint) + width_of(name)
+        if used + width_of(_more(count - number)) <= width:
+            shown = number
+    if shown:
+        return f"{lead}{joint.join(names[:shown])}{_more(count - shown)}"
+    more = _more(count - 1)
+    room = width - width_of(lead) - width_of(more)
+    return f"{lead}{clipped(names[0], room)}{more}"
 
 
 def preview_of(entry: JournalEntry, plan: UndoPlan) -> tuple[Said, ...]:
@@ -740,12 +770,12 @@ def preview_of(entry: JournalEntry, plan: UndoPlan) -> tuple[Said, ...]:
     for head, names in _by((change_words(t), t.name) for t in plan.changes):
         said.append(Said(head[:1].upper() + head[1:]))
         if names:
-            said.append(Said(f"  {names}"))
+            said.append(_named(names))
     left = ((f"Left as is, {one.reason}", one.name) for one in plan.left)
     for head, names in _by(left):
         said.append(Said(spelled(head), True))
         if names:
-            said.append(Said(f"  {names}"))
+            said.append(_named(names))
     if plan.gone:
         said.append(Said(f"{counted(len(plan.gone))} no longer there.", True))
     if plan.already:
@@ -777,12 +807,19 @@ def left_behind(record: ChangeRecord, plan: UndoPlan) -> str:
 
 def fitted(lines: Sequence[Said], width: int, room: int) -> Sequence[Said]:
     """`lines` in at most `room` rows of `width` cells. A warning takes the
-    rows it needs, and is the last to give one up."""
-    rows = [
-        Said(text, line.warns)
-        for line in lines
-        for text in (wrapped(line.text, width) if line.warns else [line.text])
-    ]
+    rows it needs, and is the last to give one up. Names too long for a row
+    give way to the count of the rest."""
+    rows = []
+    for line in lines:
+        if line.warns:
+            rows += (Said(text, True) for text in wrapped(line.text, width))
+        elif line.count and width_of(line.text) > width:
+            names = named_within(
+                line.names, line.count, width, lead="  ", joint=", "
+            )
+            rows.append(Said(names))
+        else:
+            rows.append(Said(line.text))
     if len(rows) <= room:
         return rows
     spare = room - 1 - sum(row.warns for row in rows)
