@@ -349,6 +349,17 @@ def test_the_sort_menu_says_what_each_order_puts_first(
         assert (row.endswith(said), "‹" in row) == (True, order is chosen)
 
 
+def test_the_first_seven_orders_stand_apart(shell: Shell) -> None:
+    shell.press_key("s")
+
+    rows = _sort_menu(shell)
+
+    rules = [at for at, row in enumerate(rows) if set(row.strip()) == {"─"}]
+    assert rules[:2] == [1, 9]
+    assert rows[2].lstrip(" ✓").startswith(ORDERS[0].label)
+    assert rows[10].lstrip().startswith(ORDERS[7].label)
+
+
 def test_the_arrow_to_the_other_way_is_the_lit_one(shell: Shell) -> None:
     shell.press_key("s")
     text, line = shell.stage.palette.text, shell.stage.palette.line
