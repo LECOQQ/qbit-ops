@@ -132,18 +132,21 @@ def _frees_keeping(report: DeleteFilesReport) -> str:
     return f"{_frees(report)}, keeps shared files"
 
 
-def _frees_breaking(report: DeleteFilesReport) -> str:
+def _frees_breaking(report: DeleteFilesReport, width: int) -> str:
+    """In `width` cells: the name gives way before the count of the others."""
     users = {
         ref.hash: ref.name for entry in report.shared for ref in entry.used_by
     }
     breaks = "breaks" if _proven(report) else "may break"
     if not users:
         return f"{_frees(report)}, {breaks} other torrents"
-    first = clipped(visible(next(iter(users.values()))), 20)
     more = len(users) - 1
     more += max(entry.used_by_unnamed for entry in report.shared)
     others = f" and {counted(more)} more" if more else ""
-    return f"{_frees(report)}, {breaks} {first}{others}"
+    said = f"{_frees(report)}, {breaks} "
+    room = max(8, width - len(said) - len(others))
+    first = clipped(visible(next(iter(users.values()))), room)
+    return f"{said}{first}{others}"
 
 
 def _kept_lines(report: DeleteFilesReport) -> list[str]:
@@ -206,7 +209,8 @@ class DeleteWindow(Window):
                 (
                     "shared",
                     "Delete Shared Files Too",
-                    _frees_breaking(everything),
+                    # What a line of the box of choices holds.
+                    _frees_breaking(everything, self.width - 8),
                 )
             )
         return offered
