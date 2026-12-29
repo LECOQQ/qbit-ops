@@ -581,6 +581,12 @@ def _change(entry: JournalEntry, library: _Library) -> Fact | None:
     )
 
 
+def title_of(entry: JournalEntry, torrents: Iterable[TorrentSnapshot]) -> str:
+    """The line History gives `entry`."""
+    fact = _change(entry, _Library(torrents))
+    return "A change" if fact is None else fact.text
+
+
 def _removal(
     record: ChangeRecord,
 ) -> tuple[str, str, tuple[tuple[str, str], ...]]:

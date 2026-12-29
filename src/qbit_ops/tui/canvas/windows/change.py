@@ -38,6 +38,16 @@ _DONE = {
     "tag_remove": "Tags removed from",
     "throttle": "Limits set on",
 }
+#: What `u` is said to undo after a plan. None for what no undo puts back.
+_UNDOES = {
+    "pause": "Pause",
+    "resume": "Resume",
+    "category_set": "Category",
+    "category_clear": "Category",
+    "tag_add": "Tags Added",
+    "tag_remove": "Tags Removed",
+    "throttle": "Speed Limits",
+}
 UNCONFIRMED = (
     "Not confirmed: qBittorrent did not answer. It was not sent again."
 )
@@ -231,22 +241,27 @@ class Change:
             self._asked = None
         else:
             said = self._said(outcome)
-            if self.lost and instance:
-                said = f"{said} on {instance}"
-            self._tell(said)
+            # Each plan is one change: the latest is the last one sent.
+            undo = _UNDOES.get(outcome.sent[-1].action, "")
+            if self.lost:
+                # `u` would mean the instance now on screen.
+                undo = ""
+                if instance:
+                    said = f"{said} on {instance}"
+            self._tell(said, undo)
 
     def _fail(self, said: str) -> None:
         self.failure = said
         if self._stage.window is not self._window:
             self._stage.warn(said)
 
-    def _tell(self, said: str) -> None:
+    def _tell(self, said: str, undo: str) -> None:
         stage = self._stage
         unrecorded = stage.controller.journal_failure
         if unrecorded:
             stage.warn(f"{said}. {visible(unrecorded)}")
         else:
-            stage.tell(said)
+            stage.tell(said, undo)
         if stage.window is self._window:
             stage.close()
 

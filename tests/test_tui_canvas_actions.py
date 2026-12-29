@@ -9,12 +9,15 @@ from typing import Any
 import pytest
 import qbittorrentapi
 
+from qbit_core.features.history import RecordedHistory
 from qbit_ops import changes_store
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.change import ChangeSheet
 from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
+from qbit_ops.tui.canvas.windows.undo import UndoWindow
+from qbit_ops.tui.data import Reading
 from qbit_ops.tui.state import TorrentRequest, TuiController
 from tests.canvas_library import (
     HOST,
@@ -690,3 +693,190 @@ def test_the_journal_names_the_instance_the_change_was_sent_to(
 
     (entry,) = changes_store.read_journal()
     assert entry.name == "seedbox"
+
+
+def _carried_out(client: FakeQbitClient, number: int, **fields: object) -> None:
+    """What the server now says of a torrent: the fake keeps it as it was."""
+    client.torrents[number - 1].update(fields)
+
+
+def _paused_then_moved() -> tuple[Shell, FakeQbitClient]:
+    """A pause, then a change of category, both carried out."""
+    client = _labelled()
+    shell = _opened(client, "p", 2)
+    _keys(shell, "enter")
+    _carried_out(client, 2, state="stoppedUP")
+    _keys(shell, "a", "c", "down", "enter")
+    ((_, sent),) = _written(client)
+    _carried_out(client, 2, category=sent["category"])
+    client.calls.clear()
+    return shell, client
+
+
+def _notice_row(shell: Shell) -> str:
+    return screen(shell).splitlines()[-3]
+
+
+def _undoing(shell: Shell) -> str:
+    """The change the open undo window is about, its plan read."""
+    wait(shell, 0.5)
+    window = shell.stage.window
+    assert isinstance(window, UndoWindow)
+    return screen(shell)
+
+
+def test_u_previews_the_latest_change_and_undoes_it_once_confirmed(
+    shell: Shell, client: FakeQbitClient
+) -> None:
+    _aim(shell, 2, 3)
+    _keys(shell, "a", "p", "enter")
+    for number in (2, 3):
+        _carried_out(client, number, state="stoppedUP")
+    client.calls.clear()
+
+    _keys(shell, "u")
+
+    assert "Paused 2 torrents" in _undoing(shell)
+    assert _sent(client) == []
+    _keys(shell, "enter")
+    assert _sent(client) == [("torrents_start", [_hash(2), _hash(3)])]
+
+
+def test_u_passes_over_what_no_undo_puts_back() -> None:
+    shell, client = _paused_then_moved()
+    _keys(shell, "u")
+    assert "Moved" in _undoing(shell)
+    _keys(shell, "enter")
+    _carried_out(client, 2, category="")
+
+    # The latest entry is that undo, and the one before is undone.
+    _keys(shell, "u")
+
+    assert "Paused" in _undoing(shell)
+
+
+def test_u_with_nothing_to_undo_says_so_and_opens_nothing(
+    shell: Shell, client: FakeQbitClient
+) -> None:
+    _keys(shell, "u")
+
+    assert shell.stage.window is None
+    notice = shell.stage.notice
+    assert notice is not None
+    assert not notice.good
+    assert "No change to undo." in _notice_row(shell)
+
+
+def test_u_opens_nothing_over_a_window_opened_meanwhile(
+    shell: Shell,
+) -> None:
+    _keys(shell, "a", "p", "enter")
+    shell.stage.run = later = Later()
+
+    _keys(shell, "u", "a")
+    later.go()
+
+    assert isinstance(shell.stage.window, Menu)
+
+
+def test_u_on_history_keeps_the_change_under_the_cursor() -> None:
+    shell, client = _paused_then_moved()
+    _keys(shell, "u")
+    _undoing(shell)
+    _keys(shell, "enter")
+    _carried_out(client, 2, category="")
+    controller = shell.stage.controller
+    controller.apply_changes(controller.collect_changes())
+    controller.state.history = Reading(RecordedHistory())
+    controller.state.history_recording = True
+    _keys(shell, "5", "u")
+    # The cursor is on that undo: no other change is taken in its place.
+    assert shell.stage.window is None
+
+    _keys(shell, "down", "down", "u")
+
+    assert "Paused" in _undoing(shell)
+
+
+def test_the_success_message_offers_u_and_takes_a_click(
+    shell: Shell,
+) -> None:
+    _aim(shell, 2)
+    _keys(shell, "a", "p", "enter")
+
+    row = _notice_row(shell)
+    assert row.rstrip().endswith("u Undo Pause")
+
+    shell.press(row.index("u Undo"), 36 - 3)
+    assert "Paused" in _undoing(shell)
+
+
+@pytest.mark.parametrize(
+    ("key", "change", "offer"),
+    [
+        ("c", ("up",), "u Undo Category"),
+        ("t", ("down", "space"), "u Undo Tags Added"),
+        ("t", ("left", "down", "right"), "u Undo Tags Removed"),
+        ("l", ("right",), "u Undo Speed Limits"),
+        ("n", (), ""),
+    ],
+)
+def test_the_message_names_what_u_would_undo(
+    key: str, change: tuple[str, ...], offer: str
+) -> None:
+    client = _labelled()
+    shell = _opened(client, key, 1, 2)
+
+    _keys(shell, *change, "enter")
+
+    row = _notice_row(shell).rstrip()
+    assert row.endswith(offer) if offer else "Undo" not in row
+
+
+@pytest.mark.parametrize("why", ["another instance", "not recorded"])
+def test_no_u_is_offered_for_a_change_it_would_not_reach(
+    shell: Shell, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    _aim(shell, 2)
+    _keys(shell, "a", "p")
+    shell.stage.run = later = Later()
+    _keys(shell, "enter")
+    if why == "another instance":
+        # Replaced after the send, before its outcome is taken.
+        work, done = later.pending.pop()
+        outcome = work()
+        shell.stage.controller.reset_connection(HOST)
+        done(outcome, None)
+    else:
+
+        def refuse(*_: object, **__: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(changes_store, "write_private_text", refuse)
+        later.go()
+
+    row = _notice_row(shell)
+    assert "Paused" in row
+    assert "Undo" not in row
+
+
+def test_the_message_offers_no_u_where_u_means_something_else(
+    shell: Shell,
+) -> None:
+    _aim(shell, 2)
+    _keys(shell, "a", "p", "enter")
+
+    for keys in (("?",), ("escape", "5")):
+        _keys(shell, *keys)
+
+        assert "Undo Pause" not in screen(shell)
+
+
+def test_the_help_lists_undo_among_the_keys_of_everywhere(
+    shell: Shell,
+) -> None:
+    _keys(shell, "?")
+
+    rows = screen(shell).splitlines()
+
+    assert any(row.rstrip(" │").endswith(" u") for row in rows)
