@@ -888,6 +888,7 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
         "qbit_core.features.trackers.plan_passkey_rotation",
         "qbit_core.features.trackers.apply_tracker_passkey_replacement",
         "qbit_core.features.torrent_import.apply_torrent_import",
+        "qbit_core.features.transfer.set_alternative_mode",
     }
     prefixes = ("plan_", "apply_", "delete_", "remove_", "edit_", "set_")
     offenders: set[str] = set()
