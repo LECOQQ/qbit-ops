@@ -551,7 +551,7 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
     ) -> Fresh | None:
         raise NotImplementedError
 
-    def _send_one(
+    def _send_share(
         self, controller: TuiController, part: Part[Asked, Fresh]
     ) -> Sent | None:
         raise NotImplementedError
@@ -584,7 +584,7 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
                     replies.append(Reply(part, due=False))
                     continue
                 try:
-                    outcome = self._send_one(part.member.controller, part)
+                    outcome = self._send_share(part.member.controller, part)
                 except Exception as error:
                     replies.append(Reply(part, error=reason(error)))
                     continue
@@ -620,7 +620,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
     ) -> FreshActionPlans | None:
         return controller.collect_action_plans(asked, self._wanted)
 
-    def _send_one(
+    def _send_share(
         self,
         controller: TuiController,
         part: Part[TorrentRequest, FreshActionPlans],

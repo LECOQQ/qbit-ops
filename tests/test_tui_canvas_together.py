@@ -11,6 +11,7 @@ import pytest
 from qbittorrentapi import APIConnectionError
 
 from qbit_core.features.history import Bucket, RecordedHistory
+from qbit_core.shared.parsers import format_bytes
 from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
@@ -736,7 +737,7 @@ def _paused(both: _Together) -> dict[str, list[str]]:
 def _read_through(both: _Together) -> str:
     """The window on screen long enough to be confirmed: the time to read
     counts from a second image."""
-    for _ in range(3):
+    for _ in range(4):
         screen(both.shell)
         wait(both.shell, 0.5)
     return screen(both.shell)
@@ -759,6 +760,131 @@ def _down(client: FakeQbitClient) -> None:
         raise APIConnectionError("gone")
 
     client.torrents_info = lost  # type: ignore[method-assign]
+
+
+def _deleted(both: _Together) -> dict[str, list[tuple[list[str], bool]]]:
+    """The hashes each instance was asked to delete, and whether with
+    their files."""
+    return {
+        name: [(list(sent), files) for sent, files in client.deleted_hashes]
+        for name, client in both.clients.items()
+    }
+
+
+def _asked_to_delete(both: _Together, downs: int = 1) -> str:
+    """The delete question, the choice `downs` below chosen and read."""
+    both.press("a", "d")
+    wait(both.shell, 0.5)
+    both.press(*["down"] * downs)
+    return _read_through(both)
+
+
+def _two_of_each(**attic: Any) -> _Together:
+    """Torrent 1 on both, torrent 2 on the first only."""
+    return _Together(
+        home=library_client(torrents=[_held(1, 1), _held(2, 2)]),
+        attic=library_client(**{"torrents": [_held(1, 4)], **attic}),
+    )
+
+
+def _select_ones(both: _Together) -> None:
+    """The two copies of torrent 1."""
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+
+
+def test_a_delete_of_one_line_reaches_its_instance_alone() -> None:
+    both = _two_of_each()
+    both.press("2", "s", "down", "down", "enter")  # attic first
+    both.press("space")
+
+    said = _asked_to_delete(both)
+    assert "On attic" in said and "1 torrent, " in said
+    assert "On home" not in said
+    both.press("enter")
+    wait(both.shell, 1)
+
+    assert _deleted(both) == {"home": [], "attic": [([_ONE], False)]}
+
+
+@pytest.mark.parametrize("down", ["home", "attic"])
+def test_a_delete_with_a_server_down_leaves_the_other_its_own(
+    down: str,
+) -> None:
+    other = "attic" if down == "home" else "home"
+    both = _two_of_each()
+    _select_ones(both)
+    said = _asked_to_delete(both)
+    assert "On home" in said and "On attic" in said
+
+    _down(both.clients[down])
+    both.press("enter")
+    wait(both.shell, 1)
+    said = screen(both.shell)
+
+    assert _deleted(both) == {down: [], other: [([_ONE], False)]}
+    assert f"On {down}: Nothing sent:" in said
+    assert f"On {other}: Deleted" in said
+
+
+def test_the_files_of_each_instance_add_up_and_go_from_each() -> None:
+    both = _two_of_each()
+    _select_ones(both)
+
+    said = _asked_to_delete(both, 2)
+    (frees,) = [line for line in said.split("\n") if "Frees " in line]
+    assert format_bytes(5 * GIB) in frees
+    both.press("enter")
+    wait(both.shell, 1)
+
+    assert _deleted(both) == {
+        "home": [([_ONE], True)],
+        "attic": [([_ONE], True)],
+    }
+    assert format_bytes(5 * GIB) in screen(both.shell)
+
+
+def test_shared_files_are_judged_within_each_instance() -> None:
+    both = _Together(
+        home=library_client(
+            torrents=[_held(1, 1), _held(2, 2, content_path="/data/x")]
+        ),
+        attic=library_client(
+            torrents=[
+                _held(1, 4),
+                _held(2, 4, content_path="/data/example-1.iso"),
+            ]
+        ),
+    )
+    _select_ones(both)
+
+    # Delete Shared Files Too: nothing is shared on the first instance.
+    said = _asked_to_delete(both, 3)
+    assert "Delete Shared Files Too" in said
+    both.press("enter")
+    wait(both.shell, 1)
+
+    assert _deleted(both) == {
+        "home": [([_ONE], True)],
+        "attic": [([_ONE], True)],
+    }
+
+
+def test_a_delete_from_the_map_takes_only_its_lines() -> None:
+    both = _two_disks()
+    _mapped(both)
+    for instance, number in (("home", 2), ("attic", 1)):
+        _point(both, instance, number)
+        both.press("space")
+
+    said = _asked_to_delete(both)
+    assert "2 torrents" in said
+    both.press("enter")
+    wait(both.shell, 1)
+
+    assert _deleted(both) == {
+        "home": [([f"{2:040x}"], False)],
+        "attic": [([_ONE], False)],
+    }
 
 
 def test_an_action_on_one_line_reaches_its_instance_alone() -> None:

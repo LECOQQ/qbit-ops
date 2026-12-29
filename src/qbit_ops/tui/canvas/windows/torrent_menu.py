@@ -89,15 +89,7 @@ def torrent_menu(
             Entry("l", "Speed Limits…", opens(LimitsWindow)),
         ],
         [Entry("h", copies, partial(copy_hashes, stage, target))],
-        [
-            Entry(
-                "d",
-                "Delete…",
-                opens(DeleteWindow),
-                danger=True,
-                off=" " * bool(target.owners),
-            )
-        ],
+        [Entry("d", "Delete…", opens(DeleteWindow), danger=True)],
     ]
     title = target.named
     if target.hidden:

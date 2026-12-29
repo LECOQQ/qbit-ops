@@ -237,8 +237,13 @@ def test_a_delete_passes_by_its_reread_preview_and_confirmation() -> None:
         if isinstance(node, ast.Attribute)
     }
 
-    ((sending, _),) = _tui_calls_to("apply_delete_plan")
-    assert sending.name == "_sender"
+    # One instance is sent from `_sender`, each of several from
+    # `_send_share`, which only `_sender` runs.
+    sending = [f.name for f, _ in _tui_calls_to("apply_delete_plan")]
+    assert sorted(sending) == ["_send_share", "_sender"]
+    # The call of `_send_share` is in the function `_sender` returns.
+    several = [f.name for f, _ in _tui_calls_to("_send_share")]
+    assert sorted(several) == ["_sender", "send"]
     assert [f.name for f, _ in _tui_calls_to("_sender")] == ["confirm"]
 
 
