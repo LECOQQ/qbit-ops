@@ -13,9 +13,11 @@ import pytest
 from textual.pilot import Pilot
 from typer.testing import CliRunner
 
+from qbit_core.features.history import HistoryEvent, RecordedHistory
 from qbit_core.features.peers import PeerGroup
+from qbit_ops import history_store
 from qbit_ops.cli.app import app
-from qbit_ops.history_store import history_path
+from qbit_ops.history_store import Visit, history_path, load_history
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.pages.overview_data import client_rows, short_paths
@@ -516,6 +518,53 @@ async def test_the_history_choice_reaches_the_history_being_read() -> None:
         )
 
         assert state.history_recording is False
+
+
+async def test_a_shorter_history_leaves_the_history_page_right() -> None:
+    day = 86_400
+    now = int(time.time())
+    events = [
+        HistoryEvent(at=now - 200 * day, kind="arrived", subject="old.iso"),
+        HistoryEvent(at=now - 2 * day, kind="arrived", subject="recent.iso"),
+    ]
+    path = history_path(HOST)
+    path.parent.mkdir(parents=True)
+    path.write_text(history_store._encode(RecordedHistory(events=events)))
+    # Left three days ago: the recent arrival is new, the old one is not.
+    left = now - 3 * day
+    history_store.note_visit(HOST, Visit(left, left, left))
+    client = library_client()
+    canvas = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=0.05
+    )
+
+    def line(name: str) -> str:
+        rows = screen(canvas.shell).split("\n")
+        return next((row for row in rows if name in row), "")
+
+    async with canvas.run_test(size=(120, 36)) as pilot:
+        await _until(
+            pilot, lambda: canvas.controller.state.history_seen is not None
+        )
+        await pilot.press("5")
+        await _until(pilot, lambda: bool(line("old.iso")))
+        assert "new" in line("recent.iso").split()
+        # The cursor on what the shorter history no longer holds.
+        await pilot.press("down", "down")
+        # A reading of the second the file dates to would not be written.
+        await pilot.pause(1.1)
+
+        await pilot.press(
+            "comma", *_TO_REFRESH.split(), "down", "left", "enter"
+        )
+        await _until(
+            pilot,
+            lambda: canvas.shell.stage.window is None and not line("old.iso"),
+        )
+
+        kept = [event.subject for event in load_history(path).events]
+        assert kept == ["recent.iso"]
+        assert "new" in line("recent.iso").split()
 
 
 async def test_no_peer_is_read_while_peers_by_country_is_off() -> None:
