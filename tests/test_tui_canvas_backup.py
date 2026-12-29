@@ -1272,6 +1272,20 @@ def test_a_long_address_is_bounded_as_the_preview_is_read(
     assert len(preview.other_address) <= 1200
 
 
+def test_no_separator_stays_in_the_address_of_another_instance(
+    home_folder: Path,
+) -> None:
+    address = "https://a\u200d\u2028b\u200d\u2029c.example"
+    path = _backup_file(home_folder, metadata={"qbit_host": address})
+    controller = TuiController(client_factory=library_client, host=HOST)
+
+    preview = controller.read_restore_preview(path)
+
+    assert preview is not None and preview.other_address is not None
+    assert ".example" in preview.other_address
+    assert preview.other_address.splitlines() == [preview.other_address]
+
+
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
 def test_a_refused_send_keeps_the_warnings(
     home_folder: Path, size: tuple[int, int]
