@@ -48,6 +48,7 @@ from qbit_ops.tui.canvas.stage import Instance, run_now
 from qbit_ops.tui.canvas.windows import connection, instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
+from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
 from qbit_ops.tui_preferences import TuiPreferences, save_tui_preferences
 from tests import test_status
@@ -3142,10 +3143,7 @@ async def test_an_undo_is_recorded_under_the_instance_it_is_sent_to(
         await _switch_to_nas(app, pilot)
         await _until(pilot, lambda: "example-8.iso" in _screen(app))
         await pilot.press("u")
-        await _until(pilot, lambda: app.shell.stage.window is not None)
-        await _until(pilot, lambda: "enter Undo" in _screen(app))
-        # Longer than a confirmation waits: the hint shows before it is lit.
-        await pilot.pause(1.6)
+        await _until(pilot, lambda: _can_send(app))
 
         await pilot.press("enter")
 
@@ -3301,9 +3299,16 @@ async def _about_to_send(
         await pilot.press("5", "u")
     else:
         await pilot.press("2", "ctrl+a", "a", *_CONFIRMED[change])
-    await _until(pilot, lambda: app.shell.stage.window is not None)
-    # Longer than any confirmation waits once its preview is drawn.
-    await pilot.pause(1.6)
+    await _until(pilot, lambda: _can_send(app))
+
+
+def _can_send(app: CanvasApp) -> bool:
+    """Whether `enter` sends what the window on screen says."""
+    window = app.shell.stage.window
+    if isinstance(window, UndoWindow):
+        return window._ready()
+    change = getattr(window, "change", None)
+    return change is not None and change.ready
 
 
 @pytest.mark.parametrize("how", ["closed", "open"])
