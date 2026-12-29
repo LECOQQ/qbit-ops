@@ -21,7 +21,6 @@ from qbit_ops.connecting import (
     shown_address,
     try_typed,
 )
-from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint
 from qbit_ops.tui.canvas.frame import Frame, tail_of, width_of
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
@@ -70,7 +69,8 @@ class UserField(TextField):
         faint = frame.palette.faint
         frame.write(x, y, self.label, faint)
         room = width - 2 - width_of(self.label) - 2
-        frame.write_right(x + width - 1, y, tail_of(self.shown(), room), faint)
+        said = tail_of(self.shown(), room) or self.placeholder
+        frame.write_right(x + width - 1, y, said, faint)
 
 
 class ConnectWindow(SheetWindow):
@@ -111,8 +111,10 @@ class ConnectWindow(SheetWindow):
         self.name.value = editing or ""
         self.method = ChoiceField("Sign In With", _METHODS)
         self.method.chosen = int(self._saved.with_key)
-        self.user = UserField("User")
-        self.user.value = self._saved.user if editing else "admin"
+        # A new connection suggests a name, and uses it if none is typed. A
+        # saved one keeps its own, an empty one included.
+        self.user = UserField("User", placeholder="" if editing else "admin")
+        self.user.value = self._saved.user if editing else ""
         self.secret = SecretField("Password")
         self._with_key = self._saved.with_key
         first: list[Field] = [self.address]
@@ -132,7 +134,8 @@ class ConnectWindow(SheetWindow):
         with_key = self.method.chosen == 1
         return Typed(
             address=self.address.value.strip(),
-            user=self.user.value.strip(),
+            # The suggestion stands only while the screen shows it.
+            user=(self.user.value or self.user.placeholder).strip(),
             password="" if with_key else self.secret.value,
             api_key=self.secret.value if with_key else "",
             with_key=with_key,
@@ -192,7 +195,9 @@ class ConnectWindow(SheetWindow):
     # -- the image -----------------------------------------------------------
 
     def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
-        x, y = super().place(frame, width, height)
+        # Stands where two lines of notes would put it, as drawn: a third
+        # one lengthens it downwards.
+        x, y = super().place(frame, width, height - 1)
         if self._first_run:
             x = frame.width - width - 4
         return x, y
@@ -202,14 +207,6 @@ class ConnectWindow(SheetWindow):
         return super().body(frame, x, y, width)
 
     # -- keys ------------------------------------------------------------------
-
-    def hints(self) -> Sequence[Hint | None]:
-        shown = list(super().hints())
-        # `tab` walks the fields as the arrows do.
-        if not self.frozen:
-            at = shown.index(Hint("↑↓", "Move")) + 1
-            shown.insert(at, Hint(BOTH_TABS, "Move"))
-        return shown
 
     def press_key(self, key: str) -> bool:
         super().press_key(key)

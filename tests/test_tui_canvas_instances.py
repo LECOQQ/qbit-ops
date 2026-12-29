@@ -41,7 +41,6 @@ from qbit_ops.history_store import (
 )
 from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas.app import CanvasApp
-from qbit_ops.tui.canvas.chrome import BOTH_TABS
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
@@ -1551,9 +1550,16 @@ def test_the_row_that_adds_names_the_key_it_answers() -> None:
 
 
 @pytest.mark.parametrize(
-    "keys", [("o",), ("o", "o"), ("o", "o", "down", "down"), ("o", "o", "e")]
+    "keys",
+    [
+        ("o",),
+        ("o", "o"),
+        ("o", "o", "down", "down"),
+        ("o", "o", "e"),
+        ("o", "o", "+"),
+    ],
 )
-def test_the_foot_of_an_instance_window_names_both_tabs(
+def test_the_foot_of_an_instance_window_says_to_move_once(
     keys: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     saved = Current("https://saved.example", "admin")
@@ -1565,7 +1571,201 @@ def test_the_foot_of_an_instance_window_names_both_tabs(
 
     window = shell.stage.window
     assert window is not None
-    assert BOTH_TABS in [hint.key for hint in window.hints() if hint]
+    moves = [
+        hint.key for hint in window.hints() if hint and hint.label == "Move"
+    ]
+    assert moves == ["↑↓"]
+
+
+def test_the_foot_of_the_welcome_says_to_move_once(target: Path) -> None:
+    shell, _said = _welcome()
+
+    foot = screen(shell).split("\n")[-1]
+
+    assert foot.count("Move") == 1 and "tab" not in foot
+
+
+def _spot(
+    shell: Shell, said: str, size: tuple[int, int] = (120, 36)
+) -> tuple[int, int]:
+    """The column and line where `said` first stands."""
+    for row, line in enumerate(screen(shell, *size).split("\n")):
+        if said in line:
+            return line.index(said), row
+    raise AssertionError(said)
+
+
+def _flowing() -> tuple[Instance, ...]:
+    """`_pair`, the first one with a second of its rates measured."""
+    home, attic = _pair()
+    assert home.state is not None
+    history = home.state.rate_history
+    history.settle(history.open_slot(), download=14_800_000, upload=4_100_000)
+    return home, attic
+
+
+@pytest.mark.parametrize("downs", [0, 2], ids=["elsewhere", "chosen"])
+def test_the_menu_writes_its_managing_row_in_the_ticks_column(
+    downs: int,
+) -> None:
+    shell, _shown, _looked = _listed_shell(*_flowing())
+    shell.press_key("o")
+    for _ in range(downs):
+        shell.press_key("down")
+
+    column, row = _spot(shell, "Manage Instances…")
+    frame = shell.draw(120, 36)
+    lines = screen(shell).split("\n")
+    home = next(line for line in lines if "✓" in line and "home" in line)
+    key = lines[row].rindex("o")
+
+    assert column == home.rindex("✓")
+    assert frame.rows[row][column].ink == frame.palette.text
+    ink = frame.palette.text if downs else frame.palette.faint
+    assert frame.rows[row][key].ink == ink
+    # The rates of the menu keep their own step.
+    assert home.index("↓") - home.index("↑") == 10
+    assert key - home.index("↓") == 7
+
+
+@pytest.mark.parametrize("downs", [0, 1], ids=["elsewhere", "chosen"])
+def test_the_window_writes_its_adding_row_under_its_heading(
+    downs: int,
+) -> None:
+    shell, _shown = _managed(_read_row("default", current=True))
+    # The heading of the instance under the cursor, read before it leaves.
+    heading, _ = _spot(shell, "Connection")
+    for _ in range(downs):
+        shell.press_key("down")
+
+    column, row = _spot(shell, "Add an Instance…")
+    frame = shell.draw(120, 36)
+    key = screen(shell).split("\n")[row].index("+", column)
+
+    assert column == heading
+    assert frame.rows[row][column].ink == frame.palette.text
+    ink = frame.palette.text if downs else frame.palette.faint
+    assert frame.rows[row][key].ink == ink
+
+
+def test_the_window_lays_its_rows_as_drawn() -> None:
+    shell, _shown = _managed(*_flowing())
+
+    heading, _ = _spot(shell, "Connection")
+    _, row = _spot(shell, "✓")
+    home = screen(shell).split("\n")[row]
+
+    found = [home.index(said) for said in ("✓", "home", "127.0", "↑", "↓")]
+    assert [at - heading for at in found] == [0, 3, 18, 64, 77]
+
+
+@pytest.mark.parametrize("keys", [(), ("o",)], ids=["menu", "window"])
+def test_the_instance_menu_leaves_the_bar_it_hangs_from_lit(
+    keys: tuple[str, ...],
+) -> None:
+    shell, _shown, _looked = _listed_shell(*_three())
+    wait(shell, 1)
+
+    def inks(*rows: int) -> list[list[object]]:
+        frame = shell.draw(120, 36)
+        return [
+            [cell.ink for cell in frame.rows[row][:60] if cell.glyph != " "]
+            for row in rows
+        ]
+
+    bar, page = inks(0, 1), inks(*range(2, 34))
+    shell.press_key("o")
+    for key in keys:
+        shell.press_key(key)
+    wait(shell, 1)
+
+    assert shell.stage.window is not None
+    assert (inks(0, 1) == bar) is (not keys)
+    assert inks(*range(2, 34)) != page
+
+
+@pytest.mark.parametrize(("size", "row"), [((120, 36), 10), ((160, 45), 14)])
+def test_the_welcome_stands_where_it_is_drawn(
+    target: Path, size: tuple[int, int], row: int
+) -> None:
+    shell, _said = _welcome()
+    shell.advance(5)
+
+    assert _spot(shell, "Connect to qBittorrent", size)[1] == row
+
+
+@pytest.mark.parametrize(("size", "row"), [((120, 36), 9), ((160, 45), 14)])
+def test_the_sheet_of_an_instance_stands_where_it_is_drawn(
+    target: Path, size: tuple[int, int], row: int
+) -> None:
+    shell, _said = _sheet(names=("home",))
+
+    assert _spot(shell, "Add an Instance", size)[1] == row
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [(), ("b", "o", "b", "backspace", "backspace", "backspace")],
+    ids=["left_alone", "typed_then_erased"],
+)
+def test_the_suggested_user_is_the_one_used_until_one_is_typed(
+    target: Path, server: _FakeQbit, keys: tuple[str, ...]
+) -> None:
+    shell, said = _welcome()
+    _type(shell, _address(server))
+    shell.press_key("down")
+    shell.press_key("down")
+    for key in keys:
+        shell.press_key(key)
+    shell.press_key("down")
+    _type(shell, PASSWORD)
+    column, row = _spot(shell, "admin")
+    frame = shell.draw(120, 36)
+    assert frame.rows[row][column].ink == frame.palette.faint
+
+    shell.press_key("enter")
+
+    ((typed, _saved, _version),) = said
+    assert typed.user == "admin"
+    assert "QBIT_USER=admin" in target.read_text().replace('"', "")
+
+
+def test_a_typed_user_replaces_the_suggested_one(
+    target: Path, server: _FakeQbit
+) -> None:
+    shell, said = _welcome()
+    _type(shell, _address(server))
+    shell.press_key("down")
+    shell.press_key("down")
+    _type(shell, "bob")
+    assert "admin" not in screen(shell)
+    shell.press_key("down")
+    _type(shell, PASSWORD)
+
+    shell.press_key("enter")
+
+    ((typed, _saved, _version),) = said
+    assert typed.user == "bob"
+
+
+def test_an_erased_user_of_a_saved_connection_is_not_suggested_again(
+    target: Path, server: _FakeQbit
+) -> None:
+    _saved_home(target, _address(server))
+    before = target.read_text()
+    shell, said = _edit(_address(server))
+    for _ in range(3):
+        shell.press_key("down")
+    for _ in "admin":
+        shell.press_key("backspace")
+    shell.press_key("down")
+    _type(shell, "UNMISTAKABLE-new")
+    assert "admin" not in screen(shell)
+
+    shell.press_key("enter")
+
+    assert not said and not server.requests
+    assert target.read_text() == before
 
 
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
@@ -2905,13 +3105,8 @@ def test_the_help_lists_the_instances_after_the_tabs() -> None:
     assert at("Instances") < at("Settings")
 
 
-@pytest.mark.parametrize(
-    "rows", [_three(), _three()[:1]], ids=["menu", "window"]
-)
-def test_an_instance_window_dims_the_top_bar_as_the_others_do(
-    rows: tuple[Instance, ...],
-) -> None:
-    shell, _shown, _looked = _listed_shell(*rows)
+def test_the_instances_window_dims_the_top_bar_as_the_others_do() -> None:
+    shell, _shown, _looked = _listed_shell(*_three()[:1])
     wait(shell, 1)
 
     def inks() -> list[list[object]]:

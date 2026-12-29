@@ -946,14 +946,24 @@ def test_cancel_is_chosen_beforehand_and_bold() -> None:
     assert client.removed_trackers == []
 
 
-@pytest.mark.parametrize(
-    "keys", [("a",), ("r",), ("a", "d")], ids=["menu", "sheet", "removal"]
-)
-def test_the_foot_names_both_tabs_where_they_move(
+@pytest.mark.parametrize("keys", [("a",), ("r",)], ids=["menu", "sheet"])
+def test_the_foot_of_a_tracker_window_says_to_move_once(
     keys: tuple[str, ...],
 ) -> None:
     shell = shell_with(client_of())
     _ask(shell, *keys)
+
+    window = shell.stage.window
+    assert window is not None
+    moves = [
+        hint.key for hint in window.hints() if hint and hint.label == "Move"
+    ]
+    assert moves == ["↑↓"]
+
+
+def test_the_foot_of_a_removal_names_both_tabs_where_they_choose() -> None:
+    shell = shell_with(client_of())
+    _ask(shell, "a", "d")
 
     window = shell.stage.window
     assert window is not None
