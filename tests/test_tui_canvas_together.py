@@ -931,6 +931,35 @@ def test_a_delete_with_a_server_down_leaves_the_other_its_own(
     assert f"On {other}: Deleted" in said
 
 
+@pytest.mark.parametrize("size", [(80, 24), (144, 44)])
+@pytest.mark.parametrize(
+    ("down", "question", "loses"),
+    [
+        (("attic",), "Delete 2 torrents?", {"home": "2 torrents"}),
+        (("home",), "Delete example-1.iso?", {"attic": "1 torrent"}),
+        (("home", "attic"), "Delete 3 torrents?", {}),
+    ],
+    ids=["one of two", "one torrent left", "none read"],
+)
+def test_a_delete_counts_only_what_the_instances_read_would_lose(
+    size: tuple[int, int],
+    down: tuple[str, ...],
+    question: str,
+    loses: dict[str, str],
+) -> None:
+    both = _two_of_each()
+    both.press("2", "ctrl+a")
+    for name in down:
+        _down(both.clients[name])
+
+    _asked_to_delete(both)
+    said = screen(both.shell, *size)
+
+    assert question in said
+    rows = dict(re.findall(r"On (\w+)\s{2,}(\d+ torrents?)", said))
+    assert rows == loses
+
+
 def test_the_files_of_each_instance_add_up_and_go_from_each() -> None:
     both = _two_of_each()
     _select_ones(both)
