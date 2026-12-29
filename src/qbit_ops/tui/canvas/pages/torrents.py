@@ -156,6 +156,7 @@ class TorrentsPage(Page):
         self._view = 0
         self._status: StatusSnapshot | None = None
         self._listing = Listing()
+        self._menu_left = _Columns.of(120).name + 6
         self._torrents: dict[str, TorrentSnapshot] = {}
         self._views: dict[str, tuple[bool, ...]] = {}
         self._counts = [0] * len(VIEWS)
@@ -449,6 +450,8 @@ class TorrentsPage(Page):
         if self._status is None:
             return []
         columns, listing = _Columns.of(frame.width), self._listing
+        # Beside the names, where the menu of actions opens.
+        self._menu_left = columns.name + 6
         listing.fit(frame.height - 14)
         current = listing.current
         # The detail takes the right of the page, the list what is left.
@@ -991,7 +994,7 @@ class TorrentsPage(Page):
         menu = torrent_menu(
             self.stage,
             self._target(),
-            at=lambda: (44, row + 1),
+            at=lambda: (self._menu_left, row),
         )
         self.stage.show(menu)
 

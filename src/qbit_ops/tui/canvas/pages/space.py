@@ -720,7 +720,7 @@ class SpacePage(Page):
                 unshown=frozenset(one.hash for one in torrents) - shown,
                 forget=self.stage.controller.clear_selection_for,
             ),
-            at=lambda: (tile.x + 2, tile.y + 1),
+            at=lambda: (tile.x + tile.width + 1, tile.y + 1),
         )
         self.stage.show(menu)
 
