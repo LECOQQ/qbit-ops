@@ -208,6 +208,9 @@ class Shell:
             )
             said = clipped(said, width)
             frame.write_centred(0, height // 2, width, said)
+            window = self.stage.window
+            if window is not None and window.arming is not None:
+                window.arming.reset()
             return frame
         self._zones += self.page.draw(frame)
         if self.welcome is None:
@@ -337,6 +340,7 @@ class Shell:
             idle = window is None and not front.typing
             self.finished = self.finished or (idle and key == "q")
             return
+        self._heard()
         if front.typing:
             front.press_key(key)
             return
@@ -411,8 +415,15 @@ class Shell:
         # What it left aside while hidden, before it is drawn.
         self.page.advance(0)
 
+    def _heard(self) -> None:
+        """A key or a click: a window still waiting to be read waits more."""
+        window = self.stage.window
+        if window is not None and window.arming is not None:
+            window.arming.heard()
+
     def press(self, x: int, y: int) -> None:
         """The button went down."""
+        self._heard()
         for zone in reversed(self._zones):
             if zone.holds(x, y):
                 zone.press()

@@ -1015,7 +1015,15 @@ def _with_a_change(**fields: Any) -> tuple[LiveClient, Shell]:
     return client, _on_the_history(client, **fields)
 
 
+def _read(shell: Shell) -> None:
+    """Leave the screen up long enough for a confirmation to light."""
+    screen(shell)
+    wait(shell, 0.8)
+
+
 def _press(shell: Shell, key: str) -> str:
+    if key == "enter":
+        _read(shell)
     shell.press_key(key)
     wait(shell, 0.2)
     return screen(shell)
@@ -1031,7 +1039,8 @@ def test_u_shows_what_would_be_put_back_and_sends_nothing() -> None:
     assert "Category isos: 1 torrent" in image
     assert "example-1.iso" in image
     assert "may move files" in image
-    assert "enter Undo" in image.split("\n")[-1]
+    _read(shell)
+    assert "enter Undo" in screen(shell).split("\n")[-1]
     _press(shell, "q")
     assert shell.stage.window is not None
     _press(shell, "escape")
@@ -1180,6 +1189,7 @@ def test_an_undo_given_up_before_it_is_sent_stays_unsent(
     shell.press_key("u")
     wait(shell, 0.2)
     later.end()
+    _read(shell)
     shell.press_key("enter")
 
     def leave() -> None:

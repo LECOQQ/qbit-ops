@@ -17,7 +17,8 @@ from qbit_ops.tui.canvas.pages.history_data import (
     title_of,
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
-from qbit_ops.tui.canvas.window import Window
+from qbit_ops.tui.canvas.window import Arming, Window
+from qbit_ops.tui.canvas.windows.change import Change
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ChangesRead, FreshUndoPlan, UndoOutcome
 
@@ -63,6 +64,8 @@ class UndoWindow(Window):
         self._reading = self._sending = False
         self._listing = 0
         self._ask_at = stage.now
+        # As long as any change which can be taken back.
+        self.arming = Arming(stage, Change.armed_after)
 
     # -- what would be put back ----------------------------------------------
 
@@ -112,7 +115,10 @@ class UndoWindow(Window):
         fresh = self._fresh
         if fresh is None or self._sending or not fresh.plan.changes:
             return False
-        return self.stage.controller.lists_client_of(fresh)
+        if not self.stage.controller.lists_client_of(fresh):
+            return False
+        assert self.arming is not None
+        return self.arming.armed(fresh)
 
     def pace(self) -> float:
         waits = self._fresh is None and not self._refusal
@@ -130,6 +136,8 @@ class UndoWindow(Window):
         assert fresh is not None
         controller = stage.controller
         self._sending = True
+        assert self.arming is not None
+        self.arming.reset()
         if not stage.run(
             lambda: controller.apply_undo_plan(
                 fresh,
@@ -193,6 +201,8 @@ class UndoWindow(Window):
         return preview_of(self._fresh.entry, self._fresh.plan)
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        assert self.arming is not None
+        self.arming.drawn(None if self._sending else self._fresh)
         palette = frame.palette
         y = self.title(frame, x, y, width, "Undo") + 1
         frame.write(x + 2, y, clipped(self._title, width - 4), palette.text)

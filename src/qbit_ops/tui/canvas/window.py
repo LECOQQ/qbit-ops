@@ -17,6 +17,43 @@ from qbit_ops.tui.canvas.strokes import bar, figure
 _BUTTON_WIDTH = 18
 
 
+class Arming:
+    """A confirmation stays off until what it confirms has been on screen,
+    unchanged, for `after` seconds. Every key or click before then starts the
+    wait over, so a held key or a double click never gets through."""
+
+    def __init__(self, stage: Stage, after: float) -> None:
+        self._stage, self._after = stage, after
+        #: What is on screen, and since when.
+        self._seen: tuple[object, float] | None = None
+
+    def drawn(self, said: object) -> None:
+        """`said` is on screen. None while there is nothing to confirm."""
+        if said is None:
+            self.reset()
+        elif self._seen is None or self._seen[0] != said:
+            self._seen = (said, self._stage.now)
+
+    def heard(self) -> None:
+        """A key or a click arrived."""
+        if self._seen is not None and self.waiting:
+            self._seen = (self._seen[0], self._stage.now)
+
+    def reset(self) -> None:
+        """What comes next has to be read again."""
+        self._seen = None
+
+    def armed(self, said: object) -> bool:
+        seen = self._seen
+        return seen is not None and seen[0] == said and not self.waiting
+
+    @property
+    def waiting(self) -> bool:
+        """Whether the time to read what is on screen is not over."""
+        seen = self._seen
+        return seen is not None and self._stage.now - seen[1] < self._after
+
+
 class Window:
     """Base of everything that opens above a page."""
 
@@ -25,6 +62,8 @@ class Window:
     veil: float = 0.65
     #: Whether it shows every instance: all are read while it is open.
     watches_instances: ClassVar[bool] = False
+    #: Holds back the confirmation of a window which changes something.
+    arming: Arming | None = None
 
     def __init__(self, stage: Stage) -> None:
         self.stage = stage
@@ -45,7 +84,8 @@ class Window:
 
     def pace(self) -> float:
         """Seconds until the window may look different by itself."""
-        return MOVING if self.age < 1.0 else STILL
+        waits = self.arming is not None and self.arming.waiting
+        return MOVING if waits or self.age < 1.0 else STILL
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         """Draw from line `y` down. Returns the line after the last."""

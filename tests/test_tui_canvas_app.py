@@ -28,6 +28,8 @@ from qbit_ops.history_store import (
     read_visit,
 )
 from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
+from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
+from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from tests.canvas_exit_probe import LOCAL
 from tests.canvas_library import HOST, library_client, torrent
 from tests.support import FakeQbitClient
@@ -695,3 +697,153 @@ def test_quitting_during_a_read_that_never_answers_takes_no_second(
     blocked: str, tmp_path: Path
 ) -> None:
     assert _seconds_to_leave(blocked, tmp_path) < 1.0
+
+
+# -- a double click never sends a delete ---------------------------------------
+
+
+def _with_files(*paths: str) -> FakeQbitClient:
+    """A torrent of 1 GiB per path, its files there."""
+    size = 1024**3
+    return library_client(
+        torrents=[
+            torrent(
+                number,
+                save_path="/data",
+                content_path=f"/data/{path}",
+                size=size,
+                total_size=size,
+                completed=size,
+                added_on=number * 100,
+            )
+            for number, path in enumerate(paths, start=1)
+        ]
+    )
+
+
+def _sent_deletes(client: FakeQbitClient) -> list[bool]:
+    return [
+        kwargs["delete_files"]
+        for name, _, kwargs in client.calls
+        if name == "torrents_delete"
+    ]
+
+
+class _Pointer:
+    """The canvas, its clock held still unless it is moved on."""
+
+    def __init__(self, client: FakeQbitClient) -> None:
+        self.ticks = [100.0]
+        self.app = _app(client, clock=lambda: self.ticks[0])
+        self.presses = 0
+
+    async def open_menu(
+        self, pilot: Pilot[None], *numbers: int, down: int = 0
+    ) -> None:
+        """`a` on the torrents, the cursor `down` lines below the first."""
+        app = self.app
+        await pilot.press("2")
+        await _until(pilot, lambda: "example-1.iso" in _screen(app))
+        await pilot.press(*["down"] * down)
+        if numbers:
+            page = app.shell.page
+            assert isinstance(page, TorrentsPage)
+            page.selected = {f"{n:040x}" for n in numbers}
+        press = app.shell.press
+
+        def counted(x: int, y: int) -> None:
+            self.presses += 1
+            press(x, y)
+
+        app.shell.press = counted
+        await pilot.press("a")
+        self.pass_time(2)
+
+    def pass_time(self, seconds: float) -> None:
+        self.ticks[0] += seconds
+        self.app.canvas.paint()
+
+    def find(self, said: str) -> tuple[int, int]:
+        for row, line in enumerate(_screen(self.app).splitlines()):
+            if said in line:
+                return line.index(said) + 2, row
+        raise AssertionError(said)
+
+    def delete_window(self) -> DeleteWindow:
+        window = self.app.shell.stage.window
+        assert isinstance(window, DeleteWindow)
+        return window
+
+    async def read_delete(self, pilot: Pilot[None]) -> None:
+        await _until(pilot, lambda: "Cancel" in _screen(self.app))
+        await _until(
+            pilot, lambda: self.delete_window().change.shown is not None
+        )
+
+    def choice_under(self, at: tuple[int, int]) -> int | None:
+        window = self.delete_window()
+        choices = window.zones[: len(window.choices())]
+        return next(
+            (n for n, zone in enumerate(choices) if zone.holds(*at)), None
+        )
+
+
+@pytest.mark.parametrize(
+    ("size", "numbers", "down"),
+    [
+        ((120, 36), (), 0),
+        ((120, 40), (1, 2, 3, 4, 5), 4),
+        ((140, 42), (), 0),
+    ],
+)
+async def test_a_double_click_on_delete_in_the_menu_sends_nothing(
+    size: tuple[int, int], numbers: tuple[int, ...], down: int
+) -> None:
+    client = _with_files(*(f"{number}.iso" for number in range(1, 7)))
+    pointer = _Pointer(client)
+    async with pointer.app.run_test(size=size) as pilot:
+        await pointer.open_menu(pilot, *numbers, down=down)
+        at = pointer.find("Delete…")
+
+        await pilot.click(offset=at)
+        await pointer.read_delete(pilot)
+        pointer.pass_time(0.25)
+        under = pointer.choice_under(at)
+        await pilot.click(offset=at)
+        await pointer.app.workers.wait_for_complete()
+
+        assert pointer.presses == 2
+        # The second click does fall on a choice, once read it sends.
+        assert under is not None
+        assert _sent_deletes(client) == []
+        pointer.pass_time(1.1)
+        await pilot.click(offset=at)
+        await _until(pilot, lambda: bool(_sent_deletes(client)))
+
+
+async def test_a_double_click_never_takes_the_choice_that_just_appeared() -> (
+    None
+):
+    client = _with_files("one.iso", "two.iso")
+    pointer = _Pointer(client)
+    async with pointer.app.run_test(size=SIZE) as pilot:
+        await pointer.open_menu(pilot, 1)
+        await pilot.click(offset=pointer.find("Delete…"))
+        await pointer.read_delete(pilot)
+        pointer.pass_time(1.1)
+        at = pointer.find("Delete Torrent and Files")
+        # The other torrent takes the same files before the click.
+        client.torrents[1]["content_path"] = "/data/one.iso"
+
+        await pilot.click(offset=at)
+        await _until(
+            pilot, lambda: "Delete Shared Files Too" in _screen(pointer.app)
+        )
+        pointer.pass_time(0.25)
+        under = pointer.choice_under(at)
+        await pilot.click(offset=at)
+        await pointer.app.workers.wait_for_complete()
+
+        assert pointer.presses == 3
+        assert under == 2
+        assert _sent_deletes(client) == []

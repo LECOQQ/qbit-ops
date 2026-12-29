@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from textwrap import wrap
-from typing import Protocol
+from typing import ClassVar, Protocol
 
 from qbit_core.features.category_moves import describe_category_moves
 from qbit_core.features.torrents import (
@@ -21,7 +21,7 @@ from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
-from qbit_ops.tui.canvas.window import Window
+from qbit_ops.tui.canvas.window import Arming, Window
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import (
     ActionOutcome,
@@ -139,16 +139,22 @@ class Outcome[Shown](Protocol):
 
 class Sending[Asked, Shown: Preview, Sent: Outcome]:
     """The preview of what a window asks, read again for each new request,
-    and its sending. `confirm` sends only what a second read still says.
+    and its sending. `confirm` sends only what a second read still says,
+    and only once the preview has been on screen long enough to be read.
 
     Nothing is sent once the window is left or the connection replaced.
+    The window says what it draws with `drawn`.
     """
+
+    #: Seconds: longer than a held key takes to repeat.
+    armed_after: ClassVar[float] = 0.7
 
     def __init__(
         self, window: Window, requests: Callable[[], Sequence[Asked]]
     ) -> None:
         self._window = window
         self._stage = window.stage
+        self._arming = window.arming = Arming(window.stage, self.armed_after)
         self._requests = requests
         self._generation = self._stage.controller.connection_generation
         #: The preview of `_asked`, once read.
@@ -196,12 +202,22 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
     def reading(self) -> bool:
         return self._reading
 
+    def _displayed(self) -> object:
+        """What the window shows as about to be sent: a new one is read
+        again before it can be."""
+        return self.shown
+
+    def drawn(self) -> None:
+        self._arming.drawn(self._displayed())
+
     @property
     def ready(self) -> bool:
         shown = self.shown
         if self.sending or shown is None:
             return False
-        return any(plan.changes for plan in shown.plans)
+        if not any(plan.changes for plan in shown.plans):
+            return False
+        return self._arming.armed(self._displayed())
 
     def advance(self) -> None:
         """Read the preview of a request not read yet."""
@@ -230,6 +246,8 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         instance = visible(host).partition("://")[2] or visible(host)
         send = self._sender(shown, tuple(self._requests()))
         self.sending, self.failure = True, ""
+        # Whatever comes back is read before anything else is sent.
+        self._arming.reset()
         if not self._stage.run(
             send,
             lambda outcome, error: self._take_outcome(outcome, error, instance),
@@ -391,6 +409,10 @@ class ChangeSheet(SheetWindow):
         if self.change.reading or self.change.sending:
             return MOVING
         return super().pace()
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        self.change.drawn()
+        return super().body(frame, x, y, width)
 
     def title(self, frame: Frame, x: int, y: int, width: int, text: str) -> int:
         y = super().title(frame, x, y, width, text)

@@ -108,8 +108,17 @@ def _page(shell: Shell) -> TorrentsPage:
     return shell.page
 
 
+def _read(shell: Shell) -> None:
+    """Draw the image, then leave it on screen long enough to be read."""
+    screen(shell)
+    wait(shell, 1.1)
+
+
 def _keys(shell: Shell, *keys: str) -> None:
     for key in keys:
+        # A confirmation waits for its preview to have been read.
+        if key == "enter":
+            _read(shell)
         shell.press_key(key)
         wait(shell, 0.1)
 
@@ -148,6 +157,7 @@ def test_an_action_is_sent_once_confirmed_and_not_before(
     _aim(shell, 1, 2, 3)
 
     _keys(shell, "a", key)
+    _read(shell)
     assert _window(shell).change.ready
     assert _sent(client) == []
     _keys(shell, "enter")
@@ -502,6 +512,7 @@ def test_a_category_chosen_is_sent_once_set(
 
     _keys(shell, *keys)
     assert _written(client) == []
+    _read(shell)
     assert _sheet(shell).ready() is bool(sent)
     _keys(shell, "enter")
 
@@ -586,6 +597,7 @@ def test_a_rate_without_its_unit_sets_nothing(typed: str) -> None:
 
     _keys(shell, *typed)
 
+    _read(shell)
     assert not _sheet(shell).ready()
     assert "Write its unit too" in screen(shell)
     _keys(shell, "enter")
@@ -637,6 +649,7 @@ def test_a_list_that_cannot_be_read_sets_nothing(
 
     assert "Not read" in screen(shell)
     _keys(shell, "space", "enter")
+    _read(shell)
     assert not _sheet(shell).ready()
     assert _written(client) == []
 
@@ -988,7 +1001,7 @@ def test_the_delete_chosen_is_sent_once_confirmed(
 def test_a_click_on_a_choice_sends_it() -> None:
     client = _files_client()
     shell, window = _asked_to_delete(client, 1)
-    wait(shell, 1)
+    _read(shell)
     shell.draw(120, 36)
     # The first zone is the first choice on offer.
     zone = window.zones[0]
@@ -1465,3 +1478,202 @@ def test_only_the_list_footer_offers_to_add_after_the_actions(
 
     said = " ".join(screen(shell).split("\n")[-2:])
     assert re.search(footer, said)
+
+
+# -- a confirmation waits for its preview to have been read --------------------
+
+#: Each window that sends, by the keys that fill it in.
+_CONFIRMED = {
+    "pause": ("p",),
+    "resume": ("r",),
+    "reannounce": ("n",),
+    "category": ("c", "up"),
+    "tags": ("t", "space"),
+    "limits": ("l", "right"),
+    "delete": ("d", "down"),
+    "undo": (),
+}
+
+
+def _mixed() -> FakeQbitClient:
+    return library_client(
+        torrents=[
+            torrent(1, state="stoppedUP", category="films"),
+            torrent(2, state="uploading", category="films"),
+        ],
+        categories={"audio": {}, "films": {}},
+        tags=["keep"],
+    )
+
+
+def _about_to_confirm(change: str) -> tuple[Shell, FakeQbitClient]:
+    """The window of `change`, filled in, its preview not drawn yet."""
+    client = _mixed()
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, 1, 2)
+    if change == "undo":
+        _keys(shell, "a", "p", "enter")
+        _carried_out(client, 2, state="stoppedUP")
+        client.calls.clear()
+        _keys(shell, "u")
+        wait(shell, 0.5)
+    else:
+        _keys(shell, "a", *_CONFIRMED[change])
+    assert shell.stage.window is not None
+    return shell, client
+
+
+def _mutations(client: FakeQbitClient) -> list[object]:
+    return [*_sent(client), *_written(client), *_deleted(client)]
+
+
+def _enter(shell: Shell) -> None:
+    shell.press_key("enter")
+    screen(shell)
+
+
+@pytest.mark.parametrize("change", _CONFIRMED)
+def test_an_enter_as_the_preview_arrives_sends_nothing(change: str) -> None:
+    shell, client = _about_to_confirm(change)
+    screen(shell)
+
+    _enter(shell)
+
+    assert _mutations(client) == []
+
+
+@pytest.mark.parametrize("change", _CONFIRMED)
+def test_a_held_enter_never_sends(change: str) -> None:
+    shell, client = _about_to_confirm(change)
+    screen(shell)
+
+    # As a terminal repeats a held key: once, a pause, then fast.
+    _enter(shell)
+    wait(shell, 0.65)
+    for _ in range(60):
+        _enter(shell)
+        wait(shell, 0.05)
+
+    assert _mutations(client) == []
+    _keys(shell, "enter")
+    assert len(_mutations(client)) == 1
+
+
+def _footer(shell: Shell) -> str:
+    return screen(shell).splitlines()[-1]
+
+
+@pytest.mark.parametrize(
+    ("change", "label", "after"),
+    [
+        ("pause", "Cancel", 0.7),
+        ("limits", "Cancel", 0.7),
+        ("delete", "Delete Torrents Only", 1.0),
+        ("undo", "Cancel", 0.7),
+    ],
+)
+def test_a_confirmation_lights_once_its_preview_has_stayed(
+    change: str, label: str, after: float
+) -> None:
+    shell, client = _about_to_confirm(change)
+    screen(shell)
+
+    wait(shell, after - 0.1)
+    assert "enter " not in _footer(shell)
+    assert shell.pace() == MOVING
+    wait(shell, 0.15)
+    assert "enter " in _footer(shell)
+    _enter(shell)
+    assert len(_mutations(client)) == 1
+
+
+def _ink(shell: Shell, said: str) -> tuple[object, bool]:
+    """How the last place `said` is written above the footer is inked."""
+    frame = shell.draw(120, 36)
+    for row, line in reversed(
+        list(zip(frame.rows, frame.text().splitlines(), strict=True))[:-1]
+    ):
+        at = line.rfind(said)
+        if at >= 0:
+            return row[at].ink, row[at].bold
+    raise AssertionError(said)
+
+
+@pytest.mark.parametrize(
+    ("change", "label"),
+    [("pause", "Pause"), ("limits", "Set"), ("delete", "Delete Torrents Only")],
+)
+def test_a_confirmation_not_yet_armed_is_dim(change: str, label: str) -> None:
+    shell, _ = _about_to_confirm(change)
+    faint = shell.stage.palette.faint
+
+    assert _ink(shell, label) == (faint, False)
+    wait(shell, 1.1)
+    ink, bold = _ink(shell, label)
+    assert ink != faint
+    assert bold
+
+
+@pytest.mark.parametrize("gap", [0.2, 0.3, 0.4])
+def test_a_second_enter_does_not_send_a_preview_that_changed(
+    shell: Shell, client: FakeQbitClient, gap: float
+) -> None:
+    _aim(shell, 2, 3, 4)
+    _keys(shell, "a", "p")
+    _carried_out(client, 3, state="stoppedUP")
+
+    _keys(shell, "enter")
+    screen(shell)
+    wait(shell, gap)
+    _enter(shell)
+
+    assert _sent(client) == []
+    _keys(shell, "enter")
+    assert _sent(client) == [("torrents_pause", [_hash(2), _hash(4)])]
+
+
+def test_an_enter_right_after_a_refusal_sends_nothing_again(
+    shell: Shell, client: FakeQbitClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[object] = []
+
+    def refuse(torrent_hashes: object) -> None:
+        calls.append(torrent_hashes)
+        raise qbittorrentapi.Forbidden403Error("no")
+
+    monkeypatch.setattr(client, "torrents_pause", refuse)
+    _keys(shell, "a", "p", "enter")
+
+    screen(shell)
+    _enter(shell)
+
+    assert len(calls) == 1
+
+
+def test_a_new_delete_choice_waits_again() -> None:
+    client = _files_client()
+    shell, _ = _asked_to_delete(client, 1)
+    _keys(shell, "down")
+    _read(shell)
+
+    shell.press_key("down")
+    screen(shell)
+    wait(shell, 0.5)
+    _enter(shell)
+
+    assert _deleted(client) == []
+    _keys(shell, "enter")
+    assert _deleted(client) == [([_hash(1)], True)]
+
+
+def test_time_behind_a_small_terminal_does_not_count_as_read() -> None:
+    shell, client = _about_to_confirm("pause")
+    screen(shell)
+    screen(shell, 100, 30)
+    wait(shell, 3)
+    screen(shell)
+
+    _enter(shell)
+
+    assert _mutations(client) == []
