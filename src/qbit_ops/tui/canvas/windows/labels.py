@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.frame import Frame, bounded, clipped, width_of
 from qbit_ops.tui.canvas.sheet import Field, Note
 from qbit_ops.tui.canvas.stage import Stage, reason
 from qbit_ops.tui.canvas.window import capped
@@ -273,6 +273,40 @@ class TagsWindow(_ListSheet):
         if removed:
             asked.append(TorrentRequest("tag_remove", hashes, tags=removed))
         return tuple(asked)
+
+    def remarks(self) -> Sequence[Note]:
+        """A tag switched may have left the screen: it is named before
+        anything is sent."""
+        said = list(super().remarks())
+        parts = [
+            self._named_tags(
+                "Adds" if asked.action == "tag_add" else "Removes", asked.tags
+            )
+            for asked in self.requests()
+        ]
+        if width_of(" ".join(parts)) <= self.note_width:
+            parts = [" ".join(parts)] if parts else []
+        at = int(self._cut)
+        said[at:at] = [(part, self.stage.palette.text) for part in parts]
+        return said
+
+    def _named_tags(self, verb: str, tags: Sequence[str]) -> str:
+        """`verb` and as many of `tags` as one line holds, the others
+        counted."""
+        width = self.note_width - 1
+        said = ""
+        for number, tag in enumerate(tags, start=1):
+            name = visible(bounded(tag))
+            more = len(tags) - number
+            rest = f" and {counted(more)} more" if more else ""
+            longer = f"{said}, {name}" if said else f"{verb} {name}"
+            if width_of(longer + rest) > width:
+                if said:
+                    return f"{said} and {counted(more + 1)} more."
+                room = width - width_of(f"{verb} {rest}")
+                return f"{verb} {clipped(name, room)}{rest}."
+            said = longer
+        return f"{said}."
 
     def said(self, outcome: ActionOutcome) -> str:
         changed = {c.hash: c for plan in outcome.sent for c in plan.changes}
