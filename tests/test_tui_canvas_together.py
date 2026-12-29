@@ -11,6 +11,7 @@ from qbittorrentapi import APIConnectionError
 
 from qbit_core.features.history import Bucket, RecordedHistory
 from qbit_ops.history_store import Visit
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance
@@ -522,7 +523,9 @@ def test_a_silent_instance_loses_its_selection_in_the_space() -> None:
     both = _two_disks()
     _mapped(both)
     home, attic = both.controllers["home"], both.controllers["attic"]
-    both.press("space", "tab", "tab", "space")
+    both.press("space")
+    _point(both, "attic", 1)
+    both.press("space")
     assert home.state.selected_hashes and attic.state.selected_hashes
 
     # Even with another page on screen meanwhile.
@@ -758,10 +761,11 @@ def _two_disks(**attic: Any) -> _Together:
 
 def _mapped(both: _Together, *read: str) -> str:
     """The Space page, once the space of each instance of `read`, all of
-    them unless said, is read."""
+    them unless said, and the free space of its disks are read."""
     for name in read or both.controllers:
         controller = both.controllers[name]
         controller.apply_space(controller.collect_space())
+        controller.apply_free_space(controller.collect_free_space())
     return both.press("4")
 
 
@@ -769,15 +773,35 @@ def _labels(both: _Together) -> list[str]:
     return [folder.label for folder in _page(both.shell)._folders]
 
 
-def test_the_space_keeps_each_instance_its_own_folders() -> None:
+def _point(both: _Together, instance: str, number: int) -> None:
+    """The cursor on one torrent of the map, as the mouse puts it."""
+    screen(both.shell)
+    name = together.key(instance, f"{number:040x}")
+    page = _page(both.shell)
+    (block,) = [b for b in page._plan.blocks if name in b.hashes]
+    page._pointer(block)()
+
+
+def _addition(both: _Together) -> tuple[str, str, str]:
+    """Free now, what deleting frees and what would then be free, once each
+    targeted instance has answered."""
+    screen(both.shell)
+    wait(both.shell, 0.2)
+    titles = ("Free now", "Deleting frees", "Free after")
+    now, frees, after = (_figure(both.shell, title) for title in titles)
+    return now, frees, after
+
+
+def test_the_space_mixes_the_folders_of_a_name() -> None:
     both = _two_disks()
 
     said = _mapped(both)
 
-    assert _labels(both) == ["films · home", "films · attic", "books"]
+    assert _labels(both) == ["films", "books"]
     assert "1000.0 GiB" in said.split("\n")[3]
-    blocks = _page(both.shell)._plan.blocks
-    assert sorted(block.size or 0 for block in blocks) == [
+    page = _page(both.shell)
+    assert page._folders[0].size == 900 * GIB
+    assert sorted(block.size or 0 for block in page._plan.blocks) == [
         100 * GIB,
         300 * GIB,
         600 * GIB,
@@ -789,30 +813,78 @@ def test_a_folder_shared_between_instances_keeps_the_move_hint() -> None:
 
     _mapped(both)
 
-    assert _labels(both)[0] == "films · home"
+    assert _labels(both)[0] == "films"
     assert "↑↓←→ Move" in screen(both.shell)
 
 
-def test_the_space_of_all_together_says_what_it_cannot_know() -> None:
-    both = _two_disks()
+def test_the_space_sizes_a_delete_on_the_instance_of_its_torrent() -> None:
+    # The same hash, name and save path on the other: no file of it there.
+    both = _two_disks(free_space=200 * GIB)
     _mapped(both)
 
     assert "disks" in screen(both.shell)
-    assert _figure(both.shell, "Free now") == "1.8 TiB"
-    assert _figure(both.shell, "Deleting frees") == "unknown"
+    assert _addition(both) == ("931.3 GiB", "+ 600.0 GiB", "1.5 TiB")
+
+    _point(both, "attic", 1)
+
+    assert _addition(both) == ("200.0 GiB", "+ 300.0 GiB", "500.0 GiB")
+
+
+def test_a_selection_over_two_instances_adds_up_each_disk() -> None:
+    both = _two_disks(free_space=200 * GIB)
+    _mapped(both)
+
+    both.press("space")
+    _point(both, "attic", 1)
+    both.press("space")
+
+    assert _addition(both) == ("1.1 TiB", "+ 900.0 GiB", "2.0 TiB")
 
     _lose(both, "attic")
-    both.press()
 
-    assert _figure(both.shell, "Free now") == "931.3 GiB"
+    assert _addition(both) == ("931.3 GiB", "+ 600.0 GiB", "1.5 TiB")
+
+
+def test_a_delete_is_sized_again_once_the_space_is_read_again() -> None:
+    both = _two_disks()
+    _mapped(both)
+    assert _addition(both)[1] == "+ 600.0 GiB"
+    home = both.controllers["home"]
+
+    both.clients["home"].torrents[0].update(size=700 * GIB, completed=700 * GIB)
+    home.refresh()
+    home.apply_space(home.collect_space())
+
+    assert _addition(both)[1] == "+ 700.0 GiB"
+
+
+def test_an_instance_which_cannot_be_sized_frees_an_unknown_figure() -> None:
+    both = _two_disks()
+
+    def cut(*args: Any, **kwargs: Any) -> Any:
+        raise APIConnectionError("gone")
+
+    both.controllers["attic"].collect_freed = cut  # type: ignore[method-assign]
+    _mapped(both)
+    _point(both, "attic", 1)
+
+    assert _addition(both)[1:] == ("unknown", "unknown")
 
 
 def test_a_disk_of_unknown_free_space_is_not_counted_as_full() -> None:
     both = _two_disks(free_space=-1)
-
     _mapped(both)
 
-    assert _figure(both.shell, "Free now") == "≥ 931.3 GiB"
+    assert _addition(both)[0] == "931.3 GiB"
+    both.press("space")
+    _point(both, "attic", 1)
+    both.press("space")
+    assert _addition(both)[::2] == ("≥ 931.3 GiB", "≥ 1.8 TiB")
+
+    both.press("escape")
+    _point(both, "attic", 1)
+
+    assert _addition(both)[::2] == ("unknown", "unknown")
 
 
 def test_a_selection_in_space_stays_with_its_instance() -> None:
@@ -826,7 +898,8 @@ def test_a_selection_in_space_stays_with_its_instance() -> None:
         shared,
         set(),
     )
-    said = both.press("tab", "tab", "space")
+    _point(both, "attic", 1)
+    said = both.press("space")
     assert attic.state.selected_hashes == shared
     assert "2 torrents selected" in said
 
@@ -848,7 +921,8 @@ def test_a_dead_tracker_on_one_instance_marks_only_its_torrent() -> None:
         controller.apply_trackers(controller.collect_trackers())
 
     home = _mapped(both)
-    attic = both.press("tab", "tab")
+    _point(both, "attic", 1)
+    attic = screen(both.shell)
 
     assert "Its trackers do not answer." not in home
     assert "Its trackers do not answer." in attic
@@ -859,7 +933,8 @@ def test_a_torrent_of_the_map_opens_on_its_own_instance() -> None:
     both = _two_disks()
     _mapped(both)
 
-    both.press("tab", "tab", "enter")
+    _point(both, "attic", 1)
+    both.press("enter", "enter")  # its folder, then Torrents
 
     assert both.torrents._listing.current == f"{1:040x}\0attic"
 
@@ -885,8 +960,11 @@ def test_a_hostile_instance_name_is_told_apart_in_the_space() -> None:
 
     said = _mapped(both)
 
+    _point(both, _HOSTILE, 1)
+    said += screen(both.shell)
+
     assert "\x1b" not in said and "\u202e" not in said
-    assert _labels(both)[1] == "a · home"
+    assert _labels(both) == ["a"]
 
 
 def test_every_size_draws_together() -> None:
