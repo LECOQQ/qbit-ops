@@ -491,7 +491,7 @@ def test_a_delete_of_shared_files_arms_in_a_small_window(
     assert _whole(shell, *size)
     for part in (
         f"Delete {count} torrents?",
-        "You can't undo this.",
+        "You can’t undo this.",
         f"{count} of them not shown here.",
         "The files stay on disk",
         "keeps shared files",
@@ -1453,11 +1453,52 @@ def test_a_small_restore_with_room_keeps_one_figure_to_a_line(
     assert _offers_restore(shell)
 
 
-def test_all_together_closes_a_tab_in_a_small_window_too() -> None:
+@pytest.mark.parametrize(
+    ("size", "rows", "found_by"),
+    [((80, 24), 10, False), ((100, 30), 16, True), ((120, 36), 14, True)],
+)
+def test_the_peers_of_a_country_fit_their_window(
+    size: tuple[int, int], rows: int, found_by: bool
+) -> None:
+    client = library_client()
+    client.peers_by_hash[f"{4:040x}"] = [
+        {"country_code": "fr", "up_speed": 2_000 * number, "dl_speed": 0}
+        for number in range(20)
+    ]
+    shell = shell_on(client)
+    screen(shell, *size)
+    shell.press_key("down")
+    wait(shell, 1)
+    screen(shell, *size)
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    lines = screen(shell, *size).split("\n")
+
+    top = next(n for n, line in enumerate(lines) if "╭" in line)
+    column = lines[top].index("╭")
+    bottom = next(
+        n
+        for n in range(top, len(lines))
+        if lines[n][column : column + 1] == "╰"
+    )
+    counted = next(n for n, line in enumerate(lines) if " of 20" in line)
+    listed = [line for line in lines if "example-4" in line]
+    assert counted < bottom < len(lines) - 2
+    assert f"1 to {rows} of 20" in lines[counted]
+    assert len(listed) == rows
+    assert any("Found By" in line for line in lines) is found_by
+    # A rate is never written over how the peer was found.
+    assert all("Tracker/Other" in line for line in listed) is found_by
+
+
+@pytest.mark.parametrize("key", "12345")
+def test_all_together_draws_every_tab_in_a_small_window(key: str) -> None:
     both = _Together()
-    both.shell.press_key("3")
+    both.shell.press_key(key)
     wait(both.shell, 1)
 
     said = screen(both.shell, 80, 24)
 
-    assert "Trackers shows one instance at a time." in said
+    assert "qbit-ops needs" not in said
+    assert "All Together" in said.split("\n")[0]

@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from math import floor
 
 from qbit_core.features.peers import ConnectedPeer, PeerTraffic
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
@@ -15,8 +15,6 @@ from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import Window
 
-#: Lines of peers on a screen 36 lines high; two more lines show one more.
-_ROWS = 14
 _PAGE = 10
 _STEPS = {"up": -1, "down": 1, "pageup": -_PAGE, "pagedown": _PAGE}
 
@@ -95,7 +93,8 @@ class PeersWindow(Window):
     ) -> int:
         palette = frame.palette
         left, right = x + 4, x + width - 4
-        has_end = left + 53
+        columns = narrow.peer_columns(width)
+        has_end = left + columns.has
         frame.write_centred(
             x, y + 1, width, f"{counted(len(peers))} connected", palette.faint
         )
@@ -103,12 +102,12 @@ class PeersWindow(Window):
             (left, "Client"),
             (left + 15, "Torrent"),
             (has_end - 3, "Has"),
-            (left + 58, "Found By"),
+            *([(left + 58, "Found By")] if columns.found_by else ()),
             (right - 5, "Speed"),
         ):
             frame.write(column, y + 3, title, palette.faint)
 
-        rows = min(len(peers), _ROWS + max(0, frame.height - 36) // 2)
+        rows = narrow.peer_rows(frame.height, len(peers))
         self._last = len(peers) - rows
         # The line asked for is kept while the list is shorter than it.
         first = min(self._top, self._last)
@@ -121,12 +120,13 @@ class PeersWindow(Window):
             client = spelled(peer.client) or "Unknown"
             frame.write(left, line, clipped(client, 14), ink)
             name = spelled(names.get(peer.torrent_hash, "unknown"))
-            frame.write(left + 15, line, clipped(name, 33), faded)
+            frame.write(left + 15, line, clipped(name, columns.name), faded)
             has = "?"
             if peer.progress is not None:
                 has = f"{floor(peer.progress * 100)}%"
             frame.write_right(has_end, line, has, faded)
-            frame.write(left + 58, line, FOUND_BY[peer.source], faded)
+            if columns.found_by:
+                frame.write(left + 58, line, FOUND_BY[peer.source], faded)
             if rate:
                 down = peer.download_rate > peer.upload_rate
                 ramp = palette.download if down else palette.upload
@@ -140,7 +140,8 @@ class PeersWindow(Window):
                 f"{counted(first + rows)} of {counted(len(peers))}"
             )
             frame.write(left, end + 1, said, palette.faint)
-        return end
+        # With no button under them, the box still closes below the count.
+        return end + 2 if narrow.short(frame.height) else end
 
     def hints(self) -> Sequence[Hint | None]:
         scroll = [Hint("↑↓", "Scroll")] if self._last else []
