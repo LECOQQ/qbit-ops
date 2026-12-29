@@ -889,6 +889,51 @@ def test_no_u_is_offered_for_a_change_it_would_not_reach(
     assert "Undo" not in row
 
 
+@pytest.mark.parametrize("state", ["error", "missingFiles"])
+def test_no_u_is_offered_for_a_resume_the_journal_kept_nothing_of(
+    state: str,
+) -> None:
+    client = library_client(
+        torrents=[torrent(1, state="uploading"), torrent(2, state=state)]
+    )
+    shell = _opened(client, "p", 1)
+    _keys(shell, "enter")
+    _carried_out(client, 1, state="stoppedUP")
+    _aim(shell, 2)
+
+    _keys(shell, "a", "r", "enter")
+
+    row = _notice_row(shell)
+    assert "Resumed" in row
+    # `u` would reach the pause, not this resume.
+    assert "Undo" not in row
+
+
+#: A label the journal does not hold: it reads as an address.
+_ADDRESS_LABEL = "https://example.org/UNMISTAKABLE"
+
+
+@pytest.mark.parametrize(
+    ("key", "change", "told"),
+    [("c", ("down",), "Moved"), ("t", ("space",), "Tags set")],
+)
+def test_no_u_is_offered_for_a_label_the_journal_does_not_hold(
+    key: str, change: tuple[str, ...], told: str
+) -> None:
+    client = library_client(
+        torrents=[torrent(1, category="", tags="")],
+        categories={_ADDRESS_LABEL: {}},
+        tags=[_ADDRESS_LABEL],
+    )
+    shell = _opened(client, key, 1)
+
+    _keys(shell, *change, "enter")
+
+    row = _notice_row(shell)
+    assert told in row
+    assert "Undo" not in row
+
+
 def test_the_message_offers_no_u_where_u_means_something_else(
     shell: Shell,
 ) -> None:
