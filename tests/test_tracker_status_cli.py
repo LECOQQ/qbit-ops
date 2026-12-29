@@ -10,9 +10,14 @@ CLI wiring.
 import csv
 import io
 import json
+from typing import Any
 
 import pytest
 import typer
+from qbittorrentapi.exceptions import (
+    APIConnectionError,
+    InternalServerError500Error,
+)
 from rich.console import Console
 from typer.core import TyperGroup
 from typer.testing import CliRunner, Result
@@ -143,6 +148,89 @@ def test_explain_tracker_warns_when_an_unseen_tracker_may_be_unread(
     assert client.torrents_trackers_calls == 500
     assert result.exit_code == ExplainExitCode.TARGET_UNAVAILABLE
     assert "500" in result.stderr
+
+
+_ADDRESS = "198.51.100.7:8080"
+
+
+def _interrupted(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, at: int = 2
+) -> FakeQbitClient:
+    """Four torrents, the last alone on another tracker, and lookup `at`
+    failing with `error`, that once."""
+    client = _old_server(4, "https://late.example/announce")
+    read = client.torrents_trackers
+    asked: list[str] = []
+
+    def fail(torrent_hash: str) -> Any:
+        asked.append(torrent_hash)
+        if len(asked) == at:
+            raise error
+        return read(torrent_hash)
+
+    monkeypatch.setattr(client, "torrents_trackers", fail)
+    return client
+
+
+def _lost() -> Exception:
+    return APIConnectionError(f"no answer from {_ADDRESS}")
+
+
+def _said(result: Result) -> str:
+    return " ".join(result.stderr.split())
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        *(
+            ["trackers", command, "--format", output_format]
+            for command in ("list", "status")
+            for output_format in ("table", "json", "jsonl", "csv")
+        ),
+        *(
+            ["explain", "tracker", "--tracker", tracker, "--format", form]
+            for tracker in ("tracker.example", "late.example")
+            for form in ("table", "json", "jsonl")
+        ),
+    ],
+    ids=" ".join,
+)
+def test_a_reading_cut_short_is_said_in_every_format(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+) -> None:
+    configure_qbit_backend(client=_interrupted(monkeypatch, _lost()))
+
+    result = runner.invoke(app, argv)
+
+    assert "3 torrents" in _said(result)
+    # Not the warning of the bound, and no address from the error.
+    assert "500" not in result.stderr
+    assert _ADDRESS not in result.output
+
+
+@pytest.mark.parametrize("command", ["list", "status"])
+def test_a_reading_cut_short_is_not_worded_as_one_failed_lookup(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    said = []
+    for error, at in (
+        (InternalServerError500Error("one torrent"), 2),
+        # The last lookup: one torrent is missed here too.
+        (_lost(), 4),
+    ):
+        configure_qbit_backend(client=_interrupted(monkeypatch, error, at))
+        said.append(_said(runner.invoke(app, ["trackers", command])))
+
+    failed, stopped = said
+    assert "1 torrent" in failed and "1 torrent" in stopped
+    assert failed != stopped
 
 
 def test_status_table_shows_the_unregistered_and_unread_counts(
