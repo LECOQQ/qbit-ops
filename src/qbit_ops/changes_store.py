@@ -146,6 +146,7 @@ def record_and_apply(
     unanswered: Callable[[], bool] | None = None,
     still_wanted: Callable[[], bool] = lambda: True,
     name: str | None = None,
+    recorded: Callable[[JournalEntry], None] = lambda entry: None,
 ) -> bool:
     """Apply a change and keep what it altered.
 
@@ -161,6 +162,8 @@ def record_and_apply(
 
     `name` is that of the instance `client` reaches, when it is not the one
     selected. Without a list of instances, none is kept.
+
+    `recorded` is given the entry of a change carried out whole, as kept.
     """
     entry = _open_entry(client, operation, plan, warn, name)
     if not still_wanted():
@@ -195,7 +198,9 @@ def record_and_apply(
         # A removal judges shared files again as it applies, and an import
         # says only then how its torrents went in.
         record = with_outcome(entry.record, applied)
-        _close_entry(replace(entry, state="applied", record=record), warn)
+        closed = replace(entry, state="applied", record=record)
+        _close_entry(closed, warn)
+        recorded(closed)
     return True
 
 

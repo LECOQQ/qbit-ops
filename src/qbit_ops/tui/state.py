@@ -947,6 +947,8 @@ class ActionOutcome:
     error: Exception | None = field(default=None, repr=False)
     #: The failed call may still be carried out.
     unanswered: bool = False
+    #: Once all was sent, the journal's entry of the last plan, if it kept one.
+    recorded: JournalEntry | None = None
 
 
 #: What a delete takes: the torrents alone, their files too, or even the
@@ -2106,6 +2108,7 @@ class TuiController:
         plan: BulkTorrentActionPlan,
         *,
         should_proceed: Callable[[], bool] | None = None,
+        recorded: Callable[[JournalEntry], None] = lambda entry: None,
     ) -> bool:
         """Apply an already-frozen plan. Blocking I/O -- safe on a
         background worker thread, never the UI thread.
@@ -2142,6 +2145,7 @@ class TuiController:
                 warn=self._keep_journal_failure,
                 still_wanted=should_proceed or (lambda: True),
                 name=self._name,
+                recorded=recorded,
             )
 
     def collect_action_plans(
@@ -2200,9 +2204,13 @@ class TuiController:
         if not fresh.says_the_same(shown):
             return ActionOutcome(fresh, differs=True)
         wanted = tuple(plan for plan in fresh.plans if plan.changes)
+        entries: list[JournalEntry] = []
         for number, plan in enumerate(wanted):
             try:
-                if not self.apply_bulk_plan(plan, should_proceed=proceed):
+                entries.clear()
+                if not self.apply_bulk_plan(
+                    plan, should_proceed=proceed, recorded=entries.append
+                ):
                     if not number:
                         return None
                     return ActionOutcome(
@@ -2216,7 +2224,8 @@ class TuiController:
                     error=error,
                     unanswered=went_unanswered(error),
                 )
-        return ActionOutcome(fresh, sent=wanted)
+        last = entries[0] if entries else None
+        return ActionOutcome(fresh, sent=wanted, recorded=last)
 
     def _delete_plan(
         self, torrent_hashes: Sequence[str], *, read: FreshTorrentRead
