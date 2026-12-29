@@ -16,6 +16,7 @@ A delete has its own path, `collect_delete_plans` then
 from __future__ import annotations
 
 import itertools
+import os
 import threading
 import time
 from collections import deque
@@ -34,6 +35,13 @@ from qbit_core.errors import (
     QbitAuthenticationError,
     QbitConnectionError,
     require_non_blank,
+)
+from qbit_core.features.backup import (
+    BackupExportError,
+    count_rss_rules,
+    export_destination_problem,
+    export_instance_state,
+    write_export_file,
 )
 from qbit_core.features.explain import (
     ExplanationReport,
@@ -67,6 +75,7 @@ from qbit_core.features.status import (
     StatusSnapshot,
     TransferRates,
     read_engine_load,
+    read_server_versions,
     read_transfer_rates,
 )
 from qbit_core.features.torrent_import import (
@@ -150,6 +159,7 @@ from qbit_core.shared.torrent_states import (
     build_torrent_snapshot,
     is_stopped_state,
 )
+from qbit_ops import __version__
 from qbit_ops.app_services import (
     TuiRefreshCache,
     TuiRefreshResult,
@@ -166,7 +176,12 @@ from qbit_ops.changes_store import (
     refusal,
     reread,
 )
-from qbit_ops.config import ConfigError, describe_config_error
+from qbit_ops.config import (
+    ConfigError,
+    describe_config_error,
+    load_instance_config,
+    load_qbit_config,
+)
 from qbit_ops.history_store import (
     HistoryFileError,
     HistoryRecorder,
@@ -1024,6 +1039,33 @@ class _AbandonedReadError(Exception):
 _CLIENT_IDENTITIES = itertools.count(1)
 
 
+def _refuse_destination(path: Path) -> None:
+    """A backup creates its file, it replaces none."""
+    problem = export_destination_problem(path)
+    if problem is None and os.path.lexists(path):
+        problem = "that file exists. Give another name"
+    if problem is not None:
+        raise BackupExportError(f"Not written, {problem}.")
+
+
+def _write_to_the_end(path: Path, exported: dict[str, Any]) -> None:
+    """Write on a thread the process waits for: quitting must not leave the
+    file half written."""
+    failed: list[Exception] = []
+
+    def write() -> None:
+        try:
+            write_export_file(path, exported)
+        except Exception as error:
+            failed.append(error)
+
+    writer = threading.Thread(target=write, daemon=False)
+    writer.start()
+    writer.join()
+    if failed:
+        raise failed[0]
+
+
 class TuiController:
     """Own `TuiState` and every state-mutating operation the TUI needs.
 
@@ -1419,6 +1461,54 @@ class TuiController:
                 return read_transfer_settings(client).alternative_mode
         except _AbandonedReadError:
             return None
+
+    def read_rss_rule_count(
+        self, still_wanted: Callable[[], bool] | None = None
+    ) -> int | None:
+        """How many RSS rules a backup would hold, `None` if unknown.
+        Worker threads only."""
+        try:
+            with self._remote_operation(still_wanted) as client:
+                return count_rss_rules(client)
+        except _AbandonedReadError:
+            return None
+
+    def write_backup(
+        self, path: Path, still_wanted: Callable[[], bool] = lambda: True
+    ) -> Mapping[str, Any] | None:
+        """Export the instance to `path`, which must not exist, and return
+        the summary of what it holds. Worker threads only. `None`: nothing
+        was written."""
+        _refuse_destination(path)
+        config = (
+            load_qbit_config(apply_settings=False)
+            if self._name is None
+            else load_instance_config(self._name)
+        )
+
+        def keep_on(completed: int, total: int) -> None:
+            if not still_wanted():
+                raise _AbandonedReadError
+
+        try:
+            with self._remote_operation(still_wanted) as client:
+                version, api = read_server_versions(client)
+                exported = export_instance_state(
+                    client,
+                    config,
+                    qbit_ops_version=__version__,
+                    qbittorrent_version=version or "unknown",
+                    web_api_version=api or "unknown",
+                    on_progress=keep_on,
+                )
+        except _AbandonedReadError:
+            return None
+        if not still_wanted():
+            return None
+        # Asked again: reading a large library takes a while.
+        _refuse_destination(path)
+        _write_to_the_end(path, exported)
+        return exported["summary"]
 
     def collect_transfer_rates(
         self, still_wanted: Callable[[], bool] | None = None

@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import threading
 from collections.abc import Callable
+from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
 from qbittorrentapi import APIConnectionError
+from typer.testing import CliRunner
 
+from qbit_core.features.backup import BackupExportError
+from qbit_ops.cli.app import app
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance, run_now
+from qbit_ops.tui.canvas.windows.backup import BackUpWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.canvas_library import (
@@ -21,7 +30,7 @@ from tests.canvas_library import (
     shell_on,
     wait,
 )
-from tests.support import FakeQbitClient
+from tests.support import FakeQbitClient, make_config
 from tests.test_tui_canvas_instances import (
     SIZE,
     _app,
@@ -305,3 +314,314 @@ async def test_the_application_changes_the_instance_of_the_row(
         await _until(pilot, lambda: "limits are on for nas" in _screen(app))
         assert nas.speed_limits_mode_writes == [True]
         assert home.speed_limits_mode_writes == []
+
+
+# -- backing up ---------------------------------------------------------------
+
+_KEY_URL = "https://t.example/UNMISTAKABLE-key/announce"
+
+
+@pytest.fixture
+def home_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """`~`, empty."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return tmp_path
+
+
+def _proposed(home: Path, name: str) -> Path:
+    return home / f"qbit-ops-{name}-{date.today().isoformat()}.json"
+
+
+def _exported(client: FakeQbitClient) -> bool:
+    return any(
+        name == "torrents_info" and kwargs.get("include_trackers")
+        for name, _, kwargs in client.calls
+    )
+
+
+def _type(shell: Shell, path: str) -> None:
+    window = shell.stage.window
+    assert isinstance(window, BackUpWindow)
+    for _ in range(200):
+        shell.press_key("backspace")
+    for character in path:
+        shell.press_key("space" if character == " " else character)
+
+
+def test_a_backup_holds_what_the_export_command_writes(
+    runner: CliRunner,
+    configure_qbit_backend,
+    home_folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = library_client(
+        rss_rules={"films": {"enabled": True}},
+        trackers_by_hash={f"{1:040x}": [{"url": _KEY_URL, "status": 2}]},
+    )
+    configure_qbit_backend(client=client)
+    monkeypatch.setattr(
+        "qbit_ops.tui.state.load_qbit_config", lambda **_: make_config()
+    )
+    theirs, ours = home_folder / "theirs.json", home_folder / "ours.json"
+    result = runner.invoke(app, ["backup", "export", "--output", str(theirs)])
+    assert result.exit_code == 0
+
+    summary = TuiController(client_factory=lambda: client).write_backup(ours)
+
+    written = [json.loads(each.read_text()) for each in (theirs, ours)]
+    for each in written:
+        del each["metadata"]["exported_at"]
+    assert written[0] == written[1]
+    assert summary == written[0]["summary"]
+    # The keys are in the file, and in nothing handed back.
+    assert _KEY_URL in ours.read_text()
+    assert "UNMISTAKABLE" not in str(summary)
+    if os.name != "nt":
+        assert ours.stat().st_mode & 0o777 == 0o600
+
+
+def test_b_backs_up_the_instance_of_the_row(home_folder: Path) -> None:
+    both = _Instances()
+    both.manage("down")
+
+    both.shell.press_key("b")
+    wait(both.shell, 0.1)
+    before = screen(both.shell)
+    both.shell.press_key("enter")
+
+    assert "Back Up attic" in before and "5 torrents" in before
+    assert f"~/{_proposed(home_folder, 'attic').name}" in before
+    assert "It holds your tracker keys" in before
+    written = json.loads(_proposed(home_folder, "attic").read_text())
+    assert written["summary"]["torrents"] == 5
+    assert _exported(both.clients["attic"])
+    assert not _exported(both.clients["home"])
+    assert both.shell.stage.window is None
+    assert "Backed up attic, 5 torrents to ~/qbit-ops-attic" in screen(
+        both.shell
+    )
+
+
+@pytest.mark.parametrize(
+    ("typed", "said"),
+    [
+        ("~/held.json", "that file exists"),
+        ("~/dangling.json", "that file exists"),
+        ("~/folder", "it is a folder"),
+        ("~/absent/new.json", "its folder does not exist"),
+    ],
+)
+def test_a_backup_replaces_nothing(
+    home_folder: Path, typed: str, said: str
+) -> None:
+    (home_folder / "held.json").write_text("kept")
+    (home_folder / "folder").mkdir()
+    (home_folder / "dangling.json").symlink_to(home_folder / "nowhere")
+    both = _Instances()
+    both.manage()
+    both.shell.press_key("b")
+
+    _type(both.shell, typed)
+    both.shell.press_key("enter")
+
+    assert said in screen(both.shell)
+    assert isinstance(both.shell.stage.window, BackUpWindow)
+    assert (home_folder / "held.json").read_text() == "kept"
+    assert (home_folder / "dangling.json").is_symlink()
+    assert not (home_folder / "nowhere").exists()
+    assert not _exported(both.clients["home"])
+
+
+def test_a_file_that_appears_during_the_read_is_kept(
+    home_folder: Path,
+) -> None:
+    client = library_client()
+    target = home_folder / "late.json"
+    read = client.torrents_info
+
+    def meanwhile(*args: Any, **kwargs: Any) -> Any:
+        target.write_text("theirs")
+        return read(*args, **kwargs)
+
+    client.torrents_info = meanwhile  # type: ignore[method-assign]
+    controller = TuiController(client_factory=lambda: client)
+
+    with pytest.raises(BackupExportError, match="exists"):
+        controller.write_backup(target)
+
+    assert target.read_text() == "theirs"
+
+
+@pytest.mark.parametrize("way", ["escape", "leaving", "another instance"])
+def test_nothing_is_written_once_the_backup_window_is_left(
+    home_folder: Path, way: str
+) -> None:
+    held, left = _Work(), [False]
+    both = _Instances(run=held, leaving=lambda: left[0])
+    both.manage("down")
+    both.shell.press_key("b")
+    wait(both.shell, 0.1)
+    both.shell.press_key("enter")
+
+    if way == "escape":
+        both.shell.press_key("escape")
+    elif way == "leaving":
+        left[0] = True
+    else:
+        both.shell.stage.close()
+    held.finish()
+
+    assert list(home_folder.iterdir()) == []
+    assert not _exported(both.clients["attic"])
+    assert "Backed up" not in screen(both.shell)
+
+
+def test_leaving_stops_the_read_of_a_large_library(
+    home_folder: Path,
+) -> None:
+    client = library_client()
+    left = [False]
+    read = client.torrents_trackers
+
+    def one(torrent_hash: str) -> Any:
+        left[0] = True
+        return read(torrent_hash)
+
+    client.torrents_trackers = one  # type: ignore[method-assign]
+    controller = TuiController(client_factory=lambda: client)
+
+    held = controller.write_backup(
+        home_folder / "cut.json", lambda: not left[0]
+    )
+
+    assert held is None
+    assert list(home_folder.iterdir()) == []
+    assert [name for name, _, _ in client.calls].count("rss_rules") == 0
+
+
+def test_quitting_waits_for_the_file_to_be_written(
+    home_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemons: list[bool] = []
+    monkeypatch.setattr(
+        "qbit_ops.tui.state.write_export_file",
+        lambda path, state: daemons.append(threading.current_thread().daemon),
+    )
+    controller = TuiController(client_factory=library_client)
+    # As the application works: on a thread that quitting does not wait for.
+    worker = threading.Thread(
+        target=controller.write_backup,
+        args=(home_folder / "held.json",),
+        daemon=True,
+    )
+
+    worker.start()
+    worker.join(10)
+
+    assert daemons == [False]
+
+
+def test_a_backup_that_fails_says_so_and_quotes_no_key(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+
+    def refused(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(f"refused {_KEY_URL}")
+
+    both.manage()
+    both.shell.press_key("b")
+    both.clients["home"].torrents_info = refused  # type: ignore[method-assign]
+    both.shell.press_key("enter")
+
+    said = screen(both.shell)
+    assert "refused" in said and "UNMISTAKABLE" not in said
+    assert isinstance(both.shell.stage.window, BackUpWindow)
+    assert list(home_folder.iterdir()) == []
+
+
+def test_rules_that_cannot_be_read_are_said(home_folder: Path) -> None:
+    both = _Instances()
+    both.clients["home"].rss_rules_error = APIConnectionError("no")
+    both.manage()
+    both.shell.press_key("b")
+    wait(both.shell, 0.1)
+    before = screen(both.shell)
+
+    both.shell.press_key("enter")
+
+    assert "unknown" in before
+    assert "without its RSS rules" in screen(both.shell)
+    written = json.loads(_proposed(home_folder, "home").read_text())
+    assert written["rss_rules"] is None
+
+
+def test_a_relative_file_says_its_folder(
+    home_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (home_folder / "here").mkdir()
+    monkeypatch.chdir(home_folder / "here")
+    both = _Instances()
+    both.manage()
+    both.shell.press_key("b")
+    assert "In /" not in screen(both.shell)
+
+    _type(both.shell, "mine.json")
+    before = screen(both.shell)
+    both.shell.press_key("enter")
+
+    assert "/here" in before
+    assert (home_folder / "here" / "mine.json").is_file()
+    assert "/here/mine.json" in screen(both.shell)
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [ConnectionState.RECONNECTING, ConnectionState.AUTH_FAILED],
+)
+def test_b_opens_nothing_on_an_instance_that_gives_nothing(
+    connection: ConnectionState,
+) -> None:
+    both = _Instances()
+    both.controllers["attic"].state.connection = connection
+    both.manage("down")
+
+    both.shell.press_key("b")
+
+    assert isinstance(both.shell.stage.window, InstancesWindow)
+    assert "Nothing was changed." in screen(both.shell)
+
+
+def test_b_is_announced_on_an_instance_only() -> None:
+    both = _Instances()
+    both.manage()
+    assert "b Back Up" in _last(both.shell)
+
+    both.shell.press_key("down")
+    both.shell.press_key("down")
+    assert "Back Up" not in _last(both.shell)
+    both.shell.press_key("b")
+
+    assert isinstance(both.shell.stage.window, InstancesWindow)
+
+
+async def test_the_application_backs_up_the_instance_of_the_row(
+    listed: None, home_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_NAS_USER", "operator")
+    monkeypatch.setenv("QBIT_NAS_PASSWORD", "UNMISTAKABLE-password")
+    home, nas = library_client(), _other_library()
+    app = _app(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("o", "o")
+        await _until(pilot, lambda: "2 torrents" in _screen(app))
+        await pilot.press("down", "b")
+        await _until(pilot, lambda: "RSS Rules" in _screen(app))
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: "Backed up nas" in _screen(app))
+        written = json.loads(_proposed(home_folder, "nas").read_text())
+        assert written["summary"]["torrents"] == 2
+        assert written["metadata"]["qbit_user"] == "operator"
