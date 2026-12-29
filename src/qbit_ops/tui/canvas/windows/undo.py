@@ -15,6 +15,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
     cannot_undo,
     fitted,
     left_behind,
+    named_within,
     preview_of,
     title_of,
 )
@@ -271,21 +272,27 @@ class UndoWindow(Window):
         """A cut preview of one instance has nobody else to count."""
         return shown
 
+    def _heading(self, width: int) -> str:
+        """What is undone, or where."""
+        return clipped(self._title, width)
+
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         assert self.arming is not None
         self.arming.drawn(None if self._sending else self._displayed())
         palette = frame.palette
         y = self.title(frame, x, y, width, "Undo") + 1
-        frame.write(x + 2, y, clipped(self._title, width - 4), palette.text)
-        y += 2
+        # Three cells from the sides, as the other windows.
+        left, inner = x + 3, width - 6
+        frame.write(left, y, self._heading(inner), palette.text)
+        y += 1
         # Not from `y`: the window is measured before it is placed.
         room = max(1, frame.height - 12)
-        shown = fitted(self._lines(), width - 4, room)
+        shown = fitted(self._lines(), inner, room)
         if narrow.short(frame.height):
             shown = self._counted(shown)
         for line in shown:
             ink = palette.warning if line.warns else palette.soft
-            frame.write(x + 2, y, clipped(line.text, width - 4), ink)
+            frame.write(left, y, clipped(line.text, inner), ink)
             y += 1
         action = "Try Again" if self._again else "Undo"
         return self.buttons(
@@ -329,8 +336,9 @@ class GroupedUndoWindow(UndoWindow):
     ) -> None:
         # Each instance once, in the order it was first sent to.
         sent_to = dict.fromkeys(member.name for member, _ in reversed(parts))
-        names = " and ".join(clipped(spelled(name), 30) for name in sent_to)
-        super().__init__(stage, parts[0][1], f"On {names}")
+        names = tuple(clipped(spelled(name), 30) for name in sent_to)
+        super().__init__(stage, parts[0][1], f"On {' and '.join(names)}")
+        self._sent_to = names
         self._parts = tuple(parts)
         #: What each part would put back, or why none, once read.
         self._previews: tuple[FreshUndoPlan | str, ...] | None = None
@@ -513,6 +521,15 @@ class GroupedUndoWindow(UndoWindow):
             self.stage.close()
 
     # -- the image -----------------------------------------------------------
+
+    def _heading(self, width: int) -> str:
+        return named_within(
+            self._sent_to,
+            len(self._sent_to),
+            width,
+            lead="On ",
+            joint=" and ",
+        )
 
     def _counted(self, shown: Sequence[Said]) -> Sequence[Said]:
         """The last line of a cut preview counts the instances left out."""
