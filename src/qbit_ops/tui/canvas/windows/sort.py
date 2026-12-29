@@ -58,16 +58,15 @@ class SortWindow(Window):
                 frame.write_right(end, line, order.forward, palette.faint)
             ink = palette.text if chosen else palette.soft
             frame.write(x + 6, line, order.label, ink, bold=chosen)
-            if not chosen:
-                self.zones.append(
-                    Zone(
-                        x,
-                        line,
-                        x + width,
-                        line + 1,
-                        lambda order=order: self._page.sort_by(order),
-                    )
+            self.zones.append(
+                Zone(
+                    x,
+                    line,
+                    x + width,
+                    line + 1,
+                    lambda order=order: self._take(order),
                 )
+            )
         return y + 3 + len(ORDERS)
 
     def _draw_ways(
@@ -81,7 +80,6 @@ class SortWindow(Window):
         lit, unlit = palette.text, palette.line
         frame.write(start, line, "‹", lit if turned else unlit, bold=True)
         frame.write(end - 1, line, "›", unlit if turned else lit, bold=True)
-        self.zones.append(Zone(start, line, end, line + 1, self._turn_around))
 
     def hints(self) -> Sequence[Hint | None]:
         return (
@@ -110,6 +108,12 @@ class SortWindow(Window):
         order, reverse, follow = self._before
         self._page.sort_by(order, reverse=reverse, follow=follow)
         super().cancel()
+
+    def _take(self, order: Order) -> None:
+        """A click tries an order and keeps it, the one in force as it is."""
+        if order is not self._page.order:
+            self._page.sort_by(order)
+        self.stage.close()
 
     def _turn_around(self) -> None:
         page = self._page
