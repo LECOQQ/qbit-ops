@@ -49,13 +49,16 @@ class Severity(Enum):
 class Attention:
     """Something that waits for someone, and why. `torrent_hash` is the
     first torrent concerned, none when it is the instance itself; `tracker`
-    is the host of the first silent tracker."""
+    is the host of the first silent tracker. `lost` names the unregistered
+    torrents it counts, `partial` when there may be more."""
 
     severity: Severity
     title: str
     detail: str
     torrent_hash: str = ""
     tracker: str = ""
+    lost: tuple[str, ...] = ()
+    partial: bool = False
 
 
 @dataclass(frozen=True)
@@ -354,11 +357,21 @@ def _unregistered(
     if not count:
         return []
     # With torrents left unread, there may be more.
-    more = "+" if any(trackers.partial for _, trackers in readings) else ""
+    partial = any(trackers.partial for _, trackers in readings)
+    more = "+" if partial else ""
     title = f"{counted(count)}{more} unregistered"
     them = "it" if count == 1 and not more else "them"
     detail = f"no tracker knows {them}"
-    return [Attention(Severity.WARNING, title, detail, lost[0])]
+    return [
+        Attention(
+            Severity.WARNING,
+            title,
+            detail,
+            lost[0],
+            lost=tuple(lost),
+            partial=partial,
+        )
+    ]
 
 
 def _why_stalled(seeds: Sequence[int | None]) -> str:

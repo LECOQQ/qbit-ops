@@ -170,6 +170,39 @@ def test_a_silent_tracker_counts_its_torrents_on_every_instance(
     assert "gone.example" in said and said_of_it in said
 
 
+def test_what_the_unregistered_would_free_is_judged_on_each_instance() -> None:
+    refused = [
+        {
+            "url": "https://gone.example/announce",
+            "msg": "Unregistered torrent",
+            "status": 4,
+        }
+    ]
+    both = _Together(
+        **{
+            name: library_client(
+                torrents=[
+                    torrent(
+                        1,
+                        size=2 * 2**30,
+                        completed=2 * 2**30,
+                        content_path="/data/a",
+                    )
+                ],
+                trackers_by_hash={torrent(1)["hash"]: refused},
+            )
+            for name in ("home", "attic")
+        }
+    )
+    for controller in both.controllers.values():
+        controller.apply_trackers(controller.collect_trackers())
+
+    said = both.press("1", "1")
+
+    assert "2 unregistered" in said and "4.0 GiB to free" in said
+    assert not any(both.writes().values())
+
+
 def _listed(said: str) -> str:
     """The lines of the list."""
     return "\n".join(said.split("\n")[5:24])

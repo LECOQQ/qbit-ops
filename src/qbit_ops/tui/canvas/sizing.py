@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 
 from qbit_core.features.shared_files import DeleteFilesReport
 from qbit_core.features.space import SpaceUsage
+from qbit_core.shared.parsers import format_bytes
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.pages.space_data import reports_together
 from qbit_ops.tui.canvas.stage import Stage
@@ -110,6 +111,18 @@ class Sizing:
         if len(reports) < len(parts):
             return None, failed
         return reports_together(reports), failed
+
+
+def freed_words(
+    report: DeleteFilesReport, *, at_least: bool = False
+) -> str | None:
+    """What `report` frees as a figure, `None` while it says none."""
+    at_least = at_least or report.freed_is_minimum
+    if not report.freed_bytes:
+        # "At least nothing" would say nothing.
+        unknown = report.freed_bytes is None or at_least
+        return None if unknown else "nothing"
+    return f"{'≥ ' if at_least else ''}{format_bytes(report.freed_bytes)}"
 
 
 def by_instance(names: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
