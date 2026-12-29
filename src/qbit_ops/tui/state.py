@@ -1539,9 +1539,12 @@ class TuiController:
         try:
             with self._remote_operation(still_wanted) as client:
                 version, api = read_server_versions(client)
+                # The file names the instance it was read from, which the
+                # configuration may no longer do.
+                host = getattr(client, "host", None) or config.host
                 exported = export_instance_state(
                     client,
-                    config,
+                    replace(config, host=host),
                     qbit_ops_version=__version__,
                     qbittorrent_version=version or "unknown",
                     web_api_version=api or "unknown",
@@ -1593,7 +1596,8 @@ class TuiController:
             plan,
             export,
             self._client_identity,
-            _other_address(export, self._host),
+            # The address of this client, as the backup was written with its.
+            _other_address(export, getattr(client, "host", None) or self._host),
             notes,
         )
 
