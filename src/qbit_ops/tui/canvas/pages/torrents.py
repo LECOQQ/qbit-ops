@@ -621,7 +621,8 @@ class TorrentsPage(Page):
     ) -> None:
         palette, state = frame.palette, condition(torrent, self._trackers)
         faint = palette.soft if here else palette.faint
-        lively = state.mood is not Mood.QUIET
+        # A tracker's trouble is said in the state: it lights nothing else.
+        lively = condition(torrent).mood is not Mood.QUIET
         ink = palette.text if lively or here else palette.soft
         if words:
             ink = palette.soft
