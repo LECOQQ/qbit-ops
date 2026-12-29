@@ -2309,6 +2309,8 @@ def _tracker_inventory_payload(report: TrackerStatusReport) -> dict[str, Any]:
             # indistinguishable from an instance with no tracker: both
             # render zero rows. It never changes the exit code.
             "collection_errors": report.collection_errors,
+            "unread_torrents": report.unread_torrents,
+            "lookup_limit": report.lookup_limit,
         },
         "trackers": [
             {
@@ -2345,6 +2347,8 @@ def render_tracker_inventory(
     Never reads `report.overall_health`: tracker health does not drive
     this command's exit code.
     """
+    if report.unread_torrents:
+        print_unread_torrents(report.unread_torrents, report.lookup_limit)
     payload = _tracker_inventory_payload(report)
 
     if output_format == OutputFormat.json:
@@ -2442,7 +2446,21 @@ def render_tracker_inventory(
             fold_columns={"Tracker"},
         )
 
-    print_summary(payload["summary"])
+    summary = dict(payload["summary"])
+    del summary["lookup_limit"]
+    if not summary["unread_torrents"]:
+        del summary["unread_torrents"]
+    print_summary(summary)
+
+
+def print_unread_torrents(unread: int, limit: int | None) -> None:
+    """Say on stderr that a bounded tracker read left torrents out."""
+    torrents = "torrent" if unread == 1 else "torrents"
+    print_warning(
+        f"Partial report: the trackers of {unread} {torrents} were not read. "
+        f"This server needs one request per torrent, and a report makes "
+        f"{limit} at most."
+    )
 
 
 def render_tracker_status(
@@ -2454,12 +2472,7 @@ def render_tracker_status(
     """Render a tracker status report in the requested format."""
     if report.unread_torrents:
         # On stderr in every format: the CSV rows cannot say it.
-        torrents = "torrent" if report.unread_torrents == 1 else "torrents"
-        print_warning(
-            f"Partial report: the trackers of {report.unread_torrents} "
-            f"{torrents} were not read. This server needs one request per "
-            f"torrent, and a report makes {report.lookup_limit} at most."
-        )
+        print_unread_torrents(report.unread_torrents, report.lookup_limit)
 
     if output_format == OutputFormat.json:
         print_json_output(tracker_status_report_to_dict(report))
