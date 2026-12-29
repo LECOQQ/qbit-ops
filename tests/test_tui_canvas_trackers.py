@@ -32,6 +32,7 @@ from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.pages.trackers_data import silent_since
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.windows.tracker_change import RemoveWindow
 from qbit_ops.tui.data import Reading
 from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
@@ -794,15 +795,25 @@ def _journal(shell: Shell) -> list[str]:
     return [entry.record.action for entry in entries if entry.record]
 
 
-def _ask(shell: Shell, *keys: str, paste: str = "") -> str:
+def _ask(shell: Shell, *keys: str, paste: str = "", read: bool = True) -> str:
     """The keys, each once what the one before asked for is there, the
-    paste, the pause, then what shows."""
+    paste, the pause, then what shows. With `read`, long enough for what
+    shows to be confirmed."""
     screen(shell)
     for key in keys:
         shell.press_key(key)
         wait(shell, 1)
     if paste:
         shell.paste(paste)
+    wait(shell, 1)
+    return _read(shell) if read else screen(shell)
+
+
+def _read(shell: Shell) -> str:
+    """What shows, once it has been there long enough to be confirmed."""
+    screen(shell)
+    wait(shell, 0.05)
+    screen(shell)
     wait(shell, 1)
     return screen(shell)
 
@@ -940,6 +951,10 @@ def test_a_preview_that_no_longer_holds_sends_nothing() -> None:
     assert "2 torrents move to delta.example" in text
 
     shell.press_key("enter")
+    assert client.edited_trackers == []
+
+    _read(shell)
+    shell.press_key("enter")
 
     assert len(client.edited_trackers) == 2
 
@@ -1017,6 +1032,127 @@ def test_the_foot_of_a_tracker_window_says_to_move_once(
         hint.key for hint in window.hints() if hint and hint.label == "Move"
     ]
     assert moves == ["↑↓"]
+
+
+def _written(client: FakeQbitClient) -> list[Any]:
+    """What tracker changes sent to the instance."""
+    return [
+        *client.edited_trackers,
+        *client.added_trackers,
+        *client.removed_trackers,
+    ]
+
+
+#: A tracker change of each window: the keys that ask for it.
+_ASKED = [
+    pytest.param(("r",), NEW, id="replace"),
+    pytest.param(("a", "d", "down"), "", id="remove"),
+]
+
+
+@pytest.mark.parametrize(("keys", "paste"), _ASKED)
+def test_a_tracker_change_waits_until_its_preview_was_read(
+    keys: tuple[str, ...], paste: str
+) -> None:
+    client = client_of()
+    shell = shell_with(client)
+    _ask(shell, *keys, paste=paste, read=False)
+
+    shell.press_key("enter")
+    wait(shell, 1)
+    assert _written(client) == []
+
+    _read(shell)
+    shell.press_key("enter")
+    wait(shell, 1)
+    assert _written(client)
+
+
+@pytest.mark.parametrize(("keys", "paste"), _ASKED)
+def test_a_tracker_change_waits_again_at_another_size(
+    keys: tuple[str, ...], paste: str
+) -> None:
+    client = client_of()
+    shell = shell_with(client)
+    _ask(shell, *keys, paste=paste)
+
+    screen(shell, 160, 45)
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert _written(client) == []
+
+
+@pytest.mark.parametrize(
+    ("keys", "paste", "other"),
+    [
+        (("r",), NEW, ("left",)),
+        (("a", "d", "down"), "", ("up", "down")),
+    ],
+    ids=["replace", "remove"],
+)
+def test_another_key_starts_the_wait_of_a_tracker_change_over(
+    keys: tuple[str, ...], paste: str, other: tuple[str, ...]
+) -> None:
+    client = client_of()
+    shell = shell_with(client)
+    _ask(shell, *keys, paste=paste, read=False)
+    screen(shell)
+    wait(shell, 0.5)
+    for key in other:
+        shell.press_key(key)
+    wait(shell, 0.3)
+
+    screen(shell)
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert _written(client) == []
+
+
+def test_a_click_on_a_removal_not_read_yet_sends_nothing() -> None:
+    client = client_of()
+    shell = shell_with(client)
+    text = _ask(shell, "a", "d", read=False)
+    lines = text.splitlines()
+    y = next(n for n, line in enumerate(lines) if "Remove From" in line)
+
+    shell.press(lines[y].index("Remove From"), y)
+    wait(shell, 1)
+
+    assert _written(client) == []
+
+
+def test_the_foot_of_a_removal_greys_enter_while_it_waits() -> None:
+    shell = shell_with(client_of())
+    _ask(shell, "a", "d", "down", read=False)
+
+    window = shell.stage.window
+    assert window is not None
+    off = [hint.off for hint in window.hints() if hint and hint.key == "enter"]
+    assert off == [True]
+
+    _read(shell)
+    off = [hint.off for hint in window.hints() if hint and hint.key == "enter"]
+    assert off == [False]
+
+
+def test_a_passkey_held_in_long_addresses_can_still_be_changed() -> None:
+    # Three lengths, for three ways of holding the key.
+    client = client_of(
+        tuple(
+            (f"https://alpha.example/{'news/' * length}{OLD_KEY}", _WORKING)
+            for length in (600, 601, 602)
+        )
+    )
+    shell = shell_with(client)
+    _ask(shell, "a", "k", paste=OLD_KEY)
+    _ask(shell, "down", paste=NEW_KEY)
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert len(client.edited_trackers) == 3
 
 
 def test_the_foot_of_a_removal_names_both_tabs_where_they_choose() -> None:
@@ -1759,6 +1895,7 @@ def test_a_change_not_started_is_given_up(quits: bool) -> None:
     _ask(shell, "r", paste=NEW)
     later.end()
     wait(shell, 1)
+    _read(shell)
     shell.press_key("enter")
     changing = screen(shell)
     shell.paste("later")
@@ -1851,7 +1988,14 @@ async def test_the_trackers_are_read_again_after_a_change() -> None:
         await until(lambda: shows("Not answering"))
         await pilot.press("a", "d")
         await until(lambda: shows("None of them"))
-        await pilot.press("down", "enter")
+        await pilot.press("down")
+
+        def armed() -> bool:
+            window = app.shell.stage.window
+            return isinstance(window, RemoveWindow) and window._ready()
+
+        await until(armed)
+        await pilot.press("enter")
 
         # Its own reading is four minutes apart.
         await until(lambda: not shows("Not answering"))

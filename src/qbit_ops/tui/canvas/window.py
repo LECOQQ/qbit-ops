@@ -15,7 +15,6 @@ from qbit_ops.tui.canvas.frame import (
     Cell,
     Frame,
     clipped,
-    width_of,
     wrapped,
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage
