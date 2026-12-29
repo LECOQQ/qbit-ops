@@ -1054,6 +1054,11 @@ class TuiController:
         """The client that read the listing on screen."""
         return self._listed_client_identity
 
+    @property
+    def instance_name(self) -> str | None:
+        """The configured instance this controller reaches, when named."""
+        return self._name
+
     def mark_halted(self, error: AppError) -> None:
         """Enter the state only a restart leaves, after an internal error."""
         self.state.connection = ConnectionState.HALTED
