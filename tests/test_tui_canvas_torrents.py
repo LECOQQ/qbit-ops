@@ -1550,6 +1550,16 @@ def test_the_detail_opens_beside_the_list(client: FakeQbitClient) -> None:
     assert torrent(6)["hash"][:16] not in screen(shell)
 
 
+def test_the_detail_rows_stand_off_their_card_on_both_sides(
+    client: FakeQbitClient,
+) -> None:
+    shell = _opened(client)
+
+    said = screen(shell)
+
+    assert re.search(r"│  Hash +[0-9a-f]{16}…  │", said)
+
+
 def test_the_detail_follows_the_cursor(client: FakeQbitClient) -> None:
     shell = _opened(client)
 
