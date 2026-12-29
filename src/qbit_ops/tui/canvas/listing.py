@@ -97,6 +97,7 @@ def draw_views(
     views: Sequence[View],
     chosen: int,
     press: Callable[[int], object],
+    gap: int = 3,
 ) -> list[Zone]:
     palette, zones, x = frame.palette, [], 2
     for number, view in enumerate(views):
@@ -110,7 +111,7 @@ def draw_views(
         zones.append(
             Zone(x - 1, y, end + 1, y + 1, lambda number=number: press(number))
         )
-        x = end + 3
+        x = end + gap
     return zones
 
 

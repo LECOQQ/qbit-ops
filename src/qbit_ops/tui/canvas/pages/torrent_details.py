@@ -99,6 +99,100 @@ def _sharing(detail: Detail) -> str:
     return ""
 
 
+def _uploaded(torrent: TorrentSnapshot) -> str:
+    if torrent.uploaded is None:
+        return "unknown"
+    return rounded(format_bytes(torrent.uploaded))
+
+
+def _one_tracker_row(frame: Frame, detail: Detail) -> Value:
+    """Every tracker on one line, in the ink of the worst."""
+    palette = frame.palette
+    if not detail.trackers:
+        return _tracker_rows(frame, detail)[0]
+    health = {tracker["health"] for tracker in detail.trackers}
+    ink = palette.warning if "warning" in health else None
+    if "critical" in health:
+        ink = palette.error
+    said = ", ".join(spelled(one["tracker"]) for one in detail.trackers)
+    label = "Trackers" if len(detail.trackers) > 1 else "Tracker"
+    return Value(label, clipped(said, 24), ink)
+
+
+def draw_small_detail(
+    frame: Frame,
+    x: int,
+    torrent: TorrentSnapshot,
+    detail: Detail,
+    trail: Sequence[tuple[float, float]],
+    now: float,
+) -> None:
+    """The panel of a small window: one card, its wave only when the window
+    is tall enough, its lines as far as they go."""
+    palette, moment = frame.palette, datetime.now().astimezone()
+    width, height = frame.width - 2 - x, min(frame.height - 9, 27)
+    draw_box(frame, x, 4, width, height, palette.line)
+    left, room = x + 3, width - 6
+    name = clipped(spelled(torrent.name), room)
+    frame.write(left, 5, name, palette.text, bold=True)
+    size = format_bytes(torrent.size) if torrent.size > 0 else ""
+    of = f"{percent(torrent.progress)} of {size}" if size else "Size unknown"
+    frame.write(left, 6, of, palette.faint)
+    frame.write_right(left + room, 6, _age(detail, now), palette.faint)
+
+    line, tall = 7, min(10, height - 16)
+    if tall >= 3:
+        if (torrent.upload_rate or torrent.download_rate) and trail:
+            above = 1 if torrent.download_rate else tall - 1
+            wave(
+                frame,
+                left,
+                line + 1,
+                room,
+                trail,
+                above=above,
+                below=tall - 1 - above,
+                floor=128 * 1024,
+            )
+        else:
+            frame.write(left, line + tall - 1, "─" * room, palette.line)
+        line += tall + 1
+    for column, (sign, ramp, rate) in enumerate(
+        (
+            ("↑", palette.upload, torrent.upload_rate),
+            ("↓", palette.download, torrent.download_rate),
+        )
+    ):
+        ink = ramp[1] if rate > 0 else palette.faint
+        frame.write(left + 17 * column, line, sign, ink)
+        number, _, unit = rounded(format_byte_rate(rate)).partition(" ")
+        at = frame.write(
+            left + 17 * column + 2, line, number, ink, bold=rate > 0
+        )
+        frame.write(at + 1, line, unit, palette.faint)
+    line += 1 + (height >= 15)
+
+    seeds = torrent.swarm_seeds
+    rows = [
+        Value("Ratio", f"{torrent.ratio:.2f}"),
+        Value("Uploaded", _uploaded(torrent)),
+        Value(
+            "Seeds",
+            "?" if seeds is None else counted(seeds),
+            palette.warning if seeds == 0 else None,
+        ),
+        Value("Added", since(torrent.added_at, moment)),
+        _one_tracker_row(frame, detail),
+        Value("Category", spelled(torrent.category) or "none"),
+        Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
+        Value("Folder", spelled(torrent.save_path or "") or "unknown"),
+        Value("Limits", _limits(torrent)),
+        Value("Hash", f"{torrent.hash[:16]}…"),
+    ]
+    for number, row in enumerate(rows[: max(0, height + 5 - line)], line):
+        row.draw(frame, left, number, room)
+
+
 def draw_detail(
     frame: Frame,
     x: int,
@@ -116,14 +210,7 @@ def draw_detail(
     seeds = torrent.swarm_seeds
     figures = [
         Value("Ratio", f"{torrent.ratio:.2f}"),
-        Value(
-            "Uploaded",
-            (
-                "unknown"
-                if torrent.uploaded is None
-                else rounded(format_bytes(torrent.uploaded))
-            ),
-        ),
+        Value("Uploaded", _uploaded(torrent)),
         Value(
             "Seeds",
             "?" if seeds is None else counted(seeds),
