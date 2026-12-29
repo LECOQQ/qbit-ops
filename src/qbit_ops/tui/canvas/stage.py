@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
@@ -57,6 +57,8 @@ class Notice(NamedTuple):
     good: bool
     #: What `u` would undo of it, empty when it offers nothing.
     undo: str = ""
+    #: The torrents it changed, by hash: their lines flash.
+    changed: frozenset[str] = frozenset()
 
 
 class Instance(NamedTuple):
@@ -135,9 +137,12 @@ class Stage:
         """Say above the footer, for a moment, that something failed."""
         self._said = Notice(text, self.now, good=False)
 
-    def tell(self, text: str, undo: str = "") -> None:
+    def tell(
+        self, text: str, undo: str = "", changed: Iterable[str] = ()
+    ) -> None:
         """Say above the footer, for a moment, what was done."""
-        self._said = Notice(text, self.now, good=True, undo=undo)
+        hashes = frozenset(changed)
+        self._said = Notice(text, self.now, True, undo, hashes)
 
     def relay(self, said: Notice, name: str) -> None:
         """Say what the instance `name` answered to what was sent to it

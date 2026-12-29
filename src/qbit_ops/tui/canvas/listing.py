@@ -123,6 +123,14 @@ def draw_cursor(frame: Frame, y: int, width: int) -> None:
     frame.put(0, y, "▎", palette.text)
 
 
+def draw_flash(frame: Frame, y: int, width: int, part: float) -> None:
+    """A line which just changed: its paper brightens, by `part`."""
+    palette = frame.palette
+    bright = mix(palette.background, palette.text, 0.26)
+    for x in range(width):
+        frame.paint(x, y, 1, mix(frame.rows[y][x].paper, bright, part))
+
+
 def fade_end(frame: Frame, listing: Listing, y: int, width: int) -> None:
     """The last two lines step back while others follow them."""
     if not listing.goes_on:
