@@ -150,7 +150,9 @@ class SwitchField(Field):
     def draw(
         self, frame: Frame, x: int, y: int, width: int, *, here: bool
     ) -> None:
-        super().draw(frame, x, y, width, here=here)
+        # A switch left on keeps its name in full ink.
+        ink = frame.palette.text if here or self.on else frame.palette.soft
+        frame.write(x, y, self.label, ink, bold=here)
         draw_switch(frame, x + width, y, self.on)
 
     def press_key(self, key: str) -> None:

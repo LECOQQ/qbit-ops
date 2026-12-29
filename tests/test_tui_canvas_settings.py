@@ -690,6 +690,21 @@ def test_settings_announce_that_tab_walks_the_fields() -> None:
     assert "tab/shift tab Field" in screen(shell).split("\n")[-1]
 
 
+@pytest.mark.parametrize("label", ["Motion", "Peers by Country"])
+def test_the_name_of_a_switch_left_on_is_in_full_ink(label: str) -> None:
+    shell = shell_on(library_client())
+    shell.press_key(",")
+
+    def ink() -> object:
+        lines = screen(shell).split("\n")
+        y = next(y for y, line in enumerate(lines) if f"{label}  " in line)
+        return shell.draw(120, 36).rows[y][lines[y].index(label)].ink
+
+    assert ink() == shell.stage.palette.text
+    _press(shell, "tab " * (1 if label == "Motion" else 5) + "space tab")
+    assert ink() == shell.stage.palette.soft
+
+
 def test_settings_have_the_one_button_and_the_footer_says_esc() -> None:
     shell = shell_on(library_client())
     shell.press_key(",")
