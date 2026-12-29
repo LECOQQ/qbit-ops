@@ -1126,7 +1126,7 @@ answer differently:
   instance has no tracker never looks like zero rows because nothing
   could be read. It does not change the exit code.
 - 💸 Cost: one listing call, plus one tracker lookup per surviving
-  torrent on a server that does not send trackers with it.
+  torrent on a server that does not send trackers with it, 500 at most.
 
 ## 🩺 What `trackers status` reports
 
@@ -1155,6 +1155,11 @@ stderr, `unread_torrents` and `lookup_limit` in `json`, and an overall health
 that is never `healthy` (exit `1`, or `2` when a tracker read is critical).
 `matched_torrents` and every figure of a tracker then cover the torrents read,
 not the whole selection.
+
+`trackers list` and `explain tracker` read under the same bound and print the
+same warning. `trackers list` carries the two fields in its `summary` and keeps
+its exit code. `explain tracker` adds a `TRACKER_UNREAD_TORRENTS` warning, so
+its severity is never `info`.
 
 ## 📊 Library statistics
 

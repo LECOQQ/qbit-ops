@@ -15,13 +15,17 @@ import pytest
 import typer
 from rich.console import Console
 from typer.core import TyperGroup
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from qbit_core.features.torrents import build_torrent_filter
 from qbit_core.features.tracker_status import collect_tracker_status
 from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
-from qbit_ops.cli.exit_codes import ExitCode, TrackerStatusExitCode
+from qbit_ops.cli.exit_codes import (
+    ExitCode,
+    ExplainExitCode,
+    TrackerStatusExitCode,
+)
 from qbit_ops.cli.rendering import OutputFormat
 from tests.support import FakeQbitClient, make_torrent
 
@@ -57,10 +61,10 @@ def test_status_of_a_partial_read_is_a_warning_that_says_so(
         assert payload["overall_health"] == "warning"
 
 
-def test_list_reads_every_torrent_of_such_a_server(
-    runner: CliRunner, configure_qbit_backend
-) -> None:
-    hashes = [f"{index:040x}" for index in range(501)]
+def _old_server(torrents: int, last_url: str = "") -> FakeQbitClient:
+    """A server that embeds no tracker list, one healthy tracker on each
+    torrent, another one on the last if `last_url` is given."""
+    hashes = [f"{index:040x}" for index in range(torrents)]
     client = FakeQbitClient(
         torrents=[make_torrent(hash=value) for value in hashes],
         trackers_by_hash={
@@ -68,36 +72,77 @@ def test_list_reads_every_torrent_of_such_a_server(
             for value in hashes
         },
     )
+    if last_url:
+        client.trackers_by_hash[hashes[-1]] = [{"url": last_url, "status": 2}]
+    return client
+
+
+@pytest.mark.parametrize("output_format", ["table", "json", "jsonl", "csv"])
+def test_list_of_a_partial_read_says_so(
+    runner: CliRunner, configure_qbit_backend, output_format: str
+) -> None:
+    client = _old_server(501)
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["trackers", "list", "--format", output_format])
+
+    assert client.torrents_trackers_calls == 500
+    assert result.exit_code == 0
+    assert "500" in result.stderr
+    if output_format in ("json", "jsonl"):
+        summary = json.loads(result.stdout)["summary"]
+        assert (summary["unread_torrents"], summary["lookup_limit"]) == (1, 500)
+
+
+def test_list_of_a_complete_read_says_nothing_more(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    client = _old_server(500)
     configure_qbit_backend(client=client)
 
     result = runner.invoke(app, ["trackers", "list", "--format", "json"])
 
-    assert client.torrents_trackers_calls == 501
-    assert result.exit_code == 0
+    assert client.torrents_trackers_calls == 500
     assert result.stderr == ""
+    summary = json.loads(result.stdout)["summary"]
+    assert (summary["unread_torrents"], summary["lookup_limit"]) == (0, 500)
 
 
-def test_explain_tracker_reads_every_torrent_of_such_a_server(
+def _explain(runner: CliRunner, tracker: str) -> Result:
+    return runner.invoke(
+        app,
+        ["explain", "tracker", "--tracker", tracker, "--format", "json"],
+    )
+
+
+def test_explain_tracker_of_a_partial_read_never_reads_healthy(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
-    hashes = [f"{index:040x}" for index in range(501)]
-    client = FakeQbitClient(
-        torrents=[make_torrent(hash=value) for value in hashes],
-        trackers_by_hash={
-            value: [{"url": "https://tracker.example/announce", "status": 2}]
-            for value in hashes
-        },
-    )
+    client = _old_server(501)
     configure_qbit_backend(client=client)
 
-    result = runner.invoke(
-        app,
-        ["explain", "tracker", "--tracker", "tracker.example"]
-        + ["--format", "json"],
-    )
+    result = _explain(runner, "tracker.example")
 
-    assert client.torrents_trackers_calls == 501
-    assert result.exit_code == 0
+    assert client.torrents_trackers_calls == 500
+    assert result.exit_code == 1
+    assert "500" in result.stderr
+    codes = [
+        finding["code"] for finding in json.loads(result.stdout)["findings"]
+    ]
+    assert "TRACKER_UNREAD_TORRENTS" in codes
+
+
+def test_explain_tracker_warns_when_an_unseen_tracker_may_be_unread(
+    runner: CliRunner, configure_qbit_backend
+) -> None:
+    client = _old_server(501, "https://late.example/announce")
+    configure_qbit_backend(client=client)
+
+    result = _explain(runner, "late.example")
+
+    assert client.torrents_trackers_calls == 500
+    assert result.exit_code == ExplainExitCode.TARGET_UNAVAILABLE
+    assert "500" in result.stderr
 
 
 def test_status_table_shows_the_unregistered_and_unread_counts(

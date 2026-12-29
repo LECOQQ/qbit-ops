@@ -129,7 +129,7 @@ def explain_tracker_command(
 ) -> None:
     """Explain one tracker's aggregate health using deterministic evidence.
 
-    Read-only: reuses the `trackers status` collection without its bound
+    Read-only: reuses the `trackers status` collection and its bound
     (`torrents_info()` once, at most one `torrents_trackers()` call per
     surviving torrent), restricted to the requested identity afterward
     -- no second collection pass.
@@ -144,7 +144,17 @@ def explain_tracker_command(
         with rendering.transient_progress(
             "Scanning torrent trackers...", enabled=enabled
         ) as advance:
-            report = explain_tracker(client, tracker, on_progress=advance)
+            unread: list[tuple[int, int | None]] = []
+            report = explain_tracker(
+                client,
+                tracker,
+                on_progress=advance,
+                on_unread=lambda *counts: unread.append(counts),
+            )
+
+    # Said once the progress bar is gone, and on stderr in every format.
+    for count, limit in unread:
+        rendering.print_unread_torrents(count, limit)
 
     if report is None:
         normalized = normalize_tracker_host(tracker)

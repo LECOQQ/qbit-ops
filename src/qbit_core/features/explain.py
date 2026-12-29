@@ -1140,19 +1140,23 @@ def explain_tracker(
     tracker: str,
     *,
     on_progress: Callable[[int, int], None] | None = None,
+    on_unread: Callable[[int, int | None], None] | None = None,
 ) -> ExplanationReport | None:
     """Explain one tracker's aggregate health using deterministic evidence.
 
     Reuses `qbit_core.features.tracker_status.collect_tracker_status`,
     restricted afterward to the requested identity -- never a second
-    collection pass. Returns `None` when qBittorrent reported no
-    observation for the requested identity, deliberately distinct from
+    collection pass, and under the same bound. `on_unread` is told how many
+    torrents that bound left unread, and the bound, even when nothing is
+    returned. Returns `None` when qBittorrent reported no observation for
+    the requested identity, deliberately distinct from
     `trackers status --tracker`'s empty-selection-is-healthy convention.
     """
     filters = build_torrent_filter(trackers=(tracker,))
-    report = collect_tracker_status(
-        client, filters, on_progress=on_progress, max_lookups=None
-    )
+    report = collect_tracker_status(client, filters, on_progress=on_progress)
+
+    if report.unread_torrents and on_unread is not None:
+        on_unread(report.unread_torrents, report.lookup_limit)
 
     if not report.trackers:
         return None
@@ -1169,6 +1173,9 @@ def explain_tracker(
 
     if report.collection_errors > 0:
         findings.append(_build_partial_collection_finding(report, aggregate))
+
+    if report.unread_torrents:
+        findings.append(_build_unread_torrents_finding(report, aggregate))
 
     findings_tuple = tuple(findings)
 
@@ -1352,6 +1359,42 @@ def _build_partial_collection_finding(
             "Tracker collection failed for some torrents scanned in this "
             "report; those torrents may or may not use this tracker, so "
             "the endpoint counts above may be incomplete.",
+        ),
+        next_steps=(NextStep(NextAction.INSPECT_TRACKER, aggregate.identity),),
+    )
+
+
+def _build_unread_torrents_finding(
+    report: TrackerStatusReport,
+    aggregate: TrackerAggregate,
+) -> ExplanationFinding:
+    """Build the finding saying the bound left torrents unread."""
+    return ExplanationFinding(
+        code="TRACKER_UNREAD_TORRENTS",
+        severity=ExplanationSeverity.WARNING,
+        title="Some torrents were not read",
+        explanation=(
+            f"The trackers of {report.unread_torrents} of the torrents were "
+            "not read: this server needs one request per torrent, and a "
+            f"report makes {report.lookup_limit} at most."
+        ),
+        evidence=(
+            Evidence(
+                "unread_torrents",
+                "Unread torrents",
+                report.unread_torrents,
+                "trackers_status",
+            ),
+            Evidence(
+                "lookup_limit",
+                "Lookup limit",
+                report.lookup_limit,
+                "trackers_status",
+            ),
+        ),
+        limitations=(
+            "The endpoint counts above cover the torrents read, not every "
+            "torrent of this tracker.",
         ),
         next_steps=(NextStep(NextAction.INSPECT_TRACKER, aggregate.identity),),
     )
