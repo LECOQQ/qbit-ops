@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+import string
 from collections.abc import Callable
 from typing import Any
 
@@ -11,7 +13,9 @@ from qbit_ops.tui.canvas.pages.overview_data import Severity, read_overview
 from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.shell import MIN_HEIGHT, MIN_WIDTH, Shell
 from qbit_ops.tui.canvas.stage import STILL
+from qbit_ops.tui.canvas.windows.help import EVERYWHERE
 from qbit_ops.tui.canvas.windows.star import StarWindow, has_browser
+from qbit_ops.tui.data import Reading
 from qbit_ops.tui.formatting import visible
 from tests.canvas_library import (
     TRAFFIC,
@@ -22,6 +26,7 @@ from tests.canvas_library import (
     torrent,
     wait,
 )
+from tests.test_tui_canvas_history import _events, _moved
 
 pytestmark = pytest.mark.tui
 
@@ -819,6 +824,227 @@ def test_a_rate_no_longer_measured_is_not_shown_as_the_current_one(
         said = second(None)
     assert "7.0 MiB/s" not in said
     assert "unknown" in said
+
+
+# -- the help ----------------------------------------------------------------
+
+#: The keys every tab lists first, in this order.
+_FIRST_KEYS = ("↑ ↓", "← →", "tab", "shift tab", "enter", "esc")
+#: What the help writes, as the keys it stands for.
+_HELP_KEYS = {
+    "↑ ↓": ("up", "down"),
+    "← →": ("left", "right"),
+    "↑ ↓ ← →": ("up", "down", "left", "right"),
+    "shift tab": ("shift+tab",),
+    "shift ← →": ("shift+left", "shift+right"),
+    "esc": ("escape",),
+    "ctrl a": ("ctrl+a",),
+    "ctrl d": ("ctrl+d",),
+    "ctrl r": ("ctrl+r",),
+    "1 to 5": tuple("12345"),
+    # `f1` is a second name of the help key.
+    "?": ("?", "f1"),
+}
+#: Left out of the help on purpose: they page through a list and go to its
+#: ends, as on any list.
+_UNLISTED = frozenset({"pageup", "pagedown", "home", "end"})
+_KEYBOARD = (
+    *string.ascii_lowercase,
+    *"0123456789/+*?,.-=",
+    *("space", "enter", "escape", "tab", "shift+tab", "backspace", "delete"),
+    *("up", "down", "left", "right", "shift+left", "shift+right"),
+    *("shift+up", "shift+down", "ctrl+a", "ctrl+d", "ctrl+r", "f1"),
+    *sorted(_UNLISTED),
+)
+#: What may have to be pressed first for a key to have something to do.
+_BEFORE = (
+    "",
+    "down",
+    "tab",
+    "down space",
+    "down enter z z",
+    # On the map of Space, a block with another above it, then below it.
+    "right right",
+    "right right up",
+    # The change of the history, the only line that can be undone.
+    "down down down",
+)
+
+
+def _fed(tab: int, before: str = "") -> Shell:
+    """A still shell with something on every tab, the trackers read, on
+    `tab`, then `before` pressed."""
+    client = library_client()
+    # Unequal sizes: the map of Space then has blocks above one another.
+    for one, size in zip(client.torrents, (8, 4, 2, 1, 1), strict=True):
+        one["size"] = size * 10**9
+    client.trackers_by_hash = {
+        one["hash"]: [
+            (
+                {
+                    "url": "https://tracker.example/announce",
+                    "msg": "",
+                    **_WORKING,
+                }
+                if number
+                else {"msg": "", **_SILENT}
+            )
+        ]
+        for number, one in enumerate(client.torrents)
+    }
+    shell = shell_on(client, calm=True)
+    controller = shell.stage.controller
+    controller.apply_trackers(controller.collect_trackers())
+    controller.apply_space(controller.collect_space())
+    controller.state.history = Reading(_events())
+    controller.state.changes = Reading((_moved(5),))
+    controller.state.history_recording = True
+    for key in (str(tab), *before.split()):
+        shell.press_key(key)
+        wait(shell, 1)
+        # Seen before the next key: the map is laid out as it is drawn.
+        shell.draw(120, 36)
+    return shell
+
+
+def _ways(tab: int) -> list[str]:
+    """The preparations that stay on `tab` with no window over it: the
+    others show what a key does somewhere else."""
+    return [
+        before
+        for before in _BEFORE
+        if (shell := _fed(tab, before)).current == tab - 1
+        and shell.stage.window is None
+    ]
+
+
+def _acts(shell: Shell, key: str) -> bool:
+    before = _colours(shell.draw(120, 36))
+    shell.press_key(key)
+    return shell.finished or _colours(shell.draw(120, 36)) != before
+
+
+def _lines(shell: Shell, tab: int) -> list[tuple[str, str]]:
+    keys = (*shell.pages[tab - 1].keys, *EVERYWHERE)
+    return [entry for entry in keys if entry]
+
+
+@pytest.mark.parametrize("tab", [1, 2, 3, 4, 5])
+def test_the_help_keeps_a_blank_between_a_line_and_its_key(
+    shell: Shell, tab: int
+) -> None:
+    for key in (str(tab), "?"):
+        shell.press_key(key)
+    wait(shell, 1)
+
+    said = screen(shell)
+
+    for does, key in _lines(shell, tab):
+        assert re.search(f"{re.escape(does)} +{re.escape(key)}", said), does
+
+
+def test_every_tab_lists_the_same_keys_first(shell: Shell) -> None:
+    for page in shell.pages:
+        keys = [entry[1] if entry else "" for entry in page.keys]
+        # A map moves both ways at once, told in one line.
+        if keys[0] == "↑ ↓ ← →":
+            keys[:1] = _FIRST_KEYS[:2]
+        assert tuple(keys[:6]) == _FIRST_KEYS, page.title
+        # A blank line, then what the tab does, when there is more.
+        assert keys[6:7] in ([], [""]), page.title
+
+
+@pytest.mark.parametrize("tab", [1, 2, 3, 4, 5])
+def test_every_line_of_the_help_does_something(tab: int) -> None:
+    shell = _fed(tab)
+    ways = _ways(tab)
+    for line in _lines(shell, tab):
+        does, said = line
+        # A digit and the arrows between tabs act from another one.
+        everywhere = line in EVERYWHERE
+        for key in _HELP_KEYS.get(said, (said,)):
+            assert any(
+                _acts(_fed(tab, before), key)
+                for before in (*ways, *(("shift+right",) * everywhere))
+            ), (does, key)
+
+
+@pytest.mark.parametrize("tab", [1, 2, 3, 4, 5])
+def test_every_key_that_acts_is_listed_in_the_help(tab: int) -> None:
+    listed = {
+        key
+        for _, said in _lines(_fed(tab), tab)
+        for key in _HELP_KEYS.get(said, (said,))
+    }
+    unlisted: set[str] = set()
+    for before in _ways(tab):
+        shell = _fed(tab, before)
+        for key in _KEYBOARD:
+            if key not in listed and _acts(shell, key):
+                unlisted.add(key)
+                shell = _fed(tab, before)
+
+    # The lists of Torrents, Trackers and History can be paged.
+    assert unlisted - _UNLISTED == set()
+    if tab in (2, 3, 5):
+        assert unlisted == _UNLISTED
+
+
+@pytest.mark.parametrize(
+    "moved",
+    [
+        "1 down",
+        "1 tab",
+        "2 right tab down space enter",
+        "2 / e",
+        "2 down space",
+        "3 right down",
+        "3 tab",
+        "4 tab down",
+        "4 down space",
+        "5 down down down",
+        "5 tab down",
+        "5 left",
+    ],
+)
+def test_ctrl_r_gives_a_tab_back_as_it_opens(moved: str) -> None:
+    tab, *keys = moved.split()
+    shell = _fed(int(tab))
+    for key in (*keys, "ctrl+r"):
+        shell.press_key(key)
+        wait(shell, 1)
+    # What it says is gone by then.
+    wait(shell, 8)
+
+    opened = _fed(int(tab))
+    wait(opened, shell.stage.now - opened.stage.now)
+
+    assert screen(shell) == screen(opened)
+
+
+@pytest.mark.parametrize("tab", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("read", [False, True])
+def test_ctrl_r_breaks_nothing_with_nothing_to_show(
+    tab: int, read: bool
+) -> None:
+    shell = shell_on(library_client(torrents=[]), read=read, calm=True)
+
+    for key in (str(tab), "ctrl+r"):
+        shell.press_key(key)
+        wait(shell, 1)
+
+    assert shell.current == tab - 1
+    assert "back to how it opens" in screen(shell)
+
+
+def test_ctrl_r_under_a_window_leaves_the_page_alone() -> None:
+    shell = _fed(2, "down space")
+    selected = screen(shell)
+
+    for key in ("?", "ctrl+r", "escape"):
+        shell.press_key(key)
+
+    assert screen(shell) == selected
 
 
 # -- the star ----------------------------------------------------------------
