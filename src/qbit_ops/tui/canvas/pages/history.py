@@ -56,7 +56,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
 )
 from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots, figure
-from qbit_ops.tui.canvas.windows.undo import UndoWindow
+from qbit_ops.tui.canvas.windows.undo import UndoWindow, undo_together
 from qbit_ops.tui.state import TuiController
 
 #: The row of the month names, those of the totals and the rule under, and
@@ -281,14 +281,12 @@ class HistoryPage(Page):
             self.reset()
         elif key == "enter" and fact is not None and fact.target:
             self.stage.go_to(fact.target, fact.line)
-        elif (
-            key == "u"
-            and not together.shown(self.stage)
-            and (undone := self._undoable)
-            and undone.entry
-        ):
-            window = UndoWindow(self.stage, undone.entry, undone.text)
-            self.stage.show(window)
+        elif key == "u" and (undone := self._undoable) and undone.entry:
+            if together.shown(self.stage):
+                undo_together(self.stage, undone.entry.path.name)
+            else:
+                window = UndoWindow(self.stage, undone.entry, undone.text)
+                self.stage.show(window)
         else:
             return False
         self._sync()
@@ -309,8 +307,7 @@ class HistoryPage(Page):
             hints.append(Hint("enter", fact.target))
         if self._moved:
             hints.append(Hint("esc", "Back"))
-        off = together.shown(self.stage)
-        undo = (Hint("u", "Undo", off=off),) if self._undoable else ()
+        undo = (Hint("u", "Undo"),) if self._undoable else ()
         return (*hints, None, *undo, None, Hint("?", "Help"))
 
     # -- the image -----------------------------------------------------------

@@ -639,11 +639,18 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
         unrecorded: list[str] = []
         sent: dict[str, BulkTorrentActionPlan] = {}
         short = False
+        # The entries `u` puts back together, and what the last one did.
+        entries: set[str] = set()
+        action = ""
         for reply in outcome.replies:
             name = spelled(reply.part.member.name)
             said, whole, plans = _replied(reply)
             short = short or not whole
             lines.extend(f"On {name}: {line}" for line in said)
+            entry = reply.outcome.recorded if reply.outcome else None
+            if entry is not None and not cannot_undo(entry):
+                entries.add(entry.path.name)
+                action = plans[-1].action
             journal = reply.part.member.controller.journal_failure
             if journal and reply.outcome is not None:
                 unrecorded.append(f"On {name}: {spelled(journal)}")
@@ -658,6 +665,8 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
                 if plan.action in sent:
                     changes = (*sent[plan.action].changes, *changes)
                 sent[plan.action] = replace(plan, changes=changes)
+        lot = frozenset(entries)
+        self._stage.lots.update(dict.fromkeys(lot, lot))
         if short:
             self._fail("\n".join([*lines, *unrecorded]))
             # Read again: what was done counts as such, the rest can be sent.
@@ -667,7 +676,10 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
             FreshActionPlans((), 0), sent=tuple(sent.values())
         )
         changed = [c.hash for plan in merged.sent for c in plan.changes]
-        self._tell(self._said(merged), "", changed, " ".join(unrecorded))
+        # Once one instance alone is on screen, `u` would mean it alone.
+        offered = not self.lost and together.shown(self._stage)
+        undo = _UNDOES.get(action, "") if offered else ""
+        self._tell(self._said(merged), undo, changed, " ".join(unrecorded))
 
 
 def _replied(

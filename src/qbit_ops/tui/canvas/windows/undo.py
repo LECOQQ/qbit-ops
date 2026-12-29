@@ -3,9 +3,10 @@ before anything is sent."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from qbit_ops.changes_store import JournalEntry
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.pages.history_data import (
@@ -27,6 +28,9 @@ _PAUSE = 0.3
 
 def undo_latest(stage: Stage) -> None:
     """Preview the undo of the latest change that can be undone."""
+    if together.shown(stage):
+        undo_together(stage)
+        return
     controller = stage.controller
 
     def take(read: ChangesRead | None, error: Exception | None) -> None:
@@ -49,6 +53,48 @@ def undo_latest(stage: Stage) -> None:
         stage.show(UndoWindow(stage, entry, title))
 
     if not stage.run(controller.collect_changes, take):
+        stage.warn("Another request is not over.")
+
+
+def undo_together(stage: Stage, chosen: str = "") -> None:
+    """Preview an undo with every instance on screen: of the entry file
+    `chosen`, else of the latest which can be undone on an instance which
+    answers. What one confirmation wrote goes back with it."""
+    every = together.every(stage)
+
+    def collect() -> list[tuple[together.Member, ChangesRead | None]]:
+        return [
+            (member, member.controller.collect_changes()) for member in every
+        ]
+
+    def take(
+        reads: list[tuple[together.Member, ChangesRead | None]] | None,
+        error: Exception | None,
+    ) -> None:
+        if stage.window is not None or stage.leaving():
+            return
+        if error is not None:
+            stage.warn(f"The changes can't be read: {reason(error)}")
+            return
+        # By file: two instances of one address read the same entries.
+        found: dict[str, tuple[together.Member, JournalEntry]] = {}
+        for member, read in reads or ():
+            member.controller.apply_changes(read)
+            for one in read.entries if read else ():
+                if not cannot_undo(one):
+                    found.setdefault(one.path.name, (member, one))
+        answered = (
+            name for name, (member, _) in found.items() if member.answering
+        )
+        newest = chosen or max(answered, default="")
+        lot = stage.lots.get(newest, frozenset((newest,)))
+        parts = [part for name, part in found.items() if name in lot]
+        if not parts:
+            stage.warn("No change to undo.")
+            return
+        stage.show(GroupedUndoWindow(stage, parts))
+
+    if not stage.run(collect, take):
         stage.warn("Another request is not over.")
 
 
@@ -112,11 +158,15 @@ class UndoWindow(Window):
             self._reading = False
             self._ask_at = self.stage.now + _PAUSE
 
+    def _displayed(self) -> object:
+        """What the window shows as about to be put back, once read."""
+        return self._fresh
+
     def _ready(self) -> bool:
         if self._again:
             return True
         assert self.arming is not None
-        return self._sendable() and self.arming.armed(self._fresh)
+        return self._sendable() and self.arming.armed(self._displayed())
 
     def _sendable(self) -> bool:
         fresh = self._fresh
@@ -125,7 +175,7 @@ class UndoWindow(Window):
         return self.stage.controller.lists_client_of(fresh)
 
     def pace(self) -> float:
-        waits = self._fresh is None and not self._refusal
+        waits = self._displayed() is None and not self._refusal
         return MOVING if waits else min(STILL, super().pace())
 
     # -- sending -------------------------------------------------------------
@@ -206,7 +256,7 @@ class UndoWindow(Window):
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         assert self.arming is not None
-        self.arming.drawn(None if self._sending else self._fresh)
+        self.arming.drawn(None if self._sending else self._displayed())
         palette = frame.palette
         y = self.title(frame, x, y, width, "Undo") + 1
         frame.write(x + 2, y, clipped(self._title, width - 4), palette.text)
@@ -245,3 +295,227 @@ class UndoWindow(Window):
         elif key == "enter":
             self._confirm()
         return True
+
+
+class GroupedUndoWindow(UndoWindow):
+    """The undo of what was sent to several instances, or to one of them
+    while all are on screen: each is read and sent its own, under one
+    confirmation."""
+
+    def __init__(
+        self,
+        stage: Stage,
+        parts: Sequence[tuple[together.Member, JournalEntry]],
+    ) -> None:
+        names = " and ".join(
+            clipped(spelled(member.name), 30) for member, _ in parts
+        )
+        super().__init__(stage, parts[0][1], f"On {names}")
+        self._parts = tuple(parts)
+        #: What each part would put back, or why none, once read.
+        self._previews: tuple[FreshUndoPlan | str, ...] | None = None
+        self._listed: tuple[int, ...] = ()
+
+    # -- what would be put back ----------------------------------------------
+
+    def advance(self) -> None:
+        if self._reading or self._sending or self._refusal:
+            return
+        if self._is_left_behind():
+            self._previews = None
+        if self._previews is None and self.stage.now >= self._ask_at:
+            self._read()
+
+    def _is_left_behind(self) -> bool:
+        return any(
+            isinstance(fresh, FreshUndoPlan)
+            and not member.controller.lists_client_of(fresh)
+            and member.controller.listed_client_identity != listed
+            for (member, _), fresh, listed in zip(
+                self._parts, self._previews or (), self._listed, strict=False
+            )
+        )
+
+    def _read(self) -> None:
+        parts = self._parts
+
+        def take(
+            read: tuple[FreshUndoPlan | str, ...] | None,
+            error: Exception | None,
+        ) -> None:
+            self._reading = False
+            if error is not None:
+                self._refuse(reason(error))
+            elif read is not None:
+                self._previews = read
+                plans = [
+                    (member, fresh)
+                    for (member, _), fresh in zip(parts, read, strict=True)
+                    if isinstance(fresh, FreshUndoPlan)
+                ]
+                self._again = not plans
+                if any(
+                    not member.controller.lists_client_of(fresh)
+                    for member, fresh in plans
+                ):
+                    self.stage.refresh()
+
+        self._listed = tuple(
+            member.controller.listed_client_identity for member, _ in parts
+        )
+        self._reading = True
+        if not self.stage.run(
+            lambda: tuple(_collected(*part) for part in parts), take
+        ):
+            self._reading = False
+            self._ask_at = self.stage.now + _PAUSE
+
+    def _displayed(self) -> object:
+        return self._previews
+
+    def _sendable(self) -> bool:
+        if self._previews is None or self._sending:
+            return False
+        due = [
+            (member, fresh)
+            for (member, _), fresh in zip(
+                self._parts, self._previews, strict=True
+            )
+            if isinstance(fresh, FreshUndoPlan) and fresh.plan.changes
+        ]
+        return bool(due) and all(
+            member.controller.lists_client_of(fresh) for member, fresh in due
+        )
+
+    # -- sending -------------------------------------------------------------
+
+    def _confirm(self) -> None:
+        if self._sending or not self._ready():
+            return
+        if self._again:
+            self._previews, self._refusal, self._again = None, "", False
+            return
+        previews, stage = self._previews, self.stage
+        assert previews is not None and self.arming is not None
+
+        def still_wanted() -> bool:
+            return stage.window is self and not stage.leaving()
+
+        def send() -> tuple[UndoOutcome | str, ...]:
+            return tuple(
+                _put_back(member, fresh, still_wanted)
+                for (member, _), fresh in zip(
+                    self._parts, previews, strict=True
+                )
+            )
+
+        self._sending = True
+        self.arming.reset()
+        if not stage.run(
+            send,
+            lambda outcomes, error: self._take_all(previews, outcomes, error),
+        ):
+            self._sending = False
+            self._refuse("not undone, another request is not over")
+
+    def _take_all(
+        self,
+        previews: tuple[FreshUndoPlan | str, ...],
+        outcomes: tuple[UndoOutcome | str, ...] | None,
+        error: Exception | None,
+    ) -> None:
+        self._sending = False
+        self.stage.refresh()
+        if outcomes is None:
+            self._refuse("not undone" if error is None else reason(error))
+            return
+        lines: list[str] = []
+        restored: list[str] = []
+        unsent = warns = False
+        for (member, entry), fresh, outcome in zip(
+            self._parts, previews, outcomes, strict=True
+        ):
+            name = spelled(member.name)
+            if isinstance(outcome, str):
+                unsent = True
+                lines.append(f"On {name}: {outcome}")
+                continue
+            assert isinstance(fresh, FreshUndoPlan)
+            member.controller.apply_changes(outcome.changes)
+            assert entry.record is not None
+            left = left_behind(entry.record, fresh.plan)
+            warned = [spelled(one) for one in outcome.warnings[:1]]
+            said = [one for one in (left, *warned) if one]
+            warns = warns or bool(said)
+            title = title_of(entry, member.controller.library)
+            done = f"Undone: {title[:1].lower()}{title[1:]}"
+            lines.append(f"On {name}: {'. '.join(said) or done}")
+            restored.extend(
+                together.key(member.name, change.hash)
+                for change in fresh.plan.changes
+            )
+        shows = self.stage.window is self
+        if unsent and shows:
+            self._refuse("\n".join(lines))
+            return
+        if unsent or warns:
+            self.stage.warn(" ".join(lines))
+        else:
+            where = self._title[:1].lower() + self._title[1:]
+            self.stage.tell(f"Undone {where}", changed=restored)
+        if shows:
+            self.stage.close()
+
+    # -- the image -----------------------------------------------------------
+
+    def _lines(self) -> Sequence[Said]:
+        if self._refusal:
+            return tuple(
+                Said(line, True) for line in self._refusal.splitlines()
+            )
+        if self._previews is None:
+            return (Said("Reading what would be put back…"),)
+        said: list[Said] = []
+        for (member, entry), fresh in zip(
+            self._parts, self._previews, strict=True
+        ):
+            name = spelled(member.name)
+            if isinstance(fresh, str):
+                said.append(Said(f"On {name}: {fresh}", True))
+                continue
+            title = title_of(entry, member.controller.library)
+            said.append(Said(f"On {name}: {title}"))
+            said.extend(preview_of(fresh.entry, fresh.plan))
+        return said
+
+
+def _collected(
+    member: together.Member, entry: JournalEntry
+) -> FreshUndoPlan | str:
+    try:
+        return member.controller.collect_undo_plan(entry)
+    except Exception as error:
+        return f"Not read: {reason(error)}"
+
+
+def _put_back(
+    member: together.Member,
+    fresh: FreshUndoPlan | str,
+    still_wanted: Callable[[], bool],
+) -> UndoOutcome | str:
+    """What one instance answered, or why nothing was put back on it."""
+    if isinstance(fresh, str):
+        return fresh
+    if not fresh.plan.changes:
+        return "Nothing to put back."
+    try:
+        outcome = member.controller.apply_undo_plan(
+            fresh, still_wanted=still_wanted
+        )
+    except Exception as error:
+        return reason(error)
+    if outcome is None:
+        return "Not undone, the connection changed."
+    if outcome.changed:
+        return "It changed since it was read, nothing was sent."
+    return outcome
