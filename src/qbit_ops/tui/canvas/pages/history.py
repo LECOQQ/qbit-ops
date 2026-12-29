@@ -96,8 +96,6 @@ class HistoryPage(Page):
         self._seen: tuple[object, ...] = ()
         self._of: tuple[str, ...] = ()
         self._today: date | None = None
-        #: The days one of several instances has no record of.
-        self._lacking: frozenset[date] = frozenset()
         self._report: HistoryReport | None = None
         self._facts: tuple[Fact, ...] = ()
         self._peak = 0
@@ -157,14 +155,11 @@ class HistoryPage(Page):
             self._report, self._shown = None, ()
             return
         if of == ("",):
-            (_, history, changes, library), self._lacking = (
-                readings[0],
-                frozenset(),
-            )
+            _, history, changes, library = readings[0]
             report = report_of(history, today)
             self._facts = facts_of(report, history.state, changes, library, now)
         else:
-            report, self._facts, self._lacking = history_together(
+            report, self._facts = history_together(
                 readings, len(members) - len(readings), today, now
             )
         self._report = report
@@ -511,9 +506,7 @@ class HistoryPage(Page):
         if not fact.clock:
             said = clipped(NOTHING_THAT_DAY, large)
             frame.write(2, y, said, palette.text, bold=True)
-            lacking = day.day in self._lacking
-            said = why_nothing(day, self._view, lacking=lacking)
-            said = clipped(said, large)
+            said = clipped(why_nothing(day, self._view), large)
             frame.write(2, y + 1, said, palette.soft)
             return
         frame.write(2, y, clipped(fact.text, large), palette.text, bold=True)
@@ -560,7 +553,7 @@ class HistoryPage(Page):
         x = frame.width - 2 - width
         name = day_name(day.day, report.until, short=True)
         after = frame.write(x, y, name, palette.faint) + 2
-        sums = sums_of(day, lacking=day.day in self._lacking)
+        sums = sums_of(day)
         room = frame.width - 2 - after
         if not sums.lines:
             frame.write(after, y, "─" * room, palette.rule)

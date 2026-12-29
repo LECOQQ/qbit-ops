@@ -60,18 +60,20 @@ def instances(stage: Stage) -> list[Instance]:
     return [each for each in stage.instances() if each.name != TOGETHER]
 
 
-def members(stage: Stage) -> list[Member]:
-    """The instances on screen: all of them, or the one, nameless."""
+def every(stage: Stage) -> list[Member]:
+    """The instances on screen, silent ones too: all of them, or the one,
+    nameless."""
     member = stage.member
     if member is None or not shown(stage):
         return [Member("", stage.controller)]
     return [Member(each.name, member(each.name)) for each in instances(stage)]
 
 
-def answering(found: Sequence[Member]) -> str:
-    """How many of them answer, when not all do, else nothing."""
-    count = sum(each.answering for each in found)
-    return "" if count == len(found) else f"{count} of {len(found)} answering"
+def members(stage: Stage) -> list[Member]:
+    """The instances whose figures and lines are on screen: those which
+    answer. All of them, as last read, when none does."""
+    found = every(stage)
+    return [each for each in found if each.answering] or found
 
 
 def connection(stage: Stage) -> ConnectionState:
@@ -84,7 +86,8 @@ def connection(stage: Stage) -> ConnectionState:
 
 def corner(stage: Stage) -> Corner:
     palette = stage.palette
-    ink = palette.warning if answering(members(stage)) else palette.ok
+    heard = all(each.answering for each in every(stage))
+    ink = palette.ok if heard else palette.warning
     return Corner(ALL_TOGETHER, "●", ink)
 
 

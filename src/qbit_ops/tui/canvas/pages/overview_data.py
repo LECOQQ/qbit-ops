@@ -17,7 +17,6 @@ from qbit_core.features.peers import (
 from qbit_core.features.space import DiskFreeSpace
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas.chrome import LOST
 from qbit_ops.tui.canvas.figures import counted, plural, short_rate
 from qbit_ops.tui.canvas.frame import clipped, width_of
 from qbit_ops.tui.canvas.pages.torrents_data import seconds_left, seeds_of
@@ -81,10 +80,8 @@ class Disk:
 @dataclass(frozen=True)
 class OverviewData:
     """`sent_bytes`, `received_bytes` and `ratio` count from the first day
-    of the instance. `answering` says how many instances answer, when the
-    totals miss one."""
+    of the instance."""
 
-    answering: str = ""
     seeding: int = 0
     torrents: int = 0
     sent_bytes: int = 0
@@ -109,23 +106,20 @@ def read_overview(
     )
 
 
-def read_together(sources: Sequence[Source], answering: str) -> OverviewData:
-    """Every instance as one. One that does not answer is left out, and
-    `answering` says so."""
+def read_together(sources: Sequence[Source]) -> OverviewData:
+    """Every instance as one, each as far as it was read."""
     read = [
         (source, source.state.instance_stats)
         for source in sources
         if source.state.status is not None
         and source.state.instance_stats is not None
-        and source.state.connection not in LOST
     ]
     if not read:
-        return OverviewData(answering=answering)
+        return OverviewData()
     sent = sum(stats.all_time_uploaded_bytes for _, stats in read)
     received = sum(stats.all_time_downloaded_bytes for _, stats in read)
     return replace(
         _summed(read),
-        answering=answering,
         ratio=sent / received if received else None,
         disks=tuple(
             Disk(visible(source.instance), stats.free_space_bytes)

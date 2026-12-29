@@ -105,6 +105,20 @@ def _lose(both: _Together, name: str) -> None:
     both.controllers[name].apply_refresh_failure(APIConnectionError("gone"))
 
 
+def _recover(both: _Together, name: str) -> None:
+    """`name` answers again, and is read once."""
+    del both.clients[name].torrents_info
+    both.controllers[name].refresh()
+    wait(both.shell, 0.2)
+
+
+def _corner_warns(both: _Together) -> bool:
+    frame = both.shell.draw(120, 36)
+    first = frame.text().split("\n")[0]
+    dot = first.rindex("●")
+    return frame.rows[0][dot].ink == frame.palette.warning
+
+
 def _listed(said: str) -> str:
     """The lines of the list."""
     return "\n".join(said.split("\n")[5:24])
@@ -166,14 +180,16 @@ def test_the_overview_sums_the_rates_of_each_second() -> None:
     assert re.search(r"↓ +2\.0 MiB/s", said)
 
 
-def test_the_overview_leaves_out_a_silent_instance_and_says_so() -> None:
+def test_the_overview_leaves_out_a_silent_instance() -> None:
     both = _Together()
+    assert not _corner_warns(both)
 
     _lose(both, "attic")
     wait(both.shell, 0.2)
     said = screen(both.shell)
 
-    assert "1 of 2 answering" in said
+    # Only the corner says so.
+    assert "answering" not in said and _corner_warns(both)
     assert re.search(r"Seeding +2 of 5", said)
     assert not re.search(r"attic +\S+ GiB free", said)
 
@@ -214,13 +230,13 @@ def test_statistics_sum_every_instance() -> None:
     assert "answering" not in said.split("Statistics")[1]
 
 
-def test_statistics_say_which_totals_miss_an_instance() -> None:
+def test_statistics_leave_out_a_silent_instance() -> None:
     both = _Together()
     _lose(both, "attic")
 
     said = both.press("i")
 
-    assert "1 of 2 answering" in said.split("Statistics")[1]
+    assert "answering" not in said.split("Statistics")[1]
     assert re.search(r"Torrents +5 ", said)
     assert re.search(r"Uploaded +2\.7 TiB", said)
 
@@ -258,7 +274,7 @@ def test_the_peers_of_a_country_come_from_every_instance() -> None:
     wait(both.shell, 0.2)
     said = screen(both.shell)
 
-    assert "1 connected, not all instances read" in said
+    assert "1 connected " in said and "not all instances" not in said
     assert "on-attic.iso" not in said
 
     both.controllers["home"].apply_peer_failure()
@@ -275,7 +291,7 @@ def test_a_lost_instance_leaves_the_peers_of_a_country() -> None:
     wait(both.shell, 0.2)
     said = screen(both.shell)
 
-    assert "1 connected, not all instances read" in said
+    assert "1 connected " in said and "not all instances" not in said
     assert "on-attic.iso" not in said
 
 
@@ -328,6 +344,22 @@ def test_a_silent_instance_leaves_the_sums_and_is_said() -> None:
 
     assert "1 of 2 answering" in said
     assert re.search(r"Torrents +5 ", said)
+
+
+def test_an_instance_not_read_yet_counts_as_silent() -> None:
+    both = _Together()
+    both.controllers["attic"] = TuiController(
+        client_factory=lambda: both.clients["attic"], host=HOST
+    )
+
+    menu = both.press("o")
+    window = both.press("o")
+
+    assert "1 of 2" in menu
+    assert "1 of 2 answering" in window
+    assert re.search(r"Torrents +5 ", window)
+    both.press("escape", "escape")
+    assert _corner_warns(both)
 
 
 # -- torrents -----------------------------------------------------------------
@@ -455,18 +487,66 @@ def test_a_page_of_one_instance_reads_and_sends_nothing(key: str) -> None:
     assert {n: len(c.calls) for n, c in both.clients.items()} == before
 
 
-def test_an_instance_which_stops_answering_keeps_its_lines() -> None:
+def test_a_silent_instance_takes_its_lines_and_its_selection() -> None:
     both = _Together()
-    both.press("2")
-    _lose(both, "attic")
+    both.press("2", "ctrl+a")
 
-    both.read()
-    wait(both.shell, 2)
+    _lose(both, "attic")
+    wait(both.shell, 0.2)
     said = screen(both.shell)
 
-    assert "! 1 of 2 answering" in said
-    assert both.torrents.found == 7
-    assert "stopped answering" not in said
+    assert both.torrents.found == 5
+    assert not any("attic" in line for line in _listed(said).split("\n"))
+    assert "5 selected" in said and len(both.torrents.aimed()) == 5
+    assert "answering" not in said and "now gone" not in said
+
+    _recover(both, "attic")
+
+    # Its lines are back, none of them selected.
+    assert both.torrents.found == 7 and len(both.torrents.selected) == 5
+    assert not _corner_warns(both)
+
+
+def test_the_detail_of_a_silent_instance_closes() -> None:
+    both = _Together()
+    both.press("2", "s", "down", "down", "enter", "enter")  # attic first
+    assert both.torrents.opened
+
+    _lose(both, "attic")
+    wait(both.shell, 0.2)
+
+    assert not both.torrents.opened
+
+
+def test_a_silent_instance_loses_its_selection_in_the_space() -> None:
+    both = _two_disks()
+    _mapped(both)
+    home, attic = both.controllers["home"], both.controllers["attic"]
+    both.press("space", "tab", "tab", "space")
+    assert home.state.selected_hashes and attic.state.selected_hashes
+
+    # Even with another page on screen meanwhile.
+    both.press("1")
+    _lose(both, "attic")
+    wait(both.shell, 0.2)
+
+    assert home.state.selected_hashes and not attic.state.selected_hashes
+
+
+def test_the_history_leaves_out_a_silent_instance() -> None:
+    both = _Together()
+    for name, hour, number, gib in (("home", 11, 1, 4), ("attic", 12, 2, 2)):
+        history = _sent(gib)
+        history.events = [_arrived(number, f"example-{number}.iso", hour)]
+        _recorded(both, name, history)
+    both.press("5")
+
+    _lose(both, "attic")
+    both.press()
+    said = screen(both.shell)
+
+    assert re.search(r"Sent +4\.0 GiB", said)
+    assert list(_fact_lines(said)) == ["example-1.iso"]
 
 
 def test_the_page_steps_back_when_no_instance_answers() -> None:
@@ -478,7 +558,9 @@ def test_the_page_steps_back_when_no_instance_answers() -> None:
     both.read()
     wait(both.shell, 2)
 
+    # As one instance alone: what was last read, under the warning.
     assert "No answer from qBittorrent" in screen(both.shell)
+    assert both.torrents.found == 7
 
 
 def test_a_hostile_instance_name_stays_in_its_cell() -> None:
@@ -604,9 +686,9 @@ def test_a_day_one_instance_has_no_record_of_is_not_a_zero_day() -> None:
 
     said = both.press("5")
 
-    # Today is what home says, and said to be short.
+    # Today is what home says.
     assert re.search(r"Sent +4\.0 GiB", said)
-    assert "Not all instances were recorded." in said
+    assert "Not all instances" not in said
     # Yesterday, home sent nothing and attic is unknown: so is the day.
     yesterday = both.press("left")
     assert "Unknown: qbit-ops was not recording." in yesterday
@@ -623,7 +705,6 @@ def test_an_instance_whose_history_cannot_be_read_is_named() -> None:
     said = both.press("5")
 
     assert "The history of attic can't be read: no access" in said
-    assert "Not all instances were recorded." in said
 
 
 def test_an_arrival_opens_its_torrent_on_its_own_instance() -> None:
@@ -723,7 +804,7 @@ def test_the_space_of_all_together_says_what_it_cannot_know() -> None:
     _lose(both, "attic")
     both.press()
 
-    assert _figure(both.shell, "Free now") == "≥ 931.3 GiB"
+    assert _figure(both.shell, "Free now") == "931.3 GiB"
 
 
 def test_a_disk_of_unknown_free_space_is_not_counted_as_full() -> None:
@@ -783,12 +864,12 @@ def test_a_torrent_of_the_map_opens_on_its_own_instance() -> None:
     assert both.torrents._listing.current == f"{1:040x}\0attic"
 
 
-def test_the_space_of_an_instance_not_read_yet_is_a_minimum() -> None:
+def test_the_space_of_an_instance_not_read_yet_adds_nothing() -> None:
     both = _two_disks()
 
     said = _mapped(both, "home")
 
-    assert "≥ 700.0 GiB" in said.split("\n")[3]
+    assert "700.0 GiB" in said.split("\n")[3] and "≥" not in said
     said = _mapped(_two_disks(torrents=[]), "attic")
     assert "Reading the library" in said
     assert "No torrent yet" not in said

@@ -15,7 +15,7 @@ from qbit_ops import __version__
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.atlas import load_atlas
 from qbit_ops.tui.canvas.camera import Camera
-from qbit_ops.tui.canvas.chrome import BOTH_TABS, LOST, Hint, Zone
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, eased, mix
 from qbit_ops.tui.canvas.figures import (
     counted,
@@ -183,8 +183,7 @@ class OverviewPage(Page):
                 Source(each.name, each.state, each.controller.library)
                 for each in found
             ]
-            said = together.answering(found)
-            self._data = read_together(sources, said)
+            self._data = read_together(sources)
         else:
             controller = self.stage.controller
             self._data = read_overview(controller.state, controller.library)
@@ -200,7 +199,6 @@ class OverviewPage(Page):
             (member.name, traffic)
             for member in together.members(self.stage)
             if (traffic := member.state.peer_traffic) is not None
-            and member.state.connection not in LOST
         ]
         # Merged once per reading: it is asked for at every image.
         if len(read) != len(self._peers) or any(
@@ -214,10 +212,6 @@ class OverviewPage(Page):
     def _rates(self) -> list[tuple[float, float] | None]:
         """The rates of each second, those of every instance summed."""
         found = together.members(self.stage)
-        if len(found) > 1:
-            found = [
-                each for each in found if each.state.connection not in LOST
-            ]
         series = [
             [
                 None if up is None or down is None else (float(up), float(down))
@@ -534,8 +528,6 @@ class OverviewPage(Page):
         palette, data = frame.palette, self._data
         end = x + self._layout.right
         self._draw_title(frame, x, top, "Library", here)
-        if data.answering:
-            frame.write_right(end, top, data.answering, palette.warning)
         said = f"{counted(data.seeding)} of {counted(data.torrents)}"
         frame.write(x, top + 2, "Seeding", palette.soft)
         frame.write_right(end, top + 2, said)
