@@ -1923,6 +1923,26 @@ def test_time_behind_a_small_terminal_does_not_count_as_read() -> None:
     assert _mutations(client) == []
 
 
+def test_a_click_after_the_terminal_changed_size_deletes_nothing() -> None:
+    client = _files_client()
+    shell, _ = _asked_to_delete(client, 2)
+    screen(shell, 120, 40)
+    wait(shell, 0.05)
+    lines = screen(shell, 120, 40).splitlines()
+    wait(shell, 1.1)
+    said = "Delete Torrent and Files"
+    (y,) = [row for row, line in enumerate(lines) if said in line]
+
+    # The window moved up: under the label of this choice, where a click
+    # takes it, is now the label of the next one.
+    moved = screen(shell, 120, 36).splitlines()[y + 1]
+    assert "Delete Shared Files Too" in moved
+    shell.press(lines[y].index(said), y + 1)
+    screen(shell)
+
+    assert _deleted(client) == []
+
+
 # -- the page behind a window ------------------------------------------------
 
 
