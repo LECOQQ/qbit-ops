@@ -13,7 +13,7 @@ from typing import Any
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, tail_of
+from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Value
@@ -335,11 +335,25 @@ class RestoreWindow(SheetWindow):
         told = [(text, palette.warning) for text in self._warnings(preview)]
         if not preview.plan.has_changes:
             told.insert(0, ("Nothing to restore.", palette.soft))
-        # Wrapped here: a sheet cuts a lone note at `note_lines`.
+        # Wrapped here: a sheet cuts a lone note at `note_lines`. The server
+        # words a refusal, so that one stays bounded.
         return [
-            (line, ink)
-            for text, ink in (*refused, *told)
-            for line in wrap(text, self.note_width, break_on_hyphens=False)
+            *(
+                (line, ink)
+                for text, ink in refused
+                for line in wrap(
+                    text,
+                    self.note_width,
+                    break_on_hyphens=False,
+                    max_lines=self.note_lines,
+                    placeholder="…",
+                )
+            ),
+            *(
+                (line, ink)
+                for text, ink in told
+                for line in wrap(text, self.note_width, break_on_hyphens=False)
+            ),
         ]
 
     def _warnings(self, preview: RestorePreview) -> Iterator[str]:
@@ -354,7 +368,10 @@ class RestoreWindow(SheetWindow):
         if preview.other_address == "":
             yield "This file does not say where it comes from."
         elif preview.other_address is not None:
-            address = visible(preview.other_address)
+            # One line at most: whoever made the file chose it.
+            address = _both_ends(
+                visible(preview.other_address), self.note_width
+            )
             yield f"This file is from another address: {address}"
         differing = len(plan.differing_rules)
         if differing == 1:
@@ -468,6 +485,15 @@ class RestoreWindow(SheetWindow):
             self.stage.warn(f"Restore of {name} stopped: {left}")
         else:
             self.stage.tell(f"Restored {name}: {changed}")
+
+
+def _both_ends(text: str, width: int) -> str:
+    """`text` within `width` cells, cut in its middle: a padded name still
+    shows where it leads."""
+    if width_of(text) <= width:
+        return text
+    head = clipped(text, width // 2)
+    return head + tail_of(text, width - width_of(head) + 1)[1:]
 
 
 def _torrents(number: int) -> str:
