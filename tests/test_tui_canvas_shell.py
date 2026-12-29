@@ -1113,6 +1113,13 @@ def test_every_key_that_acts_is_listed_in_the_help(tab: int) -> None:
         assert unlisted == _UNLISTED
 
 
+def _as_opened(tab: int, now: float) -> list[tuple[object, ...]]:
+    """What `tab` shows at `now` to someone who has pressed nothing on it."""
+    opened = _fed(tab)
+    wait(opened, now - opened.stage.now)
+    return _colours(opened.draw(120, 36))
+
+
 @pytest.mark.parametrize(
     "moved",
     [
@@ -1121,8 +1128,10 @@ def test_every_key_that_acts_is_listed_in_the_help(tab: int) -> None:
         "2 right tab down space enter",
         "2 / e",
         "2 down space",
+        "3 down",
         "3 right down",
         "3 tab",
+        "4 right",
         "4 tab down",
         "4 down space",
         "5 down down down",
@@ -1133,16 +1142,22 @@ def test_every_key_that_acts_is_listed_in_the_help(tab: int) -> None:
 def test_ctrl_r_gives_a_tab_back_as_it_opens(moved: str) -> None:
     tab, *keys = moved.split()
     shell = _fed(int(tab))
-    for key in (*keys, "ctrl+r"):
+    for key in keys:
         shell.press_key(key)
         wait(shell, 1)
-    # What it says is gone by then.
+    # What a key said is gone by then.
+    wait(shell, 8)
+    # Colours too: a cursor moves the light of a line, not always its words.
+    assert _colours(shell.draw(120, 36)) != _as_opened(
+        int(tab), shell.stage.now
+    )
+
+    shell.press_key("ctrl+r")
     wait(shell, 8)
 
-    opened = _fed(int(tab))
-    wait(opened, shell.stage.now - opened.stage.now)
-
-    assert screen(shell) == screen(opened)
+    assert _colours(shell.draw(120, 36)) == _as_opened(
+        int(tab), shell.stage.now
+    )
 
 
 @pytest.mark.parametrize("tab", [1, 2, 3, 4, 5])
