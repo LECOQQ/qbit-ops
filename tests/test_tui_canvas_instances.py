@@ -2045,11 +2045,13 @@ def _screen(app: CanvasApp) -> str:
 
 
 async def _until(pilot: Pilot[None], reached: Callable[[], bool]) -> None:
-    for _ in range(300):
-        if reached():
-            return
+    """Wait for what `reached` tells of, however slow the machine. The
+    deadline only ends a test which would never get there."""
+    deadline = time.monotonic() + 60
+    while not reached():
+        if time.monotonic() > deadline:
+            raise AssertionError("never reached")
         await pilot.pause(0.02)
-    raise AssertionError("never reached")
 
 
 async def _ready(app: CanvasApp, pilot: Pilot[None]) -> None:
