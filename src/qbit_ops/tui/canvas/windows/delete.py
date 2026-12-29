@@ -16,6 +16,7 @@ from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
+from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import Window, draw_box, highlight
 from qbit_ops.tui.canvas.windows.change import (
     UNCONFIRMED,
@@ -274,7 +275,7 @@ class DeleteWindow(Window):
             size = format_bytes(torrent.size)
             name = clipped(visible(torrent.name), width - len(size) - 8)
             frame.write(x + 3, row, name, frame.palette.soft)
-            frame.write_right(x + width - 3, row, size, frame.palette.soft)
+            figure(frame, x + width - 3, row, size, frame.palette.text)
         if more > 0:
             said = f"and {counted(more)} more"
             frame.write(x + 3, y + rows, said, frame.palette.soft)

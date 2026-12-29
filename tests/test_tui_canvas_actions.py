@@ -1119,6 +1119,22 @@ def test_files_shared_by_two_deleted_torrents_are_counted_once() -> None:
     assert "2.0 GiB" in _notes(window)["files"]
 
 
+def test_a_size_in_the_names_of_a_delete_reads_as_a_figure() -> None:
+    shell, _ = _asked_to_delete(_files_client(), 2, 4)
+    wait(shell, 1)
+
+    frame = shell.draw(120, 36)
+    named = re.compile(r"│ +example-4\.iso +(4\.0) (GiB) +│")
+    ((row, found),) = [
+        (row, found)
+        for row, line in enumerate(frame.text().split("\n"))
+        if (found := named.search(line))
+    ]
+    number, unit = (frame.rows[row][found.start(part)].ink for part in (1, 2))
+    assert number == shell.stage.palette.text
+    assert unit == shell.stage.palette.faint
+
+
 def test_a_delete_names_what_it_breaks_over_the_whole_line() -> None:
     client = _files_client()
     _carried_out(client, 3, name="Blender Open Movies Pack")
