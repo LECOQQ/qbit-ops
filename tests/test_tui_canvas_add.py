@@ -1127,6 +1127,29 @@ def test_what_did_not_enter_is_said_and_nothing_is_sent_again(
 
 
 @pytest.mark.parametrize(
+    "name",
+    [
+        # The blank-free word at the limit holds a key, cut in its middle.
+        "a " * 500 + f"t.example/announce/{SECRET}" + " b" * 2_000_000,
+        "b" * 4_000,
+    ],
+    ids=["a key at the limit", "one word"],
+)
+def test_a_giant_name_is_cut_before_it_is_cleaned(
+    shell: Shell, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    said: list[str] = []
+    shell.paste(str(_folder(tmp_path, {"a.torrent": _file(name)})))
+    wait(shell, 1)
+    monkeypatch.setattr(shell.stage, "tell", said.append)
+    _press(shell, "enter")
+
+    (told,) = said
+    assert len(told) < 2_000
+    assert "t.example" not in told and "bbbb" not in told
+
+
+@pytest.mark.parametrize(
     ("files", "said"),
     [
         ({"notes.txt": b"x"}, "No .torrent file in it"),
