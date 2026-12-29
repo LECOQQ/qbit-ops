@@ -164,10 +164,13 @@ def _discover_directory(
     source: Path, *, recursive: bool, between_files: Callable[[], object]
 ) -> list[_RawEntry]:
     paths = source.rglob("*") if recursive else source.iterdir()
-    torrent_paths = sorted(
-        (p for p in paths if p.is_file() and p.suffix.lower() == ".torrent"),
-        key=lambda p: p.as_posix(),
-    )
+    found: list[Path] = []
+    for path in paths:
+        between_files()
+        # The name first: asking what a path is costs a call to the disk.
+        if path.suffix.lower() == ".torrent" and path.is_file():
+            found.append(path)
+    torrent_paths = sorted(found, key=lambda p: p.as_posix())
 
     entries: list[_RawEntry] = []
     for path in torrent_paths:
@@ -348,7 +351,8 @@ def read_torrent_import(
 ) -> TorrentImportRead:
     """The half of `plan_torrent_import` that reads the disk alone.
 
-    `between_files` is called before each file: raise from it to stop.
+    `between_files` is called at each name of a folder listed, then before
+    each file: raise from it to stop.
     """
     if not source.exists():
         raise TorrentImportError(f"{source} does not exist")

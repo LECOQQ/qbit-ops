@@ -532,9 +532,38 @@ class _Stop(Exception):
     pass
 
 
-@pytest.mark.parametrize("packed", ["folder", "zip"])
+def test_a_folder_listing_stops_before_the_folder_is_read_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.torrent").write_bytes(_build_torrent("a"))
+    (tmp_path / "notes.txt").write_text("not a torrent")
+    looked: list[str] = []
+    real = Path.is_file
+
+    def is_file(path: Path) -> bool:
+        looked.append(path.name)
+        return real(path)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+
+    def stop() -> None:
+        raise _Stop
+
+    with pytest.raises(_Stop):
+        read_torrent_import(tmp_path, between_files=stop)
+    assert looked == []
+
+    read_torrent_import(tmp_path)
+    assert looked == ["a.torrent"]
+
+
+# A folder is asked at its three names first, then at each file.
+@pytest.mark.parametrize(("packed", "stop_at"), [("folder", 5), ("zip", 2)])
 def test_a_reading_stops_at_the_file_it_is_told_to(
-    tmp_path: Path, packed: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    packed: str,
+    stop_at: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     names = ["a.torrent", "b.torrent", "c.torrent"]
     source = tmp_path
@@ -552,15 +581,15 @@ def test_a_reading_stops_at_the_file_it_is_told_to(
         "qbit_core.features.torrent_import.decode_torrent", decoded.append
     )
 
-    def stop_at_the_second() -> None:
+    def stop_at_the_second_file() -> None:
         asked.append(None)
-        if len(asked) == 2:
+        if len(asked) == stop_at:
             raise _Stop
 
     with pytest.raises(_Stop):
-        read_torrent_import(source, between_files=stop_at_the_second)
+        read_torrent_import(source, between_files=stop_at_the_second_file)
 
-    assert (len(asked), decoded) == (2, [])
+    assert (len(asked), decoded) == (stop_at, [])
 
 
 def test_what_was_read_is_compared_with_the_client_later(
