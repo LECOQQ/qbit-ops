@@ -26,6 +26,7 @@ from tests.canvas_library import (
 )
 from tests.support import FakeQbitClient
 from tests.test_tui_canvas_history import _ago, _arrived, _at, _moved
+from tests.test_tui_canvas_space import GIB, _figure, _held, _page
 
 #: A name no instance should be able to use to hide anything.
 _HOSTILE = "a\x1b]0;x\x07\u202e" + "出版社" * 30
@@ -388,7 +389,7 @@ def test_the_footer_greys_what_needs_one_instance() -> None:
         assert frame.rows[35][at].ink == frame.palette.faint
 
 
-@pytest.mark.parametrize("key", ["3", "4"])
+@pytest.mark.parametrize("key", ["3"])
 def test_a_page_of_one_instance_reads_and_sends_nothing(key: str) -> None:
     both = _Together()
     before = {name: len(c.calls) for name, c in both.clients.items()}
@@ -455,11 +456,13 @@ def test_one_instance_alone_is_shown_without_all_together() -> None:
     alone = _Together(home=library_client())
     alone.current = "home"
 
-    for keys in ((), ("o",), ("o",), ("escape",), ("i",), ("escape",), ("2",)):
+    steps = [(), ("o",), ("o",), ("escape",), ("i",), ("escape",), ("4",)]
+    for keys in [*steps, ("5",), ("2",)]:
         said = alone.press(*keys)
 
         assert "All Together" not in said
         assert "answering" not in said and "one instance" not in said
+        assert "all instances" not in said.lower()
     alone.press("1")
     adds = [
         hint.off
@@ -600,6 +603,155 @@ def test_the_history_of_all_together_undoes_nothing() -> None:
     assert both.shell.stage.window is None
     assert "Choose one instance with o first" in said
     assert not any(both.writes().values())
+
+
+# -- space --------------------------------------------------------------------
+
+
+def _two_disks(**attic: Any) -> _Together:
+    """The same save path and category on both, and a hash they share."""
+    home = [
+        _held(1, 600, category="films"),
+        _held(2, 100, category="books"),
+    ]
+    other = [_held(1, 300, category="films")]
+    return _Together(
+        home=library_client(torrents=home),
+        attic=library_client(**{"torrents": other, **attic}),
+    )
+
+
+def _mapped(both: _Together, *read: str) -> str:
+    """The Space page, once the space of each instance of `read`, all of
+    them unless said, is read."""
+    for name in read or both.controllers:
+        controller = both.controllers[name]
+        controller.apply_space(controller.collect_space())
+    return both.press("4")
+
+
+def _labels(both: _Together) -> list[str]:
+    return [folder.label for folder in _page(both.shell)._folders]
+
+
+def test_the_space_keeps_each_instance_its_own_folders() -> None:
+    both = _two_disks()
+
+    said = _mapped(both)
+
+    assert _labels(both) == ["films · home", "films · attic", "books"]
+    assert "1000.0 GiB" in said.split("\n")[3]
+    blocks = _page(both.shell)._plan.blocks
+    assert sorted(block.size or 0 for block in blocks) == [
+        100 * GIB,
+        300 * GIB,
+        600 * GIB,
+    ]
+
+
+def test_a_folder_shared_between_instances_keeps_the_move_hint() -> None:
+    both = _two_disks()
+
+    _mapped(both)
+
+    assert _labels(both)[0] == "films · home"
+    assert "↑↓←→ Move" in screen(both.shell)
+
+
+def test_the_space_of_all_together_says_what_it_cannot_know() -> None:
+    both = _two_disks()
+    _mapped(both)
+
+    assert "disks" in screen(both.shell)
+    assert _figure(both.shell, "Free now") == "1.8 TiB"
+    assert _figure(both.shell, "Deleting frees") == "unknown"
+
+    _lose(both, "attic")
+    both.press()
+
+    assert _figure(both.shell, "Free now") == "≥ 931.3 GiB"
+
+
+def test_a_disk_of_unknown_free_space_is_not_counted_as_full() -> None:
+    both = _two_disks(free_space=-1)
+
+    _mapped(both)
+
+    assert _figure(both.shell, "Free now") == "≥ 931.3 GiB"
+
+
+def test_a_selection_in_space_stays_with_its_instance() -> None:
+    both = _two_disks()
+    _mapped(both)
+    home, attic = both.controllers["home"], both.controllers["attic"]
+    shared = {f"{1:040x}"}
+
+    both.press("space")
+    assert (home.state.selected_hashes, attic.state.selected_hashes) == (
+        shared,
+        set(),
+    )
+    said = both.press("tab", "tab", "space")
+    assert attic.state.selected_hashes == shared
+    assert "2 torrents selected" in said
+
+    said = both.press("a")
+    assert "Choose one instance with o first" in said
+    assert both.shell.stage.window is None
+    assert not any(both.writes().values())
+
+    both.press("escape")
+    assert not home.state.selected_hashes and not attic.state.selected_hashes
+
+
+def test_a_dead_tracker_on_one_instance_marks_only_its_torrent() -> None:
+    both = _two_disks()
+    both.clients["attic"].trackers_by_hash[f"{1:040x}"] = [
+        {"url": "https://dead.example/announce", "status": 4, "msg": ""}
+    ]
+    for controller in both.controllers.values():
+        controller.apply_trackers(controller.collect_trackers())
+
+    home = _mapped(both)
+    attic = both.press("tab", "tab")
+
+    assert "Its trackers do not answer." not in home
+    assert "Its trackers do not answer." in attic
+    assert "× Failing 300.0 GiB" in screen(both.shell, 160, 45)
+
+
+def test_a_torrent_of_the_map_opens_on_its_own_instance() -> None:
+    both = _two_disks()
+    _mapped(both)
+
+    both.press("tab", "tab", "enter")
+
+    assert both.torrents._listing.current == f"{1:040x}\0attic"
+
+
+def test_the_space_of_an_instance_not_read_yet_is_a_minimum() -> None:
+    both = _two_disks()
+
+    said = _mapped(both, "home")
+
+    assert "≥ 700.0 GiB" in said.split("\n")[3]
+    said = _mapped(_two_disks(torrents=[]), "attic")
+    assert "Reading the library" in said
+    assert "No torrent yet" not in said
+
+
+def test_a_hostile_instance_name_is_told_apart_in_the_space() -> None:
+    both = _Together(
+        **{
+            _HOSTILE: library_client(torrents=[_held(1, 2, category="a")]),
+            "home": library_client(torrents=[_held(2, 1, category="a")]),
+        }
+    )
+
+    said = _mapped(both)
+
+    assert "\x1b" not in said and "\u202e" not in said
+    assert _labels(both)[1] == "a · home"
 
 
 def test_every_size_draws_together() -> None:
