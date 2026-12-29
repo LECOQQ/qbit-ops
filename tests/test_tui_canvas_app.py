@@ -978,6 +978,47 @@ def test_the_first_defect_is_the_one_reported(
     assert "ValueError" not in result.output
 
 
+def test_a_second_defect_does_not_replace_the_first(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handled: list[str] = []
+
+    async def fail_twice(pilot: Pilot[Any]) -> None:
+        for defect in (RuntimeError("first"), ValueError("second")):
+            # Textual's trace wants an exception being handled.
+            try:
+                raise defect
+            except Exception as error:
+                pilot.app._handle_exception(error)
+            handled.append(str(defect))
+
+    result = _run_the_preview(monkeypatch, library_client(), fail_twice)
+
+    assert handled == ["first", "second"]
+    assert result.exit_code == ExitCode.INTERNAL, result.output
+    assert "Internal error: RuntimeError" in result.output.splitlines()[-2]
+    assert "ValueError" not in result.output
+
+
+def test_a_defect_still_has_the_history_written(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    close = CanvasApp.close_history
+    closed: list[bool] = []
+
+    def watched(app: CanvasApp) -> None:
+        closed.append(True)
+        close(app)
+
+    monkeypatch.setattr(CanvasApp, "close_history", watched)
+    monkeypatch.setattr(Shell, "draw", _boom)
+
+    result = _run_the_preview(monkeypatch, library_client())
+
+    assert result.exit_code == ExitCode.INTERNAL, result.output
+    assert closed == [True]
+
+
 def test_a_defect_behind_a_read_leaves_the_preview_and_says_nothing(
     own_state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
