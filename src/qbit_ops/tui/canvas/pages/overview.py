@@ -12,7 +12,7 @@ from typing import NamedTuple
 from qbit_core.features.peers import PeerTraffic
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_ops import __version__
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.atlas import load_atlas
 from qbit_ops.tui.canvas.camera import Camera
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
@@ -28,6 +28,7 @@ from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.globe import STEP, Sphere
 from qbit_ops.tui.canvas.limits import switch_limits
+from qbit_ops.tui.canvas.pages import overview_small
 from qbit_ops.tui.canvas.pages.overview_data import (
     ATTENTION_SHOWN,
     FOUND_BY,
@@ -130,7 +131,11 @@ class OverviewPage(Page):
         self._world = load_atlas()
         self._camera = Camera(self._world, calm=stage.calm)
         self._flow = Flow(calm=stage.calm)
-        self._layout = _Layout.of(120, 36)
+        self._size = (narrow.FULL_WIDTH, narrow.FULL_HEIGHT)
+        self._small = False
+        #: Where a small window lists the countries, when it has room.
+        self._place: narrow.Countries | None = None
+        self._layout = _Layout.of(*self._size)
         self._sphere = self._layout.sphere()
         self._age = 0.0
         self._told_at: float | None = None
@@ -289,9 +294,7 @@ class OverviewPage(Page):
     # -- the image -----------------------------------------------------------
 
     def draw(self, frame: Frame) -> list[Zone]:
-        layout = _Layout.of(frame.width, frame.height)
-        if layout != self._layout:
-            self._layout, self._sphere = layout, layout.sphere()
+        self._fit(frame.width, frame.height)
         age = 60.0 if self.stage.calm else self._age
         camera = self._camera
         self._sphere.draw(
@@ -305,6 +308,8 @@ class OverviewPage(Page):
         version = __version__
         frame.write_right(30, 6, version, frame.palette.faint)
         frame.appear(30 - len(version), 6, len(version), 1, (age - 1.2) / _FADE)
+        if self._small:
+            return self._draw_small(frame)
         self._draw_rates(frame)
         self._draw_countries(frame)
         if self._camera.country:
@@ -344,17 +349,17 @@ class OverviewPage(Page):
             floor=_QUIET_RATE,
         )
 
+    def _listed_flows(self) -> list[CountryFlow]:
+        countries = self._flow.countries
+        return [countries[code] for code in self._order if code in countries]
+
     def _draw_countries(self, frame: Frame) -> None:
         layout, palette = self._layout, frame.palette
         top, end = layout.countries_top, 2 + layout.left
         if not self.stage.peers_by_country:
             frame.write(2, top, "Countries are off", palette.faint)
             return
-        flows = [
-            self._flow.countries[code]
-            for code in self._order
-            if code in self._flow.countries
-        ]
+        flows = self._listed_flows()
         traffic = self._traffic()
         if traffic is None:
             found = together.members(self.stage)
@@ -420,6 +425,8 @@ class OverviewPage(Page):
             partial(self._open_torrent, one.torrent_hash)
             for one in data.arrivals
         ]
+        if self._small:
+            return self._small_entries(needs, arriving)
         for section, top, presses in (
             ("Needs you", _NEEDS, needs),
             ("Arriving", _ARRIVING, arriving),
@@ -449,7 +456,8 @@ class OverviewPage(Page):
         """The entry under the cursor, which is a line of the screen: what
         was there may be gone, and the nearest one takes its place."""
         line = self._line
-        if line is None:
+        # A small window before the first reading may list nothing.
+        if line is None or not entries:
             return None
         return min(
             range(len(entries)), key=lambda k: abs(entries[k].top - line)
@@ -517,11 +525,14 @@ class OverviewPage(Page):
     def _to_free(self, attention: Attention) -> str | None:
         """What deleting the unregistered with their files would free,
         judged on each instance, `None` while nothing read says it."""
+        said = self._freed(attention)
+        return None if said is None else f"{said} to free"
+
+    def _freed(self, attention: Attention) -> str | None:
         report = self._sizing.report(self._lost)[0]
         if report is None:
             return None
-        said = freed_words(report, at_least=attention.partial)
-        return None if said is None else f"{said} to free"
+        return freed_words(report, at_least=attention.partial)
 
     def _draw_arrivals(
         self, frame: Frame, x: int, top: int, here: int | None
@@ -637,13 +648,7 @@ class OverviewPage(Page):
         ][:4]
         if moving:
             frame.write(x, 9, "Moving Now", palette.faint)
-        wanted = {one.torrent_hash for one in moving}
-        names = {
-            named: torrent.name
-            for member in together.members(self.stage)
-            for torrent in member.controller.library
-            if (named := together.key(member.name, torrent.hash)) in wanted
-        }
+        names = self._names_of({one.torrent_hash for one in moving})
         for line, one in enumerate(moving, start=11):
             sends = one.upload_rate >= one.download_rate
             ramp = palette.upload if sends else palette.download
@@ -684,6 +689,180 @@ class OverviewPage(Page):
             bar(frame, x + 16, line, width, count / total, ramp)
             frame.write_right(end, line, str(count), palette.text)
 
+    def _names_of(self, wanted: set[str]) -> dict[str, str]:
+        """The names of these torrents, by their `together.key`."""
+        return {
+            named: torrent.name
+            for member in together.members(self.stage)
+            for torrent in member.controller.library
+            if (named := together.key(member.name, torrent.hash)) in wanted
+        }
+
+    # -- the small window --------------------------------------------------
+
+    def _fit(self, width: int, height: int) -> None:
+        """Lay the page out for a window of this size. The cursor stays on
+        the same line of the same section."""
+        if (width, height) == self._size:
+            return
+        spot = self._spot()
+        self._size = (width, height)
+        self._layout = _Layout.of(width, height)
+        self._small = narrow.small(width, height)
+        if self._small:
+            globe = narrow.overview_globe(width, height)
+            self._place = globe.countries
+            self._sphere = Sphere(
+                globe.radius, globe.centre_x, globe.centre_y, self._world
+            )
+        else:
+            self._sphere = self._layout.sphere()
+        if spot:
+            self._line = self._top_of(*spot)
+
+    def _spot(self) -> tuple[str, int] | None:
+        """The section under the cursor, and which of its lines."""
+        entries = self._entries()
+        cursor = self._cursor(entries)
+        if cursor is None:
+            return None
+        here = entries[cursor]
+        same = [one for one in entries if one.section == here.section]
+        return here.section, same.index(here)
+
+    def _top_of(self, section: str, rank: int) -> int | None:
+        """The row of that line, or of the last thing shown without it."""
+        entries = self._entries()
+        same = [one.top for one in entries if one.section == section]
+        if same:
+            return same[min(rank, len(same) - 1)]
+        return entries[-1].top if entries else None
+
+    def _sections(self) -> list[tuple[str, int, int]]:
+        data = self._data
+        return narrow.overview_sections(
+            self._size[1],
+            len(data.attention),
+            len(data.arrivals),
+            len(data.disks),
+        )
+
+    def _small_entries(
+        self,
+        needs: Sequence[Callable[[], object]],
+        arriving: Sequence[Callable[[], object]],
+    ) -> list[_Entry]:
+        found = []
+        for section, top, lines in self._sections():
+            if section in ("Needs you", "Arriving"):
+                presses = needs if section == "Needs you" else arriving
+                found += [
+                    _Entry(section, y, 1, press)
+                    for y, press in enumerate(presses, start=top + 1)
+                ]
+            elif section == "Library":
+                press = self._open_statistics
+                found.append(_Entry(section, top, lines + 1, press))
+            else:
+                space = partial(self.stage.go_to, "Space")
+                found.append(_Entry(section, top, lines + 1, space))
+        return found
+
+    def _draw_small(self, frame: Frame) -> list[Zone]:
+        rates = self._rates()
+        if any(rates):
+            now = next(filter(None, reversed(rates[-_RATES_HOLD:])), None)
+            limited = self._data.limited
+            overview_small.draw_rates(frame, rates, now, limited, _QUIET_RATE)
+        self._draw_small_countries(frame)
+        if self._camera.country:
+            self._draw_small_country(frame, self._camera.country)
+            return []
+        return self._draw_sections(frame)
+
+    def _draw_small_countries(self, frame: Frame) -> None:
+        palette, place = frame.palette, self._place
+        flows = self._listed_flows()
+        said = ""
+        if not self.stage.peers_by_country:
+            said = "Countries are off"
+        elif (traffic := self._traffic()) is None:
+            found = together.members(self.stage)
+            if any(each.state.peers_unread for each in found):
+                said = "Peers could not be read"
+        elif not flows:
+            unplaced = traffic.unplaced_peers
+            said = "No peer connected"
+            if unplaced:
+                said = f"{plural(unplaced, 'peer')} from no known country"
+        elif place:
+            chosen, name_of = self._camera.country, self._world.name
+            overview_small.draw_countries(
+                frame, place, flows, chosen, name_of, _QUIET_RATE
+            )
+        elif not self._camera.country:
+            peers = sum(flow.peers for flow in flows)
+            overview_small.draw_counts(frame, len(flows), peers)
+        if said:
+            overview_small.draw_said(frame, place, said, palette.faint)
+
+    def _draw_small_country(self, frame: Frame, code: str) -> None:
+        flow = self._flow.countries[code]
+        traffic = self._traffic()
+        read = {one.code: one for one in traffic.countries} if traffic else {}
+        country = read.get(code)
+        torrents = country.torrents if country else ()
+        moving = [
+            one for one in torrents if one.upload_rate + one.download_rate
+        ]
+        names = self._names_of({one.torrent_hash for one in moving})
+        overview_small.draw_country(
+            frame,
+            self._world.name(code),
+            flow,
+            len(torrents),
+            [
+                (
+                    spelled(names.get(one.torrent_hash, "unknown")),
+                    max(one.upload_rate, one.download_rate),
+                    one.upload_rate >= one.download_rate,
+                )
+                for one in moving
+            ],
+        )
+        part = 1.0 if self.stage.calm else (self._age - self._chosen_at) / 0.35
+        width = narrow.OVERVIEW_COLUMN
+        frame.appear(2, 11, width - 2, frame.height - 14, part)
+
+    def _draw_sections(self, frame: Frame) -> list[Zone]:
+        told = self._told_at
+        if told is None:
+            return []
+        entries = self._entries()
+        cursor = self._cursor(entries)
+        here = None if cursor is None else entries[cursor].top
+        width = narrow.OVERVIEW_COLUMN
+        for number, section in enumerate(self._sections()):
+            overview_small.draw_section(
+                frame, self._data, section, here, self._brief
+            )
+            _, top, lines = section
+            part = self._since(told, 0.3 * number)
+            frame.appear(2, top, width - 2, max(1, lines) + 1, part)
+        if here is not None:
+            frame.write(0, here, "▎")
+        return [
+            Zone(0, one.top, width + 2, one.top + one.lines, one.press)
+            for one in entries
+        ]
+
+    def _brief(self, attention: Attention) -> str:
+        """What stands beside a title of "Needs you" in a small window."""
+        if not attention.lost:
+            return attention.brief
+        said = self._freed(attention)
+        return "" if said in (None, "nothing") else str(said)
+
     # -- keys and pointer --------------------------------------------------
 
     def hints(self) -> Sequence[Hint | None]:
@@ -714,8 +893,8 @@ class OverviewPage(Page):
         elif key in ("tab", "shift+tab"):
             self._change_section(1 if key == "tab" else -1)
         elif key == "enter" and self._line is not None:
-            entries = self._entries()
-            entries[self._cursor(entries) or 0].press()
+            if entries := self._entries():
+                entries[self._cursor(entries) or 0].press()
         elif key == "enter" and (code := self._peers_of()):
             name = self._world.name(code)
             window = PeersWindow(self.stage, code, name, self._traffic)

@@ -257,7 +257,7 @@ async def test_the_image_follows_the_size_of_the_terminal() -> None:
     app = _app(library_client())
     async with app.run_test(size=SIZE) as pilot:
         await _until(pilot, lambda: "United States" in _screen(app))
-        await pilot.resize_terminal(80, 24)
+        await pilot.resize_terminal(70, 24)
         await _until(pilot, lambda: "80 x 24" in _screen(app))
         await pilot.resize_terminal(150, 44)
         await _until(pilot, lambda: "United States" in _screen(app))

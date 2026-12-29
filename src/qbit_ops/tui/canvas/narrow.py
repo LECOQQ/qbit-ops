@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import NamedTuple
 
 #: From this size up nothing is tightened.
@@ -9,7 +10,7 @@ FULL_WIDTH, FULL_HEIGHT = 120, 36
 #: Below this one nothing is drawn but the size needed.
 MIN_WIDTH, MIN_HEIGHT = 80, 24
 #: The pages laid out below the full size, by their title.
-READY = frozenset({"Trackers", "Space", "History"})
+READY = frozenset({"Overview", "Trackers", "Space", "History"})
 #: Below this height the blank rows and the boxes at the foot of a page go.
 _SHORT = 34
 #: Below this width the footer says less.
@@ -96,6 +97,74 @@ def tracker_columns(width: int) -> TrackerColumns:
 def tracker_rows(height: int, count: int) -> int:
     """The lines of the small list of Trackers, out of `count` trackers."""
     return max(3, min(count, height - 15))
+
+
+#: Cells of the column at the left of the small Overview, its margin apart.
+OVERVIEW_COLUMN = 36
+#: The row of its first section.
+_OVERVIEW_TOP = 11
+
+
+class Countries(NamedTuple):
+    """Where the small Overview lists the countries, and how many fit."""
+
+    x: int
+    y: int
+    width: int
+    count: int
+
+
+class SmallGlobe(NamedTuple):
+    """The radius and centre of the globe in dots, and the room it leaves
+    for the countries, `None` when there is none."""
+
+    radius: float
+    centre_x: float
+    centre_y: float
+    countries: Countries | None
+
+
+def overview_globe(width: int, height: int) -> SmallGlobe:
+    free, high = width - OVERVIEW_COLUMN - 6, height - 5
+    radius = min(free - 0.5, 2 * high - 1.5, 112)
+    beside = free - radius >= 30
+    under = high - radius / 2 >= 9
+    rows = math.ceil(radius / 2) + 1 if under and not beside else high
+    countries = None
+    if beside:
+        countries = Countries(width - 28, 3, 26, height - 9)
+    elif under:
+        listed = min(free - 4, 30)
+        x = OVERVIEW_COLUMN + 6
+        countries = Countries(x, rows + 3, listed, height - 9 - rows)
+    centre_x = 2 * (OVERVIEW_COLUMN + 4) + free - 30 * beside
+    return SmallGlobe(radius, centre_x, 8 + 2 * rows, countries)
+
+
+def overview_sections(
+    height: int, needs: int, arriving: int, disks: int
+) -> list[tuple[str, int, int]]:
+    """The sections of the left column of the small Overview that fit: the
+    name, the row of the title and the lines under it. No line under
+    "Disks" says they stand beside the title."""
+    y, placed = _OVERVIEW_TOP, []
+    for name, lines in (
+        ("Needs you", needs),
+        ("Arriving", arriving),
+        ("Library", 4),
+        ("Disks", disks),
+    ):
+        # Too low for it: it is a key away, in the statistics.
+        if name == "Library" and height - 4 - y < 9:
+            continue
+        if name == "Disks":
+            if not disks or y > height - 4:
+                break
+            if y + lines > height - 4:
+                lines = 0
+        placed.append((name, y, lines))
+        y += max(1, lines) + 2
+    return placed
 
 
 class SpaceRows(NamedTuple):
