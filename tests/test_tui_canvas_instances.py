@@ -46,6 +46,7 @@ from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance, run_now
+from qbit_ops.tui.canvas.together import TOGETHER
 from qbit_ops.tui.canvas.windows import connection, instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
@@ -2139,6 +2140,50 @@ async def test_another_instance_keeps_the_view_and_the_search(
         await pilot.pause(0.4)
         assert "example-9.iso" not in _screen(app)
         assert "nas ▾" in _screen(app)
+
+
+async def test_the_launched_app_reads_every_instance_all_together(
+    listed: None,
+) -> None:
+    home, nas = library_client(), _other_library()
+    app = _app(home, nas, refresh_interval=0.05)
+
+    def peers_read() -> int:
+        return sum(name == "sync_torrent_peers" for name, *_ in nas.calls)
+
+    def data_read() -> bool:
+        controller = app._controllers.get("nas")
+        return controller is not None and all(
+            reading.value is not None
+            for reading in (
+                controller.state.space,
+                controller.state.changes,
+                controller.state.free_space,
+                controller.state.trackers,
+                controller.state.history,
+            )
+        )
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        assert nas.sync_maindata_calls == 0
+        await pilot.press("o", "up", "enter")
+        assert app.instance == TOGETHER
+
+        # The silent third instance holds nothing back.
+        await _until(pilot, data_read)
+        await _until(pilot, lambda: peers_read() > 0)
+        await pilot.press("2")
+        await _until(pilot, lambda: "example-8.iso" in _screen(app))
+        assert "example-1.iso" in _screen(app)
+
+        # One instance again: the others are left alone.
+        await pilot.press("o", "down", "enter")
+        assert app.instance == "home"
+        await pilot.pause(0.3)
+        read, at = nas.sync_maindata_calls, home.sync_maindata_calls
+        await _until(pilot, lambda: home.sync_maindata_calls > at + 3)
+        assert nas.sync_maindata_calls == read
 
 
 async def test_an_addition_goes_to_the_instance_on_screen(

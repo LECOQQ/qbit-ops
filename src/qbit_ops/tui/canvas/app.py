@@ -46,6 +46,7 @@ from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import MOVING, Instance
+from qbit_ops.tui.canvas.together import ALL_TOGETHER, TOGETHER
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.data import (
     CHANGES_SECONDS,
@@ -272,11 +273,15 @@ class CanvasApp(SafeTraceApp):
         writing.join(seconds)
 
     def show_instance(self, name: str) -> None:
-        """Show another configured instance, on its own connection; what
-        each one read stays with it."""
+        """Show another configured instance, on its own connection, or
+        `TOGETHER` for all of them; what each one read stays with it."""
         if name == self.instance:
             return
-        self.instance, self.controller = name, self._member(name)
+        self.instance = name
+        # All together, the connection of the one left still holds what is
+        # no instance's own, such as the settings of the tool.
+        if name != TOGETHER:
+            self.controller = self._member(name)
         # What its window has not started must not be, once out of sight,
         # and what it was only trying is put back.
         if window := self.shell.stage.window:
@@ -362,6 +367,9 @@ class CanvasApp(SafeTraceApp):
                     each.name == self.instance,
                 )
             )
+        if len(rows) > 1:
+            everyone = Instance(TOGETHER, "", None, self.instance == TOGETHER)
+            rows.insert(0, everyone)
         return rows
 
     def _look(self) -> None:
@@ -369,17 +377,24 @@ class CanvasApp(SafeTraceApp):
         self._refresh_library()
 
     def _watched(self) -> tuple[TuiController, ...]:
-        """The instance on screen, and every other one while a window shows
-        them all."""
+        """The connections of what is on screen, and every other one while a
+        window shows them all."""
         window = self.shell.stage.window
-        if window is None or not window.watches_instances:
-            return (self.controller,)
+        everyone = self.instance == TOGETHER
+        shown = () if everyone else (self.controller,)
+        if not everyone and (window is None or not window.watches_instances):
+            return shown
         others = (
             self._member(each.name)
             for each in self.instances.value or ()
             if each.name != self.instance
         )
-        return (self.controller, *others)
+        return (*shown, *others)
+
+    def _shows(self, controller: TuiController) -> bool:
+        """Whether the page on screen shows what `controller` reads. Asked
+        from threads too: it makes no connection."""
+        return self.instance == TOGETHER or controller is self.controller
 
     def _replace_shell(self) -> None:
         self.shell.page.gone()
@@ -548,6 +563,8 @@ class CanvasApp(SafeTraceApp):
         ):
             return False
         asked, name = self.shell.stage, self.instance or "default"
+        if self.instance == TOGETHER:
+            name = ALL_TOGETHER
 
         def settle(result: Any, error: Exception | None) -> None:
             before = asked.notice
@@ -652,7 +669,7 @@ class CanvasApp(SafeTraceApp):
         self._record(controller, result)
         self._peers_owed.add(controller)
         self._read_peers()
-        self._read_data()
+        self._read_data(controller)
 
     def _record(
         self, controller: TuiController, result: TuiRefreshResult | None
@@ -680,20 +697,21 @@ class CanvasApp(SafeTraceApp):
         before = controller.state.history_write
         controller.apply_recorded(result)
         said = _HISTORY_NOT_WRITTEN.get(result[0])
-        if said and result[0] != before and controller is self.controller:
+        if said and result[0] != before and self._shows(controller):
             self.shell.stage.warn(said)
 
-    def _read_data(self) -> None:
-        """Start what is due of the data beside the library."""
-        controller = self.controller
+    def _read_data(self, controller: TuiController) -> None:
+        """Start what is due of the data beside the library of an instance
+        on screen."""
         if (
-            controller.state.connection is not ConnectionState.CONNECTED
+            not self._shows(controller)
+            or controller.state.connection is not ConnectionState.CONNECTED
             or not controller.may_read_data()
         ):
             return
 
         def wanted() -> bool:
-            return not self._leaving and controller is self.controller
+            return not self._leaving and self._shows(controller)
 
         now = self._clock()
         if controller.trackers_owed:
@@ -839,28 +857,31 @@ class CanvasApp(SafeTraceApp):
         controller.apply_estimate(estimate)
 
     def _read_peers(self) -> None:
-        """Once per refresh, and only if the page on screen shows them."""
-        controller = self.controller
+        """Once per refresh of each instance, and only if the page on screen
+        shows them."""
         if (
-            controller not in self._peers_owed
-            or not self.shell.page.shows_peers
+            not self.shell.page.shows_peers
             or not self.shell.stage.peers_by_country
         ):
             return
 
-        def wanted() -> bool:
+        def wanted(controller: TuiController) -> bool:
             return (
                 not self._leaving
-                and controller is self.controller
+                and self._shows(controller)
                 and self.shell.stage.peers_by_country
             )
 
-        if self._start(
-            "peers",
-            partial(controller.collect_peer_traffic, wanted),
-            controller,
-        ):
-            self._peers_owed.discard(controller)
+        for controller in tuple(self._peers_owed):
+            if self._shows(controller) and self._start(
+                "peers",
+                partial(
+                    controller.collect_peer_traffic,
+                    partial(wanted, controller),
+                ),
+                controller,
+            ):
+                self._peers_owed.discard(controller)
 
     def _apply_peers(
         self,
@@ -882,11 +903,11 @@ class CanvasApp(SafeTraceApp):
         for controller in self._watched():
             if controller.state.connection is not ConnectionState.CONNECTED:
                 continue
-            if controller is self.controller:
+            if self._shows(controller):
                 # Back on a page that shows them, the peers are read without
                 # waiting for the next refresh.
                 self._read_peers()
-                self._read_data()
+                self._read_data(controller)
             self._sample(controller)
 
     def _sample(self, controller: TuiController) -> None:
