@@ -19,7 +19,7 @@ from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
 TOGETHER = ""
 ALL_TOGETHER = "All Together"
 #: The tabs which show every instance at once.
-_TOGETHER_PAGES = ("Overview", "Torrents", "History")
+_TOGETHER_PAGES = ("Overview", "Torrents", "Space", "History")
 
 
 class Member(NamedTuple):
@@ -41,6 +41,12 @@ def key(instance: str, torrent_hash: str) -> str:
     """What a torrent is called among all those on screen. A hash holds no
     NUL, so no two of (instance, hash) share a key."""
     return f"{torrent_hash}\0{instance}" if instance else torrent_hash
+
+
+def split(name: str) -> tuple[str, str]:
+    """The instance and the hash a `key` holds."""
+    torrent_hash, _, instance = name.partition("\0")
+    return instance, torrent_hash
 
 
 def shown(stage: Stage) -> bool:

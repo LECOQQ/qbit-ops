@@ -6,8 +6,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from datetime import datetime
+from operator import is_
 
 from qbit_core.features.space import SpaceUsage
+from qbit_core.shared.selection import format_category_label
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, across, mix
 from qbit_ops.tui.canvas.figures import counted, plural
@@ -23,19 +26,23 @@ from qbit_ops.tui.canvas.pages.space_data import (
     Folder,
     Kind,
     Library,
+    Listed,
     Plan,
     Tone,
     addition,
+    addition_together,
     card,
     filled,
     first_block,
     folders_of,
     kind_of,
     library_of,
+    library_together,
     measured,
     neighbour,
     plan,
     shared_starts,
+    space_together,
     telling_part,
     wrapped,
 )
@@ -61,7 +68,8 @@ _LARGE_BLOCK = 80
 #: From this rate a moving block takes its colour whole.
 _FULL_RATE = 9 * 1024**2
 
-_FolderKey = tuple[str | None, str]
+#: A folder's instance, save path and name.
+_FolderKey = tuple[str, str | None, str]
 
 
 class SpacePage(Page):
@@ -85,6 +93,11 @@ class SpacePage(Page):
         self._at: str | None = None
         self._size = (0, 0)
         self._usage: SpaceUsage | None = None
+        #: Whose space it is, and the readings it comes from.
+        self._of: tuple[str, ...] = ()
+        self._from: tuple[SpaceUsage | None, ...] = ()
+        #: One of several instances has no reading yet.
+        self._missing = False
         self._folders: list[Folder] = []
         self._plan = Plan((), ())
         self._laid: tuple[object, ...] = ()
@@ -106,17 +119,37 @@ class SpacePage(Page):
     def _number(self) -> int:
         """The place of the folder looked at among the tabs."""
         for number, folder in enumerate(self._folders, 1):
-            if (folder.path, folder.name) == self._view:
+            if (folder.instance, folder.path, folder.name) == self._view:
                 return number
         self._view = None
         return 0
 
+    def _read_usage(self) -> None:
+        """The space of the instances on screen, made one when several are."""
+        members = together.members(self.stage)
+        names = tuple(member.name for member in members)
+        read = tuple(member.state.space.value for member in members)
+        if names == self._of and all(map(is_, read, self._from)):
+            return
+        self._of, self._from = names, read
+        held = [
+            (name, usage)
+            for name, usage in zip(names, read, strict=True)
+            if usage is not None
+        ]
+        self._missing = bool(held) and len(held) < len(names)
+        if not held:
+            self._usage, self._folders = None, []
+        elif names == ("",):
+            self._usage = held[0][1]
+            self._folders = folders_of(self._usage)
+        else:
+            self._usage, self._folders = space_together(held)
+
     def _lay(self) -> None:
         """Bring the map and the cursor to what the state holds."""
-        usage = self.stage.state.space.value
-        if usage is not self._usage:
-            self._usage = usage
-            self._folders = [] if usage is None else folders_of(usage)
+        self._read_usage()
+        usage = self._usage
         width, height = self._size
         number = self._number()
         laid = (id(usage), width, height, self._view)
@@ -139,19 +172,33 @@ class SpacePage(Page):
         self._read_library()
 
     def _read_library(self) -> None:
-        usage, controller = self._usage, self.stage.controller
-        reading = self.stage.state.trackers.value
-        read = (id(usage), id(controller.library), id(reading))
+        usage = self._usage
+        sources = [
+            (
+                member.name,
+                member.controller.library,
+                member.state.trackers.value,
+            )
+            for member in together.members(self.stage)
+        ]
+        read = (id(usage), *(id(part) for _, *two in sources for part in two))
         if usage is None:
             self._library, self._read = None, ()
         elif read != self._read:
             self._read = read
-            self._library = library_of(
-                usage,
-                controller.library,
-                frozenset() if reading is None else reading.silent,
-                frozenset() if reading is None else reading.unregistered,
-            )
+            listed = [
+                Listed(
+                    name,
+                    torrents,
+                    frozenset() if reading is None else reading.silent,
+                    frozenset() if reading is None else reading.unregistered,
+                )
+                for name, torrents, reading in sources
+            ]
+            if self._of == ("",):
+                self._library = library_of(usage, *listed[0][1:])
+            else:
+                self._library = library_together(usage, listed)
 
     def _mark(self) -> None:
         """What each block shows, and what each sign of the legend sums."""
@@ -169,7 +216,12 @@ class SpacePage(Page):
                 snapshot = library.torrents.get(torrent.hash)
                 if snapshot is None:
                     continue
-                kind = kind_of(snapshot, library.silent, library.unregistered)
+                kind = kind_of(
+                    snapshot,
+                    library.silent,
+                    library.unregistered,
+                    torrent.hash,
+                )
                 kinds.append(kind)
                 if torrent.size is None:
                     short.add(kind)
@@ -200,11 +252,32 @@ class SpacePage(Page):
         ]
         self._unread = any(block.unread for block in self._plan.blocks)
 
+    def _selected(self) -> set[str]:
+        """The selection of every instance on screen, as the map names it."""
+        return {
+            together.key(member.name, torrent_hash)
+            for member in together.members(self.stage)
+            for torrent_hash in member.state.selected_hashes
+        }
+
+    def _offered(self) -> set[str]:
+        """What Torrents shows of every instance on screen."""
+        return {
+            together.key(member.name, torrent_hash)
+            for member in together.members(self.stage)
+            for torrent_hash in member.controller.visible_hashes()
+        }
+
     def wants_freed(self) -> tuple[str, ...]:
+        # What a delete frees is read for one instance only.
+        return () if together.shown(self.stage) else self._aimed_at()
+
+    def _aimed_at(self) -> tuple[str, ...]:
+        """The selection, else the torrents under the cursor."""
         if self._library is None:
             return ()
         here = self._here
-        selected = self.stage.state.selected_hashes
+        selected = self._selected()
         aimed = (self._read, here and here.hashes, frozenset(selected))
         if aimed != self._aimed:
             self._aimed = aimed
@@ -220,17 +293,18 @@ class SpacePage(Page):
     def draw(self, frame: Frame) -> list[Zone]:
         self._size = (frame.width, frame.height)
         self._lay()
-        reading = self.stage.state.space
         if self._usage is None:
-            if reading.failure is None:
+            failure = self._failure()
+            if failure is None:
                 frame.write(3, _TOP + 2, "Reading the library", self._faint())
             else:
                 x = frame.write(3, _TOP + 2, "!", frame.palette.warning)
-                why = clipped(visible(reading.failure), frame.width - x - 3)
+                why = clipped(visible(failure), frame.width - x - 3)
                 frame.write(x + 1, _TOP + 2, why)
             return []
         if not self._folders:
-            frame.write(3, _TOP + 2, "No torrent yet", frame.palette.soft)
+            empty = "Reading the library" if self._missing else "No torrent yet"
+            frame.write(3, _TOP + 2, empty, frame.palette.soft)
             return []
         self._mark()
         zones = self._draw_tabs(frame)
@@ -244,12 +318,22 @@ class SpacePage(Page):
     def _faint(self) -> Colour:
         return self.stage.palette.faint
 
+    def _failure(self) -> str | None:
+        """Why the space of the first instance which failed is not read."""
+        for member in together.members(self.stage):
+            said = member.state.space.failure
+            if said is not None:
+                return f"{member.name}: {said}" if member.name else said
+        return None
+
     def _draw_tabs(self, frame: Frame) -> list[Zone]:
         palette, usage = frame.palette, self._usage
         assert usage is not None
         for column in range(frame.width):
             frame.put(column, 4, "─", palette.rule)
+        # An instance not read yet makes the whole a minimum.
         unknown = sum(folder.unknown for folder in self._folders)
+        unknown += self._missing
         tabs = [("Whole Disk", measured(usage.size, unknown))]
         tabs += [
             (folder.label, measured(folder.size, folder.unknown))
@@ -295,7 +379,7 @@ class SpacePage(Page):
     def _opener(self, number: int) -> Callable[[], None]:
         def open_folder() -> None:
             folder = self._folders[number - 1] if number else None
-            view = folder and (folder.path, folder.name)
+            view = folder and (folder.instance, folder.path, folder.name)
             if view != self._view:
                 self._view, self._here = view, None
 
@@ -327,11 +411,11 @@ class SpacePage(Page):
                 opener = self._opener(folder)
                 zones.append(Zone(x, y, x + width, y + 1, opener))
 
-        selected = self.stage.state.selected_hashes
+        selected = self._selected()
         named = self._named()
         shared = shared_starts(list(named.values()))
         said_here = False
-        offered = self.stage.controller.visible_hashes() if selected else set()
+        offered = self._offered() if selected else set()
         for number, block in enumerate(self._plan.blocks):
             moi = block is here
             # A torrent Torrents hides is never selected: the others count.
@@ -537,11 +621,12 @@ class SpacePage(Page):
 
     def _cards(self) -> tuple[Card, Addition] | None:
         library, here = self._library, self._here
-        target = self.wants_freed()
+        target = self._aimed_at()
         if library is None or here is None or not target:
             return None
         state = self.stage.state
-        freed = state.freed.current
+        grouped = together.shown(self.stage)
+        freed = None if grouped else state.freed.current
         report = None
         if freed is not None and freed[0] == target:
             report = freed[1]
@@ -550,7 +635,7 @@ class SpacePage(Page):
             folder = self._folders[number - 1].label
         else:
             folder = self._plan.titles[here.zone].text
-        selected = any(h in library.listed for h in state.selected_hashes)
+        selected = any(h in library.listed for h in self._selected())
         what = card(
             target,
             library,
@@ -559,6 +644,17 @@ class SpacePage(Page):
             report=report,
             now=datetime.now().astimezone(),
         )
+        if grouped:
+            # The disk of each which answers: a silent one's figure is old.
+            disks = [
+                (
+                    member.state.instance_stats.free_space_bytes
+                    if member.answering and member.state.instance_stats
+                    else None
+                )
+                for member in together.members(self.stage)
+            ]
+            return what, addition_together(disks)
         # A reading that failed since says nothing of now: none is known.
         read = state.free_space
         free = () if read.failure is not None else read.value
@@ -658,22 +754,32 @@ class SpacePage(Page):
     # -- keys ------------------------------------------------------------------
 
     def reset(self) -> None:
-        self.stage.controller.clear_selection()
+        self._clear_selection()
         self._view = self._at = self._here = None
         # Laid out again, even when the view does not change.
         self._laid = ()
         self._lay()
 
+    def _clear_selection(self) -> None:
+        for member in together.members(self.stage):
+            member.controller.clear_selection()
+
     def hints(self) -> Sequence[Hint | None]:
         here = self._here
+        grouped = together.shown(self.stage)
         if here is None:
-            return (Hint("+", "Add"), None, Hint("?", "Help"))
+            add = Hint("+", "Add", off=grouped)
+            return (add, None, Hint("?", "Help"))
         opens = "Torrents"
         number = self._here_folder()
         if number is not None:
-            label = self._folders[number - 1].label
+            folder = self._folders[number - 1]
+            label = folder.label
+            if grouped:
+                # Named by its instance too, the folder pushes hints out.
+                label = visible(format_category_label(folder.name))
             opens = f"Open {clipped(label, 12)}"
-        back = self._view is not None or bool(self.stage.state.selected_hashes)
+        back = self._view is not None or bool(self._selected())
         return (
             Hint("↑↓←→", "Move"),
             Hint(BOTH_TABS, "Folder"),
@@ -681,7 +787,7 @@ class SpacePage(Page):
             *([Hint("esc", "Back")] if back else ()),
             None,
             Hint("space", "Select"),
-            Hint("a", "Actions"),
+            Hint("a", "Actions", off=grouped),
             None,
             Hint("?", "Help"),
         )
@@ -690,8 +796,8 @@ class SpacePage(Page):
         self._lay()
         here = self._here
         if key == "escape":
-            if self.stage.state.selected_hashes:
-                self.stage.controller.clear_selection()
+            if self._selected():
+                self._clear_selection()
             else:
                 self._opener(0)()
         elif here is None:
@@ -717,6 +823,8 @@ class SpacePage(Page):
 
     def _open_actions(self, block: Block) -> None:
         """The menu on the selection, else on the torrents of `block`."""
+        if together.refused(self.stage):
+            return
         hashes = self.stage.state.selected_hashes or block.hashes
         library = self.stage.controller.library
         torrents = tuple(one for one in library if one.hash in hashes)
@@ -743,17 +851,25 @@ class SpacePage(Page):
     def _select(self, block: Block) -> None:
         """Toggle the torrents of a block. A selection never holds what the
         Torrents page hides: those are left out, and counted."""
-        controller = self.stage.controller
-        selected = self.stage.state.selected_hashes
-        visible_now = controller.visible_hashes()
+        selected = self._selected()
+        visible_now = self._offered()
         offered = block.hashes & visible_now
         if offered and offered <= selected:
             for one in offered:
-                controller.toggle_selection(one)
+                self._toggle(one)
             return
         for one in offered - selected:
-            controller.toggle_selection(one)
+            self._toggle(one)
         hidden = len(block.hashes - visible_now)
         if hidden:
             said = plural(hidden, "torrent")
             self.stage.warn(f"{said} hidden in Torrents, not selected")
+
+    def _toggle(self, name: str) -> None:
+        """Toggle a torrent in the selection of its instance."""
+        instance, torrent_hash = together.split(name)
+        owners = {
+            member.name: member.controller
+            for member in together.members(self.stage)
+        }
+        owners[instance].toggle_selection(torrent_hash)
