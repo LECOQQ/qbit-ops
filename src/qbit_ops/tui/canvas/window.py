@@ -25,26 +25,32 @@ class Arming:
 
     def __init__(self, stage: Stage, after: float) -> None:
         self._stage, self._after = stage, after
-        #: What is on screen, and since when.
+        #: What is on screen, and the time of the first image of it.
         self._seen: tuple[object, float] | None = None
+        #: Since when it counts: the image after that one, as an image
+        #: reaches the screen only once drawn.
+        self._since: float | None = None
         #: Whether all of the window fits on screen.
         self.whole = True
 
     def drawn(self, said: object) -> None:
         """`said` is on screen. None while there is nothing to confirm."""
+        now = self._stage.now
         if said is None or not self.whole:
             self.reset()
         elif self._seen is None or self._seen[0] != said:
-            self._seen = (said, self._stage.now)
+            self._seen, self._since = (said, now), None
+        elif self._since is None and now > self._seen[1]:
+            self._since = now
 
     def heard(self) -> None:
         """A key or a click arrived."""
-        if self._seen is not None and self.waiting:
-            self._seen = (self._seen[0], self._stage.now)
+        if self._since is not None and self.waiting:
+            self._since = self._stage.now
 
     def reset(self) -> None:
         """What comes next has to be read again."""
-        self._seen = None
+        self._seen = self._since = None
 
     def armed(self, said: object) -> bool:
         seen = self._seen
@@ -53,8 +59,10 @@ class Arming:
     @property
     def waiting(self) -> bool:
         """Whether the time to read what is on screen is not over."""
-        seen = self._seen
-        return seen is not None and self._stage.now - seen[1] < self._after
+        if self._seen is None:
+            return False
+        since = self._since
+        return since is None or self._stage.now - since < self._after
 
 
 class Window:
