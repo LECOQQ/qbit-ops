@@ -1476,6 +1476,17 @@ def test_an_opened_browser_is_thanked_for_a_moment(
     assert shell.stage.notice is None
 
 
+@pytest.mark.parametrize("say", ["tell", "warn"])
+def test_a_notice_stays_five_seconds(shell: Shell, say: str) -> None:
+    getattr(shell.stage, say)("Done.")
+
+    wait(shell, 4.5)
+    assert shell.stage.notice is not None
+
+    wait(shell, 1)
+    assert shell.stage.notice is None
+
+
 @pytest.mark.parametrize("window", [StarWindow, BugWindow])
 @pytest.mark.parametrize(("local", "opens"), [(True, False), (False, True)])
 def test_no_thanks_when_no_browser_opened(

@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 #: drifts, and while nothing does.
 MOVING, DRIFTING, STILL = 1 / 20, 1 / 10, 1.0
 
-_NOTICE_SECONDS = 6.0
+_NOTICE_SECONDS = 5.0
 
 #: What is said of a wait that ended without a word.
 NO_ANSWER = "no answer in time"
@@ -66,8 +66,6 @@ class Notice(NamedTuple):
     undo: str = ""
     #: The torrents it changed, by hash: their lines flash.
     changed: frozenset[str] = frozenset()
-    #: How long it stays on screen.
-    seconds: float = _NOTICE_SECONDS
 
 
 class Instance(NamedTuple):
@@ -155,15 +153,10 @@ class Stage:
         self._said = Notice(text, self.now, good=False)
 
     def tell(
-        self,
-        text: str,
-        undo: str = "",
-        changed: Iterable[str] = (),
-        seconds: float = _NOTICE_SECONDS,
+        self, text: str, undo: str = "", changed: Iterable[str] = ()
     ) -> None:
         """Say above the footer, for a moment, what was done."""
-        hashes = frozenset(changed)
-        self._said = Notice(text, self.now, True, undo, hashes, seconds)
+        self._said = Notice(text, self.now, True, undo, frozenset(changed))
 
     def relay(self, said: Notice, name: str) -> None:
         """Say what the instance `name` answered to what was sent to it
@@ -179,7 +172,7 @@ class Stage:
     @property
     def notice(self) -> Notice | None:
         said = self._said
-        shows = said.text and self.now - said.since < said.seconds
+        shows = said.text and self.now - said.since < _NOTICE_SECONDS
         return said if shows else None
 
     def show(self, window: Window) -> None:
