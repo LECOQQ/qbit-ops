@@ -7,7 +7,7 @@ from typing import Protocol
 
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.frame import Frame
-from qbit_ops.tui.canvas.pages.torrents_data import ORDERS, Order
+from qbit_ops.tui.canvas.pages.torrents_data import Order
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import Window, highlight
 
@@ -18,6 +18,9 @@ _FIRST = 7
 class Sortable(Protocol):
     order: Order
     reverse: bool
+
+    @property
+    def orders(self) -> tuple[Order, ...]: ...
 
     @property
     def followed(self) -> str | None: ...
@@ -46,7 +49,7 @@ class SortWindow(Window):
         rule = "─" * (width - 6)
         frame.write(x + 3, y + 1, rule, palette.line)
         frame.write(x + 3, y + 2 + _FIRST, rule, palette.line)
-        for number, order in enumerate(ORDERS):
+        for number, order in enumerate(self._page.orders):
             line = y + 2 + number + (number >= _FIRST)
             chosen = order is self._page.order
             end = x + width - 3
@@ -67,7 +70,7 @@ class SortWindow(Window):
                     lambda order=order: self._take(order),
                 )
             )
-        return y + 3 + len(ORDERS)
+        return y + 3 + len(self._page.orders)
 
     def _draw_ways(
         self, frame: Frame, end: int, line: int, order: Order
@@ -92,8 +95,9 @@ class SortWindow(Window):
     def press_key(self, key: str) -> bool:
         if key in ("up", "down", "tab", "shift+tab"):
             step = 1 if key in ("down", "tab") else -1
-            here = ORDERS.index(self._page.order)
-            self._page.sort_by(ORDERS[(here + step) % len(ORDERS)])
+            orders = self._page.orders
+            here = orders.index(self._page.order)
+            self._page.sort_by(orders[(here + step) % len(orders)])
         elif key in ("left", "right"):
             self._turn_around()
         elif key in ("enter", "s"):
