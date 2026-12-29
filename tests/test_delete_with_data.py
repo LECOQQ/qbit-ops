@@ -1303,7 +1303,7 @@ def test_an_instance_which_answers_no_list_is_asked_one_a_listing() -> None:
     assert asked == [A, B, C]
 
 
-def test_an_old_list_keeps_its_figure_once_another_stops_the_reads() -> None:
+def test_once_the_reads_stop_no_figure_outlives_the_time_it_is_kept() -> None:
     d = "d" * 40
     client = _client(
         [_loose(A, "/one"), _loose(B, "/one")]
@@ -1324,6 +1324,9 @@ def test_an_old_list_keeps_its_figure_once_another_stops_the_reads() -> None:
     estimate = _lent(client, kept, 240.0)
 
     assert estimate.freed == {A: None, B: None, C: 1000, d: 1000}
+
+    # Older than a list is kept, a figure is no longer given.
+    assert _lent(client, kept, 240.5).freed == dict.fromkeys((A, B, C, d))
 
 
 @pytest.mark.parametrize(
