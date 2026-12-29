@@ -301,19 +301,30 @@ def test_a_failed_send_says_so_and_is_never_sent_again_by_itself(
     assert window.change.failure
 
 
+@pytest.mark.parametrize(
+    ("entry", "confirm"), [("p", "enter"), ("d", "down enter")]
+)
 def test_a_preview_that_cannot_be_read_confirms_nothing(
-    shell: Shell, client: FakeQbitClient, monkeypatch: pytest.MonkeyPatch
+    shell: Shell,
+    client: FakeQbitClient,
+    monkeypatch: pytest.MonkeyPatch,
+    entry: str,
+    confirm: str,
 ) -> None:
     def refuse(**_: object) -> None:
         raise qbittorrentapi.APIConnectionError("down")
 
     monkeypatch.setattr(client, "torrents_info", refuse)
 
-    _keys(shell, "a", "p", "enter")
+    _keys(shell, "a", entry)
+    window = shell.stage.window
+    assert isinstance(window, ConfirmWindow | DeleteWindow)
+    assert window.change.unread
+    assert not window.change.ready
+    _keys(shell, *confirm.split())
 
-    assert _window(shell).change.unread
-    assert not _window(shell).change.ready
     assert _sent(client) == []
+    assert _deleted(client) == []
 
 
 def test_a_selection_the_view_hides_is_counted_and_acted_on(
@@ -1229,3 +1240,75 @@ def test_a_delete_of_many_and_hostile_names_stays_in_its_window(
     assert "\u202e" not in drawn
     assert "boom" in drawn
     assert "Cancel" in drawn.split("Delete Shared Files Too")[1]
+
+
+# -- what each window announces ----------------------------------------------
+
+_SPELLED = {
+    "↑↓": ("up", "down"),
+    "←→": ("left", "right"),
+    "tab/shift tab": ("tab", "shift+tab"),
+    "esc": ("escape",),
+    # Not a key: any character does it.
+    "type": ("7",),
+}
+# Without `q`, which quits from any window.
+_BATTERY = (
+    *"abcdefghijklmnoprstuvwxyz0123456789",
+    *("enter", "space", "escape", "backspace", "delete", "tab", "shift+tab"),
+    *("up", "down", "left", "right", "home", "end", "pageup", "pagedown"),
+    *("ctrl+a", "ctrl+d", "ctrl+r"),
+)
+
+
+def _image(shell: Shell) -> list[tuple[object, ...]]:
+    return [tuple(cell) for row in shell.draw(120, 36).rows for cell in row]
+
+
+def _in_window(keys: str) -> Shell:
+    if keys == "u":
+        shell, _ = _paused_then_moved()
+        shell.press_key("u")
+        _undoing(shell)
+        return shell
+    client = _files_client() if "d" in keys.split() else _labelled()
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, 2)
+    _keys(shell, *keys.split())
+    wait(shell, 1)
+    return shell
+
+
+@pytest.mark.parametrize(
+    "keys",
+    ["a", "a p", "a n", "a c", "a t", "a l", "a d", "a d down", "u"],
+)
+def test_a_window_announces_the_keys_that_act_and_no_other(keys: str) -> None:
+    shell = _in_window(keys)
+    window = shell.stage.window
+    assert window is not None
+    hints = [hint.key for hint in window.hints() if hint]
+    announced = {key for hint in hints for key in _SPELLED.get(hint, (hint,))}
+    # A menu writes the key of each entry beside it.
+    if isinstance(window, Menu):
+        announced |= {e.key for group in window.groups for e in group}
+    typed = "type" in hints
+    # A switch also takes the arrows, as every switch of the canvas does.
+    if keys == "a t":
+        announced |= {"left", "right"}
+
+    acting = set()
+    for key in (*_BATTERY, *sorted(announced)):
+        shell = _in_window(keys)
+        before = _image(shell)
+        shell.press_key(key)
+        if shell.finished or _image(shell) != before:
+            acting.add(key)
+
+    silent = {
+        key for key in acting - announced if not (typed and len(key) == 1)
+    }
+    assert silent == set()
+    dead = {key for hint in hints for key in _SPELLED.get(hint, (hint,))}
+    assert dead - acting == set()
