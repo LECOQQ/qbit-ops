@@ -202,7 +202,7 @@ def draw_detail(
             rows = rows[: max(0, bottom - line - 2)]
         draw_box(frame, x + 2, line, width - 4, len(rows), palette.line)
         for number, row in enumerate(rows, start=line + 1):
-            row.draw(frame, x + 4, number, width - 8)
+            row.draw(frame, x + 5, number, width - 10)
         line += len(rows) + 2
     for text in said[: max(0, bottom - line)]:
         frame.write(left, line, clipped(text, room), palette.faint)
