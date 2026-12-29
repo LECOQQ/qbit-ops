@@ -58,7 +58,7 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
 
     def _displayed(self) -> object:
         """Another choice under the cursor is read again too."""
-        shown = self.shown
+        shown = super()._displayed()
         return None if shown is None else (shown, self._asking.cursor)
 
     def send(self, choice: DeleteChoice) -> None:

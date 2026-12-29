@@ -204,8 +204,9 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
 
     def _displayed(self) -> object:
         """What the window shows as about to be sent: a new one is read
-        again before it can be."""
-        return self.shown
+        again before it can be. None while a send is under way, so that
+        the wait starts over if it gives up."""
+        return None if self.sending else self.shown
 
     def drawn(self) -> None:
         self._arming.drawn(self._displayed())

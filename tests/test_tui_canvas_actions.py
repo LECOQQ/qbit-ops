@@ -1837,6 +1837,47 @@ def _press(shell: Shell, way: str, button: str, verb: str) -> None:
     screen(shell)
 
 
+@pytest.mark.parametrize("way", ["enter", "button"])
+@pytest.mark.parametrize(
+    ("change", "button", "verb"),
+    [("pause", "Pause", "Pause"), _WAITED[2][:3]],
+)
+def test_after_a_send_given_up_the_wait_starts_over(
+    change: str,
+    button: str,
+    verb: str,
+    way: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shell, client = _about_to_confirm(change)
+    _read(shell)
+    shell.stage.run = later = Later()
+    _enter(shell)
+    # The send lasts longer than any delay, drawn all along.
+    _show(shell)
+    wait(shell, 2)
+    screen(shell)
+
+    def refuse(**asked: object) -> None:
+        raise qbittorrentapi.APIConnectionError("cut")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(client, "torrents_info", refuse)
+        later.go()
+    screen(shell)
+    _press(shell, way, button, verb)
+
+    assert later.pending == []
+    assert _mutations(client) == []
+
+    # Read again, it can be sent: a delete is chosen anew first.
+    if change == "delete":
+        shell.press_key("down")
+    _read(shell)
+    _press(shell, way, button, verb)
+    assert len(later.pending) == 1
+
+
 @pytest.mark.parametrize("way", ["enter", "button", "footer"])
 @pytest.mark.parametrize(("change", "button", "verb", "after"), _WAITED)
 def test_an_early_press_is_lost_and_starts_the_wait_over(
