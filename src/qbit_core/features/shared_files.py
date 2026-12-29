@@ -677,15 +677,15 @@ class _LentFileReads:
 
 
 #: Per torrent hash, what its file list was asked about, what it answered,
-#: `None` for an error, and when to ask again.
-FileLists = dict[str, tuple[object, list[Any] | None, float]]
+#: `None` for an error, when to ask again and when it was asked.
+FileLists = dict[str, tuple[object, list[Any] | None, float, float]]
 
 
 class _KeptFileReads:
     """The reads of `files`, each answer kept in `kept` and asked again once
     the content path or the total size of its torrent changed, or once the
     answer is `keep_for` old: a file renamed changes neither. Once `files`
-    stopped, an old answer stands."""
+    stopped, an answer stands until it is older than `keep_for`."""
 
     def __init__(
         self,
@@ -724,19 +724,19 @@ class _KeptFileReads:
                     self._keep(torrent_hash, asked, None)
                 raise
             held = self._keep(torrent_hash, asked, listed)
-        if held[1] is None:
+        if held[1] is None or self._now - held[3] > self._keep_for:
             raise LookupError(torrent_hash)
         return held[1]
 
     def _keep(
         self, torrent_hash: str, asked: object, listed: list[Any] | None
-    ) -> tuple[object, list[Any] | None, float]:
+    ) -> tuple[object, list[Any] | None, float, float]:
         # Lists read together age apart, over the second half of `keep_for`,
         # so that they are not all asked again at once.
         early = self._answers / (2 * MAX_FILE_LIST_READS)
         self._answers += 1
         due = self._now + self._keep_for * (1 - early)
-        held = self._kept[torrent_hash] = asked, listed, due
+        held = self._kept[torrent_hash] = asked, listed, due, self._now
         return held
 
 
