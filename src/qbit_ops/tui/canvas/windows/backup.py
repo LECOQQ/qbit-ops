@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
@@ -25,6 +26,7 @@ from qbit_ops.tui.canvas.pages.torrents_data import since
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Value, capped
+from qbit_ops.tui.canvas.windows import restore_small
 from qbit_ops.tui.state import (
     BackupRestoreResult,
     RestorePreview,
@@ -63,7 +65,8 @@ class _WarnedSheet(SheetWindow):
 
     def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
         end = super()._draw_notes(frame, x, y)
-        if end == y:
+        # A short window draws no button to stand off.
+        if end == y or narrow.short(frame.height):
             return end
         self._silent = self.note_lines - (end + 1 - y)
         return end + 1
@@ -347,6 +350,10 @@ class RestoreWindow(_WarnedSheet):
             *([self._kept] if kept else ()),
         )
         self.groups = ((self._from,), rows)
+        said = [Value(row.label, row.text) for row in rows]
+        pairs = restore_small.paired(frame, said, len(self.notes()))
+        if pairs:
+            self.groups = ((self._from, *pairs),)
         return super().body(frame, x, y, width)
 
     def notes(self) -> Sequence[Note]:
@@ -412,7 +419,7 @@ class RestoreWindow(_WarnedSheet):
         yield from preview.notes
 
     def _press_field(self, field: Field) -> None:
-        if not isinstance(field, _Fact):
+        if not isinstance(field, (_Fact, restore_small.Pair)):
             super()._press_field(field)
 
     def _foreign(self) -> bool:
