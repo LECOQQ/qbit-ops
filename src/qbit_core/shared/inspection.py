@@ -111,6 +111,9 @@ class Inspection:
     #: Matched torrents left out of `torrents`: the caller bounded the
     #: per-torrent lookups and the server embedded no tracker list.
     unread_torrents: int = 0
+    #: A tolerated lookup failed as every one left would, and none of
+    #: those was sent: they are counted in `lookup_failures`.
+    reading_stopped: bool = False
 
     @property
     def lookup_failures(self) -> int:
@@ -318,6 +321,7 @@ def _build_inspection(
         selection=selection,
         torrents=tuple(inspected),
         unread_torrents=unread,
+        reading_stopped=cut_off,
     )
 
 

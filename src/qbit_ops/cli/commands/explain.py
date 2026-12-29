@@ -10,6 +10,7 @@ from qbit_core.features.explain import (
     explain_tracker,
     explanation_exit_code,
 )
+from qbit_core.features.tracker_status import TrackerStatusReport
 from qbit_core.features.trackers import normalize_tracker_host
 from qbit_core.shared.selection import AmbiguousTorrentHashError
 from qbit_ops.cli import error_boundary, rendering
@@ -144,17 +145,20 @@ def explain_tracker_command(
         with rendering.transient_progress(
             "Scanning torrent trackers...", enabled=enabled
         ) as advance:
-            unread: list[tuple[int, int | None]] = []
+            partial: list[TrackerStatusReport] = []
             report = explain_tracker(
                 client,
                 tracker,
                 on_progress=advance,
-                on_unread=lambda *counts: unread.append(counts),
+                on_unread=partial.append,
             )
 
     # Said once the progress bar is gone, and on stderr in every format.
-    for count, limit in unread:
-        rendering.print_unread_torrents(count, limit)
+    for reading in partial:
+        if reading.unread_torrents:
+            rendering.print_unread_torrents(
+                reading.unread_torrents, reading.lookup_limit
+            )
 
     if report is None:
         normalized = normalize_tracker_host(tracker)

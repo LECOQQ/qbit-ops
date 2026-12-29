@@ -1140,23 +1140,28 @@ def explain_tracker(
     tracker: str,
     *,
     on_progress: Callable[[int, int], None] | None = None,
-    on_unread: Callable[[int, int | None], None] | None = None,
+    on_unread: Callable[[TrackerStatusReport], None] | None = None,
 ) -> ExplanationReport | None:
     """Explain one tracker's aggregate health using deterministic evidence.
 
     Reuses `qbit_core.features.tracker_status.collect_tracker_status`,
     restricted afterward to the requested identity -- never a second
-    collection pass, and under the same bound. `on_unread` is told how many
-    torrents that bound left unread, and the bound, even when nothing is
-    returned. Returns `None` when qBittorrent reported no observation for
-    the requested identity, deliberately distinct from
-    `trackers status --tracker`'s empty-selection-is-healthy convention.
+    collection pass, and under the same bound. Returns `None` when no
+    observation was read for the requested identity, deliberately distinct
+    from `trackers status --tracker`'s empty-selection-is-healthy
+    convention.
+
+    `on_unread` is handed the report when torrents were left unread, past
+    the bound, or could not be read, lookups never sent included, even when
+    nothing is returned: a `None` then does not say that no torrent
+    announces to the tracker.
     """
     filters = build_torrent_filter(trackers=(tracker,))
     report = collect_tracker_status(client, filters, on_progress=on_progress)
 
-    if report.unread_torrents and on_unread is not None:
-        on_unread(report.unread_torrents, report.lookup_limit)
+    partial = report.unread_torrents or report.collection_errors
+    if partial and on_unread is not None:
+        on_unread(report)
 
     if not report.trackers:
         return None

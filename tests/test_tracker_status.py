@@ -11,7 +11,7 @@ from qbittorrentapi import (
 )
 
 from qbit_core.errors import InvalidInputError, QbitAuthenticationError
-from qbit_core.features.explain import explain_torrent
+from qbit_core.features.explain import explain_torrent, explain_tracker
 from qbit_core.features.torrents import (
     build_torrent_filter,
     get_safe_tracker_details,
@@ -1210,6 +1210,13 @@ def _refused_login() -> Exception:
     return error
 
 
+def _failed_login() -> Exception:
+    """A renewal answered 500, as the client raises it, mark included."""
+    error = _gateway(500)
+    vars(error)["failed_login"] = True
+    return error
+
+
 @pytest.mark.parametrize(
     ("error", "stops"),
     [
@@ -1218,6 +1225,7 @@ def _refused_login() -> Exception:
         (_gateway(503), True),
         (_gateway(504), True),
         (_refused_login(), True),
+        (_failed_login(), True),
         (_gateway(500), False),
         (NotFound404Error("gone"), False),
         (Forbidden403Error("a session to renew"), False),
@@ -1246,3 +1254,24 @@ def test_a_lookup_no_one_answered_is_the_last_one_asked(
     assert report.collection_errors == (2 if stops else 1)
     assert report.unread_torrents == 1
     assert report.trackers[0].torrent_count == (1 if stops else 2)
+    assert report.reading_stopped is stops
+
+
+def test_a_library_caller_is_told_of_the_lookups_never_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`None` alone would read as a tracker nobody announces to."""
+    client = _four_torrents()
+
+    def fail(torrent_hash: str) -> list[dict[str, Any]]:
+        raise APIConnectionError("no answer")
+
+    monkeypatch.setattr(client, "torrents_trackers", fail)
+    told: list[Any] = []
+
+    explanation = explain_tracker(client, "late.example", on_unread=told.append)
+
+    assert explanation is None
+    assert [(r.collection_errors, r.reading_stopped) for r in told] == [
+        (4, True)
+    ]
