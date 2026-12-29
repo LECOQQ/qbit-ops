@@ -180,8 +180,11 @@ class Shell:
         self.stage.now = now
         for page in (*self.pages, *([self.welcome] if self.welcome else ())):
             page.advance(dt)
-        if self.stage.window is not None:
-            self.stage.window.advance()
+        window = self.stage.window
+        if window is not None:
+            window.advance()
+            if window.arming is not None:
+                window.arming.step()
         if not self._fits:
             self.stage.hold_notice()
         lost = self.stage.state.connection in LOST
