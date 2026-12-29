@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -48,7 +49,9 @@ class _Together:
         }
         self.controllers = {
             name: TuiController(
-                client_factory=lambda name=name: self.clients[name], host=HOST
+                client_factory=lambda name=name: self.clients[name],
+                host=HOST,
+                name=name,
             )
             for name in self.clients
         }
@@ -118,6 +121,21 @@ def _corner_warns(both: _Together) -> bool:
     first = frame.text().split("\n")[0]
     dot = first.rindex("●")
     return frame.rows[0][dot].ink == frame.palette.warning
+
+
+def test_nothing_to_undo_names_the_instance_it_speaks_of(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """What was restored on another instance is not in this one's journal."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    both = _Together()
+    both.current = "home"
+
+    both.press("u")
+
+    notice = both.shell.stage.notice
+    assert notice is not None
+    assert notice.text == "No change to undo on home."
 
 
 def test_the_overview_says_what_every_instance_sent_today() -> None:
