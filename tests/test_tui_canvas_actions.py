@@ -1194,6 +1194,51 @@ def test_shared_files_go_only_by_the_choice_that_names_them() -> None:
     assert _deleted(client) == [([_hash(2)], True)]
 
 
+def test_a_delete_of_shared_files_is_shown_again_when_more_would_break() -> (
+    None
+):
+    client = _files_client()
+    shell, window = _asked_to_delete(client, 2)
+    # One more torrent takes the same files: only who uses them changes.
+    client.torrents.append(_on_disk(5, "shared.iso"))
+
+    _keys(shell, "down", "down", "down", "enter")
+
+    assert _deleted(client) == []
+    assert window.change.failure
+
+
+def test_a_delete_left_while_its_record_is_written_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _files_client()
+    shell, _ = _asked_to_delete(client, 1)
+    shell.stage.run = later = Later()
+    _keys(shell, "down", "down", "enter")
+    write = changes_store.write_private_text
+
+    def written_then_left(*args: Any, **kwargs: Any) -> Any:
+        shell.press_key("escape")
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(changes_store, "write_private_text", written_then_left)
+    later.go()
+
+    assert shell.stage.window is None
+    assert _deleted(client) == []
+
+
+def test_a_delete_counts_the_torrents_the_view_hides() -> None:
+    client = _files_client()
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, 1, 2)
+
+    _keys(shell, "tab", "tab", "tab", "a", "d")  # Stopped: both are hidden
+
+    assert "2 of them not shown here." in screen(shell)
+
+
 def test_files_shared_by_two_deleted_torrents_are_counted_once() -> None:
     client = _files_client()
     _carried_out(
