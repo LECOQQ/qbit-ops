@@ -56,6 +56,7 @@ from tests.test_tui_canvas_trackers import (
 pytestmark = pytest.mark.tui
 
 SMALL = [(80, 24), (100, 30), (119, 35)]
+GIB = 2**30
 HOSTILE = "\x1b[2J\x1b]52;c;ZXZpbA==\x07\r\n\x9b31m\u202eevil"
 
 
@@ -1210,6 +1211,92 @@ def test_a_small_overview_lists_the_countries_when_it_has_room(
 
     assert "4 countries" in said
     assert ("United States" in said) is listed
+
+
+def _on_disks(*free: int) -> Shell:
+    """A small Overview with no line left for its disks, one per figure."""
+    paths = ["/data", "/ssd", "/cold"][: len(free)]
+    client = library_client(api_version="2.15.2")
+    client.torrents = [
+        *client.torrents,
+        *(
+            # Its files gone, a second need that takes the lines of the disks.
+            torrent(number, save_path=path, state="missingFiles")
+            for number, path in enumerate(paths[1:], start=10)
+        ),
+    ]
+    client.default_save_path = paths[0]
+    client.free_space_at = dict(zip(paths, free, strict=True))
+    shell = _overview((80, 24), client)
+    controller = shell.stage.controller
+    controller.apply_free_space(controller.collect_free_space())
+    wait(shell, 3)
+    return shell
+
+
+@pytest.mark.parametrize(
+    ("free", "said"),
+    [
+        ((2150 * GIB, 61 * GIB), "/data 2.1 TiB  /ssd 61 GiB"),
+        ((2150 * GIB, 3481 * GIB), "/data 2 TiB  /ssd 3 TiB"),
+        ((1000 * GIB, 1000 * GIB), "/data 1000 GiB  +1 more"),
+    ],
+    ids=["little to lose", "every decimal", "a disk too many"],
+)
+def test_the_disks_of_a_small_overview_lose_decimals_before_a_disk(
+    free: tuple[int, ...], said: str
+) -> None:
+    lines = screen(_on_disks(*free), 80, 24).split("\n")
+
+    disks = next(line for line in lines if line.startswith("  Disks"))
+    assert said in disks
+    assert ("more" in disks) is ("more" in said)
+
+
+def _four_needs(free: int, limited: bool = False) -> _Together:
+    """Two instances nobody can reach, a download stalled and one failed:
+    four lines of "Needs you" in All Together."""
+    instances = {
+        name: library_client(
+            connection_status="firewalled",
+            free_space=free,
+            alt_speed_limits=limited,
+        )
+        for name in ("home", "attic")
+    }
+    instances["home"].torrents.append(torrent(6, state="missingFiles"))
+    both = _Together(**instances)
+    # A second of the rates: without one their rows are not drawn.
+    for controller in both.controllers.values():
+        rates = controller.collect_transfer_rates()
+        assert rates is not None
+        controller.settle_rate_sample(controller.open_rate_slot(), rates)
+    wait(both.shell, 3)
+    return both
+
+
+@pytest.mark.parametrize(
+    ("free", "said"),
+    [
+        (61 * GIB, "home 61 GiB  attic 61 GiB"),
+        (10**12, "1.8 TiB free in all"),
+    ],
+    ids=["side by side", "in all"],
+)
+def test_four_needs_leave_the_disks_of_a_small_overview(
+    free: int, said: str
+) -> None:
+    lines = screen(_four_needs(free).shell, 80, 24).split("\n")
+
+    assert lines[10].startswith("  Needs you")
+    assert said in next(one for one in lines if one.startswith("  Disks"))
+
+
+def test_the_row_of_the_alternative_limits_is_not_taken() -> None:
+    lines = screen(_four_needs(10**12, limited=True).shell, 80, 24).split("\n")
+
+    assert lines[10].startswith("  Alternative limits are on")
+    assert lines[11].startswith("  Needs you")
 
 
 def test_a_small_overview_says_why_no_country_stands_there() -> None:
