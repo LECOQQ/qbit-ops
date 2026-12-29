@@ -1261,6 +1261,15 @@ def test_the_bug_key_opens_its_window_and_closes_it(
     assert shell.stage.window is None
 
 
+def test_the_help_lists_the_bug_between_the_star_and_help() -> None:
+    at = EVERYWHERE.index(("Star on GitHub", "*"))
+
+    assert EVERYWHERE[at + 1 : at + 3] == (
+        ("Report a Bug", "!"),
+        ("Help", "?"),
+    )
+
+
 def test_the_star_opens_from_the_help(shell: Shell) -> None:
     for key in ("?", "*"):
         shell.press_key(key)
