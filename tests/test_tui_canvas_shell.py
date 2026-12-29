@@ -1172,7 +1172,10 @@ def test_ctrl_r_breaks_nothing_with_nothing_to_show(
         wait(shell, 1)
 
     assert shell.current == tab - 1
-    assert "back to how it opens" in screen(shell)
+    # Marked as a notice: nothing was done to the instance.
+    said = screen(shell).split("\n")[-3]
+    assert said.strip().startswith("! ")
+    assert "back to how it opens" in said
 
 
 def test_ctrl_r_under_a_window_leaves_the_page_alone() -> None:
