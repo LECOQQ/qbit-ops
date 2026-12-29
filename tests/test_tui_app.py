@@ -10131,7 +10131,7 @@ async def test_a_version_written_another_way_leaves_the_library_on_screen(
     }
     app = _web_app(web_api)
     async with app.run_test(size=WIDE_SIZE) as pilot:
-        await _settle(app, pilot)
+        await _settle_refresh(app, pilot)
         await _goto_torrents(app, pilot)
 
         state = app.controller.state
@@ -10143,8 +10143,8 @@ async def test_a_version_written_another_way_leaves_the_library_on_screen(
 
 
 async def _settle_refresh(app: QbitOpsTuiApp, pilot: Pilot) -> None:
-    """The refresh alone: a rate sample that fails is not an incident, but
-    waiting for every worker would raise it."""
+    """The refresh alone: a rate sample or a list read that fails is not an
+    incident, but waiting for every worker would raise it."""
     await _settle_one(app, pilot, app._refresh_worker)
 
 
