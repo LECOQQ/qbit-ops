@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -498,16 +498,17 @@ class TrackersPage(Page):
                 ink = palette.error
             x = frame.write(x, y + 1, sign, ink, bold=True) + 1
         frame.write(x, y + 1, phrase, palette.text if sign else palette.soft)
-        frame.write(x, y + 2, advice, palette.faint)
-        if tracker.condition is Condition.SILENT and tracker.named:
-            start, end = frame.width - 20, frame.width - 2
+        remedy = self._remedy(tracker)
+        if remedy:
+            said, _, press = remedy
+            start, end = frame.width - max(20, len(said) + 8), frame.width - 2
+            advice = clipped(advice, start - 1 - x)
             draw_box(frame, start, y, end - start, 1, palette.border)
-            said = "Replace…"
             frame.write_centred(
                 start, y + 1, end - start, said, palette.text, bold=True
             )
-            press = partial(self._change_address, tracker, "replace")
             zones.append(Zone(start, y, end, y + 3, press))
+        frame.write(x, y + 2, advice, palette.faint)
         # Two boxes of one height, then the wave in what is left.
         lines = max(5, min(10, (frame.height - 11 - y) // 3))
         top = y + 5
@@ -669,8 +670,35 @@ class TrackersPage(Page):
         whole = query.filters == ((TorrentFilter(trackers=(host,)),),)
         return "" if whole else "unlisted"
 
-    def _show_torrents(self, tracker: Tracker) -> None:
-        self.stage.go_to("Torrents", f"tracker:{tracker.identity}")
+    def _shows_the_lost(self, tracker: Tracker) -> bool:
+        """Whether the search shows the unregistered torrents of a line, no
+        more and no less."""
+        figures = tracker.figures
+        if not figures.unregistered_count or self._no_search(tracker):
+            return False
+        reading = self.stage.state.trackers.current
+        assert reading is not None
+        shown = figures.torrent_hashes & reading.unregistered
+        return shown == figures.unregistered_hashes
+
+    def _remedy(
+        self, tracker: Tracker
+    ) -> tuple[str, str, Callable[[], None]] | None:
+        """What a line calls for: the words of its button, the word of the
+        footer and what both do."""
+        if not tracker.named:
+            return None
+        if tracker.condition is Condition.SILENT:
+            replace = partial(self._change_address, tracker, "replace")
+            return "Replace…", "Replace", replace
+        if not self._shows_the_lost(tracker):
+            return None
+        lost = counted(tracker.figures.unregistered_count)
+        show = partial(self._show_torrents, tracker, " state:unregistered")
+        return f"Show {lost} Unregistered", "Unregistered", show
+
+    def _show_torrents(self, tracker: Tracker, more: str = "") -> None:
+        self.stage.go_to("Torrents", f"tracker:{tracker.identity}{more}")
 
     def _open_menu(self, tracker: Tracker) -> None:
         off = "off" if tracker.condition is Condition.OFF else ""
@@ -793,7 +821,7 @@ class TrackersPage(Page):
         if not self._all:
             return (None, Hint("?", "Help"))
         current = self._actionable()
-        silent = current is not None and current.condition is Condition.SILENT
+        remedy = self._remedy(current) if current else None
         lines = (Hint("↑↓", "Move"), Hint("←→", "Sort"))
         return (
             *(lines if self.current else ()),
@@ -805,7 +833,7 @@ class TrackersPage(Page):
             ),
             *([Hint("esc", "Back")] if self._view else ()),
             None,
-            *([Hint("r", "Replace")] if silent else ()),
+            *([Hint("r", remedy[1])] if remedy else ()),
             *([Hint("a", "Actions")] if current else ()),
             Hint("?", "Help"),
         )
@@ -824,8 +852,8 @@ class TrackersPage(Page):
             self._open_menu(current)
         elif key == "enter" and current and not self._no_search(current):
             self._show_torrents(current)
-        elif key == "r" and current and current.condition is Condition.SILENT:
-            self._change_address(current, "replace")
+        elif key == "r" and current and (remedy := self._remedy(current)):
+            remedy[2]()
         elif key in ("tab", "shift+tab"):
             self._show_view(self._view + (1 if key == "tab" else -1))
         elif key == "escape" and self._view:
