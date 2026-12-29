@@ -19,6 +19,7 @@ from tests.canvas_library import (
 from tests.test_tui_canvas_history import _events
 from tests.test_tui_canvas_history import _shell as _on_the_history
 from tests.test_tui_canvas_instances import _read_row
+from tests.test_tui_canvas_trackers import client_of, shell_with
 
 pytestmark = pytest.mark.tui
 
@@ -225,6 +226,17 @@ def test_the_history_keeps_the_room_of_undo_before_its_help(
     line = screen(_reached("history", ""), *size).split("\n")[-1]
 
     assert f"{_VIEW}{' ' * 9}? Help" in line
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_help_of_trackers_stands_apart_from_its_acts(
+    size: tuple[int, int],
+) -> None:
+    line = screen(shell_with(client_of()), *size).split("\n")[-1]
+
+    moving = re.search(r"enter Torrents( +)", line)
+    acting = re.search(r"a Actions( +)\? Help", line)
+    assert moving and acting and acting[1] == moving[1]
 
 
 def test_read_again_stays_a_key_and_stays_in_the_help() -> None:

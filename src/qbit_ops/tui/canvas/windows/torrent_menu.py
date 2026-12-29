@@ -24,6 +24,7 @@ from qbit_ops.tui.canvas.windows.change import (
     done,
     left_out,
     shares,
+    troubles,
 )
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.labels import CategoryWindow, TagsWindow
@@ -163,9 +164,7 @@ class ConfirmWindow(Window):
             said.append((hidden, palette.warning))
         if change.sending:
             said.append(("Sending…", palette.soft))
-        for trouble in (change.unread, change.failure):
-            said.extend((line, palette.error) for line in trouble.splitlines())
-        return said
+        return [*said, *troubles(change, palette)]
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.change.drawn()

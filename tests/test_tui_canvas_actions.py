@@ -2679,6 +2679,7 @@ def test_a_failure_of_any_length_leaves_its_window_whole(
     window = shell.stage.window
     assert isinstance(window, ConfirmWindow | ChangeSheet | DeleteWindow)
     assert "boom" in window.change.failure
+    assert "Failed: Failed" not in window.change.failure
     _all_said(shell)
 
 
