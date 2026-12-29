@@ -1338,11 +1338,17 @@ class TuiController:
         """Ask for the alternative limits on or off, and return the mode
         read back afterwards. Worker threads only. `None`: nothing was
         sent."""
+
+        def wanted() -> bool:
+            if still_wanted is not None and not still_wanted():
+                raise _AbandonedReadError
+            return True
+
         try:
             with self._remote_operation(still_wanted) as client:
                 # A limit change reaches no delta at once.
                 self._reread_library = True
-                set_alternative_mode(client, enabled)
+                set_alternative_mode(client, enabled, still_wanted=wanted)
                 return read_transfer_settings(client).alternative_mode
         except _AbandonedReadError:
             return None
