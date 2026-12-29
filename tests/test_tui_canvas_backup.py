@@ -188,6 +188,27 @@ def test_what_was_said_of_a_row_leaves_when_it_goes_silent() -> None:
     assert "Check that qBittorrent is running there" in said
 
 
+def test_a_change_not_confirmed_is_said_until_the_mode_is_read_again() -> None:
+    both = _Instances()
+    client = both.clients["attic"]
+
+    def lost(intended_state: bool | None = None) -> None:
+        raise APIConnectionError("gone")
+
+    client.transfer_set_speed_limits_mode = lost  # type: ignore[method-assign]
+    both.manage("down")
+    both.shell.press_key("space")
+    assert "limits for attic not confirmed" in screen(both.shell)
+
+    # Silent: whether the change went through is still unknown.
+    both.controllers["attic"].apply_refresh_failure(APIConnectionError("gone"))
+    assert "limits for attic not confirmed" in screen(both.shell)
+
+    both.controllers["attic"].refresh()
+
+    assert "not confirmed" not in screen(both.shell)
+
+
 def test_a_refusal_of_a_row_leaves_when_it_answers_again() -> None:
     both = _Instances()
     both.controllers["attic"].state.connection = ConnectionState.RECONNECTING
