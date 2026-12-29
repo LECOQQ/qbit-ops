@@ -530,7 +530,7 @@ def _by_space_freed(client: FakeQbitClient) -> Shell:
 
 def _read_estimate(shell: Shell) -> None:
     controller = shell.stage.controller
-    controller.apply_estimate(controller.collect_estimate())
+    controller.apply_estimate(controller.collect_estimate(now=0.0))
     wait(shell, 0.1)
 
 

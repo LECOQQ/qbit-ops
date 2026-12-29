@@ -208,6 +208,7 @@ from qbit_ops.history_store import (
     recorder_for,
 )
 from qbit_ops.tui.data import (
+    TRACKERS_SECONDS,
     Reading,
     TrackerReading,
     read_changes,
@@ -1896,11 +1897,11 @@ class TuiController:
         self.state.freed_failed = hashes
 
     def collect_estimate(
-        self, still_wanted: Callable[[], bool] = lambda: True
+        self, now: float, still_wanted: Callable[[], bool] = lambda: True
     ) -> FreedEstimate | None:
-        """What a delete of each torrent on screen would free. Reads each
-        file list once, and deletes nothing. `None` once `still_wanted` says
-        no."""
+        """What a delete of each torrent on screen would free, at `now`, a
+        monotonic time. Reads a file list again only once it is old, and
+        deletes nothing. `None` once `still_wanted` says no."""
 
         def wanted() -> bool:
             return self.may_read_data() and still_wanted()
@@ -1912,6 +1913,8 @@ class TuiController:
                 partial(self._remote_operation, wanted),
                 self._raw_torrents,
                 self._file_lists,
+                now=now,
+                keep_for=TRACKERS_SECONDS,
             )
         except _AbandonedReadError:
             return None

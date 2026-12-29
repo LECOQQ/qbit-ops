@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from qbittorrentapi import APIConnectionError
+from qbittorrentapi import APIConnectionError, NotFound404Error
 from rich.console import Console
 from textual import events
 from textual.pilot import Pilot
@@ -381,6 +381,92 @@ async def test_the_space_freed_is_read_while_the_list_sorts_by_it() -> None:
         assert files_read() == 2
         page.sort_by(ORDERS[0])
         await _until(pilot, lambda: app.controller.state.estimate.value is None)
+
+
+_BY_FREED = next(order for order in ORDERS if order.field == "freed")
+
+
+def _loose(number: int, folder: str) -> dict[str, Any]:
+    """A torrent without a root folder: only its file list says what it
+    holds."""
+    return torrent(
+        number, save_path=folder, content_path=folder, completed=2048 * number
+    )
+
+
+async def _refreshes(
+    pilot: Pilot[None], client: FakeQbitClient, more: int = 3
+) -> None:
+    seen = client.sync_maindata_calls
+    await _until(pilot, lambda: client.sync_maindata_calls > seen + more)
+
+
+async def _sorted_by_freed(pilot: Pilot[None], app: CanvasApp) -> None:
+    await pilot.press("2")
+    await _until(pilot, lambda: "example-1.iso" in _screen(app))
+    page = app.shell.page
+    assert isinstance(page, TorrentsPage)
+    page.sort_by(_BY_FREED)
+
+
+async def test_a_file_renamed_is_seen_once_its_list_has_aged() -> None:
+    other = torrent(2, save_path="/data", content_path="/data/x.mkv")
+    client = library_client(torrents=[_loose(1, "/data"), other])
+    loose = client.torrents[0]["hash"]
+    client.files_by_hash = {loose: ["x.mkv"]}
+    later = [0.0]
+    app = _app(
+        client,
+        refresh_interval=0.05,
+        clock=lambda: time.monotonic() + later[0],
+    )
+
+    def files_read() -> int:
+        return sum(name == "torrents_files" for name, *_ in client.calls)
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _sorted_by_freed(pilot, app)
+        await _until(pilot, lambda: "nothing, shared" in _screen(app))
+
+        # The content path stays the folder: nothing listed says it.
+        client.files_by_hash = {loose: ["y.mkv"]}
+        await _refreshes(pilot, client)
+        assert files_read() == 1
+        later[0] += 240
+        await _until(pilot, lambda: "nothing, shared" not in _screen(app))
+
+        client.files_by_hash = {loose: ["x.mkv"]}
+        later[0] += 240
+        await _until(pilot, lambda: "nothing, shared" in _screen(app))
+
+
+async def test_a_list_refused_is_asked_again_once_it_has_aged() -> None:
+    client = library_client(torrents=[_loose(1, "/data"), _loose(2, "/data")])
+    client.files_by_hash = {
+        one["hash"]: [one["name"]] for one in client.torrents
+    }
+    answer, refused = client.torrents_files, client.torrents[0]["hash"]
+
+    def refusing(torrent_hash: str) -> list[dict[str, Any]]:
+        if torrent_hash == refused:
+            raise NotFound404Error
+        return answer(torrent_hash)
+
+    client.torrents_files = refusing  # type: ignore[method-assign]
+    later = [0.0]
+    app = _app(
+        client,
+        refresh_interval=0.05,
+        clock=lambda: time.monotonic() + later[0],
+    )
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _sorted_by_freed(pilot, app)
+        await _until(pilot, lambda: "unknown" in _screen(app))
+
+        client.torrents_files = answer  # type: ignore[method-assign]
+        later[0] += 240
+        await _until(pilot, lambda: "unknown" not in _screen(app))
 
 
 async def test_peers_that_cannot_be_read_stop_nothing() -> None:
