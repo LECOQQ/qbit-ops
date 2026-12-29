@@ -92,7 +92,8 @@ class Stage:
         return self.controller.state
 
     def warn(self, text: str) -> None:
-        """Say above the footer, for a moment, that something failed."""
+        """Say above the footer, for a moment, that something failed, or what
+        is only to be noticed."""
         self._said = Notice(text, self.now, good=False)
 
     def tell(self, text: str) -> None:
