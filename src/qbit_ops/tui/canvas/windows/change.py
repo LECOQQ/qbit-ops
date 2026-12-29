@@ -19,6 +19,7 @@ from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.pages.history_data import cannot_undo
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Window
@@ -343,8 +344,12 @@ class Change(Sending[TorrentRequest, FreshActionPlans, ActionOutcome]):
             self._asked = None
         else:
             said = self._said(outcome)
-            # Each plan is one change: the latest is the last one sent.
-            undo = _UNDOES.get(outcome.sent[-1].action, "")
+            # Each plan is one change: the latest is the last one sent. `u`
+            # reaches it only if the journal kept something to put back.
+            entry = outcome.recorded
+            undo = ""
+            if entry is not None and not cannot_undo(entry):
+                undo = _UNDOES.get(outcome.sent[-1].action, "")
             if self.lost:
                 # `u` would mean the instance now on screen.
                 undo = ""
