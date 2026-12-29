@@ -677,9 +677,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
             short = short or not whole
             lines.extend(Said(f"On {name}: {line}", not whole) for line in said)
             kept = reply.outcome.entries if reply.outcome else ()
-            undoable = [
-                one.path.name for one in kept if not cannot_undo(one)
-            ]
+            undoable = [one.path.name for one in kept if not cannot_undo(one)]
             entries.update(undoable)
             if undoable and plans:
                 action = plans[-1].action
