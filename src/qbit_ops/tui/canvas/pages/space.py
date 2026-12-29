@@ -42,7 +42,8 @@ from qbit_ops.tui.canvas.pages.space_data import (
 from qbit_ops.tui.canvas.pages.torrents_data import Mood
 from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots
-from qbit_ops.tui.canvas.windows.torrent_menu import Target, torrent_menu
+from qbit_ops.tui.canvas.windows.change import Target
+from qbit_ops.tui.canvas.windows.torrent_menu import torrent_menu
 from qbit_ops.tui.formatting import visible
 
 #: The first row of the map, and the rows the page keeps around it.

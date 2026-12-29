@@ -1,0 +1,264 @@
+"""The category and the tags of some torrents, chosen among the ones
+qBittorrent has."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from qbit_ops.tui.canvas.chrome import Hint
+from qbit_ops.tui.canvas.figures import counted
+from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.sheet import Field, Note
+from qbit_ops.tui.canvas.stage import Stage, reason
+from qbit_ops.tui.canvas.windows.change import (
+    ChangeSheet,
+    Target,
+    done,
+    named,
+)
+from qbit_ops.tui.formatting import visible
+from qbit_ops.tui.state import ActionOutcome, TorrentRequest
+
+#: Rows of a list on screen; the others are reached with the arrows.
+_ROWS = 10
+
+
+class _Waiting(Field):
+    """What stands for the list while it is not there."""
+
+    def press_key(self, key: str) -> None:
+        """No value to change."""
+
+
+class _Option(Field):
+    """One choice of a list. Under the cursor, it is the one chosen."""
+
+    def __init__(self, name: str, label: str, count: str) -> None:
+        super().__init__(label)
+        self.name = name
+        self.chosen = False
+        self.count = count
+
+    def draw(
+        self, frame: Frame, x: int, y: int, width: int, *, here: bool
+    ) -> None:
+        palette = frame.palette
+        if self.chosen:
+            frame.write(x, y, "✓", palette.text, bold=True)
+        ink = palette.text if self.chosen else palette.soft
+        room = width - width_of(self.count) - 6
+        label = clipped(visible(self.label), room)
+        frame.write(x + 3, y, label, ink, bold=self.chosen)
+        faint = palette.soft if here else palette.faint
+        frame.write_right(x + width, y, self.count, faint)
+
+    def press_key(self, key: str) -> None:
+        """Chosen by the cursor, not by a key."""
+
+
+class _Tag(Field):
+    """A tag on, off, or on only some of the torrents."""
+
+    hint = Hint("space", "Turn On or Off")
+
+    def __init__(self, name: str, on: int, of: int) -> None:
+        super().__init__(name)
+        self.name = name
+        self.initial = True if on == of else None if on else False
+        self.on = self.initial
+        self.count = f"on {counted(on)} of {counted(of)}"
+
+    def draw(
+        self, frame: Frame, x: int, y: int, width: int, *, here: bool
+    ) -> None:
+        palette, end = frame.palette, x + width
+        ink = palette.text if here or self.on else palette.soft
+        note = self.count if self.on is None else ""
+        room = width - width_of(note) - 8
+        label = clipped(visible(self.name), room)
+        frame.write(x, y, label, ink, bold=here)
+        frame.write(
+            end - 4, y, "━━━━", palette.ok if self.on else palette.faint
+        )
+        knob = {True: end - 1, None: end - 3, False: end - 4}[self.on]
+        frame.write(knob, y, "●", palette.ok if self.on else palette.soft)
+        faint = palette.soft if here else palette.faint
+        frame.write_right(end - 6, y, note, faint)
+
+    def press_key(self, key: str) -> None:
+        if key == "space":
+            self.on = not self.on
+        elif key in ("left", "right"):
+            self.on = key == "right"
+
+    def click(self) -> None:
+        self.on = not self.on
+
+
+class _ListSheet(ChangeSheet):
+    """A sheet of one list, read from qBittorrent once open."""
+
+    reading = ""
+    empty = ""
+
+    def __init__(self, stage: Stage, target: Target) -> None:
+        super().__init__(stage, target, [[_Waiting(self.reading)]])
+        self._listed = False
+        self._asking = False
+        self._unlisted = ""
+
+    def offered(
+        self, categories: Sequence[str], tags: Sequence[str]
+    ) -> list[Field]:
+        """The rows of the list."""
+        raise NotImplementedError
+
+    def advance(self) -> None:
+        if self._listed:
+            super().advance()
+        elif not (self._asking or self._unlisted):
+            controller = self.stage.controller
+            if self.change.lost:
+                self.change.advance()
+                return
+            self._asking = self.stage.run(
+                controller.collect_instance_lists, self._take_lists
+            )
+
+    def _take_lists(
+        self,
+        lists: tuple[tuple[str, ...], tuple[str, ...]] | None,
+        error: Exception | None,
+    ) -> None:
+        self._asking = False
+        if error is not None or lists is None:
+            self._unlisted = f"Not read: {reason(error)}" if error else ""
+            self.field.label = "Nothing to choose from."
+            return
+        self._listed = True
+        fields = self.offered(*lists) or [_Waiting(self.empty)]
+        self.groups = [fields]
+        self.fields = fields
+        self.field = next(
+            (f for f in fields if isinstance(f, _Option) and f.chosen),
+            fields[0],
+        )
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        """Draws the rows around the cursor when the list is long."""
+        at = self.fields.index(self.field)
+        first = max(0, min(at - _ROWS // 2, len(self.fields) - _ROWS))
+        self.groups = [self.fields[first : first + _ROWS]]
+        return super().body(frame, x, y, width)
+
+    def notes(self) -> Sequence[Note]:
+        said = list(super().notes())
+        if len(self.fields) > _ROWS:
+            at = self.fields.index(self.field) + 1
+            position = f"{counted(at)} of {counted(len(self.fields))}"
+            said.insert(0, (position, self.stage.palette.faint))
+        if self._unlisted:
+            said.append((self._unlisted, self.stage.palette.error))
+        return said
+
+
+class CategoryWindow(_ListSheet):
+    heading = "Category"
+    reading = "Reading the categories…"
+    empty = "No category."
+
+    def __init__(self, stage: Stage, target: Target) -> None:
+        super().__init__(stage, target)
+        common = {torrent.category for torrent in target.torrents}
+        #: The category all of them have, `None` when they differ.
+        self._common = common.pop() if len(common) == 1 else None
+
+    def offered(
+        self, categories: Sequence[str], tags: Sequence[str]
+    ) -> list[Field]:
+        counts: dict[str, int] = {}
+        for torrent in self.stage.controller.library:
+            counts[torrent.category] = counts.get(torrent.category, 0) + 1
+        rows: list[Field] = []
+        for name in (*categories, ""):
+            count = counted(counts.get(name, 0))
+            row = _Option(name, name or "None", count)
+            row.chosen = name == self._common
+            rows.append(row)
+        return rows
+
+    def press_key(self, key: str) -> bool:
+        before = self.field
+        super().press_key(key)
+        if self.field is not before or key == "space":
+            self._choose(self.field)
+        return True
+
+    def _press_field(self, field: Field) -> None:
+        super()._press_field(field)
+        if not self.frozen:
+            self._choose(field)
+
+    def _choose(self, chosen: Field) -> None:
+        if isinstance(chosen, _Option) and not self.frozen:
+            for row in self.fields:
+                if isinstance(row, _Option):
+                    row.chosen = row is chosen
+
+    def requests(self) -> Sequence[TorrentRequest]:
+        for row in self.fields:
+            if isinstance(row, _Option) and row.chosen:
+                if row.name == self._common:
+                    return ()
+                hashes = self.target.hashes
+                if not row.name:
+                    return (TorrentRequest("category_clear", hashes),)
+                return (
+                    TorrentRequest("category_set", hashes, category=row.name),
+                )
+        return ()
+
+    def said(self, outcome: ActionOutcome) -> str:
+        (plan,) = outcome.sent
+        if plan.category:
+            category = clipped(visible(plan.category), 30)
+            return f"{done(plan)} to {category}"
+        return f"Removed the category of {named(plan.changes)}"
+
+
+class TagsWindow(_ListSheet):
+    heading = "Tags"
+    reading = "Reading the tags…"
+    empty = "No tag yet."
+
+    def offered(
+        self, categories: Sequence[str], tags: Sequence[str]
+    ) -> list[Field]:
+        torrents = self.target.torrents
+        carried: dict[str, int] = {}
+        for torrent in torrents:
+            for tag in torrent.tags:
+                carried[tag] = carried.get(tag, 0) + 1
+        return [_Tag(tag, carried.get(tag, 0), len(torrents)) for tag in tags]
+
+    def requests(self) -> Sequence[TorrentRequest]:
+        rows = [row for row in self.fields if isinstance(row, _Tag)]
+        added = tuple(
+            row.name for row in rows if row.on and row.initial is not True
+        )
+        removed = tuple(
+            row.name
+            for row in rows
+            if row.on is False and row.initial is not False
+        )
+        hashes = self.target.hashes
+        asked: list[TorrentRequest] = []
+        if added:
+            asked.append(TorrentRequest("tag_add", hashes, tags=added))
+        if removed:
+            asked.append(TorrentRequest("tag_remove", hashes, tags=removed))
+        return tuple(asked)
+
+    def said(self, outcome: ActionOutcome) -> str:
+        changed = {c.hash: c for plan in outcome.sent for c in plan.changes}
+        return f"Tags set on {named(tuple(changed.values()))}"
