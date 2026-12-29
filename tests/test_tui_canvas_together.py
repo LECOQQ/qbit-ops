@@ -195,12 +195,29 @@ def test_no_limit_is_switched_from_all_together() -> None:
         assert not client.speed_limits_mode_writes
 
 
-def test_statistics_read_one_instance_at_a_time() -> None:
+def test_statistics_sum_every_instance() -> None:
     both = _Together()
 
     said = both.press("i")
 
-    assert "Statistics show one instance at a time" in said
+    assert re.search(r"Torrents +7 ", said)
+    assert "Instances, Deleted Torrents Included" in said
+    assert re.search(r"Uploaded +5\.5 TiB", said)
+    assert re.search(r"Downloaded +1\.8 TiB", said)
+    # The limits, the queue and the load are of one instance.
+    assert "Instance Settings" not in said and "Load" not in said
+    assert "answering" not in said.split("Statistics")[1]
+
+
+def test_statistics_say_which_totals_miss_an_instance() -> None:
+    both = _Together()
+    _lose(both, "attic")
+
+    said = both.press("i")
+
+    assert "1 of 2 answering" in said.split("Statistics")[1]
+    assert re.search(r"Torrents +5 ", said)
+    assert re.search(r"Uploaded +2\.7 TiB", said)
 
 
 # -- the menu and the window --------------------------------------------------
