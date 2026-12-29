@@ -588,14 +588,14 @@ FEET: list[tuple[str, Callable[[], Shell], tuple[int, int], str]] = [
         "history",
         _history,
         (80, 24),
-        "  ↑↓ Move   ←→ Day   tab/shift tab View      ? Help           "
+        "  ↑↓ Move   ←→ Day   tab/shift tab View         ? Help        "
         "i Stats   * Star",
     ),
     (
         "history-moved",
         lambda: _history("down", "down"),
         (80, 24),
-        "  ←→ Day   tab View   enter Trackers   esc Back      ? Help   "
+        "  ←→ Day   tab View   enter Trackers   esc Back     ? Help    "
         "i Stats   * Star",
     ),
     (
@@ -609,7 +609,7 @@ FEET: list[tuple[str, Callable[[], Shell], tuple[int, int], str]] = [
         "trackers-working",
         lambda: _trackers("down"),
         (80, 24),
-        "  ←→ Sort   tab View   enter Torrents   a Actions   ? Help    "
+        "  enter Torrents     r Unregistered   a Actions     ? Help    "
         "i Stats   * Star",
     ),
     (
