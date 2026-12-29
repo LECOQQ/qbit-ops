@@ -580,6 +580,31 @@ def test_what_was_read_is_compared_with_the_client_later(
     assert (plan.discovered, plan.ready) == (1, ())
 
 
+@pytest.mark.parametrize(
+    ("compression", "at"),
+    [(zipfile.ZIP_DEFLATED, 0), (zipfile.ZIP_LZMA, 4)],
+    ids=["deflate", "lzma"],
+)
+def test_a_damaged_member_is_named_and_the_others_are_read(
+    tmp_path: Path, compression: int, at: int
+) -> None:
+    source = tmp_path / "batch.zip"
+    names = ["a.torrent", "b.torrent", "c.torrent"]
+    with zipfile.ZipFile(source, "w", compression=compression) as archive:
+        for name in names:
+            archive.writestr(name, _build_torrent(name))
+        header = archive.getinfo("b.torrent").header_offset
+    data = bytearray(source.read_bytes())
+    # A byte neither compression can start from.
+    data[header + 30 + len("b.torrent") + at] = 0xFF
+    source.write_bytes(data)
+
+    read = read_torrent_import(source)
+
+    assert [c.source_name for c in read.candidates] == [names[0], names[2]]
+    assert [e.source_name for e in read.invalid_entries] == [names[1]]
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes")
 @pytest.mark.parametrize(
     ("name", "kind"),
