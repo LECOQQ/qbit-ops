@@ -755,6 +755,10 @@ def test_a_lost_instance_stays_lit_above_a_window(
 
     shell.press_key("?")
     wait(shell, 1)
+    window = shell.stage.window
+    assert window is not None
+    # The veil alone: what fades near a tall window is another rule.
+    window.shades = False
 
     # The corner turned red: it is what says the instance is gone.
     assert _inks(shell, 0) == lit

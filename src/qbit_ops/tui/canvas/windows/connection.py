@@ -125,6 +125,7 @@ class ConnectWindow(SheetWindow):
             self.heading = "Connect to qBittorrent"
             # Nothing is behind but the welcome, which is meant to be seen.
             self.veil = 0.0
+            self.shades = False
         self._follow_method()
 
     # -- what the sheet says ------------------------------------------------

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import hypot
 from typing import NamedTuple
 
 from rich.cells import get_character_cell_size
@@ -19,6 +20,21 @@ _MOST_SHOWN = 4000
 #: The most of a note's text that is read before it is wrapped: what is not
 #: drawn must not use up what is shown.
 MOST_READ = 40_000
+#: The lines over which the page fades as it nears what opens above it, and
+#: the columns which are as far as one line.
+_SHADE_LINES = 3
+_COLUMNS_A_LINE = 2.4
+_SHADE_REACH = _SHADE_LINES * _COLUMNS_A_LINE
+_SHADE_COLUMNS = int(_SHADE_REACH)
+#: How far a cell goes towards the background, by the lines then the columns
+#: between it and the box.
+_SHADES = tuple(
+    tuple(
+        1 - stepped(hypot(across, _COLUMNS_A_LINE * away) / _SHADE_REACH, 16)
+        for across in range(_SHADE_COLUMNS + 1)
+    )
+    for away in range(_SHADE_LINES + 1)
+)
 
 
 class Cell(NamedTuple):
@@ -229,6 +245,30 @@ class Frame:
                     row[column] = cell._replace(
                         ink=mix(cell.ink, self.palette.background, part)
                     )
+
+    def shade(self, x: int, y: int, width: int, height: int) -> None:
+        """Fade the page as it nears a box about to be drawn there. The box
+        covers its own cells and the last two lines are the footer's: none of
+        those is touched."""
+        right, bottom = x + width - 1, y + height - 1
+        start = max(0, x - _SHADE_COLUMNS)
+        end = min(self.width, right + _SHADE_COLUMNS + 1)
+        beside = (*range(start, x), *range(right + 1, end))
+        ground = self.palette.background
+        first = max(0, y - _SHADE_LINES)
+        for number in range(
+            first, min(self.height - 2, bottom + _SHADE_LINES + 1)
+        ):
+            away = max(y - number, number - bottom, 0)
+            row = self.rows[number]
+            for column in range(start, end) if away else beside:
+                part = _SHADES[away][max(x - column, column - right, 0)]
+                if part:
+                    glyph, ink, bold, paper = row[column]
+                    if glyph != " ":
+                        ink = mix(ink, ground, part)
+                    paper = mix(paper, ground, part)
+                    row[column] = Cell(glyph, ink, bold, paper)
 
     def close(self) -> None:
         """Blank the halves of wide characters that something drawn over

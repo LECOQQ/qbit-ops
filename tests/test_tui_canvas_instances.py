@@ -42,6 +42,7 @@ from qbit_ops.history_store import (
 from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.colours import mix
+from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance, run_now
@@ -190,6 +191,19 @@ def test_the_first_sheet_leaves_the_welcome_lit_behind_it(
     alone = shell.draw(120, 36).rows[:12]
 
     assert [row[:30] for row in behind] == [row[:30] for row in alone]
+
+
+def test_nothing_fades_around_the_first_connection(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    boxes: list[int] = []
+    monkeypatch.setattr(Frame, "shade", lambda *box: boxes.append(1))
+    shell, _said = _welcome()
+
+    said = shell.draw(120, 36).text()
+
+    assert "╭" in said
+    assert boxes == []
 
 
 def test_the_welcome_lights_its_countries_without_a_colour(

@@ -90,6 +90,8 @@ class Window:
     width: int = 54
     #: How far the page behind steps back.
     veil: float = 0.65
+    #: Whether the page also fades as it nears the window.
+    shades: bool = True
     #: Whether it shows every instance: all are read while it is open.
     watches_instances: ClassVar[bool] = False
     #: Holds back the confirmation of a window which changes something.
@@ -171,6 +173,8 @@ class Window:
         if self.arming is not None:
             # The top edge is line `y - 1`, the footer has the last two.
             self.arming.whole = y >= 1 and y + height < frame.height - 2
+        if self.shades:
+            frame.shade(x, y - 1, width, height + 2)
         draw_box(frame, x, y - 1, width, height, frame.palette.border)
         self.body(frame, x, y, width)
 
