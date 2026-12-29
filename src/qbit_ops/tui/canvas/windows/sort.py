@@ -43,15 +43,13 @@ class SortWindow(Window):
         frame.write(x + 3, y + 1, "─" * (width - 6), palette.line)
         for line, order in enumerate(ORDERS, start=y + 2):
             chosen = order is self._page.order
+            end = x + width - 3
             if chosen:
                 highlight(frame, x + 1, line, width - 2)
                 frame.write(x + 3, line, "✓", bold=True)
-                way = order.backward if self._page.reverse else order.forward
-                end = x + width - 3
-                start = frame.write_right(end, line, f"‹ {way} ›", palette.soft)
-                self.zones.append(
-                    Zone(start, line, end, line + 1, self._turn_around)
-                )
+                self._draw_ways(frame, end, line, order)
+            else:
+                frame.write_right(end, line, order.forward, palette.faint)
             ink = palette.text if chosen else palette.soft
             frame.write(x + 6, line, order.label, ink, bold=chosen)
             if not chosen:
@@ -65,6 +63,19 @@ class SortWindow(Window):
                     )
                 )
         return y + 2 + len(ORDERS)
+
+    def _draw_ways(
+        self, frame: Frame, end: int, line: int, order: Order
+    ) -> None:
+        """The way in force between two arrows, the one which leads to the
+        other way lit."""
+        palette, turned = frame.palette, self._page.reverse
+        way = order.backward if turned else order.forward
+        start = frame.write_right(end - 2, line, way) - 2
+        lit, unlit = palette.text, palette.line
+        frame.write(start, line, "‹", lit if turned else unlit, bold=True)
+        frame.write(end - 1, line, "›", unlit if turned else lit, bold=True)
+        self.zones.append(Zone(start, line, end, line + 1, self._turn_around))
 
     def hints(self) -> Sequence[Hint | None]:
         return (
