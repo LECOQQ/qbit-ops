@@ -1541,7 +1541,31 @@ def test_the_delay_starts_over_after_a_terminal_too_small(
     assert _writes(client) != []
 
 
-def test_a_stall_after_the_preview_is_drawn_does_not_light_the_button(
+@pytest.mark.parametrize("images", [1, 2, 5])
+def test_stalls_do_not_light_the_button(
+    home_folder: Path, images: int
+) -> None:
+    both = _Instances()
+    client = _categorised(both.clients["attic"])
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+    # Each image takes two seconds, and an `enter` typed meanwhile is read
+    # between two of them.
+    for _ in range(images):
+        screen(both.shell)
+        both.shell.advance(both.shell.stage.now + 2.0)
+
+    both.shell.press_key("enter")
+
+    assert _writes(client) == []
+    _arm(both.shell)
+    both.shell.press_key("enter")
+    assert _writes(client) != []
+
+
+def test_the_delay_starts_on_the_image_after_the_preview(
     home_folder: Path,
 ) -> None:
     both = _Instances()
@@ -1551,15 +1575,11 @@ def test_a_stall_after_the_preview_is_drawn_does_not_light_the_button(
     _type(both.shell, str(_backup_file(home_folder)))
     wait(both.shell, 0.1)
     screen(both.shell)
-    # An `enter` typed during the stall is read before the next image.
-    wait(both.shell, 2.0)
+    wait(both.shell, 1.1)
 
     both.shell.press_key("enter")
 
     assert _writes(client) == []
-    _arm(both.shell)
-    both.shell.press_key("enter")
-    assert _writes(client) != []
 
 
 def test_a_window_taller_than_the_screen_never_restores(
