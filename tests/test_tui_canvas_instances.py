@@ -32,17 +32,25 @@ from qbit_ops.config import (
     get_user_env_file,
 )
 from qbit_ops.connecting import Current, Saved, Typed
-from qbit_ops.history_store import history_path, load_history
+from qbit_ops.history_store import (
+    Visit,
+    history_path,
+    load_history,
+    note_visit,
+    read_visit,
+)
 from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.chrome import BOTH_TABS
 from qbit_ops.tui.canvas.colours import mix
+from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance, run_now
 from qbit_ops.tui.canvas.windows import connection, instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
+from qbit_ops.tui_preferences import TuiPreferences, save_tui_preferences
 from tests import test_status
 from tests.canvas_library import (
     HOST,
@@ -55,6 +63,7 @@ from tests.canvas_library import (
 from tests.support import FakeQbitClient
 from tests.test_password_command import SECRET, FakeCommand
 from tests.test_qbit_client import _FakeQbit, _issue_test_certificates
+from tests.test_tui_canvas_history import _changed, _live
 from tests.test_tui_canvas_trackers import client_of
 
 pytestmark = pytest.mark.tui
@@ -2707,3 +2716,216 @@ async def test_the_connection_of_a_first_run_is_read(
                 app.controller.state.connection is ConnectionState.CONNECTED
             ),
         )
+
+
+# -- beside the History tab and Settings ---------------------------------------
+
+NAS_HOST = "http://nas.example:2"
+
+
+def _apart(
+    home: FakeQbitClient, nas: FakeQbitClient, **fields: Any
+) -> CanvasApp:
+    """As `_app`, `nas` at an address of its own."""
+    settings = {"refresh_interval": 60.0, "host": HOST, **fields}
+    return CanvasApp(
+        client_factory=lambda: home,
+        connect=lambda name: (lambda: nas, NAS_HOST),
+        **settings,
+    )
+
+
+def _two_libraries() -> tuple[FakeQbitClient, FakeQbitClient]:
+    """`home` has changed `example-1.iso`, `nas` has changed
+    `example-8.iso`, each at its own address: both are in the journal."""
+    home, nas = _live(), _live()
+    nas.host = NAS_HOST  # type: ignore[attr-defined]
+    nas.torrents = [torrent(8, category="isos")]
+    _changed(home)
+    _changed(nas, every=True)
+    return home, nas
+
+
+async def test_the_history_follows_the_instance_and_what_is_new_with_it(
+    listed: None,
+) -> None:
+    note_visit(HOST, Visit(0, 0, 0))
+    note_visit(NAS_HOST, Visit(0, 0, 0))
+    app = _apart(*_two_libraries())
+    async with app.run_test(size=SIZE) as pilot:
+
+        def told(name: str, *, new: bool) -> bool:
+            return any(
+                name in line and (" new" in line) is new
+                for line in _screen(app).split("\n")
+            )
+
+        await _ready(app, pilot)
+        await pilot.press("5")
+        await _until(pilot, lambda: told("example-1.iso", new=True))
+
+        await _switch_to_nas(app, pilot)
+
+        await _until(pilot, lambda: told("example-8.iso", new=True))
+        assert "example-1.iso" not in _screen(app)
+        home_visit, nas_visit = read_visit(HOST), read_visit(NAS_HOST)
+        assert home_visit is not None and home_visit.changes
+        assert nas_visit == Visit(0, 0, 0)
+
+        await pilot.press("o", "up", "enter")
+
+        await _until(pilot, lambda: told("example-1.iso", new=False))
+        nas_visit = read_visit(NAS_HOST)
+        assert nas_visit is not None and nas_visit.changes
+
+
+async def test_an_undo_is_recorded_under_the_instance_it_is_sent_to(
+    listed: None,
+) -> None:
+    home, nas = _two_libraries()
+    changed = len(read_journal())
+    app = _apart(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("5")
+        await _switch_to_nas(app, pilot)
+        await _until(pilot, lambda: "example-8.iso" in _screen(app))
+        await pilot.press("u")
+        await _until(pilot, lambda: app.shell.stage.window is not None)
+        await _until(pilot, lambda: "enter Undo" in _screen(app))
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: len(read_journal()) > changed)
+
+    newest = max(read_journal(), key=lambda entry: entry.at)
+    assert newest.name == "nas"
+    assert nas.torrents[0]["category"] == "isos"
+    assert home.torrents[0]["category"] == "linux"
+
+
+async def test_only_the_tab_on_screen_is_shown_on_the_next_instance(
+    listed: None,
+) -> None:
+    save_tui_preferences(TuiPreferences(open_on="torrents"))
+    app = _app(library_client(), _other_library())
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        assert app.shell.page.title == "Torrents"
+        await pilot.press("1")
+
+        await _switch_to_nas(app, pilot)
+
+        assert [page.shown for page in app.shell.pages] == [
+            page.title == "Overview" for page in app.shell.pages
+        ]
+
+
+@pytest.mark.parametrize(
+    "keys", [("t", "down"), ("2", "s", "down")], ids=["theme", "order"]
+)
+async def test_what_a_window_only_tries_does_not_follow_the_instance(
+    listed: None, keys: tuple[str, ...]
+) -> None:
+    app = _app(library_client(), _other_library())
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("2")
+
+        def tried() -> tuple[str, object]:
+            page = app.shell.pages[1]
+            assert isinstance(page, TorrentsPage)
+            return app.shell.stage.palette.name, page.order
+
+        before = tried()
+        await pilot.press(*keys)
+        assert tried() != before
+
+        # No key reaches the instances under another window.
+        app.show_instance("nas")
+
+        assert app.shell.stage.window is None
+        assert tried() == before
+
+
+async def test_what_settings_chose_stays_on_the_next_instance(
+    listed: None,
+) -> None:
+    app = _app(library_client(), _other_library())
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        # Read once: it is told the choice, not made after it.
+        await _switch_to_nas(app, pilot)
+        await _until(
+            pilot,
+            lambda: app.controller.state.history_recording is True,
+        )
+        await pilot.press("o", "up", "enter")
+        await pilot.press(",", "down", "left", "down", "down", "left")
+        await pilot.press("down", "left", "left", "enter")
+        assert app.shell.stage.window is None
+
+        await _switch_to_nas(app, pilot)
+
+        assert app.shell.stage.calm
+        assert app.shell.stage.interval == 10.0
+        assert app.controller.state.history_recording is False
+
+
+async def test_a_history_chosen_after_a_switch_is_kept_under_that_instance(
+    listed: None,
+) -> None:
+    save_tui_preferences(TuiPreferences(keep_history="off"))
+    app = _apart(library_client(), _other_library(), refresh_interval=0.05)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await _switch_to_nas(app, pilot)
+        await _until(
+            pilot,
+            lambda: app.controller.state.history_recording is False,
+        )
+
+        await pilot.press(",", "down", "down", "down", "down", "right")
+        await pilot.press("enter")
+
+        await _until(pilot, history_path(NAS_HOST).exists)
+        assert not history_path(HOST).exists()
+
+
+def test_the_help_lists_the_instances_after_the_tabs() -> None:
+    shell, _shown, _looked = _listed_shell(*_three())
+    shell.press_key("?")
+
+    lines = screen(shell).split("\n")
+
+    def at(said: str) -> int:
+        return next(row for row, line in enumerate(lines) if said in line)
+
+    assert at("Instances") == at("Tab Before, After") + 1
+    assert at("Instances") < at("Settings")
+
+
+@pytest.mark.parametrize(
+    "rows", [_three(), _three()[:1]], ids=["menu", "window"]
+)
+def test_an_instance_window_dims_the_top_bar_as_the_others_do(
+    rows: tuple[Instance, ...],
+) -> None:
+    shell, _shown, _looked = _listed_shell(*rows)
+    wait(shell, 1)
+
+    def inks() -> list[list[object]]:
+        frame = shell.draw(120, 36)
+        return [
+            [cell.ink for cell in frame.rows[row] if cell.glyph != " "]
+            for row in (0, 1)
+        ]
+
+    lit = inks()
+    shell.press_key("o")
+    wait(shell, 1)
+
+    assert shell.stage.window is not None
+    for dimmed, before in zip(inks(), lit, strict=True):
+        assert len(dimmed) == len(before)
+        assert all(a != b for a, b in zip(dimmed, before, strict=True))

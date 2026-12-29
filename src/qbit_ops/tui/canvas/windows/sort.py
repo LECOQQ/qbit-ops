@@ -84,12 +84,15 @@ class SortWindow(Window):
         elif key in ("enter", "s"):
             self.stage.close()
         elif key == "escape":
-            order, reverse, follow = self._before
-            self._page.sort_by(order, reverse=reverse, follow=follow)
-            self.stage.close()
+            self.cancel()
         else:
             return False
         return True
+
+    def cancel(self) -> None:
+        order, reverse, follow = self._before
+        self._page.sort_by(order, reverse=reverse, follow=follow)
+        super().cancel()
 
     def _turn_around(self) -> None:
         page = self._page
