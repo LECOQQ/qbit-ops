@@ -333,6 +333,30 @@ def test_a_plan_is_never_sent_to_another_client() -> None:
     assert _sent(first) == _sent(second) == []
 
 
+def test_a_plan_read_by_one_controller_is_refused_by_another(
+    tmp_path: Path,
+) -> None:
+    home, nas = library_client(), library_client()
+    first = TuiController(client_factory=lambda: home, host=HOST)
+    other = TuiController(client_factory=lambda: nas, host=HOST)
+    first.refresh()
+    other.refresh()
+    one = first.collect_add_plan(MAGNET, None, None)
+    folder = first.collect_import_plan(str(_folder(tmp_path)))
+    assert folder is not None
+
+    outcome = other.apply_add_plan(
+        one, category=None, save_path=None, tags=(), stopped=True
+    )
+    result = other.apply_import_plan(
+        folder, category=None, save_path=None, tags=(), stopped=True
+    )
+
+    assert _sent(home) == _sent(nas) == []
+    assert (outcome, result) == (None, None)
+    assert not other.lists_client_of(one)
+
+
 def test_nothing_is_added_to_an_instance_the_page_does_not_show() -> None:
     first, second = library_client(), library_client()
     clients = iter([first, second])
