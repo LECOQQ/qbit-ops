@@ -919,19 +919,42 @@ def test_a_file_without_its_origin_is_said(
 def test_every_warning_leaves_the_buttons_on_screen(
     home_folder: Path, size: tuple[int, int]
 ) -> None:
+    address = "https://seen-first." + "long." * 1000 + "seen-last.example"
     path = _backup_file(
         home_folder,
-        metadata={"qbit_host": "https://" + "long." * 40 + "example"},
+        metadata={"qbit_host": address},
+        rss_rules={
+            "UNMISTAKABLE-rule": {"enabled": True},
+            "held": {"mustContain": "film"},
+        },
     )
     both = _restoring(path)
-    both.clients["attic"].torrents[0]["category"] = "theirs"
+    client = both.clients["attic"]
+    client.rules["held"] = {"mustContain": "show"}
+    both.shell.press_key("enter")  # shown again: everything is said at once
+    _arm(both.shell)
+
+    def refused(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("gone " * 1000)
+
+    client.torrents_info = refused  # type: ignore[method-assign]
     both.shell.press_key("enter")
 
     shown = screen(both.shell, *size)
 
-    for said in ("The instance changed", "1 rule is on", "another address"):
+    for said in (
+        "gone",
+        "The instance changed",
+        "1 rule is on",
+        "another address: ",
+        "https://seen-first.",
+        "seen-last.example",
+        "1 rule differs",
+        "Categories Created",
+        "Other Category, Kept",
+        "Restore attic",
+    ):
         assert said in shown
-    assert "Restore attic" in shown
     assert shown.count("╭────────────────╮") == 2
 
 
