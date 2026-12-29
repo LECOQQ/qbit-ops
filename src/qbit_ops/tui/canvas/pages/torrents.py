@@ -889,8 +889,8 @@ class TorrentsPage(Page):
             *back,
             None,
             *select,
-            *(() if away else (Hint("+", "Add"),)),
             *acts,
+            *(() if away else (Hint("+", "Add"),)),
             *end,
         )
 

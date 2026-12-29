@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -1381,3 +1382,17 @@ def test_the_lines_just_changed_flash_for_a_moment(
     assert flashed == (set() if calm else {"example-2.iso", "example-3.iso"})
     assert moving is not calm
     assert _page(shell).pace() != MOVING
+
+
+@pytest.mark.parametrize("tab", ["2", "4"])
+def test_the_footer_offers_to_add_right_after_the_actions(
+    client: FakeQbitClient, tab: str
+) -> None:
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.apply_space(controller.collect_space())
+    shell.press_key(tab)
+    wait(shell, 1)
+
+    said = " ".join(screen(shell).split("\n")[-2:])
+    assert re.search(r"a Actions +\+ Add +\? Help", said)
