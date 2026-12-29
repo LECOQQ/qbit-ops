@@ -248,7 +248,7 @@ class RestoreWindow(SheetWindow):
         error: Exception | None,
     ) -> None:
         if error is not None:
-            self._refused = (typed, reason(error))
+            self._shown, self._refused = None, (typed, reason(error))
         elif preview is None:
             self._asked = None
         else:
@@ -364,9 +364,18 @@ class RestoreWindow(SheetWindow):
         if not isinstance(field, _Fact):
             super()._press_field(field)
 
+    def _unread(self) -> bool:
+        """Whether the file named now could not be previewed."""
+        refused = self._refused
+        return (
+            refused is not None
+            and refused[0] == self._typed()
+            and self._preview() is None
+        )
+
     @property
     def action(self) -> str:
-        return "Restore"
+        return "Try Again" if self._unread() else "Restore"
 
     @property
     def way_out(self) -> str:
@@ -377,6 +386,8 @@ class RestoreWindow(SheetWindow):
         return self._sending
 
     def ready(self) -> bool:
+        if self._unread():
+            return True
         preview = self._preview()
         if preview is None or not preview.plan.has_changes:
             return False
@@ -389,6 +400,10 @@ class RestoreWindow(SheetWindow):
         super()._press_action()
 
     def confirm(self) -> None:
+        if self._unread():
+            self._asked = self._refused = None
+            self.advance()  # which reads it again
+            return
         preview = self._preview()
         assert preview is not None
         self._sending, self._refused = True, None
