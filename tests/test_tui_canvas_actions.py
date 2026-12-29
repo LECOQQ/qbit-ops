@@ -21,6 +21,7 @@ from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import MOVING, reason
 from qbit_ops.tui.canvas.window import capped
+from qbit_ops.tui.canvas.windows import delete as delete_window
 from qbit_ops.tui.canvas.windows.change import (
     UNCONFIRMED,
     ChangeSheet,
@@ -2304,6 +2305,86 @@ def test_notes_the_window_has_no_room_for_are_counted(
     assert held.index("boom") < held.index("ofthemnotshown")
     assert held.index("ofthemnotshown") < held.index("willchange")
     assert "…and1more" in held
+
+
+def test_a_category_list_gives_its_lines_to_long_notes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _filed(_FOLDERS["long"], subcategories=20)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(client, "torrents_set_category", fail)
+    shell = shell_on(client)
+    shell.press_key("2")
+    _keys(shell, "/", *"example-1", "enter")
+    _aim(shell, 1, 2, 3, 4)
+
+    _keys(shell, "a", "c", "down", "enter")
+    screen(shell)
+
+    window = _sheet(shell)
+    said = sum(
+        len(capped(text, window.note_width, 6)) for text, _ in window.remarks()
+    )
+    assert window.change.failure and said > 14
+    # Every note whole, the list shorter than its ten rows.
+    _all_said(shell)
+    assert 0 < _inside(shell).count("films/collection") < 9
+
+
+@pytest.mark.parametrize("more", [0, 5], ids=["most today", "more than room"])
+def test_delete_notes_stay_within_the_room(
+    monkeypatch: pytest.MonkeyPatch, more: int
+) -> None:
+    client = library_client(
+        torrents=[
+            _on_disk(1, "one.iso", content_path="/data"),
+            _on_disk(2, "shared.iso"),
+            _on_disk(3, "shared.iso"),
+            *(_on_disk(n, f"{n}.iso") for n in (4, 5, 6)),
+            _on_disk(7, "seven.iso", content_path="", save_path=""),
+            # Too many file lists to read them all.
+            *(
+                _on_disk(n, f"more-{n}", content_path="/data")
+                for n in range(8, 70)
+            ),
+        ]
+    )
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise qbittorrentapi.APIConnectionError("cut")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom " + "字" * 2000)
+
+    monkeypatch.setattr(client, "torrents_files", refuse)
+    monkeypatch.setattr(client, "torrents_delete", fail)
+    # No note of today goes past the room: ones to come must not either.
+    real = delete_window._kept_lines
+    monkeypatch.setattr(
+        delete_window,
+        "_kept_lines",
+        lambda report: [*real(report), *["Another thing to know."] * more],
+    )
+    shell = shell_on(client)
+    shell.press_key("2")
+    _keys(shell, "/", *"example-1", "enter")
+    _aim(shell, 1, 2, 4, 5, 6)
+    del client.torrents[5]
+
+    _keys(shell, "a", "d", "down", "enter")
+    screen(shell)
+
+    held = _inside(shell)
+    assert "boom" in held and "gonefromthelibrary" in held
+    assert "Cancel" in held
+    counted = re.search(r"…and\d+more", held)
+    if more:
+        assert counted
+    else:
+        assert "Noteveryfilelistcouldberead" in held and not counted
 
 
 def test_an_undo_which_failed_at_length_stays_on_screen(
