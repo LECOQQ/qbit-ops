@@ -513,7 +513,7 @@ class TorrentsPage(Page):
     def _draw_left_out(self, frame: Frame, y: int, narrow: bool) -> None:
         """What the search does not do, else what to do with what it
         keeps."""
-        palette, said, x = frame.palette, self.notice, 3
+        palette, said, x = frame.palette, self.notice, 2
         if said:
             shown = clipped(said, frame.width // 2)
             x = frame.write(3, y, f" {shown} ", palette.warning)
@@ -522,7 +522,7 @@ class TorrentsPage(Page):
         shown = len(self._torrents)
         left_out = 0 < shown < len(self._library)
         if left_out and not self.selected and not narrow:
-            x = frame.write(x, y, " ctrl a ", palette.text, bold=True)
+            x = frame.write(x, y, " ctrl a ", palette.soft, bold=True)
             these = f"These {counted(shown)}" if shown > 1 else "It"
             frame.write(x, y, f"Select {these} ", palette.faint)
 
