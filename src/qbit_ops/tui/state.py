@@ -902,6 +902,10 @@ class FreshTrackerPlan:
         )
 
 
+#: Why a change which was undone is not planned again.
+ALREADY_UNDONE = "Already undone."
+
+
 @dataclass(frozen=True)
 class FreshUndoPlan:
     """What undoing one change would put back, and the client it was read
@@ -2948,7 +2952,7 @@ class TuiController:
             current = reread(entry)
             reason = refusal(current, instance_key(client))
             if reason is None and current.undone_at is not None:
-                reason = "Already undone."
+                reason = ALREADY_UNDONE
             if reason is not None:
                 return reason
             assert current.record is not None
