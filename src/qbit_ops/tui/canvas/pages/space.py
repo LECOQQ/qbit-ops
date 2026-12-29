@@ -650,6 +650,13 @@ class SpacePage(Page):
 
     # -- keys ------------------------------------------------------------------
 
+    def reset(self) -> None:
+        self.stage.controller.clear_selection()
+        self._view = self._at = self._here = None
+        # Laid out again, even when the view does not change.
+        self._laid = ()
+        self._lay()
+
     def hints(self) -> Sequence[Hint | None]:
         here = self._here
         if here is None:
