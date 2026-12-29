@@ -860,7 +860,7 @@ async def test_the_canvas_tui_adds_known_reads_to_its_steady_state(
         return client
 
     with monkeypatch.context() as without:
-        without.setattr(CanvasApp, "_read_data", lambda self: None)
+        without.setattr(CanvasApp, "_read_data", lambda self, controller: None)
         before = await _canvas_calls(instance())
     after = await _canvas_calls(instance())
 
