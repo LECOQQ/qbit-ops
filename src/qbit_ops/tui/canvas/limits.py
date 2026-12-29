@@ -8,9 +8,28 @@ from functools import partial
 from qbit_ops.tui.canvas.chrome import LOST, Hint
 from qbit_ops.tui.canvas.stage import Stage, reason
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import ConnectionState, TuiController
+from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
 
 LIMITS_HINT = Hint("space", "Alternative Limits")
+
+
+def unreachable(state: TuiState, name: str | None) -> str | None:
+    """Why nothing can be asked of the instance, `None` when it answers."""
+    if (
+        state.connection is ConnectionState.CONNECTED
+        and state.instance_stats is not None
+    ):
+        return None
+    who = "The instance" if name is None else visible(name)
+    refused = state.connection in LOST and (
+        state.connection is not ConnectionState.RECONNECTING
+    )
+    why = (
+        f": {LOST[state.connection].lower()}"
+        if refused
+        else " is not answering"
+    )
+    return f"{who}{why}. Nothing was changed."
 
 
 def switch_limits(
@@ -24,20 +43,12 @@ def switch_limits(
     """Ask for the opposite of what the screen shows, and say what the
     instance answers: `say(text, good)`."""
     of_it = "" if name is None else f" for {visible(name)}"
-    who = "The instance" if name is None else visible(name)
-    state = controller.state
-    stats = state.instance_stats
-    if state.connection is not ConnectionState.CONNECTED or stats is None:
-        refused = state.connection in LOST and (
-            state.connection is not ConnectionState.RECONNECTING
-        )
-        why = (
-            f": {LOST[state.connection].lower()}"
-            if refused
-            else " is not answering"
-        )
-        say(f"{who}{why}. Nothing was changed.", False)
+    why = unreachable(controller.state, name)
+    if why is not None:
+        say(why, False)
         return
+    stats = controller.state.instance_stats
+    assert stats is not None
     enabled = not stats.alternative_limits_enabled
 
     def done(read: bool | None, error: Exception | None) -> None:

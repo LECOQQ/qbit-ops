@@ -1,6 +1,8 @@
 """Export and restore qBittorrent instance state."""
 
 import json
+import os
+import stat
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -38,7 +40,9 @@ __all__ = [
     "BackupRestorePlan",
     "BackupRestoreResult",
     "apply_backup_restore",
+    "count_rss_rules",
     "diff_backup_exports",
+    "export_destination_problem",
     "export_instance_state",
     "has_backup_diff",
     "load_export_file",
@@ -64,6 +68,7 @@ def export_instance_state(
     web_api_version: str,
     match_mode: TrackerMatchMode = "exact",
     on_rules_unread: Callable[[str], None] | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Export torrents, trackers, RSS rules and metadata.
 
@@ -81,7 +86,7 @@ def export_instance_state(
     then told why, in words safe to show.
     """
     torrents = _add_normalized_trackers(
-        list_torrents_with_trackers(client),
+        list_torrents_with_trackers(client, on_progress),
         match_mode,
     )
     # Counted from the torrents just read: a second library read could
@@ -139,6 +144,32 @@ def _as_rules(value: Any) -> dict[str, dict[str, Any]] | None:
         return None
 
     return {name: dict(rule) for name, rule in value.items()}
+
+
+def count_rss_rules(client: Any) -> int | None:
+    """How many RSS rules an export would hold, `None` if the instance does
+    not answer with rules."""
+    rules = _as_rules(client.rss_rules())
+    return None if rules is None else len(rules)
+
+
+def export_destination_problem(path: Path) -> str | None:
+    """Why an export cannot be written to `path`, `None` when it can.
+    Creates nothing."""
+    try:
+        # `lstat`, not `is_dir`: a symlink there is replaced, and from
+        # Python 3.14 `is_dir` answers False instead of raising.
+        if stat.S_ISDIR(path.lstat().st_mode):
+            return "it is a folder"
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except (OSError, ValueError):
+        return "the path cannot be accessed"
+    if not path.parent.is_dir():
+        return "its folder does not exist"
+    if not os.access(path.parent, os.W_OK | os.X_OK):
+        return "its folder is not writable"
+    return None
 
 
 def _differing_rule_fields(

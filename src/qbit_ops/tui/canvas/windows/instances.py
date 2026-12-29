@@ -13,7 +13,11 @@ from qbit_ops.tui.canvas.chrome import LOST, Hint, Zone, health
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, time_left
 from qbit_ops.tui.canvas.frame import Frame, clipped
-from qbit_ops.tui.canvas.limits import LIMITS_HINT, switch_limits
+from qbit_ops.tui.canvas.limits import (
+    LIMITS_HINT,
+    switch_limits,
+    unreachable,
+)
 from qbit_ops.tui.canvas.stage import STILL, Instance, Stage
 from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import (
@@ -23,6 +27,7 @@ from qbit_ops.tui.canvas.window import (
     draw_group,
     highlight,
 )
+from qbit_ops.tui.canvas.windows.backup import BackUpWindow
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
@@ -368,6 +373,7 @@ class InstancesWindow(_Listing):
             None,
             LIMITS_HINT,
             Hint("e", "Edit"),
+            Hint("b", "Back Up"),
             None,
             Hint("+", "Add"),
             close,
@@ -382,6 +388,8 @@ class InstancesWindow(_Listing):
                 self._connect(under)
         elif key == "space":
             self._switch_limits()
+        elif key == "b":
+            self._back_up()
         else:
             return super().press_key(key)
         return True
@@ -421,6 +429,17 @@ class InstancesWindow(_Listing):
             wanted=lambda: stage.window is self and not stage.leaving(),
             say=say,
         )
+
+    def _back_up(self) -> None:
+        chosen = self._row()
+        if chosen is None:
+            return
+        row, controller = chosen
+        why = unreachable(controller.state, row.name)
+        if why is not None:
+            self._said = (row.name, why, False)
+            return
+        self.stage.show(BackUpWindow(self.stage, controller, row.name))
 
     def _confirm(self, under: str) -> None:
         if under == _ENTRY:

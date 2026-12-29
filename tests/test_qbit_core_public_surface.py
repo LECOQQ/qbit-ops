@@ -53,7 +53,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.features.backup": """
         BackupExportError BackupRestorePlan BackupRestoreResult
-        apply_backup_restore diff_backup_exports export_instance_state
+        apply_backup_restore count_rss_rules diff_backup_exports
+        export_destination_problem export_instance_state
         has_backup_diff load_export_file plan_backup_restore
         redact_backup_diff write_export_file
     """,
