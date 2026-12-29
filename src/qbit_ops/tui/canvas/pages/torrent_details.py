@@ -131,7 +131,7 @@ def draw_small_detail(
     is tall enough, its lines as far as they go."""
     palette, moment = frame.palette, datetime.now().astimezone()
     width, height = frame.width - 2 - x, min(frame.height - 9, 27)
-    draw_box(frame, x, 4, width, height, palette.line)
+    draw_box(frame, x, 4, width, height, palette.border)
     left, room = x + 3, width - 6
     name = clipped(spelled(torrent.name), room)
     frame.write(left, 5, name, palette.text, bold=True)
