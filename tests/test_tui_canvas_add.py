@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import json
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from qbit_core.features.torrent_import import (
     TorrentImportError,
     parse_add_source,
 )
+from qbit_core.shared.bencode import decode_torrent
+from qbit_ops.cli.app import app
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.typed import typed
 from qbit_ops.tui.canvas.windows.add import AddWindow, as_source
@@ -23,6 +28,7 @@ from tests.canvas_library import (
     torrent,
     wait,
 )
+from tests.integration._bencode import bencode
 from tests.support import FakeQbitClient
 
 pytestmark = pytest.mark.tui
@@ -75,6 +81,11 @@ def client() -> FakeQbitClient:
 @pytest.fixture
 def shell(client: FakeQbitClient) -> Shell:
     return shell_on(client)
+
+
+@pytest.fixture(autouse=True)
+def own_journal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
 def _sent(client: FakeQbitClient) -> list[dict[str, Any]]:
@@ -572,6 +583,7 @@ def test_a_sheet_opened_again_too_early_still_offers_the_categories(
         f"t.example/{SECRET}/announce?a=1",
         f"example%2F{SECRET}%2Fannounce",
         f"tr=https%253A%252F%252Ft.example%252F{SECRET}%252Fannounce",
+        f"/tmp/x/passkey={SECRET}.zip",
     ],
 )
 def test_a_passkey_never_shows(
@@ -610,6 +622,8 @@ def test_a_passkey_never_shows(
         ("https://t.example", "https://t.example"),
         ("https://t.example/a", "https://t.example/…"),
         ("a\x1b[2J", visible("a\x1b[2J")),
+        (f"/data/passkey={SECRET}/x", "/data/…/x"),
+        (f"C:\\a\\passkey={SECRET}", "C:\\a\\…"),
     ],
 )
 def test_what_is_typed_shows_as_far_as_it_may(text: str, shown: str) -> None:
@@ -764,6 +778,13 @@ def test_one_source_alone_says_what_is_wrong_with_it() -> None:
         ("magnet", ""),
         ("'", ""),
         ("", ""),
+        ("/data/films", "/data/films"),
+        ("'/data/my films/'", "/data/my films/"),
+        ("downloads/", "downloads/"),
+        ("a.ZIP", "a.ZIP"),
+        ("C:\\data\\torrents", "C:\\data\\torrents"),
+        ("/", ""),
+        ("a/", ""),
     ],
 )
 def test_what_looks_like_a_source(text: str, source: str) -> None:
@@ -815,9 +836,7 @@ def test_a_sheet_does_not_move_while_it_is_filled(
 ) -> None:
     def top() -> int:
         lines = screen(shell, *size).split("\n")
-        return next(
-            n for n, line in enumerate(lines) if "Add a Torrent" in line
-        )
+        return next(n for n, line in enumerate(lines) if "Add Torrents" in line)
 
     _press(shell, "+")
     empty = top()
@@ -825,3 +844,327 @@ def test_a_sheet_does_not_move_while_it_is_filled(
     wait(shell, 1)
 
     assert top() == empty
+
+
+# -- a folder or a .zip ------------------------------------------------------
+
+
+def _file(name: str) -> bytes:
+    info = {
+        "name": name,
+        "piece length": 16384,
+        "pieces": b"0" * 20,
+        "length": 16384,
+    }
+    return bencode({"info": info})
+
+
+def _folder(tmp_path: Path, files: dict[str, bytes] | None = None) -> Path:
+    folder = tmp_path / "batch"
+    folder.mkdir()
+    for name, data in (files or TWO).items():
+        (folder / name).write_bytes(data)
+    return folder
+
+
+def _zip(tmp_path: Path, files: dict[str, bytes] | None = None) -> Path:
+    path = tmp_path / "batch.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in (files or TWO).items():
+            archive.writestr(name, data)
+    return path
+
+
+TWO = {"a.torrent": _file("a"), "b.torrent": _file("b")}
+MIXED = TWO | {
+    "c.torrent": _file("c"),
+    "twin.torrent": _file("a"),
+    "old-backup.torrent": b"half-written",
+    "notes.txt": b"not a torrent",
+}
+
+
+def _journal(shell: Shell) -> list[str]:
+    read = shell.stage.controller.collect_changes()
+    entries = () if read is None else read.entries
+    return [entry.record.action for entry in entries if entry.record]
+
+
+@pytest.mark.parametrize("packed", [_folder, _zip])
+def test_a_folder_counts_what_the_command_counts(
+    client: FakeQbitClient,
+    tmp_path: Path,
+    packed: Callable[..., Path],
+    runner: CliRunner,
+    configure_qbit_backend: Callable[..., Any],
+) -> None:
+    source = packed(tmp_path, MIXED)
+    there = decode_torrent(MIXED["c.torrent"]).info_hash
+    client.torrents.append({**torrent(9), "hash": there})
+    configure_qbit_backend(client=client)
+    command = ["torrents", "import", str(source), "--format", "json"]
+    said = json.loads(runner.invoke(app, command).stdout)
+    shell = shell_on(client)
+
+    shell.paste(str(source))
+    wait(shell, 1)
+
+    counts = ("ready", "existing", "duplicates", "invalid")
+    assert [said[key] for key in counts] == [2, 1, 1, 1]
+    shown = screen(shell)
+    assert "2 new torrents, 32.0 KiB" in shown
+    assert "1 already here, 1 duplicate, skipped" in shown
+    assert "1 unreadable: old-backup.torrent" in shown
+    assert _sent(client) == []
+
+    _press(shell, "enter")
+
+    (sent,) = _sent(client)
+    assert sent["torrent_files"] == list(TWO.values())
+    assert sent["is_stopped"] is True
+    assert (sent["category"], sent["save_path"], sent["tags"]) == (
+        None,
+        None,
+        None,
+    )
+    assert shell.stage.window is None
+    assert "Added 2 torrents, stopped" in screen(shell)
+    assert _journal(shell) == ["torrents_import"]
+
+
+def test_the_fields_apply_to_a_folder(
+    shell: Shell, client: FakeQbitClient, tmp_path: Path
+) -> None:
+    shell.paste(str(_folder(tmp_path)))
+    _press(shell, "down", "right", "down", "space")
+    _press(shell, "down", *"rare", "down", *"/data/new")
+    wait(shell, 1)
+
+    _press(shell, "enter")
+
+    (sent,) = _sent(client)
+    assert (sent["category"], sent["save_path"]) == ("films", "/data/new")
+    assert (sent["tags"], sent["is_stopped"]) == (["rare"], False)
+
+
+def test_one_torrent_starts_after_a_folder_was_typed(
+    shell: Shell, client: FakeQbitClient, tmp_path: Path
+) -> None:
+    shell.paste(str(_folder(tmp_path)))
+    wait(shell, 1)
+    _press(shell, "down", "down")
+    shell.paste(MAGNET)
+    wait(shell, 1)
+    _press(shell, "enter")
+
+    (sent,) = _sent(client)
+    assert sent["is_stopped"] is False
+
+
+def test_a_switch_turned_by_hand_stays_as_turned(
+    shell: Shell, client: FakeQbitClient, tmp_path: Path
+) -> None:
+    _press(shell, "+", "down", "down", "space")
+    shell.paste(MAGNET)
+    wait(shell, 1)
+    shell.paste(str(_folder(tmp_path)))
+    wait(shell, 1)
+    _press(shell, "space", "space", "enter")
+
+    (sent,) = _sent(client)
+    assert sent["torrent_files"] == list(TWO.values())
+    assert sent["is_stopped"] is True
+
+
+def test_what_is_sent_is_what_was_read(
+    shell: Shell, client: FakeQbitClient, tmp_path: Path
+) -> None:
+    folder = _folder(tmp_path)
+    shell.paste(str(folder))
+    wait(shell, 1)
+    (folder / "a.torrent").write_bytes(_file("another"))
+    (folder / "d.torrent").write_bytes(_file("d"))
+
+    _press(shell, "enter")
+
+    (sent,) = _sent(client)
+    assert sent["torrent_files"] == list(TWO.values())
+
+
+@pytest.mark.parametrize("given_up", ["escape", "another source", "leaving"])
+def test_a_reading_given_up_stops_at_the_next_file(
+    client: FakeQbitClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    given_up: str,
+) -> None:
+    later, leaving = Later(), []
+    shell = shell_on(client, run=later, leaving=lambda: bool(leaving))
+    _press(shell, "+")
+    later.end()
+    shell.paste(str(_folder(tmp_path)))
+    wait(shell, 1)
+    assert "Reading…" in _noted(shell)
+    work, _ = later.started()
+    asked, read, real = len(client.calls), [], Path.read_bytes
+
+    def give_up_while_reading(path: Path) -> bytes:
+        read.append(path.name)
+        if given_up == "escape":
+            _press(shell, "escape")
+        elif given_up == "leaving":
+            leaving.append(True)
+        else:
+            _press(shell, "backspace")
+            shell.advance(shell.stage.now + 0.05)
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", give_up_while_reading)
+
+    assert work() is None
+    assert read == ["a.torrent"]
+    assert len(client.calls) == asked
+
+
+@pytest.mark.parametrize("given_up", ["escape", "another instance", "leaving"])
+def test_what_has_not_started_of_a_folder_is_not_sent(
+    client: FakeQbitClient, tmp_path: Path, given_up: str
+) -> None:
+    files = {f"{n:02}.torrent": _file(str(n)) for n in range(45)}
+    leaving: list[bool] = []
+    shell = shell_on(client, leaving=lambda: bool(leaving))
+    add = client.torrents_add
+
+    def give_up_then_add(**kwargs: Any) -> Any:
+        if given_up == "escape":
+            _press(shell, "escape")
+        elif given_up == "leaving":
+            leaving.append(True)
+        else:
+            shell.stage.close()
+        return add(**kwargs)
+
+    client.torrents_add = give_up_then_add  # type: ignore[method-assign]
+    shell.paste(str(_folder(tmp_path, files)))
+    wait(shell, 1)
+
+    _press(shell, "enter")
+
+    assert [len(sent["torrent_files"]) for sent in _sent(client)] == [20]
+    if given_up == "leaving":
+        assert "25 not sent" in _noted(shell)
+    else:
+        told = "Added 20 of 45 torrents, stopped, 25 not sent"
+        assert told in screen(shell, 200, 60)
+
+
+def test_a_folder_given_up_before_the_first_batch_is_not_sent(
+    client: FakeQbitClient, tmp_path: Path
+) -> None:
+    later = Later()
+    shell = shell_on(client, run=later)
+    _press(shell, "+")
+    later.end()
+    shell.paste(str(_folder(tmp_path)))
+    wait(shell, 1)
+    later.end()
+    _press(shell, "enter")
+    assert "Adding…" in _noted(shell)
+    _press(shell, "escape")
+    later.end()
+
+    assert _sent(client) == []
+    assert "! batch: not added" in screen(shell)
+
+
+def test_a_folder_read_by_another_client_is_not_sent(tmp_path: Path) -> None:
+    first, second = library_client(), library_client()
+    clients = iter([first, second])
+    controller = TuiController(client_factory=lambda: next(clients), host=HOST)
+    controller.refresh()
+    fresh = controller.collect_import_plan(str(_folder(tmp_path)))
+    assert fresh is not None
+    controller.reset_connection(HOST)
+    controller.collect_instance_lists()
+
+    result = controller.apply_import_plan(
+        fresh, category=None, save_path=None, tags=(), stopped=True
+    )
+
+    assert result is None
+    assert _sent(first) == _sent(second) == []
+
+
+def test_what_did_not_enter_is_said_and_nothing_is_sent_again(
+    shell: Shell, client: FakeQbitClient, tmp_path: Path
+) -> None:
+    client.torrents_add_answer = {
+        "success_count": 1,
+        "failure_count": 1,
+        "pending_count": 0,
+        "added_torrent_ids": [decode_torrent(TWO["a.torrent"]).info_hash],
+    }
+    shell.paste(str(_folder(tmp_path)))
+    wait(shell, 1)
+    _press(shell, "enter")
+
+    said = _noted(shell)
+    assert said.startswith("Added 1 of 2 torrents, stopped")
+    assert "1 refused or unconfirmed" in said
+    assert "refused by qBittorrent" in said
+    assert "Try Again" in screen(shell)
+    wait(shell, 3)
+    assert len(_sent(client)) == 1
+
+    _press(shell, "enter")
+    wait(shell, 1)
+    assert "2 new torrents" in screen(shell)
+    assert len(_sent(client)) == 1
+
+
+@pytest.mark.parametrize(
+    ("files", "said"),
+    [
+        ({"notes.txt": b"x"}, "No .torrent file in it"),
+        ({"bad.torrent": b"x"}, "No new torrent 1 unreadable: bad.torrent"),
+    ],
+)
+def test_a_folder_with_nothing_to_add_says_so(
+    shell: Shell,
+    client: FakeQbitClient,
+    tmp_path: Path,
+    files: dict[str, bytes],
+    said: str,
+) -> None:
+    shell.paste(str(_folder(tmp_path, files)))
+    wait(shell, 1)
+
+    assert _noted(shell) == said
+    _press(shell, "enter")
+    assert _sent(client) == []
+
+
+def test_a_refused_archive_says_why_without_its_path(
+    shell: Shell, tmp_path: Path
+) -> None:
+    path = tmp_path / f"passkey={SECRET}.zip"
+    path.write_bytes(b"not a zip")
+    shell.paste(str(path))
+    wait(shell, 1)
+
+    assert _noted(shell).startswith("Unable to open the source as a zip")
+    assert SECRET[:6] not in screen(shell)
+
+
+def test_hostile_names_hide_neither_the_counts_nor_the_buttons(
+    shell: Shell, tmp_path: Path
+) -> None:
+    names = [f"passkey={SECRET}", "\x1b[2J", "漢" * 70]
+    files = TWO | {f"{name}.torrent": b"no" for name in names}
+    shell.paste(str(_folder(tmp_path, files)))
+    wait(shell, 1)
+
+    shown = screen(shell)
+    assert "2 new torrents" in shown and "3 unreadable: " in shown
+    assert "Cancel" in shown and " Add " in shown
+    assert "\x1b" not in shown and SECRET[:6] not in shown

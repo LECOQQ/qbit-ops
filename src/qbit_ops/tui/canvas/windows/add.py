@@ -1,20 +1,27 @@
-"""Add a torrent: a magnet link, a URL or a `.torrent` file."""
+"""Add torrents: a magnet link, a URL, a `.torrent` file, or a folder or
+a `.zip` of them."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from pathlib import PurePath, PurePosixPath
 from typing import NamedTuple
 
 from qbit_core.features.torrent_import import (
+    NOT_SENT_MESSAGE,
     AddOutcome,
     AddSource,
     TorrentImportError,
+    TorrentImportPlan,
+    TorrentImportResult,
     is_absolute_path,
 )
+from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_core.qbit.client import failure_text
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.selection import normalize_tokens
-from qbit_ops.tui.canvas.frame import tail_of
+from qbit_ops.tui.canvas.frame import tail_of, width_of
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
     Note,
@@ -24,7 +31,7 @@ from qbit_ops.tui.canvas.sheet import (
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import FreshAddPlan
+from qbit_ops.tui.state import FreshAddPlan, FreshImportPlan
 
 #: Seconds without a change before the instance is asked about a source.
 _PAUSE = 0.5
@@ -37,18 +44,37 @@ class _Request(NamedTuple):
     folder: str | None
 
 
+class _Start(SwitchField):
+    """On for one torrent and off for many, as `torrents add` and
+    `torrents import` are, until it is turned by hand."""
+
+    def __init__(self) -> None:
+        super().__init__("Start Right Away", on=True)
+        self.turned = False
+
+    def press_key(self, key: str) -> None:
+        self.turned = self.turned or key in ("space", "left", "right")
+        super().press_key(key)
+
+    def click(self) -> None:
+        self.turned = True
+        super().click()
+
+
 class AddWindow(SheetWindow):
     """What would be added is read again after each change, and only what
     was read and is on screen can be added."""
 
-    heading = "Add a Torrent"
+    heading = "Add Torrents"
     note_lines = 3
 
     def __init__(self, stage: Stage, source: str = "") -> None:
-        self._source = TextField(placeholder="Magnet, URL or .torrent file")
+        self._source = TextField(
+            placeholder="Magnet, URL, .torrent, folder or .zip"
+        )
         known = stage.state.categories_available
         self._category = ChoiceField("Category", [_NO_CATEGORY, *known])
-        self._starts = SwitchField("Start Right Away", on=True)
+        self._starts = _Start()
         self._tags = TextField("Tags", placeholder="none")
         self._folder = TextField("Folder", placeholder="the category's own")
         super().__init__(
@@ -61,14 +87,24 @@ class AddWindow(SheetWindow):
         self._lists_asked = self._ask_lists()
         self._asked: _Request | None = None
         self._ask_at = float("inf")
-        self._plan: FreshAddPlan | None = None
+        self._plan: FreshAddPlan | FreshImportPlan | None = None
+        #: What the folder or `.zip` of `_plan` holds, one (text, ink) each.
+        self._counts: list[tuple[str, str]] = []
+        #: What an add that did not wholly succeed has done, likewise.
+        self._report: list[tuple[str, str]] = []
         self._listing = 0
         self._refusal = ""
         self._again = False
         self._sending = False
         self._source.paste(source)
+        self._follow_source()
 
     # -- what would be added -------------------------------------------------
+
+    def _follow_source(self) -> None:
+        """Until the switch is turned, it says what the source will do."""
+        if not self._starts.turned:
+            self._starts.on = not is_batch(as_source(self._source.value))
 
     def advance(self) -> None:
         """A change forgets what was read, then a pause reads it again."""
@@ -78,31 +114,97 @@ class AddWindow(SheetWindow):
         request, now = self._request(), self.stage.now
         if request != self._asked or self._is_left_behind():
             self._asked, self._plan, self._refusal = request, None, ""
-            self._again = False
+            self._again, self._report = False, []
             self._listing = controller.listed_client_identity
             self._ask_at = now + _PAUSE if request else float("inf")
         if request is None or now < self._ask_at:
             return
 
-        def take(plan: FreshAddPlan | None, error: Exception | None) -> None:
+        def take(
+            plan: FreshAddPlan | FreshImportPlan | None,
+            error: Exception | None,
+        ) -> None:
             if request == self._asked:
                 self._take_plan(plan, error)
 
-        asked = self.stage.run(
-            lambda: controller.collect_add_plan(*request), take
-        )
+        asked = self.stage.run(lambda: self._collect(request), take)
         self._ask_at = float("inf") if asked else now + _PAUSE
 
+    def _collect(
+        self, request: _Request
+    ) -> FreshAddPlan | FreshImportPlan | None:
+        controller = self.stage.controller
+        if not is_batch(request.source):
+            return controller.collect_add_plan(*request)
+        # A long reading stops with the window, or with another source.
+        return controller.collect_import_plan(
+            request.source,
+            lambda: request == self._asked and self._still_shown(),
+        )
+
+    def _still_shown(self) -> bool:
+        return self.stage.window is self and not self.stage.leaving()
+
     def _take_plan(
-        self, plan: FreshAddPlan | None, error: Exception | None
+        self,
+        plan: FreshAddPlan | FreshImportPlan | None,
+        error: Exception | None,
     ) -> None:
         self._plan, self._ask_at = plan, float("inf")
         if error is not None:
-            self._refusal = reason(error)
+            self._refusal = self._explained(error)
             # A source badly written stays so until it is changed.
             self._again = not isinstance(error, TorrentImportError)
-        elif not self._is_current():
+            return
+        if plan is None:
+            # The reading was given up halfway: read it again.
+            self._asked = None
+            return
+        if isinstance(plan, FreshImportPlan):
+            self._counts = self._counted(plan.plan)
+        if not self._is_current():
             self.stage.refresh()
+
+    def _explained(self, error: Exception) -> str:
+        """Why a source was refused, without the path typed above: it may
+        hold a key, and leaves no room for the reason."""
+        assert self._asked is not None
+        if not is_batch(self._asked.source):
+            return reason(error)
+        path = str(PurePath(self._asked.source))
+        said = failure_text(error).replace(path, "the source")
+        said = _safe(said) or type(error).__name__
+        return said[:1].upper() + said[1:]
+
+    def _counted(self, plan: TorrentImportPlan) -> list[tuple[str, str]]:
+        """What would be added, what is left aside and what cannot be
+        read."""
+        ready = len(plan.ready)
+        if ready:
+            head = f"{ready} new torrent{_s(ready)}"
+            sizes = [c.size for c in plan.ready if c.size is not None]
+            if len(sizes) == ready:
+                head += f", {format_bytes(sum(sizes))}"
+            told = [(head, "text")]
+        elif plan.discovered:
+            told = [("No new torrent", "warning")]
+        else:
+            told = [("No .torrent file in it", "warning")]
+        here, twice = len(plan.existing_hashes), len(plan.duplicate_hashes)
+        aside = [f"{here} already here"] if here else []
+        if twice:
+            aside.append(f"{twice} duplicate{_s(twice)}")
+        if aside:
+            told.append((f"{', '.join(aside)}, skipped", "soft"))
+        if plan.invalid_entries:
+            names = ""
+            for issue in plan.invalid_entries:
+                names += f", {_file_name(issue.source_name)}"
+                if width_of(names) > self.note_width:
+                    break
+            count = len(plan.invalid_entries)
+            told.append((f"{count} unreadable: {names[2:]}", "warning"))
+        return told
 
     def _is_current(self) -> bool:
         """Whether it was read from the instance the page shows."""
@@ -124,8 +226,13 @@ class AddWindow(SheetWindow):
         source, folder = as_source(self._source.value), self._folder.value
         if not source or self._mistake():
             return None
-        category = self._category.value if self._category.chosen else None
-        return _Request(source, category, folder.strip() or None)
+        if is_batch(source):
+            # What a folder holds does not depend on where it lands.
+            return _Request(source, None, None)
+        return _Request(source, self._chosen(), folder.strip() or None)
+
+    def _chosen(self) -> str | None:
+        return self._category.value if self._category.chosen else None
 
     def _mistake(self) -> str:
         """What is wrong with the fields, before the instance is asked."""
@@ -163,10 +270,18 @@ class AddWindow(SheetWindow):
             return [("Adding…", palette.soft)]
         if self._mistake():
             return [(self._mistake(), palette.warning)]
+        if self._report:
+            return [(text, getattr(palette, ink)) for text, ink in self._report]
         if self._refusal:
             return [(self._refusal, palette.error)]
         if self._plan is None:
+            if self._asked is not None and is_batch(self._asked.source):
+                return [("Reading…", palette.soft)]
             return []
+        if isinstance(self._plan, FreshImportPlan):
+            if not self._is_current():
+                return [("Reading the library…", palette.soft)]
+            return [(text, getattr(palette, ink)) for text, ink in self._counts]
         plan = self._plan.plan
         (source,) = plan.sources
         told = [(_name(source), palette.text)]
@@ -203,25 +318,49 @@ class AddWindow(SheetWindow):
             # Read again first: it may have been added after all.
             self._asked = None
             return
-        request, plan, stage = self._asked, self._plan, self.stage
+        request, plan = self._asked, self._plan
         assert request is not None and plan is not None
-        tags, stopped = self._tag_names(), not self._starts.on
         self._sending = True
-        if not stage.run(
+        if isinstance(plan, FreshImportPlan):
+            sent = self._send_many(plan, request.source)
+        else:
+            sent = self._send_one(plan, request)
+        if not sent:
+            self._sending = False
+            self._refuse("not added, another request is not over")
+
+    def _send_one(self, plan: FreshAddPlan, request: _Request) -> bool:
+        stage = self.stage
+        tags, stopped = self._tag_names(), not self._starts.on
+        return stage.run(
             lambda: stage.controller.apply_add_plan(
                 plan,
                 category=request.category,
                 save_path=request.folder,
                 tags=tags,
                 stopped=stopped,
-                still_wanted=lambda: (
-                    stage.window is self and not stage.leaving()
-                ),
+                still_wanted=self._still_shown,
             ),
             lambda outcome, error: self._take_outcome(plan, outcome, error),
-        ):
-            self._sending = False
-            self._refuse("not added, another request is not over")
+        )
+
+    def _send_many(self, plan: FreshImportPlan, source: str) -> bool:
+        stage, category = self.stage, self._chosen()
+        folder = self._folder.value.strip() or None
+        tags, stopped = self._tag_names(), not self._starts.on
+        return stage.run(
+            lambda: stage.controller.apply_import_plan(
+                plan,
+                category=category,
+                save_path=folder,
+                tags=tags,
+                stopped=stopped,
+                still_wanted=self._still_shown,
+            ),
+            lambda result, error: self._take_result(
+                plan, source, stopped, result, error
+            ),
+        )
 
     def _take_outcome(
         self,
@@ -231,23 +370,78 @@ class AddWindow(SheetWindow):
     ) -> None:
         self._sending = False
         self.stage.refresh()
-        (source,), shows = plan.plan.sources, self.stage.window is self
+        (source,) = plan.plan.sources
         if outcome is not None and outcome.status != "failed":
             self.stage.tell(_added(source, outcome))
-            if shows:
+            if self.stage.window is self:
                 self.stage.close()
             return
-        said = "not added"
+        said = None
         if error is not None:
             said = reason(error)
         elif outcome is not None:
             said = visible(outcome.message)
-        elif shows:
-            said = "not added, the connection changed"
-        if shows:
-            self._refuse(said)
+        self._not_added(_name(source), said)
+
+    def _take_result(
+        self,
+        plan: FreshImportPlan,
+        source: str,
+        stopped: bool,
+        result: TorrentImportResult | None,
+        error: Exception | None,
+    ) -> None:
+        self._sending = False
+        self.stage.refresh()
+        if result is None:
+            said = None if error is None else self._explained(error)
+            self._not_added(_file_name(source), said)
+            return
+        shows = self.stage.window is self
+        journal = self.stage.controller.journal_failure
+        unsaved = "" if journal is None else visible(journal)
+        state = ", stopped" if stopped else ""
+        pending = len(result.pending_hashes)
+        if not result.failed and not pending:
+            told = f"Added {_many(plan.plan)}{state}"
+            if unsaved:
+                self.stage.warn(f"{told}. {unsaved}")
+            else:
+                self.stage.tell(told)
+            if shows:
+                self.stage.close()
+            return
+        added, asked = len(result.imported_hashes), len(plan.plan.ready)
+        head = f"Added {added} of {asked} torrent{_s(asked)}{state}"
+        unsent = sum(f.message == NOT_SENT_MESSAGE for f in result.failed)
+        counts = (
+            (len(result.failed) - unsent, "refused or unconfirmed"),
+            (pending, "pending"),
+            (unsent, "not sent"),
+        )
+        left = ", ".join(f"{count} {what}" for count, what in counts if count)
+        if not shows:
+            told = f"{head}, {left}"
+            self.stage.warn(f"{told}. {unsaved}" if unsaved else told)
+            return
+        self._report = [(head, "text"), (left, "error")]
+        why = next(
+            (f.message for f in result.failed if f.message != NOT_SENT_MESSAGE),
+            "",
+        )
+        if why:
+            self._report.append((_safe(why), "soft"))
+        if unsaved:
+            self.stage.warn(unsaved)
+        # Nothing is sent again by itself: it is read again first.
+        self._plan, self._again = None, True
+
+    def _not_added(self, name: str, said: str | None) -> None:
+        """Say it in the window, or in a notice once it is closed."""
+        if self.stage.window is not self:
+            self.stage.warn(f"{name}: {said or 'not added'}")
         else:
-            self.stage.warn(f"{_name(source)}: {said}")
+            self._refuse(said or "not added, the connection changed")
 
     def _refuse(self, said: str) -> None:
         self._refusal = said[:1].upper() + said[1:]
@@ -261,10 +455,38 @@ class AddWindow(SheetWindow):
         if whole and free and not self.frozen:
             self.field, self._source.value = self._source, ""
         super().paste(text)
+        self._follow_source()
+
+    def press_key(self, key: str) -> bool:
+        kept = super().press_key(key)
+        self._follow_source()
+        return kept
 
 
 def _name(source: AddSource) -> str:
     return visible(source.name or source.host or "A torrent without a name")
+
+
+def _safe(text: str) -> str:
+    """Text a file or the server wrote, free of keys and of controls."""
+    return visible(sanitize_tracker_text(text))
+
+
+def _file_name(path: str) -> str:
+    """The last part of a path or of an archive member."""
+    return _safe(PurePosixPath(path).name)
+
+
+def _many(plan: TorrentImportPlan) -> str:
+    """What was added, one torrent by its name."""
+    if len(plan.ready) != 1:
+        return f"{len(plan.ready)} torrents"
+    (only,) = plan.ready
+    return _safe(only.display_name or only.source_name)
+
+
+def _s(count: int) -> str:
+    return "" if count == 1 else "s"
 
 
 def _size(source: AddSource) -> str:
@@ -287,10 +509,18 @@ def is_link(text: str) -> bool:
     return "://" in text or text.lower().startswith("magnet:")
 
 
+def is_batch(source: str) -> bool:
+    """Whether a source, as `as_source` gives it, holds many torrents: a
+    folder or a `.zip`, what `torrents import` takes."""
+    single = is_link(source) or source.lower().endswith(".torrent")
+    return bool(source) and not single
+
+
 def as_source(text: str) -> str:
-    """What `text` would add, as `torrents add` takes it: empty when it does
-    not look like a source. A file dropped on a terminal comes quoted, or
-    with its spaces and its brackets escaped."""
+    """What `text` would add, as `torrents add` or `torrents import` takes
+    it: empty when it does not look like a source. A file dropped on a
+    terminal comes quoted, or with its spaces and its brackets escaped, and
+    a folder without its last slash."""
     text = text.strip()
     if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"":
         text = text[1:-1].strip()
@@ -298,4 +528,7 @@ def as_source(text: str) -> str:
         text = re.sub(r"\\(.)", r"\1", text)
     if text.lower().startswith(("magnet:?", "http://", "https://")):
         return text
-    return text if text.lower().endswith(".torrent") else ""
+    if text.lower().endswith((".torrent", ".zip")):
+        return text
+    folder = text.endswith("/") and len(text) > 2
+    return text if folder or len(text) > 1 and is_absolute_path(text) else ""

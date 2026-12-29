@@ -12,7 +12,7 @@ import ipaddress
 import re
 import stat
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -30,17 +30,21 @@ from qbit_core.shared.bencode import BencodeError, decode_torrent
 __all__ = [
     "AddOutcome",
     "AddSource",
+    "NOT_SENT_MESSAGE",
     "TorrentAddPlan",
     "TorrentImportError",
     "TorrentImportPlan",
+    "TorrentImportRead",
     "TorrentImportResult",
     "apply_torrent_add",
     "apply_torrent_import",
+    "classify_torrent_import",
     "is_absolute_path",
     "parse_add_source",
     "parse_add_sources",
     "plan_torrent_add",
     "plan_torrent_import",
+    "read_torrent_import",
 ]
 
 MAX_TORRENT_FILE_SIZE = 10 * 1024 * 1024
@@ -50,6 +54,8 @@ MAX_ZIP_COMPRESSION_RATIO = 100
 MAX_ZIP_PATH_DEPTH = 12
 IMPORT_BATCH_SIZE = 20
 MAX_SERVER_TEXT_LENGTH = 200
+#: Why a torrent failed when its batch was given up before its call.
+NOT_SENT_MESSAGE = "not sent"
 
 _WINDOWS_DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
@@ -119,6 +125,15 @@ class TorrentImportResult:
 
 
 @dataclass(frozen=True)
+class TorrentImportRead:
+    """What a source holds, before qBittorrent is asked about it."""
+
+    discovered: int
+    candidates: tuple[TorrentImportCandidate, ...]
+    invalid_entries: tuple[ImportIssue, ...]
+
+
+@dataclass(frozen=True)
 class _RawEntry:
     """A discovered source entry, either readable bytes or a reason it isn't."""
 
@@ -145,7 +160,9 @@ def _discover_file(source: Path) -> list[_RawEntry]:
     return [_RawEntry(name=source.name, data=data)]
 
 
-def _discover_directory(source: Path, *, recursive: bool) -> list[_RawEntry]:
+def _discover_directory(
+    source: Path, *, recursive: bool, between_files: Callable[[], object]
+) -> list[_RawEntry]:
     paths = source.rglob("*") if recursive else source.iterdir()
     torrent_paths = sorted(
         (p for p in paths if p.is_file() and p.suffix.lower() == ".torrent"),
@@ -154,6 +171,7 @@ def _discover_directory(source: Path, *, recursive: bool) -> list[_RawEntry]:
 
     entries: list[_RawEntry] = []
     for path in torrent_paths:
+        between_files()
         try:
             data = path.read_bytes()
         except OSError as error:
@@ -209,7 +227,9 @@ def _refuse_unsafe_zip_member(source: Path, info: zipfile.ZipInfo) -> None:
         )
 
 
-def _discover_zip(source: Path) -> list[_RawEntry]:
+def _discover_zip(
+    source: Path, *, between_files: Callable[[], object]
+) -> list[_RawEntry]:
     try:
         archive = zipfile.ZipFile(source)
     except (OSError, zipfile.BadZipFile) as error:
@@ -253,6 +273,7 @@ def _discover_zip(source: Path) -> list[_RawEntry]:
 
         entries: list[_RawEntry] = []
         for info in torrent_infos:
+            between_files()
             name = info.filename
             if info.file_size > MAX_TORRENT_FILE_SIZE:
                 entries.append(
@@ -314,13 +335,29 @@ def plan_torrent_import(
 
     No mutation.
     """
+    read = read_torrent_import(source, recursive=recursive)
+    return classify_torrent_import(client, read)
+
+
+def read_torrent_import(
+    source: Path,
+    *,
+    recursive: bool = False,
+    between_files: Callable[[], object] = lambda: None,
+) -> TorrentImportRead:
+    """The half of `plan_torrent_import` that reads the disk alone.
+
+    `between_files` is called before each file: raise from it to stop.
+    """
     if not source.exists():
         raise TorrentImportError(f"{source} does not exist")
 
     if source.is_dir():
-        raw_entries = _discover_directory(source, recursive=recursive)
+        raw_entries = _discover_directory(
+            source, recursive=recursive, between_files=between_files
+        )
     elif source.suffix.lower() == ".zip":
-        raw_entries = _discover_zip(source)
+        raw_entries = _discover_zip(source, between_files=between_files)
     elif source.suffix.lower() == ".torrent":
         raw_entries = _discover_file(source)
     else:
@@ -332,6 +369,7 @@ def plan_torrent_import(
     candidates: list[TorrentImportCandidate] = []
     invalid_entries: list[ImportIssue] = []
     for entry in raw_entries:
+        between_files()
         if entry.error is not None:
             invalid_entries.append(
                 ImportIssue(source_name=entry.name, message=entry.error)
@@ -356,13 +394,23 @@ def plan_torrent_import(
             )
         )
 
+    return TorrentImportRead(
+        len(raw_entries), tuple(candidates), tuple(invalid_entries)
+    )
+
+
+def classify_torrent_import(
+    client: Any, read: TorrentImportRead
+) -> TorrentImportPlan:
+    """The plan of what `read_torrent_import` found, against what `client`
+    already has. No mutation."""
     existing_hashes = _fetch_existing_hashes(client)
 
     ready: list[TorrentImportCandidate] = []
     existing: list[str] = []
     duplicates: list[str] = []
     seen: set[str] = set()
-    for candidate in candidates:
+    for candidate in read.candidates:
         if candidate.info_hash in existing_hashes:
             existing.append(candidate.info_hash)
         elif candidate.info_hash in seen:
@@ -372,12 +420,12 @@ def plan_torrent_import(
             ready.append(candidate)
 
     return TorrentImportPlan(
-        discovered=len(raw_entries),
-        candidates=tuple(candidates),
+        discovered=read.discovered,
+        candidates=read.candidates,
         ready=tuple(ready),
         existing_hashes=tuple(existing),
         duplicate_hashes=tuple(duplicates),
-        invalid_entries=tuple(invalid_entries),
+        invalid_entries=read.invalid_entries,
     )
 
 
@@ -389,15 +437,18 @@ def apply_torrent_import(
     category: str | None = None,
     tags: Sequence[str] = (),
     paused: bool = True,
+    still_wanted: Callable[[], bool] = lambda: True,
 ) -> TorrentImportResult:
     """Add `plan.ready` via the WebUI API, chunked into grouped calls.
 
     The answer of each call is read. A batch that raises, or that
     qBittorrent refuses, marks every torrent in it as failed but never
-    aborts the remaining batches. A JSON answer (Web API 2.14+) is
-    matched to the torrents by identifier; when its counts do not say
-    which torrents were refused (a v2 or hybrid torrent is identified
-    differently), those are failed as unconfirmed, never imported.
+    aborts the remaining batches. `still_wanted` is asked before each
+    call: on no, what is left fails as `NOT_SENT_MESSAGE`. A JSON answer
+    (Web API 2.14+) is matched to the torrents by identifier; when its
+    counts do not say which torrents were refused (a v2 or hybrid torrent
+    is identified differently), those are failed as unconfirmed, never
+    imported.
     "Ok." (older servers) means at least one torrent of the batch was
     added: a partial refusal cannot be seen there. Nothing is read back
     from the instance, since the add is asynchronous.
@@ -407,6 +458,9 @@ def apply_torrent_import(
     failed: list[ImportFailure] = []
 
     for start in range(0, len(plan.ready), IMPORT_BATCH_SIZE):
+        if not still_wanted():
+            failed.extend(_refused(plan.ready[start:], NOT_SENT_MESSAGE))
+            break
         batch = plan.ready[start : start + IMPORT_BATCH_SIZE]
         try:
             answer = client.torrents_add(

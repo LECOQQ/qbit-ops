@@ -13,10 +13,13 @@ from qbit_core.features.torrent_import import (
     MAX_SERVER_TEXT_LENGTH,
     MAX_ZIP_ENTRIES,
     MAX_ZIP_PATH_DEPTH,
+    NOT_SENT_MESSAGE,
     TorrentImportError,
     apply_torrent_import,
+    classify_torrent_import,
     parse_add_sources,
     plan_torrent_import,
+    read_torrent_import,
 )
 from qbit_core.shared.bencode import BencodeError, decode, decode_torrent
 from tests.integration._bencode import bencode
@@ -518,6 +521,82 @@ def test_plan_import_detects_existing_torrent(tmp_path: Path) -> None:
 
     assert not plan.ready
     assert plan.existing_hashes == (info_hash,)
+
+
+# --- reading alone, and giving up ------------------------------------------
+
+
+class _Stop(Exception):
+    pass
+
+
+@pytest.mark.parametrize("packed", ["folder", "zip"])
+def test_a_reading_stops_at_the_file_it_is_told_to(
+    tmp_path: Path, packed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ["a.torrent", "b.torrent", "c.torrent"]
+    source = tmp_path
+    if packed == "zip":
+        source = tmp_path / "batch.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            for name in names:
+                archive.writestr(name, _build_torrent(name))
+    else:
+        for name in names:
+            (tmp_path / name).write_bytes(_build_torrent(name))
+    asked: list[None] = []
+    decoded: list[bytes] = []
+    monkeypatch.setattr(
+        "qbit_core.features.torrent_import.decode_torrent", decoded.append
+    )
+
+    def stop_at_the_second() -> None:
+        asked.append(None)
+        if len(asked) == 2:
+            raise _Stop
+
+    with pytest.raises(_Stop):
+        read_torrent_import(source, between_files=stop_at_the_second)
+
+    assert (len(asked), decoded) == (2, [])
+
+
+def test_what_was_read_is_compared_with_the_client_later(
+    tmp_path: Path,
+) -> None:
+    data = _build_torrent("later")
+    path = tmp_path / "t.torrent"
+    path.write_bytes(data)
+    read = read_torrent_import(path)
+    path.unlink()
+
+    plan = classify_torrent_import(
+        _FakeImportClient(existing_hashes=[_info_hash(data)]), read
+    )
+
+    assert plan.existing_hashes == (_info_hash(data),)
+    assert (plan.discovered, plan.ready) == (1, ())
+
+
+def test_no_batch_starts_once_the_add_is_no_longer_wanted(
+    tmp_path: Path,
+) -> None:
+    for number in range(IMPORT_BATCH_SIZE * 2 + 1):
+        (tmp_path / f"{number:02}.torrent").write_bytes(
+            _build_torrent(str(number))
+        )
+    client = _FakeImportClient()
+    plan = plan_torrent_import(client, tmp_path)
+
+    result = apply_torrent_import(
+        client, plan, still_wanted=lambda: not client.add_calls
+    )
+
+    assert len(client.add_calls) == 1
+    assert len(result.imported_hashes) == IMPORT_BATCH_SIZE
+    assert [failure.message for failure in result.failed] == [
+        NOT_SENT_MESSAGE
+    ] * (IMPORT_BATCH_SIZE + 1)
 
 
 # --- apply ----------------------------------------------------------------
