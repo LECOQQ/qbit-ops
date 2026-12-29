@@ -1027,6 +1027,18 @@ def test_a_single_torrent_shown_is_offered_as_it() -> None:
     assert "ctrl a Select It " in screen(shell)
 
 
+def test_the_offer_to_select_starts_two_columns_in_and_soft() -> None:
+    shell, _ = _sorted_out()
+
+    _type(shell, "/category:music")
+
+    frame = shell.draw(120, 36)
+    lines = zip(frame.rows, frame.text().splitlines(), strict=True)
+    row, line = next(each for each in lines if "Select It" in each[1])
+    assert line.startswith("── ctrl a Select It ")
+    assert (row[3].ink, row[3].bold) == (shell.stage.palette.soft, True)
+
+
 def test_a_filter_that_leaves_nothing_out_offers_no_selection() -> None:
     shell, _ = _sorted_out()
 
