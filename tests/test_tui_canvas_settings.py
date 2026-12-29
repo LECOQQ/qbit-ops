@@ -22,6 +22,7 @@ from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.pages.overview_data import client_rows, short_paths
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.data import Reading
 from qbit_ops.tui_preferences import (
@@ -698,6 +699,73 @@ def test_settings_have_the_one_button_and_the_footer_says_esc() -> None:
     assert any("Done" in line for line in window)
     assert not any("Cancel" in line for line in window)
     assert "esc Cancel" in footer
+
+
+def _entry_line(shell: Shell) -> str:
+    lines = screen(shell).split("\n")
+    return next(line for line in lines if "Instances…" in line)
+
+
+def _settings_with_entry() -> tuple[Shell, list[None]]:
+    looked: list[None] = []
+    shell = shell_on(library_client(), look=lambda: looked.append(None))
+    shell.press_key(",")
+    return shell, looked
+
+
+def test_settings_end_on_the_instances_and_the_key_that_opens_them() -> None:
+    shell, _looked = _settings_with_entry()
+
+    said = screen(shell)
+
+    assert said.index("Peers by Country") < said.index("Instances…")
+    assert re.search(r"Instances… +o +│", _entry_line(shell))
+
+
+@pytest.mark.parametrize("way", ["o", "up enter", "click"])
+def test_the_instances_open_from_the_settings(way: str) -> None:
+    shell, looked = _settings_with_entry()
+
+    if way == "click":
+        _click(shell, "Instances…")
+    else:
+        _press(shell, way)
+
+    assert isinstance(shell.stage.window, InstancesWindow)
+    assert looked == [None]
+
+
+def test_the_footer_says_what_enter_does_on_the_instances() -> None:
+    shell, _looked = _settings_with_entry()
+    assert "enter Done" in screen(shell).split("\n")[-1]
+
+    shell.press_key("up")
+
+    footer = screen(shell).split("\n")[-1]
+    assert "enter Open" in footer and "enter Done" not in footer
+
+
+def test_what_was_chosen_is_kept_when_leaving_for_the_instances() -> None:
+    shell, retimed, chosen = _listening_shell()
+    _press(shell, _CHANGES)
+
+    shell.press_key("o")
+
+    assert isinstance(shell.stage.window, InstancesWindow)
+    assert (retimed, chosen) == ([10.0], [True])
+    assert load_tui_preferences().refresh_seconds == 10
+
+
+def test_settings_that_cannot_be_written_stay_before_the_instances(
+    settings_home: Path,
+) -> None:
+    (settings_home / "qbit-ops").write_text("a file where a folder goes")
+    shell, retimed, chosen = _listening_shell()
+
+    _press(shell, f"{_CHANGES} o")
+
+    assert (retimed, chosen) == ([], [])
+    assert isinstance(shell.stage.window, SettingsWindow)
 
 
 def _offered(shell: Shell) -> list[str]:

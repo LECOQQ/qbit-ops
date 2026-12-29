@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 from qbit_ops.history_store import KEEP_HISTORY_DAYS, chosen_keep_history
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint
+from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
+    Field,
     Note,
     SheetWindow,
     SwitchField,
 )
 from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.canvas.windows.theme import THEME_NAMES
 from qbit_ops.tui_preferences import (
     TuiPreferences,
@@ -58,6 +61,33 @@ class _ThemeField(ChoiceField):
         self._stage.palette = PALETTES[self.value]
 
 
+class _EntryField(Field):
+    """A way on to another window, and the key that takes it."""
+
+    hint = Hint("enter", "Open")
+
+    def __init__(
+        self, label: str, key: str, action: Callable[[], None]
+    ) -> None:
+        super().__init__(label)
+        self.key = key
+        self.action = action
+
+    def draw(
+        self, frame: Frame, x: int, y: int, width: int, *, here: bool
+    ) -> None:
+        palette = frame.palette
+        frame.write(x, y, self.label, palette.text, bold=here)
+        ink = palette.text if here else palette.faint
+        frame.write(x + width - len(self.key), y, self.key, ink)
+
+    def press_key(self, key: str) -> None:
+        """It holds no value: nothing changes it."""
+
+    def click(self) -> None:
+        self.action()
+
+
 class SettingsWindow(SheetWindow):
     heading = "Settings"
     note_lines = 1
@@ -86,11 +116,13 @@ class SettingsWindow(SheetWindow):
         self._keep = ChoiceField("Keep History", tuple(self._keeps.values()))
         self._keep.chosen = list(self._keeps).index(keep)
         self._peers = SwitchField("Peers by Country", on=stage.peers_by_country)
+        self._instances = _EntryField("Instances…", "o", self._open_instances)
         super().__init__(
             stage,
             [
                 (self._theme, self._motion, self._opens),
                 (self._refresh, self._keep, self._peers),
+                (self._instances,),
             ],
         )
         self._before = self._values()
@@ -110,7 +142,18 @@ class SettingsWindow(SheetWindow):
             if hint and hint.key == "↑↓":
                 shown.insert(at + 1, Hint(BOTH_TABS, "Field"))
                 break
+        if self.field is self._instances:
+            # `enter` takes the entry here, not the button.
+            done = Hint("enter", self.action)
+            shown = [hint for hint in shown if hint != done]
         return shown
+
+    def press_key(self, key: str) -> bool:
+        entry = self._instances
+        if key == entry.key or (key == "enter" and self.field is entry):
+            entry.action()
+            return True
+        return super().press_key(key)
 
     def notes(self) -> Sequence[Note]:
         warning = self.stage.palette.warning
@@ -124,10 +167,20 @@ class SettingsWindow(SheetWindow):
         return ()
 
     def confirm(self) -> None:
+        if self._apply():
+            self.stage.close()
+
+    def _open_instances(self) -> None:
+        # What was chosen holds, as when leaving by "Done".
+        if self._apply():
+            self.stage.show(InstancesWindow(self.stage))
+            self.stage.look()
+
+    def _apply(self) -> bool:
+        """Save then apply what changed. False if nothing could be."""
         values, before, stage = self._values(), self._before, self.stage
         if values == before:
-            stage.close()
-            return
+            return True
         seconds = self._seconds[values.refresh]
         keep = list(self._keeps)[values.keep]
         # Only what changed is written. A fraction of a second comes from
@@ -149,7 +202,7 @@ class SettingsWindow(SheetWindow):
         )
         self._failed = not save_tui_preferences(changed)
         if self._failed:
-            return
+            return False
         if values.refresh != before.refresh:
             stage.interval = seconds
             stage.retime(seconds)
@@ -159,7 +212,7 @@ class SettingsWindow(SheetWindow):
         stage.peers_by_country = values.peers
         if not values.peers:
             stage.forget_peers()
-        stage.close()
+        return True
 
     def cancel(self) -> None:
         self.stage.palette = self._palette
