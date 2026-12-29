@@ -109,6 +109,29 @@ class _ListSheet(ChangeSheet):
         self._listed = False
         self._asking = False
         self._unlisted = ""
+        #: The first row shown, and whether the pointer chose the cursor.
+        self._first = 0
+        self._pointed = False
+        #: The height of the screen, and the line the list was put at on it.
+        self._placed: tuple[int, int] | None = None
+
+    def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
+        """Once listed, the window stays put as its notes grow, for a second
+        click to land where the first did."""
+        x, y = super().place(frame, width, height)
+        if self._placed and self._placed[0] == frame.height:
+            y = max(1, min(self._placed[1], frame.height - 3 - height))
+        if self._listed:
+            self._placed = (frame.height, y)
+        return x, y
+
+    def press_key(self, key: str) -> bool:
+        self._pointed = False
+        return super().press_key(key)
+
+    def _press_field(self, field: Field) -> None:
+        super()._press_field(field)
+        self._pointed = True
 
     def offered(
         self, categories: Sequence[str], tags: Sequence[str]
@@ -157,13 +180,19 @@ class _ListSheet(ChangeSheet):
         )
         # Eleven lines go to the title, the box, the buttons and the footer.
         room = frame.height - 11 - said
+        if self._placed and self._placed[0] == frame.height:
+            # Below the line it stands at, the list gives way to the notes.
+            room = min(room, frame.height - 10 - self._placed[1] - said)
         rows = max(_FEWEST, min(_ROWS, room))
         self._cut = len(self.fields) > rows
         if self._cut:
             # One line says where the cursor stands.
             rows = max(_FEWEST, min(_ROWS, room - 1))
-        first = max(0, min(at - rows // 2, len(self.fields) - rows))
-        self.groups = [self.fields[first : first + rows]]
+        # The arrows centre the list; under the pointer it stays where it is.
+        first = self._first if self._pointed else at - rows // 2
+        first = max(at - rows + 1, min(first, at))
+        self._first = max(0, min(first, len(self.fields) - rows))
+        self.groups = [self.fields[self._first : self._first + rows]]
         return super().body(frame, x, y, width)
 
     def remarks(self) -> Sequence[Note]:
