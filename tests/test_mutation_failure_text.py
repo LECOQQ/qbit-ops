@@ -229,10 +229,9 @@ _LOCAL_FILE_ERRORS = [
     "qbit_core/features/backup.py:load_export_file OSError",
     "qbit_core/features/torrent_import.py:_discover_directory OSError",
     "qbit_core/features/torrent_import.py:_discover_file OSError",
-    "qbit_core/features/torrent_import.py:_discover_zip "
-    "(OSError, zipfile.BadZipFile)",
-    "qbit_core/features/torrent_import.py:_discover_zip "
-    "(OSError, zipfile.BadZipFile, RuntimeError)",
+    # `zipfile` reading the disk, where a damaged archive raises any type.
+    "qbit_core/features/torrent_import.py:_discover_zip Exception",
+    "qbit_core/features/torrent_import.py:_discover_zip Exception",
     "qbit_core/qbit/compatibility.py:_read_packaged_manifest_text OSError",
     "qbit_ops/cli/commands/init.py:_refusing_unwritable OSError",
     "qbit_ops/tui/app.py:_complete_setup (EnvFileExistsError, OSError)",
