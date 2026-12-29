@@ -46,6 +46,9 @@ _SILENT = dict(
 )
 #: Samples looked back for a rate: the newest one is still being asked.
 _RATES_HOLD = 5
+#: As long as a notice stays: what it takes to read that a change was not
+#: confirmed.
+_UNSURE_SECONDS = 6.0
 #: The cursor on the entry under the instances: no instance can be named so.
 _ENTRY = "+"
 #: What the window takes around its rows, and the rows of one column.
@@ -249,15 +252,17 @@ class _Said(NamedTuple):
     unsure: bool
     connection: ConnectionState
     reading: InstanceStats | None
+    since: float
 
-    def holds(self, state: TuiState) -> bool:
+    def holds(self, state: TuiState, at: float) -> bool:
         """Whether the instance still is as the text says."""
         now = state.instance_stats
         if self.unsure:
-            # Until a later reading shows the mode, however long the
-            # instance is silent.
+            # Long enough to be read, then until a later reading shows the
+            # mode, however long the instance is silent.
             return (
-                state.connection is not ConnectionState.CONNECTED
+                at - self.since < _UNSURE_SECONDS
+                or state.connection is not ConnectionState.CONNECTED
                 or now is None
                 or now is self.reading
             )
@@ -388,7 +393,7 @@ class InstancesWindow(_Listing):
         )
         told = self._said
         if told is not None and told.name == each.name:
-            if not told.holds(state):
+            if not told.holds(state, self.stage.now):
                 told = self._said = None
         else:
             told = None
@@ -505,7 +510,13 @@ class InstancesWindow(_Listing):
         unsure: bool = False,
     ) -> None:
         self._said = _Said(
-            name, text, mode, unsure, state.connection, state.instance_stats
+            name,
+            text,
+            mode,
+            unsure,
+            state.connection,
+            state.instance_stats,
+            self.stage.now,
         )
 
     def _confirm(self, under: str) -> None:

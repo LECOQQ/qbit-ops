@@ -191,7 +191,12 @@ def test_what_was_said_of_a_row_leaves_when_it_goes_silent() -> None:
 
 
 def test_a_change_not_confirmed_is_said_until_the_mode_is_read_again() -> None:
-    both = _Instances()
+    def read_all() -> None:
+        for controller in both.controllers.values():
+            controller.refresh()
+
+    # As in the application, the failure is followed at once by a reading.
+    both = _Instances(refresh=read_all)
     client = both.clients["attic"]
 
     def lost(intended_state: bool | None = None) -> None:
@@ -200,10 +205,13 @@ def test_a_change_not_confirmed_is_said_until_the_mode_is_read_again() -> None:
     client.transfer_set_speed_limits_mode = lost  # type: ignore[method-assign]
     both.manage("down")
     both.shell.press_key("space")
+    # Long enough to be read, whatever was read since.
+    wait(both.shell, 5)
     assert "limits for attic not confirmed" in screen(both.shell)
 
     # Silent: whether the change went through is still unknown.
     both.controllers["attic"].apply_refresh_failure(APIConnectionError("gone"))
+    wait(both.shell, 5)
     assert "limits for attic not confirmed" in screen(both.shell)
 
     both.controllers["attic"].refresh()
