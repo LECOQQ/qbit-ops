@@ -234,7 +234,8 @@ def _tell_reannounced(
         if wrong:
             where = f"On {spelled(member.name)}" if member.name else tracker
             lines.append(f"{where}: {wrong}")
-    if done:
+    # With nothing to say otherwise, that none was asked is said.
+    if done or not lines:
         lines.insert(0, f"Reannounced {plural(done, 'torrent')} of {tracker}")
         if len(lines) == 1:
             stage.tell(lines[0])

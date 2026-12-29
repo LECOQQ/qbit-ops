@@ -684,7 +684,8 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
             if undoable and plans:
                 action = plans[-1].action
             journal = reply.part.member.controller.journal_failure
-            if journal and reply.outcome is not None:
+            # One sent nothing keeps what an earlier change left there.
+            if journal and reply.outcome and not reply.outcome.differs:
                 unrecorded.append(f"On {name}: {spelled(journal)}")
             for plan in plans:
                 changes = tuple(

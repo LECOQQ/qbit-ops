@@ -2332,3 +2332,45 @@ def test_an_undo_tried_again_ends_once_everything_is_back(
     assert both.shell.stage.notice is not None
     home = _resumed(both)["home"]
     assert home == [_ONE]
+
+
+def test_a_reannounce_with_nothing_left_to_ask_still_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    both.press("3")
+    page = both.shell.pages[2]
+    assert isinstance(page, TrackersPage)
+    page.open_on("alpha.example")
+    both.press("a")
+    # Removed since the page was read.
+    for client in both.clients.values():
+        client.torrents = []
+
+    both.press("n")
+    wait(both.shell, 1)
+
+    notice = both.shell.stage.notice
+    assert notice is not None
+    assert "0 torrents" in notice.text
+
+
+@pytest.mark.parametrize("action", ["pause", "delete"])
+def test_an_instance_sent_nothing_keeps_an_earlier_journal_note_to_itself(
+    action: str,
+) -> None:
+    both = _two_of_each()
+    _select_ones(both)
+    if action == "pause":
+        _asked_to_pause(both)
+    else:
+        _asked_to_delete(both)
+    # Left by an earlier change of the one which now reads otherwise.
+    both.controllers["attic"].state.journal_failure = "an earlier note"
+    both.clients["attic"].torrents = []
+
+    said = _confirmed(both)
+
+    assert both.shell.stage.window is not None
+    assert "On attic:" in said
+    assert "an earlier note" not in said
