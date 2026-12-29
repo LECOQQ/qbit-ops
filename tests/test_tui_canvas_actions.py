@@ -1173,6 +1173,9 @@ def test_a_delete_with_a_part_refused_says_so_and_keeps_the_rest_chosen(
     assert "example-1.iso" in window.change.failure
     assert "example-2.iso" in window.change.failure
     assert _page(shell).selected == {_hash(1)}
+    # What the window asks now is about what is left, and nothing else.
+    assert "Delete example-1.iso?" in screen(shell)
+    assert window.target.hashes == (_hash(1),)
 
 
 def test_a_delete_left_unanswered_is_never_sent_again_by_itself() -> None:

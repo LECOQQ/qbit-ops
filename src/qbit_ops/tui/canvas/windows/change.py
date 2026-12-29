@@ -4,7 +4,7 @@ and its sending."""
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from textwrap import wrap
 from typing import Protocol
 
@@ -71,14 +71,24 @@ class Target:
     """The torrents an action is asked of, as they were when asked."""
 
     torrents: tuple[TorrentSnapshot, ...]
-    #: Of them, those the filters of the page hide.
-    hidden: int = 0
+    #: The hashes of those the filters of the page hide.
+    unshown: frozenset[str] = frozenset()
     #: Drops those removed from the selection of the page.
     forget: Callable[[Sequence[str]], None] = lambda hashes: None
 
     @property
     def hashes(self) -> tuple[str, ...]:
         return tuple(torrent.hash for torrent in self.torrents)
+
+    @property
+    def hidden(self) -> int:
+        return len(self.unshown)
+
+    def without(self, hashes: Sequence[str]) -> Target:
+        """The same, those of `hashes` gone from it."""
+        gone = set(hashes)
+        torrents = tuple(t for t in self.torrents if t.hash not in gone)
+        return replace(self, torrents=torrents, unshown=self.unshown - gone)
 
     @property
     def named(self) -> str:
