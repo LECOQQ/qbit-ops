@@ -3052,6 +3052,63 @@ async def test_a_replaced_connection_writes_no_outage_in_the_history(
         _forget_project_env_history()
 
 
+async def test_a_reading_that_answers_a_replaced_connection_late_is_dropped(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    _answers_a_refresh(server)
+    config.select_instance("home")
+    asked, answer = threading.Event(), threading.Event()
+
+    try:
+        config.load_qbit_config()
+        app = CanvasApp(host=HOST, refresh_interval=60.0)
+        async with app.run_test(size=SIZE) as pilot:
+            await _until(pilot, lambda: app.instances.value is not None)
+            former = app.controller
+            await _until(
+                pilot,
+                lambda: (
+                    former.state.history_recording is True
+                    and not app._under_way("refresh", former)
+                    and not app._under_way("record", former)
+                ),
+            )
+            recorded: list[TuiController] = []
+            record = app._record
+
+            def noted(controller: TuiController, result: Any) -> None:
+                recorded.append(controller)
+                record(controller, result)
+
+            # The reading succeeds, and is handed over once the save is over.
+            collect = former.collect_refresh
+
+            def late() -> Any:
+                read = collect()
+                asked.set()
+                answer.wait(10)
+                return read
+
+            monkeypatch.setattr(app, "_record", noted)
+            monkeypatch.setattr(former, "collect_refresh", late)
+            app._refresh_library()
+            await _until(pilot, asked.is_set)
+            await pilot.press("o", "e", "enter")
+            await _until(pilot, lambda: app.shell.stage.window is None)
+
+            answer.set()
+
+            await _until(pilot, lambda: not app._under_way("refresh", former))
+            await pilot.pause()
+            assert app.controller is not former
+            assert former not in recorded
+    finally:
+        answer.set()
+        _forget_project_env_history()
+
+
 async def test_the_connection_of_a_first_run_is_read(
     target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
 ) -> None:
