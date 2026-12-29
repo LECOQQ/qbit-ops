@@ -174,6 +174,8 @@ class Frame:
 
     def paint(self, x: int, y: int, width: int, paper: Colour) -> None:
         """Change the paper of a run of cells, and keep what they say."""
+        if not 0 <= y < self.height:
+            return
         row = self.rows[y]
         for column in range(max(0, x), min(self.width, x + width)):
             row[column] = row[column]._replace(paper=paper)
