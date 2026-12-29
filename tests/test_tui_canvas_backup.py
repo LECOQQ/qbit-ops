@@ -976,7 +976,10 @@ def _restoring(path: Path | str, **shell: Any) -> _Instances:
 
 
 def _arm(shell: Shell) -> None:
-    """Draw the preview, then wait out the delay of "Restore"."""
+    """Draw the preview and the image after it, which starts the delay of
+    "Restore", then wait it out."""
+    screen(shell)
+    wait(shell, 0.05)
     screen(shell)
     wait(shell, 1.1)
 
@@ -1179,6 +1182,9 @@ def test_every_warning_leaves_the_buttons_on_screen(
     ):
         assert said in shown
     assert shown.count("╭────────────────╮") == 2
+    # The fullest sheet is whole on screen, so its button still lights.
+    _arm(both.shell)
+    assert "enter Restore" in _last(both.shell)
 
 
 @pytest.mark.parametrize("times", [1700, 5000])
@@ -1512,6 +1518,42 @@ def test_the_delay_starts_over_after_a_terminal_too_small(
     _arm(both.shell)
     both.shell.press_key("enter")
     assert _writes(client) != []
+
+
+def test_a_stall_after_the_preview_is_drawn_does_not_light_the_button(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+    client = _categorised(both.clients["attic"])
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+    screen(both.shell)
+    # An `enter` typed during the stall is read before the next image.
+    wait(both.shell, 2.0)
+
+    both.shell.press_key("enter")
+
+    assert _writes(client) == []
+    _arm(both.shell)
+    both.shell.press_key("enter")
+    assert _writes(client) != []
+
+
+def test_a_window_taller_than_the_screen_never_restores(
+    home_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "qbit_ops.tui.state.foretold",
+        lambda *_: ("A note of the plan.",) * 30,
+    )
+    both = _restoring(_backup_file(home_folder))
+
+    assert "enter Restore" not in _last(both.shell)
+    both.shell.press_key("enter")
+
+    assert _writes(both.clients["attic"]) == []
 
 
 def test_the_window_repaints_until_the_button_is_lit(
