@@ -8,7 +8,7 @@ never the whole snapshot (docs/LIBRARY.md).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
@@ -161,15 +161,21 @@ def read_transfer_info(client: QbitTransferReader) -> TransferInfo:
 
 
 def set_alternative_mode(
-    client: QbitTransferSettingsMutator, enabled: bool
+    client: QbitTransferSettingsMutator,
+    enabled: bool,
+    *,
+    still_wanted: Callable[[], bool] | None = None,
 ) -> bool:
     """Enable or disable alternative limits; return whether it changed.
 
-    Reads the mode first and writes nothing when it already matches.
+    Reads the mode first and writes nothing when it already matches, or
+    when `still_wanted`, asked after that read, says no.
     Below Web API 2.8.14 the library can only toggle, so a mode change
     by someone else between its read and its toggle inverts the result.
     """
     if _parse_mode(client.transfer_speed_limits_mode()) == enabled:
+        return False
+    if still_wanted is not None and not still_wanted():
         return False
     client.transfer_set_speed_limits_mode(intended_state=enabled)
     return True
