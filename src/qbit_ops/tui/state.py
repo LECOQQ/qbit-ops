@@ -2898,6 +2898,7 @@ class TuiController:
         shown: FreshTrackerPlan,
         change: TrackerChange,
         still_wanted: Callable[[], bool] = lambda: True,
+        recorded: Callable[[JournalEntry], None] = lambda entry: None,
     ) -> tuple[bool, FreshTrackerPlan] | None:
         """Write what `shown` says, if a new read still says it. Blocking,
         worker threads only.
@@ -2932,6 +2933,7 @@ class TuiController:
                     warn=self._keep_journal_failure,
                     still_wanted=still_wanted,
                     name=self._name,
+                    recorded=recorded,
                 )
                 return (True, fresh) if sent else None
         except _AbandonedReadError:

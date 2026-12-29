@@ -8,8 +8,10 @@ before it is written. No key and no whole address is ever drawn.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Sequence
-from typing import Literal
+from dataclasses import dataclass, replace
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from qbit_core.errors import InvalidInputError
@@ -18,6 +20,7 @@ from qbit_core.features.trackers import (
     PASSKEY_PLACEHOLDER,
     AmbiguousSourceError,
     PasskeyReplacementPlan,
+    PasskeyUrlForm,
     TrackerAdditionPlan,
     TrackerRemovalPlan,
     TrackerReplacementPlan,
@@ -26,9 +29,12 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
 )
 from qbit_core.features.undo import is_recordable_tracker
+from qbit_ops.changes_store import JournalEntry
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
+from qbit_ops.tui.canvas.pages.history_data import cannot_undo
 from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
@@ -83,18 +89,18 @@ class _Change:
         #: Whether what is left to do is to read again.
         self.again = False
         self.sending = False
-        self._listing = 0
+        self._listing: object = None
         self._ask_at = float("inf")
 
     def advance(self, change: TrackerChange | None) -> None:
         """A change forgets what was read, then a pause reads it again."""
-        controller, now = self.stage.controller, self.stage.now
+        now = self.stage.now
         if change != self.asked or self._is_left_behind():
             if self.shown is not None:
                 self._forget()
             self.asked, self.shown, self.refusal = change, None, ""
             self.moved = self.again = False
-            self._listing = controller.listed_client_identity
+            self._listing = self._listed()
             self._ask_at = now + self._pause if change else float("inf")
         if change is None or now < self._ask_at:
             return
@@ -105,11 +111,27 @@ class _Change:
             if change == self.asked:
                 self._take_plan(change, shown, error)
 
-        asked = self.stage.run(
-            lambda: controller.collect_tracker_plan(change, self._is_wanted),
-            take,
-        )
+        asked = self.stage.run(self._collector(change), take)
         self._ask_at = float("inf") if asked else now + _PAUSE
+
+    # -- the instance asked, one here -----------------------------------------
+
+    def _listed(self) -> object:
+        """What the page was read by."""
+        return self.stage.controller.listed_client_identity
+
+    def _collector(
+        self, change: TrackerChange
+    ) -> Callable[[], FreshTrackerPlan | None]:
+        controller = self.stage.controller
+        return lambda: controller.collect_tracker_plan(change, self._is_wanted)
+
+    def _tracker_sender(
+        self, shown: FreshTrackerPlan, change: TrackerChange
+    ) -> Callable[[], Any]:
+        return lambda: self.stage.controller.apply_tracker_plan(
+            shown, change, self._is_wanted
+        )
 
     def current(self) -> bool:
         """Whether what was read is of the instance the page shows."""
@@ -138,9 +160,7 @@ class _Change:
         assert change is not None and shown is not None
         self.sending = True
         if not stage.run(
-            lambda: stage.controller.apply_tracker_plan(
-                shown, change, self._is_wanted
-            ),
+            self._tracker_sender(shown, change),
             lambda outcome, error: self._take_outcome(change, outcome, error),
         ):
             self.sending = False
@@ -151,7 +171,7 @@ class _Change:
 
     def _is_left_behind(self) -> bool:
         """Whether the page was read by another client since."""
-        listing = self.stage.controller.listed_client_identity
+        listing = self._listed()
         waits = self.shown is None or self.sending or self.current()
         return not waits and listing != self._listing
 
@@ -214,6 +234,265 @@ class _Change:
         self.shown, self.again = None, True
 
 
+@dataclass(frozen=True)
+class _Part:
+    """What one instance would be written."""
+
+    member: together.Member
+    #: `None` when it was not read.
+    shown: FreshTrackerPlan | None
+    unread: str = ""
+
+
+@dataclass(frozen=True)
+class _Across(FreshTrackerPlan):
+    """What a change would write over several instances: `plan` adds up what
+    it would write on each, `parts` says what each receives."""
+
+    parts: tuple[_Part, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Reply:
+    """What came of sending its part to one instance."""
+
+    part: _Part
+    #: Whether it was sent, and what was read before sending.
+    outcome: tuple[bool, FreshTrackerPlan] | None = None
+    error: str = ""
+
+
+class _ChangeTogether(_Change):
+    """`_Change` over several instances: each is read and sent its own part,
+    by the path of one instance, under one confirmation."""
+
+    def __init__(
+        self,
+        window: Window,
+        told: Callable[[FreshTrackerPlan], str],
+        members: Sequence[together.Member],
+        *,
+        pause: float = _PAUSE,
+        forget: Callable[[], None] = lambda: None,
+    ) -> None:
+        super().__init__(window, told, pause=pause, forget=forget)
+        self._members = tuple(members)
+        #: The journal entries of the last send, filled as it goes.
+        self._entries: list[JournalEntry] = []
+
+    def current(self) -> bool:
+        shown = self.shown
+        return isinstance(shown, _Across) and all(
+            part.member.controller.lists_client_of(part.shown)
+            for part in shown.parts
+            if part.shown is not None
+        )
+
+    def _listed(self) -> object:
+        return tuple(
+            member.controller.listed_client_identity for member in self._members
+        )
+
+    def _collector(
+        self, change: TrackerChange
+    ) -> Callable[[], FreshTrackerPlan | None]:
+        def collect() -> FreshTrackerPlan | None:
+            parts: list[_Part] = []
+            refused: list[Exception] = []
+            for member in self._members:
+                try:
+                    shown = member.controller.collect_tracker_plan(
+                        change, self._is_wanted
+                    )
+                except Exception as error:
+                    parts.append(_Part(member, None, _said(error, change)))
+                    refused.append(error)
+                    continue
+                if shown is None:
+                    return None
+                parts.append(_Part(member, shown))
+            if len(refused) == len(parts):
+                raise refused[0]
+            return _added(parts)
+
+        return collect
+
+    def _tracker_sender(
+        self, shown: FreshTrackerPlan, change: TrackerChange
+    ) -> Callable[[], Any]:
+        assert isinstance(shown, _Across)
+        entries: list[JournalEntry] = []
+        self._entries = entries
+
+        def send() -> list[_Reply]:
+            replies: list[_Reply] = []
+            for part in shown.parts:
+                fresh = part.shown
+                if fresh is None or not fresh.plan.changes:
+                    continue
+                try:
+                    outcome = part.member.controller.apply_tracker_plan(
+                        fresh, change, self._is_wanted, entries.append
+                    )
+                except Exception as error:
+                    said = _said(error, change)
+                    replies.append(_Reply(part, error=said))
+                    continue
+                replies.append(_Reply(part, outcome))
+            return replies
+
+        return send
+
+    def _take_outcome(
+        self, change: TrackerChange, outcome: Any, error: Exception | None
+    ) -> None:
+        if error is not None:
+            super()._take_outcome(change, None, error)
+            return
+        self.sending = False
+        stage, shows = self.stage, self.stage.window is self._window
+        stage.refresh()
+        replies: list[_Reply] = outcome
+        lines: list[str] = []
+        sent: list[_Part] = []
+        unrecorded: list[str] = []
+        differs: dict[str, FreshTrackerPlan] = {}
+        for reply in replies:
+            member = reply.part.member
+            name = spelled(member.name)
+            if reply.error:
+                lines.append(f"On {name}: {reply.error}")
+            elif reply.outcome is None:
+                lines.append(f"On {name}: not changed, the connection changed")
+            elif not reply.outcome[0]:
+                differs[member.name] = reply.outcome[1]
+                said = "not changed, the preview no longer holds"
+                lines.append(f"On {name}: {said}")
+            else:
+                sent.append(replace(reply.part, shown=reply.outcome[1]))
+                journal = member.controller.journal_failure
+                if journal:
+                    unrecorded.append(f"On {name}: {spelled(journal)}")
+        lot = frozenset(
+            entry.path.name for entry in self._entries if not cannot_undo(entry)
+        )
+        stage.lots.update(dict.fromkeys(lot, lot))
+        if len(sent) == len(replies):
+            said = self._told(_added(sent))
+            if unrecorded:
+                stage.warn(". ".join((said, *unrecorded)))
+            else:
+                stage.tell(said)
+            if shows:
+                stage.close()
+            return
+        shown = self.shown
+        if len(differs) == len(replies) and isinstance(shown, _Across):
+            # Nothing was sent anywhere: what would be is shown instead.
+            self.shown, self.moved = (
+                _added(
+                    [
+                        replace(
+                            part,
+                            shown=differs.get(part.member.name, part.shown),
+                        )
+                        for part in shown.parts
+                    ]
+                ),
+                True,
+            )
+            self._forget()
+            if not shows:
+                stage.warn("Not changed, the preview no longer holds")
+            return
+        for part in sent:
+            said = self._told(_added([part]))
+            lines.append(f"On {spelled(part.member.name)}: {said}")
+        lines.extend(unrecorded)
+        if shows:
+            # Read again: what was done counts as such, the rest can be sent.
+            self._refuse("\n".join(lines))
+        else:
+            stage.warn(" ".join(lines))
+
+
+def _added(parts: Sequence[_Part]) -> _Across:
+    """The parts read, added up as one preview. One at least was read."""
+    read = [part.shown for part in parts if part.shown is not None]
+    plans = [each.plan for each in read]
+    changes: Any = tuple(change for plan in plans for change in plan.changes)
+    first = plans[0]
+    if isinstance(first, TrackerAdditionPlan):
+        first = replace(
+            first,
+            already_had_target=tuple(
+                one
+                for plan in plans
+                if isinstance(plan, TrackerAdditionPlan)
+                for one in plan.already_had_target
+            ),
+        )
+    if isinstance(first, PasskeyReplacementPlan):
+        rotations = [
+            plan for plan in plans if isinstance(plan, PasskeyReplacementPlan)
+        ]
+        forms: Counter[str] = Counter()
+        for plan in rotations:
+            for form in plan.forms:
+                forms[form.form] += form.torrent_count
+        first = replace(
+            first,
+            already_up_to_date=sum(p.already_up_to_date for p in rotations),
+            written_otherwise=sum(p.written_otherwise for p in rotations),
+            forms=tuple(PasskeyUrlForm(*each) for each in forms.items()),
+        )
+    notes = dict.fromkeys(note for each in read for note in each.notes)
+    notes.update(
+        dict.fromkeys(
+            f"On {spelled(part.member.name)}: not read: {part.unread}"
+            for part in parts
+            if part.unread
+        )
+    )
+    return _Across(
+        replace(first, changes=changes),
+        0,
+        bare=sum(each.bare for each in read),
+        # The same other trackers may be on each: not added.
+        elsewhere=max(each.elsewhere for each in read),
+        notes=tuple(notes),
+        parts=tuple(parts),
+    )
+
+
+def _per_instance(shown: FreshTrackerPlan) -> Sequence[str]:
+    """What each instance receives, with several on screen."""
+    if not isinstance(shown, _Across):
+        return ()
+    return [
+        f"On {spelled(part.member.name)}: "
+        f"{plural(len(part.shown.plan.changes), 'torrent')}"
+        for part in shown.parts
+        if part.shown is not None and part.shown.plan.changes
+    ]
+
+
+def _change(
+    window: Window,
+    told: Callable[[FreshTrackerPlan], str],
+    holders: Sequence[together.Member],
+    *,
+    pause: float = _PAUSE,
+    forget: Callable[[], None] = lambda: None,
+) -> _Change:
+    """A change asked of one instance, or of every one of `holders`."""
+    if holders:
+        return _ChangeTogether(
+            window, told, holders, pause=pause, forget=forget
+        )
+    return _Change(window, told, pause=pause, forget=forget)
+
+
 def _sentence(said: str) -> str:
     return said[:1].upper() + said[1:]
 
@@ -230,11 +509,10 @@ def _form_line(form: str, count: int, width: int) -> str:
     return f"{clipped(shown, width - width_of(tail) - 2)}{tail}"
 
 
-def _announced(stage: Stage, tracker: Tracker) -> str:
+def _announced(tracker: Tracker) -> str:
     """The torrents on `tracker`, as a floor when some were not read."""
     count = tracker.figures.torrent_count
-    reading = stage.state.trackers.current
-    if reading is not None and reading.partial:
+    if tracker.announces.unread:
         return f"{counted(count)}+ torrents"
     return plural(count, "torrent")
 
@@ -304,11 +582,12 @@ class _TrackerSheet(SheetWindow):
         heading: str,
         subtitle: str,
         lit: Callable[[], Collection[int]],
+        holders: Sequence[together.Member] = (),
     ) -> None:
         super().__init__(stage, (fields,))
         self._heading, self._subtitle = heading, subtitle
         self._lit = lit
-        self._change = _Change(self, self._told)
+        self._change = _change(self, self._told, holders)
         self._arming = self.arming = Arming(stage, Change.armed_after)
 
     def lit(self) -> Collection[int]:
@@ -360,11 +639,15 @@ class _TrackerSheet(SheetWindow):
         if self._mistake():
             return [(self._mistake(), palette.warning)]
         if change.refusal:
-            return [(change.refusal, palette.error)]
+            refused = change.refusal.splitlines()
+            return [(line, palette.error) for line in refused]
         if change.shown is None:
             reading = [("Reading the library…", palette.soft)]
             return reading if change.asked else []
         told = list(self._preview(change.shown))
+        told.extend(
+            (line, palette.soft) for line in _per_instance(change.shown)
+        )
         if change.moved:
             told.insert(0, ("Changed since the preview", palette.warning))
         return told
@@ -411,6 +694,7 @@ class AddressSheet(_TrackerSheet):
         tracker: Tracker,
         kind: Literal["replace", "add"],
         lit: Callable[[], Collection[int]],
+        holders: Sequence[together.Member] = (),
     ) -> None:
         self._kind: Literal["replace", "add"] = kind
         self._tracker = tracker
@@ -420,7 +704,7 @@ class AddressSheet(_TrackerSheet):
         )
         self._key = _KeyField("Passkey", needed=self._takes_key)
         heading = f"Replace {tracker.name}"
-        said = _announced(stage, tracker)
+        said = _announced(tracker)
         subtitle = f"{said} announce to it"
         if off := tracker.announces.off:
             addresses = "1 address" if off == 1 else f"{counted(off)} addresses"
@@ -429,7 +713,7 @@ class AddressSheet(_TrackerSheet):
             heading = "Add a Second Tracker"
             subtitle = f"Next to {tracker.name}, on {said}"
         fields = (self._address, self._key)
-        super().__init__(stage, fields, heading, subtitle, lit)
+        super().__init__(stage, fields, heading, subtitle, lit, holders)
 
     def _takes_key(self) -> bool:
         return PASSKEY_PLACEHOLDER in self._address.value
@@ -544,6 +828,7 @@ class PasskeySheet(_TrackerSheet):
         stage: Stage,
         tracker: Tracker,
         lit: Callable[[], Collection[int]],
+        holders: Sequence[together.Member] = (),
     ) -> None:
         self._tracker = tracker
         self._old = _KeyField("Old Passkey")
@@ -552,8 +837,9 @@ class PasskeySheet(_TrackerSheet):
             stage,
             (self._old, self._new),
             "Change Passkey",
-            f"{tracker.name}, {_announced(stage, tracker)}",
+            f"{tracker.name}, {_announced(tracker)}",
             lit,
+            holders,
         )
 
     def _mistake(self) -> str:
@@ -622,13 +908,18 @@ class RemoveWindow(Window):
         stage: Stage,
         tracker: Tracker,
         lit: Callable[[], Collection[int]],
+        holders: Sequence[together.Member] = (),
     ) -> None:
         super().__init__(stage)
         self._tracker = tracker
         self._lit = lit
         self._request = TrackerChange("remove", tracker.identity)
-        self._change = _Change(
-            self, self._told, pause=0.0, forget=self._choose_again
+        self._change = _change(
+            self,
+            self._told,
+            holders,
+            pause=0.0,
+            forget=self._choose_again,
         )
         #: Under the cursor: the removal, `cancel`, or nothing yet.
         self.cursor: Literal["remove", "cancel"] | None = None
@@ -768,9 +1059,13 @@ class RemoveWindow(Window):
         warnings: list[Note] = []
         if change.moved:
             warnings.append(("Changed since the preview", palette.warning))
-        for note in change.shown.notes if change.shown else ():
-            warnings.append((note, palette.warning))
-        warnings.append((change.refusal, palette.error))
+        if change.shown is not None:
+            for line in _per_instance(change.shown):
+                warnings.append((line, palette.soft))
+            for note in change.shown.notes:
+                warnings.append((note, palette.warning))
+        for line in change.refusal.splitlines():
+            warnings.append((line, palette.error))
         rows = fitting(warnings, width - 4, _MOST_ROWS, room, palette.soft)
         for text, ink in rows:
             frame.write_centred(x, y, width, text, ink)

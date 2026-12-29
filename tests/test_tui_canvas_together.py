@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from qbittorrentapi import APIConnectionError
 
-from qbit_core.features.history import Bucket, RecordedHistory
+from qbit_core.features.history import (
+    Bucket,
+    RecordedHistory,
+    advance,
+    library_reading,
+)
 from qbit_core.shared.parsers import format_bytes
 from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
+from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
@@ -359,7 +366,7 @@ def test_no_limit_is_switched_from_all_together() -> None:
 
     said = both.press("space")
 
-    assert "All Together only reads" in said
+    assert "Choose one instance with o" in said
     for client in both.clients.values():
         assert not client.speed_limits_mode_writes
 
@@ -1095,18 +1102,6 @@ def test_the_history_puts_back_the_whole_change_from_all_together(
     assert _resumed(both) == {"home": [_ONE], "attic": [_ONE]}
 
 
-@pytest.mark.parametrize("key", ["3"])
-def test_a_page_of_one_instance_reads_and_sends_nothing(key: str) -> None:
-    both = _Together()
-    before = {name: len(c.calls) for name, c in both.clients.items()}
-
-    said = both.press(key, "a", "enter", "space")
-
-    assert "shows one instance at a time." in said
-    assert not any(both.writes().values())
-    assert {n: len(c.calls) for n, c in both.clients.items()} == before
-
-
 def test_a_silent_instance_takes_its_lines_and_its_selection() -> None:
     both = _Together()
     both.press("2", "ctrl+a")
@@ -1595,3 +1590,276 @@ def test_ten_thousand_torrents_are_read_and_drawn_in_one_pass() -> None:
     # A pass of the list per torrent would take far longer than this, on
     # any machine; the figure itself is measured by hand.
     assert spent < 2.0
+
+
+# -- trackers -----------------------------------------------------------------
+
+_ALPHA = "https://alpha.example/announce"
+_BRAVO = "https://bravo.example/announce"
+_NEW = "https://delta.example/announce"
+
+
+def _tracked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Together:
+    """Two torrents on alpha at home; one on alpha and one on bravo in the
+    attic, the first with the hash home has too."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+
+    def client(*held: tuple[int, str]) -> FakeQbitClient:
+        return library_client(
+            torrents=[torrent(number, state="uploading") for number, _ in held],
+            trackers_by_hash={
+                torrent(number)["hash"]: [{"url": url, "status": 2, "msg": ""}]
+                for number, url in held
+            },
+        )
+
+    both = _Together(
+        home=client((1, _ALPHA), (2, _ALPHA)),
+        attic=client((1, _ALPHA), (7, _BRAVO)),
+    )
+    for port, each in enumerate(both.clients.values(), 1):
+        each.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
+    for controller in both.controllers.values():
+        controller.apply_trackers(controller.collect_trackers())
+    wait(both.shell, 1)
+    return both
+
+
+def _tracker_line(said: str, host: str) -> str:
+    """The line of a tracker in the list, empty when it has none."""
+    listed = said.split("\n")[4:12]
+    return next((line for line in listed if line[3:].startswith(host)), "")
+
+
+def test_the_trackers_of_every_instance_make_one_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+
+    said = both.press("3")
+
+    assert re.search(r" 3 ", _tracker_line(said, "alpha.example"))
+    assert re.search(r" 1 ", _tracker_line(said, "bravo.example"))
+    assert not any(both.writes().values())
+
+    _lose(both, "attic")
+    wait(both.shell, 0.2)
+    said = screen(both.shell)
+
+    assert re.search(r" 2 ", _tracker_line(said, "alpha.example"))
+    assert not _tracker_line(said, "bravo.example")
+
+
+def _on_alpha(both: _Together, *keys: str, paste: str = "") -> str:
+    """The keys on the line of alpha, each once what the one before asked
+    for is there."""
+    both.press("3")
+    page = both.shell.pages[2]
+    assert isinstance(page, TrackersPage)
+    page.open_on("alpha.example")
+    for key in keys:
+        both.press(key)
+        wait(both.shell, 1)
+    if paste:
+        both.shell.paste(paste)
+        wait(both.shell, 1)
+    return _read_through(both)
+
+
+def _sent_to_trackers(both: _Together) -> dict[str, list[tuple[Any, ...]]]:
+    return {
+        name: sorted(
+            [
+                *client.edited_trackers,
+                *client.added_trackers,
+                *client.removed_trackers,
+            ]
+        )
+        for name, client in both.clients.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("keys", "paste", "choose", "written"),
+    [
+        (("a", "r"), _NEW, (), (_ALPHA, _NEW)),
+        (("a", "s"), _NEW, (), (_NEW,)),
+        (("a", "d"), "", ("down",), ([_ALPHA],)),
+    ],
+    ids=["replace", "add", "remove"],
+)
+def test_a_tracker_change_reaches_each_instance_with_its_own_torrents(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    keys: tuple[str, ...],
+    paste: str,
+    choose: tuple[str, ...],
+    written: tuple[Any, ...],
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+
+    said = _on_alpha(both, *keys, paste=paste)
+
+    assert "On home: 2 torrents" in said and "On attic: 1 torrent" in said
+    assert not any(both.writes().values())
+
+    both.press(*choose, "enter")
+    wait(both.shell, 1)
+
+    one, two = f"{1:040x}", f"{2:040x}"
+    assert _sent_to_trackers(both) == {
+        "home": [(one, *written), (two, *written)],
+        "attic": [(one, *written)],
+    }
+
+
+def test_a_passkey_change_reaches_each_instance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    old, new = "UNMISTAKABLE-0LD0A1B2", "UNMISTAKABLE-N3W0E5F6"
+    for client in both.clients.values():
+        for entries in client.trackers_by_hash.values():
+            if entries[0]["url"] == _ALPHA:
+                entries[0]["url"] = f"{_ALPHA}/{old}"
+    for controller in both.controllers.values():
+        controller.apply_trackers(controller.collect_trackers())
+    wait(both.shell, 1)
+
+    _on_alpha(both, "a", "k", paste=old)
+    both.press("down")
+    both.shell.paste(new)
+    wait(both.shell, 1)
+    said = _read_through(both)
+    assert "On home: 2 torrents" in said and "On attic: 1 torrent" in said
+    assert "unmistakable" not in said.lower()
+
+    both.press("enter")
+    wait(both.shell, 1)
+
+    assert {
+        name: sorted(torrent_hash for torrent_hash, _, _ in sent)
+        for name, sent in _sent_to_trackers(both).items()
+    } == {"home": [f"{1:040x}", f"{2:040x}"], "attic": [f"{1:040x}"]}
+
+
+@pytest.mark.parametrize("down", ["home", "attic"])
+def test_a_tracker_change_says_the_instance_it_did_not_reach(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, down: str
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    _on_alpha(both, "a", "r", paste=_NEW)
+    _down(both.clients[down])
+
+    both.press("enter")
+    wait(both.shell, 1)
+    said = screen(both.shell)
+
+    other = "attic" if down == "home" else "home"
+    assert f"On {down}:" in said
+    sent = _sent_to_trackers(both)
+    assert not sent[down] and sent[other]
+
+
+def test_u_puts_back_a_tracker_change_on_every_instance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    for client in both.clients.values():
+        _really_removes(client)
+    _on_alpha(both, "a", "d")
+    both.press("down", "enter")
+    wait(both.shell, 1)
+
+    said = _asked_to_undo(both)
+    assert "On home:" in said and "On attic:" in said
+    _confirmed(both)
+
+    assert {
+        name: sorted(torrent_hash for torrent_hash, _ in client.added_trackers)
+        for name, client in both.clients.items()
+    } == {"home": [f"{1:040x}", f"{2:040x}"], "attic": [f"{1:040x}"]}
+
+
+def _really_removes(client: FakeQbitClient) -> None:
+    """A removal is seen by the next reading."""
+    remove = client.torrents_remove_trackers
+
+    def removing(torrent_hash: str, urls: list[str]) -> None:
+        remove(torrent_hash, urls)
+        client.trackers_by_hash[torrent_hash] = []
+
+    client.torrents_remove_trackers = removing  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("attic_saw_it", [True, False])
+def test_a_silence_is_dated_from_the_instance_it_began_on_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, attic_saw_it: bool
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    for client in both.clients.values():
+        for entries in client.trackers_by_hash.values():
+            if entries[0]["url"] == _ALPHA:
+                entries[0].update(status=4, msg="Connection timed out")
+    for controller in both.controllers.values():
+        controller.apply_trackers(controller.collect_trackers())
+    now = datetime.now().astimezone()
+    began = {}
+    for name, ago in (("home", 240), ("attic", 120)):
+        answered = name == "home" or attic_saw_it
+        state = None
+        for seconds, answers in (
+            (ago + 30, answered),
+            (ago, False),
+            (0, False),
+        ):
+            reading = library_reading(
+                [],
+                at=now - timedelta(seconds=seconds),
+                tracker_answers={"alpha.example": answers},
+            )
+            state = advance(state, reading).state
+        assert state is not None
+        history = Reading(RecordedHistory(state=state))
+        both.controllers[name].state.history = history
+        silence = state.silent_trackers["alpha.example"]
+        began[name] = datetime.fromtimestamp(silence.since).astimezone()
+
+    both.press("3")
+    page = both.shell.pages[2]
+    assert isinstance(page, TrackersPage)
+    page.open_on("alpha.example")
+    said = both.press()
+
+    dated = f", since {began['home']:%H:%M}" in said
+    assert dated is attic_saw_it
+    assert f", since {began['attic']:%H:%M}" not in said
+
+
+@pytest.mark.parametrize("down", ["", "attic"], ids=["both", "one-down"])
+def test_a_reannounce_asks_each_instance_for_its_own_torrents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, down: str
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    both.press("3")
+    page = both.shell.pages[2]
+    assert isinstance(page, TrackersPage)
+    page.open_on("alpha.example")
+    both.press("a")
+    if down:
+        _down(both.clients[down])
+
+    both.press("n")
+    wait(both.shell, 1)
+    said = screen(both.shell)
+
+    asked = {
+        name: client.reannounced_hashes for name, client in both.clients.items()
+    }
+    home = [[f"{1:040x}", f"{2:040x}"]]
+    if down:
+        assert asked == {"home": home, "attic": []}
+        assert "Reannounced 2 torrents" in said and "On attic:" in said
+    else:
+        assert asked == {"home": home, "attic": [[f"{1:040x}"]]}
+        assert "Reannounced 3 torrents of alpha.example" in said
