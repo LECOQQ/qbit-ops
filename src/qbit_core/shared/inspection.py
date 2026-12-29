@@ -40,6 +40,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from qbit_core.qbit.client import ends_the_reading
 from qbit_core.qbit.fields import (
     get_active_tracker_urls,
     get_field,
@@ -277,6 +278,7 @@ def _build_inspection(
     total = len(selection.matched)
     lookups = 0
     unread = 0
+    cut_off = False
 
     for index, snapshot in enumerate(selection.matched, start=1):
         raw_trackers = bulk_trackers.get(snapshot.hash)
@@ -287,11 +289,16 @@ def _build_inspection(
                     on_progress(index, total)
                 continue
             lookups += 1
-            try:
-                raw_trackers = tuple(reader.torrents_trackers(snapshot.hash))
-            except Exception:
-                if not tolerate_lookup_errors:
-                    raise
+            if not cut_off:
+                try:
+                    raw_trackers = tuple(
+                        reader.torrents_trackers(snapshot.hash)
+                    )
+                except Exception as error:
+                    if not tolerate_lookup_errors:
+                        raise
+                    cut_off = ends_the_reading(error)
+            if raw_trackers is None:
                 inspected.append(
                     InspectedTorrent(
                         snapshot=snapshot, raw_trackers=(), lookup_failed=True
@@ -334,7 +341,9 @@ def inspect_trackers(
     callers, not a convenience: a status report must stay readable while
     surfacing that some torrents could not be read (`lookup_failures`),
     whereas a filtered listing must fail loudly rather than silently
-    omit torrents whose trackers could not be checked.
+    omit torrents whose trackers could not be checked. Once a failure says
+    every lookup left would fail the same way (`ends_the_reading`), none is
+    sent and those torrents count as failed too.
     """
     bulk_trackers = _fetch_trackers_in_bulk(
         reader, (snapshot.hash for snapshot in selection.matched)

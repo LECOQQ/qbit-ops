@@ -1,8 +1,16 @@
 """Test the `trackers status` domain model: collection and aggregation."""
 
-import pytest
+from typing import Any
 
-from qbit_core.errors import InvalidInputError
+import pytest
+from qbittorrentapi import (
+    APIConnectionError,
+    Forbidden403Error,
+    InternalServerError500Error,
+    NotFound404Error,
+)
+
+from qbit_core.errors import InvalidInputError, QbitAuthenticationError
 from qbit_core.features.explain import explain_torrent
 from qbit_core.features.torrents import (
     build_torrent_filter,
@@ -1183,3 +1191,58 @@ def test_an_unread_torrent_passes_no_seeder_bound() -> None:
 
     assert report.unread_torrents == 1
     assert report.matched_torrents == 3
+
+
+# --- An instance that stops answering ---------------------------------------
+
+
+def _gateway(status: int) -> Exception:
+    """A proxy's answer for an instance it did not reach, as raised."""
+    error = InternalServerError500Error("from a proxy")
+    error.http_status_code = status
+    return error
+
+
+def _refused_login() -> Exception:
+    """A refused login as the client raises it, mark included."""
+    error = QbitAuthenticationError("refused")
+    vars(error)["refused_login"] = True
+    return error
+
+
+@pytest.mark.parametrize(
+    ("error", "stops"),
+    [
+        (APIConnectionError("no answer"), True),
+        (_gateway(502), True),
+        (_gateway(503), True),
+        (_gateway(504), True),
+        (_refused_login(), True),
+        (_gateway(500), False),
+        (NotFound404Error("gone"), False),
+        (Forbidden403Error("a session to renew"), False),
+    ],
+)
+def test_a_lookup_no_one_answered_is_the_last_one_asked(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, stops: bool
+) -> None:
+    client = _four_torrents()
+    read = client.torrents_trackers
+    asked: list[str] = []
+
+    def fail(torrent_hash: str) -> list[dict[str, Any]]:
+        asked.append(torrent_hash)
+        if len(asked) == 2:
+            raise error
+        return read(torrent_hash)
+
+    monkeypatch.setattr(client, "torrents_trackers", fail)
+
+    report = collect_tracker_status(
+        client, build_torrent_filter(), max_lookups=3
+    )
+
+    assert len(asked) == (2 if stops else 3)
+    assert report.collection_errors == (2 if stops else 1)
+    assert report.unread_torrents == 1
+    assert report.trackers[0].torrent_count == (1 if stops else 2)
