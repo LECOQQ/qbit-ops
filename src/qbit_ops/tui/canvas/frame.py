@@ -178,12 +178,22 @@ class Frame:
             self.recede(x, y, width, height, 1 - strength)
 
     def recede(
-        self, x: int, y: int, width: int, height: int, part: float
+        self,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+        part: float,
+        *,
+        papers: bool = False,
     ) -> None:
-        """Push a block back by `part`, its paper left as it is."""
+        """Push a block back by `part`, its paper left unless `papers`."""
         for row in self.rows[max(0, y) : y + height]:
             for column in range(max(0, x), min(self.width, x + width)):
                 cell = row[column]
+                if papers:
+                    paper = mix(cell.paper, self.palette.background, part)
+                    cell = row[column] = cell._replace(paper=paper)
                 if cell.glyph != " ":
                     row[column] = cell._replace(
                         ink=mix(cell.ink, self.palette.background, part)
