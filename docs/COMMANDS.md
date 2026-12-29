@@ -1156,14 +1156,15 @@ that is never `healthy` (exit `1`, or `2` when a tracker read is critical).
 `matched_torrents` and every figure of a tracker then cover the torrents read,
 not the whole selection.
 
-Those lookups also stop at the first one that gets no answer, a `502`, `503` or
-`504`, or a refused login or API key: the torrents left are counted with that
-one as unreadable, and no request is sent for them.
-
-`trackers list` and `explain tracker` read under the same bound and print the
-same warning. `trackers list` carries the two fields in its `summary` and keeps
+`trackers list`, `explain tracker` and the TUI's Trackers page read under the
+same bound. `trackers list` carries the two fields in its `summary` and keeps
 its exit code. `explain tracker` adds a `TRACKER_UNREAD_TORRENTS` warning, so
 its severity is never `info`.
+
+The lookups of these four also stop at the first one that gets no answer, a
+`502`, `503` or `504`, a refused login or API key, or a login that fails when
+it is asked for again: the torrents left are counted with that one as
+unreadable, and no request is sent for them.
 
 ## 📊 Library statistics
 
@@ -1327,7 +1328,8 @@ are read, one request each, the 500 fastest at most.
   counted and reported on stderr, and the others are still read. The
   command fails when none could be read, and at once when qBittorrent gives
   no answer (connection lost, timeout, or a gateway's `502`, `503` or
-  `504`), refuses the login or refuses the API key.
+  `504`), refuses the login or the API key, or fails the login it asks for
+  again.
 - A peer connected on three torrents counts as three peers.
 - No peer address or port is kept, and no host name field is read.
 - A client name is written by the peer. Without its version, it is shown

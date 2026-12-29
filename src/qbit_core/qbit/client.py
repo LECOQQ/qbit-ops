@@ -1025,12 +1025,16 @@ def is_connection_lost(error: Exception) -> bool:
 
 def ends_the_reading(error: Exception) -> bool:
     """Return whether the reads left would fail the same way: no answer from
-    qBittorrent, a refused login or a refused API key.
+    qBittorrent, a refused or failed login, or a refused API key.
 
     A password session owes a new login after a 403, so that one does not end
-    them unless the login is refused.
+    them unless that login is refused or fails.
     """
-    if is_refused_login(error) or is_connection_lost(error):
+    if (
+        is_refused_login(error)
+        or is_failed_login(error)
+        or is_connection_lost(error)
+    ):
         return True
     answer = getattr(error, "response", None)
     return (

@@ -231,11 +231,19 @@ def _refused_login() -> Exception:
     return error
 
 
+def _failed_login() -> Exception:
+    """A renewal answered 500, as the client raises it, mark included."""
+    error = InternalServerError500Error("renewal")
+    vars(error)["failed_login"] = True
+    return error
+
+
 @pytest.mark.parametrize(
     ("error", "stops"),
     [
         (APIConnectionError(f"{ADDRESS}:{PORT}"), True),
         (_refused_login(), True),
+        (_failed_login(), True),
         (Forbidden403Error("refused"), False),
         (InternalServerError500Error("one torrent"), False),
     ],
