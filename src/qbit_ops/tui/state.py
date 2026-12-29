@@ -74,9 +74,11 @@ from qbit_core.features.space import (
 from qbit_core.features.status import (
     EngineLoad,
     InstanceStats,
+    QueueSettings,
     StatusSnapshot,
     TransferRates,
     read_engine_load,
+    read_queue_settings,
     read_server_versions,
     read_transfer_rates,
 )
@@ -791,6 +793,8 @@ class TuiState:
     """The torrents the failure of `freed` is about."""
     load: EngineLoad | None = None
     """What waits on the trackers and the disks, from the last refresh."""
+    queue: QueueSettings | None = None
+    """The queue of the preferences, `None` until a window reads it."""
 
     def focused_torrent(self) -> TorrentSnapshot | None:
         """Look up the focused torrent's live fields from `visible`.
@@ -1089,6 +1093,7 @@ class TuiController:
         self.state.free_space = Reading()
         self.state.freed = Reading()
         self.state.load = None
+        self.state.queue = None
         self._recorder = None
         self._recorder_host = None
         self._tracker_facts = None
@@ -1356,6 +1361,20 @@ class TuiController:
                 return read_transfer_settings(client).alternative_mode
         except _AbandonedReadError:
             return None
+
+    def collect_queue(
+        self, still_wanted: Callable[[], bool] | None = None
+    ) -> QueueSettings | None:
+        """The queue as the preferences have it. Worker threads only.
+        `None`: nothing was asked."""
+        try:
+            with self._remote_operation(still_wanted) as client:
+                return read_queue_settings(client)
+        except _AbandonedReadError:
+            return None
+
+    def apply_queue(self, queue: QueueSettings) -> None:
+        self.state.queue = queue
 
     def read_rss_rule_count(
         self, still_wanted: Callable[[], bool] | None = None

@@ -345,6 +345,68 @@ async def test_the_application_changes_the_instance_of_the_row(
         assert home.speed_limits_mode_writes == []
 
 
+# -- the queue ----------------------------------------------------------------
+
+
+def _queued(client: FakeQbitClient, downloads: int, uploads: int) -> None:
+    client.preferences.update(
+        queueing_enabled=True,
+        max_active_downloads=downloads,
+        max_active_uploads=uploads,
+    )
+
+
+def _queue_reads(client: FakeQbitClient) -> int:
+    return sum(call[0] == "app_preferences" for call in client.calls)
+
+
+def test_the_window_reads_the_queue_of_the_row_under_its_cursor() -> None:
+    both = _Instances()
+    _queued(both.clients["home"], 5, 20)
+    _queued(both.clients["attic"], 3, 8)
+    both.manage()
+    wait(both.shell, 0.2)
+    assert "5 down, 20 up" in screen(both.shell)
+    assert _queue_reads(both.clients["attic"]) == 0
+
+    for key in ("down", "up", "down"):
+        both.shell.press_key(key)
+        wait(both.shell, 0.2)
+
+    said = screen(both.shell)
+    assert "3 down, 8 up" in said and "5 down, 20 up" not in said
+    assert _queue_reads(both.clients["home"]) == 1
+    assert _queue_reads(both.clients["attic"]) == 1
+
+
+def test_a_muted_instance_keeps_the_queue_last_read_and_is_not_asked() -> None:
+    both = _Instances()
+    _queued(both.clients["attic"], 3, 8)
+    both.manage("down")
+    wait(both.shell, 0.2)
+    both.controllers["attic"].state.connection = ConnectionState.RECONNECTING
+    both.shell.press_key("escape")
+    before = _queue_reads(both.clients["attic"])
+
+    both.manage("down")
+    wait(both.shell, 0.2)
+
+    assert "3 down, 8 up" in screen(both.shell)
+    assert _queue_reads(both.clients["attic"]) == before
+
+
+def test_the_queue_of_another_configuration_is_not_kept() -> None:
+    both = _Instances()
+    _queued(both.clients["home"], 5, 20)
+    both.manage()
+    wait(both.shell, 0.2)
+    controller = both.controllers["home"]
+
+    controller.reset_connection(HOST)
+
+    assert controller.state.queue is None
+
+
 # -- backing up ---------------------------------------------------------------
 
 _KEY_URL = "https://t.example/UNMISTAKABLE-key/announce"

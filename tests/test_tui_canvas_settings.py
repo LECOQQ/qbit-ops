@@ -1073,9 +1073,17 @@ def test_peers_that_all_fit_announce_no_scroll() -> None:
 # -- Statistics ---------------------------------------------------------------
 
 
+_QUEUE: dict[str, Any] = {
+    "queueing_enabled": True,
+    "max_active_downloads": 5,
+    "max_active_uploads": 20,
+}
+
+
 def _statistics(client: Any) -> str:
     shell = shell_on(client)
     shell.press_key("i")
+    wait(shell, 0.1)
     return screen(shell)
 
 
@@ -1092,6 +1100,7 @@ def test_statistics_tells_how_the_instance_is_set_up() -> None:
         download_rate_limit=2**20,
         upload_rate_limit=0,
     )
+    client.preferences.update(_QUEUE)
     client.engine_load = {
         "queued_tracker_announces": 7,
         "request_latency": 4200,
@@ -1102,7 +1111,7 @@ def test_statistics_tells_how_the_instance_is_set_up() -> None:
     assert _said(shown, "Alternative Limits") == "On"
     assert _said(shown, "Upload Limit") == "Unlimited"
     assert _said(shown, "Download Limit") == "1.0 MiB/s"
-    assert _said(shown, "Queueing") == "On"
+    assert _said(shown, "Queueing") == "5 down, 20 up"
     assert _said(shown, "Tracker Announces Queued") == "7"
     assert _said(shown, "Disk Read Latency") == "4.2 ms"
     assert "Done" in shown
@@ -1133,12 +1142,69 @@ def test_statistics_always_says_what_was_wasted(
 def test_statistics_shows_no_load_that_is_not_reported() -> None:
     shown = _statistics(library_client())
 
-    assert _said(shown, "Queueing") == "Off"
     assert "Load" not in shown and "Latency" not in shown
 
 
 def test_an_empty_library_still_tells_how_the_instance_is_set_up() -> None:
-    shown = _statistics(library_client(torrents=[], queueing=True))
+    client = library_client(torrents=[])
+    client.preferences.update(_QUEUE)
+
+    shown = _statistics(client)
 
     assert "No torrent" in shown
-    assert _said(shown, "Queueing") == "On"
+    assert _said(shown, "Queueing") == "5 down, 20 up"
+
+
+@pytest.mark.parametrize(
+    ("preferences", "said"),
+    [
+        (_QUEUE, "5 down, 20 up"),
+        (_QUEUE | {"queueing_enabled": False}, "Off"),
+        (_QUEUE | {"max_active_downloads": -1}, "no limit down, 20 up"),
+        (_QUEUE | {"max_active_uploads": 0}, "5 down, 0 up"),
+        ({}, "unknown"),
+        ({"queueing_enabled": True, "max_active_uploads": 20}, "unknown"),
+        (_QUEUE | {"max_active_uploads": "many"}, "unknown"),
+        (_QUEUE | {"queueing_enabled": "yes"}, "unknown"),
+    ],
+    ids=[
+        "counts",
+        "off",
+        "no limit",
+        "none at once",
+        "not listed",
+        "one missing",
+        "not a number",
+        "not a switch",
+    ],
+)
+def test_statistics_says_how_many_torrents_the_queue_runs(
+    preferences: dict[str, Any], said: str
+) -> None:
+    client = library_client()
+    client.preferences.update(preferences)
+
+    assert _said(_statistics(client), "Queueing") == said
+
+
+def test_a_queue_that_cannot_be_read_is_unknown() -> None:
+    client = library_client()
+    client.transfer_settings_error = RuntimeError("UNMISTAKABLE-refused")
+
+    shown = _statistics(client)
+
+    assert _said(shown, "Queueing") == "unknown"
+    assert "UNMISTAKABLE" not in shown
+
+
+def test_the_queue_is_read_once_while_the_window_stays() -> None:
+    client = library_client()
+    client.preferences.update(_QUEUE)
+    shell = shell_on(client)
+    reads = client.calls
+    before = sum(call[0] == "app_preferences" for call in reads)
+    shell.press_key("i")
+
+    wait(shell, 3)
+
+    assert sum(call[0] == "app_preferences" for call in reads) == before + 1
