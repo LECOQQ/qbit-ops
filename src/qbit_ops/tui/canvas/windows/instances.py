@@ -27,7 +27,7 @@ from qbit_ops.tui.canvas.window import (
     draw_group,
     highlight,
 )
-from qbit_ops.tui.canvas.windows.backup import BackUpWindow
+from qbit_ops.tui.canvas.windows.backup import BackUpWindow, RestoreWindow
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
@@ -374,6 +374,7 @@ class InstancesWindow(_Listing):
             LIMITS_HINT,
             Hint("e", "Edit"),
             Hint("b", "Back Up"),
+            Hint("r", "Restore"),
             None,
             Hint("+", "Add"),
             close,
@@ -389,7 +390,9 @@ class InstancesWindow(_Listing):
         elif key == "space":
             self._switch_limits()
         elif key == "b":
-            self._back_up()
+            self._open(BackUpWindow)
+        elif key == "r":
+            self._open(RestoreWindow)
         else:
             return super().press_key(key)
         return True
@@ -430,7 +433,7 @@ class InstancesWindow(_Listing):
             say=say,
         )
 
-    def _back_up(self) -> None:
+    def _open(self, window: type[BackUpWindow | RestoreWindow]) -> None:
         chosen = self._row()
         if chosen is None:
             return
@@ -439,7 +442,7 @@ class InstancesWindow(_Listing):
         if why is not None:
             self._said = (row.name, why, False)
             return
-        self.stage.show(BackUpWindow(self.stage, controller, row.name))
+        self.stage.show(window(self.stage, controller, row.name))
 
     def _confirm(self, under: str) -> None:
         if under == _ENTRY:

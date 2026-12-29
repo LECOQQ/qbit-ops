@@ -1,14 +1,16 @@
-"""Back up an instance into a file."""
+"""Back up an instance into a file, and restore one from it."""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import date
 from functools import partial
 from pathlib import Path
+from textwrap import wrap
 from typing import Any
 
+from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, tail_of
@@ -16,7 +18,11 @@ from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import Stage, reason
 from qbit_ops.tui.canvas.window import Value
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import TuiController
+from qbit_ops.tui.state import (
+    BackupRestoreResult,
+    RestorePreview,
+    TuiController,
+)
 
 _KEYS_WARNING = "It holds your tracker keys: keep it like a password."
 #: Cells a notice keeps for a path.
@@ -162,6 +168,242 @@ class BackUpWindow(SheetWindow):
             self.stage.tell(f"Backed up {name}, {held} to {where}")
         if shows:
             self.stage.close()
+
+
+_ROWS = (
+    "Categories Filled In",
+    "Tags Added",
+    "Trackers Added",
+    "RSS Rules Added",
+    "Already the Same",
+    "Not Here, Left Out",
+)
+
+
+class RestoreWindow(SheetWindow):
+    """What a backup would bring back to one instance, before it does."""
+
+    width = 66
+    note_width = 66 - 10
+    note_lines = 2
+
+    def __init__(
+        self, stage: Stage, controller: TuiController, name: str
+    ) -> None:
+        self._from = TextField("From", placeholder="a backup file")
+        self._facts = tuple(_Fact(label) for label in _ROWS)
+        # Listed only when there is one.
+        self._kept = _Fact("Other Category, Kept")
+        super().__init__(stage, ((self._from,), self._facts))
+        self.fields = [self._from]
+        self.field = self._from
+        self.heading = f"Restore {visible(name)}"
+        self._controller, self._name = controller, name
+        #: The path the last read was asked for.
+        self._asked: str | None = None
+        #: A preview, and the path it was read from.
+        self._shown: tuple[str, RestorePreview] | None = None
+        #: A refusal, and the path it was said of.
+        self._refused: tuple[str, str] | None = None
+        self._changed = False
+        self._sending = False
+
+    def _typed(self) -> str:
+        return self._from.value.strip()
+
+    def _preview(self) -> RestorePreview | None:
+        """The preview of the file named now, if it is read."""
+        if self._shown is None or self._shown[0] != self._typed():
+            return None
+        return self._shown[1]
+
+    def advance(self) -> None:
+        typed = self._typed()
+        if self._sending or not typed or typed == self._asked:
+            return
+        path = Path(os.path.expanduser(typed))
+        if not os.path.isfile(path):
+            return
+        self._asked = typed
+        read = partial(
+            self._controller.read_restore_preview,
+            path,
+            partial(self._wanted_of, typed),
+        )
+        # As work, not a page's read: that one is dropped, unanswered, when
+        # the instance on screen reconnects.
+        if not self.stage.run(read, partial(self._take_preview, typed)):
+            self._asked = None
+
+    def _take_preview(
+        self,
+        typed: str,
+        preview: RestorePreview | None,
+        error: Exception | None,
+    ) -> None:
+        if error is not None:
+            self._refused = (typed, reason(error))
+        elif preview is None:
+            self._asked = None
+        else:
+            self._shown, self._refused = (typed, preview), None
+            self._changed = False
+
+    def _wanted(self) -> bool:
+        return self.stage.window is self and not self.stage.leaving()
+
+    def _wanted_of(self, typed: str) -> bool:
+        return self._wanted() and self._typed() == typed
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        preview = self._preview()
+        values: Sequence[str] = [""] * len(self._facts)
+        kept = 0
+        if preview is not None:
+            plan = preview.plan
+            changed = {
+                change.hash
+                for change in (
+                    *plan.category_changes,
+                    *plan.tag_changes,
+                    *plan.tracker_changes,
+                )
+            }
+            kept = len(plan.kept_categories)
+            values = [
+                counted(number)
+                for number in (
+                    len(plan.category_changes),
+                    len(plan.tag_changes),
+                    len(plan.tracker_changes),
+                    len(plan.rule_changes),
+                    plan.matched - len(changed.union(plan.kept_categories)),
+                    len(plan.unmatched_hashes),
+                )
+            ]
+        for fact, value in zip(self._facts, values, strict=True):
+            fact.text = value
+        self._kept.text = counted(kept)
+        rows = (*self._facts, self._kept) if kept else self._facts
+        self.groups = ((self._from,), rows)
+        return super().body(frame, x, y, width)
+
+    def notes(self) -> Sequence[Note]:
+        palette, typed = self.stage.palette, self._typed()
+        if self._sending:
+            return [("Restoring…", palette.soft)]
+        if self._refused is not None and self._refused[0] == typed:
+            return [(self._refused[1], palette.error)]
+        preview = self._preview()
+        if preview is None:
+            if not typed:
+                return []
+            if self._asked == typed:
+                return [("Reading…", palette.soft)]
+            if not os.path.isfile(os.path.expanduser(typed)):
+                return [("No file there.", palette.soft)]
+            return []
+        told = [(text, palette.warning) for text in self._warnings(preview)]
+        if not preview.plan.has_changes:
+            told.insert(0, ("Nothing to restore.", palette.soft))
+        # Wrapped here: a sheet cuts a lone note at `note_lines`.
+        return [
+            (line, ink)
+            for text, ink in told
+            for line in wrap(text, self.note_width, break_on_hyphens=False)
+        ]
+
+    def _warnings(self, preview: RestorePreview) -> Iterator[str]:
+        plan = preview.plan
+        if self._changed:
+            yield "The instance changed: check these again."
+        on = sum(change.enabled for change in plan.rule_changes)
+        if on == 1:
+            yield "1 rule is on: it may start downloads right away."
+        elif on:
+            yield f"The {on} rules are on: they may start downloads right away."
+        if preview.other_address is not None:
+            address = visible(preview.other_address)
+            yield f"This file is from another address: {address}"
+        differing = len(plan.differing_rules)
+        if differing == 1:
+            yield "1 rule differs here: it is left as it is."
+        elif differing:
+            yield f"{differing} rules differ here: they are left as they are."
+        if plan.rules_status == "unknown":
+            yield "The file holds no RSS rules: they could not be read."
+        yield from preview.notes
+
+    def _press_field(self, field: Field) -> None:
+        if not isinstance(field, _Fact):
+            super()._press_field(field)
+
+    @property
+    def action(self) -> str:
+        return "Restore"
+
+    @property
+    def way_out(self) -> str:
+        return "Stop" if self._sending else "Cancel"
+
+    @property
+    def frozen(self) -> bool:
+        return self._sending
+
+    def ready(self) -> bool:
+        preview = self._preview()
+        return preview is not None and preview.plan.has_changes
+
+    def confirm(self) -> None:
+        preview = self._preview()
+        assert preview is not None
+        self._sending, self._refused = True, None
+        if not self.stage.run(
+            partial(self._controller.apply_restore, preview, self._wanted),
+            partial(self._take_answer, self._typed()),
+        ):
+            self._sending = False
+            said = "Nothing restored, another request is not over."
+            self._refused = (self._typed(), said)
+
+    def _take_answer(
+        self,
+        typed: str,
+        answer: RestorePreview | BackupRestoreResult | None,
+        error: Exception | None,
+    ) -> None:
+        self._sending = False
+        shows, name = self.stage.window is self, visible(self._name)
+        if error is not None:
+            if shows:
+                self._refused = (typed, reason(error))
+            else:
+                self.stage.warn(f"{name} not restored: {reason(error)}")
+        elif isinstance(answer, RestorePreview):
+            self._shown, self._changed = (typed, answer), True
+        elif answer is not None:  # `None`: left before anything was sent
+            self._tell_result(name, answer)
+            if shows:
+                self.stage.close()
+
+    def _tell_result(self, name: str, result: BackupRestoreResult) -> None:
+        done = []
+        if result.torrents_restored:
+            done.append(_torrents(result.torrents_restored))
+        if result.rules_restored:
+            rules = result.rules_restored
+            done.append(f"{counted(rules)} RSS rule{'' if rules == 1 else 's'}")
+        changed = f"{' and '.join(done) or 'nothing'} changed"
+        if result.failures:
+            first = visible(sanitize_tracker_text(result.failures[0].message))
+            self.stage.warn(
+                f"{name}: {counted(len(result.failures))} failed, {changed}. "
+                f"{first}"
+            )
+        elif result.stopped:
+            self.stage.warn(f"Restore of {name} stopped: {changed}")
+        else:
+            self.stage.tell(f"Restored {name}: {changed}")
 
 
 def _torrents(number: int) -> str:

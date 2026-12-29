@@ -70,9 +70,14 @@ _TRACKER_CHANGE_NAMES = {
 #: What the TUI takes from the backup module, in `tui/state.py` alone.
 _BACKUP_NAMES = {
     "BackupExportError",
+    "BackupRestorePlan",
+    "BackupRestoreResult",
+    "apply_backup_restore",
     "count_rss_rules",
     "export_destination_problem",
     "export_instance_state",
+    "load_export_file",
+    "plan_backup_restore",
     "write_export_file",
 }
 #: Among them, what writes: a file, then a server.
@@ -235,6 +240,30 @@ def test_a_delete_passes_by_its_reread_preview_and_confirmation() -> None:
     ((sending, _),) = _tui_calls_to("apply_delete_plan")
     assert sending.name == "_sender"
     assert [f.name for f, _ in _tui_calls_to("_sender")] == ["confirm"]
+
+
+def test_a_restore_passes_by_its_reread_preview_and_confirmation() -> None:
+    state = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
+    naming = {
+        function.name
+        for function in ast.walk(ast.parse(state))
+        if isinstance(function, ast.FunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id == "apply_backup_restore"
+    }
+    # `restore` is the closure `apply_restore` hands to the journal.
+    assert naming == {"apply_restore", "restore"}
+
+    # Handed to the worker, not called: every mention is looked at.
+    asked = [
+        function.name
+        for path in _tui_module_files()
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Attribute) and node.attr == "apply_restore"
+    ]
+    assert asked == ["confirm"]
 
 
 def test_the_tui_switches_the_alternative_mode_from_its_state_only() -> None:
