@@ -1434,9 +1434,12 @@ def test_the_lines_just_changed_flash_for_a_moment(
     assert _page(shell).pace() != MOVING
 
 
-@pytest.mark.parametrize("tab", ["2", "4"])
-def test_the_footer_offers_to_add_right_after_the_actions(
-    client: FakeQbitClient, tab: str
+@pytest.mark.parametrize(
+    ("tab", "footer"),
+    [("2", r"a Actions +\+ Add +\? Help"), ("4", r"a Actions +\? Help")],
+)
+def test_only_the_list_footer_offers_to_add_after_the_actions(
+    client: FakeQbitClient, tab: str, footer: str
 ) -> None:
     shell = shell_on(client)
     controller = shell.stage.controller
@@ -1445,4 +1448,4 @@ def test_the_footer_offers_to_add_right_after_the_actions(
     wait(shell, 1)
 
     said = " ".join(screen(shell).split("\n")[-2:])
-    assert re.search(r"a Actions +\+ Add +\? Help", said)
+    assert re.search(footer, said)
