@@ -329,7 +329,9 @@ class DeleteWindow(Window):
             ink = ink if ready else palette.faint
             frame.write_centred(x, row, width, label, ink, bold=ready)
             said = clipped(note, width - 4)
-            frame.write_centred(x, row + 1, width, said, palette.faint)
+            under = ready and self.cursor == choice
+            soft = palette.soft if under else palette.faint
+            frame.write_centred(x, row + 1, width, said, soft)
             press = partial(self._press, choice)
             self.zones.append(Zone(x, row, x + width, row + 2, press))
             row += 2
