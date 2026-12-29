@@ -1004,18 +1004,87 @@ def test_cancel_leaves_the_tracker_where_it_is() -> None:
     assert shell.stage.window is None
 
 
-def test_cancel_is_chosen_beforehand_and_bold() -> None:
+def _foot(shell: Shell) -> list[tuple[str, str]]:
+    window = shell.stage.window
+    assert window is not None
+    return [(hint.key, hint.label) for hint in window.hints() if hint]
+
+
+def test_nothing_is_chosen_when_a_removal_opens() -> None:
+    shell = shell_with(client_of())
+    _ask(shell, "a", "d")
+    palette = shell.stage.palette
+    removal = _cell(shell, "Remove From 1 Torrent")
+    cancel = _cell(shell, "Cancel")
+
+    assert (removal.ink, removal.bold) == (palette.error, True)
+    assert (cancel.ink, cancel.bold) == (palette.text, True)
+    assert palette.hover not in (removal.paper, cancel.paper)
+    assert "! Remove" not in screen(shell)
+
+
+def test_enter_with_nothing_chosen_removes_nothing() -> None:
     client = client_of()
     shell = shell_with(client)
     _ask(shell, "a", "d")
 
-    assert _cell(shell, "Cancel").bold
-    assert not _cell(shell, "Remove From 1 Torrent").bold
-    assert "! Remove" not in screen(shell)
     shell.press_key("enter")
+    wait(shell, 1)
 
-    assert shell.stage.window is None
     assert client.removed_trackers == []
+    assert isinstance(shell.stage.window, RemoveWindow)
+
+
+@pytest.mark.parametrize(
+    ("key", "removal", "cancel", "said"),
+    [
+        ("down", True, False, "Confirm"),
+        ("tab", True, False, "Confirm"),
+        ("up", False, True, "Cancel"),
+        ("shift+tab", False, True, "Cancel"),
+    ],
+)
+def test_a_removal_shows_and_names_only_what_was_chosen(
+    key: str, removal: bool, cancel: bool, said: str
+) -> None:
+    shell = shell_with(client_of())
+    _ask(shell, "a", "d")
+    assert _foot(shell) == [("↑↓", "Choose"), ("esc", "Cancel")]
+
+    shell.press_key(key)
+
+    hover = shell.stage.palette.hover
+    chosen = _cell(shell, "Remove From 1 Torrent").paper == hover
+    assert (chosen, _cell(shell, "Cancel").paper == hover) == (removal, cancel)
+    assert _foot(shell) == [
+        ("↑↓", "Choose"),
+        ("enter", said),
+        ("esc", "Cancel"),
+    ]
+
+
+def test_a_removal_chosen_is_dropped_when_the_preview_is_read_anew() -> None:
+    first, second = client_of(), client_of()
+    clients = iter([first, second])
+    controller = TuiController(client_factory=lambda: next(clients), host=HOST)
+    shell = Shell(controller)
+    controller.refresh()
+    shell.press_key("3")
+    read_trackers(shell)
+    _ask(shell, "a", "d", "down")
+
+    # The page lists another client: the preview is read from it anew.
+    controller.reset_connection(HOST)
+    controller.refresh()
+    wait(shell, 1)
+    _read(shell)
+
+    assert "Remove From 1 Torrent" in screen(shell)
+    assert _foot(shell) == [("↑↓", "Choose"), ("esc", "Cancel")]
+    shell.press_key("enter")
+    wait(shell, 1)
+    assert first.removed_trackers == second.removed_trackers == []
+    assert isinstance(shell.stage.window, RemoveWindow)
 
 
 @pytest.mark.parametrize("keys", [("a",), ("r",)], ids=["menu", "sheet"])
@@ -1514,21 +1583,31 @@ def test_a_removal_that_grew_is_chosen_again() -> None:
     assert client.removed_trackers == []
 
 
-def test_a_removal_chosen_before_the_preview_is_chosen_again() -> None:
+@pytest.mark.parametrize(
+    "keys", [("a", "d"), ("a", "d", "down")], ids=["unchosen", "chosen"]
+)
+def test_enter_held_while_a_removal_is_read_removes_nothing(
+    keys: tuple[str, ...],
+) -> None:
     client = client_of()
     shell = shell_with(client)
     screen(shell)
-    for key in ("a", "d", "down", "enter"):
+    for key in keys:
         shell.press_key(key)
     assert "Reading the library…" in screen(shell)
-    wait(shell, 1)
-    assert "Remove From 1 Torrent" in screen(shell)
 
-    # The `enter` still held falls on the preview just arrived.
+    # Held until well past the preview and the wait to confirm it.
+    for _ in range(60):
+        shell.press_key("enter")
+        screen(shell)
+        wait(shell, 0.05)
+    # Once let go and read, `enter` still has nothing chosen to send.
+    assert "Remove From 1 Torrent" in _read(shell)
     shell.press_key("enter")
+    wait(shell, 1)
 
     assert client.removed_trackers == []
-    assert shell.stage.window is None
+    assert isinstance(shell.stage.window, RemoveWindow)
 
 
 def test_a_removal_tried_again_is_chosen_again() -> None:
@@ -1545,10 +1624,11 @@ def test_a_removal_tried_again_is_chosen_again() -> None:
     shell = shell_with(client)
 
     # Chosen and sent, then "Try Again", then `enter` on the new preview.
-    for keys in (("a", "d", "down"), ("enter",), ("enter",), ("enter",)):
+    for keys in (("a", "d", "down"), ("enter",), ("down", "enter"), ("enter",)):
         _ask(shell, *keys)
 
     assert len(calls) == 1
+    assert "Remove From" in screen(shell)
 
 
 def test_another_tracker_that_has_the_new_key_already_is_counted() -> None:

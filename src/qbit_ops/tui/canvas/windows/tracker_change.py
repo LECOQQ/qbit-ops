@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Sequence
-from functools import partial
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -42,7 +41,11 @@ from qbit_ops.tui.canvas.window import (
     fitting,
     highlight,
 )
-from qbit_ops.tui.canvas.windows.change import Change
+from qbit_ops.tui.canvas.windows.change import (
+    Change,
+    choosing_hints,
+    stepped,
+)
 from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
 
 #: Seconds without a key before the instance is asked about a change.
@@ -609,7 +612,8 @@ class PasskeySheet(_TrackerSheet):
 
 
 class RemoveWindow(Window):
-    """Take a tracker off its torrents. "Cancel" is chosen beforehand."""
+    """Take a tracker off its torrents. Nothing is chosen until the user
+    chooses."""
 
     width = 52
 
@@ -626,8 +630,8 @@ class RemoveWindow(Window):
         self._change = _Change(
             self, self._told, pause=0.0, forget=self._choose_again
         )
-        #: `True` on the removal, `False` on "Cancel", chosen beforehand.
-        self.on_removal = False
+        #: Under the cursor: the removal, `cancel`, or nothing yet.
+        self.cursor: Literal["remove", "cancel"] | None = None
         self._arming = self.arming = Arming(stage, Change.armed_after)
 
     def advance(self) -> None:
@@ -637,7 +641,7 @@ class RemoveWindow(Window):
         return self._lit()
 
     def _choose_again(self) -> None:
-        self.on_removal = False
+        self.cursor = None
 
     def pace(self) -> float:
         return min(self._change.pace(), super().pace())
@@ -700,11 +704,19 @@ class RemoveWindow(Window):
         frame.write_centred(x, y, width, title, bold=True)
         said = "The torrents and their files stay."
         frame.write_centred(x, y + 1, width, said, palette.soft)
-        ink = palette.error if self._ready() else palette.faint
-        label, removing = self._label(), self.on_removal
-        press = partial(self._press, removal=True)
+        ready, removing = self._ready(), self.cursor == "remove"
         line = self._button(
-            frame, x, y + 2, width, label, ink, removing, press, self._note()
+            frame,
+            x,
+            y + 2,
+            width,
+            self._label(),
+            palette.error if ready else palette.faint,
+            bold=ready,
+            chosen=removing,
+            press=self._press,
+            note=self._note(),
+            note_ink=palette.soft if ready and removing else palette.faint,
         )
         line = self._button(
             frame,
@@ -713,8 +725,9 @@ class RemoveWindow(Window):
             width,
             "Close" if self._change.sending else "Cancel",
             palette.text,
-            not self.on_removal,
-            partial(self._press, removal=False),
+            bold=True,
+            chosen=self.cursor == "cancel",
+            press=self.stage.close,
         )
         # What is left of the screen, its edges and the footer apart.
         room = frame.height - 4 - (line - y)
@@ -728,19 +741,22 @@ class RemoveWindow(Window):
         width: int,
         label: str,
         ink: tuple[int, int, int],
+        *,
+        bold: bool,
         chosen: bool,
         press: Callable[[], None],
         note: str = "",
+        note_ink: tuple[int, int, int] | None = None,
     ) -> int:
-        edge = frame.palette.text if chosen else frame.palette.line
         lines = 2 if note else 1
-        draw_box(frame, x + 2, y, width - 4, lines, edge)
+        draw_box(frame, x + 2, y, width - 4, lines, frame.palette.line)
         if chosen:
-            highlight(frame, x + 3, y + 1, width - 6)
-        frame.write_centred(x + 2, y + 1, width - 4, label, ink, bold=chosen)
+            for line in range(y + 1, y + 1 + lines):
+                highlight(frame, x + 3, line, width - 6)
+        frame.write_centred(x + 2, y + 1, width - 4, label, ink, bold=bold)
         if note:
-            ink = frame.palette.faint
-            frame.write_centred(x + 2, y + 2, width - 4, note, ink)
+            under = note_ink or frame.palette.faint
+            frame.write_centred(x + 2, y + 2, width - 4, note, under)
         end = y + lines + 2
         self.zones.append(Zone(x + 2, y, x + width - 2, end, press))
         return end
@@ -766,33 +782,27 @@ class RemoveWindow(Window):
     def hints(self) -> Sequence[Hint | None]:
         if self._change.sending:
             return (Hint("esc", "Close"),)
-        enter: list[Hint] = []
-        if not self.on_removal or self._ready():
-            enter = [Hint("enter", "Confirm")]
-        elif self._arming.waiting:
-            enter = [Hint("enter", "Confirm", off=True)]
-        return (
-            Hint("↑↓", "Choose"),
-            *enter,
-            Hint("esc", "Cancel"),
+        return choosing_hints(
+            self.cursor, ready=self._ready(), waiting=self._arming.waiting
         )
 
     def press_key(self, key: str) -> bool:
         """Every key stays here."""
-        if key == "escape":
+        if key == "escape" or (key == "enter" and self.cursor == "cancel"):
             self.stage.close()
         elif self._change.sending:
             pass
-        elif key in ("up", "down", "tab", "shift+tab"):
-            self.on_removal = not self.on_removal
         elif key == "enter":
-            self._press(removal=self.on_removal)
+            if self.cursor == "remove":
+                self._press()
+        elif key in ("up", "down", "tab", "shift+tab"):
+            step = 1 if key in ("down", "tab") else -1
+            self.cursor = stepped(("remove", "cancel"), self.cursor, step)
         return True
 
-    def _press(self, *, removal: bool) -> None:
-        if not removal:
-            self.stage.close()
-        elif self._ready():
-            self.on_removal = True
+    def _press(self) -> None:
+        """Send it, once read. What is shown next is chosen anew."""
+        if self._ready():
             self._arming.reset()
             self._change.confirm()
+            self.cursor = None
