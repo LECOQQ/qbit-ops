@@ -83,11 +83,12 @@ class _Instances:
 
     def __init__(self, **shell: Any) -> None:
         self.clients = {"home": library_client(), "attic": library_client()}
+        # A connection opened later reads `clients` again.
         self.controllers = {
             name: TuiController(
-                client_factory=lambda client=client: client, host=HOST
+                client_factory=lambda name=name: self.clients[name], host=HOST
             )
-            for name, client in self.clients.items()
+            for name in self.clients
         }
         self.controllers["attic"].refresh()
         self.current = "home"
@@ -1565,6 +1566,51 @@ async def test_the_application_restores_the_instance_of_the_row(
         await _until(pilot, lambda: "Restored nas" in _screen(app))
         assert nas.added_tags == [(tagged, ["kept"])]
         assert home.added_tags == []
+
+
+def _replaced(both: _Instances, change: str) -> FakeQbitClient:
+    """`attic` changes behind the open window: the next connection reads
+    settings edited, or finds none under that name any more."""
+    other = _categorised(library_client())
+    both.clients["attic"] = other
+    if change != "edited":
+        del both.clients["attic"]  # renamed or removed: nothing to build
+    both.controllers["attic"].reset_connection(HOST)
+    if change == "edited":
+        both.controllers["attic"].refresh()  # listed before the confirm
+    return other
+
+
+_CHANGES = ["edited", "renamed or removed"]
+
+
+@pytest.mark.parametrize("change", _CHANGES)
+def test_a_backup_is_not_read_through_a_connection_opened_since(
+    home_folder: Path, change: str
+) -> None:
+    both = _Instances()
+    former = both.clients["attic"]
+    both.manage("down")
+    both.shell.press_key("b")
+    other = _replaced(both, change)
+
+    both.shell.press_key("enter")
+
+    assert not _exported(former) and not _exported(other)
+    assert not _proposed(home_folder, "attic").exists()
+
+
+@pytest.mark.parametrize("change", _CHANGES)
+def test_a_restore_is_not_written_through_a_connection_opened_since(
+    home_folder: Path, change: str
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    former = both.clients["attic"]
+    other = _replaced(both, change)
+
+    both.shell.press_key("enter")
+
+    assert _writes(former) == [] and _writes(other) == []
 
 
 @pytest.mark.parametrize("asked_for", ["b", "r"], ids=["backup", "restore"])
