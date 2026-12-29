@@ -61,13 +61,26 @@ def wrapped(text: str, width: int, first: int | None = None) -> list[str]:
         if row or width_of(word) <= width:
             rows.append(row)
             row, room = "", width
+        used = 0
         for character in word:
-            if row and width_of(row + character) > room:
+            size = get_character_cell_size(character)
+            if row and used + size > room:
                 rows.append(row)
-                row, room = "", width
+                row, room, used = "", width, 0
             row += character
+            used += size
     if row:
         rows.append(row)
+    return rows
+
+
+def wrapped_within(text: str, width: int, lines: int) -> list[str]:
+    """`wrapped`, in `lines` rows at most, the last saying that the text
+    was cut."""
+    rows = wrapped(text, width)
+    if len(rows) > lines:
+        rest = " ".join(rows[lines - 1 :])
+        rows = [*rows[: lines - 1], f"{wrapped(rest, width - 1)[0]}…"]
     return rows
 
 
@@ -76,13 +89,14 @@ def tail_of(text: str, width: int) -> str:
     cut."""
     if width_of(text) <= width:
         return text
-    kept, used = "", 1
+    kept: list[str] = []
+    used = 1
     for character in reversed(text):
         used += get_character_cell_size(character)
         if used > width:
             break
-        kept = character + kept
-    return f"…{kept}" if width > 0 else ""
+        kept.append(character)
+    return f"…{''.join(reversed(kept))}" if width > 0 else ""
 
 
 class Frame:
