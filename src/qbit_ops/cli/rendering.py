@@ -2465,8 +2465,8 @@ def print_partial_reading(report: TrackerStatusReport) -> None:
     if failed := report.collection_errors:
         torrents = "torrent" if failed == 1 else "torrents"
         why = (
-            "qBittorrent stopped answering or refused the login, so no "
-            "further request was sent."
+            "qBittorrent stopped answering, or the login or API key was "
+            "refused or failed, so no further request was sent."
             if report.reading_stopped
             else "Their lookups failed."
         )
