@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import ClassVar, NamedTuple
 
 from qbit_ops.tui.canvas.chrome import Hint, Zone
@@ -75,14 +75,25 @@ class Window:
             max(1, min(top, frame.height - 3 - height)),
         )
 
+    def lit(self) -> Collection[int]:
+        """The lines of the page which stay as bright as they were."""
+        return ()
+
+    def step_back(self, frame: Frame, top: int) -> None:
+        """Push the page back, from line `top` down to the footer."""
+        part = self.veil * stepped(self.age / 0.3)
+        lit = self.lit()
+        for number in range(top, frame.height - 2):
+            if number not in lit:
+                frame.recede(0, number, frame.width, 1, part)
+
     def draw(self, frame: Frame, top: int = 0) -> None:
         """Over what `frame` holds, which steps back from line `top` down."""
         width = min(self.width, frame.width - 4)
         blank = Frame(frame.width, frame.height, frame.palette)
         height = self.body(blank, 2, 0, width)
         self.zones.clear()
-        part = self.veil * stepped(self.age / 0.3)
-        frame.recede(0, top, frame.width, frame.height - 2 - top, part)
+        self.step_back(frame, top)
         x, y = self.place(frame, width, height)
         draw_box(frame, x, y - 1, width, height, frame.palette.border)
         self.body(frame, x, y, width)

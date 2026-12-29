@@ -3,7 +3,7 @@ it frees. Nothing is chosen until the user chooses."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from functools import partial
 from textwrap import wrap
 from typing import Literal
@@ -172,6 +172,9 @@ class DeleteWindow(Window):
         self.change = Deletion(self)
         #: Under the cursor: a delete, `cancel`, or nothing yet.
         self.cursor: DeleteChoice | Literal["cancel"] | None = None
+
+    def lit(self) -> Collection[int]:
+        return self.target.on_screen()
 
     def advance(self) -> None:
         self.change.advance()
