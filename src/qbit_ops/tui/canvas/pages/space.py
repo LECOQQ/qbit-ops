@@ -710,11 +710,14 @@ class SpacePage(Page):
         torrents = tuple(one for one in library if one.hash in hashes)
         if not torrents:
             return
+        # A selection taken in another folder is not on this map.
+        shown = frozenset().union(*(one.hashes for one in self._plan.blocks))
         tile = block.tile
         menu = torrent_menu(
             self.stage,
             Target(
                 torrents,
+                unshown=frozenset(one.hash for one in torrents) - shown,
                 forget=self.stage.controller.clear_selection_for,
             ),
             at=lambda: (tile.x + 2, tile.y + 1),

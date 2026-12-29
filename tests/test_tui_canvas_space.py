@@ -587,6 +587,18 @@ def test_files_two_torrents_share_are_freed_once() -> None:
     assert "2 torrents selected" in screen(shell)
 
 
+def test_a_selection_of_another_folder_is_said_not_shown() -> None:
+    shell = _space(_client())
+    shell.stage.controller.toggle_selection(f"{1:040x}")  # of films
+
+    for key in ("tab", "tab", "a"):  # books
+        shell.press_key(key)
+    assert "(1 not shown)" in screen(shell)
+    shell.press_key("p")
+
+    assert "1 of them not shown here." in screen(shell)
+
+
 def test_tab_goes_round_the_folders() -> None:
     shell = _space(_client())
 
