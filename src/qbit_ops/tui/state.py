@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cache, partial
+from pathlib import Path
 from typing import Any, Literal, NamedTuple, assert_never, get_args
 
 from qbit_core.errors import (
@@ -68,9 +69,14 @@ from qbit_core.features.status import (
 from qbit_core.features.torrent_import import (
     AddOutcome,
     TorrentAddPlan,
+    TorrentImportPlan,
+    TorrentImportResult,
     apply_torrent_add,
+    apply_torrent_import,
+    classify_torrent_import,
     parse_add_source,
     plan_torrent_add,
+    read_torrent_import,
 )
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
@@ -800,6 +806,15 @@ class FreshAddPlan:
     """What adding one torrent would do, and the client it was read from."""
 
     plan: TorrentAddPlan
+    client_identity: int
+
+
+@dataclass(frozen=True)
+class FreshImportPlan:
+    """What a folder or a `.zip` would add, and the client it was compared
+    with."""
+
+    plan: TorrentImportPlan
     client_identity: int
 
 
@@ -2057,8 +2072,97 @@ class TuiController:
         except _AbandonedReadError:
             return None
 
+    def collect_import_plan(
+        self,
+        source: str,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> FreshImportPlan | None:
+        """What the folder or `.zip` at `source` would add. Blocking, no
+        mutation, the disk read before any request. `None` once
+        `still_wanted` says no.
+
+        Raises `TorrentImportError` on a source it refuses.
+        """
+
+        def between_files() -> None:
+            if not still_wanted():
+                raise _AbandonedReadError
+
+        try:
+            read = read_torrent_import(
+                Path(source), between_files=between_files
+            )
+            with self._remote_operation(still_wanted) as client:
+                plan = classify_torrent_import(client, read)
+                return FreshImportPlan(plan, self._client_identity)
+        except _AbandonedReadError:
+            return None
+
+    def apply_import_plan(
+        self,
+        fresh: FreshImportPlan,
+        *,
+        category: str | None,
+        save_path: str | None,
+        tags: Sequence[str],
+        stopped: bool,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> TorrentImportResult | None:
+        """Send what `fresh` holds, as `torrents import` does. Blocking,
+        worker threads only.
+
+        `None`, and nothing sent, once `still_wanted` says no, or when the
+        plan, the listing on screen and this call do not share one client.
+        It is asked again before each batch: the result says what was not
+        sent.
+        """
+        result: TorrentImportResult | None = None
+        try:
+            with self._remote_operation(still_wanted) as client:
+                if (
+                    self._client_identity != fresh.client_identity
+                    or not self.lists_client_of(fresh)
+                ):
+                    return None
+
+                def apply() -> TorrentImportResult:
+                    nonlocal result
+                    result = apply_torrent_import(
+                        client,
+                        fresh.plan,
+                        category=category,
+                        save_path=save_path,
+                        tags=tags,
+                        paused=stopped,
+                        still_wanted=still_wanted,
+                    )
+                    return result
+
+                # Set first: a call failing halfway has still added things.
+                self._reread_library = True
+                self.state.journal_failure = None
+                record_and_apply(
+                    client,
+                    MutationOperation.TORRENTS_IMPORT,
+                    fresh.plan,
+                    apply,
+                    warn=self._keep_journal_failure,
+                    incomplete=lambda: (
+                        result is not None
+                        and bool(result.failed or result.pending_hashes)
+                    ),
+                    still_wanted=still_wanted,
+                    name=self._name,
+                )
+                return result
+        except _AbandonedReadError:
+            return None
+
     def lists_client_of(
-        self, fresh: FreshAddPlan | FreshTrackerPlan | FreshUndoPlan
+        self,
+        fresh: (
+            FreshAddPlan | FreshImportPlan | FreshTrackerPlan | FreshUndoPlan
+        ),
     ) -> bool:
         """Whether the listing on screen and `fresh` share one client."""
         return fresh.client_identity == self._listed_client_identity
