@@ -113,6 +113,12 @@ class _ListSheet(ChangeSheet):
         self._pointed = False
         #: The height of the screen, and the line the list was put at on it.
         self._placed: tuple[int, int] | None = None
+        #: The lines kept below a list cut short for what it does not show.
+        self._kept = 0
+
+    def kept_lines(self) -> int:
+        """The lines the notes may need once part of the list is off."""
+        return 0
 
     def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
         """Once listed, the window stays put as its notes grow, for a second
@@ -184,9 +190,10 @@ class _ListSheet(ChangeSheet):
             room = min(room, frame.height - 10 - self._placed[1] - said)
         rows = max(_FEWEST, min(_ROWS, room))
         self._cut = len(self.fields) > rows
+        self._kept = self.kept_lines() if self._cut else 0
         if self._cut:
             # One line says where the cursor stands.
-            rows = max(_FEWEST, min(_ROWS, room - 1))
+            rows = max(_FEWEST, min(_ROWS, room - 1 - self._kept))
         # The arrows centre the list; under the pointer it stays where it is.
         first = self._first if self._pointed else at - rows // 2
         first = max(at - rows + 1, min(first, at))
@@ -273,6 +280,8 @@ class TagsWindow(_ListSheet):
     heading = "Tags"
     reading = "Reading the tags…"
     empty = "No tag yet."
+    #: The lines which name the tags sent, in the image being drawn.
+    _named = 0
 
     def offered(
         self, categories: Sequence[str], tags: Sequence[str]
@@ -302,21 +311,40 @@ class TagsWindow(_ListSheet):
             asked.append(TorrentRequest("tag_remove", hashes, tags=removed))
         return tuple(asked)
 
+    def kept_lines(self) -> int:
+        return len(self.requests())
+
     def remarks(self) -> Sequence[Note]:
-        """A tag switched may have left the screen: it is named before
-        anything is sent."""
+        """A tag switched may have left the screen: the tags sent are then
+        named, those first, before anything is sent."""
         said = list(super().remarks())
+        self._named = 0
+        if not self._cut:
+            return said
+        seen = {row.name for row in self.groups[0] if isinstance(row, _Tag)}
+        requests = self.requests()
+        if all(tag in seen for asked in requests for tag in asked.tags):
+            return said
         parts = [
             self._named_tags(
-                "Adds" if asked.action == "tag_add" else "Removes", asked.tags
+                "Adds" if asked.action == "tag_add" else "Removes",
+                sorted(asked.tags, key=seen.__contains__),
             )
-            for asked in self.requests()
+            for asked in requests
         ]
         if width_of(" ".join(parts)) <= self.note_width:
-            parts = [" ".join(parts)] if parts else []
-        at = int(self._cut)
-        said[at:at] = [(part, self.stage.palette.text) for part in parts]
+            parts = [" ".join(parts)]
+        self._named = len(parts)
+        said[1:1] = [(part, self.stage.palette.text) for part in parts]
         return said
+
+    def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
+        """The lines kept and not used stay blank, for the buttons not to
+        move under the pointer as the list does."""
+        end = super()._draw_notes(frame, x, y)
+        blank = self._kept - self._named
+        self._silent = max(0, self._silent - blank)
+        return end + blank
 
     def _named_tags(self, verb: str, tags: Sequence[str]) -> str:
         """`verb` and as many of `tags` as one line holds, the others
