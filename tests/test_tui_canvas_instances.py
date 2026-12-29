@@ -62,6 +62,7 @@ from tests.canvas_library import (
 from tests.support import FakeQbitClient
 from tests.test_password_command import SECRET, FakeCommand
 from tests.test_qbit_client import _FakeQbit, _issue_test_certificates
+from tests.test_tui_canvas_actions import _CONFIRMED, _mixed, _mutations
 from tests.test_tui_canvas_add import _folder
 from tests.test_tui_canvas_history import _changed, _live
 from tests.test_tui_canvas_trackers import client_of
@@ -3221,3 +3222,113 @@ def test_the_instances_window_dims_the_top_bar_as_the_others_do() -> None:
     for dimmed, before in zip(inks(), lit, strict=True):
         assert len(dimmed) == len(before)
         assert all(a != b for a, b in zip(dimmed, before, strict=True))
+
+
+# -- a change and the instance it was read from --------------------------------
+
+
+def _to_change(change: str) -> FakeQbitClient:
+    """The library of `home`, with something `change` would alter."""
+    if change == "undo":
+        client = _live()
+        _changed(client)
+    else:
+        client = _mixed()
+    client.host = HOST  # type: ignore[attr-defined]
+    return client
+
+
+async def _about_to_send(
+    app: CanvasApp, pilot: Pilot[None], change: str
+) -> None:
+    """The window of `change` on screen, read and ready for `enter`."""
+    if change == "undo":
+        await pilot.press("5", "u")
+    else:
+        await pilot.press("2", "ctrl+a", "a", *_CONFIRMED[change])
+    await _until(pilot, lambda: app.shell.stage.window is not None)
+    # Longer than any confirmation waits once its preview is drawn.
+    await pilot.pause(1.6)
+
+
+@pytest.mark.parametrize("how", ["closed", "open"])
+@pytest.mark.parametrize(
+    "change", ["pause", "category", "tags", "limits", "delete", "undo"]
+)
+async def test_a_change_read_before_a_switch_is_sent_to_no_instance(
+    change: str, how: str, listed: None
+) -> None:
+    home, nas = _to_change(change), _other_library()
+    app = _apart(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await _about_to_send(app, pilot, change)
+        home.calls.clear()
+        # The send waits for its turn while the screen changes.
+        with app.controller.requests_held_back():
+            await pilot.press("enter")
+            if how == "closed":
+                await pilot.press("escape")
+                await _switch_to_nas(app, pilot)
+            else:
+                app.show_instance("nas")
+        await _until(pilot, lambda: "home: " in _screen(app))
+
+    assert _mutations(home) == []
+    assert _mutations(nas) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "write", "said"),
+    [
+        ("pause", "torrents_pause", "home: Paused"),
+        ("delete", "torrents_delete", "home: Deleted"),
+        ("undo", "torrents_set_category", "home: Undone"),
+    ],
+)
+async def test_what_came_of_a_change_follows_the_screen_with_its_instance(
+    change: str, write: str, said: str, listed: None
+) -> None:
+    home, nas = _to_change(change), _other_library()
+    answer, sent = threading.Event(), threading.Event()
+    real = getattr(home, write)
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        sent.set()
+        answer.wait(30)
+        return real(*args, **kwargs)
+
+    app = _apart(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await _about_to_send(app, pilot, change)
+        setattr(home, write, slow)
+        await pilot.press("enter")
+        await _until(pilot, sent.is_set)
+
+        await pilot.press("escape")
+        await _switch_to_nas(app, pilot)
+        answer.set()
+
+        await _until(pilot, lambda: said in _screen(app))
+    assert _mutations(nas) == []
+
+
+async def test_a_torrent_change_is_recorded_under_the_instance_it_is_sent_to(
+    listed: None,
+) -> None:
+    nas = _other_library()
+    nas.host = NAS_HOST  # type: ignore[attr-defined]
+    app = _apart(library_client(), nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await _switch_to_nas(app, pilot)
+        await pilot.press("2")
+        await _until(pilot, lambda: "example-8.iso" in _screen(app))
+        await _about_to_send(app, pilot, "pause")
+
+        await pilot.press("enter")
+
+        await _until(pilot, lambda: bool(read_journal()))
+
+    assert [entry.name for entry in read_journal()] == ["nas"]
