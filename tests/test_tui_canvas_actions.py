@@ -10,19 +10,25 @@ from typing import Any
 import pytest
 import qbittorrentapi
 
+from qbit_core.features.category_moves import describe_category_moves
 from qbit_core.features.history import RecordedHistory
 from qbit_ops import changes_store
 from qbit_ops.tui.canvas.colours import mix
-from qbit_ops.tui.canvas.frame import Cell
+from qbit_ops.tui.canvas.frame import Cell, width_of
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import MOVING
-from qbit_ops.tui.canvas.windows.change import UNCONFIRMED, ChangeSheet
+from qbit_ops.tui.canvas.windows.change import (
+    UNCONFIRMED,
+    ChangeSheet,
+    left_out,
+)
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.data import Reading
+from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TorrentRequest, TuiController
 from tests.canvas_library import (
     HOST,
@@ -1936,3 +1942,283 @@ def test_the_units_of_a_line_are_lighter_under_the_cursor() -> None:
     # The size, the time left and the rate of each line.
     assert units["example-3"] == (palette.soft,) * 3
     assert units["example-4"] == (palette.faint,) * 3
+
+
+# -- what is not all on screen -----------------------------------------------
+
+_STATES = ("uploading", "downloading", "moving", "stoppedUP")
+_LIBRARY = "/mnt/storage/media/library"
+
+
+def _filed(
+    folder: str,
+    states: tuple[str, ...] = _STATES,
+    subcategories: int = 0,
+    **fields: Any,
+) -> FakeQbitClient:
+    """Torrents in automatic management, and a category kept in `folder`."""
+    names = [f"films/collection {n:02}" for n in range(1, subcategories + 1)]
+    fields.setdefault("tags", ["keep"])
+    client = library_client(
+        torrents=[
+            torrent(
+                number,
+                state=state,
+                progress=0.4 if state == "downloading" else 1.0,
+                auto_tmm=True,
+                save_path="/data",
+            )
+            for number, state in enumerate(states, start=1)
+        ],
+        categories={
+            "films": {"savePath": folder},
+            **{name: {"savePath": ""} for name in names},
+        },
+        **fields,
+    )
+    client.preferences.update(
+        save_path="/data",
+        torrent_changed_tmm_enabled=True,
+        use_subcategories=bool(subcategories),
+    )
+    return client
+
+
+def _squeezed(text: str) -> str:
+    """`text` as cells hold it, spaces out."""
+    return "".join("".join(c for c in text if width_of(c)).split())
+
+
+def _inside(shell: Shell) -> str:
+    """What the window holds, spaces out, its box checked whole above the
+    footer."""
+    window = shell.stage.window
+    assert window is not None
+    rows = shell.draw(120, 36).rows
+    left = (120 - window.width) // 2
+    right = left + window.width - 1
+
+    def edges(row: list[Cell]) -> tuple[str, str]:
+        return row[left].glyph, row[right].glyph
+
+    top = next(n for n, row in enumerate(rows) if edges(row) == ("╭", "╮"))
+    below = range(top + 1, len(rows) - 1)
+    bottom = next((n for n in below if edges(rows[n]) == ("╰", "╯")), None)
+    assert bottom is not None, "the window runs off the screen"
+    held = rows[top + 1 : bottom]
+    assert all(edges(row) == ("│", "│") for row in held), "a line overruns"
+    return _squeezed(
+        "".join(cell.glyph for row in held for cell in row[left + 1 : right])
+    )
+
+
+def _all_said(shell: Shell) -> None:
+    """Every note of the window and its way out are on screen."""
+    window = shell.stage.window
+    assert isinstance(window, ConfirmWindow | ChangeSheet | DeleteWindow)
+    change = window.change
+    said = [change.unread, change.failure]
+    if window.target.hidden:
+        said.append(f"{window.target.hidden} of them not shown here.")
+    for plan in change.shown.plans if change.shown else ():
+        said.extend(left_out(plan))
+        if plan.moves is not None:
+            moves = describe_category_moves(plan.moves)
+            said.extend(visible(line) for line in moves)
+    held = _inside(shell)
+    assert "…and" not in held
+    for line in said:
+        # A note keeps a few rows at most: its start is enough for a long one.
+        assert _squeezed(line)[:60] in held, line
+    assert "Cancel" in held or "Close" in held
+
+
+def _categories_sent(client: FakeQbitClient) -> int:
+    return sum(name == "torrents_set_category" for name, _, _ in client.calls)
+
+
+@pytest.mark.parametrize("case", ["hidden", "unanswered", "changed"])
+def test_a_category_window_full_of_warnings_stays_on_screen(
+    case: str,
+) -> None:
+    hidden = case == "hidden"
+    states = _STATES[:3] if hidden else _STATES
+    client = _filed(_LIBRARY, states, 12 if hidden else 9)
+    if case == "unanswered":
+        client.set_category_error = qbittorrentapi.APIConnectionError("cut")
+    shell = shell_on(client)
+    shell.press_key("2")
+    if hidden:
+        _keys(shell, "/", *"example-1", "enter")
+    _aim(shell, *range(1, len(states) + 1))
+
+    _keys(shell, "a", "c", "down", "down")
+    _read(shell)
+    _all_said(shell)
+    assert _categories_sent(client) == 0
+    if not hidden:
+        if case == "changed":
+            client.torrents[0]["name"] = "another.iso"
+        _keys(shell, "enter")
+        screen(shell)
+        assert _sheet(shell).change.failure
+        _all_said(shell)
+    sent = _categories_sent(client)
+    _keys(shell, "enter")
+
+    assert _categories_sent(client) == sent + 1
+
+
+#: Folders which take cells, or none, however long they are.
+_FOLDERS = {
+    "long": f"/mnt/{'library/' * 8}filmsx",
+    "joiners": "/mnt/" + "\u200d" * 1700 + "/library",
+    "lines": "/mnt/" + "\u2028" * 1700 + "/library",
+    "paragraphs": "/mnt/" + "\u2029" * 1700 + "/library",
+    "mixed": "/mnt/" + "\u200d\u2028\u2029" * 1700 + "/library",
+    "wide": "/mnt/" + "字" * 1700,
+}
+
+
+@pytest.mark.parametrize("subcategories", [0, 9])
+@pytest.mark.parametrize("folder", _FOLDERS)
+def test_a_folder_of_any_length_leaves_the_category_window_whole(
+    folder: str, subcategories: int
+) -> None:
+    client = _filed(_FOLDERS[folder], subcategories=subcategories)
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, 1, 2, 3, 4)
+
+    _keys(shell, "a", "c", *["down"] * (2 if subcategories else 1))
+    _read(shell)
+
+    _all_said(shell)
+    _keys(shell, "enter")
+    assert _categories_sent(client) == 1
+
+
+#: How each confirmation is asked, and the call which would send it.
+_FAILING = {
+    "pause": (("p",), "torrents_pause"),
+    "resume": (("r",), "torrents_start"),
+    "reannounce": (("n",), "torrents_reannounce"),
+    "category": (("c", "down"), "torrents_set_category"),
+    "tags": (("t", "space"), "torrents_add_tags"),
+    "limits": (("l", "right"), "torrents_set_upload_limit"),
+    "delete": (("d", "down"), "torrents_delete"),
+}
+
+
+@pytest.mark.parametrize("why", ["字" * 2000, "\u200d\u2028\u2029" * 1700])
+@pytest.mark.parametrize("change", _FAILING)
+def test_a_failure_of_any_length_leaves_its_window_whole(
+    monkeypatch: pytest.MonkeyPatch, change: str, why: str
+) -> None:
+    keys, write = _FAILING[change]
+    client = _filed(_LIBRARY, tags=[f"tag-{n:02}" for n in range(40)])
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ValueError(f"boom {why}")
+
+    monkeypatch.setattr(client, write, fail)
+    shell = shell_on(client)
+    shell.press_key("2")
+    _keys(shell, "/", *"example-1", "enter")
+    _aim(shell, *range(1, 5))
+
+    _keys(shell, "a", *keys, "enter")
+    screen(shell)
+
+    window = shell.stage.window
+    assert isinstance(window, ConfirmWindow | ChangeSheet | DeleteWindow)
+    assert "boom" in window.change.failure
+    _all_said(shell)
+
+
+def test_notes_the_window_has_no_room_for_are_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _filed(_LIBRARY, subcategories=9)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom " + "字" * 2000)
+
+    monkeypatch.setattr(client, "torrents_set_category", fail)
+    shell = shell_on(client)
+    shell.press_key("2")
+    _keys(shell, "/", *"example-1", "enter")
+    _aim(shell, 1, 2, 3, 4)
+
+    _keys(shell, "a", "c", "down", "down", "enter")
+    screen(shell)
+
+    held = _inside(shell)
+    # What went wrong, then what is not on screen, then the plan.
+    assert held.index("boom") < held.index("ofthemnotshown")
+    assert held.index("ofthemnotshown") < held.index("willchange")
+    assert "…and1more" in held
+
+
+def test_an_undo_which_failed_at_length_stays_on_screen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shell, client = _about_to_confirm("undo")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom " + "字" * 2000)
+
+    monkeypatch.setattr(client, "torrents_start", fail)
+    _keys(shell, "enter")
+    screen(shell)
+
+    held = _inside(shell)
+    assert "boom" in held
+    assert "Cancel" in held
+
+
+#: What each kind of window draws with.
+_BODIES = {
+    "pause": ConfirmWindow,
+    "limits": ChangeSheet,
+    "delete": DeleteWindow,
+    "undo": UndoWindow,
+}
+
+
+@pytest.mark.parametrize(("change", "button", "verb", "after"), _WAITED)
+def test_a_window_not_all_on_screen_confirms_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    button: str,
+    verb: str,
+    after: float,
+) -> None:
+    shell, client = _about_to_confirm(change)
+    faint = shell.stage.palette.faint
+    screen(shell)
+    wait(shell, after + 0.1)
+    window = _BODIES[change]
+    body = window.body
+
+    def taller(*args: Any) -> int:
+        return body(*args) + 40
+
+    with monkeypatch.context() as patched:
+        patched.setattr(window, "body", taller)
+        for way in ("enter", "footer"):
+            screen(shell)
+            wait(shell, after + 0.1)
+            footer = screen(shell).splitlines()[-1]
+            if way == "footer":
+                assert f"enter {verb}" not in footer
+            else:
+                _enter(shell)
+            assert _mutations(client) == []
+    screen(shell)
+
+    # Whole again, it waits as at first.
+    assert _ink(shell, button) == (faint, False)
+    wait(shell, after + 0.1)
+    _enter(shell)
+    assert len(_mutations(client)) == 1

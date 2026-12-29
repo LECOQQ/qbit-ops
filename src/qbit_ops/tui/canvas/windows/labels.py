@@ -10,6 +10,7 @@ from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
 from qbit_ops.tui.canvas.sheet import Field, Note
 from qbit_ops.tui.canvas.stage import Stage, reason
+from qbit_ops.tui.canvas.window import capped
 from qbit_ops.tui.canvas.windows.change import (
     ChangeSheet,
     Target,
@@ -21,6 +22,8 @@ from qbit_ops.tui.state import ActionOutcome, TorrentRequest
 
 #: Rows of a list on screen; the others are reached with the arrows.
 _ROWS = 10
+#: Rows it keeps however long the notes are.
+_FEWEST = 3
 
 
 class _Waiting(Field):
@@ -145,20 +148,32 @@ class _ListSheet(ChangeSheet):
         )
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
-        """Draws the rows around the cursor when the list is long."""
+        """Draws the rows around the cursor when the list is long, or when
+        the notes need its lines."""
         at = self.fields.index(self.field)
-        first = max(0, min(at - _ROWS // 2, len(self.fields) - _ROWS))
-        self.groups = [self.fields[first : first + _ROWS]]
+        self._cut = False
+        said = sum(
+            len(capped(text, self.note_width, 6)) for text, _ in self.remarks()
+        )
+        # Eleven lines go to the title, the box, the buttons and the footer.
+        room = frame.height - 11 - said
+        rows = max(_FEWEST, min(_ROWS, room))
+        self._cut = len(self.fields) > rows
+        if self._cut:
+            # One line says where the cursor stands.
+            rows = max(_FEWEST, min(_ROWS, room - 1))
+        first = max(0, min(at - rows // 2, len(self.fields) - rows))
+        self.groups = [self.fields[first : first + rows]]
         return super().body(frame, x, y, width)
 
-    def notes(self) -> Sequence[Note]:
-        said = list(super().notes())
-        if len(self.fields) > _ROWS:
+    def remarks(self) -> Sequence[Note]:
+        said = list(super().remarks())
+        if self._unlisted:
+            said.insert(0, (self._unlisted, self.stage.palette.error))
+        if self._cut:
             at = self.fields.index(self.field) + 1
             position = f"{counted(at)} of {counted(len(self.fields))}"
             said.insert(0, (position, self.stage.palette.faint))
-        if self._unlisted:
-            said.append((self._unlisted, self.stage.palette.error))
         return said
 
 

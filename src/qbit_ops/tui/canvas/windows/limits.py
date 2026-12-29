@@ -142,8 +142,8 @@ class LimitsWindow(ChangeSheet):
             ),
         )
 
-    def notes(self) -> Sequence[Note]:
-        said = list(super().notes())
+    def remarks(self) -> Sequence[Note]:
+        said = list(super().remarks())
         if self._up.unfinished or self._down.unfinished:
             hint = "Write its unit too: 750KB or 3MiB."
             said.append((hint, self.stage.palette.warning))
