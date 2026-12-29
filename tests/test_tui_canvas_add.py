@@ -532,7 +532,7 @@ _CLASS = re.compile(r"\b[A-Z]\w*(?:Error|Exception)\b|'str'|NoneType")
 @pytest.mark.parametrize(
     ("failure", "said"),
     [
-        (TimeoutError(), "an unexpected error"),
+        (TimeoutError(), "no answer in time"),
         (TypeError("'str' object has no attribute 'keys'"), "unexpected"),
         (AttributeError("'NoneType' object"), "unexpected"),
     ],

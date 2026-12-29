@@ -24,6 +24,9 @@ MOVING, DRIFTING, STILL = 1 / 20, 1 / 10, 1.0
 
 _NOTICE_SECONDS = 6.0
 
+#: What is said of a wait that ended without a word.
+NO_ANSWER = "no answer in time"
+
 
 def run_now[T](
     work: Callable[[], T], done: Callable[[T | None, Exception | None], None]
@@ -50,6 +53,8 @@ def reason(error: Exception) -> str:
     if isinstance(error, DEFECTS):
         return UNEXPECTED
     said = spelled(sanitize_tracker_text(failure_text(error)))
+    if not said and isinstance(error, TimeoutError):
+        return NO_ANSWER
     return bounded(said) or UNEXPECTED
 
 
