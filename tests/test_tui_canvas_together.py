@@ -321,6 +321,35 @@ def test_the_window_sums_what_the_instances_hold() -> None:
     assert "Traffic" in said
 
 
+def test_the_window_adds_up_what_each_recorded_today() -> None:
+    both = _Together()
+    unread = both.press("o", "o")
+    _recorded(both, "home", _sent(4, 16))
+    _recorded(both, "attic", _sent(2, 8))
+
+    said = both.press()
+
+    assert re.search(r"Sent Today +– ", unread)
+    assert re.search(r"Sent Today +6\.0 GiB", said)
+    assert re.search(r"Received Today +2\.0 GiB", said)
+    _lose(both, "attic")
+    assert re.search(r"Sent Today +4\.0 GiB", screen(both.shell))
+
+
+def test_a_day_without_a_record_is_not_a_day_of_nothing() -> None:
+    both = _Together()
+    yesterday = RecordedHistory(
+        days={_ago(1): Bucket(sent=2**30, received=2**30)}
+    )
+    for name in both.clients:
+        _recorded(both, name, yesterday)
+
+    said = both.press("o", "o")
+
+    assert re.search(r"Sent Today +– ", said)
+    assert re.search(r"Received Today +– ", said)
+
+
 def test_nothing_of_one_instance_is_done_on_the_row_of_all() -> None:
     both = _Together()
     both.press("o", "o")
