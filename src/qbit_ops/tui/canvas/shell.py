@@ -158,6 +158,8 @@ class Shell:
         self.finished = False
         #: Whether the last image was drawn. Nothing acts unseen.
         self._fits = True
+        #: The size of the last image.
+        self._size: tuple[int, int] | None = None
         self._zones: list[Zone] = []
         self._held: Page | None = None
         self._lost_at: float | None = None
@@ -201,6 +203,12 @@ class Shell:
         frame = Frame(width, height, self.stage.palette)
         self._zones = []
         self._fits = width >= MIN_WIDTH and height >= MIN_HEIGHT
+        if (width, height) != self._size:
+            self._size = (width, height)
+            # What a window offers may be elsewhere: it is read again.
+            window = self.stage.window
+            if window is not None and window.arming is not None:
+                window.arming.reset()
         if not self._fits:
             said = (
                 f"qbit-ops needs {MIN_WIDTH} x {MIN_HEIGHT}, "
@@ -208,9 +216,6 @@ class Shell:
             )
             said = clipped(said, width)
             frame.write_centred(0, height // 2, width, said)
-            window = self.stage.window
-            if window is not None and window.arming is not None:
-                window.arming.reset()
             return frame
         self._zones += self.page.draw(frame)
         if self.welcome is None:
