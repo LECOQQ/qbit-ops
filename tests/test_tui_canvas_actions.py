@@ -355,6 +355,16 @@ def test_a_selection_the_view_hides_is_counted_and_acted_on(
     assert _sent(client) == [("torrents_pause", [_hash(2), _hash(3)])]
 
 
+def test_a_long_menu_title_keeps_what_is_not_shown(shell: Shell) -> None:
+    _aim(shell, 2)
+    _keys(shell, "tab", "tab", "tab")  # Stopped: it is hidden
+
+    _keys(shell, "a")
+
+    (title,) = (row for row in screen(shell).splitlines() if "│  exam" in row)
+    assert "… (1 not shown)" in title
+
+
 def test_without_a_selection_the_torrent_under_the_cursor_is_named(
     shell: Shell, client: FakeQbitClient
 ) -> None:

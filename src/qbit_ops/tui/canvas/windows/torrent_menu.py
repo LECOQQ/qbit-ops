@@ -94,7 +94,9 @@ def torrent_menu(
     ]
     title = target.named
     if target.hidden:
-        title = f"{title} ({counted(target.hidden)} not shown)"
+        # The name gives way: the count stays whole.
+        hidden = f" ({counted(target.hidden)} not shown)"
+        title = clipped(title, TorrentMenu.width - 6 - len(hidden)) + hidden
     return TorrentMenu(stage, title, groups, at=at, lit=target.on_screen)
 
 
