@@ -196,6 +196,7 @@ class RestoreWindow(SheetWindow):
         self._from = TextField("From", placeholder="a backup file")
         self._facts = tuple(_Fact(label) for label in _ROWS)
         # Listed only when there is one.
+        self._created = _Fact("Categories Created")
         self._kept = _Fact("Other Category, Kept")
         super().__init__(stage, ((self._from,), self._facts))
         self.fields = [self._from]
@@ -274,7 +275,7 @@ class RestoreWindow(SheetWindow):
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         preview = self._preview()
         values: Sequence[str] = [""] * len(self._facts)
-        kept = 0
+        created = kept = 0
         if preview is None:
             self._drawn = None
         elif self._drawn is None or self._drawn[0] is not preview:
@@ -289,6 +290,7 @@ class RestoreWindow(SheetWindow):
                     *plan.tracker_changes,
                 )
             }
+            created = len(plan.categories_to_create)
             kept = len(plan.kept_categories)
             values = [
                 counted(number)
@@ -303,8 +305,12 @@ class RestoreWindow(SheetWindow):
             ]
         for fact, value in zip(self._facts, values, strict=True):
             fact.text = value
-        self._kept.text = counted(kept)
-        rows = (*self._facts, self._kept) if kept else self._facts
+        self._created.text, self._kept.text = counted(created), counted(kept)
+        rows = (
+            *([self._created] if created else ()),
+            *self._facts,
+            *([self._kept] if kept else ()),
+        )
         self.groups = ((self._from,), rows)
         return super().body(frame, x, y, width)
 
@@ -424,14 +430,22 @@ class RestoreWindow(SheetWindow):
             rules = result.rules_restored
             done.append(f"{counted(rules)} RSS rule{'' if rules == 1 else 's'}")
         changed = f"{' and '.join(done) or 'nothing'} changed"
+        # What a restore cut short leaves behind, categories included.
+        left = changed
+        if result.categories_created:
+            number = len(result.categories_created)
+            noun = "category" if number == 1 else "categories"
+            left = f"{counted(number)} {noun} created"
+            if done:
+                left = f"{left}, {changed}"
         if result.failures:
             first = visible(sanitize_tracker_text(result.failures[0].message))
             self.stage.warn(
-                f"{name}: {counted(len(result.failures))} failed, {changed}. "
+                f"{name}: {counted(len(result.failures))} failed, {left}. "
                 f"{first}"
             )
         elif result.stopped:
-            self.stage.warn(f"Restore of {name} stopped: {changed}")
+            self.stage.warn(f"Restore of {name} stopped: {left}")
         else:
             self.stage.tell(f"Restored {name}: {changed}")
 
