@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -11,6 +12,7 @@ from qbittorrentapi import APIConnectionError
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance
+from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
@@ -101,6 +103,57 @@ def _lose(both: _Together, name: str) -> None:
 def _listed(said: str) -> str:
     """The lines of the list."""
     return "\n".join(said.split("\n")[5:24])
+
+
+# -- the menu and the window --------------------------------------------------
+
+
+def test_the_menu_offers_all_together_first_and_counts_the_silent() -> None:
+    both = _Together()
+
+    said = both.press("o")
+
+    assert said.index("✓  All Together") < said.index("● home")
+    assert "of 2" not in said
+    _lose(both, "attic")
+    assert "1 of 2" in screen(both.shell)
+
+
+def test_the_window_sums_what_the_instances_hold() -> None:
+    both = _Together()
+
+    said = both.press("o", "o")
+
+    assert "2 of 2 answering" in said
+    assert re.search(r"Torrents +7 ", said)
+    assert re.search(r"Downloading +3 ", said)
+    assert "Traffic" in said
+
+
+def test_nothing_of_one_instance_is_done_on_the_row_of_all() -> None:
+    both = _Together()
+    both.press("o", "o")
+
+    said = both.press("space", "e", "b", "r")
+
+    window = both.shell.stage.window
+    assert isinstance(window, InstancesWindow)
+    foot = said.split("\n")[-1]
+    assert "+ Add" in foot
+    for key in ("space", "e Edit", "b Back Up", "r Restore"):
+        assert key not in foot
+    assert not any(both.writes().values())
+    assert "e Edit" in both.press("down").split("\n")[-1]
+
+
+def test_a_silent_instance_leaves_the_sums_and_is_said() -> None:
+    both = _Together()
+    _lose(both, "attic")
+
+    said = both.press("o", "o")
+
+    assert "1 of 2 answering" in said
+    assert re.search(r"Torrents +5 ", said)
 
 
 # -- torrents -----------------------------------------------------------------
