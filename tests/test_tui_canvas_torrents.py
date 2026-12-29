@@ -385,6 +385,51 @@ def test_the_arrow_to_the_other_way_is_the_lit_one(shell: Shell) -> None:
     assert arrows() == [text, line]
 
 
+def _click_in_sort_menu(shell: Shell, order: Any, written: str) -> None:
+    """Click `written` on the sort menu's row of `order`."""
+    lines = screen(shell).split("\n")
+    left = 120 - 2 - SortWindow.width
+    top = next(n for n, line in enumerate(lines) if "Sort By" in line)
+    (row,) = (
+        n
+        for n in range(top, len(lines))
+        if lines[n][left:].lstrip("│ ✓").startswith(f"{order.label}  ")
+    )
+    shell.press(lines[row].index(written, left), row)
+
+
+@pytest.mark.parametrize("written", [ORDERS[0].label, "‹", "›"])
+def test_a_click_on_the_order_in_force_keeps_it_and_closes(
+    written: str,
+) -> None:
+    # A list long enough to have a row behind the menu, where the click is.
+    many = [torrent(number) for number in range(100, 130)]
+    shell = shell_on(library_client(torrents=many))
+    shell.press_key("2")
+    _page(shell).sort_by(ORDERS[0], reverse=True)
+    shell.press_key("down")
+    under = _under_cursor(shell)
+    shell.press_key("s")
+
+    _click_in_sort_menu(shell, ORDERS[0], written)
+
+    page = _page(shell)
+    assert shell.stage.window is None
+    assert (page.order, page.reverse) == (ORDERS[0], True)
+    assert _under_cursor(shell) == under
+
+
+def test_a_click_on_an_order_applies_it_and_closes(shell: Shell) -> None:
+    _page(shell).sort_by(ORDERS[0], reverse=True)
+    shell.press_key("s")
+
+    _click_in_sort_menu(shell, ORDERS[1], ORDERS[1].label)
+
+    page = _page(shell)
+    assert shell.stage.window is None
+    assert (page.order, page.reverse) == (ORDERS[1], False)
+
+
 def test_a_measure_without_a_column_shows_while_it_sorts(shell: Shell) -> None:
     order = next(order for order in ORDERS if order.field == "added_on")
     assert "days ago" not in "".join(screen(shell).split("\n")[5:27])
