@@ -693,7 +693,7 @@ def test_a_paste_opens_the_add_sheet_which_asks_the_instance() -> None:
     assert _added(both) == {"home": 0, "attic": 0}
 
 
-@pytest.mark.parametrize("key", ["a", "u"])
+@pytest.mark.parametrize("key", ["u"])
 def test_no_change_starts_from_all_together(key: str) -> None:
     both = _Together()
     both.press("2")
@@ -705,17 +705,170 @@ def test_no_change_starts_from_all_together(key: str) -> None:
     assert not any(both.writes().values())
 
 
-def test_the_footer_greys_what_needs_one_instance() -> None:
+def test_the_footer_offers_actions_and_adding_in_all_together() -> None:
     both = _Together()
     both.press("2")
 
     frame = both.shell.draw(120, 36)
     last = frame.text().split("\n")[-1]
 
-    # Adding asks which instance, so it is not greyed.
-    for said, greyed in (("a Actions", True), ("+ Add", False)):
+    for said in ("a Actions", "+ Add"):
         at = last.index(said)
-        assert (frame.rows[35][at].ink == frame.palette.faint) is greyed
+        assert frame.rows[35][at].ink != frame.palette.faint
+
+
+#: Torrent 1 is on both instances.
+_ONE = f"{1:040x}"
+
+
+def _paused(both: _Together) -> dict[str, list[str]]:
+    """The hashes each instance was asked to pause."""
+    return {
+        name: [
+            found
+            for sent in client.paused_hashes
+            for found in ([sent] if isinstance(sent, str) else sent)
+        ]
+        for name, client in both.clients.items()
+    }
+
+
+def _read_through(both: _Together) -> str:
+    """The window on screen long enough to be confirmed: the time to read
+    counts from a second image."""
+    for _ in range(3):
+        screen(both.shell)
+        wait(both.shell, 0.5)
+    return screen(both.shell)
+
+
+def _asked_to_pause(both: _Together) -> str:
+    """The question, its preview read and on screen long enough."""
+    both.press("a", "p")
+    return _read_through(both)
+
+
+def _confirmed(both: _Together) -> str:
+    both.press("enter")
+    wait(both.shell, 1)
+    return screen(both.shell)
+
+
+def _down(client: FakeQbitClient) -> None:
+    def lost(*args: Any, **kwargs: Any) -> Any:
+        raise APIConnectionError("gone")
+
+    client.torrents_info = lost  # type: ignore[method-assign]
+
+
+def test_an_action_on_one_line_reaches_its_instance_alone() -> None:
+    both = _Together()
+    # Tagged on the second instance only.
+    both.press("2", "/", *"tag:kept", "enter")
+    assert both.torrents.found == 1
+
+    said = _asked_to_pause(both)
+    assert "On attic: Pause 1 of 1" in said and "On home" not in said
+    _confirmed(both)
+
+    assert _paused(both) == {"home": [], "attic": [_ONE]}
+
+
+@pytest.mark.parametrize("down", ["home", "attic"])
+def test_a_server_down_leaves_the_other_its_own_share(down: str) -> None:
+    other = "attic" if down == "home" else "home"
+    both = _Together()
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+    said = _asked_to_pause(both)
+    assert "On home: Pause 1 of 1" in said
+    assert "On attic: Pause 1 of 1" in said
+
+    _down(both.clients[down])
+    said = _confirmed(both)
+
+    assert _paused(both) == {down: [], other: [_ONE]}
+    assert f"On {down}: Nothing sent:" in said
+    assert f"On {other}: Paused" in said
+
+
+def test_a_hostile_name_leaves_the_confirmation_whole() -> None:
+    both = _Together(**{"home": library_client(), _HOSTILE: library_client()})
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+
+    said = _asked_to_pause(both)
+
+    assert "\x1b" not in said and "\u202e" not in said
+    assert "Cancel" in said and "enter Pause" in said
+    _confirmed(both)
+    assert _paused(both) == {"home": [_ONE], _HOSTILE: [_ONE]}
+
+
+def test_an_instance_silent_under_a_confirmation_is_said() -> None:
+    both = _Together()
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+    _asked_to_pause(both)
+
+    _lose(both, "attic")
+    wait(both.shell, 1)
+    said = _confirmed(both)
+
+    assert _paused(both)["attic"] == []
+    assert "On attic:" in said
+
+
+def test_tags_of_either_instance_go_to_each_with_its_own_torrents() -> None:
+    both = _Together(
+        home=library_client(torrents=[torrent(1), torrent(2)]),
+        attic=library_client(torrents=[torrent(1)], tags=["kept"]),
+    )
+    both.press("2", "/", *"example-1", "enter", "ctrl+a", "a", "t")
+    wait(both.shell, 0.5)
+    both.press("space")
+    said = _read_through(both)
+    assert "On home:" in said and "On attic:" in said
+    assert "on home and attic" in said
+
+    both.press("enter")
+    wait(both.shell, 1)
+
+    added = {
+        name: [
+            kwargs
+            for call, _, kwargs in client.calls
+            if call == "torrents_add_tags"
+        ]
+        for name, client in both.clients.items()
+    }
+    (home,), (attic,) = added["home"], added["attic"]
+    assert home == attic and "kept" in str(home["tags"])
+    assert _ONE in str(home["torrent_hashes"])
+    assert f"{2:040x}" not in str(home["torrent_hashes"])
+
+
+def test_an_action_from_the_map_reaches_its_instance_alone() -> None:
+    both = _two_disks()
+    _mapped(both)
+    _point(both, "attic", 1)
+    both.press("space")
+
+    _asked_to_pause(both)
+    _confirmed(both)
+
+    assert _paused(both) == {"home": [], "attic": [_ONE]}
+
+
+def test_each_instance_receives_only_its_own_lines() -> None:
+    both = _two_disks()
+    _mapped(both)
+    # The second torrent of one, and the other's copy of the first.
+    for instance, number in (("home", 2), ("attic", 1)):
+        _point(both, instance, number)
+        both.press("space")
+
+    _asked_to_pause(both)
+    _confirmed(both)
+
+    assert _paused(both) == {"home": [f"{2:040x}"], "attic": [_ONE]}
 
 
 @pytest.mark.parametrize("key", ["3"])
@@ -1146,11 +1299,10 @@ def test_a_selection_in_space_stays_with_its_instance() -> None:
     assert "2 torrents selected" in said
 
     said = both.press("a")
-    assert "Choose one instance with o first" in said
-    assert both.shell.stage.window is None
+    assert "Copy 2 Hashes" in said
     assert not any(both.writes().values())
 
-    both.press("escape")
+    both.press("escape", "escape")
     assert not home.state.selected_hashes and not attic.state.selected_hashes
 
 

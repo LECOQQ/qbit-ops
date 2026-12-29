@@ -3,8 +3,9 @@ qBittorrent has."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
@@ -23,6 +24,8 @@ from qbit_ops.tui.state import ActionOutcome, TorrentRequest
 _ROWS = 10
 #: Rows it keeps however long the notes are.
 _FEWEST = 3
+#: The categories and the tags of an instance.
+_Lists = tuple[tuple[str, ...], tuple[str, ...]]
 
 
 class _Waiting(Field):
@@ -148,22 +151,41 @@ class _ListSheet(ChangeSheet):
         if self._listed:
             super().advance()
         elif not (self._asking or self._unlisted):
-            controller = self.stage.controller
             if self.change.lost:
                 self.change.advance()
                 return
-            self._asking = self.stage.run(
-                controller.collect_instance_lists, self._take_lists
-            )
+            self._asking = self.stage.run(self._read_lists(), self._take_lists)
+
+    def _read_lists(self) -> Callable[[], _Lists | str]:
+        """What reads the lists of the instances of the torrents: the
+        categories they all have, as no category is made, and every tag."""
+        shares = self.target.shares()
+        if not shares:
+            return self.stage.controller.collect_instance_lists
+        members = [member for member, _ in shares]
+
+        def read() -> _Lists | str:
+            found: list[_Lists] = []
+            for member in members:
+                try:
+                    found.append(member.controller.collect_instance_lists())
+                except Exception as error:
+                    name = spelled(member.name)
+                    return f"On {name}: Not read: {reason(error)}"
+            categories = set.intersection(*(set(c) for c, _ in found))
+            tags = dict.fromkeys(tag for _, listed in found for tag in listed)
+            first = found[0][0]
+            return tuple(c for c in first if c in categories), tuple(tags)
+
+        return read
 
     def _take_lists(
-        self,
-        lists: tuple[tuple[str, ...], tuple[str, ...]] | None,
-        error: Exception | None,
+        self, lists: _Lists | str | None, error: Exception | None
     ) -> None:
         self._asking = False
-        if error is not None or lists is None:
-            self._unlisted = f"Not read: {reason(error)}" if error else ""
+        if error is not None or lists is None or isinstance(lists, str):
+            said = lists if isinstance(lists, str) else ""
+            self._unlisted = f"Not read: {reason(error)}" if error else said
             self.field.label = "Nothing to choose from."
             return
         self._listed = True
@@ -229,8 +251,9 @@ class CategoryWindow(_ListSheet):
         self, categories: Sequence[str], tags: Sequence[str]
     ) -> list[Field]:
         counts: dict[str, int] = {}
-        for torrent in self.stage.controller.library:
-            counts[torrent.category] = counts.get(torrent.category, 0) + 1
+        for member in together.members(self.stage):
+            for torrent in member.controller.library:
+                counts[torrent.category] = counts.get(torrent.category, 0) + 1
         rows: list[Field] = []
         for name in (*categories, ""):
             count = counted(counts.get(name, 0))

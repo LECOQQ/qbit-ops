@@ -14,10 +14,11 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history_data import cannot_undo
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
@@ -26,6 +27,7 @@ from qbit_ops.tui.state import (
     ActionOutcome,
     FreshActionPlans,
     TorrentRequest,
+    TuiController,
 )
 
 #: What a plan did, once sent.
@@ -67,33 +69,73 @@ _LEFT_OUT = {
 
 @dataclass(frozen=True)
 class Target:
-    """The torrents an action is asked of, as they were when asked."""
+    """The torrents an action is asked of, as they were when asked.
+
+    A torrent is named by its `together.key`: its hash, and its instance
+    while every instance is on screen.
+    """
 
     torrents: tuple[TorrentSnapshot, ...]
-    #: The hashes of those the filters of the page hide.
+    #: The keys of those the filters of the page hide.
     unshown: frozenset[str] = frozenset()
     #: Drops those removed from the selection of the page.
-    forget: Callable[[Sequence[str]], None] = lambda hashes: None
-    #: The lines of the screen the torrents of some hashes are on.
-    rows: Callable[[Collection[str]], Collection[int]] = lambda hashes: ()
+    forget: Callable[[Sequence[str]], None] = lambda keys: None
+    #: The lines of the screen the torrents of some keys are on.
+    rows: Callable[[Collection[str]], Collection[int]] = lambda keys: ()
+    #: With every instance on screen, the one each torrent is on.
+    owners: tuple[together.Member, ...] = ()
 
     @property
     def hashes(self) -> tuple[str, ...]:
         return tuple(torrent.hash for torrent in self.torrents)
 
+    @property
+    def keys(self) -> tuple[str, ...]:
+        if not self.owners:
+            return self.hashes
+        return tuple(
+            together.key(owner.name, torrent.hash)
+            for owner, torrent in zip(self.owners, self.torrents, strict=True)
+        )
+
+    def shares(
+        self,
+    ) -> list[tuple[together.Member, tuple[TorrentSnapshot, ...]]]:
+        """The torrents of each instance, the first aimed at first."""
+        found: dict[str, list[TorrentSnapshot]] = {}
+        members: dict[str, together.Member] = {}
+        for owner, torrent in zip(self.owners, self.torrents, strict=False):
+            members[owner.name] = owner
+            found.setdefault(owner.name, []).append(torrent)
+        return [(members[name], tuple(found[name])) for name in found]
+
     def on_screen(self) -> Collection[int]:
         """The lines of the screen these torrents are on."""
-        return self.rows(frozenset(self.hashes))
+        return self.rows(frozenset(self.keys))
 
     @property
     def hidden(self) -> int:
         return len(self.unshown)
 
-    def without(self, hashes: Sequence[str]) -> Target:
-        """The same, those of `hashes` gone from it."""
-        gone = set(hashes)
-        torrents = tuple(t for t in self.torrents if t.hash not in gone)
-        return replace(self, torrents=torrents, unshown=self.unshown - gone)
+    def without(self, keys: Sequence[str]) -> Target:
+        """The same, those of `keys` gone from it."""
+        gone = set(keys)
+        kept = [
+            number for number, key in enumerate(self.keys) if key not in gone
+        ]
+        return replace(
+            self,
+            torrents=tuple(self.torrents[number] for number in kept),
+            owners=tuple(self.owners[number] for number in kept if self.owners),
+            unshown=self.unshown - gone,
+        )
+
+    @property
+    def where(self) -> str:
+        """Which instances the torrents are on, said before anything is
+        sent. Nothing while one instance is on screen."""
+        names = [spelled(member.name) for member, _ in self.shares()]
+        return f", on {' and '.join(names)}" if names else ""
 
     @property
     def named(self) -> str:
@@ -317,17 +359,23 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
             self._sent(outcome, instance)
 
     def _fail(self, said: str) -> None:
+        """`said` is one line per thing to say."""
         self.failure = said
         if self._stage.window is not self._window:
-            self._stage.warn(said)
+            self._stage.warn(" ".join(said.splitlines()))
 
     def _tell(
-        self, said: str, undo: str = "", changed: Iterable[str] = ()
+        self,
+        said: str,
+        undo: str = "",
+        changed: Iterable[str] = (),
+        unrecorded: str | None = None,
     ) -> None:
         stage = self._stage
-        unrecorded = stage.controller.journal_failure
+        if unrecorded is None:
+            unrecorded = spelled(stage.controller.journal_failure or "")
         if unrecorded:
-            stage.warn(f"{said}. {spelled(unrecorded)}")
+            stage.warn(f"{said}. {unrecorded}")
         else:
             stage.tell(said, undo, changed)
         if stage.window is self._window:
@@ -360,14 +408,7 @@ class Change(Sending[TorrentRequest, FreshActionPlans, ActionOutcome]):
 
     def _sent(self, outcome: ActionOutcome, instance: str) -> None:
         if outcome.left:
-            said = UNCONFIRMED
-            if not outcome.unanswered:
-                why = outcome.error
-                said = "Nothing more was sent."
-                if why is not None:
-                    said = f"Failed: {reason(why)}"
-            for plan in reversed(outcome.sent):
-                said = f"{done(plan)}. {said}"
+            said = _part_sent(outcome)
             if self.lost and instance:
                 said = f"{said} Sent to {instance}."
             self._fail(said)
@@ -390,6 +431,302 @@ class Change(Sending[TorrentRequest, FreshActionPlans, ActionOutcome]):
             self._tell(said, undo, changed)
 
 
+def _part_sent(outcome: ActionOutcome) -> str:
+    """What to say of a change which stopped halfway."""
+    said = UNCONFIRMED
+    if not outcome.unanswered:
+        said = "Nothing more was sent."
+        if outcome.error is not None:
+            said = f"Failed: {reason(outcome.error)}"
+    for plan in reversed(outcome.sent):
+        said = f"{done(plan)}. {said}"
+    return said
+
+
+@dataclass(frozen=True)
+class Part[Asked, Fresh]:
+    """What one instance answered of its share of a change."""
+
+    member: together.Member
+    asked: tuple[Asked, ...]
+    #: `None` when it was not read.
+    fresh: Fresh | None
+    unread: str = ""
+
+
+@dataclass(frozen=True)
+class Parts[Asked, Fresh: Preview]:
+    """The preview of a change over several instances."""
+
+    parts: tuple[Part[Asked, Fresh], ...]
+
+    @property
+    def plans(self) -> tuple[BulkTorrentActionPlan, ...]:
+        return tuple(
+            plan
+            for part in self.parts
+            if part.fresh is not None
+            for plan in part.fresh.plans
+        )
+
+
+@dataclass(frozen=True)
+class Reply[Asked, Fresh: Preview, Sent]:
+    """What came of sending its share to one instance."""
+
+    part: Part[Asked, Fresh]
+    #: `None` when nothing was sent to it.
+    outcome: Sent | None = None
+    #: Why, when the second read failed.
+    error: str = ""
+    #: It was to be sent something.
+    due: bool = True
+
+
+@dataclass(frozen=True)
+class Replies[Asked, Fresh: Preview, Sent: Outcome]:
+    replies: tuple[Reply[Asked, Fresh, Sent], ...]
+
+    @property
+    def differs(self) -> bool:
+        """Whether every instance to be sent something says otherwise now:
+        nothing was sent anywhere."""
+        due = [reply for reply in self.replies if reply.due]
+        return bool(due) and all(
+            reply.outcome is not None and reply.outcome.differs for reply in due
+        )
+
+    @property
+    def fresh(self) -> Parts[Asked, Fresh]:
+        return Parts(
+            tuple(
+                (
+                    replace(reply.part, fresh=reply.outcome.fresh)
+                    if reply.outcome is not None
+                    else reply.part
+                )
+                for reply in self.replies
+            )
+        )
+
+
+class Grouped[Asked, Fresh: Preview, Sent: Outcome](
+    Sending[Asked, Parts[Asked, Fresh], Replies[Asked, Fresh, Sent]]
+):
+    """A change over the torrents of several instances: each instance is
+    read and sent its own share, by the path of one instance, under one
+    confirmation."""
+
+    def __init__(
+        self,
+        window: Window,
+        requests: Callable[[], Sequence[Asked]],
+        target: Callable[[], Target],
+    ) -> None:
+        super().__init__(window, requests)
+        self._target = target
+        self._generations = {
+            member.name: member.controller.connection_generation
+            for member, _ in target().shares()
+        }
+
+    @property
+    def lost(self) -> bool:
+        return any(
+            member.controller.connection_generation
+            != self._generations.get(member.name)
+            for member, _ in self._target().shares()
+        )
+
+    # -- what each kind of change does of its own ----------------------------
+
+    def _share(
+        self, asked: tuple[Asked, ...], torrents: tuple[TorrentSnapshot, ...]
+    ) -> tuple[Asked, ...]:
+        """`asked`, of these torrents alone."""
+        raise NotImplementedError
+
+    def _read_one(
+        self, controller: TuiController, asked: tuple[Asked, ...]
+    ) -> Fresh | None:
+        raise NotImplementedError
+
+    def _send_one(
+        self, controller: TuiController, part: Part[Asked, Fresh]
+    ) -> Sent | None:
+        raise NotImplementedError
+
+    # -- the preview and the send ---------------------------------------------
+
+    def _collect(self, asked: tuple[Asked, ...]) -> Parts[Asked, Fresh] | None:
+        parts: list[Part[Asked, Fresh]] = []
+        for member, torrents in self._target().shares():
+            share = self._share(asked, torrents)
+            try:
+                fresh = self._read_one(member.controller, share)
+            except Exception as error:
+                unread = f"Not read: {reason(error)}"
+                parts.append(Part(member, share, None, unread))
+                continue
+            if fresh is None:
+                return None
+            parts.append(Part(member, share, fresh))
+        return Parts(tuple(parts))
+
+    def _sender(
+        self, shown: Parts[Asked, Fresh], asked: tuple[Asked, ...]
+    ) -> Callable[[], Replies[Asked, Fresh, Sent] | None]:
+        def send() -> Replies[Asked, Fresh, Sent]:
+            replies: list[Reply[Asked, Fresh, Sent]] = []
+            for part in shown.parts:
+                fresh = part.fresh
+                if fresh is None or not any(p.changes for p in fresh.plans):
+                    replies.append(Reply(part, due=False))
+                    continue
+                try:
+                    outcome = self._send_one(part.member.controller, part)
+                except Exception as error:
+                    replies.append(Reply(part, error=reason(error)))
+                    continue
+                replies.append(Reply(part, outcome))
+            return Replies(tuple(replies))
+
+        return send
+
+
+class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
+    """`Change`, over several instances."""
+
+    def __init__(
+        self,
+        window: Window,
+        requests: Callable[[], Sequence[TorrentRequest]],
+        said: Callable[[ActionOutcome], str],
+        target: Callable[[], Target],
+    ) -> None:
+        super().__init__(window, requests, target)
+        self._said = said
+
+    def _share(
+        self,
+        asked: tuple[TorrentRequest, ...],
+        torrents: tuple[TorrentSnapshot, ...],
+    ) -> tuple[TorrentRequest, ...]:
+        hashes = tuple(torrent.hash for torrent in torrents)
+        return tuple(replace(request, hashes=hashes) for request in asked)
+
+    def _read_one(
+        self, controller: TuiController, asked: tuple[TorrentRequest, ...]
+    ) -> FreshActionPlans | None:
+        return controller.collect_action_plans(asked, self._wanted)
+
+    def _send_one(
+        self,
+        controller: TuiController,
+        part: Part[TorrentRequest, FreshActionPlans],
+    ) -> ActionOutcome | None:
+        assert part.fresh is not None
+        return controller.apply_action_plans(
+            part.fresh, part.asked, self._wanted
+        )
+
+    def _sent(
+        self,
+        outcome: Replies[TorrentRequest, FreshActionPlans, ActionOutcome],
+        instance: str,
+    ) -> None:
+        lines: list[str] = []
+        unrecorded: list[str] = []
+        sent: dict[str, BulkTorrentActionPlan] = {}
+        short = False
+        for reply in outcome.replies:
+            name = spelled(reply.part.member.name)
+            said, whole, plans = _replied(reply)
+            short = short or not whole
+            lines.extend(f"On {name}: {line}" for line in said)
+            journal = reply.part.member.controller.journal_failure
+            if journal and reply.outcome is not None:
+                unrecorded.append(f"On {name}: {spelled(journal)}")
+            for plan in plans:
+                changes = tuple(
+                    replace(
+                        one,
+                        hash=together.key(reply.part.member.name, one.hash),
+                    )
+                    for one in plan.changes
+                )
+                if plan.action in sent:
+                    changes = (*sent[plan.action].changes, *changes)
+                sent[plan.action] = replace(plan, changes=changes)
+        if short:
+            self._fail("\n".join([*lines, *unrecorded]))
+            # Read again: what was done counts as such, the rest can be sent.
+            self._asked = None
+            return
+        merged = ActionOutcome(
+            FreshActionPlans((), 0), sent=tuple(sent.values())
+        )
+        changed = [c.hash for plan in merged.sent for c in plan.changes]
+        self._tell(self._said(merged), "", changed, " ".join(unrecorded))
+
+
+def _replied(
+    reply: Reply[TorrentRequest, FreshActionPlans, ActionOutcome],
+) -> tuple[list[str], bool, tuple[BulkTorrentActionPlan, ...]]:
+    """What to say of one instance, whether all it was to get reached it,
+    and the plans which did."""
+    if reply.part.unread:
+        return [reply.part.unread], False, ()
+    if reply.error:
+        return [f"Nothing sent: {reply.error}"], False, ()
+    if not reply.due:
+        return [], True, ()
+    outcome = reply.outcome
+    if outcome is None:
+        return ["Nothing was sent: the connection changed."], False, ()
+    if outcome.differs:
+        said = "The library changed: nothing was sent. Check again."
+        return [said], False, ()
+    if outcome.left:
+        return [_part_sent(outcome)], False, outcome.sent
+    return [f"{done(plan)}." for plan in outcome.sent], True, outcome.sent
+
+
+def change_of(
+    window: Window,
+    target: Target,
+    requests: Callable[[], Sequence[TorrentRequest]],
+    said: Callable[[ActionOutcome], str],
+) -> Change | GroupedChange:
+    """The change a window asks of `target`, on one instance or several."""
+    if target.owners:
+        return GroupedChange(window, requests, said, lambda: target)
+    return Change(window, requests, said)
+
+
+def shares(target: Target, shown: Preview | None) -> Iterable[
+    tuple[
+        str,
+        tuple[TorrentSnapshot, ...],
+        Sequence[BulkTorrentActionPlan],
+        str,
+    ]
+]:
+    """What a preview says of each instance it is of: what its lines start
+    with, the torrents aimed at there, their plans, and why none was
+    read."""
+    if shown is None:
+        return
+    if not isinstance(shown, Parts):
+        yield "", target.torrents, shown.plans, ""
+        return
+    torrents = {member.name: found for member, found in target.shares()}
+    for part in shown.parts:
+        plans = () if part.fresh is None else part.fresh.plans
+        name = part.member.name
+        yield f"On {spelled(name)}: ", torrents[name], plans, part.unread
+
+
 class ChangeSheet(SheetWindow):
     """A sheet of values for some torrents, shown before it is sent."""
 
@@ -406,7 +743,7 @@ class ChangeSheet(SheetWindow):
     ) -> None:
         super().__init__(stage, groups)
         self.target = target
-        self.change = Change(self, self.requests, self.said)
+        self.change = change_of(self, target, self.requests, self.said)
 
     def requests(self) -> Sequence[TorrentRequest]:
         """What these values ask for. Nothing while they change nothing."""
@@ -468,8 +805,10 @@ class ChangeSheet(SheetWindow):
         size = sum(torrent.size for torrent in torrents)
         if size:
             about = f"{about}, {format_bytes(size)}"
-        faint = frame.palette.faint
-        frame.write_centred(x, y, width, clipped(about, width - 6), faint)
+        # The instances are said whole: what names the torrents gives way.
+        where = clipped(self.target.where, (width - 6) // 2)
+        about = clipped(about, width - 6 - width_of(where)) + where
+        frame.write_centred(x, y, width, about, frame.palette.faint)
         return y + 1
 
     def notes(self) -> Sequence[Note]:
@@ -488,23 +827,32 @@ class ChangeSheet(SheetWindow):
         shown = change.shown
         # Something to send, or a reading which may find something.
         pending = shown is None and change.reading
-        for plan in shown.plans if shown else ():
-            if plan.changes:
-                pending = True
-            if plan.changes and several:
-                count = counted(len(plan.changes))
-                of = counted(len(self.target.torrents))
-                said.append((f"{count} of {of} will change.", palette.text))
-            said.extend((line, palette.soft) for line in left_out(plan))
-            if plan.moves is not None:
-                moves = describe_category_moves(plan.moves)
-                said.extend((spelled(line), palette.warning) for line in moves)
+        for start, torrents, plans, unread in shares(self.target, shown):
+            if unread:
+                said.append((f"{start}{unread}", palette.error))
+            for plan in plans:
+                if plan.changes:
+                    pending = True
+                if plan.changes and several:
+                    count = counted(len(plan.changes))
+                    of = counted(len(torrents))
+                    line = f"{start}{count} of {of} will change."
+                    said.append((line, palette.text))
+                said.extend(
+                    (f"{start}{line}", palette.soft) for line in left_out(plan)
+                )
+                if plan.moves is not None:
+                    moves = describe_category_moves(plan.moves)
+                    said.extend(
+                        (f"{start}{spelled(line)}", palette.warning)
+                        for line in moves
+                    )
         if shown is None and change.reading and several:
             said.append(("Reading the library…", palette.soft))
         first: list[tuple[str, Colour]] = [
-            (trouble, palette.error)
+            (line, palette.error)
             for trouble in (change.unread, change.failure)
-            if trouble
+            for line in trouble.splitlines()
         ]
         if (said or pending) and self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
