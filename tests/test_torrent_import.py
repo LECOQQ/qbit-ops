@@ -1,6 +1,8 @@
 """Test `.torrent` import: bencode decoding, discovery, planning, apply."""
 
 import hashlib
+import os
+import threading
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -576,6 +578,49 @@ def test_what_was_read_is_compared_with_the_client_later(
 
     assert plan.existing_hashes == (_info_hash(data),)
     assert (plan.discovered, plan.ready) == (1, ())
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes")
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("pipe.zip", "pipe"), ("pipe.torrent", "pipe"), ("device.zip", "device")],
+)
+def test_a_pipe_or_a_device_is_refused_before_it_is_opened(
+    tmp_path: Path, name: str, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / name
+    if kind == "pipe":
+        os.mkfifo(source)
+    else:
+        # Nothing comes out of this one, should it be read all the same.
+        source.symlink_to("/dev/null")
+    opened: list[object] = []
+    real = zipfile.ZipFile
+
+    def open_archive(file: Path) -> zipfile.ZipFile:
+        opened.append(file)
+        return real(file)
+
+    monkeypatch.setattr(zipfile, "ZipFile", open_archive)
+    raised: list[Exception] = []
+
+    def read() -> None:
+        try:
+            read_torrent_import(source)
+        except Exception as error:
+            raised.append(error)
+
+    reading = threading.Thread(target=read, daemon=True)
+    reading.start()
+    reading.join(2)
+    blocked = reading.is_alive()
+    if blocked:
+        # A writer that comes and goes lets the reader out.
+        os.close(os.open(source, os.O_WRONLY | os.O_NONBLOCK))
+        reading.join(2)
+
+    assert (blocked, opened) == (False, [])
+    assert [type(error) for error in raised] == [TorrentImportError]
 
 
 def test_no_batch_starts_once_the_add_is_no_longer_wanted(
