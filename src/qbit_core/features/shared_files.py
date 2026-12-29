@@ -592,7 +592,11 @@ def _estimate(
                 entry.key: UnknownFreed.LISTING for entry in entries
             },
         )
-    claims, unread, leaving_folder, _ = _claims(client, entries, ())
+    # By hash, so that past the read limit two listings in another order
+    # leave the same lists unread.
+    claims, unread, leaving_folder, _ = _claims(
+        client, sorted(entries, key=lambda entry: entry.key), ()
+    )
     proven, unproven = _Index(), _Index()
     pathless: set[str] = set()
     for entry in entries:
