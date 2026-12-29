@@ -216,6 +216,8 @@ class CategoryWindow(_ListSheet):
     heading = "Category"
     reading = "Reading the categories…"
     empty = "No category."
+    #: Those of the folder which moves.
+    lines_for_one = 2
 
     def __init__(self, stage: Stage, target: Target) -> None:
         super().__init__(stage, target)

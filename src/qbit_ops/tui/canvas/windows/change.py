@@ -394,6 +394,9 @@ class ChangeSheet(SheetWindow):
     """A sheet of values for some torrents, shown before it is sent."""
 
     note_lines = 4
+    #: The lines counted in the place of the window of a single torrent,
+    #: whether or not a note is on them.
+    lines_for_one: ClassVar[int] = 0
 
     def __init__(
         self,
@@ -453,7 +456,10 @@ class ChangeSheet(SheetWindow):
 
     def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
         self._room = self._end - y
-        return super()._draw_notes(frame, x, y)
+        end = super()._draw_notes(frame, x, y)
+        if len(self.target.torrents) == 1:
+            self._silent = max(0, self.lines_for_one - (end - y))
+        return end
 
     def title(self, frame: Frame, x: int, y: int, width: int, text: str) -> int:
         y = super().title(frame, x, y, width, text)
@@ -474,12 +480,18 @@ class ChangeSheet(SheetWindow):
 
     def remarks(self) -> Sequence[Note]:
         """What would change and what stands in the way, the first to keep
-        first."""
+        first. Of a single torrent, neither the count nor the reading is
+        said: the window and its buttons stay where they are."""
         palette, change = self.stage.palette, self.change
+        several = len(self.target.torrents) > 1
         said: list[tuple[str, Colour]] = []
         shown = change.shown
+        # Something to send, or a reading which may find something.
+        pending = shown is None and change.reading
         for plan in shown.plans if shown else ():
             if plan.changes:
+                pending = True
+            if plan.changes and several:
                 count = counted(len(plan.changes))
                 of = counted(len(self.target.torrents))
                 said.append((f"{count} of {of} will change.", palette.text))
@@ -487,14 +499,14 @@ class ChangeSheet(SheetWindow):
             if plan.moves is not None:
                 moves = describe_category_moves(plan.moves)
                 said.extend((spelled(line), palette.warning) for line in moves)
-        if shown is None and change.reading:
+        if shown is None and change.reading and several:
             said.append(("Reading the library…", palette.soft))
         first: list[tuple[str, Colour]] = [
             (trouble, palette.error)
             for trouble in (change.unread, change.failure)
             if trouble
         ]
-        if said and self.target.hidden:
+        if (said or pending) and self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
             first.append((hidden, palette.warning))
         if change.sending:
