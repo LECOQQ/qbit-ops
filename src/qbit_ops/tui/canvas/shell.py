@@ -45,7 +45,7 @@ from qbit_ops.tui.canvas.windows.instances import (
     InstancesWindow,
 )
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
-from qbit_ops.tui.canvas.windows.star import StarWindow
+from qbit_ops.tui.canvas.windows.star import BugWindow, StarWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
 from qbit_ops.tui.canvas.windows.theme import ThemeWindow
 from qbit_ops.tui.canvas.windows.undo import undo_latest
@@ -404,6 +404,7 @@ class Shell:
             ",": lambda: SettingsWindow(stage),
             "t": lambda: ThemeWindow(stage),
             "*": lambda: StarWindow(stage),
+            "!": lambda: BugWindow(stage),
             "?": lambda: HelpWindow(stage, self.pages, self.current),
             "f1": lambda: HelpWindow(stage, self.pages, self.current),
             # One instance leaves nothing to choose.

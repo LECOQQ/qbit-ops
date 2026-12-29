@@ -10,7 +10,11 @@ from qbit_ops.tui.canvas.colours import across
 from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.window import Window
-from qbit_ops.tui.canvas.windows.star import REPOSITORY
+from qbit_ops.tui.canvas.windows.star import (
+    REPOSITORY,
+    BugWindow,
+    StarWindow,
+)
 
 EVERYWHERE: tuple[tuple[str, str] | None, ...] = (
     ("Switch Tabs", "1 to 5"),
@@ -26,6 +30,7 @@ EVERYWHERE: tuple[tuple[str, str] | None, ...] = (
     ("Settings", ","),
     ("Theme", "t"),
     ("Star on GitHub", "*"),
+    ("Report a Bug", "!"),
     ("Help", "?"),
     ("Quit", "q"),
 )
@@ -113,6 +118,10 @@ class HelpWindow(Window):
             self._show(int(key) - 1)
         elif key in ("enter", "escape", "?"):
             self.stage.close()
+        elif key == "*":
+            self.stage.show(StarWindow(self.stage))
+        elif key == "!":
+            self.stage.show(BugWindow(self.stage))
         else:
             return False
         return True
