@@ -11,6 +11,9 @@ FULL_WIDTH, FULL_HEIGHT = 120, 36
 MIN_WIDTH, MIN_HEIGHT = 80, 24
 #: The pages laid out below the full size, by their title.
 READY = frozenset({"Overview", "Torrents", "Trackers", "Space", "History"})
+#: Lines a short window keeps for the top bar, which names the instance,
+#: the edges of a question and the footer.
+KEPT_LINES = 5
 #: Below this height the blank rows and the boxes at the foot of a page go.
 _SHORT = 34
 #: Below this width the footer says less.

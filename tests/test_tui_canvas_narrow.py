@@ -40,7 +40,7 @@ from tests.test_tui_canvas_history import (
 )
 from tests.test_tui_canvas_history import _shell as _history_shell
 from tests.test_tui_canvas_space import _client, _held, _picture, _space
-from tests.test_tui_canvas_together import _Together
+from tests.test_tui_canvas_together import _asked_to_undo, _pause, _Together
 from tests.test_tui_canvas_trackers import (
     _OFF,
     _WORKING,
@@ -287,6 +287,90 @@ def test_every_window_is_drawn_whole_in_a_small_window(
     assert _whole(shell, *size)
     if confirms:
         assert window.arming is not None and window.arming.whole
+
+
+def _many_instances(count: int) -> _Together:
+    """`count` instances of the same twelve torrents, a third stopped."""
+    torrents = [
+        torrent(
+            number,
+            state="stoppedUP" if number % 3 == 0 else "uploading",
+            category="books" if number % 2 else "films",
+            tags="kept, shared",
+            content_path=f"/data/{number}",
+        )
+        for number in range(12)
+    ]
+    categories = {
+        name: {"name": name, "savePath": f"/data/{name}"}
+        for name in ("books", "films")
+    }
+    return _Together(
+        **{
+            f"instance-{n}": library_client(
+                torrents=torrents,
+                categories=categories,
+                tags=["kept", "shared"],
+            )
+            for n in range(count)
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("keys", "counted"),
+    [
+        (("a", "p"), "… and"),
+        (("a", "d", "down", "down"), "more instances"),
+        (("a", "c", "down", "down", "down"), "… and"),
+        (("a", "t", "space", "down", "space"), "On instance-9:"),
+        (("a", "l", "right", "down", "right"), "On instance-9:"),
+    ],
+    ids=["pause", "delete", "category", "tags", "limits"],
+)
+def test_a_question_about_many_instances_arms_in_a_small_window(
+    keys: tuple[str, ...], counted: str
+) -> None:
+    both = _many_instances(10)
+    for key in ("2", "ctrl+a", "/", *"example-1", "enter", *keys):
+        both.shell.press_key(key)
+        screen(both.shell, 80, 24)
+        wait(both.shell, 0.2)
+    for _ in range(5):
+        screen(both.shell, 80, 24)
+        wait(both.shell, 0.5)
+
+    said = screen(both.shell, 80, 24)
+
+    window = both.shell.stage.window
+    assert window is not None and window.arming is not None
+    assert window.arming.whole and _whole(both.shell, 80, 24)
+    assert counted in said and "of them not shown here." in said
+    hints = [hint for hint in window.hints() if hint and hint.key == "enter"]
+    assert [hint.off for hint in hints] == [False]
+
+
+def test_an_undo_on_many_instances_counts_those_a_small_window_leaves_out(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    both = _many_instances(10)
+    for port, client in enumerate(both.clients.values(), 1):
+        client.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
+    _pause(both, "example-1")
+    _asked_to_undo(both)
+    for _ in range(4):
+        screen(both.shell, 80, 24)
+        wait(both.shell, 0.5)
+
+    said = screen(both.shell, 80, 24)
+
+    window = both.shell.stage.window
+    assert window is not None and window.arming is not None
+    assert window.arming.whole and _whole(both.shell, 80, 24)
+    listed = sum(f"On instance-{n}:" in said for n in range(10))
+    assert 0 < listed < 10
+    assert f"… and {10 - listed} more instances" in said
 
 
 @pytest.mark.parametrize("size", SMALL[:2])
