@@ -265,6 +265,18 @@ def test_an_order_can_be_turned_around(shell: Shell, order: Any) -> None:
         assert _listed(shell) == listed[::-1]
 
 
+def test_the_state_goes_from_receiving_to_stopped(shell: Shell) -> None:
+    order = next(order for order in ORDERS if order.field == "state")
+
+    _page(shell).sort_by(order)
+    received_first = _listed(shell)
+    _page(shell).sort_by(order, reverse=True)
+
+    # Received, then stuck, then seeding, then stopped; names break ties.
+    assert received_first == [5, 6, 4, 7, 2, 3, 1]
+    assert _listed(shell) == [1, 2, 3, 4, 7, 5, 6]
+
+
 def test_a_title_sorts_then_turns_around(shell: Shell) -> None:
     titles = screen(shell).split("\n")[4]
     assert "State ↓" in titles

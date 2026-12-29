@@ -189,7 +189,7 @@ ORDERS = (
     Order("activity", "Activity", "busiest first", "quietest first"),
     Order("name", "Name", "A to Z", "Z to A", rises=True),
     Order("category", "Category", "A to Z", "Z to A", rises=True),
-    Order("state", "State", "A to Z", "Z to A", rises=True),
+    Order("state", "State", "receiving first", "stopped first", rises=True),
     Order("progress", "Progress", "most first", "least first"),
     Order("down", "Download Speed", "fastest first", "slowest first"),
     Order("up", "Upload Speed", "fastest first", "slowest first"),
@@ -212,6 +212,10 @@ def arranged(
     if order.field == "activity":
         key = partial(_activity, trackers=trackers)
         return sorted(torrents, key=key, reverse=reverse)
+    if order.field == "state":
+        # Sorted twice: names break ties the same way in both directions.
+        named = sorted(torrents, key=lambda t: (t.name.casefold(), t.hash))
+        return sorted(named, key=_state_rank, reverse=reverse)
     rises = order.rises != reverse
     return list(
         sort_torrent_snapshots(
@@ -220,6 +224,16 @@ def arranged(
             SortDirection.ASCENDING if rises else SortDirection.DESCENDING,
         )
     )
+
+
+def _state_rank(torrent: TorrentSnapshot) -> int:
+    """What is received, what waits or is stuck, what is whole, then what
+    is stopped."""
+    if torrent.is_paused:
+        return 3
+    if torrent.is_downloading and torrent.state != "queuedDL":
+        return 0
+    return 1 if torrent.has_error or torrent.progress < 1 else 2
 
 
 def _activity(
