@@ -886,6 +886,45 @@ def test_the_torrents_of_a_line_show_on_arrival_in_a_large_library() -> None:
     assert page.found == line.figures.torrent_count
 
 
+@pytest.mark.parametrize("by", ["r", "click"])
+def test_the_unregistered_of_a_line_open_in_torrents(by: str) -> None:
+    shell = shell_with(_of_alpha(_REFUSED, _WORKING, _WORKING))
+    said = screen(shell)
+    assert "Show 1 Unregistered" in said and "r Unregistered" in said
+
+    if by == "r":
+        shell.press_key("r")
+    else:
+        lines = said.split("\n")
+        y = next(n for n, line in enumerate(lines) if "Show 1 Un" in line)
+        x = lines[y].index("Show 1 Un") + 2
+        shell.press(x, y)
+        shell.release(x, y)
+    wait(shell, 0.2)
+
+    page = shell.page
+    assert isinstance(page, TorrentsPage)
+    assert page.text.startswith("tracker:")
+    assert page.text.endswith(" state:unregistered")
+    assert page.found == 1
+
+
+def test_no_unregistered_are_offered_when_the_search_would_miss_some() -> None:
+    client = _of_alpha(_REFUSED, _WORKING)
+    # Another tracker still registers it: the search would not show it.
+    client.trackers_by_hash[_hash(0)] = [
+        {"url": ALPHA, **_REFUSED},
+        {"url": CHARLIE, **_WORKING},
+    ]
+    shell = shell_with(client)
+    said = screen(shell)
+
+    assert "no longer registered" in said
+    assert "Show 1 Unregistered" not in said and "r Unregistered" not in said
+    shell.press_key("r")
+    assert isinstance(shell.page, TrackersPage)
+
+
 @pytest.mark.parametrize(
     ("library", "why"),
     [
