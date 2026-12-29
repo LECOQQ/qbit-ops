@@ -848,6 +848,86 @@ def test_a_rate_no_longer_measured_is_not_shown_as_the_current_one(
 
 # -- the help ----------------------------------------------------------------
 
+#: Every line the help may list, in its order and with its blank lines: a
+#: list per tab, as the tabs are numbered. A list shows what acts today.
+_TAB_ORDERS = (
+    (
+        ("Choose a Country", "↑ ↓"),
+        ("Turn the Globe", "← →"),
+        ("Next Section", "tab"),
+        ("Previous Section", "shift tab"),
+        ("Open", "enter"),
+        ("Back to the Traffic", "esc"),
+        None,
+        ("Alternative Limits", "space"),
+    ),
+    (
+        ("Move", "↑ ↓"),
+        ("Sort by Column", "← →"),
+        ("Next View", "tab"),
+        ("Previous View", "shift tab"),
+        ("Details", "enter"),
+        ("Clear", "esc"),
+        None,
+        ("Filters", "f"),
+        ("Sort", "s"),
+        ("Copy Hash", "h"),
+        ("Read Again", "r"),
+        None,
+        ("Select", "space"),
+        ("Select All Shown", "ctrl a"),
+        ("Deselect", "ctrl d"),
+        ("Actions", "a"),
+    ),
+    (
+        ("Move", "↑ ↓"),
+        ("Sort by Column", "← →"),
+        ("Next View", "tab"),
+        ("Previous View", "shift tab"),
+        ("Show Torrents", "enter"),
+        ("All Trackers", "esc"),
+        None,
+        ("Actions", "a"),
+        ("Suggested Action", "r"),
+    ),
+    (
+        ("Move", "↑ ↓ ← →"),
+        ("Next Folder", "tab"),
+        ("Previous Folder", "shift tab"),
+        ("Open Folder, Torrent", "enter"),
+        ("Whole Disk", "esc"),
+        None,
+        ("Select", "space"),
+        ("Actions", "a"),
+    ),
+    (
+        ("Move", "↑ ↓"),
+        ("Day Before, After", "← →"),
+        ("Next View", "tab"),
+        ("Previous View", "shift tab"),
+        ("Show in Torrents", "enter"),
+        ("Today", "esc"),
+        None,
+        ("Undo This Change", "u"),
+    ),
+)
+_EVERYWHERE_ORDER = (
+    ("Switch Tabs", "1 to 5"),
+    ("Tab Before, After", "shift ← →"),
+    ("Instances", "o"),
+    None,
+    ("Search", "/"),
+    ("Add Torrents", "+"),
+    ("Undo", "u"),
+    ("Reset This Page", "ctrl r"),
+    None,
+    ("Statistics", "i"),
+    ("Settings", ","),
+    ("Theme", "t"),
+    ("Star on GitHub", "*"),
+    ("Help", "?"),
+    ("Quit", "q"),
+)
 #: The keys every tab lists first, in this order.
 _FIRST_KEYS = ("↑ ↓", "← →", "tab", "shift tab", "enter", "esc")
 #: What the help writes, as the keys it stands for.
@@ -972,6 +1052,29 @@ def test_every_tab_lists_the_same_keys_first(shell: Shell) -> None:
         assert tuple(keys[:6]) == _FIRST_KEYS, page.title
         # A blank line, then what the tab does, when there is more.
         assert keys[6:7] in ([], [""]), page.title
+
+
+def _as_listed(
+    order: tuple[tuple[str, str] | None, ...],
+    listed: set[tuple[str, str] | None],
+) -> list[tuple[str, str] | None]:
+    """`order` cut down to the lines of `listed`, with one blank line between
+    the groups that are left."""
+    shown: list[tuple[str, str] | None] = []
+    for line in order:
+        if line in listed if line else bool(shown and shown[-1]):
+            shown.append(line)
+    if shown and not shown[-1]:
+        shown.pop()
+    return shown
+
+
+def test_every_list_of_the_help_follows_the_whole_order(shell: Shell) -> None:
+    lists = [*(page.keys for page in shell.pages), EVERYWHERE]
+    orders = (*_TAB_ORDERS, _EVERYWHERE_ORDER)
+
+    for number, (keys, order) in enumerate(zip(lists, orders, strict=True)):
+        assert list(keys) == _as_listed(order, set(keys)), number + 1
 
 
 @pytest.mark.parametrize("tab", [1, 2, 3, 4, 5])
