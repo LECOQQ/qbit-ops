@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Sequence
 from functools import partial
-from textwrap import wrap
 
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import (
@@ -18,7 +17,7 @@ from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.stage import MOVING, Stage
-from qbit_ops.tui.canvas.window import Window
+from qbit_ops.tui.canvas.window import Window, capped
 from qbit_ops.tui.canvas.windows.change import (
     Change,
     Target,
@@ -172,7 +171,7 @@ class ConfirmWindow(Window):
         y = self.title(frame, x, y, width, clipped(question, width - 6))
         y += 1
         for text, ink in self.lines():
-            for line in wrap(text, width - 10, max_lines=4, placeholder="…"):
+            for line in capped(text, width - 10, 4):
                 frame.write(x + 5, y, line, ink)
                 y += 1
         y += 1

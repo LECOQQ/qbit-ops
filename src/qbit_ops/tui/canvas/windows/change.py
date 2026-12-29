@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
-from textwrap import wrap
 from typing import ClassVar, Protocol
 
 from qbit_core.features.category_moves import describe_category_moves
@@ -22,7 +21,7 @@ from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.pages.history_data import cannot_undo
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
-from qbit_ops.tui.canvas.window import Arming, Window
+from qbit_ops.tui.canvas.window import Arming, Window, fitting
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import (
     ActionOutcome,
@@ -423,7 +422,13 @@ class ChangeSheet(SheetWindow):
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.change.drawn()
+        #: The last line the notes may use: the buttons and the footer follow.
+        self._end = y + frame.height - 7
         return super().body(frame, x, y, width)
+
+    def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
+        self._room = self._end - y
+        return super()._draw_notes(frame, x, y)
 
     def title(self, frame: Frame, x: int, y: int, width: int, text: str) -> int:
         y = super().title(frame, x, y, width, text)
@@ -437,6 +442,14 @@ class ChangeSheet(SheetWindow):
         return y + 1
 
     def notes(self) -> Sequence[Note]:
+        """What the window says, within the lines left to it."""
+        soft = self.stage.palette.soft
+        said = self.remarks()
+        return fitting(said, self.note_width, 6, self._room, soft)
+
+    def remarks(self) -> Sequence[Note]:
+        """What would change and what stands in the way, the first to keep
+        first."""
         palette, change = self.stage.palette, self.change
         said: list[tuple[str, Colour]] = []
         shown = change.shown
@@ -451,18 +464,14 @@ class ChangeSheet(SheetWindow):
                 said.extend((visible(line), palette.warning) for line in moves)
         if shown is None and change.reading:
             said.append(("Reading the library…", palette.soft))
+        first: list[tuple[str, Colour]] = [
+            (trouble, palette.error)
+            for trouble in (change.unread, change.failure)
+            if trouble
+        ]
         if said and self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
-            said.append((hidden, palette.warning))
+            first.append((hidden, palette.warning))
         if change.sending:
-            said.append(("Sending…", palette.soft))
-        for trouble in (change.unread, change.failure):
-            if trouble:
-                said.append((trouble, palette.error))
-        return [
-            (line, ink)
-            for text, ink in said
-            for line in wrap(
-                text, self.note_width, max_lines=6, placeholder="…"
-            )
-        ]
+            first.append(("Sending…", palette.soft))
+        return [*first, *said]

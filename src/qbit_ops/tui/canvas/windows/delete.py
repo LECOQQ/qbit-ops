@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Sequence
 from functools import partial
-from textwrap import wrap
 from typing import Literal
 
 from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
@@ -17,7 +16,12 @@ from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.strokes import figure
-from qbit_ops.tui.canvas.window import Window, draw_box, highlight
+from qbit_ops.tui.canvas.window import (
+    Window,
+    draw_box,
+    fitting,
+    highlight,
+)
 from qbit_ops.tui.canvas.windows.change import (
     UNCONFIRMED,
     Sending,
@@ -228,9 +232,19 @@ class DeleteWindow(Window):
         return offered
 
     def lines(self) -> Sequence[tuple[str, Colour]]:
-        """What is not part of it, what stays, and what stands in the way."""
+        """What stands in the way, then what is not part of it and what
+        stays: the first to keep first."""
         palette, change = self.stage.palette, self.change
-        said: list[tuple[str, Colour]] = []
+        said: list[tuple[str, Colour]] = [
+            (trouble, palette.error)
+            for trouble in (change.unread, change.failure)
+            if trouble
+        ]
+        if self.target.hidden:
+            hidden = f"{counted(self.target.hidden)} of them not shown here."
+            said.append((hidden, palette.warning))
+        if change.sending:
+            said.append(("Sending…", palette.soft))
         shown = change.shown
         if shown is not None:
             plan = shown.torrents_only
@@ -242,21 +256,13 @@ class DeleteWindow(Window):
             said.extend((line, palette.warning) for line in _kept_lines(report))
         elif change.reading:
             said.append(("Reading the library…", palette.soft))
-        if self.target.hidden:
-            hidden = f"{counted(self.target.hidden)} of them not shown here."
-            said.append((hidden, palette.warning))
-        if change.sending:
-            said.append(("Sending…", palette.soft))
-        for trouble in (change.unread, change.failure):
-            if trouble:
-                said.append((trouble, palette.error))
         return said
 
     # -- the image -----------------------------------------------------------
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.change.drawn()
-        palette, inner = frame.palette, width - 4
+        top, palette, inner = y, frame.palette, width - 4
         torrents = self.target.torrents
         names = self._first_names()
         question = f"Delete {counted(len(torrents))} torrents?"
@@ -271,11 +277,12 @@ class DeleteWindow(Window):
         offered = self.choices()
         if offered:
             y = self._draw_choices(frame, x + 2, y, inner, offered)
-        lines = self.lines()
-        for text, ink in lines:
-            for line in wrap(text, width - 10, max_lines=4, placeholder="…"):
-                frame.write(x + 5, y, line, ink)
-                y += 1
+        # The blank line, the way out and the footer follow.
+        room = top + frame.height - 8 - y
+        lines = fitting(self.lines(), width - 10, 4, room, palette.soft)
+        for line, ink in lines:
+            frame.write(x + 5, y, line, ink)
+            y += 1
         y += 1 if lines else 0
         return self._draw_cancel(frame, x + 2, y, inner)
 

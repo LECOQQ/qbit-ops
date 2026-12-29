@@ -13,11 +13,10 @@ from qbit_ops.tui.canvas.frame import (
     clipped,
     tail_of,
     width_of,
-    wrapped,
 )
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.typed import typed
-from qbit_ops.tui.canvas.window import Window, draw_box, highlight
+from qbit_ops.tui.canvas.window import Window, capped, draw_box, highlight
 from qbit_ops.tui.formatting import visible
 
 type Note = tuple[str, Colour]
@@ -254,11 +253,7 @@ class SheetWindow(Window):
         lines = [(clipped(text, width), ink) for text, ink in notes]
         if len(notes) == 1:
             ((text, ink),) = notes
-            rows = wrapped(text, width)
-            if len(rows) > self.note_lines:
-                kept = self.note_lines - 1
-                rest = " ".join(rows[kept:])
-                rows = [*rows[:kept], f"{wrapped(rest, width - 1)[0]}…"]
+            rows = capped(text, width, self.note_lines)
             lines = [(row, ink) for row in rows]
         self._silent = max(0, self.note_lines - len(lines))
         for row, (line, ink) in enumerate(lines, start=y):
