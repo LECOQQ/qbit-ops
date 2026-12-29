@@ -814,7 +814,7 @@ class SpacePage(Page):
         number = self._here_folder()
         if number is not None:
             label = self._folders[number - 1].label
-            opens = f"Open {clipped(label, narrow.folder_room(self._size[0]))}"
+            opens = f"Open {clipped(label, 12)}"
         back = self._view is not None or bool(self._selected())
         return (
             Hint("↑↓←→", "Move"),

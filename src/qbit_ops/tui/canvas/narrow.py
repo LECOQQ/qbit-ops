@@ -9,7 +9,7 @@ FULL_WIDTH, FULL_HEIGHT = 120, 36
 #: Below this one nothing is drawn but the size needed.
 MIN_WIDTH, MIN_HEIGHT = 80, 24
 #: The pages laid out below the full size, by their title.
-READY = frozenset({"Space", "History"})
+READY = frozenset({"Trackers", "Space", "History"})
 #: Below this height the blank rows and the boxes at the foot of a page go.
 _SHORT = 34
 #: Below this width the footer says less.
@@ -21,6 +21,11 @@ def needed(title: str) -> tuple[int, int]:
     if title in READY:
         return MIN_WIDTH, MIN_HEIGHT
     return FULL_WIDTH, FULL_HEIGHT
+
+
+def small(width: int, height: int) -> bool:
+    """Whether a page takes its small layout."""
+    return width < FULL_WIDTH or height < FULL_HEIGHT
 
 
 def short(height: int) -> bool:
@@ -43,14 +48,54 @@ def tab_gap(width: int) -> int:
     return 3 if tight(width) else 4
 
 
-def folder_room(width: int) -> int:
-    """The columns of a folder's name in the footer."""
-    return 12 if width >= _WIDE_FOOT else 6
-
-
 def side_width(width: int) -> int:
     """The columns of what stands at the right of the foot of a tall page."""
     return 36 + min(24, max(0, width - FULL_WIDTH) // 3)
+
+
+#: The columns of the small list of Trackers in the order they are granted:
+#: its cells, and the least the name keeps beside it.
+_TRACKER_GRANTS = (
+    ("state", 17, 16),
+    ("torrents", 8, 16),
+    ("buffer", 10, 16),
+    ("flow", 9, 16),
+    ("ratio", 5, 20),
+    ("sent", 9, 24),
+    ("received", 9, 26),
+)
+#: The same, left to right.
+_TRACKER_ORDER = (
+    *("state", "torrents", "flow", "sent", "received"),
+    *("buffer", "ratio"),
+)
+
+
+class TrackerColumns(NamedTuple):
+    """The cells of the name, then where each column that has room starts
+    and ends."""
+
+    name: int
+    spans: dict[str, tuple[int, int]]
+
+
+def tracker_columns(width: int) -> TrackerColumns:
+    name, granted = width - 5, {}
+    for column, cells, least in _TRACKER_GRANTS:
+        if name - cells - 2 >= least:
+            name -= cells + 2
+            granted[column] = cells
+    x, spans = 3 + name, {}
+    for column in _TRACKER_ORDER:
+        if column in granted:
+            spans[column] = x + 2, x + 2 + granted[column]
+            x += 2 + granted[column]
+    return TrackerColumns(name, spans)
+
+
+def tracker_rows(height: int, count: int) -> int:
+    """The lines of the small list of Trackers, out of `count` trackers."""
+    return max(3, min(count, height - 15))
 
 
 class SpaceRows(NamedTuple):
