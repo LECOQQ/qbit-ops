@@ -885,6 +885,17 @@ def _read_live_rules(client: Any) -> dict[str, dict[str, Any]]:
     return rules
 
 
+def _read_live_categories(client: Any) -> set[str]:
+    categories = client.torrents_categories()
+    if not isinstance(categories, Mapping):
+        raise BackupExportError(
+            "Unable to read the categories of this instance: the answer is "
+            "not a list of categories. Nothing was changed."
+        )
+
+    return set(categories)
+
+
 def _real_tracker_urls_from_export(trackers: Any) -> set[str]:
     """Extract real (non-disabled, non-pseudo) announce URLs from an
     export torrent's raw `trackers` list."""
@@ -987,7 +998,7 @@ def plan_backup_restore(
         get_field_as_string(torrent, "hash").lower(): torrent
         for torrent in live_items
     }
-    existing_categories = set(client.torrents_categories().keys())
+    existing_categories = _read_live_categories(client)
 
     matched = 0
     unmatched: list[str] = []
