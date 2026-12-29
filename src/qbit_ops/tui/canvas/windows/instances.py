@@ -78,11 +78,12 @@ def _configured(rows: Sequence[Instance]) -> list[Instance]:
 
 
 def _answering(rows: Sequence[Instance]) -> list[Instance]:
-    """Those not known to be silent."""
+    """Those which answer: one not read yet counts as silent."""
     return [
         each
         for each in _configured(rows)
-        if each.state is None or each.state.connection not in LOST
+        if each.state is not None
+        and each.state.connection is ConnectionState.CONNECTED
     ]
 
 

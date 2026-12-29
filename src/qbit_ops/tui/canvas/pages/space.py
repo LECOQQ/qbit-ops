@@ -116,6 +116,13 @@ class SpacePage(Page):
 
     # -- what is on the map ----------------------------------------------------
 
+    def advance(self, dt: float) -> None:
+        # A selection does not wait, unseen, for a silent instance.
+        heard = {member.name for member in together.members(self.stage)}
+        for member in together.every(self.stage):
+            if member.name not in heard:
+                member.controller.clear_selection()
+
     def _number(self) -> int:
         """The place of the folder looked at among the tabs."""
         for number, folder in enumerate(self._folders, 1):
@@ -137,7 +144,7 @@ class SpacePage(Page):
             for name, usage in zip(names, read, strict=True)
             if usage is not None
         ]
-        self._missing = bool(held) and len(held) < len(names)
+        self._missing = len(held) < len(names)
         if not held:
             self._usage, self._folders = None, []
         elif names == ("",):
@@ -331,9 +338,7 @@ class SpacePage(Page):
         assert usage is not None
         for column in range(frame.width):
             frame.put(column, 4, "─", palette.rule)
-        # An instance not read yet makes the whole a minimum.
         unknown = sum(folder.unknown for folder in self._folders)
-        unknown += self._missing
         tabs = [("Whole Disk", measured(usage.size, unknown))]
         tabs += [
             (folder.label, measured(folder.size, folder.unknown))

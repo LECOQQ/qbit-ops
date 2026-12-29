@@ -9,7 +9,7 @@ from qbit_core.features.status import EngineLoad, InstanceStats
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
-from qbit_ops.tui.canvas.chrome import LOST, Hint
+from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted, days, ratio
 from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.queue import QueueReads, queue_said
@@ -42,12 +42,7 @@ class StatisticsWindow(Window):
         self.title(frame, x, y, width, "Statistics")
         top = y + 2
         if together.shown(self.stage):
-            members = together.members(self.stage)
-            if partial := together.answering(members):
-                ink = frame.palette.warning
-                frame.write_centred(x, y + 1, width, partial, ink)
-                top += 1
-            held = _held(members)
+            held = _held(together.members(self.stage))
             snapshots = tuple(
                 torrent
                 for member in held
@@ -126,13 +121,12 @@ class StatisticsWindow(Window):
 
 
 def _held(members: Sequence[together.Member]) -> list[together.Member]:
-    """Those whose figures count: read, and not lost."""
+    """Those which were read."""
     return [
         member
         for member in members
         if member.state.instance_stats is not None
         and member.state.status is not None
-        and member.state.connection not in LOST
     ]
 
 

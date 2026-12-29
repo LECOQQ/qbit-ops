@@ -7,7 +7,7 @@ from math import floor
 
 from qbit_core.features.peers import ConnectedPeer, PeerTraffic
 from qbit_ops.tui.canvas import together
-from qbit_ops.tui.canvas.chrome import LOST, Hint
+from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.pages.overview_data import FOUND_BY, rate_words
@@ -50,14 +50,6 @@ class PeersWindow(Window):
                 return country.connected
         return ()
 
-    def _lacking(self) -> bool:
-        """Whether the peers of one of the instances on screen are missing
-        from the list."""
-        return together.shown(self.stage) and any(
-            member.state.peer_traffic is None or member.state.connection in LOST
-            for member in together.members(self.stage)
-        )
-
     def _unread(self) -> bool:
         return self._traffic() is None and any(
             member.state.peers_unread for member in together.members(self.stage)
@@ -88,8 +80,6 @@ class PeersWindow(Window):
             said = "No peer connected"
             if self._unread():
                 said = "Peers could not be read"
-            elif self._lacking():
-                said = "Not all instances were read"
             frame.write_centred(x, y + 2, width, said, frame.palette.faint)
             end = y + 4
         return self.buttons(
@@ -107,10 +97,9 @@ class PeersWindow(Window):
         palette = frame.palette
         left, right = x + 4, x + width - 4
         has_end = left + 53
-        said = f"{counted(len(peers))} connected"
-        if self._lacking():
-            said += ", not all instances read"
-        frame.write_centred(x, y + 1, width, said, palette.faint)
+        frame.write_centred(
+            x, y + 1, width, f"{counted(len(peers))} connected", palette.faint
+        )
         for column, title in (
             (left, "Client"),
             (left + 15, "Torrent"),

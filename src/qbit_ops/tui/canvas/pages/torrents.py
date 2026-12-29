@@ -198,8 +198,10 @@ class TorrentsPage(Page):
         self._sized: tuple[str, ...] = ()
         self._library: dict[str, TorrentSnapshot] = {}
         self._owners: dict[str, together.Member] = {}
-        self._listed_of: tuple[int, ...] = ()
-        self._selected_of: tuple[tuple[int, ...], ...] | None = None
+        #: The connections the list comes from, and those the selection was
+        #: made on, by the name of their instance.
+        self._listed_of: dict[str, int] = {}
+        self._selected_of: dict[str, tuple[int, int | None]] = {}
         #: The detail of the torrent under the cursor is on the right.
         self.opened = False
         self._detail: Detail | None = None
@@ -380,16 +382,33 @@ class TorrentsPage(Page):
 
     def _keep_to_one_instance(self, listed: bool) -> None:
         """A selection never follows to another instance, not even one
-        that holds the same torrents."""
-        generation = tuple(
-            member.controller.connection_generation for member in self._members
-        )
+        that holds the same torrents. An instance which falls silent takes
+        its own torrents out of it."""
+        generation = {
+            member.name: member.controller.connection_generation
+            for member in self._members
+        }
         if listed:
             self._listed_of = generation
-        if (generation, self._listed_of) != self._selected_of:
-            self._selected_of = (generation, self._listed_of)
+        stamps = {
+            name: (number, self._listed_of.get(name))
+            for name, number in generation.items()
+        }
+        before, self._selected_of = self._selected_of, stamps
+        # One instance alone is nameless: going to or from it changes all.
+        if ("" in before) != ("" in stamps) or any(
+            before[name] != stamps[name]
+            for name in before.keys() & stamps.keys()
+        ):
             self.selected.clear()
             self.opened, self._detail = False, None
+        elif quiet := before.keys() - stamps.keys():
+            self.selected.difference_update(
+                [k for k in self.selected if together.split(k)[0] in quiet]
+            )
+            detail = self._detail
+            if detail and together.split(detail.key)[0] in quiet:
+                self.opened, self._detail = False, None
 
     def _read_detail(self) -> None:
         """Ask what the list does not hold, for the torrent the cursor is
@@ -625,9 +644,6 @@ class TorrentsPage(Page):
             x = frame.write(3, y, f" {shown} ", palette.warning)
             if said.startswith("!"):
                 return
-        elif silent := together.answering(self._members):
-            # Their lines are the last they gave.
-            x = frame.write(3, y, f" ! {silent} ", palette.warning)
         shown = len(self._torrents)
         left_out = 0 < shown < len(self._library)
         if left_out and not self.selected and not narrow:
