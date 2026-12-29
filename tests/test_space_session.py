@@ -182,6 +182,9 @@ class _Handler(BaseHTTPRequestHandler):
             "app/webapiVersion": self.server.api_version,
             "app/defaultSavePath": _DEFAULT,
             "app/getFreeSpaceAtPath": "1000",
+            "torrents/trackers": json.dumps(
+                [{"url": "https://tracker.example/announce", "status": 2}]
+            ),
             "transfer/info": '{"dl_info_speed": 0, "up_info_speed": 0}',
             "torrents/info": json.dumps(
                 [{"hash": key, **row} for key, row in torrents.items()]
@@ -399,6 +402,29 @@ def test_a_login_that_fails_on_renewal_is_the_last_one_tried(
     listed = (_DEFAULT, *_USED) if expiring == "/b" else _USED
     assert _disks(payload) == [(path, read.get(path)) for path in listed]
     assert server.logins == 2
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["trackers", "status"],
+        ["trackers", "list"],
+        ["explain", "tracker", "--tracker", "tracker.example"],
+    ],
+    ids=" ".join,
+)
+def test_a_login_that_fails_on_renewal_stops_the_tracker_lookups(
+    server: _Server, argv: list[str]
+) -> None:
+    """Each torrent left would cost another login."""
+    server.api_version = "2.11.3"
+    server.expiring = {"torrents/trackers"}
+    server.renewal = _ANSWERS["500"]
+
+    CliRunner().invoke(app, [*argv, "--format", "json"])
+
+    # The library asks a lookup twice: two logins, those of the first one.
+    assert (server.logins, server.rebuffed) == (3, ["torrents/trackers"])
 
 
 @pytest.mark.parametrize(
