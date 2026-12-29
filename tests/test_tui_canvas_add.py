@@ -1009,20 +1009,21 @@ def test_a_reading_given_up_stops_at_the_next_file(
     wait(shell, 1)
     assert "Reading…" in _noted(shell)
     work, _ = later.started()
-    asked, read, real = len(client.calls), [], Path.read_bytes
+    asked, read, real = len(client.calls), [], Path.open
 
-    def give_up_while_reading(path: Path) -> bytes:
-        read.append(path.name)
-        if given_up == "escape":
-            _press(shell, "escape")
-        elif given_up == "leaving":
-            leaving.append(True)
-        else:
-            _press(shell, "backspace")
-            shell.advance(shell.stage.now + 0.05)
-        return real(path)
+    def give_up_while_reading(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path.suffix == ".torrent":
+            read.append(path.name)
+            if given_up == "escape":
+                _press(shell, "escape")
+            elif given_up == "leaving":
+                leaving.append(True)
+            else:
+                _press(shell, "backspace")
+                shell.advance(shell.stage.now + 0.05)
+        return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_bytes", give_up_while_reading)
+    monkeypatch.setattr(Path, "open", give_up_while_reading)
 
     assert work() is None
     assert read == ["a.torrent"]
