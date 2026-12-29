@@ -1449,6 +1449,44 @@ def test_what_is_not_a_backup_is_a_warning_with_nothing_to_send(
     assert "enter" not in _last(both.shell)
 
 
+@pytest.mark.parametrize(
+    "failing",
+    [OSError(5, "Input/output error"), FileNotFoundError(2, "gone")],
+    ids=["cut while read", "gone since it was seen"],
+)
+def test_a_read_that_fails_keeps_its_retry(
+    home_folder: Path, monkeypatch: pytest.MonkeyPatch, failing: OSError
+) -> None:
+    path = _backup_file(home_folder)
+    read = Path.read_text
+    failed: list[Path] = []
+
+    def fails_once(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == path and not failed:
+            failed.append(self)
+            raise failing
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fails_once)
+    both = _Instances()
+    _categorised(both.clients["attic"])
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(path))
+    wait(both.shell, 0.1)
+
+    assert failed == [path]
+    assert "The file cannot be read." in screen(both.shell)
+    assert "not a qbit-ops backup" not in screen(both.shell)
+    assert "enter Try Again" in _last(both.shell)
+
+    both.shell.press_key("enter")
+    wait(both.shell, 0.1)
+
+    assert _value(both.shell, "Tags Added") == "1"
+    assert _writes(both.clients["attic"]) == []
+
+
 @pytest.mark.parametrize("typed", ["~/absent.json", "~/folder"])
 def test_a_path_that_names_no_file_reads_nothing(
     home_folder: Path, typed: str
