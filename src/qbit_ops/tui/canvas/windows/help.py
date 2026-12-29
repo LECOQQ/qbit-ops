@@ -56,7 +56,8 @@ class HelpWindow(Window):
         left, half = x + 5, (width - 10 - _GUTTER) // 2
         right = left + half + _GUTTER
         lists = [EVERYWHERE, *(page.keys for page in self._pages)]
-        # Short, the blank rows and the button go: the footer says "Done".
+        # Short, the blank rows and the repository go, and the version
+        # stands under the shorter column.
         short = narrow.short(frame.height)
         if short:
             lists = [tuple(filter(None, keys)) for keys in lists]
@@ -68,12 +69,14 @@ class HelpWindow(Window):
         self._draw_keys(frame, left, first, half, lists[1 + self._shown])
         self._draw_keys(frame, right, first, half, lists[0])
         bottom = first + max(map(len, lists)) + (0 if short else 1)
-        version = bottom if short else bottom + 1
-        end = frame.write(left, version, "qbit-ops ", palette.faint)
-        end = frame.write(end, version, __version__, palette.faint)
-        frame.write(end + 3, version, REPOSITORY, palette.faint)
+        version, column = bottom + 1, left
         if short:
-            return version + 1
+            version, column = first + len(lists[0]), right
+        end = frame.write(column, version, "qbit-ops ", palette.faint)
+        end = frame.write(end, version, __version__, palette.faint)
+        if short:
+            return max(bottom, version + 1)
+        frame.write(end + 3, version, REPOSITORY, palette.faint)
         return self.buttons(
             frame, x + 2, bottom, width - 4, ("Done", self.stage.close)
         )

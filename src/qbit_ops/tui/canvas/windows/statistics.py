@@ -59,8 +59,6 @@ class StatisticsWindow(Window):
             frame.write_centred(x, top, width, said, frame.palette.faint)
             top += 2
         end = self._draw_groups(frame, x + 2, top, width - 4, snapshots)
-        if narrow.short(frame.height):  # the footer says "Done"
-            return end
         return self.buttons(
             frame, x + 2, end, width - 4, ("Done", self.stage.close)
         )
