@@ -7,6 +7,7 @@ from functools import partial
 from typing import NamedTuple
 
 from qbit_ops.tui.canvas.chrome import Hint, Zone
+from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import Window, draw_box, highlight
@@ -96,11 +97,12 @@ class Menu(Window):
             highlight(frame, x + 1, line, width - 2)
         ink = palette.error if entry.danger else palette.text
         if entry.off:
-            ink = palette.faint
+            ink = mix(palette.faint, palette.background, 0.45)
         end = frame.write(x + 3, line, entry.label, ink, bold=here)
         key_end = x + width - 3
         key = "enter" if entry.key == "enter" else entry.key
-        start = frame.write_right(key_end, line, key, palette.faint)
+        key_ink = ink if here or entry.off else palette.faint
+        start = frame.write_right(key_end, line, key, key_ink)
         if entry.off:
             why = clipped(entry.off, start - end - 4)
             frame.write_right(start - 2, line, why, palette.faint)

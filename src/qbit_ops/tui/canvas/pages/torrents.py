@@ -479,7 +479,7 @@ class TorrentsPage(Page):
                 frame, columns, y, torrent, here, words, narrow=narrow
             )
             if torrent.hash in self.selected:
-                frame.write(1, y, "●", frame.palette.text, bold=True)
+                frame.write(1, y, "●", frame.palette.text)
             zones.append(
                 Zone(
                     0,
@@ -520,11 +520,12 @@ class TorrentsPage(Page):
             x = frame.write(3, y, f" {shown} ", palette.warning)
             if said.startswith("!"):
                 return
-        filtered = (self._text or self._view) and self._torrents
-        if filtered and not self.selected and not narrow:
+        shown = len(self._torrents)
+        left_out = 0 < shown < len(self._library)
+        if left_out and not self.selected and not narrow:
             x = frame.write(x, y, " ctrl a ", palette.text, bold=True)
-            said = f"Select These {counted(len(self._torrents))} "
-            frame.write(x, y, said, palette.faint)
+            these = f"These {counted(shown)}" if shown > 1 else "It"
+            frame.write(x, y, f"Select {these} ", palette.faint)
 
     def _draw_selection(self, frame: Frame, y: int) -> None:
         """What an action would touch, shown or not."""
