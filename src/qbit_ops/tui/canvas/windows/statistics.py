@@ -11,6 +11,8 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted, days, ratio
 from qbit_ops.tui.canvas.frame import Frame
+from qbit_ops.tui.canvas.queue import QueueReads, queue_said
+from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import (
     Balance,
     Row,
@@ -26,6 +28,13 @@ _CATEGORIES_SHOWN = 5
 
 class StatisticsWindow(Window):
     width = 92
+
+    def __init__(self, stage: Stage) -> None:
+        super().__init__(stage)
+        self._queue = QueueReads(self)
+
+    def advance(self) -> None:
+        self._queue.ask(self.stage.controller)
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.title(frame, x, y, width, "Statistics")
@@ -68,7 +77,9 @@ class StatisticsWindow(Window):
                     _instance_rows(frame, instance),
                 )
             )
-            right.append(("Instance Settings", _setup_rows(frame, instance)))
+            queued = queue_said(self.stage.state, "unknown")
+            rows = _setup_rows(frame, instance, queued)
+            right.append(("Instance Settings", rows))
         load = self.stage.state.load
         if load is not None and (rows := _load_rows(load)):
             left.append(("Load", rows))
@@ -127,7 +138,9 @@ def _instance_rows(frame: Frame, instance: InstanceStats) -> list[Row]:
     ]
 
 
-def _setup_rows(frame: Frame, instance: InstanceStats) -> list[Row]:
+def _setup_rows(
+    frame: Frame, instance: InstanceStats, queued: str
+) -> list[Row]:
     """The limits and the queue of the instance, as it last told them."""
     limited = instance.alternative_limits_enabled
     ink = frame.palette.warning if limited else None
@@ -135,7 +148,7 @@ def _setup_rows(frame: Frame, instance: InstanceStats) -> list[Row]:
         Value("Alternative Limits", "On" if limited else "Off", ink),
         Value("Upload Limit", _limit(instance.upload_rate_limit)),
         Value("Download Limit", _limit(instance.download_rate_limit)),
-        Value("Queueing", "On" if instance.queueing_enabled else "Off"),
+        Value("Queueing", queued),
     ]
 
 

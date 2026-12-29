@@ -408,6 +408,7 @@ async def test_only_reading_calls_reach_the_instance() -> None:
         "app_default_save_path",
         "app_get_free_space_at_path",
         "transfer_info",
+        "app_preferences",
     }
 
 
