@@ -6,7 +6,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import partial
+from typing import NamedTuple
 
+from qbit_core.features.status import InstanceStats
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_ops.connecting import current_connection
 from qbit_ops.tui.canvas.chrome import LOST, Hint, Zone, health
@@ -235,6 +237,32 @@ class InstanceMenu(_Listing):
             self._show(under)
 
 
+class _Said(NamedTuple):
+    """What the last change asked of a row came to, and what its instance
+    showed then."""
+
+    name: str
+    text: str
+    #: The mode read back, `None` when the text says why nothing was.
+    mode: bool | None
+    connection: ConnectionState
+    reading: InstanceStats | None
+
+    def holds(self, state: TuiState) -> bool:
+        """Whether the instance still is as the text says."""
+        if state.connection is not self.connection:
+            return False
+        now = state.instance_stats
+        # Only a later reading tells another mode: the one on screen when
+        # this was said predates the change.
+        return (
+            self.mode is None
+            or now is None
+            or now is self.reading
+            or now.alternative_limits_enabled == self.mode
+        )
+
+
 class InstancesWindow(_Listing):
     """Which instance to show, what each one says of itself, and how it is
     reached."""
@@ -243,9 +271,7 @@ class InstancesWindow(_Listing):
 
     def __init__(self, stage: Stage) -> None:
         super().__init__(stage)
-        #: What the last change asked here came to: the instance, the
-        #: words, and whether it went well.
-        self._said: tuple[str, str, bool] | None = None
+        self._said: _Said | None = None
         self._queue = QueueReads(self)
 
     def advance(self) -> None:
@@ -350,9 +376,17 @@ class InstancesWindow(_Listing):
             settings,
             _settings(state),
         )
-        if self._said is not None and self._said[0] == each.name:
-            _, said, good = self._said
-            ink = frame.palette.ok if good else frame.palette.error
+        told = self._said
+        if told is not None and told.name == each.name:
+            if not told.holds(state):
+                told = self._said = None
+        else:
+            told = None
+        if told is not None:
+            said = told.text
+            ink = frame.palette.error
+            if told.mode is not None:
+                ink = frame.palette.ok
         elif state.connection is ConnectionState.RECONNECTING:
             said = "Check that qBittorrent is running there, or edit its "
             ink, said = frame.palette.soft, f"{said}address."
@@ -427,11 +461,11 @@ class InstancesWindow(_Listing):
         stage = self.stage
         self._said = None
 
-        def say(text: str, good: bool) -> None:
+        def say(text: str, mode: bool | None) -> None:
             if stage.window is self:
-                self._said = (row.name, text, good)
+                self._say(row.name, controller.state, text, mode)
             else:
-                (stage.tell if good else stage.warn)(text)
+                (stage.warn if mode is None else stage.tell)(text)
 
         switch_limits(
             stage,
@@ -448,9 +482,16 @@ class InstancesWindow(_Listing):
         row, controller = chosen
         why = unreachable(controller.state, row.name)
         if why is not None:
-            self._said = (row.name, why, False)
+            self._say(row.name, controller.state, why, None)
             return
         self.stage.show(window(self.stage, controller, row.name))
+
+    def _say(
+        self, name: str, state: TuiState, text: str, mode: bool | None
+    ) -> None:
+        self._said = _Said(
+            name, text, mode, state.connection, state.instance_stats
+        )
 
     def _confirm(self, under: str) -> None:
         if under == _ENTRY:
