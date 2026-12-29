@@ -59,6 +59,18 @@ def test_every_file_the_recipe_names_exists() -> None:
     assert not absent, f"`make test-tui` names no such file: {sorted(absent)}"
 
 
+def test_every_path_of_the_test_tui_recipe_is_a_file() -> None:
+    # Two names run together still match the pattern of one each.
+    text = MAKEFILE.read_text(encoding="utf-8")
+    match = RECIPE_LINE.search(text)
+    assert match
+    named = [word for word in match.group(0).split() if "tests/" in word]
+
+    root = TESTS_DIR.parent
+    assert named
+    assert [each for each in named if not (root / each).is_file()] == []
+
+
 def test_every_tui_marked_file_is_covered_by_make_test_tui() -> None:
     marked = _files_marked_tui()
     recipe = _files_in_test_tui_recipe()
