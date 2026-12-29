@@ -668,7 +668,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
         unrecorded: list[str] = []
         sent: dict[str, BulkTorrentActionPlan] = {}
         short = False
-        # The entries `u` puts back together, and what the last one did.
+        # Every entry `u` puts back together, and what the last one did.
         entries: set[str] = set()
         action = ""
         for reply in outcome.replies:
@@ -676,9 +676,12 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
             said, whole, plans = _replied(reply)
             short = short or not whole
             lines.extend(Said(f"On {name}: {line}", not whole) for line in said)
-            entry = reply.outcome.recorded if reply.outcome else None
-            if entry is not None and not cannot_undo(entry):
-                entries.add(entry.path.name)
+            kept = reply.outcome.entries if reply.outcome else ()
+            undoable = [
+                one.path.name for one in kept if not cannot_undo(one)
+            ]
+            entries.update(undoable)
+            if undoable and plans:
                 action = plans[-1].action
             journal = reply.part.member.controller.journal_failure
             if journal and reply.outcome is not None:

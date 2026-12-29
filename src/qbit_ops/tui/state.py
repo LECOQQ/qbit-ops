@@ -994,6 +994,9 @@ class ActionOutcome:
     unanswered: bool = False
     #: Once all was sent, the journal's entry of the last plan, if it kept one.
     recorded: JournalEntry | None = None
+    #: Every entry the journal kept of it, in the order sent, even when it
+    #: stopped short.
+    entries: tuple[JournalEntry, ...] = ()
 
 
 #: What a delete takes: the torrents alone, their files too, or even the
@@ -2560,16 +2563,20 @@ class TuiController:
             return ActionOutcome(fresh, differs=True)
         wanted = tuple(plan for plan in fresh.plans if plan.changes)
         entries: list[JournalEntry] = []
+        before = 0
         for number, plan in enumerate(wanted):
             try:
-                entries.clear()
+                before = len(entries)
                 if not self.apply_bulk_plan(
                     plan, should_proceed=proceed, recorded=entries.append
                 ):
                     if not number:
                         return None
                     return ActionOutcome(
-                        fresh, sent=wanted[:number], left=wanted[number:]
+                        fresh,
+                        sent=wanted[:number],
+                        left=wanted[number:],
+                        entries=tuple(entries),
                     )
             except Exception as error:
                 return ActionOutcome(
@@ -2578,9 +2585,12 @@ class TuiController:
                     left=wanted[number:],
                     error=error,
                     unanswered=went_unanswered(error),
+                    entries=tuple(entries),
                 )
-        last = entries[0] if entries else None
-        return ActionOutcome(fresh, sent=wanted, recorded=last)
+        last = entries[-1] if len(entries) > before else None
+        return ActionOutcome(
+            fresh, sent=wanted, recorded=last, entries=tuple(entries)
+        )
 
     def _delete_plan(
         self, torrent_hashes: Sequence[str], *, read: FreshTorrentRead

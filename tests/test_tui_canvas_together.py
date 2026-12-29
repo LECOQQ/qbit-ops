@@ -2183,6 +2183,119 @@ def test_instances_all_silent_before_an_estimate_say_unknown() -> None:
     assert _freed_said(both) == [("unknown", "home")]
 
 
+#: The tags writes, in the order the instances received them.
+type _Writes = list[tuple[str, str]]
+
+
+def _tagging(client: FakeQbitClient, name: str, writes: _Writes) -> None:
+    """Tags written to `client` are seen by the next reading."""
+    for kind in ("add", "remove"):
+        call = getattr(client, f"torrents_{kind}_tags")
+
+        def tagging(
+            torrent_hashes: list[str],
+            tags: list[str],
+            call: Any = call,
+            kind: str = kind,
+        ) -> None:
+            call(torrent_hashes=torrent_hashes, tags=tags)
+            writes.append((name, kind))
+            for each in client.torrents:
+                held = {
+                    tag.strip() for tag in each["tags"].split(",") if tag
+                }
+                held = held | set(tags) if kind == "add" else held - set(tags)
+                each["tags"] = ", ".join(sorted(held))
+
+        setattr(client, f"torrents_{kind}_tags", tagging)
+
+
+def _retagging(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[_Together, _Writes]:
+    """The torrent of two instances, tagged "old", with "new" to give it."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    both = _Together(
+        **{
+            name: library_client(
+                torrents=[torrent(1, tags="old")], tags=["new", "old"]
+            )
+            for name in ("home", "attic")
+        }
+    )
+    writes: _Writes = []
+    for port, (name, client) in enumerate(both.clients.items(), 1):
+        client.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
+        _tagging(client, name, writes)
+    return both, writes
+
+
+def _retagged(both: _Together) -> None:
+    """One confirmation which takes "old" off and puts "new" on."""
+    both.press("2", "ctrl+a", "a", "t")
+    wait(both.shell, 0.5)
+    both.press("space", "down", "space")
+    _read_through(both)
+    _confirmed(both)
+
+
+def _tags_held(both: _Together) -> dict[str, str]:
+    return {
+        name: client.torrents[0]["tags"]
+        for name, client in both.clients.items()
+    }
+
+
+def test_u_puts_back_every_plan_of_a_confirmation_last_sent_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both, writes = _retagging(monkeypatch, tmp_path)
+    _retagged(both)
+    assert _tags_held(both) == {"home": "new", "attic": "new"}
+    both.press("escape")
+    del writes[:]
+
+    said = _asked_to_undo(both)
+    # Each of the two changes is named, for each instance.
+    assert said.count("On home: ") == said.count("On attic: ") == 2
+    _confirmed(both)
+
+    assert _tags_held(both) == {"home": "old", "attic": "old"}
+    # A confirmation adds before it removes, on "home" before "attic".
+    assert writes == [
+        ("attic", "add"),
+        ("attic", "remove"),
+        ("home", "add"),
+        ("home", "remove"),
+    ]
+    assert both.shell.stage.window is None
+
+
+def _unanswered(*args: Any, **kwargs: Any) -> None:
+    raise APIConnectionError("gone")
+
+
+@pytest.mark.parametrize("failure", [_refuse, _unanswered])
+def test_u_puts_back_what_went_before_a_confirmation_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: Any
+) -> None:
+    both, _ = _retagging(monkeypatch, tmp_path)
+    attic = both.clients["attic"]
+    remove = attic.torrents_remove_tags
+    attic.torrents_remove_tags = failure  # type: ignore[method-assign]
+    _retagged(both)
+    assert _tags_held(both) == {"home": "new", "attic": "new, old"}
+    attic.torrents_remove_tags = remove  # type: ignore[method-assign]
+    both.press("escape", "escape")
+    assert both.shell.stage.window is None
+
+    _asked_to_undo(both)
+    _confirmed(both)
+
+    assert _tags_held(both) == {"home": "old", "attic": "old"}
+    assert both.shell.stage.window is None
+
+
 @pytest.mark.parametrize("carried_out", [False, True])
 def test_an_undo_tried_again_ends_once_everything_is_back(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, carried_out: bool

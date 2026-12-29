@@ -96,7 +96,8 @@ def undo_together(stage: Stage, chosen: str = "") -> None:
         )
         newest = chosen or max(answered, default="")
         lot = stage.lots.get(newest, frozenset((newest,)))
-        parts = [part for name, part in found.items() if name in lot]
+        # A file is named after its time: the last sent is put back first.
+        parts = [found[name] for name in sorted(lot & set(found), reverse=True)]
         if not parts:
             stage.warn("No change to undo.")
             return
@@ -318,9 +319,9 @@ class GroupedUndoWindow(UndoWindow):
         stage: Stage,
         parts: Sequence[tuple[together.Member, JournalEntry]],
     ) -> None:
-        names = " and ".join(
-            clipped(spelled(member.name), 30) for member, _ in parts
-        )
+        # Each instance once, in the order it was first sent to.
+        sent_to = dict.fromkeys(member.name for member, _ in reversed(parts))
+        names = " and ".join(clipped(spelled(name), 30) for name in sent_to)
         super().__init__(stage, parts[0][1], f"On {names}")
         self._parts = tuple(parts)
         #: What each part would put back, or why none, once read.
