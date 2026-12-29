@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -1323,6 +1324,26 @@ def test_an_old_list_keeps_its_figure_once_another_stops_the_reads() -> None:
     estimate = _lent(client, kept, 240.0)
 
     assert estimate.freed == {A: None, B: None, C: 1000, d: 1000}
+
+
+@pytest.mark.parametrize(
+    "estimate",
+    [shared_files.estimate_freed_bytes, lambda client: _lent(client, {})],
+    ids=["listed", "lent"],
+)
+def test_past_the_read_limit_the_lowest_hashes_are_read(
+    estimate: Callable[[FakeQbitClient], shared_files.FreedEstimate],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(shared_files, "MAX_FILE_LIST_READS", 2)
+    client = _client(
+        [_loose(C, "/two"), _loose(B), _loose(A), _loose("d" * 40, "/two")]
+    )
+    client.files_by_hash.update({A: ["a"], B: ["b"], C: ["c"]})
+
+    freed = estimate(client).freed
+
+    assert (freed[A], freed[B], freed[C]) == (1000, 1000, None)
 
 
 def test_file_lists_read_together_are_not_all_asked_again_at_once() -> None:
