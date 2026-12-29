@@ -705,6 +705,7 @@ def _inks(shell: Shell, row: int) -> list[object]:
         ("2", "enter", ","),
         ("3", ","),
         ("4", ","),
+        ("5", ","),
         ("down", "enter"),
     ],
     ids=" ".join,
