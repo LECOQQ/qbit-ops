@@ -37,7 +37,18 @@ from qbit_ops.tui.canvas.listing import (
     draw_views,
     fade_end,
 )
-from qbit_ops.tui.canvas.pages.torrent_details import Detail, draw_detail
+from qbit_ops.tui.canvas.narrow import (
+    TorrentColumns,
+    small,
+    torrent_columns,
+    torrent_rows,
+)
+from qbit_ops.tui.canvas.pages import torrents_small
+from qbit_ops.tui.canvas.pages.torrent_details import (
+    Detail,
+    draw_detail,
+    draw_small_detail,
+)
 from qbit_ops.tui.canvas.pages.torrents_data import (
     ORDERS,
     TOGETHER_ORDERS,
@@ -597,23 +608,42 @@ class TorrentsPage(Page):
     def draw(self, frame: Frame) -> list[Zone]:
         if not any(self._statuses):
             return []
-        columns, listing = _Columns.of(frame.width), self._listing
-        # Beside the names, where the menu of actions opens.
-        self._menu_left = columns.name + 6
-        listing.fit(frame.height - 14)
+        listing = self._listing
+        tiny = small(frame.width, frame.height)
+        rows, rule = torrent_rows(frame.height, tiny=tiny)
+        listing.fit(rows)
         current = listing.current
         # The detail takes the right of the page, the list what is left.
         large = frame.width
         if self.opened and current is not None:
-            large -= 44 + min(24, (frame.width - 120) // 4)
+            large -= 44 + (0 if tiny else min(24, (frame.width - 120) // 4))
         narrow = large < frame.width
+        columns: _Columns | TorrentColumns = _Columns.of(frame.width)
+        if tiny:
+            columns = torrent_columns(large, self._instance_cells())
+        # Beside the names, where the menu of actions opens.
+        self._menu_left = columns.name + 6
         views = [
             View(title, count, alarms=title == "Needs you")
             for title, count in zip(VIEWS, self._counts, strict=True)
         ]
-        zones = draw_views(frame, 2, views, self._view, self._show_view)
+        zones = draw_views(
+            frame,
+            2,
+            views,
+            self._view,
+            self._show_view,
+            gap=2 if frame.width < 90 else 3,
+        )
         zones += self._draw_search(frame)
-        zones += self._draw_titles(frame, columns, narrow)
+        if isinstance(columns, TorrentColumns):
+            zones += self._press_titles(
+                torrents_small.draw_titles(
+                    frame, columns, self.order.field, self.reverse, large
+                )
+            )
+        else:
+            zones += self._draw_titles(frame, columns, narrow)
         words = self.stage.state.search.casefold().split()
         changed, glow = self._flash()
         for y, line in enumerate(listing.shown, start=_TOP):
@@ -638,11 +668,11 @@ class TorrentsPage(Page):
                 )
             )
         fade_end(frame, listing, _TOP, large)
-        draw_position(frame, listing, frame.height - 8, large)
-        self._draw_left_out(frame, frame.height - 8, narrow)
-        y = frame.height - 7
+        draw_position(frame, listing, rule, large)
+        self._draw_left_out(frame, rule, narrow)
+        y = rule + 1
         if self.selected:
-            self._draw_selection(frame, y)
+            self._draw_selection(frame, y, brief=tiny and narrow)
             y += 1
         if current is None:
             self._draw_nothing(frame)
@@ -654,10 +684,16 @@ class TorrentsPage(Page):
             if detail is None or detail.key != current:
                 detail = Detail(current)
             trail = self._trail(current)
-            draw_detail(
-                frame, large + 1, torrent, detail, trail, self.stage.now
-            )
+            draw = draw_small_detail if tiny else draw_detail
+            draw(frame, large + 1, torrent, detail, trail, self.stage.now)
         return zones + self._draw_suggestions(frame)
+
+    def _instance_cells(self) -> int:
+        """The column of the instances of the small list, 0 for one alone."""
+        if not self._grouped:
+            return 0
+        names = (width_of(spelled(one.name)) for one in self._members)
+        return max(8, min(9, max(names, default=0)))
 
     def _draw_left_out(self, frame: Frame, y: int, narrow: bool) -> None:
         """What the search does not do, else what to do with what it
@@ -675,11 +711,14 @@ class TorrentsPage(Page):
             these = f"These {counted(shown)}" if shown > 1 else "It"
             frame.write(x, y, f"Select {these} ", palette.faint)
 
-    def _draw_selection(self, frame: Frame, y: int) -> None:
-        """What an action would touch, shown or not."""
+    def _draw_selection(self, frame: Frame, y: int, *, brief: bool) -> None:
+        """What an action would touch, shown or not. `brief` says the count
+        alone, a panel taking the rest of the line."""
         palette = frame.palette
         said = f"{counted(len(self.selected))} selected"
         x = frame.write(2, y, said, palette.text, bold=True)
+        if brief:
+            return
         hidden = sum(key not in self._torrents for key in self.selected)
         if hidden:
             said = f"({counted(hidden)} not shown)"
@@ -773,6 +812,12 @@ class TorrentsPage(Page):
                 )
         return zones
 
+    def _press_titles(self, found: list[tuple[int, int, str]]) -> list[Zone]:
+        return [
+            Zone(x, 4, end, 5, lambda field=field: self._press_title(field))
+            for x, end, field in found
+        ]
+
     def _press_title(self, field: str) -> None:
         """Pressing the title of the order in force turns it around."""
         order = next(one for one in self.orders if one.field == field)
@@ -781,7 +826,7 @@ class TorrentsPage(Page):
     def _draw_torrent(
         self,
         frame: Frame,
-        columns: _Columns,
+        columns: _Columns | TorrentColumns,
         y: int,
         key: str,
         here: bool,
@@ -805,6 +850,18 @@ class TorrentsPage(Page):
                 start = 3 + width_of(name[:at])
                 found = name[at : at + len(word)]
                 frame.write(start, y, found, palette.text, bold=True)
+        if isinstance(columns, TorrentColumns):
+            torrents_small.draw_cells(
+                frame,
+                y,
+                columns,
+                torrent,
+                state,
+                here=here,
+                order=self.order.field,
+                owner=spelled(self._owners[key].name),
+            )
+            return
         size = format_bytes(torrent.size) if torrent.size > 0 else "unknown"
         figure(
             frame,
@@ -909,6 +966,27 @@ class TorrentsPage(Page):
         palette, state = frame.palette, condition(torrent, reading)
         narrow = large < frame.width
         room = large - 4 if narrow else frame.width * 3 // 5
+        added = since(torrent.added_at, datetime.now().astimezone())
+        hosts = reading and reading.hosts.get(torrent.hash)
+        where = self._owners[key].name
+        facts = [
+            ", ".join(map(spelled, hosts or ())),
+            spelled(torrent.save_path or ""),
+            f"added {added}" if torrent.added_at else "",
+            f"on {spelled(where)}" if where else "",
+            *map(spelled, sorted(torrent.tags)),
+        ]
+        if small(frame.width, frame.height):
+            torrents_small.draw_about(
+                frame,
+                y,
+                large,
+                torrent,
+                state,
+                [*filter(None, facts)],
+                bold=not self.selected,
+            )
+            return
         frame.write(
             2,
             y,
@@ -921,16 +999,6 @@ class TorrentsPage(Page):
         frame.write(2, y + 1, clipped(state.why, room), ink)
         if narrow:
             return
-        added = since(torrent.added_at, datetime.now().astimezone())
-        hosts = reading and reading.hosts.get(torrent.hash)
-        where = self._owners[key].name
-        facts = [
-            ", ".join(map(spelled, hosts or ())),
-            spelled(torrent.save_path or ""),
-            f"added {added}" if torrent.added_at else "",
-            f"on {spelled(where)}" if where else "",
-            *map(spelled, sorted(torrent.tags)),
-        ]
         said = clipped("   ".join(filter(None, facts)), room)
         frame.write(2, y + 2, said, palette.faint)
         trail = self._trail(key)
@@ -950,19 +1018,26 @@ class TorrentsPage(Page):
 
     # -- search ----------------------------------------------------------------
 
+    def _search_place(self, frame: Frame) -> tuple[int, int, int]:
+        """Where the search stands: beside the views, or in a small window
+        on a line of its own."""
+        if small(frame.width, frame.height):
+            return 2, 3, frame.width - 4
+        return frame.width - 2 - _SEARCH_WIDTH, 2, _SEARCH_WIDTH
+
     def _draw_search(self, frame: Frame) -> list[Zone]:
         palette, text = frame.palette, self._text
-        x, y = frame.width - 2 - _SEARCH_WIDTH, 2
+        x, y, width = self._search_place(frame)
         active = self.typing or bool(text)
         frame.paint(
             x,
             y,
-            _SEARCH_WIDTH,
+            width,
             palette.cursor if self.typing else palette.panel,
         )
         ink = palette.text if active else palette.faint
         frame.write(x + 1, y, "/", ink, bold=active)
-        zones = [Zone(x, y, x + _SEARCH_WIDTH, y + 1, self._start_typing)]
+        zones = [Zone(x, y, x + width, y + 1, self._start_typing)]
         if not active:
             end = frame.write(x + 3, y, "Search", palette.faint)
             for key, name, press in (
@@ -975,7 +1050,7 @@ class TorrentsPage(Page):
                 zones.append(Zone(start, y, end, y + 1, press))
             return zones
         found = counted(len(self._listing.keys))
-        room = _SEARCH_WIDTH - 6 - width_of(found)
+        room = width - 6 - width_of(found)
         end = x + 3
         # A filter stands apart from a word: its key is told more quietly.
         for part in re.split("( +)", tail_of(typed(text), room)):
@@ -986,7 +1061,7 @@ class TorrentsPage(Page):
         if self.typing:
             frame.write(end, y, "▏")
         ink = palette.soft if self.typing else palette.faint
-        frame.write_right(x + _SEARCH_WIDTH - 1, y, found, ink)
+        frame.write_right(x + width - 1, y, found, ink)
         return zones
 
     def _draw_suggestions(self, frame: Frame) -> list[Zone]:
@@ -994,21 +1069,22 @@ class TorrentsPage(Page):
         if not found:
             return []
         palette = frame.palette
-        x, y = frame.width - 2 - _SEARCH_WIDTH, 3
-        draw_box(frame, x, y, _SEARCH_WIDTH, len(found), palette.border)
+        x, y, width = self._search_place(frame)
+        y, width = y + 1, min(width, 44)
+        draw_box(frame, x, y, width, len(found), palette.border)
         zones = []
         for number, one in enumerate(found):
             row, here = y + 1 + number, number == 0
             if here:
-                highlight(frame, x + 1, row, _SEARCH_WIDTH - 2)
+                highlight(frame, x + 1, row, width - 2)
             ink = palette.text if here else palette.soft
-            said = clipped(spelled(one.shown), _SEARCH_WIDTH // 2)
+            said = clipped(spelled(one.shown), width // 2)
             frame.write(x + 3, row, said, ink, bold=here)
             ink = palette.soft if here else palette.faint
-            note = clipped(spelled(one.note), _SEARCH_WIDTH // 2 - 6)
-            frame.write_right(x + _SEARCH_WIDTH - 3, row, note, ink)
+            note = clipped(spelled(one.note), width // 2 - 6)
+            frame.write_right(x + width - 3, row, note, ink)
             press = partial(self._complete, one)
-            zones.append(Zone(x, row, x + _SEARCH_WIDTH, row + 1, press))
+            zones.append(Zone(x, row, x + width, row + 1, press))
         return zones
 
     def _complete(self, suggestion: Suggestion) -> None:

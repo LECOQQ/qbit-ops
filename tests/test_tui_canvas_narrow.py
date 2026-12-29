@@ -31,6 +31,7 @@ from tests.test_tui_canvas_history import (
 )
 from tests.test_tui_canvas_history import _shell as _history_shell
 from tests.test_tui_canvas_space import _client, _held, _picture, _space
+from tests.test_tui_canvas_together import _Together
 from tests.test_tui_canvas_trackers import (
     _WORKING,
     ALPHA,
@@ -107,11 +108,12 @@ def test_nothing_is_tightened_from_the_full_size_up(
     "opened",
     [
         lambda: shell_on(library_client()),
+        lambda: _torrents(),
         lambda: _trackers(),
         lambda: _space_shell(),
         lambda: _history(),
     ],
-    ids=["1", "3", "4", "5"],
+    ids=["1", "2", "3", "4", "5"],
 )
 def test_a_ready_page_is_drawn_below_the_full_size(
     opened: Callable[[], Shell], size: tuple[int, int]
@@ -148,8 +150,9 @@ def test_below_the_smallest_size_only_the_size_needed_is_said(
 
 @pytest.mark.parametrize("way", [("shift+left",) * 2, ("2",)])
 def test_a_page_not_ready_says_its_size_and_the_tabs_still_turn(
-    way: tuple[str, ...],
+    way: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(narrow, "READY", narrow.READY - {"Torrents"})
     shell = _space_shell()
     for key in way:
         shell.press_key(key)
@@ -1072,3 +1075,200 @@ def test_a_small_overview_with_nothing_left_to_choose_takes_its_keys() -> None:
         shell.press_key(key)
         assert screen(shell, 80, 24)
     assert not shell.finished
+
+
+def _library() -> FakeQbitClient:
+    """Thirty torrents seeding in one category, one of them arriving."""
+    seeding = [
+        torrent(n, state="uploading", category="linux", size=n * 10**9)
+        for n in range(2, 31)
+    ]
+    arriving = torrent(1, state="downloading", progress=0.5, dlspeed=1_000_000)
+    return library_client(torrents=[arriving, *seeding])
+
+
+def _torrents(
+    size: tuple[int, int] = (80, 24), client: FakeQbitClient | None = None
+) -> Shell:
+    shell = shell_on(client or _library())
+    shell.press_key("2")
+    screen(shell, *size)
+    wait(shell, 2)
+    screen(shell, *size)
+    return shell
+
+
+def _titles(said: str) -> list[str]:
+    """The words of the row of the titles of the columns."""
+    return said.split("\n")[4].split()
+
+
+@pytest.mark.parametrize(
+    ("size", "titles"),
+    [
+        ((80, 24), ["Name", "Size", "State", "↓", "Flow"]),
+        ((100, 30), ["Name", "Size", "State", "↓", "Flow", "Ratio", "Seeds"]),
+        (
+            (200, 30),
+            [
+                *("Name", "Size", "State", "↓", "Flow", "Ratio", "Seeds"),
+                "Category",
+            ],
+        ),
+    ],
+)
+def test_the_small_list_of_torrents_keeps_the_columns_that_fit(
+    size: tuple[int, int], titles: list[str]
+) -> None:
+    assert _titles(screen(_torrents(size), *size)) == titles
+
+
+@pytest.mark.parametrize(
+    ("size", "rows", "rule"),
+    [((80, 24), 13, 18), ((100, 30), 19, 24), ((80, 35), 22, 27)],
+)
+def test_the_small_list_of_torrents_takes_the_height_there_is(
+    size: tuple[int, int], rows: int, rule: int
+) -> None:
+    said = screen(_torrents(size), *size).split("\n")
+
+    assert sum(".iso" in line for line in said[5:rule]) == rows
+    assert said[rule].endswith(" 1 of 30 ──")
+
+
+def test_the_search_of_a_small_window_stands_on_its_own_row() -> None:
+    shell = _torrents()
+    assert "Search" in screen(shell, 80, 24).split("\n")[3]
+
+    shell.press(40, 3)
+    for key in "example-1.iso":
+        shell.press_key(key)
+    wait(shell, 1)
+
+    said = screen(shell, 80, 24).split("\n")
+    assert "/ example-1.iso" in said[3]
+    assert sum("▎" in line for line in said) == 1
+    assert "example-2.iso" not in "\n".join(said)
+
+
+def test_the_suggestions_of_a_small_window_open_under_the_search() -> None:
+    shell = _torrents()
+    for key in "/cat":
+        shell.press_key(key)
+    wait(shell, 1)
+
+    said = screen(shell, 80, 24).split("\n")
+
+    assert said[4].startswith("  ╭")
+    assert "category:" in said[5]
+    assert "linux" in said[5]
+
+
+def test_a_title_pressed_in_a_small_window_sorts_by_it() -> None:
+    shell = _torrents()
+    row = screen(shell, 80, 24).split("\n")[4]
+
+    shell.press(row.index("Size"), 4)
+    wait(shell, 1)
+
+    said = screen(shell, 80, 24).split("\n")
+    assert "Size ↓" in said[4]
+    assert "example-30.iso" in said[5]
+
+
+@pytest.mark.parametrize(
+    ("steps", "title", "said"),
+    [
+        (1, "Ratio ↓", "1.00"),
+        (2, "Seeds ↓", "?"),
+        (3, "Category ↓", "linux"),
+    ],
+)
+def test_a_small_list_says_the_order_it_has_no_column_for(
+    steps: int, title: str, said: str
+) -> None:
+    shell = _torrents()
+    for _ in range(steps):
+        shell.press_key("right")
+    wait(shell, 1)
+
+    rows = screen(shell, 80, 24).split("\n")
+
+    assert title in rows[4]
+    assert any(said in row for row in rows[5:18])
+
+
+def test_a_small_list_of_every_instance_names_the_instance() -> None:
+    both = _Together()
+    both.press("2")
+
+    said = screen(both.shell, 80, 24).split("\n")
+
+    assert "Instance" in said[4]
+    assert "Ratio" not in said[4]
+    listed = "\n".join(said[5:18])
+    assert "home" in listed and "attic" in listed
+
+
+def test_the_detail_of_a_small_window_is_one_whole_card() -> None:
+    shell = _torrents()
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    said = screen(shell, 80, 24).split("\n")
+    card = [row for row in said[4:21] if "│" in row or "╰" in row]
+    for expected in ("Ratio", "Uploaded", "Category", "Hash"):
+        assert any(expected in row for row in card), expected
+    assert "╰" in card[-1]
+
+    shell.press_key("escape")
+
+    assert "Hash" not in screen(shell, 80, 24)
+
+
+def test_an_open_detail_leaves_the_selection_to_its_count() -> None:
+    shell = _torrents()
+    shell.press_key("space")
+    shell.press_key("space")
+    wait(shell, 1)
+    closed = screen(shell, 80, 24).split("\n")[19]
+
+    shell.press_key("enter")
+    wait(shell, 1)
+
+    assert "GiB" in closed
+    opened = screen(shell, 80, 24).split("\n")[19]
+    assert opened.split("│")[0].strip() == "2 selected"
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+@pytest.mark.parametrize("opened", ["", "space", "enter"])
+def test_every_key_torrents_announces_acts_in_a_small_window(
+    opened: str, size: tuple[int, int]
+) -> None:
+    spelled = {
+        "↑↓": ("up", "down"),
+        "←→": ("left", "right"),
+        "tab/shift tab": ("tab", "shift+tab"),
+        "esc": ("escape",),
+    }
+
+    def fresh() -> Shell:
+        shell = _torrents(size)
+        shell.press_key("down")
+        for key in opened.split():
+            shell.press_key(key)
+        wait(shell, 2)
+        screen(shell, *size)
+        return shell
+
+    announced = [each.key for each in fresh().page.hints() if each]
+    assert announced
+    for hint in announced:
+        for key in spelled.get(hint, (hint,)):
+            shell = fresh()
+            before = screen(shell, *size)
+            shell.press_key(key)
+            wait(shell, 1)
+            assert shell.finished or before != screen(shell, *size), key

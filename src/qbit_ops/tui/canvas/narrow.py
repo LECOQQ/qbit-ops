@@ -10,7 +10,7 @@ FULL_WIDTH, FULL_HEIGHT = 120, 36
 #: Below this one nothing is drawn but the size needed.
 MIN_WIDTH, MIN_HEIGHT = 80, 24
 #: The pages laid out below the full size, by their title.
-READY = frozenset({"Overview", "Trackers", "Space", "History"})
+READY = frozenset({"Overview", "Torrents", "Trackers", "Space", "History"})
 #: Below this height the blank rows and the boxes at the foot of a page go.
 _SHORT = 34
 #: Below this width the footer says less.
@@ -81,22 +81,76 @@ class TrackerColumns(NamedTuple):
 
 
 def tracker_columns(width: int) -> TrackerColumns:
-    name, granted = width - 5, {}
-    for column, cells, least in _TRACKER_GRANTS:
+    return TrackerColumns(*_columns(width - 5, _TRACKER_GRANTS, _TRACKER_ORDER))
+
+
+def _columns(
+    name: int,
+    grants: tuple[tuple[str, int, int], ...],
+    order: tuple[str, ...],
+) -> tuple[int, dict[str, tuple[int, int]]]:
+    """The cells of the name, and where each column granted stands. A
+    column is granted while the name keeps the least it asks."""
+    granted = {}
+    for column, cells, least in grants:
         if name - cells - 2 >= least:
             name -= cells + 2
             granted[column] = cells
     x, spans = 3 + name, {}
-    for column in _TRACKER_ORDER:
+    for column in order:
         if column in granted:
             spans[column] = x + 2, x + 2 + granted[column]
             x += 2 + granted[column]
-    return TrackerColumns(name, spans)
+    return name, spans
 
 
 def tracker_rows(height: int, count: int) -> int:
     """The lines of the small list of Trackers, out of `count` trackers."""
     return max(3, min(count, height - 15))
+
+
+#: The columns of the small list of Torrents beside the instance, as granted.
+_TORRENT_GRANTS = (
+    ("state", 17, 26),
+    ("size", 9, 26),
+    ("flow", 9, 24),
+    ("ratio", 6, 30),
+    ("seeds", 5, 32),
+    ("category", 9, 34),
+)
+#: The same, left to right.
+_TORRENT_ORDER = (
+    *("size", "state", "flow", "ratio", "seeds"),
+    *("category", "instance"),
+)
+
+
+class TorrentColumns(NamedTuple):
+    """The cells of the name, then where each column that has room starts
+    and ends."""
+
+    name: int
+    cells: dict[str, tuple[int, int]]
+
+
+def torrent_columns(large: int, instance: int) -> TorrentColumns:
+    """The columns of a list `large` cells wide. `instance` is the cells of
+    the column of the instances, 0 when the list is of one alone: the first
+    to be granted when there is one."""
+    grants = _TORRENT_GRANTS
+    if instance:
+        grants = (("instance", instance, 22), *grants)
+    return TorrentColumns(*_columns(large - 5, grants, _TORRENT_ORDER))
+
+
+def torrent_rows(height: int, *, tiny: bool) -> tuple[int, int]:
+    """The lines of the list of Torrents, and the row of the line under
+    it."""
+    if not tiny:
+        return height - 14, height - 8
+    if short(height):
+        return height - 11, height - 6
+    return height - 13, height - 8
 
 
 #: Cells of the column at the left of the small Overview, its margin apart.
