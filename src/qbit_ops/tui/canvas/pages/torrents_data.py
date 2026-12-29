@@ -11,6 +11,7 @@ from enum import Enum
 from functools import partial
 from typing import NamedTuple
 
+from qbit_core.features.shared_files import FreedEstimate
 from qbit_core.features.trackers import tracker_host_or_none
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.query import (
@@ -199,6 +200,7 @@ ORDERS = (
     Order("added_on", "Date Added", "newest first", "oldest first"),
     Order("seeding_time", "Seeding Time", "longest first", "shortest first"),
     Order("wasted", "Wasted", "most first", "least first"),
+    Order("freed", "Space Freed", "most first", "least first"),
 )
 
 
@@ -208,6 +210,7 @@ def arranged(
     *,
     reverse: bool,
     trackers: TrackerReading | None = None,
+    freed: Mapping[str, int | None] | None = None,
 ) -> list[TorrentSnapshot]:
     if order.field == "activity":
         key = partial(_activity, trackers=trackers)
@@ -222,6 +225,7 @@ def arranged(
             tuple(torrents),
             TorrentSortField(order.field),
             SortDirection.ASCENDING if rises else SortDirection.DESCENDING,
+            freed=freed,
         )
     )
 
@@ -261,8 +265,15 @@ def _activity(
     )
 
 
-def hidden_measure(torrent: TorrentSnapshot, field: str, now: datetime) -> str:
+def hidden_measure(
+    torrent: TorrentSnapshot,
+    field: str,
+    now: datetime,
+    estimate: FreedEstimate | None = None,
+) -> str:
     """What the list is sorted by, when no column shows it."""
+    if field == "freed":
+        return _space_freed(torrent, estimate)
     if field == "added_on":
         return since(torrent.added_at, now)
     if field == "seeding_time":
@@ -272,6 +283,22 @@ def hidden_measure(torrent: TorrentSnapshot, field: str, now: datetime) -> str:
         wasted = torrent.wasted
         return "unknown" if wasted is None else format_bytes(wasted)
     return ""
+
+
+def _space_freed(
+    torrent: TorrentSnapshot, estimate: FreedEstimate | None
+) -> str:
+    """ "nothing" is said of a proven `0` alone."""
+    if estimate is None:
+        return "not read yet"
+    key = torrent.hash.lower()
+    if key in estimate.shared:
+        return "nothing, shared"
+    freed = estimate.freed.get(key)
+    if freed is None:
+        return "unknown"
+    sign = "≥ " if key in estimate.at_least else ""
+    return sign + format_bytes(freed)
 
 
 # -- search ------------------------------------------------------------------

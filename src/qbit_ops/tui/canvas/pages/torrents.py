@@ -9,6 +9,7 @@ from datetime import datetime
 from functools import partial
 from typing import Any
 
+from qbit_core.features.shared_files import FreedEstimate
 from qbit_core.features.status import StatusSnapshot
 from qbit_core.features.trackers import normalize_tracker_host
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
@@ -80,7 +81,7 @@ _COLUMNS = ("name", "size", "activity", "ratio", "seeds", "category")
 #: Those the same column as the activity shows.
 _STATES = ("activity", "state", "progress")
 #: Those shown in the place of the waves.
-_HIDDEN = ("added_on", "seeding_time", "wasted")
+_HIDDEN = ("added_on", "seeding_time", "wasted", "freed")
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,8 @@ class TorrentsPage(Page):
         self._closest: str | None = None
         #: The reading the states, the views and the order come from.
         self._trackers: TrackerReading | None = None
+        #: What the order by space freed comes from.
+        self._estimate: FreedEstimate | None = None
         #: A reading arrived that the list does not follow yet.
         self._stale = False
         #: What an action would touch. A filter hides a selected torrent,
@@ -210,6 +213,10 @@ class TorrentsPage(Page):
             self._trackers, self._known = trackers, None
             self._suggested = self._closest = None
             self._stale = True
+        estimate = self.stage.state.estimate.current
+        if estimate is not self._estimate:
+            self._estimate = estimate
+            self._stale = True
         # A tab not shown costs no pass over the library.
         if self._stale and self.shown:
             self._stale = False
@@ -225,6 +232,9 @@ class TorrentsPage(Page):
             self._arrange()
         if self.opened and self.shown:
             self._read_detail()
+
+    def wants_estimate(self) -> bool:
+        return self.order.field == "freed"
 
     def _sort_into_views(self) -> None:
         self._views = {
@@ -352,6 +362,7 @@ class TorrentsPage(Page):
             self.order,
             reverse=self.reverse,
             trackers=self._trackers,
+            freed=self._estimate and self._estimate.freed,
         )
         self._torrents = {torrent.hash: torrent for torrent in torrents}
         self._listing.show(tuple(self._torrents))
@@ -681,9 +692,15 @@ class TorrentsPage(Page):
     ) -> None:
         if self.order.field in _HIDDEN:
             said = hidden_measure(
-                torrent, self.order.field, datetime.now().astimezone()
+                torrent,
+                self.order.field,
+                datetime.now().astimezone(),
+                self._estimate,
             )
-            frame.write(columns.flow, y, said, frame.palette.soft)
+            # Words for a size which is not one step back.
+            words = self.order.field == "freed" and said[:1].isalpha()
+            ink = faint if words else frame.palette.soft
+            frame.write(columns.flow, y, said, ink)
             return
         receives = torrent.download_rate > 0
         rate = torrent.download_rate if receives else torrent.upload_rate

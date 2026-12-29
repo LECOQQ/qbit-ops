@@ -35,6 +35,7 @@ from qbit_ops.history_store import (
 from qbit_ops.tui import state
 from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
+from qbit_ops.tui.canvas.pages.torrents_data import ORDERS
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
@@ -343,6 +344,43 @@ async def test_quitting_does_not_wait_for_the_peers_of_every_torrent() -> None:
         answer.set()
     await asyncio.sleep(0.3)
     assert len(asked) == 1
+
+
+async def test_the_space_freed_is_read_while_the_list_sorts_by_it() -> None:
+    # Both lie loose in one folder: only their file lists tell them apart.
+    client = library_client(
+        torrents=[
+            torrent(
+                n,
+                save_path="/data",
+                content_path="/data",
+                completed=2048 * n,
+            )
+            for n in (1, 2)
+        ]
+    )
+    client.files_by_hash = {
+        one["hash"]: [one["name"]] for one in client.torrents
+    }
+    app = _app(client, refresh_interval=0.05)
+
+    def files_read() -> int:
+        return sum(name == "torrents_files" for name, *_ in client.calls)
+
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.press("2")
+        await _until(pilot, lambda: "example-1.iso" in _screen(app))
+        assert files_read() == 0
+        page = app.shell.page
+        assert isinstance(page, TorrentsPage)
+        order = next(order for order in ORDERS if order.field == "freed")
+        page.sort_by(order)
+        await _until(pilot, lambda: "4.0 KiB" in _screen(app))
+        refreshes = client.sync_maindata_calls
+        await _until(pilot, lambda: client.sync_maindata_calls > refreshes + 3)
+        assert files_read() == 2
+        page.sort_by(ORDERS[0])
+        await _until(pilot, lambda: app.controller.state.estimate.value is None)
 
 
 async def test_peers_that_cannot_be_read_stop_nothing() -> None:
