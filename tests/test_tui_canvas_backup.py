@@ -1549,3 +1549,33 @@ async def test_the_application_restores_the_instance_of_the_row(
         await _until(pilot, lambda: "Restored nas" in _screen(app))
         assert nas.added_tags == [(tagged, ["kept"])]
         assert home.added_tags == []
+
+
+@pytest.mark.parametrize("asked_for", ["b", "r"], ids=["backup", "restore"])
+def test_another_instance_on_screen_gets_nothing_of_what_was_confirmed(
+    home_folder: Path, asked_for: str
+) -> None:
+    held = _Work()
+    both = _Instances(run=held)
+    _categorised(both.clients["home"])
+    both.manage()
+    both.shell.press_key(asked_for)
+    if asked_for == "r":
+        _type(both.shell, str(_backup_file(home_folder)))
+        wait(both.shell, 0.1)
+        held.finish()  # the preview arrives
+        _arm(both.shell)
+    assert "home" in screen(both.shell)
+
+    both.shell.press_key("enter")
+    both.current = "attic"  # on screen, before the work has run
+    held.finish()
+
+    # A backup and a restore both read the RSS rules; a refresh never.
+    reads = {
+        name: "rss_rules" in [call for call, _, _ in client.calls]
+        for name, client in both.clients.items()
+    }
+    assert reads == {"home": True, "attic": False}
+    assert _writes(both.clients["attic"]) == []
+    assert bool(_writes(both.clients["home"])) is (asked_for == "r")
