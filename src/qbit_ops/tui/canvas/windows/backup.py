@@ -16,6 +16,7 @@ from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import (
     Frame,
     clipped,
+    spelled,
     tail_of,
     width_of,
     wrapped,
@@ -24,7 +25,6 @@ from qbit_ops.tui.canvas.pages.torrents_data import since
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Value, capped
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import (
     BackupRestoreResult,
     RestorePreview,
@@ -97,7 +97,7 @@ class BackUpWindow(_WarnedSheet):
         super().__init__(stage, (tuple(facts), (self._to,)))
         self.fields = [self._to]
         self.field = self._to
-        self.heading = f"Back Up {visible(name)}"
+        self.heading = f"Back Up {spelled(name)}"
         self._controller, self._name = controller, name
         total = controller.state.total_torrents
         #: The client of the listing these counts come from: the one read.
@@ -138,7 +138,7 @@ class BackUpWindow(_WarnedSheet):
         told = [(_KEYS_WARNING, palette.warning)]
         typed = self._to.value.strip()
         if typed and self._full(typed) != typed:
-            here = tail_of(visible(self._here), self.note_width - 3)
+            here = tail_of(spelled(self._here, end=True), self.note_width - 3)
             told.append((f"In {here}", palette.soft))
         return told
 
@@ -191,7 +191,7 @@ class BackUpWindow(_WarnedSheet):
         error: Exception | None,
     ) -> None:
         self._sending = False
-        shows, name = self.stage.window is self, visible(self._name)
+        shows, name = self.stage.window is self, spelled(self._name)
         if error is not None:
             if shows:
                 self._refused = (self._to.value, reason(error))
@@ -204,7 +204,7 @@ class BackUpWindow(_WarnedSheet):
         # A file name may hold a key. The notice is one line: the file's
         # name must stay on it.
         safe = sanitize_tracker_text(self._full(typed))
-        where = tail_of(visible(safe), _NOTICE_PATH)
+        where = tail_of(spelled(safe, end=True), _NOTICE_PATH)
         if summary["rss_rules"] is None:
             self.stage.warn(
                 f"Backed up {name} to {where} without its RSS rules: "
@@ -245,7 +245,7 @@ class RestoreWindow(_WarnedSheet):
         super().__init__(stage, ((self._from,), self._facts))
         self.fields = [self._from]
         self.field = self._from
-        self.heading = f"Restore {visible(name)}"
+        self.heading = f"Restore {spelled(name)}"
         self._controller, self._name = controller, name
         #: The path the last read was asked for.
         self._asked: str | None = None
@@ -400,9 +400,7 @@ class RestoreWindow(_WarnedSheet):
             yield "This file does not say where it comes from."
         elif preview.other_address is not None:
             # One line at most: whoever made the file chose it.
-            address = _both_ends(
-                visible(preview.other_address), self.note_width
-            )
+            address = _both_ends(preview.other_address, self.note_width)
             yield f"This file is from another address: {address}"
         differing = len(plan.differing_rules)
         if differing == 1:
@@ -485,7 +483,7 @@ class RestoreWindow(_WarnedSheet):
         error: Exception | None,
     ) -> None:
         self._sending = False
-        shows, name = self.stage.window is self, visible(self._name)
+        shows, name = self.stage.window is self, spelled(self._name)
         if error is not None:
             if shows:
                 self._refused = (typed, reason(error))
@@ -515,7 +513,7 @@ class RestoreWindow(_WarnedSheet):
             if done:
                 left = f"{left}, {changed}"
         if result.failures:
-            first = visible(sanitize_tracker_text(result.failures[0].message))
+            first = spelled(sanitize_tracker_text(result.failures[0].message))
             self.stage.warn(
                 f"{name}: {counted(len(result.failures))} failed, {left}. "
                 f"{first}"
@@ -529,10 +527,11 @@ class RestoreWindow(_WarnedSheet):
 def _both_ends(text: str, width: int) -> str:
     """`text` within `width` cells, cut in its middle: a padded name still
     shows where it leads."""
-    if width_of(text) <= width:
-        return text
-    head = clipped(text, width // 2)
-    return head + tail_of(text, width - width_of(head) + 1)[1:]
+    start, end = spelled(text), spelled(text, end=True)
+    if start == end and width_of(start) <= width:
+        return start
+    head = clipped(start, width // 2)
+    return head + tail_of(end, width - width_of(head) + 1)[1:]
 
 
 def _torrents(number: int) -> str:

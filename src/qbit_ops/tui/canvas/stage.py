@@ -10,10 +10,9 @@ from typing import TYPE_CHECKING, ClassVar, NamedTuple
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
 from qbit_ops.tui.canvas.chrome import Hint, Zone
-from qbit_ops.tui.canvas.frame import Frame, bounded
+from qbit_ops.tui.canvas.frame import Frame, bounded, spelled
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES, Palette
 from qbit_ops.tui.data import DEFECTS, UNEXPECTED
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiController, TuiState
 
 if TYPE_CHECKING:
@@ -50,7 +49,7 @@ def reason(error: Exception) -> str:
     """Why something failed, without what the server may have quoted."""
     if isinstance(error, DEFECTS):
         return UNEXPECTED
-    said = visible(sanitize_tracker_text(failure_text(error)))
+    said = spelled(sanitize_tracker_text(failure_text(error)))
     return bounded(said) or UNEXPECTED
 
 
@@ -159,7 +158,7 @@ class Stage:
     def relay(self, said: Notice, name: str) -> None:
         """Say what the instance `name` answered to what was sent to it
         before it left the screen."""
-        text = f"{visible(name)}: {said.text}"
+        text = f"{spelled(name)}: {said.text}"
         self._said = Notice(text, self.now, said.good)
 
     def hold_notice(self) -> None:

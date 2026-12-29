@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.tui.canvas.chrome import Hint
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.pages.history_data import (
     Said,
     cannot_undo,
@@ -19,7 +19,6 @@ from qbit_ops.tui.canvas.pages.history_data import (
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Window
 from qbit_ops.tui.canvas.windows.change import Change
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ChangesRead, FreshUndoPlan, UndoOutcome
 
 #: Wait after a request another one held back.
@@ -167,7 +166,7 @@ class UndoWindow(Window):
             said = left_behind(record, fresh.plan)
             if outcome.warnings:
                 # What stayed comes first: a long warning is cut at the end.
-                warning = visible(outcome.warnings[0])
+                warning = spelled(outcome.warnings[0])
                 self.stage.warn(f"{said}. {warning}" if said else warning)
             else:
                 title = self._title[:1].lower() + self._title[1:]

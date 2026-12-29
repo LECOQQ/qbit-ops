@@ -21,7 +21,7 @@ from qbit_ops.connecting import (
     shown_address,
     try_typed,
 )
-from qbit_ops.tui.canvas.frame import Frame, tail_of, width_of
+from qbit_ops.tui.canvas.frame import Frame, spelled, tail_of, width_of
 from qbit_ops.tui.canvas.sheet import (
     ChoiceField,
     Field,
@@ -30,7 +30,6 @@ from qbit_ops.tui.canvas.sheet import (
     TextField,
 )
 from qbit_ops.tui.canvas.stage import Stage
-from qbit_ops.tui.formatting import visible
 
 _METHODS = ("User and Password", "API Key")
 
@@ -42,7 +41,7 @@ class AddressField(TextField):
     """An address, without what it may hold to open an account."""
 
     def shown(self) -> str:
-        return visible(masked_address(self.value))
+        return spelled(masked_address(self.value), end=True)
 
 
 class SecretField(TextField):
@@ -182,11 +181,11 @@ class ConnectWindow(SheetWindow):
         palette = self.stage.palette
         if self._testing:
             where = shown_address(self.address.value.strip())
-            return ((f"Reaching {visible(where)}…", palette.soft),)
+            return ((f"Reaching {spelled(where)}…", palette.soft),)
         if not self._first_run and self._taken:
             name = self.name.value.strip()
             said = f"There is already an instance named {name}."
-            return ((visible(said), palette.warning),)
+            return ((spelled(said), palette.warning),)
         if self.address.value and not reads_as_address(self.address.value):
             said = "Use a full address, like https://host:8080."
             return ((said, palette.soft),)
@@ -268,7 +267,7 @@ class ConnectWindow(SheetWindow):
                 if isinstance(error, ConfigError | InvalidInputError | OSError)
                 else "Unexpected error. Nothing was saved."
             )
-            self._outcome = ((visible(said), palette.warning),)
+            self._outcome = ((spelled(said), palette.warning),)
         elif tried.outcome is Outcome.CONNECTED:
             self._save(typed, tried, replacing=False)
         elif tried.outcome is Outcome.UNANSWERED:
@@ -282,7 +281,7 @@ class ConnectWindow(SheetWindow):
             self._outcome = self._refusal(typed, tried.why)
         else:
             said = f"{tried.why} Nothing was saved."
-            self._outcome = ((visible(said), palette.warning),)
+            self._outcome = ((spelled(said), palette.warning),)
 
     def _refusal(self, typed: Typed, why: str) -> tuple[Note, ...]:
         palette = self.stage.palette
@@ -320,7 +319,10 @@ class ConnectWindow(SheetWindow):
             if there and not replacing:
                 self._offer = "Replace"
                 self._outcome = tuple(
-                    (tail_of(visible(line), self.note_width), palette.warning)
+                    (
+                        tail_of(spelled(line, end=True), self.note_width),
+                        palette.warning,
+                    )
                     for line in there
                 )
                 return
@@ -331,7 +333,7 @@ class ConnectWindow(SheetWindow):
             )
             self._offer = None
             self._outcome = (
-                (visible(f"Nothing was saved. {said}"), palette.error),
+                (spelled(f"Nothing was saved. {said}"), palette.error),
             )
             return
         self.stage.close()

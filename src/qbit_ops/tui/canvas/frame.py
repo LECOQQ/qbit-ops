@@ -8,6 +8,7 @@ from rich.cells import get_character_cell_size
 
 from qbit_ops.tui.canvas.colours import Colour, mix, stepped
 from qbit_ops.tui.canvas.palettes import Palette
+from qbit_ops.tui.formatting import visible
 
 #: Two changed cells this close are sent together: naming a second region
 #: costs the terminal more than repeating the few cells between them.
@@ -15,6 +16,9 @@ _GAP = 6
 #: More characters than any place on screen shows. A server or a file can
 #: send millions, and every image would pay a pass over them.
 _MOST_SHOWN = 4000
+#: The most of a note's text that is read before it is wrapped: what is not
+#: drawn must not use up what is shown.
+MOST_READ = 40_000
 
 
 class Cell(NamedTuple):
@@ -36,14 +40,20 @@ def width_of(text: str) -> int:
     return sum(map(get_character_cell_size, text))
 
 
-def bounded(text: str, *, end: bool = False) -> str:
+def bounded(text: str, *, end: bool = False, most: int = _MOST_SHOWN) -> str:
     """The start of `text`, or its `end`, short enough to be worked on at
     every image. An ellipsis says that it was cut."""
-    if len(text) <= _MOST_SHOWN:
+    if len(text) <= most:
         return text
     if end:
-        return f"…{text[-_MOST_SHOWN:]}"
-    return f"{text[:_MOST_SHOWN]}…"
+        return f"…{text[-most:]}"
+    return f"{text[:most]}…"
+
+
+def spelled(value: object, *, end: bool = False) -> str:
+    """`value` cut, then made visible: spelling a control out makes a text
+    longer, and every image would pay for all of it."""
+    return visible(bounded(str(value), end=end, most=MOST_READ))
 
 
 def clipped(text: str, width: int) -> str:
