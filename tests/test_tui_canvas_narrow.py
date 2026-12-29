@@ -13,7 +13,13 @@ from qbit_ops.tui.canvas.shell import ALWAYS, Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.help import EVERYWHERE
 from qbit_ops.tui.formatting import visible
-from tests.canvas_library import library_client, screen, shell_on, wait
+from tests.canvas_library import (
+    library_client,
+    screen,
+    shell_on,
+    torrent,
+    wait,
+)
 from tests.support import FakeQbitClient
 from tests.test_tui_canvas_history import (
     _events,
@@ -23,6 +29,15 @@ from tests.test_tui_canvas_history import (
 )
 from tests.test_tui_canvas_history import _shell as _history_shell
 from tests.test_tui_canvas_space import _client, _held, _picture, _space
+from tests.test_tui_canvas_trackers import (
+    _WORKING,
+    ALPHA,
+    NEW,
+    NEW_KEY,
+    OLD_KEY,
+    client_of,
+    shell_with,
+)
 
 pytestmark = pytest.mark.tui
 
@@ -73,7 +88,6 @@ def test_nothing_is_tightened_from_the_full_size_up(
     assert not narrow.tight(width)
     assert narrow.everywhere(ALWAYS, width) == ALWAYS
     assert narrow.tab_gap(width) == 4
-    assert narrow.folder_room(width) == 12
     assert narrow.side_width(width) == 36 + min(24, (width - 120) // 3)
     assert narrow.space_rows(height) == (
         *(6, height - 18, height - 11),
@@ -88,7 +102,9 @@ def test_nothing_is_tightened_from_the_full_size_up(
 
 @pytest.mark.parametrize("size", SMALL)
 @pytest.mark.parametrize(
-    "opened", [lambda: _space_shell(), lambda: _history()], ids=["4", "5"]
+    "opened",
+    [lambda: _trackers(), lambda: _space_shell(), lambda: _history()],
+    ids=["3", "4", "5"],
 )
 def test_a_ready_page_is_drawn_below_the_full_size(
     opened: Callable[[], Shell], size: tuple[int, int]
@@ -123,7 +139,7 @@ def test_below_the_smallest_size_only_the_size_needed_is_said(
     assert "80 x 24" in said or size[0] < 60
 
 
-@pytest.mark.parametrize("way", [("1",), ("shift+left",), ("2",)])
+@pytest.mark.parametrize("way", [("1",), ("shift+left",) * 2, ("2",)])
 def test_a_page_not_ready_says_its_size_and_the_tabs_still_turn(
     way: tuple[str, ...],
 ) -> None:
@@ -199,9 +215,12 @@ def test_every_key_history_announces_acts_in_a_small_window(
             assert shell.finished or before != screen(shell, *size), key
 
 
-#: The keys that open each window of Space and History, and whether it
-#: waits for a confirmation.
+#: The keys that open each window of Trackers, Space and History, and whether
+#: it waits for a confirmation.
 WINDOWS = {
+    "tracker-menu": ("3 a", False),
+    "tracker-remove": ("3 a d down", True),
+    "tracker-help": ("3 ?", False),
     "statistics": ("4 i", False),
     "settings": ("4 ,", False),
     "theme": ("4 t", False),
@@ -219,7 +238,7 @@ WINDOWS = {
 
 def _opened(keys: str) -> Shell:
     page, *rest = keys.split()
-    shell = _space_shell() if page == "4" else _history()
+    shell = {"3": _trackers, "4": _space_shell, "5": _history}[page]()
     for key in rest:
         shell.press_key(key)
         screen(shell, 80, 24)
@@ -472,3 +491,402 @@ def test_an_undo_arms_with_a_refusal_to_say(size: tuple[int, int]) -> None:
 
     assert "Undo" in _refused(shell, size)
     assert client.torrents[0]["category"] == "linux"
+
+
+def _trackers(*keys: str, client: FakeQbitClient | None = None) -> Shell:
+    """The Trackers page at 80 x 24, the silent tracker under the cursor."""
+    shell = shell_with(client or client_of())
+    screen(shell, 80, 24)
+    for key in keys:
+        shell.press_key(key)
+    return shell
+
+
+def _long_folder(*keys: str) -> Shell:
+    torrents = [
+        _held(1, 600, category="Public Domain Films"),
+        _held(2, 3, category="books"),
+    ]
+    return _space(library_client(torrents=torrents), *keys)
+
+
+def _one_tracker() -> Shell:
+    return _trackers("shift+tab", client=client_of(((ALPHA, _WORKING),)))
+
+
+#: A page, its width, and the last line it gives.
+FEET: list[tuple[str, Callable[[], Shell], tuple[int, int], str]] = [
+    (
+        "space-long",
+        _long_folder,
+        (80, 24),
+        "  tab Folder   enter Open Public Doma…   a Actions   ? Help   "
+        "i Stats   * Star",
+    ),
+    (
+        "space-long-marked",
+        lambda: _long_folder("space"),
+        (80, 24),
+        "  enter Open Public Doma…   esc Back    a Actions    ? Help   "
+        "i Stats   * Star",
+    ),
+    (
+        "space-long",
+        _long_folder,
+        (100, 30),
+        "  tab Folder  enter Open Public Doma…  space Select  a Actions  "
+        "? Help  i Stats   * Star   t Theme",
+    ),
+    (
+        "history",
+        _history,
+        (80, 24),
+        "  ↑↓ Move   ←→ Day   tab/shift tab View      ? Help           "
+        "i Stats   * Star",
+    ),
+    (
+        "history-moved",
+        lambda: _history("down", "down"),
+        (80, 24),
+        "  ←→ Day   tab View   enter Trackers   esc Back      ? Help   "
+        "i Stats   * Star",
+    ),
+    (
+        "trackers-silent",
+        _trackers,
+        (80, 24),
+        "  tab View  enter Torrents    r Replace  a Actions    ? Help  "
+        "i Stats   * Star",
+    ),
+    (
+        "trackers-working",
+        lambda: _trackers("down"),
+        (80, 24),
+        "  ←→ Sort   tab View   enter Torrents   a Actions   ? Help    "
+        "i Stats   * Star",
+    ),
+    (
+        "trackers-needs",
+        lambda: _trackers("shift+tab"),
+        (80, 24),
+        "  enter Torrents  esc Back    r Replace  a Actions    ? Help  "
+        "i Stats   * Star",
+    ),
+    (
+        "trackers-empty",
+        _one_tracker,
+        (80, 24),
+        "  tab/shift tab View   esc Back      ? Help                   "
+        "i Stats   * Star",
+    ),
+    (
+        "trackers-silent",
+        _trackers,
+        (100, 30),
+        "  ←→ Sort  tab View  enter Torrents    r Replace  a Actions    "
+        "? Help   i Stats   * Star   t Theme",
+    ),
+    (
+        "trackers-needs",
+        lambda: _trackers("shift+tab"),
+        (100, 30),
+        "  tab View  enter Torrents  esc Back    r Replace  a Actions    "
+        "? Help  i Stats   * Star   t Theme",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("opened", "size", "line"),
+    [foot[1:] for foot in FEET],
+    ids=[f"{foot[0]}-{foot[2][0]}" for foot in FEET],
+)
+def test_the_foot_of_a_small_page_drops_its_keys_in_order(
+    opened: Callable[[], Shell], size: tuple[int, int], line: str
+) -> None:
+    shell = opened()
+
+    assert screen(shell, *size).split("\n")[-1].rstrip() == line
+
+
+@pytest.mark.parametrize(
+    ("size", "shown"),
+    [
+        ((80, 24), "Name State Torrents Flow Buffer"),
+        ((100, 30), "Name State Torrents Flow Sent Buffer Ratio"),
+        ((119, 35), "Name State Torrents Flow Sent Received Buffer Ratio"),
+    ],
+)
+def test_the_trackers_give_up_columns_as_the_window_narrows(
+    size: tuple[int, int], shown: str
+) -> None:
+    shell = _trackers()
+
+    titles = screen(shell, *size).split("\n")[4].split()
+
+    assert [one for one in titles if one not in "↓↑"] == shown.split()
+
+
+def _received() -> FakeQbitClient:
+    """The three trackers, each torrent having received half what it sent."""
+    client = client_of()
+    for each in client.torrents:
+        each["downloaded"] = 1024**3 // 2
+    return client
+
+
+@pytest.mark.parametrize(
+    ("field", "title", "value"),
+    [
+        ("ratio", "Ratio", "2.00"),
+        ("sent", "Sent", "3.0 GiB"),
+        ("received", "Received", "1.5 GiB"),
+    ],
+)
+def test_a_sorted_column_with_no_room_takes_the_place_of_the_flow(
+    field: str, title: str, value: str
+) -> None:
+    shell = _trackers(client=_received())
+    for _ in range(6):
+        if shell.page.order.field != field:  # type: ignore[attr-defined]
+            shell.press_key("right")
+            screen(shell, 80, 24)
+
+    rows = screen(shell, 80, 24).split("\n")
+
+    assert title in rows[4] and "Flow" not in rows[4]
+    (alpha,) = [row for row in rows[5:8] if "alpha.example" in row]
+    assert value in alpha
+
+
+@pytest.mark.parametrize(
+    ("downloaded", "said"),
+    [(0, "none"), (1024**2, "1024")],
+    ids=["no-ratio", "wide-ratio"],
+)
+def test_a_ratio_the_column_cannot_hold_keeps_off_its_neighbour(
+    downloaded: int, said: str
+) -> None:
+    client = client_of(((ALPHA, _WORKING),))
+    client.torrents[0]["downloaded"] = downloaded
+    shell = _trackers(client=client)
+
+    row = screen(shell, 100, 30).split("\n")[5]
+
+    assert row.split()[-1] == said
+
+
+def test_a_long_tracker_name_is_cut_and_its_figures_are_not() -> None:
+    long = "https://a-very-long-tracker-name.example-community.org/announce"
+    client = client_of(((long, _WORKING), (long, _WORKING)))
+    for each in client.torrents:
+        each["downloaded"] = 1024**3 // 2
+    shell = _trackers(client=client)
+
+    row = screen(shell, 80, 24).split("\n")[5]
+
+    assert "a-very-long-trac" in row and "…" in row
+    assert "community.org" not in row
+    assert "Working" in row and "+1.0 GiB" in row
+
+
+def test_the_tracker_under_the_cursor_is_said_in_a_small_window() -> None:
+    shell = _trackers()
+
+    rows = screen(shell, 80, 24).split("\n")
+
+    assert "1 of 3" in rows[8]
+    assert "bravo.example" in rows[9] and rows[9].rstrip().endswith("Replace…")
+    assert "Not answering for any of 1 torrent" in rows[10]
+    assert "replace it" in rows[11]
+    for title in ("Size", "Sent", "Received", "Only Here", "Seeding Time"):
+        assert title in rows[13]
+    assert "1.0 GiB" in rows[14]
+    assert rows[16].lstrip().startswith("Flow")
+    assert "Details" not in "".join(rows)
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+def test_the_replace_button_of_a_small_window_opens_its_sheet(
+    size: tuple[int, int],
+) -> None:
+    shell = _trackers()
+    rows = screen(shell, *size).split("\n")
+    y, row = next((y, row) for y, row in enumerate(rows) if "Replace…" in row)
+
+    shell.press(row.index("Replace…"), y)
+    shell.release(row.index("Replace…"), y)
+
+    assert "announce to it" in screen(shell, *size)
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+def test_more_trackers_than_lines_scroll_in_a_small_window(
+    size: tuple[int, int],
+) -> None:
+    urls = [f"https://t{k:02}.example/announce" for k in range(30)]
+    shell = _trackers(client=client_of(tuple((u, _WORKING) for u in urls)))
+    shell.press_key("end")
+
+    said = screen(shell, *size)
+
+    assert "30 of 30" in said and "t29.example" in said
+    assert "t00.example" not in said
+    assert "Size" in said and "Seeding Time" in said
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+@pytest.mark.parametrize("opened", ["", "down", "shift+tab", "tab tab"])
+def test_every_key_trackers_announces_acts_in_a_small_window(
+    opened: str, size: tuple[int, int]
+) -> None:
+    spelled = {
+        "↑↓": ("up", "down"),
+        "←→": ("left", "right"),
+        "tab/shift tab": ("tab", "shift+tab"),
+        "esc": ("escape",),
+    }
+
+    def fresh() -> Shell:
+        shell = _trackers(*opened.split())
+        screen(shell, *size)
+        return shell
+
+    announced = [each.key for each in fresh().page.hints() if each]
+    assert announced
+    for hint in announced:
+        moved = []
+        for key in spelled.get(hint, (hint,)):
+            shell = fresh()
+            before = shell.page.title, screen(shell, *size)
+            shell.press_key(key)
+            moved.append(before != (shell.page.title, screen(shell, *size)))
+        assert any(moved), (opened, hint)
+
+
+#: The keys of each tracker change, what is pasted, and the call it makes.
+TRACKER_CHANGES = {
+    "replace": (("r",), NEW, "torrents_edit_tracker"),
+    "add": (("a", "s"), NEW, "torrents_add_trackers"),
+    "remove": (("a", "d", "down"), "", "torrents_remove_trackers"),
+}
+
+
+def _asked_of_a_tracker(
+    shell: Shell, size: tuple[int, int], keys: tuple[str, ...], paste: str
+) -> None:
+    screen(shell, *size)
+    for key in keys:
+        shell.press_key(key)
+        wait(shell, 1)
+    shell.paste(paste)
+    wait(shell, 1)
+
+
+_PRIVATE = f"https://bravo.example/{OLD_KEY}/announce"
+
+
+def _announcing(*lists: tuple[str, ...]) -> Shell:
+    """The Trackers page of one torrent per list of addresses."""
+    torrents = [torrent(number, size=1024**3) for number in range(len(lists))]
+    by_hash = {
+        each["hash"]: [{"url": url, **_WORKING} for url in urls]
+        for each, urls in zip(torrents, lists, strict=True)
+    }
+    client = library_client(torrents=torrents, trackers_by_hash=by_hash)
+    return _trackers(client=client)
+
+
+def _every_warning_of_a_replacement() -> Shell:
+    """Some move, some are there already, keys are lost and not recorded."""
+    other = "https://delta.example/announce"
+    return _announcing(*[(_PRIVATE,)] * 12, *[(_PRIVATE, other)] * 3)
+
+
+def _every_line_of_a_passkey() -> Shell:
+    """Long forms, the key elsewhere and written another way."""
+    long = "a-rather-long-part-of-the-address-" * 3
+    forms = (
+        f"{OLD_KEY}/announce",
+        f"announce?passkey={OLD_KEY}",
+        f"announce?authkey={OLD_KEY}&x=1",
+        f"{long}/{OLD_KEY}/announce",
+    )
+    return _announcing(
+        *[(f"https://bravo.example/{form}",) for form in forms * 2],
+        (f"https://bravo.example/announce?passkey={OLD_KEY.lower()}",),
+        (
+            "https://bravo.example/announce",
+            f"https://other.example/{OLD_KEY}/announce",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("opened", "keys", "typed"),
+    [
+        (
+            _every_warning_of_a_replacement,
+            ("a", "r"),
+            ("https://delta.example/announce",),
+        ),
+        (_every_line_of_a_passkey, ("a", "k"), (OLD_KEY, NEW_KEY)),
+    ],
+    ids=["replace", "passkey"],
+)
+def test_the_longest_tracker_sheets_stay_whole_in_a_small_window(
+    opened: Callable[[], Shell],
+    keys: tuple[str, ...],
+    typed: tuple[str, ...],
+) -> None:
+    shell = opened()
+    for key in keys:
+        shell.press_key(key)
+        wait(shell, 1)
+    for number, value in enumerate(typed):
+        if number:
+            shell.press_key("down")
+        shell.paste(value)
+        wait(shell, 1)
+
+    said = _armed(shell, (80, 24))
+
+    window = shell.stage.window
+    assert window is not None and _whole(shell, 80, 24)
+    assert window.arming is not None and window.arming.whole
+    assert "seedbox.exa" in said.split("\n")[0]
+    assert "enter" in said.split("\n")[-1]
+
+
+@pytest.mark.usefixtures("journal")
+@pytest.mark.parametrize("size", SMALL[:2])
+@pytest.mark.parametrize(
+    ("keys", "paste", "call"),
+    TRACKER_CHANGES.values(),
+    ids=list(TRACKER_CHANGES),
+)
+def test_a_tracker_change_arms_and_says_a_refusal_in_a_small_window(
+    keys: tuple[str, ...],
+    paste: str,
+    call: str,
+    size: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _refuse(monkeypatch, call)
+    shell = _trackers()
+    _asked_of_a_tracker(shell, size, keys, paste)
+
+    said = _armed(shell, size)
+    window = shell.stage.window
+    assert window is not None and _whole(shell, *size)
+    assert window.arming is not None and window.arming.whole
+    assert "seedbox.exa" in said.split("\n")[0]
+    assert "enter" in said.split("\n")[-1]
+
+    shell.press_key("enter")
+    wait(shell, 2)
+
+    said = _armed(shell, size)
+    assert shell.stage.window is window and _whole(shell, *size)
+    assert "seedbox.exa" in said.split("\n")[0]
+    assert "Try Again" in said

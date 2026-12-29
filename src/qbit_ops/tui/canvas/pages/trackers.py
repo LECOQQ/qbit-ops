@@ -15,7 +15,7 @@ from qbit_core.shared.parsers import format_byte_rate
 from qbit_core.shared.query import parse_query
 from qbit_core.shared.selection import TorrentFilter
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.figures import counted, plural, ratio, rounded
@@ -30,6 +30,7 @@ from qbit_ops.tui.canvas.listing import (
     fade_end,
 )
 from qbit_ops.tui.canvas.menu import Entry, Menu
+from qbit_ops.tui.canvas.pages import trackers_small
 from qbit_ops.tui.canvas.pages.trackers_data import (
     BY_STATE,
     ORDERS,
@@ -277,6 +278,8 @@ class TrackersPage(Page):
         self._unsearchable: dict[str, str] = {}
         #: Another tab is open: nothing is worked out for this one.
         self._away = True
+        #: Whether the last image took the small layout.
+        self._small = False
         #: Beside the line under the cursor, where its menu opens.
         self._menu_at = (0, 0)
         #: The marks last laid out, from what, and in what room.
@@ -388,21 +391,17 @@ class TrackersPage(Page):
 
     def draw(self, frame: Frame) -> list[Zone]:
         self._come_back()
+        self._small = narrow.small(frame.width, frame.height)
         if not self._all:
             self._draw_nothing(frame)
             return []
+        if self._small:
+            return self._draw_small(frame)
         columns, listing = _Columns.of(frame.width), self._listing
         rows = max(1, min(len(self._all), frame.height - 27))
         step = 2 if 2 * len(self._all) <= frame.height - 32 else 1
         listing.fit(rows)
-        views = [
-            View(title, sum(map(kept, self._all)), alarms=title == "Needs you")
-            for title, kept in VIEWS
-        ]
-        zones = draw_views(frame, 2, views, self._view, self._show_view)
-        if unread := self._unread():
-            said, ink = f"! {unread}", frame.palette.warning
-            frame.write_right(columns.ratio_end, 2, said, ink)
+        zones = self._draw_top(frame)
         scale = _Scale(self._all, columns.balance_width)
         zones += self._draw_titles(frame, columns, scale)
         for number, line in enumerate(listing.shown):
@@ -432,6 +431,65 @@ class TrackersPage(Page):
         line = 4 + step + step * (listing.cursor - listing.shown.start)
         self._menu_at = columns.torrents_end + 1, line
         return zones + self._draw_detail(frame, current, end + 2)
+
+    def _draw_top(self, frame: Frame) -> list[Zone]:
+        """The views, and what the counts leave out."""
+        views = [
+            View(title, sum(map(kept, self._all)), alarms=title == "Needs you")
+            for title, kept in VIEWS
+        ]
+        zones = draw_views(frame, 2, views, self._view, self._show_view)
+        if unread := self._unread():
+            said, ink = f"! {unread}", frame.palette.warning
+            frame.write_right(frame.width - 2, 2, said, ink)
+        return zones
+
+    def _draw_small(self, frame: Frame) -> list[Zone]:
+        columns, listing = narrow.tracker_columns(frame.width), self._listing
+        rows = narrow.tracker_rows(frame.height, len(self._all))
+        listing.fit(rows)
+        zones = self._draw_top(frame)
+        zones += trackers_small.draw_titles(
+            frame,
+            columns,
+            self.order,
+            reverse=self.reverse,
+            press=self._press_title,
+        )
+        for number, line in enumerate(listing.shown):
+            tracker, y = self._trackers[listing.keys[line]], 5 + number
+            here = line == listing.cursor
+            if here:
+                draw_cursor(frame, y, frame.width)
+            now = self._sums.now(tracker.key)
+            trackers_small.draw_row(
+                frame, columns, self.order, y, tracker, now, here=here
+            )
+            press = partial(listing.go_to, line)
+            zones.append(Zone(0, y, frame.width, y + 1, press))
+        fade_end(frame, listing, 5, frame.width)
+        end = 5 + rows
+        draw_position(frame, listing, end, frame.width)
+        current = self.current
+        if current is None:
+            self._draw_no_line(frame)
+            return zones
+        line = 5 + listing.cursor - listing.shown.start
+        self._menu_at = columns.spans["torrents"][1] + 1, line
+        told = verdict(current, self._torrents, self._since(current))
+        replace = None
+        if current.condition is Condition.SILENT and current.named:
+            replace = partial(self._change_address, current, "replace")
+        return zones + trackers_small.draw_detail(
+            frame,
+            current,
+            told,
+            end + 1,
+            replace=replace,
+            trail=self._sums.of(current.key),
+            now=self._sums.now(current.key),
+            floor=_QUIET_RATE,
+        )
 
     def _unread(self) -> str:
         """How much of the library the counts leave out, or nothing."""
