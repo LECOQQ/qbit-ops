@@ -381,6 +381,16 @@ def test_nothing_fades_around_a_part_of_the_page(
     assert boxes == []
 
 
+def test_the_sort_menu_leaves_the_far_page_as_it_will_be() -> None:
+    page = _opened([]).draw(120, 36)
+
+    frame = _opened(["s"]).draw(120, 36)
+
+    assert any("Sort By" in "".join(c.glyph for c in r) for r in frame.rows)
+    # Left of the menu's reach, and above the footer it rewrites.
+    assert [r[:60] for r in frame.rows[:34]] == [r[:60] for r in page.rows[:34]]
+
+
 def test_the_detail_panel_is_framed_like_a_window() -> None:
     frame = _opened(["enter"]).draw(120, 36)
 
