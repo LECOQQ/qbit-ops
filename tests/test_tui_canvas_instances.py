@@ -62,6 +62,7 @@ from tests.canvas_library import (
 from tests.support import FakeQbitClient
 from tests.test_password_command import SECRET, FakeCommand
 from tests.test_qbit_client import _FakeQbit, _issue_test_certificates
+from tests.test_tui_canvas_add import _folder
 from tests.test_tui_canvas_history import _changed, _live
 from tests.test_tui_canvas_trackers import client_of
 
@@ -2061,6 +2062,70 @@ async def test_what_was_sent_before_leaving_is_said_with_its_instance(
         answer.set()
 
         await _until(pilot, lambda: "home: Added Demo" in _screen(app))
+    assert "torrents_add" not in [name for name, *_ in nas.calls]
+
+
+@pytest.mark.parametrize("confirmed", [True, False], ids=["confirmed", "read"])
+@pytest.mark.parametrize("many", [False, True], ids=["one", "folder"])
+async def test_an_add_not_sent_yet_never_follows_to_another_instance(
+    listed: None, tmp_path: Path, many: bool, confirmed: bool
+) -> None:
+    home, nas = library_client(), _other_library()
+    app = _app(home, nas)
+    magnet = f"magnet:?xt=urn:btih:{'ab' * 20}&dn=Demo"
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        app.canvas.post_message(
+            events.Paste(str(_folder(tmp_path)) if many else magnet)
+        )
+        read = "2 new torrents" if many else "comes with its metadata"
+        await _until(pilot, lambda: read in _screen(app))
+        if confirmed:
+            # No request starts while this lasts: the add waits its turn.
+            with app.shell.stage.hold(lambda: True):
+                await pilot.press("enter")
+                await pilot.pause(0.1)
+                app.show_instance("nas")
+            name = "batch" if many else "Demo"
+            said = f"home: {name}: not added"
+            await _until(pilot, lambda: said in _screen(app))
+        else:
+            app.show_instance("nas")
+            await _until(pilot, lambda: nas.sync_maindata_calls > 0)
+            await _until(pilot, lambda: "nas ▾" in _screen(app))
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+
+    for client in (home, nas):
+        assert "torrents_add" not in [name for name, *_ in client.calls]
+
+
+async def test_a_folder_under_way_is_added_to_its_instance_alone(
+    listed: None, tmp_path: Path
+) -> None:
+    home, nas = library_client(), _other_library()
+    answer, sent, add = threading.Event(), threading.Event(), home.torrents_add
+
+    def slow(**kwargs: Any) -> Any:
+        sent.set()
+        answer.wait(30)
+        return add(**kwargs)
+
+    home.torrents_add = slow  # type: ignore[method-assign]
+    app = _app(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        app.canvas.post_message(events.Paste(str(_folder(tmp_path))))
+        await _until(pilot, lambda: "2 new torrents" in _screen(app))
+        await pilot.press("enter")
+        await _until(pilot, sent.is_set)
+
+        await pilot.press("escape")
+        await _switch_to_nas(app, pilot)
+        answer.set()
+
+        await _until(pilot, lambda: "home: Added 2 torrents" in _screen(app))
+    assert [name for name, *_ in home.calls].count("torrents_add") == 1
     assert "torrents_add" not in [name for name, *_ in nas.calls]
 
 
