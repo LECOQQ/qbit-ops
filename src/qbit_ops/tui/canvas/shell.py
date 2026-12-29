@@ -32,6 +32,7 @@ from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.canvas.windows.star import StarWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
 from qbit_ops.tui.canvas.windows.theme import ThemeWindow
+from qbit_ops.tui.canvas.windows.undo import undo_latest
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ConnectionState, TuiController
 from qbit_ops.tui_preferences import load_tui_preferences
@@ -268,7 +269,23 @@ class Shell:
         frame.clear(0, row, frame.width, 1)
         sign, ink = ("✓", palette.ok) if said.good else ("!", palette.warning)
         x = frame.write(2, row, sign, ink, bold=True) + 1
-        frame.write(x, row, clipped(said.text, frame.width - x - 2))
+        offered = said.undo if self._offers_undo() else ""
+        gesture = f"Undo {offered}"
+        room = frame.width - x - 2 - (len(gesture) + 5 if offered else 0)
+        x = frame.write(x, row, clipped(said.text, room))
+        if offered:
+            start = x + 3
+            x = frame.write(start, row, "u", palette.soft, bold=True) + 1
+            end = frame.write(x, row, gesture, palette.soft)
+            self._zones.append(
+                Zone(start, row, end, row + 1, lambda: self.press_key("u"))
+            )
+
+    def _offers_undo(self) -> bool:
+        """Whether `u` means the latest change where the user is."""
+        if self.stage.window is not None or self.page.typing:
+            return False
+        return not isinstance(self.page, HistoryPage)
 
     # -- keys and pointer ------------------------------------------------------
 
@@ -314,6 +331,9 @@ class Shell:
 
     def _open(self, key: str) -> None:
         stage = self.stage
+        if key == "u" and self._offers_undo():
+            undo_latest(stage)
+            return
         windows: Mapping[str, Callable[[], Window]] = {
             "+": lambda: AddWindow(stage),
             "i": lambda: StatisticsWindow(stage),

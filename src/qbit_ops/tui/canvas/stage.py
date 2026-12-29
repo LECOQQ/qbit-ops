@@ -47,6 +47,8 @@ class Notice(NamedTuple):
     text: str
     since: float
     good: bool
+    #: What `u` would undo of it, empty when it offers nothing.
+    undo: str = ""
 
 
 @dataclass
@@ -95,9 +97,9 @@ class Stage:
         """Say above the footer, for a moment, that something failed."""
         self._said = Notice(text, self.now, good=False)
 
-    def tell(self, text: str) -> None:
+    def tell(self, text: str, undo: str = "") -> None:
         """Say above the footer, for a moment, what was done."""
-        self._said = Notice(text, self.now, good=True)
+        self._said = Notice(text, self.now, good=True, undo=undo)
 
     def hold_notice(self) -> None:
         """Its moment has not come: nothing shows it yet."""
