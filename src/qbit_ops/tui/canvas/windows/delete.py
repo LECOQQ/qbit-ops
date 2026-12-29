@@ -115,13 +115,16 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
     armed_after = Deletion.armed_after
 
     def __init__(self, window: DeleteWindow) -> None:
-        super().__init__(
-            window,
-            lambda: window.target.keys,
-            lambda: window.target,
-        )
+        # `Grouped` asks for the target as it is built.
         self._asking = window
+        super().__init__(window, self._aimed_keys, self._aimed_at)
         self._choice: DeleteChoice = "torrents"
+
+    def _aimed_keys(self) -> tuple[str, ...]:
+        return self._asking.target.keys
+
+    def _aimed_at(self) -> Target:
+        return self._asking.target
 
     def _displayed(self) -> object:
         shown = super()._displayed()

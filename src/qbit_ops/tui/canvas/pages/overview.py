@@ -142,7 +142,7 @@ class OverviewPage(Page):
         self._data = OverviewData()
         #: The unregistered torrents of each instance, and their sizing.
         self._lost: dict[str, tuple[str, ...]] = {}
-        self._sizing = Sizing(stage, lambda: self.shown)
+        self._sizing = Sizing(self)
         self._owed = False
         self._order: list[str] = []
         self._line: int | None = None

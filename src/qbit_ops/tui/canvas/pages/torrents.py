@@ -215,7 +215,7 @@ class TorrentsPage(Page):
         #: With several instances on screen: the selection by instance, what
         #: each answered of it, and whether one is still to answer.
         self._parts: dict[str, tuple[str, ...]] = {}
-        self._sizing = Sizing(stage, lambda: self.shown)
+        self._sizing = Sizing(self)
         self._owed = False
 
     @property
