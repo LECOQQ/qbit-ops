@@ -39,6 +39,7 @@ from tests.test_tui_canvas_history import (
     journal,  # noqa: F401
 )
 from tests.test_tui_canvas_history import _shell as _history_shell
+from tests.test_tui_canvas_instances import _welcome
 from tests.test_tui_canvas_space import _client, _held, _picture, _space
 from tests.test_tui_canvas_together import _asked_to_undo, _pause, _Together
 from tests.test_tui_canvas_trackers import (
@@ -158,27 +159,21 @@ def test_below_the_smallest_size_only_the_size_needed_is_said(
     assert "80 x 24" in said or size[0] < 60
 
 
-@pytest.mark.parametrize("way", [("shift+left",) * 2, ("2",)])
-def test_a_page_not_ready_says_its_size_and_the_tabs_still_turn(
-    way: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("size", SMALL[:2])
+def test_the_first_run_keeps_the_name_over_its_sheet_in_a_small_window(
+    size: tuple[int, int],
 ) -> None:
-    monkeypatch.setattr(narrow, "READY", narrow.READY - {"Torrents"})
-    shell = _space_shell()
-    for key in way:
+    shell, _ = _welcome()
+    screen(shell, *size)
+
+    for key in "seedbox.example":
         shell.press_key(key)
+    said = screen(shell, *size)
 
-    assert "120 x 36" in screen(shell, 80, 24)
-
-    for key in ("space", "a", "i", "?", "/", "+"):
-        shell.press_key(key)
-    screen(shell, 80, 24)
-
-    assert shell.stage.window is None
-    assert not shell.finished
-
-    shell.press_key("4")
-
-    assert "Whole Disk" in screen(shell, 80, 24)
+    assert "qbit-ops needs" not in said
+    assert "Connect to qBittorrent" in said
+    assert "seedbox.example" in said
+    assert __version__ in said
 
 
 @pytest.mark.parametrize("size", SMALL[:2])

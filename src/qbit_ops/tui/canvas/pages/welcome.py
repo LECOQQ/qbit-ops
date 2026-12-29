@@ -4,6 +4,7 @@ rest and the name."""
 from __future__ import annotations
 
 from qbit_ops import __version__
+from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.atlas import load_atlas
 from qbit_ops.tui.canvas.camera import Camera
 from qbit_ops.tui.canvas.chrome import Zone
@@ -47,7 +48,11 @@ class WelcomePage(Page):
             self._size = (frame.width, frame.height)
             inside = 2 * (frame.height - 4)
             radius = min(frame.width * 0.5, inside - 6.5, 112)
-            self._sphere = Sphere(radius, frame.width, inside + 8, load_atlas())
+            centre = (frame.width, inside + 8)
+            if narrow.small(frame.width, frame.height):
+                globe = narrow.overview_globe(frame.width, frame.height)
+                radius, centre = globe.radius, (globe.centre_x, globe.centre_y)
+            self._sphere = Sphere(radius, *centre, load_atlas())
         assert self._sphere is not None
         age = 60.0 if self.stage.calm else self._age
         glows = {
