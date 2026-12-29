@@ -34,8 +34,8 @@ class SortWindow(Window):
         self._before = page.order, page.reverse, page.followed
 
     def place(self, frame: Frame, width: int, height: int) -> tuple[int, int]:
-        """Under the key that opened it."""
-        return frame.width - 2 - width, 4
+        """Above the key that opened it, at the end of the footer."""
+        return frame.width - 2 - width, frame.height - 3 - height
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         palette = frame.palette
