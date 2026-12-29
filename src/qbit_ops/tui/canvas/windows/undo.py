@@ -108,7 +108,7 @@ class UndoWindow(Window):
         super().__init__(stage)
         self._entry, self._title = entry, title
         self._fresh: FreshUndoPlan | None = None
-        self._refusal = ""
+        self._refusal: tuple[Said, ...] = ()
         self._again = False
         self._reading = self._sending = False
         self._listing = 0
@@ -144,7 +144,7 @@ class UndoWindow(Window):
             if error is not None:
                 self._refuse(reason(error))
             elif isinstance(read, str):
-                self._refusal = read
+                self._refusal = (Said(read, True),)
             elif read is not None:
                 self._fresh = read
                 if not controller.lists_client_of(read):
@@ -184,7 +184,7 @@ class UndoWindow(Window):
         if self._sending or not self._ready():
             return
         if self._again:
-            self._fresh, self._refusal, self._again = None, "", False
+            self._fresh, self._refusal, self._again = None, (), False
             return
         fresh, stage = self._fresh, self.stage
         assert fresh is not None
@@ -241,15 +241,18 @@ class UndoWindow(Window):
         else:
             self.stage.warn(f"Undo: {said}")
 
-    def _refuse(self, said: str) -> None:
-        self._refusal = said[:1].upper() + said[1:]
+    def _refuse(self, said: str | Sequence[Said]) -> None:
+        """`said` is one failed line, or several, each failed or not."""
+        if isinstance(said, str):
+            said = (Said(said[:1].upper() + said[1:], True),)
+        self._refusal = tuple(said)
         self._fresh, self._again = None, True
 
     # -- the image and the keys ----------------------------------------------
 
     def _lines(self) -> Sequence[Said]:
         if self._refusal:
-            return (Said(self._refusal, True),)
+            return self._refusal
         if self._fresh is None:
             return (Said("Reading what would be put back…"),)
         return preview_of(self._fresh.entry, self._fresh.plan)
@@ -393,7 +396,7 @@ class GroupedUndoWindow(UndoWindow):
         if self._sending or not self._ready():
             return
         if self._again:
-            self._previews, self._refusal, self._again = None, "", False
+            self._previews, self._refusal, self._again = None, (), False
             return
         previews, stage = self._previews, self.stage
         assert previews is not None and self.arming is not None
@@ -429,7 +432,7 @@ class GroupedUndoWindow(UndoWindow):
         if outcomes is None:
             self._refuse("not undone" if error is None else reason(error))
             return
-        lines: list[str] = []
+        lines: list[Said] = []
         restored: list[str] = []
         unsent = warns = False
         for (member, entry), fresh, outcome in zip(
@@ -438,7 +441,7 @@ class GroupedUndoWindow(UndoWindow):
             name = spelled(member.name)
             if isinstance(outcome, str):
                 unsent = True
-                lines.append(f"On {name}: {outcome}")
+                lines.append(Said(f"On {name}: {outcome}", True))
                 continue
             assert isinstance(fresh, FreshUndoPlan)
             member.controller.apply_changes(outcome.changes)
@@ -449,17 +452,18 @@ class GroupedUndoWindow(UndoWindow):
             warns = warns or bool(said)
             title = title_of(entry, member.controller.library)
             done = f"Undone: {title[:1].lower()}{title[1:]}"
-            lines.append(f"On {name}: {'. '.join(said) or done}")
+            put_back = f"On {name}: {'. '.join(said) or done}"
+            lines.append(Said(put_back, bool(said)))
             restored.extend(
                 together.key(member.name, change.hash)
                 for change in fresh.plan.changes
             )
         shows = self.stage.window is self
         if unsent and shows:
-            self._refuse("\n".join(lines))
+            self._refuse(lines)
             return
         if unsent or warns:
-            self.stage.warn(" ".join(lines))
+            self.stage.warn(" ".join(line.text for line in lines))
         else:
             where = self._title[:1].lower() + self._title[1:]
             self.stage.tell(f"Undone {where}", changed=restored)
@@ -470,9 +474,7 @@ class GroupedUndoWindow(UndoWindow):
 
     def _lines(self) -> Sequence[Said]:
         if self._refusal:
-            return tuple(
-                Said(line, True) for line in self._refusal.splitlines()
-            )
+            return self._refusal
         if self._previews is None:
             return (Said("Reading what would be put back…"),)
         said: list[Said] = []

@@ -19,7 +19,8 @@ from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
-from qbit_ops.tui.canvas.pages.history_data import cannot_undo
+from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
+from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Window, fitting
@@ -178,6 +179,26 @@ def stepped[Choice](
     return order[here % len(order)]
 
 
+def failure_line(error: Exception) -> str:
+    """What to say of an action which failed, "Failed" said once."""
+    why = reason(error)
+    return why if why.startswith("Failed") else f"Failed: {why}"
+
+
+def inked(lines: Iterable[Said], palette: Palette) -> list[tuple[str, Colour]]:
+    """What came of a send: only what failed is inked as an error."""
+    return [
+        (line.text, palette.error if line.warns else palette.soft)
+        for line in lines
+    ]
+
+
+def troubles(change: Sending, palette: Palette) -> list[tuple[str, Colour]]:
+    """Why there is no preview, then what came of the last send."""
+    unread = [(line, palette.error) for line in change.unread.splitlines()]
+    return [*unread, *inked(change.report, palette)]
+
+
 def choosing_hints(
     cursor: str | None, *, ready: bool, waiting: bool
 ) -> Sequence[Hint]:
@@ -230,8 +251,12 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         self.sending = False
         #: Why there is no preview.
         self.unread = ""
-        #: What came of the last send, or why nothing was.
-        self.failure = ""
+        #: What came of the last send, or why nothing was, line by line.
+        self.report: tuple[Said, ...] = ()
+
+    @property
+    def failure(self) -> str:
+        return "\n".join(line.text for line in self.report)
 
     @property
     def lost(self) -> bool:
@@ -295,8 +320,9 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
     def advance(self) -> None:
         """Read the preview of a request not read yet."""
         if self.lost:
-            if not (self.failure or self.sending):
-                self.failure = "The connection changed: nothing will be sent."
+            if not (self.report or self.sending):
+                gone = "The connection changed: nothing will be sent."
+                self.report = (Said(gone, True),)
             return
         requests = tuple(self._requests())
         if self.sending or self._reading or requests == self._asked:
@@ -319,7 +345,7 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         name = spelled(self._stage.controller.name or "")
         instance = name or spelled(host).partition("://")[2] or spelled(host)
         send = self._sender(shown, tuple(self._requests()))
-        self.sending, self.failure = True, ""
+        self.sending, self.report = True, ()
         # Whatever comes back is read before anything else is sent.
         self._arming.reset()
         if not self._stage.run(
@@ -327,7 +353,8 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
             lambda outcome, error: self._take_outcome(outcome, error, instance),
         ):
             self.sending = False
-            self.failure = "Nothing sent: another request is not over."
+            busy = "Nothing sent: another request is not over."
+            self.report = (Said(busy, True),)
 
     def _wanted(self) -> bool:
         stage = self._stage
@@ -358,11 +385,13 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         else:
             self._sent(outcome, instance)
 
-    def _fail(self, said: str) -> None:
-        """`said` is one line per thing to say."""
-        self.failure = said
+    def _fail(self, said: str | Sequence[Said]) -> None:
+        """`said` is one failed line, or several, each failed or not."""
+        if isinstance(said, str):
+            said = (Said(said, True),)
+        self.report = tuple(said)
         if self._stage.window is not self._window:
-            self._stage.warn(" ".join(said.splitlines()))
+            self._stage.warn(" ".join(line.text for line in self.report))
 
     def _tell(
         self,
@@ -437,7 +466,7 @@ def _part_sent(outcome: ActionOutcome) -> str:
     if not outcome.unanswered:
         said = "Nothing more was sent."
         if outcome.error is not None:
-            said = f"Failed: {reason(outcome.error)}"
+            said = failure_line(outcome.error)
     for plan in reversed(outcome.sent):
         said = f"{done(plan)}. {said}"
     return said
@@ -635,7 +664,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
         outcome: Replies[TorrentRequest, FreshActionPlans, ActionOutcome],
         instance: str,
     ) -> None:
-        lines: list[str] = []
+        lines: list[Said] = []
         unrecorded: list[str] = []
         sent: dict[str, BulkTorrentActionPlan] = {}
         short = False
@@ -646,7 +675,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
             name = spelled(reply.part.member.name)
             said, whole, plans = _replied(reply)
             short = short or not whole
-            lines.extend(f"On {name}: {line}" for line in said)
+            lines.extend(Said(f"On {name}: {line}", not whole) for line in said)
             entry = reply.outcome.recorded if reply.outcome else None
             if entry is not None and not cannot_undo(entry):
                 entries.add(entry.path.name)
@@ -668,7 +697,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
         lot = frozenset(entries)
         self._stage.lots.update(dict.fromkeys(lot, lot))
         if short:
-            self._fail("\n".join([*lines, *unrecorded]))
+            self._fail([*lines, *(Said(one, True) for one in unrecorded)])
             # Read again: what was done counts as such, the rest can be sent.
             self._asked = None
             return
@@ -861,11 +890,7 @@ class ChangeSheet(SheetWindow):
                     )
         if shown is None and change.reading and several:
             said.append(("Reading the library…", palette.soft))
-        first: list[tuple[str, Colour]] = [
-            (line, palette.error)
-            for trouble in (change.unread, change.failure)
-            for line in trouble.splitlines()
-        ]
+        first = troubles(change, palette)
         if (said or pending) and self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
             first.append((hidden, palette.warning))

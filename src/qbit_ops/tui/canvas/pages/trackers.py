@@ -957,7 +957,7 @@ class TrackersPage(Page):
             *([Hint("esc", "Back")] if self._view else ()),
             None,
             *([Hint("r", remedy[1])] if remedy else ()),
-            *([Hint("a", "Actions")] if current else ()),
+            *((Hint("a", "Actions"), None) if current else ()),
             Hint("?", "Help"),
         )
 

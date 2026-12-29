@@ -19,6 +19,7 @@ from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
+from qbit_ops.tui.canvas.pages.history_data import Said
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import (
@@ -36,9 +37,11 @@ from qbit_ops.tui.canvas.windows.change import (
     Sending,
     Target,
     choosing_hints,
+    failure_line,
     left_out,
     named,
     stepped,
+    troubles,
 )
 from qbit_ops.tui.state import (
     DeleteChoice,
@@ -156,7 +159,7 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
         outcome: Replies[str, FreshDeletePlans, DeleteOutcome],
         instance: str,
     ) -> None:
-        lines: list[str] = []
+        lines: list[Said] = []
         unrecorded: list[str] = []
         applied: list[BulkTorrentActionPlan] = []
         gone: list[str] = []
@@ -164,29 +167,27 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
         for reply in outcome.replies:
             member = reply.part.member
             name = spelled(member.name)
-            said, removed = "", []
+            said, removed, failed = "", [], True
             sent = reply.outcome
             if reply.part.unread:
-                said, short = reply.part.unread, True
+                said = reply.part.unread
             elif reply.error:
-                said, short = f"Nothing sent: {reply.error}", True
+                said = f"Nothing sent: {reply.error}"
             elif not reply.due:
                 continue
             elif sent is None:
                 said = "Nothing was sent: the connection changed."
-                short = True
             elif sent.differs:
                 said = "The library changed: nothing was sent. Check again."
-                short = True
             elif sent.error is not None:
                 said, removed = _stopped(sent)
-                short = True
             else:
                 assert sent.applied is not None
                 applied.append(sent.applied)
-                said = f"{_deleted([sent.applied])}."
+                said, failed = f"{_deleted([sent.applied])}.", False
                 removed = [one.hash for one in sent.applied.changes]
-            lines.append(f"On {name}: {said}")
+            short = short or failed
+            lines.append(Said(f"On {name}: {said}", failed))
             gone.extend(together.key(member.name, one) for one in removed)
             journal = member.controller.journal_failure
             if journal and sent is not None:
@@ -194,7 +195,7 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
         self._asking.target.forget(gone)
         if short:
             self._asking.target = self._asking.target.without(gone)
-            self._fail("\n".join([*lines, *unrecorded]))
+            self._fail([*lines, *(Said(one, True) for one in unrecorded)])
             # Read again: what is left can be chosen again.
             self._asked = None
             return
@@ -220,7 +221,7 @@ def _stopped(outcome: DeleteOutcome) -> tuple[str, list[str]]:
         return said, [one.hash for one in error.removed]
     if outcome.unanswered:
         return UNCONFIRMED, []
-    return f"Failed: {reason(error)}", []
+    return failure_line(error), []
 
 
 def _deleted(plans: Sequence[BulkTorrentActionPlan]) -> str:
@@ -412,11 +413,7 @@ class DeleteWindow(Window):
         """What stands in the way, then what is not part of it and what
         stays: the first to keep first."""
         palette, change = self.stage.palette, self.change
-        said: list[tuple[str, Colour]] = [
-            (line, palette.error)
-            for trouble in (change.unread, change.failure)
-            for line in trouble.splitlines()
-        ]
+        said = troubles(change, palette)
         if self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
             said.append((hidden, palette.warning))
@@ -513,7 +510,12 @@ class DeleteWindow(Window):
         for row, (label, value) in enumerate(rows, start=y + 1):
             name = clipped(label, width - len(value) - 8)
             frame.write(x + 3, row, name, frame.palette.soft)
-            figure(frame, x + width - 3, row, value, frame.palette.text)
+            if self.target.owners:
+                # A count and a size: one value, in one ink.
+                ink = frame.palette.text
+                frame.write_right(x + width - 3, row, value, ink)
+            else:
+                figure(frame, x + width - 3, row, value, frame.palette.text)
         return y + len(rows) + 2
 
     def _draw_choices(

@@ -34,7 +34,7 @@ from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
-from qbit_ops.tui.canvas.pages.history_data import cannot_undo
+from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
 from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
@@ -50,6 +50,7 @@ from qbit_ops.tui.canvas.window import (
 from qbit_ops.tui.canvas.windows.change import (
     Change,
     choosing_hints,
+    inked,
     stepped,
 )
 from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
@@ -83,7 +84,8 @@ class _Change:
         self._forget = forget
         self.asked: TrackerChange | None = None
         self.shown: FreshTrackerPlan | None = None
-        self.refusal = ""
+        #: Why nothing was changed, line by line.
+        self.refusal: tuple[Said, ...] = ()
         #: The preview is not the one asked to be sent: it changed under it.
         self.moved = False
         #: Whether what is left to do is to read again.
@@ -98,7 +100,7 @@ class _Change:
         if change != self.asked or self._is_left_behind():
             if self.shown is not None:
                 self._forget()
-            self.asked, self.shown, self.refusal = change, None, ""
+            self.asked, self.shown, self.refusal = change, None, ()
             self.moved = self.again = False
             self._listing = self._listed()
             self._ask_at = now + self._pause if change else float("inf")
@@ -185,7 +187,7 @@ class _Change:
         if shown is not None:
             self._forget()
         if error is not None:
-            self.refusal = _sentence(_said(error, change))
+            self.refusal = (Said(_sentence(_said(error, change)), True),)
             # What was badly asked stays so until it is changed.
             refused = (InvalidInputError, AmbiguousSourceError)
             self.again = not isinstance(error, refused)
@@ -229,8 +231,11 @@ class _Change:
         else:
             self.stage.warn(f"{told}. {spelled(failure)}")
 
-    def _refuse(self, said: str) -> None:
-        self.refusal = _sentence(said)
+    def _refuse(self, said: str | Sequence[Said]) -> None:
+        """`said` is one failed line, or several, each failed or not."""
+        if isinstance(said, str):
+            said = (Said(_sentence(said), True),)
+        self.refusal = tuple(said)
         self.shown, self.again = None, True
 
 
@@ -405,15 +410,16 @@ class _ChangeTogether(_Change):
             if not shows:
                 stage.warn("Not changed, the preview no longer holds")
             return
+        report = [Said(line, True) for line in lines]
         for part in sent:
             said = self._told(_added([part]))
-            lines.append(f"On {spelled(part.member.name)}: {said}")
-        lines.extend(unrecorded)
+            report.append(Said(f"On {spelled(part.member.name)}: {said}"))
+        report.extend(Said(line, True) for line in unrecorded)
         if shows:
             # Read again: what was done counts as such, the rest can be sent.
-            self._refuse("\n".join(lines))
+            self._refuse(report)
         else:
-            stage.warn(" ".join(lines))
+            stage.warn(" ".join(line.text for line in report))
 
 
 def _added(parts: Sequence[_Part]) -> _Across:
@@ -466,15 +472,16 @@ def _added(parts: Sequence[_Part]) -> _Across:
 
 
 def _per_instance(shown: FreshTrackerPlan) -> Sequence[str]:
-    """What each instance receives, with several on screen."""
+    """What each instance receives, when more than one does."""
     if not isinstance(shown, _Across):
         return ()
-    return [
+    lines = [
         f"On {spelled(part.member.name)}: "
         f"{plural(len(part.shown.plan.changes), 'torrent')}"
         for part in shown.parts
         if part.shown is not None and part.shown.plan.changes
     ]
+    return lines if len(lines) > 1 else ()
 
 
 def _change(
@@ -639,8 +646,7 @@ class _TrackerSheet(SheetWindow):
         if self._mistake():
             return [(self._mistake(), palette.warning)]
         if change.refusal:
-            refused = change.refusal.splitlines()
-            return [(line, palette.error) for line in refused]
+            return inked(change.refusal, palette)
         if change.shown is None:
             reading = [("Reading the library…", palette.soft)]
             return reading if change.asked else []
@@ -1064,8 +1070,7 @@ class RemoveWindow(Window):
                 warnings.append((line, palette.soft))
             for note in change.shown.notes:
                 warnings.append((note, palette.warning))
-        for line in change.refusal.splitlines():
-            warnings.append((line, palette.error))
+        warnings.extend(inked(change.refusal, palette))
         rows = fitting(warnings, width - 4, _MOST_ROWS, room, palette.soft)
         for text, ink in rows:
             frame.write_centred(x, y, width, text, ink)

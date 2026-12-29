@@ -35,6 +35,7 @@ from tests.canvas_library import (
     wait,
 )
 from tests.support import FakeQbitClient
+from tests.test_tui_canvas_actions import _ink, _where
 from tests.test_tui_canvas_history import _ago, _arrived, _at
 from tests.test_tui_canvas_space import GIB, _figure, _held, _page
 
@@ -801,6 +802,18 @@ def test_a_delete_of_one_line_reaches_its_instance_alone() -> None:
     assert _deleted(both) == {"home": [], "attic": [([_ONE], False)]}
 
 
+def test_what_each_instance_loses_is_inked_as_one_value() -> None:
+    both = _two_of_each()
+    _select_ones(both)
+    _asked_to_delete(both)
+
+    at, row = _where(both.shell, "torrent, ")
+    frame = both.shell.draw(120, 36)
+    unit = frame.text().split("\n")[row].index("GiB", at)
+    inks = {frame.rows[row][column].ink for column in (at, unit)}
+    assert inks == {both.shell.stage.palette.text}
+
+
 @pytest.mark.parametrize("down", ["home", "attic"])
 def test_a_delete_with_a_server_down_leaves_the_other_its_own(
     down: str,
@@ -910,6 +923,99 @@ def test_a_server_down_leaves_the_other_its_own_share(down: str) -> None:
     assert _paused(both) == {down: [], other: [_ONE]}
     assert f"On {down}: Nothing sent:" in said
     assert f"On {other}: Paused" in said
+
+
+def _refuse(*args: Any, **kwargs: Any) -> None:
+    raise RuntimeError("Forbidden")
+
+
+def _colour(both: _Together, said: str) -> object:
+    """How the line starting with `said` is inked."""
+    return _ink(both.shell, said)[0]
+
+
+def test_a_pause_one_instance_refuses_is_not_sent_again_to_the_other() -> None:
+    both = _Together()
+    tried: list[object] = []
+
+    def refuse(hashes: object) -> None:
+        tried.append(hashes)
+        _refuse()
+
+    attic = both.clients["attic"]
+    pause = attic.torrents_pause
+
+    def pause_and_stop(hashes: str | list[str]) -> None:
+        pause(hashes)
+        _stopped_by_now(both)
+
+    both.clients["home"].torrents_pause = refuse  # type: ignore[method-assign]
+    attic.torrents_pause = pause_and_stop  # type: ignore[method-assign]
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+    _asked_to_pause(both)
+    _confirmed(both)
+
+    said = _read_through(both)
+    palette = both.shell.stage.palette
+    assert _colour(both, "On home: Failed") == palette.error
+    assert _colour(both, "On attic: Paused") == palette.soft
+    assert said.count("Failed") == 1
+    assert "enter Pause" in said
+    _confirmed(both)
+
+    assert len(tried) == 2
+    assert _paused(both)["attic"] == [_ONE]
+
+
+def test_a_delete_one_instance_refuses_inks_that_one_alone() -> None:
+    both = _two_of_each()
+    both.clients["home"].torrents_delete_error = RuntimeError("Forbidden")
+    _select_ones(both)
+    _asked_to_delete(both)
+    both.press("enter")
+    wait(both.shell, 1)
+
+    palette = both.shell.stage.palette
+    assert _colour(both, "On home: Failed") == palette.error
+    assert _colour(both, "On attic: Deleted") == palette.soft
+    assert screen(both.shell).count("Failed") == 1
+
+
+def test_a_removal_one_instance_refuses_inks_that_one_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    home = both.clients["home"]
+    home.torrents_remove_trackers = _refuse  # type: ignore[method-assign]
+    both.press("3")
+    page = both.shell.pages[2]
+    assert isinstance(page, TrackersPage)
+    page.open_on("alpha.example")
+    both.press("a", "d")
+    _read_through(both)
+    both.press("down")
+    _read_through(both)
+    _confirmed(both)
+
+    palette = both.shell.stage.palette
+    assert _colour(both, "On home: ") == palette.error
+    assert _colour(both, "On attic: Removed") == palette.soft
+
+
+def test_an_undo_one_instance_refuses_warns_of_that_one_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _journalled(monkeypatch, tmp_path)
+    _pause(both, "example-1")
+    home = both.clients["home"]
+    home.torrents_resume = _refuse  # type: ignore[method-assign]
+    home.torrents_start = _refuse  # type: ignore[method-assign]
+    _asked_to_undo(both)
+    _confirmed(both)
+
+    palette = both.shell.stage.palette
+    assert _colour(both, "On home: ") == palette.warning
+    assert _colour(both, "On attic: Undone") == palette.soft
 
 
 def test_a_hostile_name_leaves_the_confirmation_whole() -> None:
@@ -1671,13 +1777,18 @@ def test_an_unregistered_torrent_is_marked_on_the_instance_it_is_on(
     assert len(marks) == 1 and re.search(r"! Unregistered +1 ", marks[0])
 
 
-def _on_alpha(both: _Together, *keys: str, paste: str = "") -> str:
-    """The keys on the line of alpha, each once what the one before asked
-    for is there."""
+def _on_alpha(
+    both: _Together,
+    *keys: str,
+    paste: str = "",
+    host: str = "alpha.example",
+) -> str:
+    """The keys on the line of alpha, or of `host`, each once what the one
+    before asked for is there."""
     both.press("3")
     page = both.shell.pages[2]
     assert isinstance(page, TrackersPage)
-    page.open_on("alpha.example")
+    page.open_on(host)
     for key in keys:
         both.press(key)
         wait(both.shell, 1)
@@ -1732,6 +1843,50 @@ def test_a_tracker_change_reaches_each_instance_with_its_own_torrents(
         "home": [(one, *written), (two, *written)],
         "attic": [(one, *written)],
     }
+
+
+@pytest.mark.parametrize("change", ["replace", "add", "passkey", "remove"])
+def test_a_change_one_instance_alone_receives_counts_no_instance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    old, new = "UNMISTAKABLE-0LD0A1B2", "UNMISTAKABLE-N3W0E5F6"
+    if change == "passkey":
+        attic = both.controllers["attic"]
+        bravo = both.clients["attic"].trackers_by_hash[f"{7:040x}"]
+        bravo[0]["url"] = f"{_BRAVO}/{old}"
+        attic.apply_trackers(attic.collect_trackers())
+        wait(both.shell, 1)
+        _on_alpha(both, "a", "k", paste=old, host="bravo.example")
+        both.press("down")
+        both.shell.paste(new)
+        wait(both.shell, 1)
+        said = _read_through(both)
+    else:
+        keys = {"replace": "r", "add": "s", "remove": "d"}[change]
+        paste = "" if change == "remove" else _NEW
+        said = _on_alpha(both, "a", keys, paste=paste, host="bravo.example")
+
+    assert not re.search(r"On attic: \d", said)
+    if change == "remove":
+        both.press("down")
+        _read_through(both)
+    both.press("enter")
+    wait(both.shell, 1)
+    sent = _sent_to_trackers(both)
+    assert not sent["home"] and sent["attic"]
+
+
+def test_an_instance_not_read_is_said_when_one_alone_receives(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    _down(both.clients["home"])
+
+    said = _on_alpha(both, "a", "d")
+
+    assert "On home: not read" in said
+    assert not re.search(r"On attic: \d", said)
 
 
 def test_a_passkey_change_reaches_each_instance(
