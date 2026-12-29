@@ -1166,6 +1166,11 @@ class TuiController:
         return self._login_owed
 
     @property
+    def name(self) -> str | None:
+        """The instance reached, `None` for the one the command selects."""
+        return self._name
+
+    @property
     def connection_generation(self) -> int:
         """Changes on every `reset_connection`: a result asked for under
         an earlier value belongs to the configuration just left."""
