@@ -10,11 +10,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from functools import partial
-from textwrap import wrap
 from typing import Literal
 from urllib.parse import urlsplit
-
-from rich.cells import get_character_cell_size
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.trackers import (
@@ -32,18 +29,28 @@ from qbit_core.features.trackers import (
 from qbit_core.features.undo import is_recordable_tracker
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.figures import counted, plural
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
 from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.canvas.typed import typed_address
-from qbit_ops.tui.canvas.window import Window, draw_box, highlight
+from qbit_ops.tui.canvas.window import (
+    Arming,
+    Window,
+    capped,
+    draw_box,
+    fitting,
+    highlight,
+)
+from qbit_ops.tui.canvas.windows.change import Change
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
 
 #: Seconds without a key before the instance is asked about a change.
 _PAUSE = 0.5
 _SCHEMES = ("http", "https", "udp", "ws", "wss")
+#: Ten lines hold a failure that names a torrent of any usual length.
+_MOST_ROWS = 10
 #: The command that can choose among several matching addresses.
 _CHOOSING = {"replace": "trackers replace", "add": "trackers add-if-present"}
 
@@ -109,6 +116,15 @@ class _Change:
 
     def pace(self) -> float:
         return MOVING if self._ask_at < float("inf") else STILL
+
+    def offered(
+        self, writes: Callable[[FreshTrackerPlan], object]
+    ) -> FreshTrackerPlan | None:
+        """What confirming would write: None while there is nothing to."""
+        shown = self.shown
+        if shown is None or self.sending or self.again or not self.current():
+            return None
+        return shown if writes(shown) else None
 
     def confirm(self) -> None:
         if self.again:
@@ -200,30 +216,16 @@ def _sentence(said: str) -> str:
     return said[:1].upper() + said[1:]
 
 
-def _wrapped(text: str, width: int) -> list[str]:
-    """`text` in rows of at most `width` cells."""
-    # `wrap` counts characters: a wide one is given a second, dropped after.
-    twin = "\0"
-    spread = "".join(
-        (
-            character + twin
-            if get_character_cell_size(character) == 2
-            else character
-        )
-        for character in text
-    )
-    # A row cut between a wide character and its twin holds one cell more.
-    if spread != text:
-        width -= 1
-    # Ten lines hold a failure that names a torrent of any usual length.
-    rows = wrap(
-        spread, width, break_on_hyphens=False, max_lines=10, placeholder="…"
-    )
-    return [row.replace(twin, "") for row in rows]
-
-
 def _agreed(count: int, one: str, many: str) -> str:
     return one if count == 1 else many
+
+
+def _form_line(form: str, count: int, width: int) -> str:
+    """One way an address holds the old key, in `width` cells over two rows."""
+    tail = f", {plural(count, 'torrent')}"
+    # The two cells left over keep a second row from spilling into a third.
+    shown = without_keys(visible(form))
+    return f"{clipped(shown, width - width_of(tail) - 2)}{tail}"
 
 
 def _announced(stage: Stage, tracker: Tracker) -> str:
@@ -303,6 +305,7 @@ class _TrackerSheet(SheetWindow):
         super().__init__(stage, (fields,))
         self._heading, self._subtitle = heading, subtitle
         self._change = _Change(self, self._told)
+        self._arming = self.arming = Arming(stage, Change.armed_after)
 
     def _request(self) -> TrackerChange | None:
         """The change as the fields write it, once they are whole."""
@@ -340,7 +343,7 @@ class _TrackerSheet(SheetWindow):
         return [
             (row, ink)
             for text, ink in self._said_notes()
-            for row in _wrapped(text, self.note_width)
+            for row in capped(text, self.note_width, _MOST_ROWS)
         ]
 
     def _said_notes(self) -> Sequence[Note]:
@@ -373,13 +376,23 @@ class _TrackerSheet(SheetWindow):
             return False
         if change.again:
             return True
-        shown = change.shown
-        return (
-            shown is not None and change.current() and self._would_write(shown)
-        )
+        offered = change.offered(self._would_write)
+        return offered is not None and self._arming.armed(offered)
 
     def confirm(self) -> None:
+        self._arming.reset()
         self._change.confirm()
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        self._arming.drawn(self._change.offered(self._would_write))
+        return super().body(frame, x, y, width)
+
+    def hints(self) -> Sequence[Hint | None]:
+        hints = super().hints()
+        if self.frozen or not self._arming.waiting:
+            return hints
+        *before, leave = hints
+        return (*before, Hint("enter", self.action, off=True), leave)
 
 
 class AddressSheet(_TrackerSheet):
@@ -557,12 +570,10 @@ class PasskeySheet(_TrackerSheet):
             if not plan.changes and plan.already_up_to_date:
                 none = "Already replaced, or the two keys swapped"
             return [(other or none, palette.warning)]
+        # An address may be of any length, and the window stays whole.
+        width = 2 * self.note_width
         told = [
-            (
-                f"{without_keys(visible(form.form))}, "
-                f"{plural(form.torrent_count, 'torrent')}",
-                palette.text,
-            )
+            (_form_line(form.form, form.torrent_count, width), palette.text)
             for form in plan.forms
         ]
         room = self.note_lines - 3
@@ -596,6 +607,7 @@ class RemoveWindow(Window):
         )
         #: `True` on the removal, `False` on "Cancel", chosen beforehand.
         self.on_removal = False
+        self._arming = self.arming = Arming(stage, Change.armed_after)
 
     def advance(self) -> None:
         self._change.advance(self._request)
@@ -625,11 +637,17 @@ class RemoveWindow(Window):
         word = "Torrent" if count == 1 else "Torrents"
         return f"Remove From {counted(count)} {word}"
 
+    def _offered(self) -> FreshTrackerPlan | None:
+        return self._change.offered(lambda shown: shown.plan.changes)
+
     def _ready(self) -> bool:
         change = self._change
         if change.sending:
             return False
-        return change.again or (change.current() and bool(self._count()))
+        if change.again:
+            return True
+        offered = self._offered()
+        return offered is not None and self._arming.armed(offered)
 
     def _note(self) -> str:
         change = self._change
@@ -652,6 +670,7 @@ class RemoveWindow(Window):
     # -- the image ---------------------------------------------------------
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        self._arming.drawn(self._offered())
         palette = frame.palette
         title = clipped(f"Remove {self._tracker.name}?", width - 4)
         frame.write_centred(x, y, width, title, bold=True)
@@ -673,7 +692,9 @@ class RemoveWindow(Window):
             not self.on_removal,
             partial(self._press, removal=False),
         )
-        return self._draw_warnings(frame, x, line, width)
+        # What is left of the screen, its edges and the footer apart.
+        room = frame.height - 4 - (line - y)
+        return self._draw_warnings(frame, x, line, width, room)
 
     def _button(
         self,
@@ -700,17 +721,18 @@ class RemoveWindow(Window):
         self.zones.append(Zone(x + 2, y, x + width - 2, end, press))
         return end
 
-    def _draw_warnings(self, frame: Frame, x: int, y: int, width: int) -> int:
+    def _draw_warnings(
+        self, frame: Frame, x: int, y: int, width: int, room: int
+    ) -> int:
         palette, change = frame.palette, self._change
         warnings: list[Note] = []
         if change.moved:
             warnings.append(("Changed since the preview", palette.warning))
         for note in change.shown.notes if change.shown else ():
-            for row in _wrapped(note, width - 4):
-                warnings.append((row, palette.warning))
-        for row in _wrapped(change.refusal, width - 4):
-            warnings.append((row, palette.error))
-        for text, ink in warnings:
+            warnings.append((note, palette.warning))
+        warnings.append((change.refusal, palette.error))
+        rows = fitting(warnings, width - 4, _MOST_ROWS, room, palette.soft)
+        for text, ink in rows:
             frame.write_centred(x, y, width, text, ink)
             y += 1
         return y
@@ -720,11 +742,15 @@ class RemoveWindow(Window):
     def hints(self) -> Sequence[Hint | None]:
         if self._change.sending:
             return (Hint("esc", "Close"),)
-        chosen = not self.on_removal or self._ready()
+        enter: list[Hint] = []
+        if not self.on_removal or self._ready():
+            enter = [Hint("enter", "Confirm")]
+        elif self._arming.waiting:
+            enter = [Hint("enter", "Confirm", off=True)]
         return (
             Hint("↑↓", "Choose"),
             Hint(BOTH_TABS, "Choose"),
-            *([Hint("enter", "Confirm")] if chosen else ()),
+            *enter,
             Hint("esc", "Cancel"),
         )
 
@@ -745,4 +771,5 @@ class RemoveWindow(Window):
             self.stage.close()
         elif self._ready():
             self.on_removal = True
+            self._arming.reset()
             self._change.confirm()

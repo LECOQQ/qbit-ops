@@ -48,6 +48,7 @@ from qbit_ops.tui.canvas.stage import Instance, run_now
 from qbit_ops.tui.canvas.windows import connection, instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
+from qbit_ops.tui.canvas.windows.tracker_change import RemoveWindow
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
 from qbit_ops.tui_preferences import TuiPreferences, save_tui_preferences
@@ -2638,7 +2639,9 @@ async def test_the_journal_names_the_instance_a_change_was_sent_to(
         await _until(pilot, lambda: "Not answering" in _screen(app))
         await pilot.press("a", "d")
         await _until(pilot, lambda: "None of them" in _screen(app))
-        await pilot.press("down", "enter")
+        await pilot.press("down")
+        await _until(pilot, lambda: _can_send(app))
+        await pilot.press("enter")
         await _until(pilot, lambda: bool(read_journal()))
 
     assert [entry.name for entry in read_journal()] == [recorded]
@@ -3307,7 +3310,7 @@ async def _about_to_send(
 def _can_send(app: CanvasApp) -> bool:
     """Whether `enter` sends what the window on screen says."""
     window = app.shell.stage.window
-    if isinstance(window, UndoWindow):
+    if isinstance(window, UndoWindow | RemoveWindow):
         return window._ready()
     change = getattr(window, "change", None)
     return change is not None and change.ready
