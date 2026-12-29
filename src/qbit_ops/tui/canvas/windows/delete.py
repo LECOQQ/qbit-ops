@@ -39,12 +39,20 @@ _NAMES = 4
 class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
     """The delete a window asks of some torrents."""
 
+    #: What goes does not come back.
+    armed_after = 1.0
+
     def __init__(self, window: DeleteWindow) -> None:
         super().__init__(window, lambda: window.target.hashes)
         self._asking = window
         self._forget = window.target.forget
         #: What was last chosen and confirmed.
         self._choice: DeleteChoice = "torrents"
+
+    def _displayed(self) -> object:
+        """Another choice under the cursor is read again too."""
+        shown = self.shown
+        return None if shown is None else (shown, self._asking.cursor)
 
     def send(self, choice: DeleteChoice) -> None:
         if not self.sending:
@@ -244,6 +252,7 @@ class DeleteWindow(Window):
     # -- the image -----------------------------------------------------------
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        self.change.drawn()
         palette, inner = frame.palette, width - 4
         torrents = self.target.torrents
         question = f"Delete {self.target.named}?"
@@ -301,10 +310,13 @@ class DeleteWindow(Window):
             if self.cursor == choice:
                 for line in (row, row + 1):
                     highlight(frame, x + 1, line, width - 2)
+            ready = self.change.ready
             ink = palette.text if choice == "torrents" else palette.error
-            frame.write_centred(x, row, width, label, ink, bold=True)
+            ink = ink if ready else palette.faint
+            frame.write_centred(x, row, width, label, ink, bold=ready)
             said = clipped(note, width - 4)
-            frame.write_centred(x, row + 1, width, said, palette.soft)
+            soft = palette.soft if ready else palette.faint
+            frame.write_centred(x, row + 1, width, said, soft)
             press = partial(self._press, choice)
             self.zones.append(Zone(x, row, x + width, row + 2, press))
             row += 2
@@ -323,10 +335,10 @@ class DeleteWindow(Window):
     # -- keys and pointer ----------------------------------------------------
 
     def _press(self, choice: DeleteChoice) -> None:
-        """Send it. What is shown next is chosen anew."""
-        if not self.change.sending:
-            self.cursor = None
+        """Send it, once read. What is shown next is chosen anew."""
+        if self.change.ready:
             self.change.send(choice)
+            self.cursor = None
 
     def hints(self) -> Sequence[Hint | None]:
         if self.change.sending:

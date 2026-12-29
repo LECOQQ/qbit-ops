@@ -161,6 +161,7 @@ class ConfirmWindow(Window):
         return said
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        self.change.drawn()
         question = f"{self.verb} {self.target.named}?"
         y = self.title(frame, x, y, width, clipped(question, width - 6))
         y += 1
