@@ -733,6 +733,7 @@ def test_the_preview_counts_what_changes_and_what_does_not_come_back(
     counts = {
         label: _value(both.shell, label)
         for label in (
+            "Categories Created",
             "Categories Filled In",
             "Tags Added",
             "Trackers Added",
@@ -743,7 +744,51 @@ def test_the_preview_counts_what_changes_and_what_does_not_come_back(
         )
     }
 
-    assert list(counts.values()) == ["1", "1", "1", "1", "1", "1", "1"]
+    assert list(counts.values()) == ["1"] * 8
+
+
+def test_a_category_to_create_is_listed_only_when_there_is_one(
+    home_folder: Path,
+) -> None:
+    both = _Instances()
+    both.clients["attic"].categories["films"] = {"name": "films"}
+    both.manage("down")
+    both.shell.press_key("r")
+    _type(both.shell, str(_backup_file(home_folder)))
+    wait(both.shell, 0.1)
+
+    assert "Categories Created" not in screen(both.shell)
+    assert _value(both.shell, "Categories Filled In") != ""
+
+
+@pytest.mark.parametrize("way", ["a failure", "a stop"])
+def test_a_category_created_is_not_nothing_changed(
+    home_folder: Path, way: str
+) -> None:
+    both = _restoring(_backup_file(home_folder, rss_rules=None))
+    client = both.clients["attic"]
+    client.torrents = client.torrents[1:2]
+    client.torrents[0]["category"] = ""
+    client.torrents[0]["hash"] = _hash(2)
+    both.shell.press_key("enter")  # the library changed: shown again
+    _arm(both.shell)
+    if way == "a failure":
+        client.set_category_error = RuntimeError("refused")
+    else:
+        send = client.torrents_create_category
+
+        def then_left(name: str, **kwargs: Any) -> None:
+            both.shell.press_key("escape")
+            send(name, **kwargs)
+
+        client.torrents_create_category = then_left  # type: ignore[method-assign]
+
+    both.shell.press_key("enter")
+
+    assert client.created_categories == ["films"]
+    said = screen(both.shell)
+    assert "1 category created" in said
+    assert "nothing changed" not in said
 
 
 def test_a_category_that_stays_is_listed_only_when_there_is_one(
