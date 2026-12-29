@@ -42,6 +42,7 @@ from tests.test_tui_canvas_history import _shell as _history_shell
 from tests.test_tui_canvas_space import _client, _held, _picture, _space
 from tests.test_tui_canvas_together import _Together
 from tests.test_tui_canvas_trackers import (
+    _OFF,
     _WORKING,
     ALPHA,
     NEW,
@@ -788,7 +789,106 @@ def test_the_replace_button_of_a_small_window_opens_its_sheet(
     shell.press(row.index("Replace…"), y)
     shell.release(row.index("Replace…"), y)
 
-    assert "announce to it" in screen(shell, *size)
+    assert "1 torrent announces to it" in screen(shell, *size)
+
+
+def _press_said(shell: Shell, size: tuple[int, int], said: str) -> None:
+    """A click on the first place `said` is drawn."""
+    rows = screen(shell, *size).split("\n")
+    y, row = next((y, row) for y, row in enumerate(rows) if said in row)
+    shell.press(row.index(said), y)
+    shell.release(row.index(said), y)
+
+
+@pytest.mark.parametrize("size", SMALL[:2])
+def test_the_unregistered_button_of_a_small_window_shows_them(
+    size: tuple[int, int],
+) -> None:
+    shell = _trackers("down")
+
+    _press_said(shell, size, "r Show 1 Unregistered")
+    said = screen(shell, *size)
+
+    assert shell.page.title == "Torrents"
+    assert "state:unregistered" in said
+
+
+def test_the_unregistered_button_shows_them_on_every_instance() -> None:
+    refused = [
+        {
+            "url": "https://gone.example/announce",
+            "msg": "Unregistered torrent",
+            "status": 4,
+        }
+    ]
+    both = _Together(
+        **{
+            name: library_client(
+                torrents=[torrent(1, content_path="/data/a")],
+                trackers_by_hash={torrent(1)["hash"]: refused},
+            )
+            for name in ("home", "attic")
+        }
+    )
+    for controller in both.controllers.values():
+        controller.apply_trackers(controller.collect_trackers())
+    both.shell.press_key("3")
+    wait(both.shell, 1)
+
+    _press_said(both.shell, (80, 24), "r Show 2 Unregistered")
+
+    assert both.shell.page.title == "Torrents"
+
+
+@pytest.mark.parametrize(
+    ("torrents", "said"),
+    [
+        (((_WORKING, _OFF),), "1 torrent lists it, 1 address off"),
+        (((_WORKING,), (_OFF,)), "2 torrents list it, 1 address off"),
+        (((_WORKING,),), "1 torrent announces to it"),
+        (((_WORKING,), (_WORKING,)), "2 torrents announce to it"),
+    ],
+)
+def test_a_count_of_torrents_agrees_with_what_they_do(
+    torrents: tuple[tuple[dict[str, Any], ...], ...], said: str
+) -> None:
+    """One entry per torrent: what each of its addresses answers."""
+    held = [torrent(number) for number in range(len(torrents))]
+    client = library_client(
+        torrents=held,
+        trackers_by_hash={
+            item["hash"]: [
+                {"url": f"{ALPHA}/{number}", **answer}
+                for number, answer in enumerate(answers)
+            ]
+            for item, answers in zip(held, torrents, strict=True)
+        },
+    )
+    shell = _trackers(client=client)
+    shell.press_key("a")
+    shell.press_key("r")
+
+    assert said in screen(shell, 80, 24)
+
+
+def test_a_passkey_nobody_asks_for_is_named_in_faint_ink() -> None:
+    shell = _trackers("r")
+    palette = shell.stage.palette
+
+    def ink() -> object:
+        frame = shell.draw(80, 24)
+        for row, line in zip(frame.rows, frame.text().split("\n"), strict=True):
+            if "│  Passkey" in line:
+                return row[line.index("│  Passkey") + 3].ink
+        raise AssertionError("no passkey field")
+
+    assert ink() == palette.faint
+    shell.press_key("down")
+    assert ink() == palette.faint
+    shell.press_key("up")
+    shell.paste("https://new.example/announce/{passkey}")
+
+    assert ink() == palette.soft
 
 
 @pytest.mark.parametrize("size", SMALL[:2])
