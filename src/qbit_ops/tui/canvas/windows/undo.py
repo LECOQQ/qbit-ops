@@ -38,7 +38,11 @@ def undo_latest(stage: Stage) -> None:
         entries = read.entries if read else ()
         entry = next((one for one in entries if not cannot_undo(one)), None)
         if entry is None:
-            stage.warn("No change to undo.")
+            # With several, the journal read is the one of this instance only.
+            name, where = controller.instance_name, ""
+            if name is not None and len(stage.instances()) > 1:
+                where = f" on {spelled(name)}"
+            stage.warn(f"No change to undo{where}.")
             return
         controller.apply_changes(read)
         title = title_of(entry, controller.library)
