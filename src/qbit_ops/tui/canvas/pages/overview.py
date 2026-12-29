@@ -173,6 +173,7 @@ class OverviewPage(Page):
                 member.state.trackers,
                 member.state.free_space,
                 member.state.connection,
+                member.state.history,
             )
         )
         if len(read) == len(self._read) and all(map(is_, read, self._read)):
@@ -536,7 +537,10 @@ class OverviewPage(Page):
             (top + 4, "Received", data.received_bytes, palette.download[1]),
         ):
             frame.write(x, y, label, palette.soft)
-            figure(frame, end, y, format_bytes(amount), ink)
+            if amount is None:
+                frame.write_right(end, y, "–", palette.faint)
+            else:
+                figure(frame, end, y, format_bytes(amount), ink)
         frame.write(x, top + 5, "Ratio", palette.soft)
         frame.write_right(end, top + 5, ratio(data.ratio))
 
