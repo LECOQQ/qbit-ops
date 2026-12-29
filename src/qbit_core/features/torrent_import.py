@@ -241,7 +241,8 @@ def _discover_zip(
 ) -> list[_RawEntry]:
     try:
         archive = zipfile.ZipFile(source)
-    except (OSError, zipfile.BadZipFile) as error:
+    # A damaged directory, or one of a later version, raises more than one kind.
+    except Exception as error:
         raise TorrentImportError(
             f"Unable to open {source} as a zip archive: {error}"
         ) from error

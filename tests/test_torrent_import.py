@@ -610,6 +610,19 @@ def test_what_was_read_is_compared_with_the_client_later(
     assert (plan.discovered, plan.ready) == (1, ())
 
 
+def test_an_archive_of_an_unknown_version_is_refused(tmp_path: Path) -> None:
+    source = tmp_path / "batch.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("a.torrent", _build_torrent("a"))
+    data = bytearray(source.read_bytes())
+    # The version needed to read the member, in the central directory.
+    data[data.index(b"PK\x01\x02") + 6] = 0xFF
+    source.write_bytes(data)
+
+    with pytest.raises(TorrentImportError):
+        read_torrent_import(source)
+
+
 @pytest.mark.parametrize("given", ["folder", "file"])
 def test_an_oversized_file_is_not_read_whole(
     tmp_path: Path, given: str, monkeypatch: pytest.MonkeyPatch
