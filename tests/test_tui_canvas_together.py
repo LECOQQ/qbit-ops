@@ -2287,6 +2287,27 @@ def _tags_held(both: _Together) -> dict[str, str]:
     }
 
 
+def test_a_preview_of_tags_tells_an_addition_from_a_removal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both, _ = _retagging(monkeypatch, tmp_path)
+    home = both.clients["home"]
+    home.torrents = [torrent(1, tags="old"), torrent(2, tags="")]
+    both.read()
+    both.press("2", "ctrl+a", "a", "t")
+    wait(both.shell, 0.5)
+    # "new" on; "old", carried by some only, on then off.
+    both.press("space", "down", "space", "space")
+
+    said = _read_through(both)
+
+    # The same torrents there: said once.
+    assert said.count("On attic: 1 of 1 will change.") == 1
+    assert "On home: 2 of 2 will get tags." in said
+    assert "On home: 1 of 2 will lose tags." in said
+    assert "On home: 2 of 2 will change." not in said
+
+
 def test_u_puts_back_every_plan_of_a_confirmation_last_sent_first(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
