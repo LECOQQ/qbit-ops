@@ -159,6 +159,9 @@ class TrackerStatusReport:
     unread_torrents: int = 0
     #: The bound on per-torrent tracker lookups, `None` for none.
     lookup_limit: int | None = None
+    #: The lookups stopped before the end, as in `Inspection`: the torrents
+    #: never asked are counted in `collection_errors`.
+    reading_stopped: bool = False
 
 
 _EXIT_CODE_BY_OVERALL_HEALTH: dict[TrackerHealth, int] = {
@@ -572,6 +575,7 @@ def collect_tracker_status(
         wasted_unreported=inspection.selection.wasted_unreported,
         unread_torrents=inspection.unread_torrents,
         lookup_limit=max_lookups,
+        reading_stopped=inspection.reading_stopped,
     )
 
 
