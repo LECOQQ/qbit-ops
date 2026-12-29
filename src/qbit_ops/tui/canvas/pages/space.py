@@ -14,7 +14,13 @@ from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, across, mix
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.flow import strength
-from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    tail_of,
+    width_of,
+)
 from qbit_ops.tui.canvas.mosaic import Tile
 from qbit_ops.tui.canvas.pages.space_data import (
     LEGEND,
@@ -51,7 +57,6 @@ from qbit_ops.tui.canvas.stage import MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots
 from qbit_ops.tui.canvas.windows.change import Target
 from qbit_ops.tui.canvas.windows.torrent_menu import torrent_menu
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiState
 
 #: The first row of the map, and the rows the page keeps around it.
@@ -332,7 +337,7 @@ class SpacePage(Page):
                 frame.write(3, _TOP + 2, "Reading the library", self._faint())
             else:
                 x = frame.write(3, _TOP + 2, "!", frame.palette.warning)
-                why = clipped(visible(failure), frame.width - x - 3)
+                why = clipped(spelled(failure), frame.width - x - 3)
                 frame.write(x + 1, _TOP + 2, why)
             return []
         if not self._folders:
@@ -497,7 +502,7 @@ class SpacePage(Page):
             block = self._plan.blocks[number]
             if counts.get(block.zone, 0) < most:
                 counts[block.zone] = counts.get(block.zone, 0) + 1
-                found[number] = visible(block.torrents[0].name)
+                found[number] = spelled(block.torrents[0].name)
         return found
 
     def _draw_block(
@@ -567,7 +572,7 @@ class SpacePage(Page):
             if block.size is None:
                 name = f"{count} of unknown size"
         else:
-            name = visible(block.torrents[0].name)
+            name = spelled(block.torrents[0].name)
         place = min(4, height - 2)
         short = telling_part(name, shared)
         lines, margin = ["…"], 0
@@ -602,7 +607,7 @@ class SpacePage(Page):
         if block.rest:
             name = plural(len(block.torrents), "smaller torrent")
         else:
-            name = clipped(visible(block.torrents[0].name), 40)
+            name = clipped(spelled(block.torrents[0].name), 40)
         size = measured(block.size, block.unknown)
         length = width_of(name) + width_of(size) + 4
         x = max(2, min(x - 1, frame.width - 2 - length))

@@ -21,7 +21,7 @@ from qbit_ops.tui.canvas.chrome import (
     health,
 )
 from qbit_ops.tui.canvas.colours import stepped
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.overview import OverviewPage
 from qbit_ops.tui.canvas.pages.space import SpacePage
@@ -50,7 +50,6 @@ from qbit_ops.tui.canvas.windows.star import BugWindow, StarWindow
 from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
 from qbit_ops.tui.canvas.windows.theme import ThemeWindow
 from qbit_ops.tui.canvas.windows.undo import undo_latest
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ConnectionState, TuiController
 from qbit_ops.tui_preferences import load_tui_preferences
 
@@ -286,9 +285,9 @@ class Shell:
         name = "qBittorrent"
         # One instance that was never named is known by its address.
         if shown is not None and (len(rows) > 1 or shown != "default"):
-            name = visible(shown)
+            name = spelled(shown)
         elif state.status is not None and state.status.host:
-            name = visible(state.status.host).partition("://")[2] or name
+            name = spelled(state.status.host).partition("://")[2] or name
         elif state.connection is ConnectionState.CONNECTING:
             name = "Connecting"
         return Corner(name, *health(state, self.stage.palette))
@@ -311,7 +310,7 @@ class Shell:
         x = frame.write(x, row, said) + 2
         if state.last_error is not None:
             why = clipped(
-                visible(state.last_error.message), frame.width - x - 2
+                spelled(state.last_error.message), frame.width - x - 2
             )
             frame.write(x, row, why, palette.faint)
 

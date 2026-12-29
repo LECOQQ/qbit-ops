@@ -9,12 +9,11 @@ from qbit_core.features.peers import ConnectedPeer, PeerTraffic
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.pages.overview_data import FOUND_BY, rate_words
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import Window
-from qbit_ops.tui.formatting import visible
 
 #: Lines of peers on a screen 36 lines high; two more lines show one more.
 _ROWS = 14
@@ -119,9 +118,9 @@ class PeersWindow(Window):
             rate = max(peer.upload_rate, peer.download_rate)
             ink = palette.text if rate else palette.soft
             faded = palette.soft if rate else palette.faint
-            client = visible(peer.client) or "Unknown"
+            client = spelled(peer.client) or "Unknown"
             frame.write(left, line, clipped(client, 14), ink)
-            name = visible(names.get(peer.torrent_hash, "unknown"))
+            name = spelled(names.get(peer.torrent_hash, "unknown"))
             frame.write(left + 15, line, clipped(name, 33), faded)
             has = "?"
             if peer.progress is not None:

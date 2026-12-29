@@ -11,7 +11,7 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted, days, ratio
-from qbit_ops.tui.canvas.frame import Frame
+from qbit_ops.tui.canvas.frame import Frame, spelled
 from qbit_ops.tui.canvas.queue import QueueReads, queue_said
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import (
@@ -22,7 +22,6 @@ from qbit_ops.tui.canvas.window import (
     Window,
     draw_group,
 )
-from qbit_ops.tui.formatting import visible
 
 _CATEGORIES_SHOWN = 5
 
@@ -231,7 +230,7 @@ def _exchanged(frame: Frame, sent: int, received: int) -> list[Row]:
 def _category_rows(snapshots: Sequence[TorrentSnapshot]) -> list[Row]:
     sizes: dict[str, int] = {}
     for snapshot in snapshots:
-        name = visible(snapshot.category) or "none"
+        name = spelled(snapshot.category) or "none"
         sizes[name] = sizes.get(name, 0) + snapshot.size
     ranked = sorted(sizes.items(), key=lambda item: (-item[1], item[0]))
     if len(ranked) > _CATEGORIES_SHOWN:

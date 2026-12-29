@@ -42,6 +42,7 @@ from qbit_ops.config import (
 )
 from qbit_ops.connecting import Saved, Typed, shown_address
 from qbit_ops.history_store import HistoryWrite
+from qbit_ops.tui.canvas.frame import spelled
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
@@ -56,7 +57,6 @@ from qbit_ops.tui.data import (
     Reading,
     read_failure,
 )
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.safe_trace import SafeTraceApp
 from qbit_ops.tui.state import (
     ConnectionState,
@@ -447,15 +447,15 @@ class CanvasApp(SafeTraceApp):
 
     def _say_connected(self, typed: Typed, saved: Saved, version: str) -> None:
         stage = self.shell.stage
-        name = visible(typed.name or shown_address(saved.host))
+        name = spelled(typed.name or shown_address(saved.host))
         if saved.warnings:
             said, count = saved.warnings[0], len(saved.warnings)
             if count > 1:
                 # The count first: a long line is clipped at its end.
                 said = f"{count} warnings, first: {said}"
-            stage.warn(visible(said))
+            stage.warn(spelled(said))
         elif version:
-            stage.tell(f"Connected to {name}, qBittorrent {visible(version)}")
+            stage.tell(f"Connected to {name}, qBittorrent {spelled(version)}")
         else:
             stage.tell(f"Saved {name}. It will connect when it answers")
 

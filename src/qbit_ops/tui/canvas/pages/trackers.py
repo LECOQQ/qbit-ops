@@ -19,7 +19,7 @@ from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.figures import counted, plural, ratio, rounded
 from qbit_ops.tui.canvas.flow import strength
-from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.listing import (
     Listing,
     View,
@@ -60,7 +60,6 @@ from qbit_ops.tui.canvas.windows.tracker_change import (
     PasskeySheet,
     RemoveWindow,
 )
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ConnectionState
 
 _QUIET_RATE = 1024**2
@@ -342,7 +341,7 @@ class TrackersPage(Page):
         trackers = self.stage.state.trackers
         said = "Reading the trackers…"
         if trackers.failure is not None:
-            said = f"Trackers not read: {visible(trackers.failure)}"
+            said = f"Trackers not read: {spelled(trackers.failure)}"
         elif unread := self._unread():
             said = unread
         elif trackers.value is not None:
@@ -807,7 +806,7 @@ class TrackersPage(Page):
             elif count is None:
                 stage.warn(f"{tracker.name}: not reannounced")
             elif controller.journal_failure is not None:
-                stage.warn(visible(controller.journal_failure))
+                stage.warn(spelled(controller.journal_failure))
             else:
                 said = plural(count, "torrent")
                 stage.tell(f"Reannounced {said} of {tracker.name}")

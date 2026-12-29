@@ -21,7 +21,7 @@ from qbit_core.features.space import DiskFreeSpace
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, plural, short_rate
-from qbit_ops.tui.canvas.frame import clipped, width_of
+from qbit_ops.tui.canvas.frame import clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history_data import (
     local_today,
     today_together,
@@ -29,7 +29,6 @@ from qbit_ops.tui.canvas.pages.history_data import (
 from qbit_ops.tui.canvas.pages.torrents_data import seconds_left, seeds_of
 from qbit_ops.tui.canvas.together import key
 from qbit_ops.tui.data import TrackerReading
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiState
 
 #: From this Web API, qBittorrent 5.2, a refusal has a status of its own.
@@ -134,7 +133,7 @@ def read_together(sources: Sequence[Source]) -> OverviewData:
         _summed(read),
         ratio=sent / received if received else None,
         disks=tuple(
-            Disk(visible(source.instance), stats.free_space_bytes)
+            Disk(spelled(source.instance), stats.free_space_bytes)
             for source, stats in read
         ),
     )
@@ -294,7 +293,7 @@ def _on(instance: str, alone: str) -> str:
     """Which instance it is, or `alone` while there is but one."""
     if not instance:
         return alone
-    return clipped(f"on {visible(instance)}", _ATTENTION_WIDTH)
+    return clipped(f"on {spelled(instance)}", _ATTENTION_WIDTH)
 
 
 def _silent_trackers(
@@ -313,7 +312,7 @@ def _silent_trackers(
     title = f"{plural(len(silent), 'tracker')} failing"
     detail = "their announces fail"
     if len(silent) == 1:
-        title = clipped(visible(first), _ATTENTION_WIDTH)
+        title = clipped(spelled(first), _ATTENTION_WIDTH)
         detail = _how_silent(first, silent[first])
     return [Attention(Severity.ERROR, title, detail, tracker=first)]
 
@@ -390,7 +389,7 @@ def _arrivals(
     coming = [
         Arrival(
             torrent_hash=key(source.instance, torrent.hash),
-            name=visible(torrent.name),
+            name=spelled(torrent.name),
             progress=torrent.progress,
             seconds_left=left,
             limited=stats.alternative_limits_enabled,
@@ -410,7 +409,7 @@ def _disks(
     """A disk per save path, the default one first. Until they are read,
     the one the refresh tells."""
     if read:
-        return tuple(Disk(visible(one.path), one.free_bytes) for one in read)
+        return tuple(Disk(spelled(one.path), one.free_bytes) for one in read)
     if instance.free_space_bytes is None:
         return ()
     return (Disk("Main disk", instance.free_space_bytes),)

@@ -6,8 +6,8 @@ from collections.abc import Callable
 from functools import partial
 
 from qbit_ops.tui.canvas.chrome import LOST, Hint
+from qbit_ops.tui.canvas.frame import spelled
 from qbit_ops.tui.canvas.stage import Stage, reason
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
 
 LIMITS_HINT = Hint("space", "Alternative Limits")
@@ -20,7 +20,7 @@ def unreachable(state: TuiState, name: str | None) -> str | None:
         and state.instance_stats is not None
     ):
         return None
-    who = "The instance" if name is None else visible(name)
+    who = "The instance" if name is None else spelled(name)
     refused = state.connection in LOST and (
         state.connection is not ConnectionState.RECONNECTING
     )
@@ -44,7 +44,7 @@ def switch_limits(
     instance answers: `say(text, mode, unsure)`, `mode` being the one read
     back. Without it, `text` says why, and `unsure` that the change may
     have been applied."""
-    of_it = "" if name is None else f" for {visible(name)}"
+    of_it = "" if name is None else f" for {spelled(name)}"
     why = unreachable(controller.state, name)
     if why is not None:
         say(why, None, False)

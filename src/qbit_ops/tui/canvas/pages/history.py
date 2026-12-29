@@ -19,7 +19,13 @@ from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
-from qbit_ops.tui.canvas.frame import Frame, clipped, width_of, wrapped
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    width_of,
+    wrapped,
+)
 from qbit_ops.tui.canvas.listing import (
     Listing,
     View,
@@ -51,7 +57,6 @@ from qbit_ops.tui.canvas.pages.history_data import (
 from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots, figure
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
-from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import TuiController
 
 #: The row of the month names, those of the totals and the rule under, and
@@ -443,12 +448,12 @@ class HistoryPage(Page):
         """Why the days or the facts shown may not be all of them."""
         for member in together.members(self.stage):
             state = member.state
-            of = f" of {visible(member.name)}" if member.name else ""
+            of = f" of {spelled(member.name)}" if member.name else ""
             if state.history.failure is not None:
-                why = visible(state.history.failure)
+                why = spelled(state.history.failure)
                 return f"The history{of} can't be read: {why}"
             if state.changes.failure is not None:
-                why = visible(state.changes.failure)
+                why = spelled(state.changes.failure)
                 return f"The changes{of} can't be read: {why}"
         if self.stage.state.history_recording is False:
             return "Keep History is off: days are not recorded."
@@ -608,7 +613,7 @@ def _draw_line(
     frame.write(23, y, kind.value, sign_ink, bold=True)
     loud = current or fact.kind is Kind.PROBLEM
     room = large - 29 - width_of(fact.value)
-    named = clipped(visible(fact.instance), _NAMED)
+    named = clipped(spelled(fact.instance), _NAMED)
     taken = width_of(named) + 2 if named else 0
     said = clipped(fact.text, room - (5 if new else 0) - taken)
     ink = palette.text if loud else palette.soft

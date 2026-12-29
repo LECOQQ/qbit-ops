@@ -8,10 +8,9 @@ from typing import NamedTuple
 
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import mix
-from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import Window, draw_box, highlight
-from qbit_ops.tui.formatting import visible
 
 
 class Entry(NamedTuple):
@@ -79,7 +78,7 @@ class Menu(Window):
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         palette = frame.palette
-        title = clipped(visible(self.heading), width - 6)
+        title = clipped(spelled(self.heading), width - 6)
         frame.write(x + 3, y, title, palette.faint)
         line = y + 1
         for group in self.groups:
