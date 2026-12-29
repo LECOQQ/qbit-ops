@@ -54,6 +54,11 @@ from qbit_ops.tui.canvas.typed import typed
 from qbit_ops.tui.canvas.window import draw_box, highlight
 from qbit_ops.tui.canvas.windows.filters import FiltersWindow
 from qbit_ops.tui.canvas.windows.sort import SortWindow
+from qbit_ops.tui.canvas.windows.torrent_menu import (
+    Target,
+    copy_hashes,
+    torrent_menu,
+)
 from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.formatting import visible
 
@@ -138,6 +143,7 @@ class TorrentsPage(Page):
         ("Select All Shown", "ctrl a"),
         ("Select None", "ctrl d"),
         ("Show Them All Again", "esc"),
+        ("Actions", "a"),
     )
 
     def __init__(self, stage: Stage) -> None:
@@ -834,12 +840,13 @@ class TorrentsPage(Page):
         move, views = Hint("↑↓", "Move"), Hint(BOTH_TABS, "View")
         select = [Hint("space", "Select")] if current else []
         details = [Hint("enter", "Details")] if current else []
+        acts = [Hint("a", "Actions")] if current or self.selected else []
         end = (None, Hint("?", "Help"), Hint("q", "Quit"))
         way = self._way_back()
         back = [] if way is None else [Hint("esc", way[0])]
         if self.opened and current:
-            read = Hint("r", "Read Again")
-            return (move, views, *back, None, read, Hint("h", copies), *end)
+            read, hashes = Hint("r", "Read Again"), Hint("h", copies)
+            return (move, views, *back, None, read, hashes, *acts, *end)
         if self.selected:
             return (
                 move,
@@ -849,6 +856,7 @@ class TorrentsPage(Page):
                 *select,
                 *details,
                 Hint("h", copies),
+                *acts,
                 *end,
             )
         away = bool(self._text or self._view)
@@ -861,6 +869,7 @@ class TorrentsPage(Page):
             None,
             *select,
             *(() if away else (Hint("+", "Add"),)),
+            *acts,
             *end,
         )
 
@@ -888,8 +897,8 @@ class TorrentsPage(Page):
         elif key == "r" and self.opened and self._detail is not None:
             self._detail.due, self._detail.read_at = True, None
             self.advance(0)
-        elif key == "h":
-            self._copy_hashes()
+        elif key in ("h", "a"):
+            (self._copy_hashes if key == "h" else self._open_actions)()
         elif key == "escape":
             way = self._way_back()
             if way is not None:
@@ -933,19 +942,27 @@ class TorrentsPage(Page):
         current = self._listing.current
         return () if current is None else (current,)
 
-    def _copy_hashes(self) -> None:
+    def _target(self) -> Target:
+        """The torrents aimed at, those the filters hide counted."""
         hashes = self.aimed()
-        if not hashes:
+        hidden = sum(key not in self._torrents for key in hashes)
+        return Target(tuple(self._library[key] for key in hashes), hidden)
+
+    def _copy_hashes(self) -> None:
+        if self.aimed():
+            copy_hashes(self.stage, self._target())
+
+    def _open_actions(self) -> None:
+        if not self.aimed():
             return
-        one = len(hashes) == 1
-        many = f"{counted(len(hashes))} hashes"
-        if self.stage.copy("\n".join(hashes)):
-            name = clipped(visible(self._library[hashes[0]].name), 60)
-            said = f"the hash of {name}" if one else f"{many}, one per line"
-            self.stage.tell(f"Copied {said}")
-        else:
-            said = hashes[0] if one else f"{many} sent to the terminal"
-            self.stage.warn(f"Copy unconfirmed: {said}")
+        row = _TOP + self._listing.cursor - self._listing.first
+        menu = torrent_menu(
+            self.stage,
+            self._target(),
+            at=lambda: (44, row + 1),
+            lit=lambda: row,
+        )
+        self.stage.show(menu)
 
     def _select(self) -> None:
         """The torrent under the cursor, then on to the next one."""

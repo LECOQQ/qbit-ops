@@ -42,6 +42,7 @@ from qbit_ops.tui.canvas.pages.space_data import (
 from qbit_ops.tui.canvas.pages.torrents_data import Mood
 from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots
+from qbit_ops.tui.canvas.windows.torrent_menu import Target, torrent_menu
 from qbit_ops.tui.formatting import visible
 
 #: The first row of the map, and the rows the page keeps around it.
@@ -71,6 +72,7 @@ class SpacePage(Page):
         ("Open the Folder, then Torrents", "enter"),
         ("Select", "space"),
         ("Clear, then Back", "esc"),
+        ("Actions", "a"),
     )
 
     def __init__(self, stage: Stage) -> None:
@@ -666,6 +668,7 @@ class SpacePage(Page):
             *([Hint("esc", "Back")] if back else ()),
             None,
             Hint("space", "Select"),
+            Hint("a", "Actions"),
             None,
             Hint("?", "Help"),
         )
@@ -686,8 +689,8 @@ class SpacePage(Page):
             step = 1 if key == "tab" else -1
             number = (self._number() + step) % (len(self._folders) + 1)
             self._opener(number)()
-        elif key == "space":
-            self._select(here)
+        elif key in ("space", "a"):
+            (self._select if key == "space" else self._open_actions)(here)
         elif key == "enter":
             number = self._here_folder()
             if number is not None:
@@ -698,6 +701,21 @@ class SpacePage(Page):
             return False
         self._lay()
         return True
+
+    def _open_actions(self, block: Block) -> None:
+        """The menu on the selection, else on the torrents of `block`."""
+        hashes = self.stage.state.selected_hashes or block.hashes
+        library = self.stage.controller.library
+        torrents = tuple(one for one in library if one.hash in hashes)
+        if not torrents:
+            return
+        tile = block.tile
+        menu = torrent_menu(
+            self.stage,
+            Target(torrents),
+            at=lambda: (tile.x + 2, tile.y + 1),
+        )
+        self.stage.show(menu)
 
     def _put_cursor(self, block: Block) -> None:
         self._here = block

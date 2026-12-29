@@ -114,6 +114,7 @@ from qbit_core.features.undo import (
 from qbit_core.qbit.client import (
     failure_text,
     is_refused_login,
+    went_unanswered,
 )
 from qbit_core.qbit.fields import (
     get_field_as_int,
@@ -872,6 +873,62 @@ class UndoOutcome:
     warnings: tuple[str, ...] = ()
     #: The journal as it stands after the undo.
     changes: ChangesRead | None = None
+
+
+@dataclass(frozen=True)
+class TorrentRequest:
+    """One change asked of the torrents aimed at."""
+
+    action: TuiBulkAction
+    hashes: tuple[str, ...]
+    category: str | None = None
+    tags: tuple[str, ...] = ()
+    download_limit: int | None = None
+    upload_limit: int | None = None
+
+
+@dataclass(frozen=True)
+class FreshActionPlans:
+    """What some requests would change, and the client it was read from."""
+
+    plans: tuple[BulkTorrentActionPlan, ...]
+    client_identity: int
+
+    def says_the_same(self, other: FreshActionPlans) -> bool:
+        """Whether both would change the same, of the same torrents."""
+        return [_said(plan) for plan in self.plans] == [
+            _said(plan) for plan in other.plans
+        ]
+
+
+def _said(plan: BulkTorrentActionPlan) -> tuple[object, ...]:
+    """All a preview says of `plan`, the size of the library aside."""
+    return (
+        plan.action,
+        plan.changes,
+        tuple((skip.hash, skip.reason) for skip in plan.skipped),
+        plan.category,
+        plan.tags,
+        plan.download_limit,
+        plan.upload_limit,
+        plan.moves,
+    )
+
+
+@dataclass(frozen=True)
+class ActionOutcome:
+    """What came of confirming a preview."""
+
+    #: The preview as read again.
+    fresh: FreshActionPlans
+    #: It says something else than what was shown: nothing was sent.
+    differs: bool = False
+    sent: tuple[BulkTorrentActionPlan, ...] = ()
+    #: What was to be sent and was not, a failed call included.
+    left: tuple[BulkTorrentActionPlan, ...] = ()
+    error: Exception | None = field(default=None, repr=False)
+    #: The failed call may still be carried out.
+    unanswered: bool = False
 
 
 class _AbandonedReadError(Exception):
@@ -1987,6 +2044,80 @@ class TuiController:
                 still_wanted=should_proceed or (lambda: True),
                 name=self._name,
             )
+
+    def collect_action_plans(
+        self,
+        requests: Sequence[TorrentRequest],
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> FreshActionPlans | None:
+        """What `requests` would change, from the library as it is now.
+        Blocking, no mutation. `None` once `still_wanted` says no."""
+        try:
+            read = self.collect_aim_read(still_wanted=still_wanted)
+            plans = tuple(
+                self.add_category_moves(
+                    self.build_bulk_plan(
+                        one.action,
+                        one.hashes,
+                        read=read,
+                        category=one.category,
+                        tags=one.tags,
+                        download_limit=one.download_limit,
+                        upload_limit=one.upload_limit,
+                    ),
+                    read,
+                    still_wanted=still_wanted,
+                )
+                for one in requests
+            )
+        except _AbandonedReadError:
+            return None
+        return FreshActionPlans(plans, read.client_identity)
+
+    def apply_action_plans(
+        self,
+        shown: FreshActionPlans,
+        requests: Sequence[TorrentRequest],
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> ActionOutcome | None:
+        """Send what `shown` says, if a new read still says it. Blocking,
+        worker threads only.
+
+        `None`: nothing sent, `still_wanted` said no, or the preview, the
+        listing on screen and this call do not share one client. Raises as
+        the read does, with nothing sent.
+        """
+
+        def proceed() -> bool:
+            return still_wanted() and (
+                self._client_identity
+                == shown.client_identity
+                == self._listed_client_identity
+            )
+
+        fresh = self.collect_action_plans(requests, proceed)
+        if fresh is None or not proceed():
+            return None
+        if not fresh.says_the_same(shown):
+            return ActionOutcome(fresh, differs=True)
+        wanted = tuple(plan for plan in fresh.plans if plan.changes)
+        for number, plan in enumerate(wanted):
+            try:
+                if not self.apply_bulk_plan(plan, should_proceed=proceed):
+                    if not number:
+                        return None
+                    return ActionOutcome(
+                        fresh, sent=wanted[:number], left=wanted[number:]
+                    )
+            except Exception as error:
+                return ActionOutcome(
+                    fresh,
+                    sent=wanted[:number],
+                    left=wanted[number:],
+                    error=error,
+                    unanswered=went_unanswered(error),
+                )
+        return ActionOutcome(fresh, sent=wanted)
 
     def _keep_journal_failure(self, message: str) -> None:
         self.state.journal_failure = message
