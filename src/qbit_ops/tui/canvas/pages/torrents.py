@@ -184,6 +184,9 @@ class TorrentsPage(Page):
         #: What an action would touch. A filter hides a selected torrent,
         #: it never drops it: the count says how many are not shown.
         self.selected: set[str] = set()
+        #: The selection whose delete was last asked to be sized.
+        self._sized_of: frozenset[str] = frozenset()
+        self._sized: tuple[str, ...] = ()
         self._library: dict[str, TorrentSnapshot] = {}
         self._listed_of = 0
         self._selected_of: tuple[int, int] | None = None
@@ -553,7 +556,32 @@ class TorrentsPage(Page):
             said = f"({counted(hidden)} not shown)"
             x = frame.write(x + 2, y, said, palette.warning)
         size = sum(max(0, self._library[key].size) for key in self.selected)
-        frame.write(x + 3, y, rounded(format_bytes(size)), palette.faint)
+        said, freed = format_bytes(size), self._freed()
+        if freed == said:
+            said = f"{said} to free"
+        elif freed is not None:
+            said = f"{said}, {freed} to free"
+        frame.write(x + 3, y, said, palette.faint)
+
+    def wants_freed(self) -> tuple[str, ...]:
+        if self.selected != self._sized_of:
+            self._sized_of = frozenset(self.selected)
+            self._sized = tuple(sorted(self._sized_of))
+        return self._sized
+
+    def _freed(self) -> str | None:
+        """What deleting the selection with its files frees, `None` while
+        nothing read says it."""
+        read = self.stage.state.freed.current
+        if read is None or read[0] != self.wants_freed():
+            return None
+        report = read[1]
+        if not report.freed_bytes:
+            # "At least nothing" would say nothing.
+            unknown = report.freed_bytes is None or report.freed_is_minimum
+            return None if unknown else "nothing"
+        least = "≥ " if report.freed_is_minimum else ""
+        return f"{least}{format_bytes(report.freed_bytes)}"
 
     def _draw_nothing(self, frame: Frame) -> None:
         palette = frame.palette
