@@ -3,7 +3,7 @@ and its sending."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from textwrap import wrap
 from typing import Protocol
@@ -271,13 +271,15 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         if self._stage.window is not self._window:
             self._stage.warn(said)
 
-    def _tell(self, said: str, undo: str = "") -> None:
+    def _tell(
+        self, said: str, undo: str = "", changed: Iterable[str] = ()
+    ) -> None:
         stage = self._stage
         unrecorded = stage.controller.journal_failure
         if unrecorded:
             stage.warn(f"{said}. {visible(unrecorded)}")
         else:
-            stage.tell(said, undo)
+            stage.tell(said, undo, changed)
         if stage.window is self._window:
             stage.close()
 
@@ -330,7 +332,8 @@ class Change(Sending[TorrentRequest, FreshActionPlans, ActionOutcome]):
                 undo = ""
                 if instance:
                     said = f"{said} on {instance}"
-            self._tell(said, undo)
+            changed = [c.hash for plan in outcome.sent for c in plan.changes]
+            self._tell(said, undo, changed)
 
 
 class ChangeSheet(SheetWindow):
