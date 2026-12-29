@@ -10,7 +10,7 @@ from datetime import datetime
 from operator import is_
 
 from qbit_core.features.space import DiskFreeSpace, SpaceUsage
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, across, mix
 from qbit_ops.tui.canvas.figures import counted, plural
@@ -60,8 +60,6 @@ from qbit_ops.tui.canvas.windows.change import Target
 from qbit_ops.tui.canvas.windows.torrent_menu import torrent_menu
 from qbit_ops.tui.state import TuiState
 
-#: The first row of the map, and the rows the page keeps around it.
-_TOP, _AROUND = 6, 18
 #: Every dot of a cell, one in two, or one in four.
 _FULL, _SPARSE, _THIN = 0xFF, 0x01 | 0x10 | 0x04 | 0x80, 0x02 | 0x20
 #: The dots of a cell's right column and bottom row, left empty between
@@ -194,7 +192,8 @@ class SpacePage(Page):
         laid = (id(usage), width, height, self._view)
         if laid != self._laid:
             self._laid = laid
-            area = Tile(2, _TOP, max(0, width - 4), max(0, height - _AROUND))
+            rows = narrow.space_rows(height)
+            area = Tile(2, rows.map, max(0, width - 4), max(0, rows.map_height))
             self._plan = (
                 plan(self._folders, number, area)
                 if self._folders
@@ -332,25 +331,27 @@ class SpacePage(Page):
     def draw(self, frame: Frame) -> list[Zone]:
         self._size = (frame.width, frame.height)
         self._lay()
+        rows = narrow.space_rows(frame.height)
         if self._usage is None:
             failure = self._failure()
+            row = rows.map + 2
             if failure is None:
-                frame.write(3, _TOP + 2, "Reading the library", self._faint())
+                frame.write(3, row, "Reading the library", self._faint())
             else:
-                x = frame.write(3, _TOP + 2, "!", frame.palette.warning)
+                x = frame.write(3, row, "!", frame.palette.warning)
                 why = clipped(spelled(failure), frame.width - x - 3)
-                frame.write(x + 1, _TOP + 2, why)
+                frame.write(x + 1, row, why)
             return []
         if not self._folders:
             empty = "Reading the library" if self._missing else "No torrent yet"
-            frame.write(3, _TOP + 2, empty, frame.palette.soft)
+            frame.write(3, rows.map + 2, empty, frame.palette.soft)
             return []
         self._mark()
         zones = self._draw_tabs(frame)
         zones += self._draw_map(frame)
         self._draw_legend(frame)
         for column in range(frame.width):
-            frame.put(column, frame.height - 9, "─", frame.palette.rule)
+            frame.put(column, rows.rule, "─", frame.palette.rule)
         self._draw_frame(frame)
         return zones
 
@@ -612,12 +613,13 @@ class SpacePage(Page):
         size = measured(block.size, block.unknown)
         length = width_of(name) + width_of(size) + 4
         x = max(2, min(x - 1, frame.width - 2 - length))
-        y = y - 1 if y - 1 > _TOP else y + height
+        top = narrow.space_rows(frame.height).map
+        y = y - 1 if y - 1 > top else y + height
         end = frame.write(x, y, f" {name} ", bold=True)
         frame.write(end, y, f" {size} ", frame.palette.soft)
 
     def _draw_legend(self, frame: Frame) -> None:
-        palette, row = frame.palette, frame.height - 11
+        palette, row = frame.palette, narrow.space_rows(frame.height).legend
         inks = {
             Kind.FAILING: palette.error,
             Kind.LOST: palette.warning,
@@ -709,9 +711,11 @@ class SpacePage(Page):
         if found is None:
             return
         what, disk = found
-        palette, y = frame.palette, frame.height - 8
-        wide = 36 + min(24, max(0, frame.width - 120) // 3)
-        right = frame.width - 2 - wide
+        palette, y = frame.palette, narrow.space_rows(frame.height).foot
+        if narrow.short(frame.height):
+            _draw_short_foot(frame, what, disk, y)
+            return
+        right = frame.width - 2 - narrow.side_width(frame.width)
         large = right - 6
         inks = {
             Tone.PLAIN: palette.text,
@@ -728,9 +732,7 @@ class SpacePage(Page):
         if what.mood in (Mood.WARNING, Mood.ERROR):
             ink = palette.error if what.mood is Mood.ERROR else palette.warning
             x = frame.write(x, y + 1, what.mood.value, ink, bold=True) + 1
-        phrase = what.phrase
-        if width_of(phrase) > large - 2:
-            phrase = f"{phrase.split('. ')[0].rstrip('.')}."
+        phrase = _fitted(what.phrase, large - 2)
         ink = palette.text if x > 2 else palette.soft
         frame.write(x, y + 1, clipped(phrase, large - x + 2), ink)
         x = 2
@@ -811,7 +813,7 @@ class SpacePage(Page):
         number = self._here_folder()
         if number is not None:
             label = self._folders[number - 1].label
-            opens = f"Open {clipped(label, 12)}"
+            opens = f"Open {clipped(label, narrow.folder_room(self._size[0]))}"
         back = self._view is not None or bool(self._selected())
         return (
             Hint("↑↓←→", "Move"),
@@ -919,3 +921,81 @@ class SpacePage(Page):
             for member in together.members(self.stage)
         }
         owners[instance].toggle_selection(torrent_hash)
+
+
+def _fitted(phrase: str, width: int) -> str:
+    """The first sentence of `phrase` when the whole does not fit."""
+    if width_of(phrase) <= width:
+        return phrase
+    return f"{phrase.split('. ')[0].rstrip('.')}."
+
+
+def _draw_short_foot(frame: Frame, what: Card, disk: Addition, y: int) -> None:
+    """Two lines: the name and the sum, then why and what it weighs."""
+    palette, end = frame.palette, frame.width - 2
+    named = _draw_short_sum(frame, disk, y)
+    frame.write(2, y, clipped(what.brief, named - 4), bold=True)
+    said = {fact.title: fact for fact in what.facts}
+    size = said["Size"]
+    facts = []
+    # Told only when deleting would not free the whole of it.
+    if size.value != disk.frees.removeprefix("+ "):
+        facts.append(("size", size.value, palette.text))
+    ratio = said["Ratio"]
+    faint = ratio.tone is Tone.FAINT
+    facts.append(("ratio", ratio.value, palette.faint if faint else None))
+    if "Seeds" in said:
+        rare = said["Seeds"].tone is Tone.WARNING
+        ink = palette.warning if rare else None
+        facts.append(("seeds", said["Seeds"].value, ink))
+    widths = (len(title) + width_of(value) + 4 for title, value, _ in facts)
+    x = first = end - sum(widths) + 3
+    for title, value, ink in facts:
+        x = frame.write(x, y + 1, title, palette.faint) + 1
+        for text, colour, bold in _measured(
+            value, ink or palette.text, palette.faint
+        ):
+            x = frame.write(x, y + 1, text, colour, bold=bold)
+        x += 3
+    ink = {Mood.ERROR: palette.error, Mood.WARNING: palette.warning}.get(
+        what.mood, palette.soft
+    )
+    room = first - 4
+    frame.write(2, y + 1, clipped(_fitted(what.phrase, room), room), ink)
+
+
+def _measured(
+    value: str, ink: Colour, unit: Colour, *, bold: bool = False
+) -> list[tuple[str, Colour, bool]]:
+    """An amount with its unit stepping back, in the parts to write."""
+    said, _, last = value.rpartition(" ")
+    if not said or not last.endswith("B"):
+        return [(value, ink, bold)]
+    return [(said, ink, bold), (f" {last}", unit, False)]
+
+
+def _draw_short_sum(frame: Frame, disk: Addition, y: int) -> int:
+    """`Free now + what deleting frees = free after`, on the right. Returns
+    the column where it starts."""
+    palette = frame.palette
+    faint = palette.faint
+    # Nothing added: the sum says why in one word, "shared" or "kept".
+    frees = disk.frees.removeprefix("+ ").removeprefix("nothing, ")
+    gain = disk.frees.startswith("+ ")
+    ink = {Tone.GOOD: palette.ok, Tone.WARNING: palette.warning}.get(
+        disk.frees_tone, faint
+    )
+    known = disk.after.endswith("B")
+    after = palette.text if known else faint
+    parts = [
+        ("Free ", faint, False),
+        *_measured(disk.now, palette.soft, faint),
+        (" + ", palette.ok if gain else faint, False),
+        *_measured(frees, ink, faint),
+        (" = ", faint, False),
+        *_measured(disk.after, after, faint, bold=known),
+    ]
+    x = start = frame.width - 2 - sum(width_of(text) for text, _, _ in parts)
+    for text, colour, bold in parts:
+        x = frame.write(x, y, text, colour, bold=bold)
+    return start
