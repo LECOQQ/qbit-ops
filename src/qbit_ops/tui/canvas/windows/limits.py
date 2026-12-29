@@ -110,6 +110,8 @@ class _Limit(Field):
 
 class LimitsWindow(ChangeSheet):
     heading = "Speed Limits"
+    #: That of a rate typed without its unit.
+    lines_for_one = 1
 
     def __init__(self, stage: Stage, target: Target) -> None:
         torrents = target.torrents

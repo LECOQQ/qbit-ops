@@ -657,6 +657,89 @@ def test_a_tag_sent_and_off_screen_is_named(width: int, height: int) -> None:
     rows = _shown(shell, width, height)
     assert not any("tag-00" in row and "━" in row for row in rows)
     assert any("Adds tag-00." in row for row in rows)
+    assert not any("will change" in row for row in rows)
+
+
+#: A menu key, a change of value in its window, and where the window stands on
+#: a screen of 36 lines with no note: the line of its top edge and its height.
+_VALUES = pytest.mark.parametrize(
+    ("key", "change", "top", "height"),
+    [("t", "space", 10, 13), ("c", "down", 8, 15), ("l", "right", 11, 11)],
+    ids=["tags", "category", "limits"],
+)
+
+
+def _valued() -> FakeQbitClient:
+    """Two torrents, four tags and five categories to give them. No folder
+    moves with a category."""
+    categories = ("audio", "books", "data", "films", "linux")
+    client = library_client(
+        torrents=[
+            torrent(n, state="uploading", auto_tmm=False) for n in (1, 2)
+        ],
+        categories={name: {} for name in categories},
+        tags=["archive", "cross-seed", "keep", "rare"],
+    )
+    client.preferences.update(
+        save_path="/data", torrent_changed_tmm_enabled=True
+    )
+    return client
+
+
+def _box(shell: Shell) -> tuple[int, int]:
+    """The line of the window's top edge, and its height."""
+    window = shell.stage.window
+    assert window is not None
+    rows = shell.draw(120, 36).rows
+    left = (120 - window.width) // 2
+    top, bottom = (
+        next(n for n, row in enumerate(rows) if row[left].glyph == corner)
+        for corner in "╭╰"
+    )
+    return top, bottom - top + 1
+
+
+@_VALUES
+def test_one_torrent_is_not_counted_and_its_window_does_not_move(
+    key: str, change: str, top: int, height: int
+) -> None:
+    shell = _opened(_valued(), key, 1)
+    assert _box(shell) == (top, height)
+    shell.stage.run = later = Later()
+
+    _keys(shell, change)
+    assert _sheet(shell).change.reading
+    assert _box(shell) == (top, height)
+    later.go()
+
+    assert _box(shell) == (top, height)
+    assert _sheet(shell).change.shown
+    assert "will change" not in screen(shell)
+
+
+@_VALUES
+def test_several_torrents_are_counted(
+    key: str, change: str, top: int, height: int
+) -> None:
+    shell = _opened(_valued(), key, 1, 2)
+
+    _keys(shell, change)
+
+    assert "2 of 2 will change." in screen(shell)
+
+
+def test_one_torrent_the_page_hides_is_still_said_so() -> None:
+    client = _labelled()
+    shell = shell_on(client)
+    shell.press_key("2")
+    _keys(shell, "/", *"example-1", "enter")
+    _aim(shell, 2)
+
+    _keys(shell, "a", "l", "right")
+
+    drawn = screen(shell)
+    assert "1 of them not shown here." in drawn
+    assert "will change" not in drawn
 
 
 @_SIZES
