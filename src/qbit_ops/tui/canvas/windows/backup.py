@@ -318,10 +318,13 @@ class RestoreWindow(SheetWindow):
         palette, typed = self.stage.palette, self._typed()
         if self._sending:
             return [("Restoring…", palette.soft)]
+        refused = []
         if self._refused is not None and self._refused[0] == typed:
-            return [(self._refused[1], palette.error)]
+            refused.append((self._refused[1], palette.error))
         preview = self._preview()
         if preview is None:
+            if refused:
+                return refused
             if not typed:
                 return []
             if self._asked == typed:
@@ -335,7 +338,7 @@ class RestoreWindow(SheetWindow):
         # Wrapped here: a sheet cuts a lone note at `note_lines`.
         return [
             (line, ink)
-            for text, ink in told
+            for text, ink in (*refused, *told)
             for line in wrap(text, self.note_width, break_on_hyphens=False)
         ]
 
