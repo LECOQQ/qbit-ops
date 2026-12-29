@@ -527,6 +527,25 @@ async def test_one_list_without_an_answer_keeps_the_other_figures() -> None:
         assert estimate.freed[alone["hash"]] == 4096
 
 
+async def test_the_space_freed_follows_each_refresh() -> None:
+    client = library_client(torrents=[_loose(1, "/data"), _loose(2, "/data")])
+    grown = client.torrents[0]
+    for one in client.torrents:
+        client.files_by_hash[one["hash"]] = [one["name"]]
+    app = _app(client, refresh_interval=0.05)
+
+    def figure() -> int | None:
+        estimate = app.controller.state.estimate.current
+        return None if estimate is None else estimate.freed[grown["hash"]]
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _sorted_by_freed(pilot, app)
+        await _until(pilot, lambda: figure() == 2048)
+        grown["completed"] = 1024**3
+
+        await _until(pilot, lambda: figure() == 1024**3)
+
+
 async def test_peers_that_cannot_be_read_stop_nothing() -> None:
     client = library_client()
     app = _app(client, refresh_interval=0.05)

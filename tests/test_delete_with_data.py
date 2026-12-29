@@ -1207,6 +1207,32 @@ def test_a_lent_estimate_reads_each_file_list_once() -> None:
     assert reads() == before + 1
 
 
+def test_a_lent_estimate_reads_again_the_lists_of_a_folder_moved() -> None:
+    client = _client([_loose(A), _loose(B)])
+    kept: dict[str, Any] = {}
+    _lent(client, kept)
+
+    for moved in client.torrents:
+        moved["save_path"] = moved["content_path"] = "/elsewhere"
+    _lent(client, kept)
+
+    assert _lists_asked(client) == 4
+
+
+def test_a_lent_estimate_raises_what_the_lending_raised() -> None:
+    client = _client([_loose(A), _loose(B)])
+    kept: dict[str, Any] = {}
+
+    def unlent() -> Any:
+        raise APIConnectionError("no client to lend")
+
+    with pytest.raises(APIConnectionError):
+        shared_files.estimate_freed_bytes_lent(
+            unlent, client.torrents, kept, now=0.0, keep_for=240.0
+        )
+    assert kept == {}
+
+
 def test_a_lent_estimate_does_not_ask_again_for_a_list_refused() -> None:
     client = _client([_loose(A), _torrent(C, "/data/film")])
     asked: list[str] = []
