@@ -44,10 +44,41 @@ from qbit_ops.tui.formatting import visible
 DAYS = 365
 
 
+def local_today() -> date:
+    return datetime.now().astimezone().date()
+
+
 def report_of(history: RecordedHistory, today: date) -> HistoryReport:
     """What `history` says of the year that ends `today`."""
     since = today - timedelta(days=DAYS - 1)
     return report_history(history, since=since, until=today)
+
+
+def _day_together(same: Sequence[HistoryDay], unread: int) -> HistoryDay:
+    """One day of several instances as one. A day one of them has no record
+    of, with nothing sent by the others, is unknown rather than a day of
+    nothing."""
+    known = [day for day in same if day.sent is not None]
+    short = bool(unread) or len(known) < len(same)
+    sent = sum(day.sent or 0 for day in known)
+    if not known or (short and not sent):
+        return HistoryDay(same[0].day)
+    received = sum(day.received or 0 for day in known)
+    partial = any(day.partial for day in known)
+    return HistoryDay(same[0].day, sent, received, partial)
+
+
+def today_together(
+    histories: Sequence[RecordedHistory], unread: int, today: date
+) -> HistoryDay:
+    """The day `today` of several instances, as `history_together` has it."""
+    if not histories:
+        return HistoryDay(today)
+    same = [
+        report_history(history, since=today, until=today).days[0]
+        for history in histories
+    ]
+    return _day_together(same, unread)
 
 
 def amount(size: int) -> str:
@@ -925,22 +956,12 @@ def history_together(
     """The history of several instances as one: their days add up, their
     facts go by date, each naming its instance. `unread` counts those not
     read yet.
-
-    A day one of them has no record of, with nothing sent by the others,
-    is unknown rather than a day of nothing.
     """
     reports = [report_of(one.history, today) for one in readings]
-    days = []
-    for same in zip(*(report.days for report in reports), strict=True):
-        known = [day for day in same if day.sent is not None]
-        short = bool(unread) or len(known) < len(same)
-        sent = sum(day.sent or 0 for day in known)
-        if not known or (short and not sent):
-            days.append(HistoryDay(same[0].day))
-            continue
-        received = sum(day.received or 0 for day in known)
-        partial = any(day.partial for day in known)
-        days.append(HistoryDay(same[0].day, sent, received, partial))
+    days = [
+        _day_together(same, unread)
+        for same in zip(*(report.days for report in reports), strict=True)
+    ]
     sent_of = [one.sent for one in reports if one.sent is not None]
     received_of = [one.received for one in reports if one.received is not None]
     report = replace(

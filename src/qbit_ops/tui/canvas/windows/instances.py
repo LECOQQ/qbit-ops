@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import NamedTuple
 
+from qbit_core.features.history import RecordedHistory
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
@@ -20,6 +21,10 @@ from qbit_ops.tui.canvas.limits import (
     LIMITS_HINT,
     switch_limits,
     unreachable,
+)
+from qbit_ops.tui.canvas.pages.history_data import (
+    local_today,
+    today_together,
 )
 from qbit_ops.tui.canvas.queue import QueueReads, queue_said
 from qbit_ops.tui.canvas.stage import STILL, Instance, Stage
@@ -481,7 +486,7 @@ class InstancesWindow(_Listing):
         half = (width - 6) // 2
         held = _held(library, states)
         draw_group(frame, x + 2, y, half, "Library", held)
-        moved = _moved(frame, library, states)
+        moved = _moved(frame, library, states, len(heard))
         second = x + 4 + half
         draw_group(frame, second, y, width - 6 - half, "Traffic", moved)
 
@@ -685,20 +690,27 @@ def _moved(
     frame: Frame,
     library: Sequence[TorrentSnapshot],
     states: Sequence[TuiState],
+    heard: int,
 ) -> list[Value]:
     stats = [s.instance_stats for s in states if s.instance_stats]
-    sent = sum(each.session_uploaded_bytes for each in stats)
-    received = sum(each.session_downloaded_bytes for each in stats)
+    # From the history each recorded: a file which cannot be read is a day
+    # without a record, one not read yet is missing.
+    histories = [
+        state.history.value or RecordedHistory()
+        for state in states
+        if state.history.value is not None or state.history.failure is not None
+    ]
+    today = today_together(histories, heard - len(histories), local_today())
     all_sent = sum(each.all_time_uploaded_bytes for each in stats)
     all_received = sum(each.all_time_downloaded_bytes for each in stats)
     up, down = frame.palette.upload[1], frame.palette.download[1]
     rows = [
-        Value(label, format_bytes(amount) if stats else _NOTHING, ink)
+        Value(label, _NOTHING if amount is None else format_bytes(amount), ink)
         for label, amount, ink in (
-            ("Sent", sent, up),
-            ("Received", received, down),
-            ("Sent in All", all_sent, up),
-            ("Received in All", all_received, down),
+            ("Sent Today", today.sent, up),
+            ("Received Today", today.received, down),
+            ("Sent in All", all_sent if stats else None, up),
+            ("Received in All", all_received if stats else None, down),
         )
     ]
     ratio = f"{all_sent / all_received:.2f}" if all_received else "none"

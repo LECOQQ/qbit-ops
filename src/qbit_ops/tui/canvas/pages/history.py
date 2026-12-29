@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 from collections import Counter
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from math import sqrt
 from operator import is_
 
@@ -39,6 +39,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
     facts_of,
     history_together,
     is_new,
+    local_today,
     nothing_on,
     read_up_to,
     report_of,
@@ -63,10 +64,6 @@ _UNKNOWN, _NOTHING = "·", "○"
 _MOVES = ("up", "down", "pageup", "pagedown", "home", "end")
 #: The most columns an instance's name takes of a fact's line.
 _NAMED = 16
-
-
-def _today() -> date:
-    return datetime.now().astimezone().date()
 
 
 class HistoryPage(Page):
@@ -118,7 +115,7 @@ class HistoryPage(Page):
     def _read(self) -> None:
         """Read the facts again once what they come from, or the day, has
         changed. Only drawing and keys ask: a hidden tab computes nothing."""
-        members, today = together.members(self.stage), _today()
+        members, today = together.members(self.stage), local_today()
         of = tuple(member.name for member in members)
         seen = tuple(
             part
@@ -181,7 +178,7 @@ class HistoryPage(Page):
 
     @property
     def _chosen(self) -> date:
-        today = self._report.until if self._report else _today()
+        today = self._report.until if self._report else local_today()
         if self._day is None or self._report is None:
             return today
         return min(today, max(self._report.since, self._day))
@@ -228,7 +225,7 @@ class HistoryPage(Page):
         return bool(self._view or self._day or self._listing.cursor)
 
     def _choose(self, day: date, fact: str | None = None) -> None:
-        today = self._report.until if self._report else _today()
+        today = self._report.until if self._report else local_today()
         self._day = None if day >= today else day
         self._fact, self._wanted = fact, self._day
 
@@ -244,7 +241,7 @@ class HistoryPage(Page):
         self._view, self._fact = number, None
         self._read()
         self._filter()
-        today = _today()
+        today = local_today()
         day = self._wanted or today
         if number and self._shown:
             day = next(
