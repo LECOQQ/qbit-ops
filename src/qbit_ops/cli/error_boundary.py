@@ -26,10 +26,9 @@ from qbit_core.shared.selection import AmbiguousTorrentHashError
 from qbit_ops.app_services import create_qbit_client
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.rendering import (
-    err_console,
-    literal,
     print_ambiguous_hash_error,
     print_error,
+    print_under_error,
     print_warning,
 )
 from qbit_ops.cli.wording import cli_message, in_instance_terms
@@ -121,7 +120,7 @@ def catch_internal_errors(
                 )
             )
             if line := vars(error).get(_SAID_AFTER):
-                err_console.print(literal(line))
+                print_under_error(line)
             raise typer.Exit(code=ExitCode.INTERNAL) from error
         finally:
             _warn_about_ignored_connection_variables()
