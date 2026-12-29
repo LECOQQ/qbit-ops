@@ -114,6 +114,10 @@ from qbit_core.features.trackers import (
     plan_tracker_replacement,
     sanitize_tracker_text,
 )
+from qbit_core.features.transfer import (
+    read_transfer_settings,
+    set_alternative_mode,
+)
 from qbit_core.features.undo import (
     UndoPlan,
     apply_undo,
@@ -1400,6 +1404,21 @@ class TuiController:
             self._client is not None
             and self._client_generation == self._connection_generation
         )
+
+    def switch_alternative_limits(
+        self, enabled: bool, still_wanted: Callable[[], bool] | None = None
+    ) -> bool | None:
+        """Ask for the alternative limits on or off, and return the mode
+        read back afterwards. Worker threads only. `None`: nothing was
+        sent."""
+        try:
+            with self._remote_operation(still_wanted) as client:
+                # A limit change reaches no delta at once.
+                self._reread_library = True
+                set_alternative_mode(client, enabled)
+                return read_transfer_settings(client).alternative_mode
+        except _AbandonedReadError:
+            return None
 
     def collect_transfer_rates(
         self, still_wanted: Callable[[], bool] | None = None
