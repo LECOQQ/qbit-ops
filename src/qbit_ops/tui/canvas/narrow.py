@@ -172,6 +172,11 @@ def instance_row(cells: int) -> InstanceRow:
     return InstanceRow(14, 18, 40, 36, True)
 
 
+def owner_named(width: int) -> bool:
+    """Whether a group of the statistics says whose figures it holds."""
+    return width >= 96
+
+
 def version_named(width: int) -> bool:
     """Whether a window `width` wide labels the version of qBittorrent with
     the name of the program."""
