@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.parsers import (
@@ -31,8 +31,10 @@ class _Limit(Field):
     typing = True
     hint = Hint("←→", "Change")
 
-    def __init__(self, label: str, current: set[int]) -> None:
+    def __init__(self, label: str, read: Iterable[int]) -> None:
         super().__init__(label)
+        # A limit read below zero is no limit, as zero is.
+        current = {max(UNLIMITED_RATE, limit) for limit in read}
         #: `None` when the torrents do not share one.
         self.current = current.pop() if len(current) == 1 else None
         self.value = self.current
@@ -112,9 +114,9 @@ class LimitsWindow(ChangeSheet):
     def __init__(self, stage: Stage, target: Target) -> None:
         torrents = target.torrents
         each = " per Torrent" if len(torrents) > 1 else ""
-        self._up = _Limit(f"Upload{each}", {t.upload_limit for t in torrents})
+        self._up = _Limit(f"Upload{each}", (t.upload_limit for t in torrents))
         self._down = _Limit(
-            f"Download{each}", {t.download_limit for t in torrents}
+            f"Download{each}", (t.download_limit for t in torrents)
         )
         super().__init__(stage, target, [[self._up, self._down]])
 

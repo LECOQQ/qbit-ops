@@ -590,6 +590,35 @@ def test_limits_that_differ_are_left_alone_until_changed() -> None:
     assert client.download_limits == [([_hash(1), _hash(2)], 1024**2)]
 
 
+def test_a_limit_read_below_zero_is_no_limit() -> None:
+    client = library_client(
+        torrents=[torrent(1, up_limit=-1, dl_limit=-1, state="uploading")]
+    )
+    shell = _opened(client, "l", 1)
+
+    assert "0 B/s" not in screen(shell)
+    assert screen(shell).count("No Limit") == 2
+    # Away and back again: what was there is chosen, and nothing is sent.
+    _keys(shell, "right", "left", "enter")
+
+    assert _written(client) == []
+    assert not _sheet(shell).ready()
+
+
+def test_no_limit_is_not_sent_to_a_torrent_already_without_one() -> None:
+    client = library_client(
+        torrents=[
+            torrent(1, up_limit=-1, state="uploading"),
+            torrent(2, up_limit=1024**2, state="uploading"),
+        ]
+    )
+    shell = _opened(client, "l", 1, 2)
+
+    _keys(shell, "right", "enter")
+
+    assert client.upload_limits == [([_hash(2)], 0)]
+
+
 @pytest.mark.parametrize("typed", ["750", "750K", "k", "7.5.", "0KB", "0"])
 def test_a_rate_without_its_unit_sets_nothing(typed: str) -> None:
     client = _labelled()
