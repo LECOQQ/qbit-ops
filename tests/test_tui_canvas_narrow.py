@@ -7,11 +7,13 @@ from collections.abc import Callable
 import pytest
 import qbittorrentapi
 
+from qbit_ops import __version__
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.shell import ALWAYS, Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.help import EVERYWHERE
+from qbit_ops.tui.canvas.windows.star import REPOSITORY
 from qbit_ops.tui.formatting import visible
 from tests.canvas_library import (
     library_client,
@@ -276,6 +278,37 @@ def test_the_help_lists_every_key_at_the_smallest_size(tab: int) -> None:
     for key in (*shown, *EVERYWHERE):
         if key:
             assert key[0] in said and key[1] in said, key
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        *("3 r", "3 a s", "3 a k", "4 ,", "4 i", "4 *", "4 +"),
+        *("4 a c down", "4 a l", "4 a n", "5 down down down u"),
+    ],
+)
+def test_a_short_window_leaves_its_buttons_to_the_footer(keys: str) -> None:
+    shell = _opened(keys)
+    window = shell.stage.window
+    assert window is not None
+
+    def buttons(size: tuple[int, int]) -> int:
+        screen(shell, *size)
+        return sum(zone.bottom - zone.top == 3 for zone in window.zones)
+
+    assert buttons((120, 36))
+    assert not buttons((80, 24))
+
+
+def test_the_help_of_a_short_window_ends_under_its_two_columns() -> None:
+    shell = _opened("3 ?")
+
+    said = screen(shell, 80, 24).split("\n")
+
+    (row,) = [row for row in said if __version__ in row]
+    assert row.index(__version__) > 40
+    assert REPOSITORY not in row
+    assert REPOSITORY in screen(shell, 120, 36)
 
 
 @pytest.mark.parametrize("opened", ["4", "4 a", "4 ?", "5"])

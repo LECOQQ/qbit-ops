@@ -9,6 +9,7 @@ from collections.abc import Callable, Collection, Sequence
 from typing import ClassVar, NamedTuple
 from unicodedata import category
 
+from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, stepped
 from qbit_ops.tui.canvas.frame import (
@@ -196,7 +197,10 @@ class Window:
         ready: bool = True,
     ) -> int:
         """The action on the right, the way out on its left, one size. The
-        action is dim until it is `ready`."""
+        action is dim until it is `ready`. A short window draws neither: the
+        footer says both, and takes a click."""
+        if narrow.short(frame.height):
+            return y
         palette = frame.palette
         left = x + width - _BUTTON_WIDTH
         lit = palette.text if ready else palette.faint
