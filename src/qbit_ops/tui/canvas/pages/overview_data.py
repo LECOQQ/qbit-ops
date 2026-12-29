@@ -11,6 +11,7 @@ from typing import NamedTuple
 from qbit_core.features.peers import (
     PeerGroup,
     PeerTraffic,
+    TorrentTraffic,
     merge_peer_traffic,
 )
 from qbit_core.features.space import DiskFreeSpace
@@ -159,13 +160,22 @@ def merged_traffic(
     `together.key`."""
     found = tuple(traffics)
     merged = merge_peer_traffic(
-        replace(reading, torrent_hash=key(instance, reading.torrent_hash))
+        _on_instance(instance, reading)
         for instance, traffic in found
         for country in traffic.countries
         for reading in country.torrents
     )
     unplaced = sum(traffic.unplaced_peers for _, traffic in found)
     return replace(merged, unplaced_peers=unplaced)
+
+
+def _on_instance(instance: str, reading: TorrentTraffic) -> TorrentTraffic:
+    """`reading` and its peers, their torrent named by `together.key`."""
+    name = key(instance, reading.torrent_hash)
+    connected = tuple(
+        replace(peer, torrent_hash=name) for peer in reading.connected
+    )
+    return replace(reading, torrent_hash=name, connected=connected)
 
 
 def _is_seeding(torrent: TorrentSnapshot) -> bool:

@@ -704,7 +704,8 @@ class OverviewPage(Page):
             entries[self._cursor(entries) or 0].press()
         elif key == "enter" and (code := self._peers_of()):
             name = self._world.name(code)
-            self.stage.show(PeersWindow(self.stage, code, name))
+            window = PeersWindow(self.stage, code, name, self._traffic)
+            self.stage.show(window)
         elif key == "escape":
             self.reset()
         elif key == "space":
@@ -715,8 +716,8 @@ class OverviewPage(Page):
 
     def _peers_of(self) -> str | None:
         """The country `enter` lists the peers of: the one chosen, unless a
-        line of the right column is. The list is of one instance."""
-        if self._line is not None or together.shown(self.stage):
+        line of the right column is."""
+        if self._line is not None:
             return None
         return self._camera.country
 

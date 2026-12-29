@@ -225,6 +225,60 @@ def test_statistics_say_which_totals_miss_an_instance() -> None:
     assert re.search(r"Uploaded +2\.7 TiB", said)
 
 
+# -- the peers of a country --------------------------------------------------
+
+
+def _seeding(number: int, name: str) -> dict[str, Any]:
+    fields = torrent(number, state="uploading", upspeed=1_000)
+    return {**fields, "name": name}
+
+
+def _peers_read() -> _Together:
+    """Two instances with a torrent of the same hash, their peers read."""
+    both = _Together(
+        home=library_client(torrents=[_seeding(4, "on-home.iso")]),
+        attic=library_client(torrents=[_seeding(4, "on-attic.iso")]),
+    )
+    for controller in both.controllers.values():
+        controller.apply_peer_traffic(controller.collect_peer_traffic())
+    wait(both.shell, 6)
+    return both
+
+
+def test_the_peers_of_a_country_come_from_every_instance() -> None:
+    both = _peers_read()
+
+    said = both.press("down", "enter")
+
+    assert "2 connected" in said
+    assert "on-home.iso" in said and "on-attic.iso" in said
+    assert "not all instances" not in said
+
+    both.controllers["attic"].apply_peer_failure()
+    wait(both.shell, 0.2)
+    said = screen(both.shell)
+
+    assert "1 connected, not all instances read" in said
+    assert "on-attic.iso" not in said
+
+    both.controllers["home"].apply_peer_failure()
+    wait(both.shell, 0.2)
+
+    assert "Peers could not be read" in screen(both.shell)
+
+
+def test_a_lost_instance_leaves_the_peers_of_a_country() -> None:
+    both = _peers_read()
+    both.press("down", "enter")
+
+    _lose(both, "attic")
+    wait(both.shell, 0.2)
+    said = screen(both.shell)
+
+    assert "1 connected, not all instances read" in said
+    assert "on-attic.iso" not in said
+
+
 # -- the menu and the window --------------------------------------------------
 
 

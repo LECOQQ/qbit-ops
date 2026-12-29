@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from math import floor
 
-from qbit_core.features.peers import ConnectedPeer
-from qbit_ops.tui.canvas.chrome import Hint
+from qbit_core.features.peers import ConnectedPeer, PeerTraffic
+from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas.chrome import LOST, Hint
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.pages.overview_data import FOUND_BY, rate_words
@@ -26,20 +27,56 @@ class PeersWindow(Window):
 
     width = 100
 
-    def __init__(self, stage: Stage, code: str, name: str) -> None:
+    def __init__(
+        self,
+        stage: Stage,
+        code: str,
+        name: str,
+        traffic: Callable[[], PeerTraffic | None],
+    ) -> None:
         super().__init__(stage)
         self._code = code
         self._name = name
+        #: The peers last read, those of every instance on screen.
+        self._traffic = traffic
         self._top = 0
         #: The last line the list can start on, as drawn: 0 when all fit.
         self._last = 0
 
     def _peers(self) -> tuple[ConnectedPeer, ...]:
-        traffic = self.stage.state.peer_traffic
+        traffic = self._traffic()
         for country in traffic.countries if traffic else ():
             if country.code == self._code:
                 return country.connected
         return ()
+
+    def _lacking(self) -> bool:
+        """Whether the peers of one of the instances on screen are missing
+        from the list."""
+        return together.shown(self.stage) and any(
+            member.state.peer_traffic is None or member.state.connection in LOST
+            for member in together.members(self.stage)
+        )
+
+    def _unread(self) -> bool:
+        return self._traffic() is None and any(
+            member.state.peers_unread for member in together.members(self.stage)
+        )
+
+    def _torrent_names(self, wanted: set[str]) -> dict[str, str]:
+        """The names of the torrents `wanted`, each named by
+        `together.key`, read on the instance which has it."""
+        by_instance: dict[str, set[str]] = {}
+        for name in wanted:
+            instance, torrent_hash = together.split(name)
+            by_instance.setdefault(instance, set()).add(torrent_hash)
+        return {
+            together.key(member.name, torrent.hash): torrent.name
+            for member in together.members(self.stage)
+            if (hashes := by_instance.get(member.name))
+            for torrent in member.controller.library
+            if torrent.hash in hashes
+        }
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.title(frame, x, y, width, f"Peers in {self._name}")
@@ -49,8 +86,10 @@ class PeersWindow(Window):
             end = self._draw_peers(frame, x, y, width, peers)
         else:
             said = "No peer connected"
-            if self.stage.state.peers_unread:
+            if self._unread():
                 said = "Peers could not be read"
+            elif self._lacking():
+                said = "Not all instances were read"
             frame.write_centred(x, y + 2, width, said, frame.palette.faint)
             end = y + 4
         return self.buttons(
@@ -68,9 +107,10 @@ class PeersWindow(Window):
         palette = frame.palette
         left, right = x + 4, x + width - 4
         has_end = left + 53
-        frame.write_centred(
-            x, y + 1, width, f"{counted(len(peers))} connected", palette.faint
-        )
+        said = f"{counted(len(peers))} connected"
+        if self._lacking():
+            said += ", not all instances read"
+        frame.write_centred(x, y + 1, width, said, palette.faint)
         for column, title in (
             (left, "Client"),
             (left + 15, "Torrent"),
@@ -85,12 +125,7 @@ class PeersWindow(Window):
         # The line asked for is kept while the list is shorter than it.
         first = min(self._top, self._last)
         shown = peers[first : first + rows]
-        wanted = {peer.torrent_hash for peer in shown}
-        names = {
-            torrent.hash: torrent.name
-            for torrent in self.stage.controller.library
-            if torrent.hash in wanted
-        }
+        names = self._torrent_names({peer.torrent_hash for peer in shown})
         for line, peer in enumerate(shown, start=y + 4):
             rate = max(peer.upload_rate, peer.download_rate)
             ink = palette.text if rate else palette.soft
