@@ -15,7 +15,7 @@ from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.query import Query, parse_query
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
-from qbit_ops.tui.canvas.colours import Colour, mix
+from qbit_ops.tui.canvas.colours import Colour, mix, stepped
 from qbit_ops.tui.canvas.figures import counted, rounded, short_time_left
 from qbit_ops.tui.canvas.flow import strength
 from qbit_ops.tui.canvas.frame import Frame, clipped, tail_of, width_of
@@ -23,6 +23,7 @@ from qbit_ops.tui.canvas.listing import (
     Listing,
     View,
     draw_cursor,
+    draw_flash,
     draw_position,
     draw_views,
     fade_end,
@@ -63,6 +64,8 @@ from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.formatting import visible
 
 _TOP = 5
+#: Seconds a line which just changed takes to fade back.
+_FLASH = 1.4
 #: The rate that fills the wave of a torrent hardly moving.
 _QUIET_RATE = 128 * 1024
 _SEARCH_WIDTH = 42
@@ -325,7 +328,15 @@ class TorrentsPage(Page):
     def pace(self) -> float:
         waits = self._search_at < float("inf")
         owed = self.opened and self._detail is not None and self._detail.due
-        return MOVING if waits or owed else super().pace()
+        return MOVING if waits or owed or self._flash()[1] else super().pace()
+
+    def _flash(self) -> tuple[frozenset[str], float]:
+        """The torrents just changed, and how bright their lines still are."""
+        notice = self.stage.notice
+        if notice is None or self.stage.calm or not notice.changed:
+            return frozenset(), 0.0
+        left = 1.0 - (self.stage.now - notice.since) / _FLASH
+        return notice.changed, stepped(left)
 
     def _arrange(self) -> None:
         found = self.stage.state.visible
@@ -452,11 +463,14 @@ class TorrentsPage(Page):
         zones += self._draw_search(frame)
         zones += self._draw_titles(frame, columns, narrow)
         words = self.stage.state.search.casefold().split()
+        changed, glow = self._flash()
         for y, line in enumerate(listing.shown, start=_TOP):
             torrent = self._torrents[listing.keys[line]]
             here = line == listing.cursor
             if here:
                 draw_cursor(frame, y, large)
+            if glow and torrent.hash in changed:
+                draw_flash(frame, y, large, glow)
             self._draw_torrent(
                 frame, columns, y, torrent, here, words, narrow=narrow
             )

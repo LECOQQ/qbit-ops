@@ -162,7 +162,8 @@ class UndoWindow(Window):
                 self.stage.warn(f"{said}. {warning}" if said else warning)
             else:
                 title = self._title[:1].lower() + self._title[1:]
-                self.stage.tell(said or f"Undone: {title}")
+                restored = [change.hash for change in fresh.plan.changes]
+                self.stage.tell(said or f"Undone: {title}", changed=restored)
             if shows:
                 self.stage.close()
             return
