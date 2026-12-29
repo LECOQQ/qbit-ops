@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import socket
 import ssl
 import threading
@@ -2184,6 +2185,49 @@ async def test_the_launched_app_reads_every_instance_all_together(
         read, at = nas.sync_maindata_calls, home.sync_maindata_calls
         await _until(pilot, lambda: home.sync_maindata_calls > at + 3)
         assert nas.sync_maindata_calls == read
+
+
+async def test_all_together_the_space_freed_is_read_on_each_instance(
+    listed: None,
+) -> None:
+    def holding(gib: int) -> FakeQbitClient:
+        size = gib * 2**30
+        held = torrent(
+            1,
+            state="stalledUP",
+            size=size,
+            total_size=size,
+            completed=size,
+            content_path="/data/one",
+        )
+        return library_client(torrents=[held])
+
+    home, nas = holding(1), holding(3)
+    app = _app(home, nas, refresh_interval=0.05)
+
+    def kept() -> list[object]:
+        read = app._controllers.values()
+        return [controller.state.estimate.value for controller in read]
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("o", "up", "enter")
+        await pilot.press("2")
+        await _until(pilot, lambda: "example-1.iso" in _screen(app))
+        page = app.shell.page
+        assert isinstance(page, TorrentsPage)
+        order = next(o for o in page.orders if o.field == "freed")
+        page.sort_by(order)
+
+        def sized(figure: str, name: str) -> bool:
+            # The figure, the ratio, the seeds, then the instance.
+            line = rf"{figure} GiB\s+[\d.]+\s+\S+\s+{name}\b"
+            return bool(re.search(line, _screen(app)))
+
+        await _until(pilot, lambda: sized(r"3\.0", "nas"))
+        await _until(pilot, lambda: sized(r"1\.0", "home"))
+        page.sort_by(page.orders[0])
+        await _until(pilot, lambda: not any(kept()))
 
 
 async def test_an_addition_goes_to_the_instance_on_screen(

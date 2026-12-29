@@ -817,27 +817,29 @@ class CanvasApp(SafeTraceApp):
         controller.apply_freed(freed)
 
     def _read_estimate(self) -> None:
-        """What a delete of each torrent would free, once per refresh while
-        the page shows it, and dropped once it does not."""
-        controller = self.controller
-        if not self.shell.page.wants_estimate():
-            if self._estimated.pop(controller, None) is not None:
-                controller.forget_estimate()
-            return
-        status = controller.state.status
-        if (
-            controller.state.connection is not ConnectionState.CONNECTED
-            or not controller.may_read_data()
-            or self._estimated.get(controller) is status
-        ):
-            return
+        """What a delete of each torrent would free, asked to each instance
+        on screen once per refresh of it while the page shows it, and dropped
+        once it does not."""
+        shows = self.shell.page.wants_estimate()
+        for controller in filter(self._shows, self._watched()):
+            if not shows:
+                if self._estimated.pop(controller, None) is not None:
+                    controller.forget_estimate()
+                continue
+            status = controller.state.status
+            if (
+                controller.state.connection is not ConnectionState.CONNECTED
+                or not controller.may_read_data()
+                or self._estimated.get(controller) is status
+            ):
+                continue
+            wanted = partial(self._still_shown, controller)
+            read = partial(controller.collect_estimate, self._clock(), wanted)
+            if self._start("estimate", read, controller):
+                self._estimated[controller] = status
 
-        def wanted() -> bool:
-            return not self._leaving and controller is self.controller
-
-        read = partial(controller.collect_estimate, self._clock(), wanted)
-        if self._start("estimate", read, controller):
-            self._estimated[controller] = status
+    def _still_shown(self, controller: TuiController) -> bool:
+        return not self._leaving and self._shows(controller)
 
     def _apply_estimate(
         self,
