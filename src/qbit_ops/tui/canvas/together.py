@@ -19,7 +19,7 @@ from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
 TOGETHER = ""
 ALL_TOGETHER = "All Together"
 #: The tabs which show every instance at once.
-_TOGETHER_PAGES = ("Overview", "Torrents")
+_TOGETHER_PAGES = ("Overview", "Torrents", "History")
 
 
 class Member(NamedTuple):

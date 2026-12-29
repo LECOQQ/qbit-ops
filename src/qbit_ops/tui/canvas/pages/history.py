@@ -16,6 +16,7 @@ from qbit_core.features.history import (
     RecordedHistory,
 )
 from qbit_ops.history_store import Visit
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of, wrapped
@@ -30,11 +31,13 @@ from qbit_ops.tui.canvas.pages.history_data import (
     NOTHING_THAT_DAY,
     VIEWS,
     Fact,
+    InstanceHistory,
     Kind,
     cannot_undo,
     day_name,
     detailed,
     facts_of,
+    history_together,
     is_new,
     nothing_on,
     read_up_to,
@@ -48,6 +51,7 @@ from qbit_ops.tui.canvas.stage import Page, Stage
 from qbit_ops.tui.canvas.strokes import bar, dots, figure
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.formatting import visible
+from qbit_ops.tui.state import TuiController
 
 #: The row of the month names, those of the totals and the rule under, and
 #: the first one of the facts.
@@ -57,6 +61,8 @@ _LEVELS = (4 | 32, 2 | 4 | 16 | 32, 63)
 _FULL = dots(63)
 _UNKNOWN, _NOTHING = "·", "○"
 _MOVES = ("up", "down", "pageup", "pagedown", "home", "end")
+#: The most columns an instance's name takes of a fact's line.
+_NAMED = 16
 
 
 def _today() -> date:
@@ -86,9 +92,12 @@ class HistoryPage(Page):
         self._fact: str | None = None
         #: The day last chosen by hand: another view goes back to it.
         self._wanted: date | None = None
-        #: What the facts below were read from, and on which day.
+        #: What the facts below were read from, of whom and on which day.
         self._seen: tuple[object, ...] = ()
+        self._of: tuple[str, ...] = ()
         self._today: date | None = None
+        #: The days one of several instances has no record of.
+        self._lacking: frozenset[date] = frozenset()
         self._report: HistoryReport | None = None
         self._facts: tuple[Fact, ...] = ()
         self._peak = 0
@@ -97,38 +106,68 @@ class HistoryPage(Page):
         self._marks: Counter[date] = Counter()
         self._shown: tuple[Fact, ...] = ()
         self._lines: tuple[Fact, ...] = ()
-        #: What the facts below were read up to, for what is new next time.
-        self._read_to: Visit | None = None
+        #: What each instance was read up to, for what is new next time.
+        self._read_to: list[tuple[TuiController, Visit]] = []
 
     def gone(self) -> None:
         """What was not read is new next time: a fact that came while the
         page was open, and is not shown yet, stays so."""
-        if self._read_to is not None:
-            self.stage.controller.note_history_visit(self._read_to)
+        for controller, visit in self._read_to:
+            controller.note_history_visit(visit)
 
     # -- what is shown -------------------------------------------------------
 
     def _read(self) -> None:
         """Read the facts again once what they come from, or the day, has
         changed. Only drawing and keys ask: a hidden tab computes nothing."""
-        state, today = self.stage.state, _today()
-        seen = (state.history, state.changes, state.status)
-        if today == self._today and all(map(is_, seen, self._seen)):
+        members, today = together.members(self.stage), _today()
+        of = tuple(member.name for member in members)
+        seen = tuple(
+            part
+            for member in members
+            for part in (
+                member.state.history,
+                member.state.changes,
+                member.state.status,
+            )
+        )
+        if (today, of) == (self._today, self._of) and all(
+            map(is_, seen, self._seen)
+        ):
             return
-        self._seen, self._today = seen, today
-        history = state.history.value
+        self._seen, self._of, self._today = seen, of, today
         now = time.time()
-        if history is None and state.history.failure is None:
+        self._read_to, readings = [], []
+        for member in members:
+            state = member.state
+            history = state.history.value
+            if history is None and state.history.failure is None:
+                continue
+            visit = read_up_to(history, state.changes_read_at, now)
+            self._read_to.append((member.controller, visit))
+            readings.append(
+                InstanceHistory(
+                    member.name,
+                    RecordedHistory() if history is None else history,
+                    state.changes.value or (),
+                    member.controller.library,
+                )
+            )
+        if not readings:
             self._report, self._shown = None, ()
-            self._read_to = None
             return
-        self._read_to = read_up_to(history, state.changes_read_at, now)
-        if history is None:
-            history = RecordedHistory()
-        report = self._report = report_of(history, today)
-        library = self.stage.controller.library
-        changes = state.changes.value or ()
-        self._facts = facts_of(report, history.state, changes, library, now)
+        if of == ("",):
+            (_, history, changes, library), self._lacking = (
+                readings[0],
+                frozenset(),
+            )
+            report = report_of(history, today)
+            self._facts = facts_of(report, history.state, changes, library, now)
+        else:
+            report, self._facts, self._lacking = history_together(
+                readings, len(members) - len(readings), today, now
+            )
+        self._report = report
         kinds = [fact.kind for fact in self._facts]
         self._counts = [sum(map(kinds.count, view.kinds)) for view in VIEWS]
         self._filter()
@@ -245,7 +284,12 @@ class HistoryPage(Page):
             self.reset()
         elif key == "enter" and fact is not None and fact.target:
             self.stage.go_to(fact.target, fact.line)
-        elif key == "u" and (undone := self._undoable) and undone.entry:
+        elif (
+            key == "u"
+            and not together.shown(self.stage)
+            and (undone := self._undoable)
+            and undone.entry
+        ):
             window = UndoWindow(self.stage, undone.entry, undone.text)
             self.stage.show(window)
         else:
@@ -268,7 +312,8 @@ class HistoryPage(Page):
             hints.append(Hint("enter", fact.target))
         if self._moved:
             hints.append(Hint("esc", "Back"))
-        undo = (None, Hint("u", "Undo")) if self._undoable else ()
+        off = together.shown(self.stage)
+        undo = (None, Hint("u", "Undo", off=off)) if self._undoable else ()
         return (*hints, *undo, None, Hint("?", "Help"))
 
     # -- the image -----------------------------------------------------------
@@ -404,16 +449,16 @@ class HistoryPage(Page):
 
     def _trouble(self) -> str:
         """Why the days or the facts shown may not be all of them."""
-        state = self.stage.state
-        if state.history.failure is not None:
-            return (
-                f"The history can't be read: {visible(state.history.failure)}"
-            )
-        if state.changes.failure is not None:
-            return (
-                f"The changes can't be read: {visible(state.changes.failure)}"
-            )
-        if state.history_recording is False:
+        for member in together.members(self.stage):
+            state = member.state
+            of = f" of {visible(member.name)}" if member.name else ""
+            if state.history.failure is not None:
+                why = visible(state.history.failure)
+                return f"The history{of} can't be read: {why}"
+            if state.changes.failure is not None:
+                why = visible(state.changes.failure)
+                return f"The changes{of} can't be read: {why}"
+        if self.stage.state.history_recording is False:
             return "Keep History is off: days are not recorded."
         return ""
 
@@ -423,8 +468,12 @@ class HistoryPage(Page):
         """The facts, the day written once before the first of its own."""
         palette, listing = frame.palette, self._listing
         large, zones = min(frame.width, 140), []
-        # "new" is said in the first view only.
-        seen = None if self._view else self.stage.state.history_seen
+        # "new" is said in the first view only, by the last visit of each
+        # instance.
+        seen = {
+            member.name: member.state.history_seen
+            for member in ([] if self._view else together.members(self.stage))
+        }
         for row, number in enumerate(listing.shown):
             fact, y = self._lines[number], _FEED + row
             current = number == listing.cursor
@@ -435,7 +484,8 @@ class HistoryPage(Page):
                 here = fact.day == chosen
                 ink = palette.text if here else palette.soft
                 frame.write(2, y, name, ink, bold=here)
-            new = seen is not None and is_new(fact, seen)
+            visit = seen.get(fact.instance)
+            new = visit is not None and is_new(fact, visit)
             _draw_line(frame, y, detailed(fact), current, large, new)
             zones.append(
                 Zone(
@@ -461,7 +511,9 @@ class HistoryPage(Page):
         if not fact.clock:
             said = clipped(NOTHING_THAT_DAY, large)
             frame.write(2, y, said, palette.text, bold=True)
-            said = clipped(why_nothing(day, self._view), large)
+            lacking = day.day in self._lacking
+            said = why_nothing(day, self._view, lacking=lacking)
+            said = clipped(said, large)
             frame.write(2, y + 1, said, palette.soft)
             return
         frame.write(2, y, clipped(fact.text, large), palette.text, bold=True)
@@ -508,7 +560,7 @@ class HistoryPage(Page):
         x = frame.width - 2 - width
         name = day_name(day.day, report.until, short=True)
         after = frame.write(x, y, name, palette.faint) + 2
-        sums = sums_of(day)
+        sums = sums_of(day, lacking=day.day in self._lacking)
         room = frame.width - 2 - after
         if not sums.lines:
             frame.write(after, y, "─" * room, palette.rule)
@@ -566,9 +618,13 @@ def _draw_line(
     frame.write(23, y, kind.value, sign_ink, bold=True)
     loud = current or fact.kind is Kind.PROBLEM
     room = large - 29 - width_of(fact.value)
-    said = clipped(fact.text, room - (5 if new else 0))
+    named = clipped(visible(fact.instance), _NAMED)
+    taken = width_of(named) + 2 if named else 0
+    said = clipped(fact.text, room - (5 if new else 0) - taken)
     ink = palette.text if loud else palette.soft
     end = frame.write(25, y, said, ink, bold=current)
+    if named:
+        end = frame.write(end + 2, y, named, palette.faint)
     if new:
         frame.write(end + 2, y, "new", palette.faint)
     ink = palette.soft if current else palette.faint

@@ -9,10 +9,13 @@ from typing import Any
 import pytest
 from qbittorrentapi import APIConnectionError
 
+from qbit_core.features.history import Bucket, RecordedHistory
+from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
+from qbit_ops.tui.data import Reading
 from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
@@ -22,6 +25,7 @@ from tests.canvas_library import (
     wait,
 )
 from tests.support import FakeQbitClient
+from tests.test_tui_canvas_history import _ago, _arrived, _at, _moved
 
 #: A name no instance should be able to use to hide anything.
 _HOSTILE = "a\x1b]0;x\x07\u202e" + "出版社" * 30
@@ -384,7 +388,7 @@ def test_the_footer_greys_what_needs_one_instance() -> None:
         assert frame.rows[35][at].ink == frame.palette.faint
 
 
-@pytest.mark.parametrize("key", ["3", "4", "5"])
+@pytest.mark.parametrize("key", ["3", "4"])
 def test_a_page_of_one_instance_reads_and_sends_nothing(key: str) -> None:
     both = _Together()
     before = {name: len(c.calls) for name, c in both.clients.items()}
@@ -463,6 +467,139 @@ def test_one_instance_alone_is_shown_without_all_together() -> None:
         if hint and hint.key == "+"
     ]
     assert adds == [False]
+
+
+def _recorded(
+    both: _Together, name: str, history: RecordedHistory, *changes: Any
+) -> None:
+    """What `name` has in its history file and its journal."""
+    state = both.controllers[name].state
+    state.history = Reading(history)
+    state.changes = Reading(changes)
+    state.history_recording = True
+
+
+def _sent(*gib: int) -> RecordedHistory:
+    """A history with so many GiB sent today, yesterday and so on."""
+    return RecordedHistory(
+        days={
+            _ago(ago): Bucket(sent=size * 2**30, received=2**30)
+            for ago, size in enumerate(gib)
+        }
+    )
+
+
+def _fact_lines(said: str) -> dict[str, str]:
+    """The line of each arrival, by the name of its torrent."""
+    return {
+        found.group(): line
+        for line in said.split("\n")
+        if (found := re.search(r"example-\d\.iso", line))
+    }
+
+
+def test_the_history_adds_the_days_of_every_instance() -> None:
+    both = _Together()
+    _recorded(both, "home", _sent(4))
+    _recorded(both, "attic", _sent(2))
+
+    said = both.press("5")
+
+    assert re.search(r"Sent +6\.0 GiB", said)
+    assert re.search(r"Received +2\.0 GiB", said)
+    assert "Days Known 1 of 365" in said
+    assert "Not all instances" not in said
+
+
+def test_each_fact_names_its_instance_and_is_new_by_its_own_visit() -> None:
+    both = _Together()
+    for name, hour, number in (("home", 11, 1), ("attic", 12, 2)):
+        history = _sent(1)
+        history.events = [_arrived(number, f"example-{number}.iso", hour)]
+        _recorded(both, name, history)
+    # Only the arrival of home was seen at the last visit.
+    both.controllers["home"].state.history_seen = Visit(_at(0), _at(0), 0)
+    both.controllers["attic"].state.history_seen = Visit(0, 0, 0)
+
+    lines = _fact_lines(both.press("5"))
+
+    assert re.search(r"example-1\.iso  home(?! +new)", lines["example-1.iso"])
+    assert re.search(r"example-2\.iso  attic +new", lines["example-2.iso"])
+
+
+def test_leaving_the_history_marks_it_read_on_each_instance() -> None:
+    both = _Together()
+    for name in both.clients:
+        _recorded(both, name, _sent(1))
+
+    both.press("5", "1")
+
+    assert all(
+        each.state.history_seen is not None
+        for each in both.controllers.values()
+    )
+
+
+def test_a_day_one_instance_has_no_record_of_is_not_a_zero_day() -> None:
+    both = _Together()
+    _recorded(both, "home", _sent(4, 0))
+    _recorded(both, "attic", RecordedHistory())
+
+    said = both.press("5")
+
+    # Today is what home says, and said to be short.
+    assert re.search(r"Sent +4\.0 GiB", said)
+    assert "Not all instances were recorded." in said
+    # Yesterday, home sent nothing and attic is unknown: so is the day.
+    yesterday = both.press("left")
+    assert "Unknown: qbit-ops was not recording." in yesterday
+    assert "Days Known 1 of 365" in yesterday
+
+
+def test_an_instance_whose_history_cannot_be_read_is_named() -> None:
+    both = _Together()
+    _recorded(both, "home", _sent(4))
+    both.controllers["attic"].state.history = Reading[RecordedHistory]().failed(
+        "no access"
+    )
+
+    said = both.press("5")
+
+    assert "The history of attic can't be read: no access" in said
+    assert "Not all instances were recorded." in said
+
+
+def test_an_arrival_opens_its_torrent_on_its_own_instance() -> None:
+    both = _Together(
+        home=library_client(torrents=[torrent(1, added_on=_at(3))]),
+        attic=library_client(torrents=[torrent(1, added_on=_at(0))]),
+    )
+    both.read()
+    history = _sent(1)
+    history.events = [_arrived(0, "example-1.iso")]
+    _recorded(both, "home", _sent(1))
+    _recorded(both, "attic", history)
+
+    both.press("5", "enter")
+
+    assert both.torrents._listing.current == f"{1:040x}\0attic"
+
+
+def test_the_history_of_all_together_undoes_nothing() -> None:
+    both = _Together()
+    _recorded(both, "home", _sent(1), _moved(0))
+    _recorded(both, "attic", _sent(1))
+
+    both.press("5")
+
+    offered = [
+        hint.off for hint in both.shell.page.hints() if hint and hint.key == "u"
+    ]
+    assert offered == [True]
+    said = both.press("u")
+    assert both.shell.stage.window is None
+    assert "Choose one instance with o first" in said
+    assert not any(both.writes().values())
 
 
 def test_every_size_draws_together() -> None:
