@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from qbit_ops import __version__
+from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import across
 from qbit_ops.tui.canvas.frame import Frame
@@ -54,16 +55,25 @@ class HelpWindow(Window):
         self.title(frame, x, y, width, "Keyboard Shortcuts")
         left, half = x + 5, (width - 10 - _GUTTER) // 2
         right = left + half + _GUTTER
-        self._draw_tabs(frame, left, y + 2)
-        frame.write(left, y + 5, "On This Tab", palette.faint)
-        frame.write(right, y + 5, "Everywhere", palette.faint)
-        self._draw_keys(frame, left, y + 7, half, self._pages[self._shown].keys)
-        self._draw_keys(frame, right, y + 7, half, EVERYWHERE)
         lists = [EVERYWHERE, *(page.keys for page in self._pages)]
-        bottom = y + 8 + max(map(len, lists))
-        end = frame.write(left, bottom + 1, "qbit-ops ", palette.faint)
-        end = frame.write(end, bottom + 1, __version__, palette.faint)
-        frame.write(end + 3, bottom + 1, REPOSITORY, palette.faint)
+        # Short, the blank rows and the button go: the footer says "Done".
+        short = narrow.short(frame.height)
+        if short:
+            lists = [tuple(filter(None, keys)) for keys in lists]
+        tabs, head = (y + 1, y + 3) if short else (y + 2, y + 5)
+        self._draw_tabs(frame, left, tabs)
+        frame.write(left, head, "On This Tab", palette.faint)
+        frame.write(right, head, "Everywhere", palette.faint)
+        first = head + (1 if short else 2)
+        self._draw_keys(frame, left, first, half, lists[1 + self._shown])
+        self._draw_keys(frame, right, first, half, lists[0])
+        bottom = first + max(map(len, lists)) + (0 if short else 1)
+        version = bottom if short else bottom + 1
+        end = frame.write(left, version, "qbit-ops ", palette.faint)
+        end = frame.write(end, version, __version__, palette.faint)
+        frame.write(end + 3, version, REPOSITORY, palette.faint)
+        if short:
+            return version + 1
         return self.buttons(
             frame, x + 2, bottom, width - 4, ("Done", self.stage.close)
         )

@@ -382,9 +382,10 @@ class SpacePage(Page):
         inside = self._here_folder()
         # Scrolled as little as shows the current tab.
         start, used = current, widths[current]
-        while start and used + widths[start - 1] + 4 <= frame.width - 4:
+        gap = narrow.tab_gap(frame.width)
+        while start and used + widths[start - 1] + gap <= frame.width - 4:
             start -= 1
-            used += widths[start] + 4
+            used += widths[start] + gap
         zones: list[Zone] = []
         x = 2
         if start:
@@ -411,7 +412,7 @@ class SpacePage(Page):
                 elif holds:
                     frame.put(x + column, 4, "━", palette.faint)
             zones.append(Zone(x - 1, 2, x + width + 1, 5, self._opener(number)))
-            x += width + 4
+            x += width + gap
         return zones
 
     def _opener(self, number: int) -> Callable[[], None]:
