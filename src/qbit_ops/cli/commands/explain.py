@@ -155,10 +155,7 @@ def explain_tracker_command(
 
     # Said once the progress bar is gone, and on stderr in every format.
     for reading in partial:
-        if reading.unread_torrents:
-            rendering.print_unread_torrents(
-                reading.unread_torrents, reading.lookup_limit
-            )
+        rendering.print_partial_reading(reading)
 
     if report is None:
         normalized = normalize_tracker_host(tracker)

@@ -2347,8 +2347,7 @@ def render_tracker_inventory(
     Never reads `report.overall_health`: tracker health does not drive
     this command's exit code.
     """
-    if report.unread_torrents:
-        print_unread_torrents(report.unread_torrents, report.lookup_limit)
+    print_partial_reading(report)
     payload = _tracker_inventory_payload(report)
 
     if output_format == OutputFormat.json:
@@ -2453,14 +2452,28 @@ def render_tracker_inventory(
     print_summary(summary)
 
 
-def print_unread_torrents(unread: int, limit: int | None) -> None:
-    """Say on stderr that a bounded tracker read left torrents out."""
-    torrents = "torrent" if unread == 1 else "torrents"
-    print_warning(
-        f"Partial report: the trackers of {unread} {torrents} were not read. "
-        f"This server needs one request per torrent, and a report makes "
-        f"{limit} at most."
-    )
+def print_partial_reading(report: TrackerStatusReport) -> None:
+    """Say on stderr which torrents a tracker report does not cover: those
+    past the bound, then those whose lookup failed or was never sent."""
+    if unread := report.unread_torrents:
+        torrents = "torrent" if unread == 1 else "torrents"
+        print_warning(
+            f"Partial report: the trackers of {unread} {torrents} were not "
+            f"read. This server needs one request per torrent, and a report "
+            f"makes {report.lookup_limit} at most."
+        )
+    if failed := report.collection_errors:
+        torrents = "torrent" if failed == 1 else "torrents"
+        why = (
+            "qBittorrent stopped answering or refused the login, so no "
+            "further request was sent."
+            if report.reading_stopped
+            else "Their lookups failed."
+        )
+        print_warning(
+            f"Partial report: the trackers of {failed} {torrents} could not "
+            f"be read. {why}"
+        )
 
 
 def render_tracker_status(
@@ -2470,9 +2483,8 @@ def render_tracker_status(
     verbose: bool,
 ) -> None:
     """Render a tracker status report in the requested format."""
-    if report.unread_torrents:
-        # On stderr in every format: the CSV rows cannot say it.
-        print_unread_torrents(report.unread_torrents, report.lookup_limit)
+    # On stderr in every format: the CSV rows cannot say it.
+    print_partial_reading(report)
 
     if output_format == OutputFormat.json:
         print_json_output(tracker_status_report_to_dict(report))
