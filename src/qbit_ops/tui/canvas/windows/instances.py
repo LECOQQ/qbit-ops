@@ -245,14 +245,24 @@ class _Said(NamedTuple):
     text: str
     #: The mode read back, `None` when the text says why nothing was.
     mode: bool | None
+    #: A change was asked, and whether it was applied is not known.
+    unsure: bool
     connection: ConnectionState
     reading: InstanceStats | None
 
     def holds(self, state: TuiState) -> bool:
         """Whether the instance still is as the text says."""
+        now = state.instance_stats
+        if self.unsure:
+            # Until a later reading shows the mode, however long the
+            # instance is silent.
+            return (
+                state.connection is not ConnectionState.CONNECTED
+                or now is None
+                or now is self.reading
+            )
         if state.connection is not self.connection:
             return False
-        now = state.instance_stats
         # Only a later reading tells another mode: the one on screen when
         # this was said predates the change.
         return (
@@ -461,9 +471,9 @@ class InstancesWindow(_Listing):
         stage = self.stage
         self._said = None
 
-        def say(text: str, mode: bool | None) -> None:
+        def say(text: str, mode: bool | None, unsure: bool) -> None:
             if stage.window is self:
-                self._say(row.name, controller.state, text, mode)
+                self._say(row.name, controller.state, text, mode, unsure)
             else:
                 (stage.warn if mode is None else stage.tell)(text)
 
@@ -487,10 +497,15 @@ class InstancesWindow(_Listing):
         self.stage.show(window(self.stage, controller, row.name))
 
     def _say(
-        self, name: str, state: TuiState, text: str, mode: bool | None
+        self,
+        name: str,
+        state: TuiState,
+        text: str,
+        mode: bool | None,
+        unsure: bool = False,
     ) -> None:
         self._said = _Said(
-            name, text, mode, state.connection, state.instance_stats
+            name, text, mode, unsure, state.connection, state.instance_stats
         )
 
     def _confirm(self, under: str) -> None:
