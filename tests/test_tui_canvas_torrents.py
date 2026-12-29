@@ -1383,6 +1383,41 @@ def test_escape_does_what_it_says_when_nothing_matches(
     assert page.selected or page.opened
 
 
+@pytest.mark.parametrize(
+    ("paths", "said"),
+    [
+        (("/data/a", "/data/b", "/data/c"), "6.0 GiB to free"),
+        (("/data/a", "/data/b", "/data/a"), "6.0 GiB, 4.0 GiB to free"),
+        (("/data/a", "/data/a", "/data/a"), "6.0 GiB, nothing to free"),
+    ],
+)
+def test_the_selection_says_what_a_delete_of_it_would_free(
+    paths: tuple[str, ...], said: str
+) -> None:
+    torrents = [
+        torrent(
+            number,
+            size=size * 2**30,
+            completed=size * 2**30,
+            content_path=path,
+        )
+        for number, (size, path) in enumerate(
+            zip((2, 4, 1), paths, strict=True), start=1
+        )
+    ]
+    shell = shell_on(library_client(torrents=torrents))
+    for key in ("2", "space", "space"):
+        shell.press_key(key)
+    before = screen(shell)
+    assert "2 selected" in before
+    assert "to free" not in before
+
+    controller = shell.stage.controller
+    controller.apply_freed(controller.collect_freed(shell.page.wants_freed()))
+
+    assert said in screen(shell)
+
+
 def test_a_torrent_that_leaves_the_library_leaves_the_selection(
     shell: Shell, client: FakeQbitClient
 ) -> None:
