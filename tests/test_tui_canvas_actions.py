@@ -1064,6 +1064,23 @@ def _asked_to_delete(
     return shell, window
 
 
+@pytest.mark.parametrize("numbers", [(2,), (2, 4)])
+def test_the_delete_question_takes_the_names_of_the_preview(
+    numbers: tuple[int, ...],
+) -> None:
+    client = _files_client()
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, *numbers)
+    client.torrents[1]["name"] = "renamed.iso"
+
+    _keys(shell, "a", "d")
+
+    seen = screen(shell)
+    title = "Delete renamed.iso?" if len(numbers) == 1 else "renamed.iso"
+    assert title in seen
+
+
 def _deleted(client: FakeQbitClient) -> list[tuple[list[str], bool]]:
     return [
         (sorted(kwargs["torrent_hashes"]), kwargs["delete_files"])
