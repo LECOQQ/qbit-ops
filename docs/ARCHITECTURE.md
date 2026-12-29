@@ -127,9 +127,10 @@ prompts, applies, or is refused (dry-run by default), and the TUI adds
 a refresh after APPLY.
 
 APPLY goes through `changes_store.record_and_apply`, from `run_mutation`
-in the CLI and `apply_bulk_plan` in the TUI; the MCP server does not. It
-reads the values the plan alters (`features/undo.py`) and writes them
-before the first mutation call, so a killed process leaves them. A
+in the CLI and the controller's `apply_*` methods in the TUI; the MCP
+server does not. It reads the values the plan alters (`features/undo.py`)
+and writes them before the first mutation call, so a killed process
+leaves them. A
 change that fails or is interrupted keeps only what it did alter; with a
 call left unanswered it keeps every value, as qBittorrent may still
 carry it out. A journal that cannot be written never stops the change.

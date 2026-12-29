@@ -180,6 +180,46 @@ def test_a_riskier_change_passes_by_its_reread_preview_and_confirmation() -> (
     assert asked == ["confirm"]
 
 
+def test_a_delete_passes_by_its_reread_preview_and_confirmation() -> None:
+    """A delete is planned by `_delete_plan` and recorded by
+    `apply_delete_plan`, which reads again against the preview shown, and
+    only a window's `confirm` asks for it."""
+    planned = [
+        function.name
+        for function, call in _tui_calls_to(
+            "build_bulk_action_plan_from_snapshot"
+        )
+        if any(
+            isinstance(argument, ast.Constant) and argument.value == "delete"
+            for argument in call.args
+        )
+    ]
+    assert planned == ["_delete_plan"]
+    asked = {function.name for function, _ in _tui_calls_to("_delete_plan")}
+    assert asked == {"collect_delete_plans"}
+
+    source = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
+    recording = [
+        function
+        for function in ast.walk(ast.parse(source))
+        if isinstance(function, ast.FunctionDef)
+        and any(
+            isinstance(node, ast.Attribute) and node.attr == "TORRENTS_DELETE"
+            for node in ast.walk(function)
+        )
+    ]
+    assert [function.name for function in recording] == ["apply_delete_plan"]
+    assert "says_the_same" in {
+        node.attr
+        for node in ast.walk(recording[0])
+        if isinstance(node, ast.Attribute)
+    }
+
+    ((sending, _),) = _tui_calls_to("apply_delete_plan")
+    assert sending.name == "_sender"
+    assert [f.name for f, _ in _tui_calls_to("_sender")] == ["confirm"]
+
+
 def _client_writes() -> set[str]:
     """Every method of a client that writes, as the protocols name them."""
     named: dict[bool, set[str]] = {True: set(), False: set()}
