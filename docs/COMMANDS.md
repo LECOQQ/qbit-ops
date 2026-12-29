@@ -1156,6 +1156,10 @@ that is never `healthy` (exit `1`, or `2` when a tracker read is critical).
 `matched_torrents` and every figure of a tracker then cover the torrents read,
 not the whole selection.
 
+Those lookups also stop at the first one that gets no answer, a `502`, `503` or
+`504`, or a refused login or API key: the torrents left are counted with that
+one as unreadable, and no request is sent for them.
+
 `trackers list` and `explain tracker` read under the same bound and print the
 same warning. `trackers list` carries the two fields in its `summary` and keeps
 its exit code. `explain tracker` adds a `TRACKER_UNREAD_TORRENTS` warning, so
