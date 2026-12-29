@@ -831,17 +831,23 @@ def test_a_category_that_stays_is_listed_only_when_there_is_one(
     assert _value(both.shell, "Already the Same") == "1"
 
 
+_UNSOURCED = "This file does not say where it comes from."
+
+
 @pytest.mark.parametrize(
     ("address", "said"),
     [
         (HOST, None),
         (f"{HOST}/", None),
         ("https://other.example:8080", "https://other.example:8080"),
-        ("http://[", "one that cannot"),
+        ("http://[", _UNSOURCED),
         ("https://u:UNMISTAKABLE-pass@b.example", "https://b.example"),
-        ("https://a\x1b[2J\u202eb.example", "another address"),
+        ("https://a\x1b[2J\u202eb.example", _UNSOURCED),
         ("https://b\u202e.example", "https://b\\u202e.example"),
-        (12, None),
+        (12, _UNSOURCED),
+        (None, _UNSOURCED),
+        ("", _UNSOURCED),
+        ("   ", _UNSOURCED),
     ],
 )
 def test_a_file_of_another_address_is_said(
@@ -853,11 +859,21 @@ def test_a_file_of_another_address_is_said(
 
     shown = screen(both.shell)
 
-    assert ("another address" in shown) is (said is not None)
+    assert ("another address" in shown) is (said not in (None, _UNSOURCED))
+    assert (_UNSOURCED in shown) is (said == _UNSOURCED)
     assert said is None or said in shown
     assert "Restore attic" in shown
     assert "\x1b" not in shown and "\u202e" not in shown
     assert "UNMISTAKABLE" not in shown
+
+
+@pytest.mark.parametrize("metadata", [{}, None, "old", []])
+def test_a_file_without_its_origin_is_said(
+    home_folder: Path, metadata: Any
+) -> None:
+    both = _restoring(_backup_file(home_folder, metadata=metadata))
+
+    assert _UNSOURCED in screen(both.shell)
 
 
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (260, 80)])
