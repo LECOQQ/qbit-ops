@@ -615,8 +615,7 @@ class OverviewPage(Page):
             name = self._world.name(code)
             self.stage.show(PeersWindow(self.stage, code, name))
         elif key == "escape":
-            self._line = None
-            self._camera.follow_traffic()
+            self.reset()
         else:
             return False
         return True
@@ -625,6 +624,10 @@ class OverviewPage(Page):
         """The country `enter` lists the peers of: the one chosen, unless a
         line of the right column is."""
         return None if self._line is not None else self._camera.country
+
+    def reset(self) -> None:
+        self._line = None
+        self._camera.follow_traffic()
 
     def _move(self, step: int) -> None:
         entries = self._entries()

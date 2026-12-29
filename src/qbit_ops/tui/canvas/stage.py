@@ -199,6 +199,9 @@ class Page:
         """Take over what was set on the same tab of the instance that was
         on screen: its view and search, never its selection."""
 
+    def reset(self) -> None:
+        """Back to how the tab opens: its view, its order, its selection."""
+
     def pace(self) -> float:
         """Seconds until this page may look different with nothing done."""
         return STILL
