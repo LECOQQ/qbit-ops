@@ -54,6 +54,15 @@ def test_what_falls_outside_is_dropped() -> None:
     assert frame.text() == "cdef"
 
 
+@pytest.mark.parametrize("row", [-1, 1, 5])
+def test_a_row_painted_outside_is_dropped(row: int) -> None:
+    frame = _frame(4, 1)
+
+    frame.paint(0, row, 4, PALETTE.text)
+
+    assert {cell.paper for cell in frame.rows[0]} == {PALETTE.background}
+
+
 @pytest.mark.parametrize("column", [1, 2])
 def test_a_wide_character_cut_in_half_leaves_no_half(column: int) -> None:
     frame = _frame(6, 1)
