@@ -122,16 +122,17 @@ def draw_section(
     section: tuple[str, int, int],
     here: int | None,
     suffix: Callable[[Attention], str],
+    in_all: bool,
 ) -> None:
     """One section of the column: its title, then a line per thing. `here`
-    is the row under the cursor."""
+    is the row under the cursor; `in_all` says a disk is an instance."""
     name, top, lines = section
     palette = frame.palette
     whole = here == top
     ink = palette.text if whole else palette.faint
     after = frame.write(2, top, name, ink, bold=whole)
     if name == "Disks" and not lines:
-        _disks_beside(frame, data.disks, after + 3, top)
+        _disks_beside(frame, data.disks, after + 3, top, in_all)
         return
     if not lines:
         frame.write(2, top + 1, "nothing", palette.soft)
@@ -214,12 +215,45 @@ def _disks(frame: Frame, disks: Sequence[Disk], top: int) -> None:
             figure(frame, _END, y, said[number], palette.text)
 
 
-def _disks_beside(frame: Frame, disks: Sequence[Disk], x: int, y: int) -> None:
+def _without_decimal(said: str, least: float) -> str:
+    """A size as a whole number, when it is `least` or more."""
+    number, space, unit = said.partition(" ")
+    if "." in number and float(number) >= least:
+        number = f"{float(number):.0f}"
+    return f"{number}{space}{unit}"
+
+
+def _taken(labels: Sequence[str], said: Sequence[str]) -> int:
+    """The cells every disk side by side takes."""
+    cells = sum(map(width_of, labels)) + sum(map(len, said))
+    return cells + 3 * len(said) - 2
+
+
+def _disks_beside(
+    frame: Frame, disks: Sequence[Disk], x: int, y: int, in_all: bool
+) -> None:
     """The disks side by side, when they have no line each."""
     palette = frame.palette
     labels = short_paths(tuple(one.label for one in disks), 16)
-    for number, (label, disk) in enumerate(zip(labels, disks, strict=True)):
-        said = _free(disk)
+    figures = [_free(one) for one in disks]
+    # With no room for them all, the decimals go before a disk does,
+    # first those that say the least.
+    for least in (10, 0):
+        if x + _taken(labels, figures) > _END:
+            figures = [_without_decimal(_free(one), least) for one in disks]
+    known = [one.free_bytes for one in disks if one.free_bytes is not None]
+    # Instances that still do not fit: what they have in all, over one of
+    # them alone. A figure not read leaves no sum to give.
+    if (
+        in_all
+        and len(known) == len(disks)
+        and x + _taken(labels, figures) > _END
+    ):
+        total = format_bytes(sum(known))
+        figure(frame, x + len(total), y, total, palette.text)
+        frame.write(x + len(total) + 1, y, "free in all", palette.faint)
+        return
+    for number, (label, said) in enumerate(zip(labels, figures, strict=True)):
         more = f"+{len(disks) - number} more"
         kept = 0 if number == len(disks) - 1 else len(more) + 2
         if x + width_of(label) + 1 + len(said) + kept > _END:

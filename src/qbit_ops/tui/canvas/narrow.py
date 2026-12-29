@@ -240,28 +240,32 @@ def overview_globe(width: int, height: int) -> SmallGlobe:
 
 
 def overview_sections(
-    height: int, needs: int, arriving: int, disks: int
+    height: int, needs: int, arriving: int, disks: int, spare: bool
 ) -> list[tuple[str, int, int]]:
     """The sections of the left column of the small Overview that fit: the
     name, the row of the title and the lines under it. No line under
-    "Disks" says they stand beside the title."""
-    y, placed = _OVERVIEW_TOP, []
-    for name, lines in (
-        ("Needs you", needs),
-        ("Arriving", arriving),
-        ("Library", 4),
-        ("Disks", disks),
-    ):
-        # Too low for it: it is a key away, in the statistics.
-        if name == "Library" and height - 4 - y < 9:
-            continue
-        if name == "Disks":
-            if not disks or y > height - 4:
-                break
-            if y + lines > height - 4:
-                lines = 0
-        placed.append((name, y, lines))
-        y += max(1, lines) + 2
+    "Disks" says they stand beside the title. `spare` says the row above
+    the first section is blank: they start there rather than lose "Disks"."""
+    for top in (_OVERVIEW_TOP, _OVERVIEW_TOP - spare):
+        y, placed = top, []
+        for name, lines in (
+            ("Needs you", needs),
+            ("Arriving", arriving),
+            ("Library", 4),
+            ("Disks", disks),
+        ):
+            # Too low for it: it is a key away, in the statistics.
+            if name == "Library" and height - 4 - y < 9:
+                continue
+            if name == "Disks":
+                if not disks or y > height - 4:
+                    break
+                if y + lines > height - 4:
+                    lines = 0
+            placed.append((name, y, lines))
+            y += max(1, lines) + 2
+        if not disks or (placed and placed[-1][0] == "Disks"):
+            break
     return placed
 
 

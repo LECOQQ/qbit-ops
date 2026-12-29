@@ -745,6 +745,8 @@ class OverviewPage(Page):
             len(data.attention),
             len(data.arrivals),
             len(data.disks),
+            # The row above is the one that says the limits are on.
+            spare=not data.limited,
         )
 
     def _small_entries(
@@ -842,9 +844,10 @@ class OverviewPage(Page):
         cursor = self._cursor(entries)
         here = None if cursor is None else entries[cursor].top
         width = narrow.OVERVIEW_COLUMN
+        in_all = together.shown(self.stage)
         for number, section in enumerate(self._sections()):
             overview_small.draw_section(
-                frame, self._data, section, here, self._brief
+                frame, self._data, section, here, self._brief, in_all
             )
             _, top, lines = section
             part = self._since(told, 0.3 * number)
