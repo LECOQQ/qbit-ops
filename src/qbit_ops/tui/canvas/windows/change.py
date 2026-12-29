@@ -15,6 +15,7 @@ from qbit_core.features.torrents import (
 )
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped
@@ -352,6 +353,14 @@ class ChangeSheet(SheetWindow):
     @property
     def frozen(self) -> bool:
         return self.change.sending
+
+    def hints(self) -> Sequence[Hint | None]:
+        shown = list(super().hints())
+        # `tab` walks the fields as the arrows do.
+        if not self.frozen:
+            at = shown.index(Hint("↑↓", "Move")) + 1
+            shown.insert(at, Hint(BOTH_TABS, "Move"))
+        return shown
 
     def advance(self) -> None:
         self.change.advance()
