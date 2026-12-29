@@ -946,6 +946,7 @@ FIELDS_SHOWN_IN_REPR = {
         "rule_changes",
         "identical_rules",
         "differing_rules",
+        "kept_categories",
     },
     "BackupRestoreRuleChange": {"name"},
     "BackupRestoreTagChange": {"hash", "name", "added_tags"},
