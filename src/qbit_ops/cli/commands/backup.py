@@ -1,7 +1,5 @@
 """Register the `backup` command group (`export`, `diff`, `restore`)."""
 
-import os
-import stat
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -13,6 +11,7 @@ from qbit_core.features.backup import (
     BackupRestoreResult,
     apply_backup_restore,
     diff_backup_exports,
+    export_destination_problem,
     export_instance_state,
     has_backup_diff,
     load_export_file,
@@ -49,27 +48,6 @@ backup_app = typer.Typer(
 def _exit_if_backup_diff(report: dict[str, Any]) -> None:
     if has_backup_diff(report):
         raise typer.Exit(code=ExitCode.NO_MATCH)
-
-
-def _check_export_destination(path: Path) -> None:
-    """Refuse a destination that cannot be written, creating nothing."""
-    problem: str | None = None
-    try:
-        # `lstat`, not `is_dir`: a symlink there is replaced, and from
-        # Python 3.14 `is_dir` answers False instead of raising.
-        if stat.S_ISDIR(path.lstat().st_mode):
-            problem = "it is a folder"
-    except (FileNotFoundError, NotADirectoryError):
-        pass
-    except OSError:
-        problem = "the path cannot be accessed"
-    if problem is None:
-        if not path.parent.is_dir():
-            problem = "its folder does not exist"
-        elif not os.access(path.parent, os.W_OK | os.X_OK):
-            problem = "its folder is not writable"
-    if problem is not None:
-        error_boundary.fail(f"Unable to write export file {path}: {problem}")
 
 
 @backup_app.command(
@@ -128,7 +106,11 @@ def export_backup(
         "backup_export", output_format or OutputFormat.table
     )
     if output is not None:
-        _check_export_destination(output)
+        problem = export_destination_problem(output)
+        if problem is not None:
+            error_boundary.fail(
+                f"Unable to write export file {output}: {problem}"
+            )
     enabled = rendering.progress_enabled(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),

@@ -67,6 +67,16 @@ _TRACKER_CHANGE_NAMES = {
     "apply_tracker_replacement",
     "apply_tracker_passkey_replacement",
 }
+#: What the TUI takes from the backup module, in `tui/state.py` alone.
+_BACKUP_NAMES = {
+    "BackupExportError",
+    "count_rss_rules",
+    "export_destination_problem",
+    "export_instance_state",
+    "write_export_file",
+}
+#: Among them, what writes: a file, then a server.
+_BACKUP_WRITE_NAMES = {"write_export_file", "apply_backup_restore"}
 #: What writes the transfer settings of a server.
 _TRANSFER_WRITE_NAMES = {
     "set_alternative_mode",
@@ -252,9 +262,17 @@ def _ways_around(source: str) -> set[str]:
                     and node.module != "qbit_core.features.transfer"
                 ):
                     found.add(whole)
+                if (
+                    alias.name in _BACKUP_WRITE_NAMES
+                    and node.module != "qbit_core.features.backup"
+                ):
+                    found.add(whole)
         elif isinstance(node, ast.Attribute):
             if node.attr in (
-                writes | _FORBIDDEN_TRACKERS_NAMES | _TRANSFER_WRITE_NAMES
+                writes
+                | _FORBIDDEN_TRACKERS_NAMES
+                | _TRANSFER_WRITE_NAMES
+                | _BACKUP_WRITE_NAMES
             ):
                 found.add(node.attr)
         elif isinstance(node, ast.Constant):
@@ -292,19 +310,26 @@ def test_the_tui_reaches_no_write_around_its_imported_names() -> None:
         "from qbit_ops.tui.state import set_alternative_mode",
         "state.set_global_limits(client, limits)",
         "client.transfer_set_speed_limits_mode(intended_state=True)",
+        "from qbit_ops.tui.state import write_export_file",
+        "state.apply_backup_restore(client, plan)",
     ],
 )
 def test_a_way_around_the_imported_names_is_seen(source: str) -> None:
     assert _ways_around(source)
 
 
-def test_tui_modules_never_import_backup_module() -> None:
+def test_the_tui_reaches_a_backup_from_its_state_only() -> None:
+    """A backup holds raw tracker keys: only the state reads or writes it."""
+    state = Path(qbit_ops.tui.state.__file__)
+    found: set[str] = set()
     for path in _tui_module_files():
         imports = _imported_names_by_module(path.read_text(encoding="utf-8"))
-        assert "qbit_core.features.backup" not in imports, (
-            f"{path} must never import qbit_core.features.backup -- "
-            "backup raw content is out of scope for TUI 1."
-        )
+        names = imports.get("qbit_core.features.backup", set())
+        if path == state:
+            found = names
+            names = names - _BACKUP_NAMES
+        assert not names, f"{path} imports from the backup module: {names}"
+    assert "write_export_file" in found
 
 
 def test_tui_modules_never_import_ui_module() -> None:
