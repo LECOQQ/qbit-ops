@@ -20,7 +20,7 @@ from qbit_core.features.backup import BackupExportError
 from qbit_ops import changes_store
 from qbit_ops.cli.app import app
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.canvas.stage import Instance, run_now
+from qbit_ops.tui.canvas.stage import MOVING, STILL, Instance, run_now
 from qbit_ops.tui.canvas.windows.backup import BackUpWindow, RestoreWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
@@ -684,7 +684,14 @@ def _restoring(path: Path | str, **shell: Any) -> _Instances:
     both.shell.press_key("r")
     _type(both.shell, str(path))
     wait(both.shell, 0.1)
+    _arm(both.shell)
     return both
+
+
+def _arm(shell: Shell) -> None:
+    """Draw the preview, then wait out the delay of "Restore"."""
+    screen(shell)
+    wait(shell, 1.1)
 
 
 def _value(shell: Shell, label: str) -> str:
@@ -811,6 +818,7 @@ def test_a_restore_on_an_empty_library_adds_the_rules_alone(
     _type(both.shell, str(_backup_file(home_folder)))
     wait(both.shell, 0.1)
     assert _value(both.shell, "Not Here, Left Out") == "4"
+    _arm(both.shell)
 
     both.shell.press_key("enter")
 
@@ -904,11 +912,119 @@ def test_a_change_in_the_instance_is_shown_before_anything_is_sent(
     assert _writes(client) == []
     assert "The instance changed" in screen(both.shell)
     assert _value(both.shell, "Categories Filled In") == "0"
+    _arm(both.shell)
 
     both.shell.press_key("enter")
 
     assert "torrents_set_category" not in _writes(client)
     assert "torrents_add_tags" in _writes(client)
+
+
+def test_enter_sends_nothing_as_the_preview_arrives(
+    home_folder: Path,
+) -> None:
+    held = _Work()
+    both = _restoring(_backup_file(home_folder), run=held)
+    client = both.clients["attic"]
+    held.finish()  # the preview arrives, not drawn yet
+
+    both.shell.press_key("enter")
+    assert not held.waiting
+    assert "enter Restore" not in _last(both.shell)
+    wait(both.shell, 0.1)
+    both.shell.press_key("enter")  # drawn, too soon
+    assert not held.waiting
+
+    _arm(both.shell)
+    assert "enter Restore" in _last(both.shell)
+    both.shell.press_key("enter")
+    held.finish()
+
+    assert _writes(client) != []
+
+
+def test_two_quick_presses_do_not_send_a_changed_preview(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    client = both.clients["attic"]
+    client.torrents[0]["category"] = "theirs"
+
+    both.shell.press_key("enter")  # shows the change
+    screen(both.shell)
+    wait(both.shell, 0.15)
+    both.shell.press_key("enter")
+
+    assert _writes(client) == []
+    assert "The instance changed" in screen(both.shell)
+
+
+@pytest.mark.parametrize("pressed", ["while read", "as drawn"])
+def test_a_held_enter_never_restores(home_folder: Path, pressed: str) -> None:
+    held = _Work()
+    both = _restoring(_backup_file(home_folder), run=held)
+    client = both.clients["attic"]
+    if pressed == "while read":
+        both.shell.press_key("enter")
+    held.finish()
+    screen(both.shell)
+    wait(both.shell, 0.1)
+
+    both.shell.press_key("enter")
+    assert not held.waiting
+    wait(both.shell, 0.66)  # a terminal waits before it repeats a key
+    for _ in range(60):
+        both.shell.press_key("enter")
+        assert not held.waiting
+        screen(both.shell)
+        wait(both.shell, 0.05)
+
+    assert _writes(client) == []
+
+
+@pytest.mark.parametrize("way", ["a refused send", "the path retyped"])
+def test_the_delay_starts_over(home_folder: Path, way: str) -> None:
+    both = _restoring(_backup_file(home_folder))
+    client = both.clients["attic"]
+    if way == "a refused send":
+        read = client.torrents_info
+
+        def lost(*args: Any, **kwargs: Any) -> Any:
+            client.torrents_info = read  # type: ignore[method-assign]
+            raise qbittorrentapi.APIConnectionError("gone")
+
+        client.torrents_info = lost  # type: ignore[method-assign]
+        both.shell.press_key("enter")
+    else:
+        both.shell.press_key("x")
+        screen(both.shell)
+        both.shell.press_key("backspace")
+    screen(both.shell)
+    wait(both.shell, 0.15)
+
+    both.shell.press_key("enter")
+
+    assert _writes(client) == []
+    _arm(both.shell)
+    both.shell.press_key("enter")
+    assert _writes(client) != []
+
+
+def test_the_window_repaints_until_the_button_is_lit(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    both.clients["attic"].torrents[0]["category"] = "theirs"
+    window = both.shell.stage.window
+    assert window is not None
+    wait(both.shell, 2)
+    assert window.pace() == STILL
+
+    both.shell.press_key("enter")  # a changed preview
+    assert window.pace() == MOVING
+    _arm(both.shell)
+
+    assert window.pace() == STILL
 
 
 def test_a_preview_is_not_written_on_a_connection_opened_since(
@@ -932,6 +1048,7 @@ def test_nothing_is_restored_once_the_restore_window_is_left(
         _backup_file(home_folder), run=held, leaving=lambda: left[0]
     )
     held.finish()  # the preview
+    _arm(both.shell)
     both.shell.press_key("enter")
     assert held.waiting
 
@@ -1052,12 +1169,14 @@ async def test_the_application_restores_the_instance_of_the_row(
         await pilot.press("o", "o")
         await _until(pilot, lambda: "2 torrents" in _screen(app))
         await pilot.press("down", "r")
-        assert isinstance(app.shell.stage.window, RestoreWindow)
+        window = app.shell.stage.window
+        assert isinstance(window, RestoreWindow)
         app.shell.paste(str(path))
         await _until(
             pilot,
             lambda: (re.search(r"Tags Added\s+1\b", _screen(app)) is not None),
         )
+        await _until(pilot, window.ready)
 
         await pilot.press("enter")
 
