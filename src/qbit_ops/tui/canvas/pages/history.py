@@ -16,7 +16,7 @@ from qbit_core.features.history import (
     RecordedHistory,
 )
 from qbit_ops.history_store import Visit
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.frame import (
@@ -59,9 +59,6 @@ from qbit_ops.tui.canvas.strokes import bar, dots, figure
 from qbit_ops.tui.canvas.windows.undo import UndoWindow, undo_together
 from qbit_ops.tui.state import TuiController
 
-#: The row of the month names, those of the totals and the rule under, and
-#: the first one of the facts.
-_MONTHS, _TOTALS, _UPPER_RULE, _FEED = 4, 13, 15, 17
 #: How high a day stands, from a little to the most.
 _LEVELS = (4 | 32, 2 | 4 | 16 | 32, 63)
 _FULL = dots(63)
@@ -317,7 +314,9 @@ class HistoryPage(Page):
         report = self._report
         if report is None:
             return []
-        self._listing.fit(frame.height - 9 - _FEED)
+        trouble = self._trouble()
+        rows = narrow.history_rows(frame.height, trouble=bool(trouble))
+        self._listing.fit(rows.lower_rule - rows.feed)
         self._sync()
         chosen = self._chosen
         day = report.days[(chosen - report.since).days]
@@ -329,13 +328,20 @@ class HistoryPage(Page):
         ]
         zones = draw_views(frame, 2, views, self._view, self._show_view)
         self._draw_legend(frame, zones[-1].right)
-        zones += self._draw_calendar(frame, report, chosen)
-        self._draw_totals(frame, report)
-        _rule(frame, _UPPER_RULE)
-        zones += self._draw_feed(frame, report, chosen)
-        _rule(frame, frame.height - 9)
-        self._draw_fact(frame, report, day)
-        self._draw_day(frame, report, day)
+        zones += self._draw_calendar(frame, report, chosen, rows.months)
+        if rows.totals is not None:
+            self._draw_totals(frame, report, rows.totals)
+        if trouble:
+            said = clipped(f"! {trouble}", frame.width - 4)
+            frame.write(2, rows.trouble, said, frame.palette.warning)
+        _rule(frame, rows.upper_rule)
+        zones += self._draw_feed(frame, report, chosen, rows.feed)
+        _rule(frame, rows.lower_rule)
+        if narrow.short(frame.height):
+            self._draw_short_foot(frame, report, day, rows.foot)
+        else:
+            self._draw_fact(frame, report, day, rows.foot)
+            self._draw_day(frame, report, day, rows.foot)
         return zones
 
     def _ink(self, frame: Frame, part: float) -> Colour:
@@ -345,26 +351,35 @@ class HistoryPage(Page):
         return mix(palette.background, colour, 0.4 + 0.6 * part)
 
     def _draw_calendar(
-        self, frame: Frame, report: HistoryReport, chosen: date
+        self, frame: Frame, report: HistoryReport, chosen: date, months: int
     ) -> list[Zone]:
+        """A sign a day, the latest weeks where the year does not fit, moved
+        back as far as shows the day chosen."""
         palette, zones = frame.palette, []
         step = max(2, min(4, (frame.width - 8) // 53))
-        left = frame.width - 1 - 53 * step
+        weeks = min(53, (frame.width - 9) // step)
+        left = frame.width - 1 - weeks * step
         monday = report.until - timedelta(days=report.until.weekday())
+        week_chosen = 52 - (monday - chosen).days // 7
+        first = min(53 - weeks, max(0, week_chosen - 2))
         for row, name in ((0, "Mon"), (2, "Wed"), (4, "Fri")):
-            frame.write(2, _MONTHS + 1 + row, name, palette.faint)
+            x = 2 if left > 6 else 1
+            frame.write(x, months + 1 + row, name, palette.faint)
         month, free = 0, 0
         for day in report.days:
             weekday = day.day.weekday()
             week = day.day - timedelta(days=weekday)
-            x = left + step * (52 - (monday - week).days // 7)
-            y = _MONTHS + 1 + weekday
+            column = 52 - (monday - week).days // 7 - first
+            if not 0 <= column < weeks:
+                continue
+            x = left + step * column
+            y = months + 1 + weekday
             if day.day.month != month and day.day.day <= 7:
                 month = day.day.month
                 if x >= free and x + 3 < frame.width:
                     here = (day.day.year, month) == (chosen.year, chosen.month)
                     ink = palette.text if here else palette.faint
-                    free = frame.write(x, _MONTHS, f"{day.day:%b}", ink) + 2
+                    free = frame.write(x, months, f"{day.day:%b}", ink) + 2
             sign, ink = self._cell(frame, day, day.day == chosen)
             frame.write(x, y, sign * (step - 1), ink)
             zones.append(
@@ -418,13 +433,23 @@ class HistoryPage(Page):
         else:
             said = [(f"{counts}, less ", faint), *levels, (" more  ", faint)]
         said.append((ending, faint))
-        x = frame.width - 2 - sum(width_of(text) for text, _ in said)
-        if x < free + 2:
-            return
-        for text, ink in said:
-            x = frame.write(x, 2, text, ink)
+        ways = [said]
+        if narrow.tight(frame.width):
+            # Without the sign of nothing, then without what is counted.
+            shorter = [*said[:-1], (ending.split("  ")[0], faint)]
+            ramp = shorter[0][0].endswith(", less ")
+            bare = [("less ", faint), *shorter[1:]] if ramp else shorter[-1:]
+            ways += [shorter, bare]
+        for way in ways:
+            x = frame.width - 2 - sum(width_of(text) for text, _ in way)
+            if x >= free + 2:
+                for text, ink in way:
+                    x = frame.write(x, 2, text, ink)
+                return
 
-    def _draw_totals(self, frame: Frame, report: HistoryReport) -> None:
+    def _draw_totals(
+        self, frame: Frame, report: HistoryReport, row: int
+    ) -> None:
         palette, x = frame.palette, 2
         inks = {
             "Sent": palette.upload[1],
@@ -433,13 +458,9 @@ class HistoryPage(Page):
             "Days Known": mix(palette.background, palette.faint, 0.8),
         }
         for total in totals_of(report):
-            x = frame.write(x, _TOTALS, total.sign, inks[total.name], bold=True)
-            x = frame.write(x + 1, _TOTALS, total.name, palette.faint)
-            x = frame.write(x + 1, _TOTALS, total.value, palette.soft) + 4
-        said = self._trouble()
-        if said:
-            said = clipped(f"! {said}", frame.width - 4)
-            frame.write(2, _TOTALS + 1, said, palette.warning)
+            x = frame.write(x, row, total.sign, inks[total.name], bold=True)
+            x = frame.write(x + 1, row, total.name, palette.faint)
+            x = frame.write(x + 1, row, total.value, palette.soft) + 4
 
     def _trouble(self) -> str:
         """Why the days or the facts shown may not be all of them."""
@@ -457,7 +478,7 @@ class HistoryPage(Page):
         return ""
 
     def _draw_feed(
-        self, frame: Frame, report: HistoryReport, chosen: date
+        self, frame: Frame, report: HistoryReport, chosen: date, top: int
     ) -> list[Zone]:
         """The facts, the day written once before the first of its own."""
         palette, listing = frame.palette, self._listing
@@ -469,7 +490,7 @@ class HistoryPage(Page):
             for member in ([] if self._view else together.members(self.stage))
         }
         for row, number in enumerate(listing.shown):
-            fact, y = self._lines[number], _FEED + row
+            fact, y = self._lines[number], top + row
             current = number == listing.cursor
             if current:
                 draw_cursor(frame, y, large)
@@ -490,15 +511,39 @@ class HistoryPage(Page):
                     lambda line=fact: self._choose(line.day, line.key),
                 )
             )
-        fade_end(frame, listing, _FEED, large)
+        fade_end(frame, listing, top, large)
         return zones
 
+    def _draw_short_foot(
+        self, frame: Frame, report: HistoryReport, day: HistoryDay, y: int
+    ) -> None:
+        """Two lines: the fact and its day's sums, then when and what."""
+        palette = frame.palette
+        sums = _draw_short_sums(frame, report, day, y)
+        fact = self._current
+        if fact is None:
+            return
+        room = frame.width - 4
+        if not fact.clock:
+            said = clipped(NOTHING_THAT_DAY, sums - 4)
+            frame.write(2, y, said, palette.text, bold=True)
+            said = clipped(why_nothing(day, self._view), room)
+            frame.write(2, y + 1, said, palette.soft)
+            return
+        said = clipped(fact.text, sums - 4)
+        frame.write(2, y, said, palette.text, bold=True)
+        fact = detailed(fact)
+        when = f"{day_name(fact.day, report.until)} at {fact.clock}."
+        x = frame.write(2, y + 1, when, palette.soft) + 1
+        ink = palette.warning if fact.ongoing else palette.soft
+        frame.write(x, y + 1, clipped(fact.phrase, frame.width - 2 - x), ink)
+
     def _draw_fact(
-        self, frame: Frame, report: HistoryReport, day: HistoryDay
+        self, frame: Frame, report: HistoryReport, day: HistoryDay, y: int
     ) -> None:
         """What the line under the cursor is about, left of its day."""
-        palette, y = frame.palette, frame.height - 8
-        large = frame.width - 8 - _day_width(frame)
+        palette = frame.palette
+        large = frame.width - 8 - narrow.side_width(frame.width)
         fact = self._current
         if fact is None:
             return
@@ -543,12 +588,12 @@ class HistoryPage(Page):
             x += width + 4
 
     def _draw_day(
-        self, frame: Frame, report: HistoryReport, day: HistoryDay
+        self, frame: Frame, report: HistoryReport, day: HistoryDay, y: int
     ) -> None:
         """The day under the cursor: sent, less received, is what the
         buffer gained. The stroke compares it with the best day."""
-        palette, y = frame.palette, frame.height - 8
-        width = _day_width(frame)
+        palette = frame.palette
+        width = narrow.side_width(frame.width)
         x = frame.width - 2 - width
         name = day_name(day.day, report.until, short=True)
         after = frame.write(x, y, name, palette.faint) + 2
@@ -588,8 +633,35 @@ class HistoryPage(Page):
             frame.write(x, y + 5, said, palette.warning)
 
 
-def _day_width(frame: Frame) -> int:
-    return 36 + min(24, max(0, frame.width - 120) // 3)
+def _draw_short_sums(
+    frame: Frame, report: HistoryReport, day: HistoryDay, y: int
+) -> int:
+    """The day, what was sent and received, on the right. Returns the column
+    where it starts."""
+    palette = frame.palette
+    name = day_name(day.day, report.until, short=True)
+    parts: list[tuple[str, Colour, bool]] = [
+        (f"{name}  ", palette.faint, False)
+    ]
+    lines = sums_of(day).lines
+    if not lines:
+        parts.append(("unknown", palette.faint, False))
+    # A day partly read says the least that moved.
+    least = "≥ " if day.partial else ""
+    for sign, (_, value), ink in zip(
+        "↑↓", lines, (palette.upload[1], palette.download[1]), strict=False
+    ):
+        number, _, unit = value.partition(" ")
+        gap = "  " if sign == "↓" else ""
+        parts += [
+            (f"{gap}{sign} ", ink, False),
+            (f"{least}{number}", ink, False),
+            (f" {unit}", palette.faint, False),
+        ]
+    x = start = frame.width - 2 - sum(width_of(text) for text, _, _ in parts)
+    for text, ink, bold in parts:
+        x = frame.write(x, y, text, ink, bold=bold)
+    return start
 
 
 def _draw_line(
