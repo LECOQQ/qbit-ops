@@ -169,7 +169,7 @@ def draw_detail(
     told: Verdict,
     y: int,
     *,
-    replace: Callable[[], object] | None,
+    remedy: tuple[str, str, Callable[[], object]] | None,
     trail: Sequence[tuple[float, float]],
     now: tuple[float, float],
     floor: float,
@@ -178,14 +178,14 @@ def draw_detail(
     when the window has lines left for it."""
     palette, figures, zones = frame.palette, tracker.figures, []
     right = frame.width - 2
-    if replace is not None:
-        said = "Replace…"
+    if remedy is not None:
+        said, _, press = remedy
         start = right - width_of(said) - 4
         for column in range(start, right):
             frame.paint(column, y, 1, palette.panel)
         x = frame.write(start + 1, y, "r", palette.text, bold=True) + 1
         frame.write(x, y, said, palette.soft)
-        zones.append(Zone(start, y, right, y + 1, replace))
+        zones.append(Zone(start, y, right, y + 1, press))
         right = start - 2
     frame.write(2, y, clipped(tracker.name, right - 2), palette.text, bold=True)
     x = 2

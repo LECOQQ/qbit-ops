@@ -575,8 +575,11 @@ class _KeyField(TextField):
     def draw(
         self, frame: Frame, x: int, y: int, width: int, *, here: bool
     ) -> None:
-        self.placeholder = "" if self._needed() else "not needed"
+        needed = self._needed()
+        self.placeholder = "" if needed else "not needed"
         super().draw(frame, x, y, width, here=here)
+        if not needed:
+            frame.write(x, y, self.label, frame.palette.faint, bold=here)
 
     def press_key(self, key: str) -> None:
         if self._needed():
@@ -727,10 +730,15 @@ class AddressSheet(_TrackerSheet):
         self._key = _KeyField("Passkey", needed=self._takes_key)
         heading = f"Replace {tracker.name}"
         said = _announced(tracker)
-        subtitle = f"{said} announce to it"
+        one = (
+            tracker.figures.torrent_count == 1 and not tracker.announces.unread
+        )
+        subtitle = f"{said} {'announces' if one else 'announce'} to it"
         if off := tracker.announces.off:
             addresses = "1 address" if off == 1 else f"{counted(off)} addresses"
-            subtitle = f"{said} list it, {addresses} off"
+            subtitle = (
+                f"{said} {'lists' if one else 'list'} it, {addresses} off"
+            )
         if kind == "add":
             heading = "Add a Second Tracker"
             subtitle = f"Next to {tracker.name}, on {said}"

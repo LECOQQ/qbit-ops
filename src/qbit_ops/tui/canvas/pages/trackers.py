@@ -477,15 +477,12 @@ class TrackersPage(Page):
         line = 5 + listing.cursor - listing.shown.start
         self._menu_at = columns.spans["torrents"][1] + 1, line
         told = verdict(current, self._torrents, self._since(current))
-        replace = None
-        if current.condition is Condition.SILENT and current.named:
-            replace = partial(self._change_address, current, "replace")
         return zones + trackers_small.draw_detail(
             frame,
             current,
             told,
             end + 1,
-            replace=replace,
+            remedy=self._remedy(current),
             trail=self._sums.of(current.key),
             now=self._sums.now(current.key),
             floor=_QUIET_RATE,
