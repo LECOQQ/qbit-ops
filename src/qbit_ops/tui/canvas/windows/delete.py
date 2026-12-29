@@ -190,7 +190,8 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
             lines.append(Said(f"On {name}: {said}", failed))
             gone.extend(together.key(member.name, one) for one in removed)
             journal = member.controller.journal_failure
-            if journal and sent is not None:
+            # One sent nothing keeps what an earlier change left there.
+            if journal and sent is not None and not sent.differs:
                 unrecorded.append(f"On {name}: {spelled(journal)}")
         self._asking.target.forget(gone)
         if short:
