@@ -1960,8 +1960,9 @@ def test_another_instance_on_screen_gets_nothing_of_what_was_confirmed(
 
 @pytest.fixture
 def state_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No history of another test."""
+    """No history of another test, and no preference left to the next."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
 
 
 def _back_up_window(both: _Instances) -> str:
