@@ -1656,6 +1656,19 @@ def test_a_small_restore_with_room_keeps_one_figure_to_a_line(
     assert _offers_restore(shell)
 
 
+def test_a_small_back_up_window_keeps_a_blank_line_under_its_note() -> None:
+    both = _Instances()
+    both.manage("down")
+    both.shell.press_key("b")
+    _arm_small(both.shell)
+
+    lines = screen(both.shell, 80, 24).splitlines()
+
+    note = next(n for n, line in enumerate(lines) if "tracker keys" in line)
+    edge = lines[note].rfind("│", 0, lines[note].index("tracker keys"))
+    assert lines[note + 1][edge] == "│" and lines[note + 2][edge] == "╰"
+
+
 @pytest.mark.parametrize(
     ("size", "rows", "found_by"),
     [((80, 24), 10, False), ((100, 30), 16, True), ((120, 36), 14, True)],
