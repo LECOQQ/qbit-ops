@@ -1888,6 +1888,14 @@ def test_an_instance_not_read_is_said_when_one_alone_receives(
     assert "On home: not read" in said
     assert not re.search(r"On attic: \d", said)
 
+    both.press("down")
+    _read_through(both)
+    _confirmed(both)
+
+    palette = both.shell.stage.palette
+    assert _colour(both, "On home: not read") == palette.error
+    assert both.shell.stage.window is not None
+
 
 def test_a_passkey_change_reaches_each_instance(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -1935,6 +1943,53 @@ def test_a_tracker_change_says_the_instance_it_did_not_reach(
     assert f"On {down}:" in said
     sent = _sent_to_trackers(both)
     assert not sent[down] and sent[other]
+
+
+def _asked_to_change(both: _Together, change: str, down: str) -> None:
+    """The change of alpha, `replace`, `add`, `passkey` or `remove`, with
+    the instance `down` silent: its preview read and, to remove, chosen."""
+    if change != "passkey":
+        _down(both.clients[down])
+    if change == "passkey":
+        old, new = "UNMISTAKABLE-0LD0A1B2", "UNMISTAKABLE-N3W0E5F6"
+        for client in both.clients.values():
+            for entries in client.trackers_by_hash.values():
+                if entries[0]["url"] == _ALPHA:
+                    entries[0]["url"] = f"{_ALPHA}/{old}"
+        for controller in both.controllers.values():
+            controller.apply_trackers(controller.collect_trackers())
+        wait(both.shell, 1)
+        _down(both.clients[down])
+        _on_alpha(both, "a", "k", paste=old)
+        both.press("down")
+        both.shell.paste(new)
+        wait(both.shell, 1)
+        _read_through(both)
+    elif change == "remove":
+        _on_alpha(both, "a", "d")
+        both.press("down")
+        _read_through(both)
+    else:
+        keys = {"replace": "r", "add": "s"}[change]
+        _on_alpha(both, "a", keys, paste=_NEW)
+
+
+@pytest.mark.parametrize("change", ["replace", "add", "passkey", "remove"])
+def test_an_instance_not_read_keeps_a_tracker_change_from_succeeding(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str
+) -> None:
+    both = _tracked(monkeypatch, tmp_path)
+    _asked_to_change(both, change, down="attic")
+
+    _confirmed(both)
+
+    palette = both.shell.stage.palette
+    assert _colour(both, "On attic: not read") == palette.error
+    assert _colour(both, "On home: ") == palette.soft
+    assert both.shell.stage.window is not None
+    assert both.shell.stage.notice is None
+    sent = _sent_to_trackers(both)
+    assert sent["home"] and not sent["attic"]
 
 
 def test_u_puts_back_a_tracker_change_on_every_instance(
