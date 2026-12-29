@@ -14,7 +14,8 @@ from qbit_ops import changes_store
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.canvas.windows.change import ChangeSheet
+from qbit_ops.tui.canvas.windows.change import UNCONFIRMED, ChangeSheet
+from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.data import Reading
@@ -22,6 +23,7 @@ from qbit_ops.tui.state import TorrentRequest, TuiController
 from tests.canvas_library import (
     HOST,
     library_client,
+    read_again,
     screen,
     shell_on,
     torrent,
@@ -880,3 +882,350 @@ def test_the_help_lists_undo_among_the_keys_of_everywhere(
     rows = screen(shell).splitlines()
 
     assert any(row.rstrip(" │").endswith(" u") for row in rows)
+
+
+# -- the delete ---------------------------------------------------------------
+
+_GIB = 1024**3
+
+
+def _on_disk(number: int, path: str, **fields: object) -> dict[str, Any]:
+    """A complete torrent of `number` GiB whose files are under `path`."""
+    size = number * _GIB
+    defaults = {
+        "save_path": "/data",
+        "content_path": f"/data/{path}",
+        "size": size,
+        "total_size": size,
+        "completed": size,
+        "added_on": number * 100,
+    }
+    return torrent(number, **(defaults | fields))
+
+
+def _files_client() -> FakeQbitClient:
+    """Torrents 2 and 3 use the same files."""
+    return library_client(
+        torrents=[
+            _on_disk(1, "one.iso"),
+            _on_disk(2, "shared.iso"),
+            _on_disk(3, "shared.iso"),
+            _on_disk(4, "four.iso"),
+        ]
+    )
+
+
+def _asked_to_delete(
+    client: FakeQbitClient, *numbers: int
+) -> tuple[Shell, DeleteWindow]:
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, *numbers)
+    _keys(shell, "a", "d")
+    window = shell.stage.window
+    assert isinstance(window, DeleteWindow)
+    return shell, window
+
+
+def _deleted(client: FakeQbitClient) -> list[tuple[list[str], bool]]:
+    return [
+        (sorted(kwargs["torrent_hashes"]), kwargs["delete_files"])
+        for name, _, kwargs in client.calls
+        if name == "torrents_delete"
+    ]
+
+
+def _notes(window: DeleteWindow) -> dict[str, str]:
+    return {choice: note for choice, _, note in window.choices()}
+
+
+def test_a_delete_opens_with_nothing_chosen() -> None:
+    client = _files_client()
+    shell, window = _asked_to_delete(client, 1)
+
+    _keys(shell, "enter", "enter")
+
+    assert window.cursor is None
+    assert shell.stage.window is window
+    assert _deleted(client) == []
+
+
+@pytest.mark.parametrize(
+    ("downs", "with_files"), [(1, False), (2, True)], ids=["only", "files"]
+)
+def test_the_delete_chosen_is_sent_once_confirmed(
+    downs: int, with_files: bool
+) -> None:
+    client = _files_client()
+    shell, _ = _asked_to_delete(client, 1)
+
+    _keys(shell, *["down"] * downs)
+    assert _deleted(client) == []
+    _keys(shell, "enter")
+
+    assert _deleted(client) == [([_hash(1)], with_files)]
+    assert shell.stage.window is None
+    notice = shell.stage.notice
+    assert notice is not None
+    assert notice.good
+    assert not notice.undo
+
+
+def test_a_click_on_a_choice_sends_it() -> None:
+    client = _files_client()
+    shell, window = _asked_to_delete(client, 1)
+    wait(shell, 1)
+    shell.draw(120, 36)
+    # The first zone is the first choice on offer.
+    zone = window.zones[0]
+
+    shell.press(zone.left + 1, zone.top)
+
+    assert _deleted(client) == [([_hash(1)], False)]
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [("escape",), ("down", "escape"), ("up", "enter"), ("down", "down")],
+)
+def test_leaving_or_only_choosing_deletes_nothing(
+    keys: tuple[str, ...],
+) -> None:
+    client = _files_client()
+    shell, _ = _asked_to_delete(client, 1)
+
+    _keys(shell, *keys)
+
+    assert _deleted(client) == []
+
+
+@pytest.mark.parametrize("leave", ["escape", "close"])
+def test_a_delete_left_before_it_is_sent_stays_unsent(leave: str) -> None:
+    client = _files_client()
+    shell, _ = _asked_to_delete(client, 1)
+    shell.stage.run = later = Later()
+    _keys(shell, "down", "down", "enter")
+
+    if leave == "escape":
+        _keys(shell, "escape")
+    else:
+        shell.stage.leaving = lambda: True
+    later.go()
+
+    assert _deleted(client) == []
+
+
+def test_a_delete_of_a_connection_replaced_sends_nothing() -> None:
+    client = _files_client()
+    shell, window = _asked_to_delete(client, 1)
+
+    shell.stage.controller.reset_connection(HOST)
+    _keys(shell, "down", "enter")
+
+    assert _deleted(client) == []
+    assert window.change.failure
+
+
+def test_a_delete_preview_of_another_connection_is_never_applied() -> None:
+    client = _files_client()
+    controller = TuiController(client_factory=lambda: client, host=HOST)
+    controller.refresh()
+    shown = controller.collect_delete_plans((_hash(1),))
+    assert shown is not None
+
+    controller.reset_connection(HOST)
+    controller.refresh()
+
+    assert controller.apply_delete_plan(shown, "files") is None
+    assert _deleted(client) == []
+
+
+@pytest.mark.parametrize("change", ["gone", "shared", "unreadable size"])
+def test_a_delete_of_a_changed_library_is_shown_again_first(
+    change: str,
+) -> None:
+    client = _files_client()
+    shell, window = _asked_to_delete(client, 1, 4)
+    if change == "gone":
+        del client.torrents[0]
+    elif change == "shared":
+        client.torrents.append(_on_disk(5, "one.iso"))
+    else:
+        _carried_out(client, 1, state="missingFiles")
+
+    _keys(shell, "down", "down", "enter")
+
+    assert _deleted(client) == []
+    assert window.change.failure
+    assert window.cursor is None
+    _keys(shell, "enter")
+    assert _deleted(client) == []
+
+
+def test_a_download_that_went_on_is_still_the_one_shown() -> None:
+    client = _files_client()
+    _carried_out(client, 1, state="downloading", completed=10)
+    shell, _ = _asked_to_delete(client, 1)
+    _carried_out(client, 1, completed=20)
+
+    _keys(shell, "down", "down", "enter")
+
+    assert _deleted(client) == [([_hash(1)], True)]
+
+
+def test_files_another_torrent_uses_are_kept_unless_asked() -> None:
+    client = _files_client()
+    shell, window = _asked_to_delete(client, 2)
+
+    assert list(_notes(window)) == ["torrents", "files", "shared"]
+    _keys(shell, "down", "down", "enter")
+
+    assert _deleted(client) == [([_hash(2)], False)]
+
+
+def test_shared_files_go_only_by_the_choice_that_names_them() -> None:
+    client = _files_client()
+    shell, window = _asked_to_delete(client, 2)
+
+    assert "example-3.iso" in _notes(window)["shared"]
+    _keys(shell, "down", "down", "down", "enter")
+
+    assert _deleted(client) == [([_hash(2)], True)]
+
+
+def test_files_shared_by_two_deleted_torrents_are_counted_once() -> None:
+    client = _files_client()
+    _carried_out(
+        client, 3, size=2 * _GIB, total_size=2 * _GIB, completed=2 * _GIB
+    )
+
+    _, window = _asked_to_delete(client, 2, 3)
+
+    assert list(_notes(window)) == ["torrents", "files"]
+    assert "2.0 GiB" in _notes(window)["files"]
+
+
+def test_a_size_not_read_promises_no_figure() -> None:
+    client = _files_client()
+    _carried_out(client, 1, state="missingFiles")
+
+    _, window = _asked_to_delete(client, 1)
+
+    assert not any(glyph.isdigit() for glyph in _notes(window)["files"])
+
+
+def test_a_file_list_that_cannot_be_read_is_said_and_keeps_the_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No root folder: only its file list says what it uses.
+    client = library_client(
+        torrents=[
+            _on_disk(1, "one.iso", content_path="/data"),
+            _on_disk(2, "two.iso"),
+        ]
+    )
+
+    def refuse(torrent_hash: str) -> None:
+        raise qbittorrentapi.APIConnectionError("cut")
+
+    monkeypatch.setattr(client, "torrents_files", refuse)
+    shell, window = _asked_to_delete(client, 1)
+    shown = window.change.shown
+    assert shown is not None
+    report = shown.with_files.files
+    assert report is not None
+    assert [entry.reason for entry in report.shared] == ["unproven"]
+    warning = shell.stage.palette.warning
+    assert any(ink == warning for _, ink in window.lines())
+
+
+def test_a_delete_with_a_part_refused_says_so_and_keeps_the_rest_chosen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _files_client()
+    send = client.torrents_delete
+
+    def refuse(delete_files: bool, torrent_hashes: list[str]) -> None:
+        send(delete_files=delete_files, torrent_hashes=torrent_hashes)
+        if delete_files:
+            raise qbittorrentapi.Forbidden403Error("no")
+
+    monkeypatch.setattr(client, "torrents_delete", refuse)
+    shell, window = _asked_to_delete(client, 1, 2)
+
+    _keys(shell, "down", "down", "enter")
+    wait(shell, 30)
+
+    assert _deleted(client) == [([_hash(2)], False), ([_hash(1)], True)]
+    assert shell.stage.window is window
+    assert window.cursor is None
+    assert "example-1.iso" in window.change.failure
+    assert "example-2.iso" in window.change.failure
+    assert _page(shell).selected == {_hash(1)}
+
+
+def test_a_delete_left_unanswered_is_never_sent_again_by_itself() -> None:
+    client = _files_client()
+    client.torrents_delete_error = qbittorrentapi.APIConnectionError("cut")
+    shell, window = _asked_to_delete(client, 1)
+
+    _keys(shell, "down", "enter")
+    wait(shell, 30)
+
+    assert len(_deleted(client)) == 1
+    assert window.change.failure == UNCONFIRMED
+    assert _page(shell).selected == {_hash(1)}
+
+
+def test_what_is_deleted_leaves_the_selection_without_a_word() -> None:
+    client = _files_client()
+    shell, _ = _asked_to_delete(client, 1, 4)
+
+    _keys(shell, "down", "enter")
+    said = shell.stage.notice
+    client.torrents[:] = client.torrents[1:3]
+    read_again(shell)
+    wait(shell, 1)
+
+    assert _page(shell).selected == set()
+    assert shell.stage.notice == said
+
+
+def test_space_drops_what_it_deleted_from_the_selection() -> None:
+    client = _files_client()
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.apply_space(controller.collect_space())
+    shell.press_key("4")
+    wait(shell, 1)
+    # The block under the cursor is the one last drawn.
+    screen(shell, 120, 36)
+
+    _keys(shell, "space", "a", "d")
+    assert shell.stage.state.selected_hashes
+    _keys(shell, "down", "enter")
+
+    assert len(_deleted(client)) == 1
+    assert not shell.stage.state.selected_hashes
+
+
+@pytest.mark.parametrize("size", [(120, 36), (160, 45), (200, 60)])
+def test_a_delete_of_many_and_hostile_names_stays_in_its_window(
+    size: tuple[int, int],
+) -> None:
+    hostile = "[red]boom[/red]\x1b]52;c;AAAA\x07\u202eexe.iso"
+    client = library_client(
+        torrents=[
+            _on_disk(number, "shared.iso") | {"name": f"{number}{hostile}"}
+            for number in range(1, 9)
+        ]
+    )
+    shell, _ = _asked_to_delete(client, *range(1, 8))
+
+    wait(shell, 1)
+    drawn = screen(shell, *size)
+
+    assert "\x1b" not in drawn
+    assert "\u202e" not in drawn
+    assert "boom" in drawn
+    assert "Cancel" in drawn.split("Delete Shared Files Too")[1]

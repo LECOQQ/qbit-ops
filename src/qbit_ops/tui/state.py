@@ -9,6 +9,8 @@ Security boundary: same import-level rule as `qbit_ops.tui.app` (see
 its module docstring). `TuiController.build_bulk_plan` additionally
 makes `"delete"` inexpressible at runtime, since the import scan in
 `tests/test_tui_security.py` cannot see a value passed at a call site.
+A delete has its own path, `collect_delete_plans` then
+`apply_delete_plan`.
 """
 
 from __future__ import annotations
@@ -926,6 +928,66 @@ class ActionOutcome:
     sent: tuple[BulkTorrentActionPlan, ...] = ()
     #: What was to be sent and was not, a failed call included.
     left: tuple[BulkTorrentActionPlan, ...] = ()
+    error: Exception | None = field(default=None, repr=False)
+    #: The failed call may still be carried out.
+    unanswered: bool = False
+
+
+#: What a delete takes: the torrents alone, their files too, or even the
+#: files other torrents use.
+type DeleteChoice = Literal["torrents", "files", "shared"]
+
+
+@dataclass(frozen=True)
+class FreshDeletePlans:
+    """What each way of deleting some torrents would remove, and the
+    client it was read from."""
+
+    asked: tuple[str, ...]
+    torrents_only: BulkTorrentActionPlan
+    with_files: BulkTorrentActionPlan
+    #: Shared files too, `None` while no file is kept.
+    shared_too: BulkTorrentActionPlan | None
+    client_identity: int
+
+    @property
+    def plans(self) -> tuple[BulkTorrentActionPlan, ...]:
+        return (self.torrents_only,)
+
+    def plan_for(self, choice: DeleteChoice) -> BulkTorrentActionPlan | None:
+        if choice == "torrents":
+            return self.torrents_only
+        return self.with_files if choice == "files" else self.shared_too
+
+    def says_the_same(self, other: FreshDeletePlans) -> bool:
+        """Whether both would remove the same and keep the same files."""
+        return _said_of_delete(self) == _said_of_delete(other)
+
+
+def _said_of_delete(fresh: FreshDeletePlans) -> tuple[object, ...]:
+    """All a delete preview says, the byte counts aside: those of a
+    torrent still downloading never stand still."""
+    plans = (fresh.with_files, fresh.shared_too)
+    reports = tuple(plan.files for plan in plans if plan and plan.files)
+    return (
+        _said(fresh.torrents_only),
+        tuple(
+            (report.shared, report.freed_bytes is None) for report in reports
+        ),
+        tuple(report.freed_is_minimum for report in reports),
+    )
+
+
+@dataclass(frozen=True)
+class DeleteOutcome:
+    """What came of confirming a delete."""
+
+    #: The preview as read again.
+    fresh: FreshDeletePlans
+    #: It says something else than what was shown: nothing was sent.
+    differs: bool = False
+    #: The plan as applied, `None` while nothing is known to be.
+    applied: BulkTorrentActionPlan | None = None
     error: Exception | None = field(default=None, repr=False)
     #: The failed call may still be carried out.
     unanswered: bool = False
@@ -2118,6 +2180,109 @@ class TuiController:
                     unanswered=went_unanswered(error),
                 )
         return ActionOutcome(fresh, sent=wanted)
+
+    def _delete_plan(
+        self, torrent_hashes: Sequence[str], *, read: FreshTorrentRead
+    ) -> BulkTorrentActionPlan:
+        """Pure, as `build_bulk_plan`. Only `apply_delete_plan` may send
+        what comes of it."""
+        return build_bulk_action_plan_from_snapshot(
+            read.torrents, "delete", torrent_hashes
+        )
+
+    def collect_delete_plans(
+        self,
+        torrent_hashes: tuple[str, ...],
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> FreshDeletePlans | None:
+        """What deleting `torrent_hashes` would remove, and which of their
+        files stay. Blocking, no mutation. `None` once `still_wanted` says
+        no, or the client that listed the library is replaced."""
+        try:
+            read = self.collect_aim_read(still_wanted=still_wanted)
+            only = self._delete_plan(torrent_hashes, read=read)
+            judged = [change.hash for change in only.changes]
+            with self._remote_operation(still_wanted) as client:
+                if self._client_identity != read.client_identity:
+                    return None
+                judge = partial(
+                    judge_delete_files, client, read.torrents, judged
+                )
+                kept = judge()
+                everything = (
+                    judge(delete_shared_files=True) if kept.shared else None
+                )
+        except _AbandonedReadError:
+            return None
+        with_files = replace(only, delete_files=True, files=kept)
+        shared_too = None
+        if everything is not None:
+            shared_too = replace(
+                with_files, delete_shared_files=True, files=everything
+            )
+        return FreshDeletePlans(
+            torrent_hashes,
+            only,
+            with_files,
+            shared_too,
+            read.client_identity,
+        )
+
+    def apply_delete_plan(
+        self,
+        shown: FreshDeletePlans,
+        choice: DeleteChoice,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> DeleteOutcome | None:
+        """Delete what `shown` says for `choice`, if a new read still says
+        it. Blocking, worker threads only; `None` as `apply_action_plans`.
+
+        The one path of the TUI that sends a delete.
+        """
+
+        def proceed() -> bool:
+            return still_wanted() and (
+                self._client_identity
+                == shown.client_identity
+                == self._listed_client_identity
+            )
+
+        fresh = self.collect_delete_plans(shown.asked, proceed)
+        if fresh is None or not proceed():
+            return None
+        if not fresh.says_the_same(shown):
+            return DeleteOutcome(fresh, differs=True)
+        plan = fresh.plan_for(choice)
+        if plan is None or not plan.changes:
+            return None
+        applied: list[BulkTorrentActionPlan] = []
+        try:
+            with self._remote_operation() as client:
+                if not proceed():
+                    return None
+
+                def send() -> BulkTorrentActionPlan:
+                    applied.append(apply_bulk_torrent_action(client, plan))
+                    return applied[0]
+
+                # Set first: a call failing halfway has still changed things.
+                self._reread_library = True
+                self.state.journal_failure = None
+                if not record_and_apply(
+                    client,
+                    MutationOperation.TORRENTS_DELETE,
+                    plan,
+                    send,
+                    warn=self._keep_journal_failure,
+                    still_wanted=proceed,
+                    name=self._name,
+                ):
+                    return None
+        except Exception as error:
+            return DeleteOutcome(
+                fresh, error=error, unanswered=went_unanswered(error)
+            )
+        return DeleteOutcome(fresh, applied=applied[0])
 
     def _keep_journal_failure(self, message: str) -> None:
         self.state.journal_failure = message

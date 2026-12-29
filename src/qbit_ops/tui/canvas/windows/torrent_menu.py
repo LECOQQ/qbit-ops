@@ -25,6 +25,7 @@ from qbit_ops.tui.canvas.windows.change import (
     done,
     left_out,
 )
+from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.labels import CategoryWindow, TagsWindow
 from qbit_ops.tui.canvas.windows.limits import LimitsWindow
 from qbit_ops.tui.formatting import visible
@@ -65,7 +66,9 @@ def torrent_menu(
     def asks(action: TuiBulkAction) -> Callable[[], None]:
         return lambda: stage.show(ConfirmWindow(stage, target, action))
 
-    def opens(window: type[CategoryWindow | TagsWindow | LimitsWindow]):
+    def opens(
+        window: type[CategoryWindow | TagsWindow | LimitsWindow | DeleteWindow],
+    ):
         return lambda: stage.show(window(stage, target))
 
     many = len(target.torrents) > 1
@@ -87,6 +90,7 @@ def torrent_menu(
             Entry("l", "Speed Limits…", opens(LimitsWindow)),
         ],
         [Entry("h", copies, partial(copy_hashes, stage, target))],
+        [Entry("d", "Delete…", opens(DeleteWindow), danger=True)],
     ]
     title = target.named
     if target.hidden:

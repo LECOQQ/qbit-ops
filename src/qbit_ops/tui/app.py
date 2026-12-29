@@ -4,12 +4,15 @@ Security boundary -- of the functions that plan or apply a torrent
 mutation, the TUI imports only the two frozen-plan ones
 (`apply_bulk_torrent_action`, `build_bulk_action_plan_from_
 snapshot`), never a rescanning or deletion function, and never
-`qbit_ops.cli`. It passes them a `TuiBulkAction` only, all
-`MutationRisk.LOW`. Enforced by
+`qbit_ops.cli`. This application passes them a `TuiBulkAction` only,
+all `MutationRisk.LOW`. Enforced by
 `tests/test_tui_security.py`, which only ever sees imports: `"delete"`
 is a value, not a name, so `qbit_ops.tui.state.TuiController
 .build_bulk_plan` is the one that actually keeps it unreachable, typed
-`TuiBulkAction` and refusing it at runtime besides.
+`TuiBulkAction` and refusing it at runtime besides. The canvas
+(`tui/canvas/`) also deletes, by one path only,
+`TuiController.apply_delete_plan`, behind its own preview and
+confirmation.
 
 Every qBittorrent API call runs on a Textual thread worker, never on
 the UI thread; `apply_*` (state-mutating) `TuiController` methods only
