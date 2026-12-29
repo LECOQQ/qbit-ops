@@ -9,7 +9,7 @@ from qbit_core.features.status import EngineLoad, InstanceStats
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
-from qbit_ops.tui.canvas.chrome import Hint
+from qbit_ops.tui.canvas.chrome import LOST, Hint
 from qbit_ops.tui.canvas.figures import counted, days, ratio
 from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.queue import QueueReads, queue_said
@@ -40,16 +40,24 @@ class StatisticsWindow(Window):
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.title(frame, x, y, width, "Statistics")
-        if together.shown(self.stage):
-            said = "Statistics show one instance at a time: o chooses one."
-            frame.write_centred(x, y + 2, width, said, frame.palette.faint)
-            return self.buttons(
-                frame, x + 2, y + 4, width - 4, ("Done", self.stage.close)
-            )
-        snapshots = self.stage.controller.library
         top = y + 2
-        if not snapshots:
+        if together.shown(self.stage):
+            members = together.members(self.stage)
+            if partial := together.answering(members):
+                ink = frame.palette.warning
+                frame.write_centred(x, y + 1, width, partial, ink)
+                top += 1
+            held = _held(members)
+            snapshots = tuple(
+                torrent
+                for member in held
+                for torrent in member.controller.library
+            )
+            read = bool(held)
+        else:
+            snapshots = self.stage.controller.library
             read = self.stage.state.status is not None
+        if not snapshots:
             said = "No torrent" if read else "Nothing read yet"
             frame.write_centred(x, top, width, said, frame.palette.faint)
             top += 2
@@ -76,7 +84,15 @@ class StatisticsWindow(Window):
                 ("Traffic", _traffic_rows(frame, library)),
             ]
             right = [("Categories", _category_rows(snapshots))]
-        instance = self.stage.state.instance_stats
+        grouped = together.shown(self.stage)
+        # The limits, the queue and the load are of one instance.
+        instance = None if grouped else self.stage.state.instance_stats
+        if grouped:
+            held = _held(together.members(self.stage))
+            if held:
+                column = right if snapshots else left
+                title = "Instances, Deleted Torrents Included"
+                column.append((title, _all_instances_rows(frame, held)))
         if instance is not None:
             column = right if snapshots else left
             column.append(
@@ -88,7 +104,7 @@ class StatisticsWindow(Window):
             queued = queue_said(self.stage.state, "unknown")
             rows = _setup_rows(frame, instance, queued)
             right.append(("Instance Settings", rows))
-        load = self.stage.state.load
+        load = None if grouped else self.stage.state.load
         if load is not None and (rows := _load_rows(load)):
             left.append(("Load", rows))
         ends = [y]
@@ -107,6 +123,34 @@ class StatisticsWindow(Window):
             self.stage.close()
             return True
         return super().press_key(key)
+
+
+def _held(members: Sequence[together.Member]) -> list[together.Member]:
+    """Those whose figures count: read, and not lost."""
+    return [
+        member
+        for member in members
+        if member.state.instance_stats is not None
+        and member.state.status is not None
+        and member.state.connection not in LOST
+    ]
+
+
+def _all_instances_rows(
+    frame: Frame, held: Sequence[together.Member]
+) -> list[Row]:
+    """What every instance has moved since it was set up, summed."""
+    stats = [
+        member.state.instance_stats
+        for member in held
+        if member.state.instance_stats is not None
+    ]
+    sent = sum(each.all_time_uploaded_bytes for each in stats)
+    received = sum(each.all_time_downloaded_bytes for each in stats)
+    return [
+        *_exchanged(frame, sent, received),
+        Value("Ratio", ratio(sent / received if received else None)),
+    ]
 
 
 def _library_rows(library: LibraryStats) -> list[Row]:
