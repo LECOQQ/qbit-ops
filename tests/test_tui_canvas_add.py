@@ -968,14 +968,15 @@ def test_a_switch_turned_by_hand_stays_as_turned(
     shell: Shell, client: FakeQbitClient, tmp_path: Path
 ) -> None:
     _press(shell, "+", "down", "down", "space")
-    shell.paste(MAGNET)
-    wait(shell, 1)
     shell.paste(str(_folder(tmp_path)))
     wait(shell, 1)
-    _press(shell, "space", "space", "enter")
+    # One torrent, which the switch would start had it not been turned off.
+    shell.paste(MAGNET)
+    wait(shell, 1)
+    _press(shell, "enter")
 
     (sent,) = _sent(client)
-    assert sent["torrent_files"] == list(TWO.values())
+    assert sent["urls"] == [MAGNET]
     assert sent["is_stopped"] is True
 
 
