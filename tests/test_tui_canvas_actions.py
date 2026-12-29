@@ -115,9 +115,16 @@ def _page(shell: Shell) -> TorrentsPage:
     return shell.page
 
 
-def _read(shell: Shell) -> None:
-    """Draw the image, then leave it on screen long enough to be read."""
+def _show(shell: Shell) -> None:
+    """Draw the image and the next one, from which the delay counts."""
     screen(shell)
+    wait(shell, 0.05)
+    screen(shell)
+
+
+def _read(shell: Shell) -> None:
+    """Show the image, then leave it on screen long enough to be read."""
+    _show(shell)
     wait(shell, 1.1)
 
 
@@ -1510,14 +1517,14 @@ def _in_window(keys: str) -> Shell:
         shell, _ = _paused_then_moved()
         shell.press_key("u")
         _undoing(shell)
-        wait(shell, 1)
+        _read(shell)
         return shell
     client = _files_client() if "d" in keys.split() else _labelled()
     shell = shell_on(client)
     shell.press_key("2")
     _aim(shell, 2)
     _keys(shell, *keys.split())
-    wait(shell, 1)
+    _read(shell)
     return shell
 
 
@@ -1716,8 +1723,26 @@ def _enter(shell: Shell) -> None:
 @pytest.mark.parametrize("change", _CONFIRMED)
 def test_an_enter_as_the_preview_arrives_sends_nothing(change: str) -> None:
     shell, client = _about_to_confirm(change)
+    _show(shell)
+
+    _enter(shell)
+
+    assert _mutations(client) == []
+
+
+@pytest.mark.parametrize("drawn", [False, True])
+@pytest.mark.parametrize("change", _CONFIRMED)
+def test_an_enter_typed_while_the_interface_stalls_sends_nothing(
+    change: str, drawn: bool
+) -> None:
+    shell, client = _about_to_confirm(change)
     screen(shell)
 
+    # Nothing is drawn for two seconds, and the key waits its turn, before
+    # or after the next image.
+    shell.advance(shell.stage.now + 2)
+    if drawn:
+        screen(shell)
     _enter(shell)
 
     assert _mutations(client) == []
@@ -1726,7 +1751,7 @@ def test_an_enter_as_the_preview_arrives_sends_nothing(change: str) -> None:
 @pytest.mark.parametrize("change", _CONFIRMED)
 def test_a_held_enter_never_sends(change: str) -> None:
     shell, client = _about_to_confirm(change)
-    screen(shell)
+    _show(shell)
 
     # As a terminal repeats a held key: once, a pause, then fast.
     _enter(shell)
@@ -1783,7 +1808,7 @@ def test_a_confirmation_is_grey_then_lights_on_its_own(
 ) -> None:
     shell, client = _about_to_confirm(change)
     palette = shell.stage.palette
-    screen(shell)
+    _show(shell)
 
     wait(shell, after - 0.1)
     assert _ink(shell, button) == (palette.faint, False)
@@ -1819,7 +1844,7 @@ def test_an_early_press_is_lost_and_starts_the_wait_over(
 ) -> None:
     shell, client = _about_to_confirm(change)
     faint = shell.stage.palette.faint
-    screen(shell)
+    _show(shell)
     wait(shell, after - 0.2)
 
     _press(shell, way, button, verb)
@@ -1843,7 +1868,7 @@ def test_a_second_enter_does_not_send_a_preview_that_changed(
     _carried_out(client, 3, state="stoppedUP")
 
     _keys(shell, "enter")
-    screen(shell)
+    _show(shell)
     wait(shell, gap)
     _enter(shell)
 
@@ -1864,7 +1889,7 @@ def test_an_enter_right_after_a_refusal_sends_nothing_again(
     monkeypatch.setattr(client, "torrents_pause", refuse)
     _keys(shell, "a", "p", "enter")
 
-    screen(shell)
+    _show(shell)
     _enter(shell)
 
     assert len(calls) == 1
@@ -1877,7 +1902,7 @@ def test_a_new_delete_choice_waits_again() -> None:
     _read(shell)
 
     shell.press_key("down")
-    screen(shell)
+    _show(shell)
     wait(shell, 0.5)
     _enter(shell)
 
@@ -1888,10 +1913,10 @@ def test_a_new_delete_choice_waits_again() -> None:
 
 def test_time_behind_a_small_terminal_does_not_count_as_read() -> None:
     shell, client = _about_to_confirm("pause")
-    screen(shell)
+    _show(shell)
     screen(shell, 100, 30)
     wait(shell, 3)
-    screen(shell)
+    _show(shell)
 
     _enter(shell)
 
@@ -2196,7 +2221,7 @@ def test_a_window_not_all_on_screen_confirms_nothing(
 ) -> None:
     shell, client = _about_to_confirm(change)
     faint = shell.stage.palette.faint
-    screen(shell)
+    _show(shell)
     wait(shell, after + 0.1)
     window = _BODIES[change]
     body = window.body
@@ -2207,7 +2232,7 @@ def test_a_window_not_all_on_screen_confirms_nothing(
     with monkeypatch.context() as patched:
         patched.setattr(window, "body", taller)
         for way in ("enter", "footer"):
-            screen(shell)
+            _show(shell)
             wait(shell, after + 0.1)
             footer = screen(shell).splitlines()[-1]
             if way == "footer":
@@ -2215,7 +2240,7 @@ def test_a_window_not_all_on_screen_confirms_nothing(
             else:
                 _enter(shell)
             assert _mutations(client) == []
-    screen(shell)
+    _show(shell)
 
     # Whole again, it waits as at first.
     assert _ink(shell, button) == (faint, False)
