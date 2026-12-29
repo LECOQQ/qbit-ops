@@ -323,7 +323,7 @@ class Shell:
         # Before the field of a search: it is not a character.
         if window is None and key == "ctrl+r":
             self.page.reset()
-            self.stage.tell(
+            self.stage.warn(
                 "This page is back to how it opens. Nothing else changed."
             )
             return
