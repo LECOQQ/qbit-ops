@@ -18,6 +18,7 @@ EVERYWHERE: tuple[tuple[str, str] | None, ...] = (
     ("Instances", "o"),
     None,
     ("Add a Torrent", "+"),
+    ("Undo", "u"),
     ("Statistics", "i"),
     ("Settings", ","),
     ("Theme", "t"),

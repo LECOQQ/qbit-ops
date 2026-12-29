@@ -55,6 +55,8 @@ class Notice(NamedTuple):
     text: str
     since: float
     good: bool
+    #: What `u` would undo of it, empty when it offers nothing.
+    undo: str = ""
 
 
 class Instance(NamedTuple):
@@ -133,9 +135,9 @@ class Stage:
         """Say above the footer, for a moment, that something failed."""
         self._said = Notice(text, self.now, good=False)
 
-    def tell(self, text: str) -> None:
+    def tell(self, text: str, undo: str = "") -> None:
         """Say above the footer, for a moment, what was done."""
-        self._said = Notice(text, self.now, good=True)
+        self._said = Notice(text, self.now, good=True, undo=undo)
 
     def relay(self, said: Notice, name: str) -> None:
         """Say what the instance `name` answered to what was sent to it
