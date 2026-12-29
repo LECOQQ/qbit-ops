@@ -760,8 +760,10 @@ class _Pointer:
         self.pass_time(2)
 
     def pass_time(self, seconds: float) -> None:
-        self.ticks[0] += seconds
-        self.app.canvas.paint()
+        """Move the clock on as the app ticks, one image at a time."""
+        for _ in range(round(seconds / 0.05)):
+            self.ticks[0] += 0.05
+            self.app.canvas.paint()
 
     def find(self, said: str) -> tuple[int, int]:
         for row, line in enumerate(_screen(self.app).splitlines()):
