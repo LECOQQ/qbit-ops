@@ -1,16 +1,24 @@
-"""A change to torrents, from a window: its preview, and its sending."""
+"""A change to torrents, from a window: what it is asked of, its preview,
+and its sending."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from textwrap import wrap
 
+from qbit_core.features.category_moves import describe_category_moves
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
     BulkTorrentChange,
 )
+from qbit_core.shared.parsers import format_bytes
+from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import clipped
-from qbit_ops.tui.canvas.stage import reason
+from qbit_ops.tui.canvas.frame import Frame, clipped
+from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
+from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import (
@@ -33,6 +41,47 @@ _DONE = {
 UNCONFIRMED = (
     "Not confirmed: qBittorrent did not answer. It was not sent again."
 )
+#: Why a torrent is left out of a plan, after its number.
+_LEFT_OUT = {
+    "already_stopped": "already stopped",
+    "already_running": "already running",
+    "not_found": "gone from the library",
+    "already_set": "already in it",
+    "already_cleared": "already without one",
+    "already_tagged": "already tagged",
+    "not_tagged": "without these tags",
+    "already_at_limit": "already at these limits",
+}
+
+
+@dataclass(frozen=True)
+class Target:
+    """The torrents an action is asked of, as they were when asked."""
+
+    torrents: tuple[TorrentSnapshot, ...]
+    #: Of them, those the filters of the page hide.
+    hidden: int = 0
+
+    @property
+    def hashes(self) -> tuple[str, ...]:
+        return tuple(torrent.hash for torrent in self.torrents)
+
+    @property
+    def named(self) -> str:
+        if len(self.torrents) == 1:
+            return clipped(visible(self.torrents[0].name), 40)
+        return f"{counted(len(self.torrents))} torrents"
+
+
+def left_out(plan: BulkTorrentActionPlan) -> list[str]:
+    """One line per reason some torrents are not part of `plan`."""
+    reasons: dict[str, int] = {}
+    for skip in plan.skipped:
+        reasons[skip.reason] = reasons.get(skip.reason, 0) + 1
+    return [
+        f"{counted(count)} {_LEFT_OUT.get(why, why.replace('_', ' '))}."
+        for why, count in reasons.items()
+    ]
 
 
 def named(changes: Sequence[BulkTorrentChange]) -> str:
@@ -200,3 +249,91 @@ class Change:
             stage.tell(said)
         if stage.window is self._window:
             stage.close()
+
+
+class ChangeSheet(SheetWindow):
+    """A sheet of values for some torrents, shown before it is sent."""
+
+    note_lines = 4
+
+    def __init__(
+        self,
+        stage: Stage,
+        target: Target,
+        groups: Sequence[Sequence[Field]],
+    ) -> None:
+        super().__init__(stage, groups)
+        self.target = target
+        self.change = Change(self, self.requests, self.said)
+
+    def requests(self) -> Sequence[TorrentRequest]:
+        """What these values ask for. Nothing while they change nothing."""
+        raise NotImplementedError
+
+    def said(self, outcome: ActionOutcome) -> str:
+        """What was done, once all of it was sent."""
+        raise NotImplementedError
+
+    @property
+    def action(self) -> str:
+        return "Set"
+
+    def ready(self) -> bool:
+        return self.change.ready
+
+    def confirm(self) -> None:
+        self.change.confirm()
+
+    @property
+    def frozen(self) -> bool:
+        return self.change.sending
+
+    def advance(self) -> None:
+        self.change.advance()
+
+    def pace(self) -> float:
+        if self.change.reading or self.change.sending:
+            return MOVING
+        return super().pace()
+
+    def title(self, frame: Frame, x: int, y: int, width: int, text: str) -> int:
+        y = super().title(frame, x, y, width, text)
+        torrents = self.target.torrents
+        about = self.target.named
+        size = sum(torrent.size for torrent in torrents)
+        if size:
+            about = f"{about}, {format_bytes(size)}"
+        soft = frame.palette.soft
+        frame.write_centred(x, y, width, clipped(about, width - 6), soft)
+        return y + 2
+
+    def notes(self) -> Sequence[Note]:
+        palette, change = self.stage.palette, self.change
+        said: list[tuple[str, Colour]] = []
+        shown = change.shown
+        for plan in shown.plans if shown else ():
+            if plan.changes:
+                count = counted(len(plan.changes))
+                of = counted(len(self.target.torrents))
+                said.append((f"{count} of {of} will change.", palette.text))
+            said.extend((line, palette.soft) for line in left_out(plan))
+            if plan.moves is not None:
+                moves = describe_category_moves(plan.moves)
+                said.extend((visible(line), palette.warning) for line in moves)
+        if shown is None and change.reading:
+            said.append(("Reading the library…", palette.soft))
+        if said and self.target.hidden:
+            hidden = f"{counted(self.target.hidden)} of them not shown here."
+            said.append((hidden, palette.warning))
+        if change.sending:
+            said.append(("Sending…", palette.soft))
+        for trouble in (change.unread, change.failure):
+            if trouble:
+                said.append((trouble, palette.error))
+        return [
+            (line, ink)
+            for text, ink in said
+            for line in wrap(
+                text, self.note_width, max_lines=6, placeholder="…"
+            )
+        ]

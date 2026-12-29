@@ -13,6 +13,7 @@ from qbit_ops import changes_store
 from qbit_ops.tui.canvas.menu import Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.windows.change import ChangeSheet
 from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
 from qbit_ops.tui.state import TorrentRequest, TuiController
 from tests.canvas_library import (
@@ -423,6 +424,237 @@ def test_a_hostile_name_stays_text(size: tuple[int, int]) -> None:
         assert "\x1b" not in drawn
         assert "\u202e" not in drawn
         assert "boom" in drawn
+
+
+def _labelled() -> FakeQbitClient:
+    return library_client(
+        torrents=[
+            torrent(1, state="uploading", category="films", tags="keep"),
+            torrent(2, state="uploading", category="", up_limit=1024**2),
+            torrent(3, state="uploading", category="films"),
+        ],
+        categories={"audio": {}, "films": {}},
+        tags=["keep", "rare"],
+    )
+
+
+def _opened(client: FakeQbitClient, key: str, *numbers: int) -> Shell:
+    """The window of the menu entry `key`, its preview read."""
+    shell = shell_on(client)
+    shell.press_key("2")
+    _aim(shell, *numbers)
+    _keys(shell, "a", key)
+    return shell
+
+
+def _sheet(shell: Shell) -> ChangeSheet:
+    window = shell.stage.window
+    assert isinstance(window, ChangeSheet)
+    return window
+
+
+def _written(client: FakeQbitClient) -> list[tuple[str, Any]]:
+    """Every mutation sent, in order."""
+    return [
+        (name.removeprefix("torrents_"), kwargs)
+        for name, _, kwargs in client.calls
+        if name.startswith(("torrents_set", "torrents_add", "torrents_remove"))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("numbers", "keys", "sent"),
+    [
+        ((1,), ("up",), [("set_category", "audio", [1])]),
+        # They differ: the cursor starts on the first row.
+        ((1, 2), ("down",), [("set_category", "films", [2])]),
+        ((1, 3), ("down",), [("set_category", "", [1, 3])]),
+        ((1,), ("down", "up"), []),
+        ((1, 2), (), []),
+    ],
+)
+def test_a_category_chosen_is_sent_once_set(
+    numbers: tuple[int, ...],
+    keys: tuple[str, ...],
+    sent: list[tuple[str, str, list[int]]],
+) -> None:
+    client = _labelled()
+    shell = _opened(client, "c", *numbers)
+
+    _keys(shell, *keys)
+    assert _written(client) == []
+    assert _sheet(shell).ready() is bool(sent)
+    _keys(shell, "enter")
+
+    assert _written(client) == [
+        (
+            name,
+            {"torrent_hashes": [_hash(n) for n in at], "category": category},
+        )
+        for name, category, at in sent
+    ]
+
+
+@pytest.mark.parametrize(
+    ("keys", "sent"),
+    [
+        # "keep" is on one of the two: untouched, it stays as it is.
+        ((), []),
+        (("space",), [("add_tags", ["keep"], [2])]),
+        (("left",), [("remove_tags", ["keep"], [1])]),
+        (("down", "space"), [("add_tags", ["rare"], [1, 2])]),
+        (
+            ("left", "down", "right"),
+            [("add_tags", ["rare"], [1, 2]), ("remove_tags", ["keep"], [1])],
+        ),
+    ],
+)
+def test_the_tags_switched_are_added_and_removed(
+    keys: tuple[str, ...], sent: list[tuple[str, list[str], list[int]]]
+) -> None:
+    client = _labelled()
+    shell = _opened(client, "t", 1, 2)
+    assert "on 1 of 2" in screen(shell)
+
+    _keys(shell, *keys)
+    assert _written(client) == []
+    _keys(shell, "enter")
+
+    assert _written(client) == [
+        (name, {"torrent_hashes": [_hash(n) for n in at], "tags": tags})
+        for name, tags, at in sent
+    ]
+
+
+@pytest.mark.parametrize(
+    ("keys", "up", "down"),
+    [
+        (("7", "5", "0", "K", "B"), 750_000, None),
+        (("down", "3", "M", "i", "B"), None, 3 * 1024**2),
+        (("right",), 1024**2, None),
+        (("left",), 25 * 1024**2, None),
+    ],
+)
+def test_only_the_limit_changed_is_sent(
+    keys: tuple[str, ...], up: int | None, down: int | None
+) -> None:
+    client = _labelled()
+    shell = _opened(client, "l", 1)
+
+    _keys(shell, *keys)
+    assert _written(client) == []
+    _keys(shell, "enter")
+
+    assert client.upload_limits == ([([_hash(1)], up)] if up else [])
+    assert client.download_limits == ([([_hash(1)], down)] if down else [])
+
+
+def test_limits_that_differ_are_left_alone_until_changed() -> None:
+    client = _labelled()
+    shell = _opened(client, "l", 1, 2)
+    assert "Several" in screen(shell)
+
+    _keys(shell, "down", "right", "enter")
+
+    assert client.upload_limits == []
+    assert client.download_limits == [([_hash(1), _hash(2)], 1024**2)]
+
+
+@pytest.mark.parametrize("typed", ["750", "750K", "k", "7.5.", "0KB", "0"])
+def test_a_rate_without_its_unit_sets_nothing(typed: str) -> None:
+    client = _labelled()
+    shell = _opened(client, "l", 1)
+
+    _keys(shell, *typed)
+
+    assert not _sheet(shell).ready()
+    assert "Write its unit too" in screen(shell)
+    _keys(shell, "enter")
+    assert _written(client) == []
+
+
+@pytest.mark.parametrize(
+    ("key", "change"), [("c", "up"), ("t", "space"), ("l", "right")]
+)
+def test_leaving_a_sheet_sends_nothing(key: str, change: str) -> None:
+    client = _labelled()
+    shell = _opened(client, key, 1)
+
+    _keys(shell, change, "escape")
+    wait(shell, 1)
+
+    assert shell.stage.window is None
+    assert _written(client) == []
+
+
+@pytest.mark.parametrize(
+    ("key", "change"), [("c", "up"), ("t", "space"), ("l", "right")]
+)
+def test_a_sheet_shows_a_changed_library_again_before_it_sends(
+    key: str, change: str
+) -> None:
+    client = _labelled()
+    shell = _opened(client, key, 1)
+    _keys(shell, change)
+    client.torrents[0]["name"] = "another.iso"
+
+    _keys(shell, "enter")
+
+    assert _written(client) == []
+    assert _sheet(shell).change.failure
+
+
+@pytest.mark.parametrize("key", ["c", "t"])
+def test_a_list_that_cannot_be_read_sets_nothing(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    client = _labelled()
+
+    def refuse() -> None:
+        raise qbittorrentapi.APIConnectionError("down")
+
+    monkeypatch.setattr(client, "torrents_categories", refuse)
+    shell = _opened(client, key, 1)
+
+    assert "Not read" in screen(shell)
+    _keys(shell, "space", "enter")
+    assert not _sheet(shell).ready()
+    assert _written(client) == []
+
+
+@pytest.mark.parametrize("key", ["c", "t"])
+def test_a_long_list_scrolls_under_the_cursor(key: str) -> None:
+    names = [f"label-{number:02}" for number in range(40)]
+    client = library_client(
+        torrents=[torrent(1, state="uploading")],
+        categories={name: {} for name in names},
+        tags=names,
+    )
+    shell = _opened(client, key, 1)
+
+    _keys(shell, *["down"] * 30)
+    drawn = screen(shell)
+
+    assert "label-31" in drawn or "label-30" in drawn
+    assert "label-00" not in drawn
+    assert "Cancel" in drawn
+
+
+def test_a_hostile_category_and_tag_stay_text() -> None:
+    hostile = "[red]boom\x1b]52;c;AAAA\x07\u202e"
+    client = library_client(
+        torrents=[torrent(1, state="uploading")],
+        categories={hostile: {}},
+        tags=[hostile],
+    )
+
+    for key in ("c", "t"):
+        shell = _opened(client, key, 1)
+        drawn = screen(shell)
+
+        assert "boom" in drawn
+        assert "\x1b" not in drawn
+        assert "\u202e" not in drawn
 
 
 def test_a_preview_of_another_connection_is_never_applied() -> None:
