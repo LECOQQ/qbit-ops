@@ -382,24 +382,23 @@ def test_a_login_refused_on_renewal_is_said(
     assert server.rebuffed == [expiring]
 
 
-@pytest.mark.parametrize(("answer", "logins"), [("500", 3), ("cut", 2)])
-def test_a_login_that_fails_on_renewal_keeps_the_report(
-    server: _Server, answer: str, logins: int
+@pytest.mark.parametrize("expiring", ["app/defaultSavePath", "/b"])
+@pytest.mark.parametrize("answer", ["400", "409", "500", "502", "503", "cut"])
+def test_a_login_that_fails_on_renewal_is_the_last_one_tried(
+    server: _Server, answer: str, expiring: str
 ) -> None:
-    """A login that gets no answer ends the reads, like any request."""
-    server.expiring = {"/b"}
+    """Each path left would cost another login: the reads end there."""
+    server.expiring = {expiring}
     server.renewal = _ANSWERS[answer]
 
     code, payload = _status()
 
     assert (code, payload["alerts"]) == (0, [])
-    assert _disks(payload) == [
-        (_DEFAULT, 1000),
-        ("/a", 1000),
-        ("/b", None),
-        ("/c", None),
-    ]
-    assert server.logins == logins
+    read = {_DEFAULT: 1000, "/a": 1000} if expiring == "/b" else {}
+    # Without the default path, only the paths in use are listed.
+    listed = (_DEFAULT, *_USED) if expiring == "/b" else _USED
+    assert _disks(payload) == [(path, read.get(path)) for path in listed]
+    assert server.logins == 2
 
 
 @pytest.mark.parametrize(

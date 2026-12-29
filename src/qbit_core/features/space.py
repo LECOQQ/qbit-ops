@@ -19,6 +19,7 @@ from qbit_core.features.shared_files import bytes_on_disk, bytes_selected
 from qbit_core.qbit.client import (
     classify_recoverable_qbit_failure,
     is_error_answer,
+    is_failed_login,
     is_unreadable_answer,
     send_once,
 )
@@ -163,8 +164,9 @@ def _ask[Answer](
     read: Callable[[], Answer],
 ) -> tuple[Answer | None, bool]:
     """`(answer, go_on)`. A request qBittorrent answered with an error, or
-    unreadably, has no answer; one it did not answer also ends the reads.
-    A refused credential and a defect are raised."""
+    unreadably, has no answer; one it did not answer also ends the reads, and
+    so does a login that failed. A refused credential and a defect are
+    raised."""
     try:
         # Sent again, a request that got no answer would be waited for twice.
         with send_once(client):
@@ -179,7 +181,9 @@ def _ask[Answer](
         failure = classify_recoverable_qbit_failure(cause)
         if failure is None or failure.code != "qbittorrent_unavailable":
             raise cause from cause.__cause__
-        return None, is_error_answer(cause) or is_unreadable_answer(cause)
+        go_on = is_error_answer(cause) or is_unreadable_answer(cause)
+        # The login's mark is on what it raised, not on the cause of it.
+        return None, go_on and not is_failed_login(error)
 
 
 def read_free_space(
@@ -199,9 +203,9 @@ def read_free_space(
     data.
 
     A failed read leaves its figure unknown, and without the default path
-    the others are still listed. Once a request gets no answer, no other is
-    sent. A refused credential is raised. A failed request is never sent
-    again (see `send_once`).
+    the others are still listed. Once a request gets no answer, or a new
+    login fails, no other is sent. A refused credential is raised. A failed
+    request is never sent again (see `send_once`).
     """
     answer, answering = _ask(client, client.app_default_save_path)
     default = _trimmed(answer or "")

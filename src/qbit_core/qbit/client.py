@@ -393,6 +393,9 @@ def _send_a_refused_login_once(client: Any, config: QbitConfig) -> None:
                 if _login_watch.unauthorized:
                     said = f"{said} {_HOST_CHECK}"
                 refusal = QbitAuthenticationError(said)
+            except qbittorrentapi.APIError as error:
+                vars(error)["failed_login"] = True
+                raise
             else:
                 return
             finally:
@@ -995,6 +998,12 @@ def is_refused_login(error: Exception) -> bool:
     towards a ban.
     """
     return getattr(error, "refused_login", False)
+
+
+def is_failed_login(error: Exception) -> bool:
+    """Return whether a request failed on the login it had to send first,
+    refusals aside: every request left would send another."""
+    return getattr(error, "failed_login", False)
 
 
 def is_error_answer(error: Exception) -> bool:
