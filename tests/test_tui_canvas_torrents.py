@@ -1815,3 +1815,32 @@ def test_a_window_on_a_list_always_holds_the_cursor() -> None:
     assert (listing.cursor, listing.shown) == (4, range(0, 5))
     listing.show([])
     assert (listing.current, listing.shown) == (None, range(0, 0))
+
+
+@pytest.mark.parametrize("sending", [False, True], ids=["quiet", "sending"])
+def test_a_tracker_in_trouble_does_not_light_a_torrent_at_rest(
+    sending: bool,
+) -> None:
+    rate = 900_000 if sending else 0
+    client = library_client(
+        torrents=[
+            torrent(1, state="downloading", progress=0.5, dlspeed=1_000),
+            torrent(2, upspeed=rate),
+        ]
+    )
+    client.trackers_by_hash = {
+        torrent(2)["hash"]: _tracked("first.example.org", status=4)
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    _read_trackers(shell)
+    palette = shell.stage.palette
+
+    lines = screen(shell).split("\n")
+    y = next(y for y, line in enumerate(lines) if "example-2.iso" in line)
+    row = shell.draw(120, 36).rows[y]
+
+    assert "Tracker silent" in lines[y]
+    inks = (row[3].ink, row[lines[y].index("1.00")].ink)
+    lit, resting = (palette.text, palette.soft), (palette.soft, palette.faint)
+    assert inks == (lit if sending else resting)
