@@ -127,6 +127,15 @@ class CanvasApp(SafeTraceApp):
 
     ENABLE_COMMAND_PALETTE = False
     CSS = "Screen { background: transparent; }"
+    #: The first defect of the program that stopped the application.
+    defect: Exception | None = None
+
+    def _handle_exception(self, error: Exception) -> None:
+        # Textual would print its own trace and return as after a quit:
+        # `run_canvas` raises the defect instead.
+        self.defect = self.defect or error
+        super()._handle_exception(error)
+        self._exit_renderables.clear()
 
     def __init__(
         self,
@@ -878,3 +887,5 @@ def run_canvas(
         app.run()
     finally:
         app.close_history()
+    if app.defect is not None:
+        raise app.defect

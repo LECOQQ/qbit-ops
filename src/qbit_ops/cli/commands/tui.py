@@ -173,12 +173,20 @@ def _run_canvas(
     needs_setup: bool,
 ) -> None:
     from qbit_ops.tui.canvas.app import run_canvas
+    from qbit_ops.tui.canvas.windows.star import ISSUES
 
-    run_canvas(
-        client_factory=client_factory,
-        host=host,
-        refresh_interval=interval,
-        theme=load_tui_preferences().theme,
-        keep_theme=lambda name: save_tui_preferences(TuiPreferences(name)),
-        first_run=needs_setup,
-    )
+    try:
+        run_canvas(
+            client_factory=client_factory,
+            host=host,
+            refresh_interval=interval,
+            theme=load_tui_preferences().theme,
+            keep_theme=lambda name: save_tui_preferences(TuiPreferences(name)),
+            first_run=needs_setup,
+        )
+    except Exception as error:
+        # A fixed address: nothing of the error goes into it.
+        error_boundary.say_after_internal_error(
+            error, f"Found a bug? Tell us on GitHub: {ISSUES}"
+        )
+        raise
