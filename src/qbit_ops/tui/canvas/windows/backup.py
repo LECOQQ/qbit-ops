@@ -293,6 +293,9 @@ class RestoreWindow(_WarnedSheet):
     def _wanted_of(self, typed: str) -> bool:
         return self._wanted() and self._typed() == typed
 
+    def hidden(self) -> None:
+        self._drawn = None
+
     def _armed(self, preview: RestorePreview) -> bool:
         if self._drawn is None or self._drawn[0] is not preview:
             return False
