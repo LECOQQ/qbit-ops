@@ -20,7 +20,13 @@ from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, mix
 from qbit_ops.tui.canvas.figures import counted, plural, ratio, rounded
 from qbit_ops.tui.canvas.flow import strength
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    bounded,
+    clipped,
+    spelled,
+    width_of,
+)
 from qbit_ops.tui.canvas.listing import (
     Listing,
     View,
@@ -76,7 +82,7 @@ _STATE_TITLE = len("State ↓")
 def _lent_to_names(trackers: Sequence[Tracker], name: int, state: int) -> int:
     """The cells names of `name` cells can take from a State column of `state`
     cells: what the longest name lacks, as far as State leaves them free."""
-    lacks = max(width_of(one.name) for one in trackers) - name
+    lacks = max(width_of(bounded(one.name)) for one in trackers) - name
     said = max(
         width_of(one.said) + (2 if one.condition.sign else 0)
         for one in trackers
