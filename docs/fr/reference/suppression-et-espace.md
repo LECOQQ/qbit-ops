@@ -4,7 +4,7 @@ description: "Supprimez des torrents avec ou sans leurs fichiers, gardez les fic
 lang: fr
 translation: reference/deleting-and-space/
 ---
-<!-- translates: docs/reference/deleting-and-space.md 825418e24401 -->
+<!-- translates: docs/reference/deleting-and-space.md 87c840b649a5 -->
 
 # Suppression et espace
 
@@ -63,10 +63,11 @@ ce qui n'est pas confirmé (en `json` : `status` `incomplete`, `removed_hashes`
 `unconfirmed_hashes`). Listez de nouveau vos torrents avant de réessayer.
 
 **Les liens symboliques et deux points de montage d'un même dossier ne sont pas
-détectés.** Les liens durs ne sont lus que par `qbit-ops tui --canvas`, l'aperçu
-de la prochaine interface ([où sont les fichiers](#-où-sont-les-fichiers)). Une
-fois un torrent retiré, qbit-ops ne peut plus supprimer les fichiers qu'il a
-gardés.
+détectés.** Les liens durs ne sont lus que par
+[`--not-hardlinked`](#-avec---not-hardlinked) et par `qbit-ops tui --canvas`,
+l'aperçu de la prochaine interface
+([où sont les fichiers](#-où-sont-les-fichiers)). Une fois un torrent retiré,
+qbit-ops ne peut plus supprimer les fichiers qu'il a gardés.
 
 ## 📏 La place que vous récupérez
 
@@ -85,6 +86,45 @@ L'aperçu et `--sort freed` comptent ce que `--with-data` supprimerait :
   vous ne l'avez pas vidée.
 - `--format json` porte les mêmes chiffres en octets : `freed_bytes` vaut `null`
   quand la place libérée est inconnue.
+
+## 🪢 Avec `--not-hardlinked`
+
+[`--not-hardlinked`](../filtres.md#liens-durs) garde les torrents sans lien dur
+hors de vos torrents. Avec `--with-data`, la place libérée compte alors les
+liens :
+
+- `held by hardlinks`, sous `Not freed:`, désigne un fichier qu'un lien hors de
+  la sélection garde.
+- Un fichier que plusieurs torrents sélectionnés lient compte une fois, sur sa
+  propre ligne `Shared between them: …`.
+- La ligne qui dit que les liens durs ne sont pas détectés disparaît, sauf quand
+  les liens ne peuvent pas prouver le chiffre.
+- `--format json` ajoute `hardlinked_bytes` quand il n'est pas nul.
+
+Après votre réponse, la bibliothèque et les liens sont relus. Un torrent devenu
+lié, ou qui ne peut plus être lu, sort de la sélection et est nommé. Les liens
+des torrents dont les fichiers sont supprimés sont ensuite lus une dernière
+fois, juste avant l'envoi de la requête. Si les torrents, ce qui est gardé ou ce
+qui est libéré a changé, rien n'est envoyé : le nouvel aperçu est affiché et la
+question reposée. Avec `--yes`, `--format json` ou plusieurs instances, la
+commande s'arrête plutôt avec le code de sortie `1`.
+
+Quand l'aperçu ne pouvait pas prouver le chiffre, et disait que les liens durs
+ne sont pas détectés, cette dernière lecture n'a rien à comparer. La lecture
+d'avant écarte encore un torrent trouvé lié, mais un lien créé après elle
+n'arrête pas la suppression.
+
+Avec plusieurs instances, les liens sont lus avant que la première ne reçoive
+quoi que ce soit, et la dernière lecture a lieu avant chaque requête. L'instance
+suivante compte sur ce qu'une précédente a supprimé, et seulement une fois que
+qBittorrent a accepté la requête : après un refus, un arrêt ou une requête
+restée sans réponse, elle n'envoie rien si son chiffre en dépendait. Elle peut
+aussi s'arrêter après une suppression réussie, quand un fichier que la
+précédente a supprimé a un autre lien qui reste. Relancez la commande pour voir
+ce qui reste.
+
+Un torrent encore en téléchargement change la place libérée d'une lecture à
+l'autre : ajoutez `--completed` à un lancement sans personne pour répondre.
 
 ## 📂 Où sont les fichiers
 

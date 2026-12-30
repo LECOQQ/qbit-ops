@@ -153,7 +153,7 @@ that is one request per torrent: narrow with a category or a state first.
 | `torrents search` | refuses `--tracker`, `--exclude-tracker`, `--tracker-health`, `--unregistered`, `--seeds-min` and `--seeds-max` |
 | `trackers list` | no `--exclude-tracker` or `--no-tracker`; `--tracker` takes one value |
 | `trackers status` | as `trackers list`, and no `--tracker-health` |
-| `trackers add-if-present`, `remove`, `replace`, `replace-passkey` | no tracker filter and no `--not-hardlinked`: `--tracker` or `--source` names the tracker you change |
+| `trackers add-if-present`, `remove`, `replace`, `replace-passkey` | no tracker filter: `--tracker` or `--source` names the tracker you change; no `--not-hardlinked` either |
 
 One hash, a list, everything or a search by name:
 [Lists and search](reference/lists-and-search.md).

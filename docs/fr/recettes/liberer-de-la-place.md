@@ -79,7 +79,7 @@ quitté la liste.
 
 **Ou laisser de côté ceux qui sont liés.** `--not-hardlinked` ne prend que les
 torrents dont les fichiers n'ont aucun lien dur hors de vos torrents. La
-commande lit les fichiers, elle doit donc y avoir accès : voir
+commande lit les fichiers, elle doit donc y avoir accès : voir
 [où sont les fichiers](../reference/suppression-et-espace.md#-où-sont-les-fichiers).
 Un torrent qu'elle ne peut pas lire est laissé de côté, et la commande en donne
 le nombre.

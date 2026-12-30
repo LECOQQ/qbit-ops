@@ -1,4 +1,4 @@
-<!-- translates: README.md 4f8114869b86 -->
+<!-- translates: README.md 766e78f733f9 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -178,6 +178,7 @@ qu'un torrent conservé utilise aussi restent sur le disque, et l'aperçu dit
 lesquels, et combien d'espace la suppression doit libérer. Les liens durs,
 les liens symboliques et un dossier monté deux fois ne sont pas détectés :
 [à vérifier d'abord](https://lecoqq.github.io/qbit-ops/fr/recettes/liberer-de-la-place/#-vérifier-deux-choses-dabord).
+`--not-hardlinked` écarte les torrents liés ailleurs.
 
 **Choisissez des torrents dans une liste, ici avec `fzf`.**
 
