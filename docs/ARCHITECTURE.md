@@ -115,7 +115,9 @@ Two properties this ordering buys:
   test suite unless it is listed there with its reason.
 - **No preview/execute drift.** PLAN is read-only and APPLY consumes
   the frozen plan; it never rescans and never silently changes the
-  target set.
+  target set. One delete is checked again: with data and filtered on
+  hardlinks, it reads the disk again and sends nothing unless it would still
+  do what the preview said.
 
 Plans and their change types stay typed per operation. Only SELECT and
 INSPECT are shared -- a generic change type would defeat the

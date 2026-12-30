@@ -102,8 +102,9 @@ changes what is selected. Torrents with no value for the sorted field come
 last.
 
 `--sort freed` adds a `Frees` column: what `torrents delete --with-data` would
-free for each torrent alone. Hardlinks are not detected. See
-[Deleting and space](deleting-and-space.md).
+free for each torrent alone. The column does not read hardlinks:
+[`--not-hardlinked`](../FILTERS.md#hardlinks) leaves out the torrents
+hardlinked elsewhere. See [Deleting and space](deleting-and-space.md).
 
 **Without a tracker report, the `Seeds` column counts the seeders seen among
 peers, often `0`: it does not say a torrent is rare.**

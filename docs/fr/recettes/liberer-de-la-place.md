@@ -77,6 +77,18 @@ quitté la liste.
 
 ![Les torrents A et B sont supprimés, le torrent C est gardé. Le fichier que seul A utilise est effacé. Celui que B et C partagent reste&nbsp;: C en a encore besoin.](../../assets/shared-files.fr.svg)
 
+**Ou laisser de côté ceux qui sont liés.** `--not-hardlinked` ne prend que les
+torrents dont les fichiers n'ont aucun lien dur hors de vos torrents. La
+commande lit les fichiers, elle doit donc y avoir accès : voir
+[où sont les fichiers](../reference/suppression-et-espace.md#-où-sont-les-fichiers).
+Un torrent qu'elle ne peut pas lire est laissé de côté, et la commande en donne
+le nombre.
+
+```bash
+qbit-ops torrents delete --not-hardlinked --tracker tracker.example \
+  --seeded-for 14d --ratio-min 1 --exclude-tag garder --with-data
+```
+
 ## ✅ Appliquer
 
 Les filtres de votre dernier aperçu, avec le tag à épargner :

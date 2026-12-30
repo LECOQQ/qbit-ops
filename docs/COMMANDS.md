@@ -126,7 +126,9 @@ Its rules and exit codes are in
 ## ⚠️ Preview, then apply
 
 Every change is a preview until `--no-dry-run`. What you confirm is what
-runs: the command does not search again.
+runs: the command does not search again. One exception:
+[`delete --with-data --not-hardlinked`](reference/deleting-and-space.md#-with---not-hardlinked)
+reads the files again, and sends nothing if the answer changed.
 
 | Risk | Changes | With `--no-dry-run` |
 | --- | --- | --- |

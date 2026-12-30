@@ -73,6 +73,17 @@ list.
 
 ![Torrents A and B are deleted, torrent C is kept. The file that only A uses is erased. The file that B and C share stays: C still needs it.](../assets/shared-files.svg)
 
+**Or leave the linked ones out.** `--not-hardlinked` takes only the torrents
+whose files have no hardlink outside your torrents. It reads the files, so it
+must reach them: see
+[Where the files are](../reference/deleting-and-space.md#-where-the-files-are). A torrent it cannot
+read is left out, and the command says how many.
+
+```bash
+qbit-ops torrents delete --not-hardlinked --tracker tracker.example \
+  --seeded-for 14d --ratio-min 1 --exclude-tag keep --with-data
+```
+
 ## ✅ Apply
 
 The filters of your last preview, the tag to spare included:
