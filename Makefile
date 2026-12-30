@@ -229,7 +229,7 @@ check-version: ## qa: Verify pyproject.toml, the Release Please manifest and ser
 check-versions: ## qa: Verify that Dockerfiles, workflows and manifests follow the version pins
 	@python3 scripts/check_tool_versions.py
 
-check-docs: ## qa: Verify every Markdown link and repo-anchored path reference resolves
+check-docs: ## qa: Verify every Markdown link, anchor and repo-anchored path reference resolves
 	@python3 scripts/check_doc_links.py
 
 # Prefer a local gitleaks; fall back to the official image so the target
