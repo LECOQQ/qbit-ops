@@ -260,6 +260,7 @@ Pas à pas : [Brancher un agent](https://lecoqq.github.io/qbit-ops/fr/recettes/b
 | [Recettes](https://lecoqq.github.io/qbit-ops/fr/) | Une page par besoin : une nouvelle passkey, un tracker qui a déménagé, un disque plein. |
 | [Installer](https://lecoqq.github.io/qbit-ops/fr/installer/) | Toutes les façons d'installer, de vérifier et de mettre à jour. |
 | [Commandes](https://lecoqq.github.io/qbit-ops/fr/commandes/) | Vue d'ensemble des commandes. |
+| [Erreurs et codes de sortie](https://lecoqq.github.io/qbit-ops/fr/erreurs-et-codes-de-sortie/) | Les codes de sortie, et ce qui part sur stdout ou sur stderr. |
 | [Compatibilité avec qBittorrent](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/), en anglais | Versions de qBittorrent testées. |
 | [Serveur MCP](https://lecoqq.github.io/qbit-ops/fr/mcp/) | Le serveur MCP expérimental. |
 | [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Contribuer, y compris avec un agent. |
