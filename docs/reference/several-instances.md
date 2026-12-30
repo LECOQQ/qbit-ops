@@ -95,7 +95,8 @@ When you change something:
 - A failure on one instance does not stop the next ones. The command ends by
   naming where it applied. Nothing is retried.
 - A configuration error on any instance stops everything before a change.
-- Two names with the same address and login are refused. `localhost` and
-  `127.0.0.1` are not seen as the same machine: give only one.
+- Two names at one address are refused if they share a login or an API key, or
+  if one uses a key and the other a login. `localhost` and `127.0.0.1` are not
+  seen as the same machine: give only one.
 
 [Undo](undo.md) keeps the instance of each change.

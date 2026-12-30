@@ -11,7 +11,7 @@ qbit-ops torrents add ubuntu.torrent --category linux --no-dry-run
 qbit-ops torrents import archive.zip --category movies --no-dry-run
 ```
 
-Both only preview until `--no-dry-run`, then ask you to confirm; a script
+Both preview until `--no-dry-run`, then ask you to confirm; a script
 adds `--yes`. A magnet or a file already in qBittorrent is not sent again; a
 URL cannot be compared before qBittorrent downloads it.
 
@@ -28,8 +28,7 @@ Both take `--category`, `--save-path` and `--tag`.
 A magnet or a URL is handed to qBittorrent as given: qbit-ops never downloads
 it. Write `magnet:?`, `urn:btih:` and `urn:btmh:` in lower case.
 
-- Every source is checked first. One bad source or option stops the whole
-  command and nothing is added.
+- Sources are checked first: one bad source or option adds nothing.
 - `--save-path` turns Automatic Torrent Management off for these torrents.
 - The result says `added`, `sent` (a URL not yet downloaded), `pending` or
   `failed`.

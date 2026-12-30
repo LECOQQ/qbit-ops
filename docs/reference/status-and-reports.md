@@ -65,7 +65,7 @@ A long total reads in `1y` (365 days) and `1mo` (30 days).
 
 `report` reads a local history and contacts nothing. `--by` groups by
 `category`, `tag`, `tracker` or `torrent`; `--since` sets the first day;
-`--calendar` gives one line per day instead, without `--by`. The tracker,
+`--calendar` gives one line per day, without `--by`. The tracker,
 category and tag filters narrow it.
 
 - `qbit-ops tui --canvas`, the preview of the next interface, records the

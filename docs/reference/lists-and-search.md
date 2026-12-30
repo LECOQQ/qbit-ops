@@ -16,9 +16,10 @@ description: "Act on one torrent, a list of hashes or everything, find a torrent
 | `--hashes-from FILE` | the torrents listed in a file, `-` for standard input |
 
 None of the three combines with a filter, or with the others. A `torrents`
-change refuses to run without a filter or one of them. **A `trackers` change
-does not: with none, it covers every torrent that has the tracker or key you
-name.** Not every command has all three: see its `--help`.
+change refuses to run without a filter or one of them, except `add` and
+`import`. **A `trackers` change does not: with none, it covers every torrent
+that has the tracker or key you name.** Not every command has all three: see its
+`--help`.
 
 ```bash
 qbit-ops torrents pause --hash 3f2a1b
@@ -62,7 +63,7 @@ with the four `trackers` changes.
 ## 🔎 Finding a torrent by name
 
 `torrents search` forgives case, accents, punctuation, word order and typos.
-It only shows results: copy a hash and pass it to the command that acts.
+It only shows results: copy a hash to act on it.
 
 ```bash
 qbit-ops torrents search "linux lts wtih the pre"    # finds the hash
@@ -79,7 +80,8 @@ qbit-ops torrents pause --hash 3f2a1b                # acts on it
 It shows 20 results (`--limit`) and takes the [filters](../FILTERS.md) but
 those that read trackers.
 
-With `--format json`, `summary.truncated` says that `--limit` cut the list.
+In `json`, `summary.matched` counts every match, `summary.returned` those
+listed, and `summary.truncated` says that `--limit` cut the list.
 
 - A query of at least 8 hexadecimal characters also matches the start of a
   hash.
@@ -105,5 +107,5 @@ free for each torrent alone. Hardlinks are not detected. See
 **Without a tracker report, the `Seeds` column counts the seeders seen among
 peers, often `0`: it does not say a torrent is rare.**
 
-`--sort` works with the table only. With `--format json`, `jsonl`, `csv` or
-`lines`, sort on your side.
+`--sort` works with the table only: sort `json`, `jsonl`, `csv` or `lines`
+yourself.
