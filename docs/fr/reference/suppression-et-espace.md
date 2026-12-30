@@ -4,7 +4,7 @@ description: "Supprimez des torrents avec ou sans leurs fichiers, gardez les fic
 lang: fr
 translation: reference/deleting-and-space/
 ---
-<!-- translates: docs/reference/deleting-and-space.md 87c840b649a5 -->
+<!-- translates: docs/reference/deleting-and-space.md 1805d467c18d -->
 
 # Suppression et espace
 
@@ -64,8 +64,7 @@ ce qui n'est pas confirmé (en `json` : `status` `incomplete`, `removed_hashes`
 
 **Les liens symboliques et deux points de montage d'un même dossier ne sont pas
 détectés.** Les liens durs ne sont lus que par
-[`--not-hardlinked`](#-avec---not-hardlinked) et par `qbit-ops tui --canvas`,
-l'aperçu de la prochaine interface
+[`--not-hardlinked`](#-avec---not-hardlinked) et par `qbit-ops tui`
 ([où sont les fichiers](#-où-sont-les-fichiers)). Une fois un torrent retiré,
 qbit-ops ne peut plus supprimer les fichiers qu'il a gardés.
 

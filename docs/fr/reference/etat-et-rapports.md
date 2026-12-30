@@ -4,7 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
-<!-- translates: docs/reference/status-and-reports.md ecd676665e6a -->
+<!-- translates: docs/reference/status-and-reports.md c447de6724b9 -->
 
 # État et rapports
 
@@ -72,8 +72,7 @@ Un long total s'écrit avec `1y` (365 jours) et `1mo` (30 jours).
 `--calendar` donne à la place une ligne par jour, sans `--by`. Les filtres de
 tracker, de catégorie et de tag restreignent le rapport.
 
-- `qbit-ops tui --canvas`, l'aperçu de la prochaine interface, enregistre
-  l'historique tant qu'il est ouvert ; `qbit-ops tui` ne le fait pas encore.
+- `qbit-ops tui` enregistre l'historique tant qu'il est ouvert.
 - Un jour sans relevé est `unknown`, jamais zéro. Le détail jour par jour de
   chaque torrent est gardé 31 jours, puis mois par mois.
 - Un torrent présent sur deux trackers ou portant deux tags compte dans chacun :
@@ -101,10 +100,10 @@ plus rapides.
 qbit-ops tui --interval 10
 ```
 
-`--interval` règle la fréquence du rafraîchissement. `--small-caps-titles` (ou
-`QBIT_OPS_SMALL_CAPS_TITLES`) écrit les titres en petites capitales, ce qui
-demande une police qui les contient : `qbit-ops doctor` vous le dit. La
-recherche `/`, en direct, trouve un hash dès 1 caractère.
+`--interval` règle la fréquence du rafraîchissement, et passe devant la valeur
+gardée dans Settings. `--small-caps-titles` (ou `QBIT_OPS_SMALL_CAPS_TITLES`)
+reste accepté et ne change rien. La recherche `/`, en direct, trouve un hash
+dès 1 caractère.
 
 ## 🏷️ Les versions
 

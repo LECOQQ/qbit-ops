@@ -199,11 +199,10 @@ in `theme.py`.
 `scripts/tui_wireframe.py --inventory` measures the result -- see
 [Development](DEVELOPMENT.md).
 
-### 🌍 The next TUI
+### 🌍 The TUI
 
-`qbit_ops/tui/canvas/` replaces the current TUI once it does everything
-that one does. Until then `qbit-ops tui --canvas` opens it, an option the
-help does not list.
+`qbit-ops tui` opens `qbit_ops/tui/canvas/`, an interface drawn cell by
+cell.
 
 ```text
 canvas/app.py      # the Textual application: timers and workers
