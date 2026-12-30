@@ -1384,9 +1384,7 @@ def _a_file_per_instance(
                     state="uploading",
                 )
             )
-        settings[name] = (
-            f"QBIT_{name.upper()}_PATH_MAP=/srv/{name}={folder}\n"
-        )
+        settings[name] = f"QBIT_{name.upper()}_PATH_MAP=/srv/{name}={folder}\n"
     return settings
 
 
