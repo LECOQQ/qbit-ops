@@ -280,6 +280,14 @@ _ADMITTED_READS: dict[tuple[str, str], tuple[str, ...]] = {
         "get_field_as_float(torrent, 'progress')",
         "get_field_as_float(torrent, 'ratio')",
     ),
+    # Where the columns of a small list stand, not a torrent.
+    ("qbit_ops/tui/canvas/pages/torrents_small.py", "draw_cells"): (
+        "cells['size']",
+        "cells['ratio']",
+    ),
+    ("qbit_ops/tui/canvas/pages/trackers_small.py", "draw_row"): (
+        "spans['ratio']",
+    ),
     # Rows and reports already built from the model, not raw torrents.
     ("qbit_ops/cli/rendering.py", "_torrent_audit_row"): (
         "torrent['progress']",

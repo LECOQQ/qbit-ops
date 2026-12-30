@@ -59,6 +59,7 @@ __all__ = [
     "RecoverableFailure",
     "classify_recoverable_qbit_failure",
     "create_qbit_client",
+    "failure_motif",
     "failure_text",
     "is_error_answer",
     "is_qbit_error",
@@ -1046,6 +1047,22 @@ def ends_the_reading(error: Exception) -> bool:
 def is_missing_torrent(error: Exception) -> bool:
     """Return whether qBittorrent answered that it holds no such torrent."""
     return isinstance(error, qbittorrentapi.NotFound404Error)
+
+
+def failure_motif(error: Exception) -> str:
+    """Why a read failed, in a few words, from the type of the error."""
+    # Both of the library's are connection errors too: asked first.
+    if isinstance(error, (QbitAuthenticationError, qbittorrentapi.LoginFailed)):
+        return "sign-in refused"
+    if is_request_refused(error):
+        return "access refused"
+    if (
+        is_connection_lost(error)
+        and not isinstance(error, _RedirectRefused)
+        and not _certificate_refused(error)
+    ):
+        return "no answer"
+    return "could not be read"
 
 
 def is_unreadable_answer(error: BaseException) -> bool:

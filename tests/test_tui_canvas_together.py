@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from qbittorrentapi import APIConnectionError
+from qbittorrentapi import (
+    APIConnectionError,
+    Forbidden403Error,
+    InternalServerError500Error,
+    LoginFailed,
+)
 
 from qbit_core.features.history import (
     Bucket,
@@ -2080,7 +2085,9 @@ _BRAVO = "https://bravo.example/announce"
 _NEW = "https://delta.example/announce"
 
 
-def _tracked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Together:
+def _tracked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, away: str = "attic"
+) -> _Together:
     """Two torrents on alpha at home; one on alpha and one on bravo in the
     attic, the first with the hash home has too."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -2099,7 +2106,7 @@ def _tracked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Together:
 
     both = _Together(
         home=client((1, _ALPHA), (2, _ALPHA)),
-        attic=client((1, _ALPHA), (7, _BRAVO)),
+        **{away: client((1, _ALPHA), (7, _BRAVO))},
     )
     for port, each in enumerate(both.clients.values(), 1):
         each.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
@@ -2260,7 +2267,7 @@ def test_an_instance_not_read_is_said_when_one_alone_receives(
 
     said = _on_alpha(both, "a", "d")
 
-    assert "On home: could not be read" in said
+    assert "On home: no answer" in said
     assert not re.search(r"On attic: \d", said)
 
     both.press("down")
@@ -2268,7 +2275,7 @@ def test_an_instance_not_read_is_said_when_one_alone_receives(
     _confirmed(both)
 
     palette = both.shell.stage.palette
-    assert _colour(both, "On home: could not be read") == palette.warning
+    assert _colour(both, "On home: no answer") == palette.warning
     assert both.shell.stage.window is not None
 
 
@@ -2395,7 +2402,7 @@ def test_an_instance_not_read_is_written_nothing(
             both.press(*keys.get(change, ("right",)))
             _read_through(both)
 
-    lost = f"On {down}: could not be read"
+    lost = f"On {down}: no answer"
     assert _colour(both, lost) == both.shell.stage.palette.warning
 
     if back:
@@ -2410,29 +2417,110 @@ def test_an_instance_not_read_is_written_nothing(
     if back:
         return
     # Read again, it is said once, by the report or by the preview.
-    assert said.count("could not be read") == 1
+    assert said.count("nothing changes") == 1
     assert _colour(both, lost) == both.shell.stage.palette.warning
 
 
-@pytest.mark.parametrize("why", ["Forbidden", "far too long " * 12])
-def test_why_an_instance_was_not_read_follows_only_where_it_is_whole(
+#: One failure for each reason said of an instance not read.
+_REASONS = {
+    "access refused": Forbidden403Error("Forbidden"),
+    "sign-in refused": LoginFailed("Fails."),
+    "no answer": APIConnectionError("cut"),
+    "could not be read": InternalServerError500Error("It broke."),
+}
+_FAR = "seedbox-of-the-attic-upstairs-behind-the-water-tank"
+
+
+def _failing(client: FakeQbitClient, method: str, why: str) -> None:
+    def fails(*args: Any, **kwargs: Any) -> Any:
+        raise _REASONS[why]
+
+    setattr(client, method, fails)
+
+
+def _asked_of_one_failing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    window: str,
     why: str,
-) -> None:
-    both = _Together()
-
-    def lost(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError(why)
-
+    away: str,
+) -> _Together:
+    """The window of `window`, over two instances, `away` failing."""
+    if window in ("replace", "remove"):
+        both = _tracked(monkeypatch, tmp_path, away)
+        _failing(both.clients[away], "torrents_info", why)
+        if window == "replace":
+            _on_alpha(both, "a", "r", paste=_NEW)
+        else:
+            _on_alpha(both, "a", "d")
+            both.press("down")
+            _read_through(both)
+        return both
+    state = "stoppedUP" if window == "resume" else "stalledUP"
+    both = _journalled(
+        monkeypatch,
+        tmp_path,
+        **{
+            name: library_client(
+                torrents=[torrent(1, state=state)], tags=["kept"]
+            )
+            for name in ("home", away)
+        },
+    )
+    for client in both.clients.values():
+        client.categories["films"] = {"savePath": "/films"}
+    if window == "undo":
+        _pause(both, "example-1")
+        _failing(both.clients[away], "torrents_info", why)
+        _asked_to_undo(both)
+        return both
     both.press("2", "/", *"example-1", "enter", "ctrl+a")
-    both.clients["attic"].torrents_info = lost  # type: ignore[method-assign]
+    lists = window == "lists"
+    _failing(
+        both.clients[away], "torrents_tags" if lists else "torrents_info", why
+    )
+    opens = {"pause": "p", "resume": "r", "reannounce": "n", "category": "c"}
+    both.press("a", opens.get(window, {"limits": "l"}.get(window, "t")))
+    wait(both.shell, 0.5)
+    keys = {"category": ("down", "space"), "tags": ("space",)}
+    keys["limits"] = ("right",)
+    both.press(*keys.get(window, ()))
+    _read_through(both)
+    return both
 
-    said = _asked_to_pause(both)
 
-    assert "On attic: could not be read, nothing changes" in said
-    if why == "Forbidden":
-        assert "there. Forbidden." in said
-    else:
-        assert "far too long" not in said
+@pytest.mark.parametrize("away", ["attic", _FAR], ids=["ordinary", "long"])
+@pytest.mark.parametrize("why", _REASONS)
+@pytest.mark.parametrize(
+    "window",
+    [
+        "pause",
+        "resume",
+        "reannounce",
+        "category",
+        "tags",
+        "lists",
+        "limits",
+        "undo",
+        "replace",
+        "remove",
+    ],
+)
+def test_why_an_instance_was_not_read_is_said_on_one_line(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    window: str,
+    why: str,
+    away: str,
+) -> None:
+    both = _asked_of_one_failing(monkeypatch, tmp_path, window, why, away)
+
+    rows = screen(both.shell, 80, 24).split("\n")
+
+    (row,) = [row for row in rows if "nothing changes" in row]
+    # A long name is cut, never why.
+    name = r"seed[\w-]*…" if away == _FAR else away
+    assert re.search(rf"On {name}: {why}, nothing changes\.", row), row
 
 
 @pytest.mark.parametrize("change", ["replace", "add", "passkey", "remove"])
@@ -2447,7 +2535,7 @@ def test_an_instance_not_read_keeps_a_tracker_change_from_succeeding(
     _confirmed(both)
 
     palette = both.shell.stage.palette
-    assert _colour(both, "On attic: could not be read") == palette.warning
+    assert _colour(both, "On attic: no answer") == palette.warning
     assert _colour(both, "On home: ") == palette.soft
     assert both.shell.stage.window is not None
     assert both.shell.stage.notice is None
@@ -2467,7 +2555,7 @@ def test_an_instance_not_read_leads_what_a_tracker_sheet_says(
     _asked_to_change(both, change, down="attic")
 
     said = screen(both.shell)
-    assert said.index("On attic: could not be read") < said.index(after)
+    assert said.index("On attic: no answer") < said.index(after)
 
 
 @pytest.mark.parametrize("key", ["p", "t"], ids=["pause", "tags"])
@@ -2483,7 +2571,7 @@ def test_an_instance_not_read_leads_the_lines_of_a_preview(
 
     said = _read_through(both)
 
-    assert said.index("On attic: could not") < said.index("On home:")
+    assert said.index("On attic: no answer") < said.index("On home:")
 
 
 def test_an_instance_not_read_leads_what_u_would_put_back(
@@ -2497,7 +2585,7 @@ def test_an_instance_not_read_leads_what_u_would_put_back(
 
     said = _asked_to_undo(both)
 
-    assert said.index("On home: could not") < said.index("On attic:")
+    assert said.index("On home: no answer") < said.index("On attic:")
 
 
 def test_u_puts_back_a_tracker_change_on_every_instance(

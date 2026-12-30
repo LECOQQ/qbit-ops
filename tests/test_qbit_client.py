@@ -65,6 +65,7 @@ from qbit_core.qbit.client import (
     _refuse_unreadable_answer,
     classify_recoverable_qbit_failure,
     create_qbit_client,
+    failure_motif,
     failure_text,
     is_qbit_error,
     is_refused_login,
@@ -4128,3 +4129,54 @@ def test_an_export_names_why_the_rules_were_not_read(
     assert result.exit_code == ExitCode.SUCCESS, result.output
     assert str(code) in result.stderr.replace(str(tmp_path), "")
     assert "UNMISTAKABLE" not in result.output
+
+
+def _chained[E: BaseException](error: E, cause: BaseException) -> E:
+    """`error` as raised while `cause` was being handled."""
+    error.__context__ = cause
+    return error
+
+
+def _unanswered(cause: BaseException) -> qbittorrentapi.APIConnectionError:
+    """As the library wraps what `requests` raised."""
+    return _chained(qbittorrentapi.APIConnectionError("Failed."), cause)
+
+
+def _gateway() -> qbittorrentapi.HTTP5XXError:
+    error = qbittorrentapi.HTTP5XXError("Bad gateway.")
+    error.http_status_code = 502
+    return error
+
+
+@pytest.mark.parametrize(
+    "error, motif",
+    [
+        (qbittorrentapi.Forbidden403Error("no"), "access refused"),
+        (qbittorrentapi.Unauthorized401Error("no"), "access refused"),
+        (qbittorrentapi.LoginFailed("no"), "sign-in refused"),
+        (QbitAuthenticationError("no"), "sign-in refused"),
+        (QbitBannedError("no"), "sign-in refused"),
+        (_unanswered(requests.exceptions.ConnectTimeout()), "no answer"),
+        (_unanswered(requests.exceptions.ReadTimeout()), "no answer"),
+        (_unanswered(requests.ConnectionError()), "no answer"),
+        (_gateway(), "no answer"),
+        (
+            _unanswered(
+                _chained(
+                    requests.exceptions.SSLError(),
+                    ssl.SSLCertVerificationError(),
+                )
+            ),
+            "could not be read",
+        ),
+        (_RedirectRefused("Redirected."), "could not be read"),
+        (qbittorrentapi.InternalServerError500Error("no"), "could not be read"),
+        (qbittorrentapi.APIError("Unreadable."), "could not be read"),
+        (QbitConnectionError("Not qBittorrent."), "could not be read"),
+        (RuntimeError("Forbidden"), "could not be read"),
+    ],
+)
+def test_why_a_read_failed_comes_from_the_type_of_the_error(
+    error: Exception, motif: str
+) -> None:
+    assert failure_motif(error) == motif

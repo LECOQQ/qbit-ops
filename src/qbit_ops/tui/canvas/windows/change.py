@@ -16,6 +16,7 @@ from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
     BulkTorrentChange,
 )
+from qbit_core.qbit.client import failure_motif
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
@@ -27,7 +28,6 @@ from qbit_ops.tui.canvas.frame import (
     clipped,
     spelled,
     width_of,
-    wrapped,
 )
 from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
 from qbit_ops.tui.canvas.palettes import Palette
@@ -196,20 +196,18 @@ def failure_line(error: Exception) -> str:
     return why if why.startswith("Failed") else f"Failed: {why}"
 
 
-def not_read(name: str, why: str = "", width: int = 0) -> str:
-    """What is said of an instance which was not read. Why follows only
-    where it takes no line of its own."""
-    said = f"On {name}: could not be read, nothing changes there."
-    if why:
-        longer = f"{said} {why.rstrip('.')}."
-        if len(wrapped(longer, width)) == len(wrapped(said, width)):
-            return longer
-    return said
+def not_read(name: str, why: str, width: int = 0) -> str:
+    """What is said of an instance which was not read. On `width` cells it
+    keeps to one line: the name gives way, never why."""
+    rest = f": {why}, nothing changes."
+    if width:
+        name = clipped(name, max(1, width - len("On ") - len(rest)))
+    return f"On {name}{rest}"
 
 
 def missed(name: str, why: str) -> Said:
     """The line of an instance not read, in a preview or a report."""
-    return Said(not_read(name), True, unread=name, why=why)
+    return Said(not_read(name, why), True, unread=name, why=why)
 
 
 def not_recorded(name: str, why: str) -> Said:
@@ -267,6 +265,13 @@ class Ranked:
     count: int = 0
     #: Of a move: not sure to happen.
     may: bool = False
+    #: The cells it may take past the other notes.
+    past: int = 0
+
+
+#: What the line of an instance not read takes past the notes of a window of
+#: 54 cells, for a usual name to stay whole on that one line.
+UNREAD_PAST = 4
 
 
 def _rank(line: Said) -> Rank:
@@ -278,13 +283,22 @@ def _rank(line: Said) -> Rank:
     return Rank.STANDS if line.warns else Rank.DONE
 
 
-def ranked(lines: Iterable[Said], palette: Palette, width: int) -> list[Ranked]:
-    """`inked`, each line after its rank."""
+def ranked(
+    lines: Iterable[Said], palette: Palette, width: int, past: int = 0
+) -> list[Ranked]:
+    """`inked`, each line after its rank. An instance not read may take
+    `past` cells more than the other notes."""
     lines = tuple(lines)
     return [
-        Ranked(_rank(line), text, ink, on=line.unread or line.on)
+        Ranked(
+            _rank(line),
+            text,
+            ink,
+            on=line.unread or line.on,
+            past=past if line.unread else 0,
+        )
         for line, (text, ink) in zip(
-            lines, inked(lines, palette, width), strict=True
+            lines, inked(lines, palette, width + past), strict=True
         )
     ]
 
@@ -377,7 +391,7 @@ def by_rank(
     rank, and no rank before `BESIDES` leaves unsaid: where its lines do
     not all fit, one line says on how many instances, ahead of those
     shown."""
-    sizes = [len(capped(note.text, width, most)) for note in notes]
+    sizes = [len(capped(note.text, width + note.past, most)) for note in notes]
     if sum(sizes) > room:
         ordered = sorted(notes, key=lambda note: note.rank)
         return _cut(ordered, width, most, room, rest)
@@ -393,7 +407,7 @@ def by_rank(
     return [
         (row, note.ink)
         for note in notes
-        for row in capped(note.text, width, most)
+        for row in capped(note.text, width + note.past, most)
     ]
 
 
@@ -402,10 +416,12 @@ def _cut(
 ) -> list[Note]:
     """`by_rank` of notes in their order which do not all fit."""
 
-    def rows(text: str, ink: Colour, lines: int = most) -> list[Note]:
-        return [(row, ink) for row in capped(text, width, lines)]
+    def rows(
+        text: str, ink: Colour, lines: int = most, past: int = 0
+    ) -> list[Note]:
+        return [(row, ink) for row in capped(text, width + past, lines)]
 
-    sizes = [len(capped(note.text, width, most)) for note in notes]
+    sizes = [len(capped(note.text, width + note.past, most)) for note in notes]
     groups = _groups(notes, sizes, width, most)
     standing = _standing(notes)
     # A window with no row left for them still says one.
@@ -446,7 +462,7 @@ def _cut(
             else:
                 stopped = True
         if placed:
-            said += rows(note.text, note.ink)
+            said += rows(note.text, note.ink, past=note.past)
         else:
             left += 1
     if left and len(said) < room:
@@ -454,7 +470,9 @@ def _cut(
     return said[:room]
 
 
-def troubles(change: Sending, palette: Palette, width: int) -> list[Ranked]:
+def troubles(
+    change: Sending, palette: Palette, width: int, past: int = 0
+) -> list[Ranked]:
     """Why there is no preview, then what came of the last send."""
     unread = [
         Ranked(Rank.STANDS, line, palette.error)
@@ -464,7 +482,7 @@ def troubles(change: Sending, palette: Palette, width: int) -> list[Ranked]:
     if change.shown is not None:
         # The preview says anew which instances are not read.
         report = tuple(line for line in report if not line.unread)
-    return [*unread, *ranked(report, palette, width)]
+    return [*unread, *ranked(report, palette, width, past)]
 
 
 def choosing_hints(
@@ -863,7 +881,7 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
             try:
                 fresh = self._read_one(member.controller, share)
             except Exception as error:
-                parts.append(Part(member, share, None, reason(error)))
+                parts.append(Part(member, share, None, failure_motif(error)))
                 continue
             if fresh is None:
                 return None
@@ -1056,6 +1074,7 @@ class ChangeSheet(SheetWindow):
     """A sheet of values for some torrents, shown before it is sent."""
 
     note_lines = 4
+    note_past = UNREAD_PAST
     #: The lines counted in the place of the window of a single torrent,
     #: whether or not a note is on them.
     lines_for_one: ClassVar[int] = 0
@@ -1160,7 +1179,8 @@ class ChangeSheet(SheetWindow):
         pending = shown is None and change.reading
         for start, torrents, plans, lost in shares(self.target, shown):
             if lost:
-                said.extend(ranked([lost], palette, self.note_width))
+                width = self.note_width
+                said.extend(ranked([lost], palette, width, self.note_past))
             # A torrent either plan of Tags changes counts once.
             changed = {item.hash for plan in plans for item in plan.changes}
             tagging = any(plan.action in _TAGGING for plan in plans)
@@ -1188,7 +1208,7 @@ class ChangeSheet(SheetWindow):
         if shown is None and change.reading and several:
             reading = "Reading the library…"
             said.append(Ranked(Rank.STANDS, reading, palette.soft))
-        first = troubles(change, palette, self.note_width)
+        first = troubles(change, palette, self.note_width, self.note_past)
         if (said or pending) and self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
             first.append(Ranked(Rank.STANDS, hidden, palette.warning))
