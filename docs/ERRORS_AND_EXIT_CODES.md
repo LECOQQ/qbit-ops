@@ -10,8 +10,6 @@ qbit-ops status --quiet
 echo $?    # 0 healthy, 1 warning, 2 critical, 3 unreachable, 4 bad setup
 ```
 
-Reports go to stdout. Fatal errors go to stderr.
-
 ## 🔢 The codes
 
 | Code | Meaning |
@@ -22,6 +20,7 @@ Reports go to stdout. Fatal errors go to stderr.
 | 3 | 📡 data unavailable, for health commands |
 | 4 | 🚫 invalid usage or configuration |
 | 70 | 💥 internal error of qbit-ops |
+| 130 | 🛑 stopped with Ctrl-C (`status --watch`, which reports no health, exits `0`) |
 
 ## 🩺 Health commands
 
@@ -31,8 +30,6 @@ Reports go to stdout. Fatal errors go to stderr.
 | `doctor` | all passed | a warning | a failed check, configuration and connection included | | |
 | `trackers status` | healthy | warning, partial read or failed command | critical | no tracker list could be read | rejected filter or option, or configuration |
 | `explain` | info | warning, unknown or failed command | critical | nothing to explain | configuration |
-
-`status --watch` does not report health: it exits `0` on `Ctrl+C`.
 
 `status --format bar`, `waybar` and `xbar` always exit `0` on a problem of
 connection, login or configuration: they print `offline` on stdout and nothing
@@ -72,7 +69,8 @@ state.
 | `undo` | `1`: the change cannot be undone or read, belongs to another instance, changed since the preview, or `--list` came with an ID or `--no-dry-run` |
 | `undo` | `0`: already undone, or nothing left to restore |
 | `backup diff` | `0` same, `2` different (categories, tags and RSS rules included), `4` no read permission |
-| `backup diff`, `backup restore` | `1`: the file is not a valid export |
+| `backup diff`, `backup restore` | `1`: the file is missing or not a valid export |
+| `report` | `0` with nothing recorded; `1`: the history is damaged, unreadable or from a later version |
 | `backup export --output` | `1`, before any request: the destination cannot be written |
 
 A command whose reader stops early (`| head`) exits `1` without a message.
@@ -108,10 +106,8 @@ still receive their plan.
 
 ## ⚙️ Configuration errors
 
-`Configuration error:` names the file at fault: a missing variable, an
-unreadable file, an unusable value, or a
-[password command](reference/connect.md#-a-password-from-a-command) that is refused or
-gives no password. It never shows what that command printed.
+`Configuration error:` names the file at fault, never what a
+[password command](reference/connect.md#-a-password-from-a-command) printed.
 
 - `status --watch` exits `4` when the configuration breaks while it runs.
 - `tui` does not start, except that it opens its connection form when settings

@@ -10,9 +10,8 @@ qbit-ops init      # asks, tests, writes the settings file
 qbit-ops status    # reads your library
 ```
 
-`init` asks for the host, then an API key (qBittorrent 5.2 or newer). Leave the
-key empty to give a user and a password. `qbit-ops doctor` checks the result
-and says what is missing.
+`init` asks for the host, then an API key (qBittorrent 5.2 or newer); leave it
+empty for a user and password. `qbit-ops doctor` checks the result.
 
 ## 🧭 Where the settings come from
 
@@ -26,9 +25,12 @@ The first source wins:
 
 - `QBIT_OPS_ENV_FILE`, set in the shell, replaces 2 and 3 with the file you
   name.
-- `QBIT_HOST`, `QBIT_USER`, `QBIT_PASSWORD` and `QBIT_API_KEY` come together
-  from the first source that sets any of them. A folder's `.env` cannot change
-  the host alone and receive your password.
+- Between the two files, `QBIT_HOST`, `QBIT_USER`, `QBIT_PASSWORD` and
+  `QBIT_API_KEY` come from one: the first that sets any of them. A folder's
+  `.env` cannot change the host alone and receive your password.
+- What your shell exports wins variable by variable: an exported
+  `QBIT_PASSWORD` goes with the host and user of your user file. Once the shell
+  exports one of the four, the current folder's `.env` gives none.
 - `XDG_CONFIG_HOME` counts when it holds an absolute path, once a leading `~`
   is expanded.
 
@@ -42,7 +44,7 @@ The first source wins:
 | `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | your certificate authority |
 | `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | turns the certificate check off |
 
-For more than one qBittorrent, see [Several instances](several-instances.md).
+More than one qBittorrent: [Several instances](several-instances.md).
 
 ## 🔑 A password from a command
 
@@ -70,9 +72,9 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 
 - An exported empty `QBIT_PASSWORD_COMMAND` turns a file's command off.
 - A failure names the program, never its arguments or what it printed.
-- A command still running when qbit-ops ends is killed, unless a signal
-  stopped qbit-ops. What it started is not killed: in a script, end with
-  `exec`.
+- A command still running when qbit-ops ends is killed, after Ctrl-C too. It
+  survives when `SIGHUP` stops qbit-ops, or `SIGTERM` except in the MCP
+  server. What it started is not killed: in a script, end with `exec`.
 - `qbit-ops init` and the TUI form write the password you type, and say when
   the command still wins.
 
@@ -114,6 +116,8 @@ plain text.
   type, nothing is tested or written: unset it.
 - It needs a terminal. A script exports `QBIT_HOST`, `QBIT_USER` and
   `QBIT_PASSWORD` instead; there is no `--password` option.
+
+<a id="the-tui"></a>
 
 ## 🖥️ In the TUI
 

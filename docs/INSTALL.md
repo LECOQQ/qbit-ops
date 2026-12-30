@@ -65,8 +65,7 @@ An older image carries a branch as its ref: drop `--source-ref` for it.
 
 ## 📥 Script
 
-For a machine with none of the above, not even Python. It installs
-[uv](https://docs.astral.sh/uv/), then qbit-ops.
+It installs [uv](https://docs.astral.sh/uv/), then qbit-ops: no Python needed.
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.9.0/scripts/install.sh | sh # x-release-please-version

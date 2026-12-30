@@ -26,8 +26,10 @@ The preview names the torrents and ends with the space freed, such as
 
 A delete cannot be undone. The question says whether data is kept or
 deleted, and the first ten torrents are named before and after it
-(`--verbose` gives the whole table, with hashes). Select torrents with
-[Filters](../FILTERS.md), `--hash` or `--all`: no selector never means all.
+(`--verbose` gives the whole table, with hashes). `delete` needs a
+[filter](../FILTERS.md), `--hash`, `--hashes-from` or `--all`: with none, it
+refuses. **`--unregistered` with `--tracker` judges
+[that tracker alone](../FILTERS.md#unregistered-torrents).**
 
 ## 🔗 Shared files are kept
 
