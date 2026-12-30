@@ -44,6 +44,7 @@ nav = [
     { "Lists and search" = "reference/lists-and-search.md" },
     { "Trackers and passkeys" = "reference/trackers-and-passkeys.md" },
     { "Deleting and space" = "reference/deleting-and-space.md" },
+    { "Categories, tags and limits" = "reference/categories-tags-limits.md" },
   ] },
   { "More" = [
     { "MCP server" = "MCP.md" },
@@ -76,6 +77,7 @@ nav = [
       { "Lists and search" = "reference/lists-and-search.md" },
       { "Trackers and passkeys" = "reference/trackers-and-passkeys.md" },
       { "Deleting and space" = "reference/deleting-and-space.md" },
+      { "Categories, tags and limits" = "reference/categories-tags-limits.md" },
     ] },
     { "Plus, en anglais" = [
       { "MCP server" = "MCP.md" },
