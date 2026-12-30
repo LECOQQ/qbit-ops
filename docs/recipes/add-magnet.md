@@ -30,4 +30,4 @@ The command waits for your `y`; in a script, add `--yes`. The torrent starts
 at once: add `--stopped` to start it later.
 
 An `http` link and a `.torrent` file work the same way. Every option is in
-[Commands](../COMMANDS.md).
+[Adding and importing](../reference/adding-and-importing.md).

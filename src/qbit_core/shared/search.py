@@ -120,7 +120,8 @@ class SearchResults:
     `matched` counts every match *before* truncation; `truncated` is
     `matched > len(hits)`. Deliberately exposes no hash set and no
     `to_selection_request()`, so a search can never become a selector
-    (see "Finding a torrent by name" in `docs/COMMANDS.md`).
+    (see "Finding a torrent by name" in
+    `docs/reference/lists-and-search.md`).
     """
 
     query: str

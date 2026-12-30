@@ -47,7 +47,7 @@ A command whose reader closes the pipe before the end (`| head`) exits `1` witho
 
 ## 🧮 Several instances
 
-A configuration fault of any instance named, or a value no instance could take, exits `4` or `1` as it does at one instance, before any change anywhere. A change that names one instance under two names exits `4` before any request (see [COMMANDS.md](COMMANDS.md#several-at-once)).
+A configuration fault of any instance named, or a value no instance could take, exits `4` or `1` as it does at one instance, before any change anywhere. A change that names one instance under two names exits `4` before any request (see [Several instances](reference/several-instances.md#-several-at-once)).
 
 - **A read** shows the instances that answered and names each one that did not, then exits `1`. When none answers it exits `1` and shows nothing. Otherwise the codes of one instance apply to the merged result, such as `2` for a filter that matches nothing anywhere.
 - **`status`** reports an instance it cannot reach and exits with the highest code among the instances, so one unreachable instance gives `3`.

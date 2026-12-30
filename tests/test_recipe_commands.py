@@ -24,6 +24,7 @@ PAGES = sorted(
         "index.md",
         "recipes/*.md",
         "fr/**/*.md",
+        "COMMANDS.md",
         "FILTERS.md",
         "reference/*.md",
     )

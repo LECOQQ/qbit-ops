@@ -6,7 +6,8 @@ construction. `--category`, `--tag` and `--tracker` complete too, but
 their values live on the instance rather than at declaration time --
 that different, weaker guarantee is `qbit_ops.cli.completion_live`, kept
 apart so it stays out of this module's own. `--sort` reuses this same
-mechanism (see "Sorting `torrents list`" in `docs/COMMANDS.md`).
+mechanism (see "Sorting and limiting the list" in
+`docs/reference/lists-and-search.md`).
 """
 
 from collections.abc import Callable, Iterable

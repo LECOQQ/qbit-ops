@@ -242,7 +242,8 @@ def test_search_rejects_an_all_dash_query_past_the_option_separator(
 ) -> None:
     """`---` also normalizes to blank, but Click treats a bare leading-dash
     token as an option first -- it needs the `--` end-of-options marker to
-    reach the query argument at all. Documented in docs/COMMANDS.md."""
+    reach the query argument at all. Documented in
+    docs/reference/lists-and-search.md."""
     client = _client()
     configure_qbit_backend(client=client)
 

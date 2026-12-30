@@ -560,7 +560,8 @@ def search_torrents(
 
     Rejects a query that is blank or normalizes to blank, and any
     `TRACKER_DATA_FILTER_FIELDS` filter, before any qBittorrent call
-    (see "Finding a torrent by name" in `docs/COMMANDS.md`). Costs
+    (see "Finding a torrent by name" in
+    `docs/reference/lists-and-search.md`). Costs
     exactly one `torrents_info()`: filters are applied via
     `select_torrents_from_items`, never `select_torrents`, whose
     conditional `torrents_trackers()` INSPECT pass this command must

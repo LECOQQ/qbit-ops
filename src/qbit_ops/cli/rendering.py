@@ -834,7 +834,7 @@ def format_cumulative_duration(seconds: int) -> str:
 
     Reserved for totals: a value nobody retypes, so it can use `y`/`mo`
     units `format_duration` doesn't -- `1y` = 365 days, `1mo` = 30 days
-    by convention (see `docs/COMMANDS.md`).
+    by convention (see `docs/reference/status-and-reports.md`).
     """
     remaining = max(seconds, 0)
     parts: list[str] = []
