@@ -2390,16 +2390,59 @@ def test_an_instance_keeps_one_line_for_what_a_category_does_to_files(
     # Every torrent; from films, the category above is books.
     _through(both, ("2", "ctrl+a", "a", "c", "up"))
 
-    rows = screen(both.shell, 120, 36).split("\n")
-    top = next(n for n, row in enumerate(rows) if "╭" in row)
-    left, right = rows[top].index("╭"), rows[top].index("╮")
-    # The window alone, without the list drawn around it.
-    held = (row[left + 1 : right].strip(" │") for row in rows[top:])
-    said = " ".join(" ".join(held).split())
+    said = _window_said(both)
     # What will change there, then one line for the files.
     assert said.count("On box-0: ") == 2
     assert f"On box-0: {line}" in said
     assert said.count("On box-1: ") == 2
+
+
+def _window_said(both: _Together) -> str:
+    """The text of the window alone, without the list drawn around it."""
+    rows = screen(both.shell, 120, 36).split("\n")
+    top = next(n for n, row in enumerate(rows) if "╭" in row)
+    left, right = rows[top].index("╭"), rows[top].index("╮")
+    held = (row[left + 1 : right].strip(" │") for row in rows[top:])
+    return " ".join(" ".join(held).split())
+
+
+@pytest.mark.parametrize("names", [("box-0",), ("box-0", "box-1")])
+@pytest.mark.parametrize(
+    ("own", "to"),
+    [("/data/books", " to /data/books"), ("", "")],
+    ids=["own folder", "none"],
+)
+def test_a_category_names_its_own_folder_when_the_settings_are_unread(
+    own: str, to: str, names: tuple[str, ...]
+) -> None:
+    both = _Together(
+        **{
+            name: library_client(
+                torrents=[
+                    torrent(1, category="films", auto_tmm=True, save_path="/a")
+                ],
+                categories={
+                    "books": {"name": "books", "savePath": own},
+                    "films": {"name": "films", "savePath": "/data/films"},
+                },
+            )
+            for name in names
+        }
+    )
+    for client in both.clients.values():
+        # A default folder, and no word on what a change of category does.
+        client.preferences.update(save_path="/data")
+    if len(names) == 1:
+        both.current = names[0]
+
+    _through(both, ("2", "ctrl+a", "a", "c", "up"))
+
+    said = _window_said(both)
+    line = f"Files may move{to}: qBittorrent's settings could not be read."
+    if len(names) == 1:
+        assert line in said and "On box-0: " not in said
+    else:
+        assert all(f"On {name}: {line}" in said for name in names)
 
 
 @pytest.mark.parametrize("count", [6, 10])
