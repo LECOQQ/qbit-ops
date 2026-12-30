@@ -1554,8 +1554,8 @@ def _splits(count: int, used: int = 0) -> Iterator[list[int]]:
 
 
 def _made_up() -> Iterator[tuple[_Folders, list[int], list[int], list[int]]]:
-    """Two or three torrents, each with its own file, in folders holding or
-    not one file more: the names of each folder, the folder of each torrent,
+    """Two or three torrents, each with its own file, in folders holding up to
+    three names more: the names of each folder, the folder of each torrent,
     the file each name is of, and the size and outside links of each file."""
     layouts = (
         ((0, 1), False),
@@ -1566,25 +1566,24 @@ def _made_up() -> Iterator[tuple[_Folders, list[int], list[int], list[int]]]:
         ((0, 0, 1), False),
     )
     for of, spelled_twice in layouts:
-        for extras in itertools.product((False, True), repeat=max(of) + 1):
+        for extras in itertools.product(range(4), repeat=max(of) + 1):
             folders: _Folders = [[] for _ in extras]
             for torrent, folder in enumerate(of):
                 folders[folder].append(torrent)
             count = len(of)
             for folder, extra in enumerate(extras):
-                if extra:
-                    folders[folder].append(count)
-                    count += 1
+                folders[folder] += range(count, count + extra)
+                count += extra
             if spelled_twice:
                 folders = [[*folders[0], *folders[1]]] * 2
             # Six names would take over twice as long as all the rest.
             if count > 5:
                 continue
+            # With five names, a small file linked elsewhere is left out.
+            sorts = ((1, 0), (5, 0), (5, 1), (1, 1))[: 3 if count > 4 else 4]
             for split in _splits(count):
                 files = range(max(split) + 1)
-                for kinds in itertools.product(
-                    ((1, 0), (1, 1), (5, 0), (5, 1)), repeat=len(files)
-                ):
+                for kinds in itertools.product(sorts, repeat=len(files)):
                     sizes, outside = zip(*kinds, strict=True)
                     yield folders, list(of), split, [*sizes, *outside]
 
@@ -1592,7 +1591,7 @@ def _made_up() -> Iterator[tuple[_Folders, list[int], list[int], list[int]]]:
 def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
     None
 ):
-    checked = 0
+    checked = claimed = 0
     for folders, of, split, kinds in _made_up():
         files = len(kinds) // 2
         sizes, outside = kinds[:files], kinds[files:]
@@ -1610,7 +1609,7 @@ def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
             for length in range(1, len(folders[folder]) + 1):
                 for part in itertools.combinations(folders[folder], length):
                     held = sum(size_of[name] for name in part)
-                    if held >= size_of[torrent]:
+                    if held == size_of[torrent]:
                         sets.append(sum(1 << name for name in part))
             may_be.append(sets)
 
@@ -1629,7 +1628,6 @@ def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
             for mask in worlds.union({everything}, *may_be)
         }
         surely = min(goes[world] for world in worlds)
-        alone = max(min(goes[mask] for mask in sets) for sets in may_be)
 
         scan = HardlinkScan(
             torrents={},
@@ -1660,10 +1658,8 @@ def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
         made = (folders, of, split, sizes, outside, freed, floor)
         assert freed is not None and freed <= surely, made
         if not floor:
-            # Never under what is claimed of one torrent alone, nor, with a
-            # folder to itself, under what it surely gives back.
-            assert freed >= max(scan.freed_bytes([k]) or 0 for k in keys), made
-            assert len(set(of)) < len(of) or freed >= alone, made
+            # What is claimed is what surely goes, of the whole selection.
+            assert freed == surely, made
             assert freed or not goes[everything], made
         if all(
             sum(size_of[name] for name in folders[folder])
@@ -1671,5 +1667,9 @@ def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
             for folder in of
         ):
             assert (freed, floor) == (surely, False), made
+        else:
+            claimed += not floor
         checked += 1
-    assert checked > 25_000
+    assert checked > 40_000
+    # Claiming nothing at all would pass every line above.
+    assert claimed > 7_000
