@@ -22,6 +22,8 @@ nav = [
   { "Home" = "index.md" },
   { "Start" = [
     { "Install" = "INSTALL.md" },
+    { "Connect" = "reference/connect.md" },
+    { "Several instances" = "reference/several-instances.md" },
   ] },
   # The page "The TUI" goes here, between Start and Recipes.
   { "Recipes" = [
@@ -51,6 +53,8 @@ nav = [
     { "Accueil" = "fr/index.md" },
     { "Démarrer, en anglais" = [
       { "Install" = "INSTALL.md" },
+      { "Connect" = "reference/connect.md" },
+      { "Several instances" = "reference/several-instances.md" },
     ] },
     { "Recettes" = [
       { "Changer sa passkey" = "fr/recettes/changer-sa-passkey.md" },
