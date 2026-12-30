@@ -454,6 +454,29 @@ def test_a_filter_the_tool_does_not_take_is_refused_not_ignored(
     assert server._cached_client is None, "refused before any login"
 
 
+@pytest.mark.parametrize("name", ["find_torrents", "aggregate_stats"])
+def test_the_hardlink_filter_is_refused_as_command_line_only(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent()])
+    _serve(monkeypatch, client)
+
+    async def declared() -> list[str]:
+        return [
+            argument
+            for tool in await server.server.list_tools()
+            for argument in tool.input_schema.get("properties", {})
+        ]
+
+    # Reading the disk for an agent is not a thing this server does.
+    assert "not_hardlinked" not in asyncio.run(declared())
+    is_error, text, _ = _ask(name, {"not_hardlinked": True})
+
+    assert is_error
+    assert "--not-hardlinked" in text
+    assert server._cached_client is None, "refused before any login"
+
+
 @pytest.mark.parametrize(
     ("name", "arguments", "takes"),
     [
