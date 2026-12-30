@@ -158,6 +158,28 @@ def test_an_unreadable_tracker_address_closes_no_screen(url: str) -> None:
     assert not [text for text in seen if "UNMISTAKABLE" in text]
 
 
+def test_a_tracker_answer_is_cleaned_and_kept_short_in_the_detail() -> None:
+    url = "http://tracker.example/announce"
+    # Shaped like a key, and in no address: only the painter can know it.
+    key = "0f1e2d3c" * 4
+    message = f"\x1b[2J9 [/bold] {key} " + "overflow " * 2000
+    client = library_client(
+        torrents=[torrent(1, state="stalledUP", tracker=url)],
+        trackers_by_hash={
+            f"{1:040x}": [{"url": url, "status": 4, "msg": message}]
+        },
+    )
+
+    drawn = _drawn(shell_on(client), "2", "enter")
+
+    assert _shown("\x1b[2J9") + " [/bold] <key>" in drawn
+    assert key not in drawn
+    assert not _CONTROL.search(drawn)
+    answered = [line for line in drawn.splitlines() if "overflow" in line]
+    assert len(answered) == 2
+    assert "…" in answered[-1]
+
+
 @pytest.mark.parametrize("kind", sorted(VALUES))
 def test_the_typed_search_is_painted_as_written(kind: str) -> None:
     value = VALUES[kind]
