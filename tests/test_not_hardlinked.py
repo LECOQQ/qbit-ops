@@ -524,6 +524,28 @@ def test_a_stop_records_nothing_of_a_torrent_gone_meanwhile(
     assert read_journal() == []
 
 
+def test_no_file_left_to_read_before_the_send_records_nothing(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+
+    def _elsewhere() -> None:
+        for path in (tmp_path / "downloads").rglob("*.mkv"):
+            path.unlink()
+        client.torrents = [t for t in client.torrents if t["name"] != "alone"]
+
+    _change_before_the_send(monkeypatch, _elsewhere)
+
+    result = _delete(runner, "--yes")
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.stderr
+    assert _sent(client) == []
+    assert read_journal() == []
+
+
 def _preview(runner: CliRunner, *selection: str) -> dict[str, Any]:
     result = runner.invoke(
         app,
