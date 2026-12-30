@@ -7,11 +7,9 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
-import qbittorrentapi
-
 from qbit_core.features.hardlinks import HardlinkScan
 from qbit_core.features.trackers import sanitize_tracker_text
-from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.client import failure_text, unauthorized_cause
 from qbit_ops.app_services import classify_recoverable_qbit_failure
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.frame import Frame, bounded, spelled
@@ -62,9 +60,7 @@ def _in_full(error: Exception) -> str:
     said = failure_text(error)
     # A send words the refusal inside sentences of its own, keeping it as
     # their cause.
-    refused: BaseException | None = error
-    while refused and not isinstance(refused, qbittorrentapi.HTTP401Error):
-        refused = refused.__cause__
+    refused = unauthorized_cause(error)
     if refused is None:
         return said
     failure = classify_recoverable_qbit_failure(refused)
