@@ -14,11 +14,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from qbit_core.features import link_filter
 from qbit_core.features.torrents import plan_bulk_torrent_action
-from qbit_core.shared.selection import TorrentFilter
+from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
 from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
@@ -595,6 +596,130 @@ def test_a_figure_which_may_fall_short_is_not_taken(tmp_path: Path) -> None:
     assert not plan.links_counted
     assert plan.files is not None
     assert plan.files.hardlinked_bytes == 0
+
+
+# Every command which takes the filters, with what it needs to run.
+_TAKING_THE_FILTER: dict[str, list[str]] = {
+    "peers": [],
+    "torrents list": [],
+    "torrents stats": [],
+    "torrents inspect": [],
+    "torrents search": ["e"],
+    "torrents pause": [],
+    "torrents resume": [],
+    "torrents start": [],
+    "torrents reannounce": [],
+    "torrents delete": [],
+    "torrents throttle": ["--down", "1MiB"],
+    "torrents category set": ["new"],
+    "torrents category clear": [],
+    "torrents tag add": ["fresh"],
+    "torrents tag remove": ["gone"],
+    "trackers list": [],
+    "trackers status": [],
+}
+_STOPPED = {"torrents resume", "torrents start"}
+_CHANGING = {
+    command
+    for command in _TAKING_THE_FILTER
+    if command.startswith("torrents ")
+    and command.split()[1] not in ("list", "stats", "inspect", "search")
+}
+# What a command reads before the disk, or changes nothing with.
+_BEFORE_THE_DISK = {"torrents_info", "torrents_trackers"}
+
+
+def _taking_the_filter(command: Any, path: list[str]) -> set[str]:
+    if below := getattr(command, "commands", None):
+        return set().union(
+            *(_taking_the_filter(c, [*path, n]) for n, c in below.items())
+        )
+    options = {o for parameter in command.params for o in parameter.opts}
+    return {" ".join(path)} if "--not-hardlinked" in options else set()
+
+
+def test_every_command_with_the_filter_is_tried_here() -> None:
+    assert _taking_the_filter(get_command(app), []) == set(_TAKING_THE_FILTER)
+
+
+@pytest.mark.parametrize("command", sorted(_TAKING_THE_FILTER))
+def test_every_command_leaves_a_hardlinked_torrent_alone(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    held = _write(tmp_path / "downloads/held.mkv")
+    _link(held, tmp_path / "library/held.mkv")
+    free = _write(tmp_path / "downloads/free.mkv")
+    state = "stoppedUP" if command in _STOPPED else "uploading"
+    client = FakeQbitClient(
+        torrents=[
+            _torrent(name, path, state=state, category="old", tags="gone")
+            for name, path in (("held", held), ("free", free))
+        ],
+        categories={"old": {}, "new": {}},
+    )
+    configure_qbit_backend(client=client)
+    real = link_filter.scan_hardlinks
+    reads: list[None] = []
+
+    def _scan(libraries: Any) -> Any:
+        reads.append(None)
+        return real(libraries)
+
+    monkeypatch.setattr(link_filter, "scan_hardlinks", _scan)
+
+    applied = ["--no-dry-run", "--yes"] if command in _CHANGING else []
+    result = runner.invoke(
+        app,
+        [*command.split(), "--not-hardlinked", *_TAKING_THE_FILTER[command]]
+        + applied,
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert reads
+    named = repr([c for c in client.calls if c[0] not in _BEFORE_THE_DISK])
+    assert _hash("held") not in named
+    assert "held" not in result.stdout
+    if command in _CHANGING:
+        assert _hash("free") in named
+
+
+@pytest.mark.parametrize("criterion", ["--tracker", "--unregistered"])
+def test_it_narrows_what_a_tracker_criterion_keeps(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    criterion: str,
+) -> None:
+    library = _library(tmp_path)
+    gone = {
+        "url": "https://one.example/announce",
+        "status": 4,
+        "msg": "Unregistered torrent",
+    }
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=library,
+            trackers_by_hash={one["hash"]: [gone] for one in library},
+        )
+    )
+    value = ["one.example"] if criterion == "--tracker" else []
+
+    document = _preview(runner, criterion, *value)
+
+    assert document["hashes"] == [_hash(n) for n in ("alone", "paired", "twin")]
+
+
+def test_one_torrent_alone_cannot_be_judged() -> None:
+    """Only a whole library tells what is linked: skipping the criterion
+    would widen what a caller selects."""
+    filters = TorrentFilter(not_hardlinked=not_hardlinked())
+
+    with pytest.raises(ValueError, match="not_hardlinked"):
+        matches_cheap_filters(make_torrent(hash="a" * 40), filters)
 
 
 def test_without_the_filter_no_file_is_looked_at(
