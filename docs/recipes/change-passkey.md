@@ -16,7 +16,7 @@ the trackers that all of those torrents share, then replaces each
 torrent's whole list with that: the others are erased without a word (seen
 in 5.3.1). qbit-ops changes the URL you name, and leaves the rest alone.
 
-![Torrents whose announce URL holds the old key are previewed, which changes nothing. With --no-dry-run and your confirmation, each announce URL gets the new key, and the other trackers are left alone.](../assets/passkey-flow.svg)
+![Three torrents with the old key are previewed, then applied: the same three now have the new key. Their other trackers are untouched.](../assets/passkey-flow.svg)
 
 ## 🧭 Before you start
 
