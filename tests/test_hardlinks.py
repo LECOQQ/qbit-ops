@@ -1518,6 +1518,30 @@ def test_no_more_stays_than_the_files_which_may_stay(tmp_path: Path) -> None:
     assert not scan.only_a_floor(all_three)
 
 
+@pytest.mark.parametrize(
+    ("files", "size"),
+    (
+        ({"a.mkv": 4000, "b.mkv": 4000, "both.nfo": 1}, 4001),
+        ({f"{number}.mkv": 1000 for number in range(1, 6)}, 3000),
+    ),
+    ids=["a film each", "three episodes of five each"],
+)
+def test_no_figure_is_claimed_for_torrents_of_one_folder_and_one_size(
+    tmp_path: Path, files: dict[str, int], size: int
+) -> None:
+    """They may hold different files of it, and much more then goes."""
+    folder = tmp_path / "downloads/show"
+    for name, held in files.items():
+        _write(folder / name, held)
+    scan = _scan(
+        _torrent("a", folder, size),
+        _torrent("b", folder, size),
+        _proof(tmp_path),
+    )
+
+    assert scan.only_a_floor([("main", "a"), ("main", "b")])
+
+
 @pytest.mark.parametrize("folders", [("one", "one"), ("one", "two")])
 def test_a_small_file_beside_two_torrents_of_one_film_costs_no_figure(
     tmp_path: Path, folders: tuple[str, str]
