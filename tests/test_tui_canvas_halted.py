@@ -16,7 +16,15 @@ from qbit_ops.tui.state import TuiController
 from tests.canvas_library import HOST, screen, shell_on, wait
 from tests.integration._bencode import bencode
 from tests.support import FakeQbitClient
-from tests.test_tui_canvas_actions import _aim, _client, _files_client, _keys
+from tests.test_tui_canvas_actions import (
+    _aim,
+    _client,
+    _files_client,
+    _keys,
+    _labelled,
+    _opened,
+    _typed,
+)
 from tests.test_tui_canvas_trackers import client_of, shell_with
 
 pytestmark = pytest.mark.tui
@@ -176,6 +184,38 @@ def test_an_internal_error_met_while_a_change_is_sent_stops_it(
 
     assert _written(client) == []
     assert shell.stage.controller.state.connection.value == "halted"
+
+
+@pytest.mark.parametrize("met", ["before enter", "while the send reads"])
+@pytest.mark.parametrize("key", ["c", "t"])
+def test_no_new_category_or_tag_is_sent_once_it_stopped(
+    key: str, met: str
+) -> None:
+    client = _labelled()
+    shell = _opened(client, key, 2)
+    _typed(shell, "books")
+    client.calls.clear()
+    if met == "before enter":
+        _halt(shell.stage.controller)
+    else:
+        listing = client.torrents_info
+
+        def stopped(*args: Any, **kwargs: Any) -> Any:
+            _halt(shell.stage.controller)
+            return listing(*args, **kwargs)
+
+        client.torrents_info = stopped  # type: ignore[method-assign]
+
+    _keys(shell, "enter")
+
+    assert shell.stage.controller.state.connection.value == "halted"
+    assert client.created_categories == []
+    assert not {name for name, *_ in client.calls} & {
+        "torrents_create_category",
+        "torrents_set_category",
+        "torrents_add_tags",
+    }
+    assert _REFUSED in _said(shell)
 
 
 def _controller(client: FakeQbitClient) -> TuiController:
