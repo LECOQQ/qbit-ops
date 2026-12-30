@@ -1,0 +1,78 @@
+"""A WebUI on 127.0.0.1 that answers a page where it is told to."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import urlsplit
+
+from tests.support import make_torrent
+
+BODY_MARKER = "UNMISTAKABLE-BODY-OF-A-PROXY-PAGE"
+
+
+class FakeWebApi:
+    """A path in `broken`, or every path once `down`, answers 200 with a page,
+    as a proxy or a captive portal does."""
+
+    ANSWERS: dict[str, object] = {
+        "auth/login": "Ok.",
+        "app/version": "v5.0.0",
+        "app/webapiVersion": "2.11.0",
+        "transfer/info": {"dl_info_speed": 0, "up_info_speed": 0},
+        "sync/maindata": {
+            "rid": 1,
+            "full_update": True,
+            "torrents": {make_torrent()["hash"]: make_torrent()},
+        },
+        "torrents/info": [make_torrent()],
+        "torrents/trackers": [],
+        "torrents/categories": {},
+        "torrents/tags": [],
+    }
+
+    def __init__(self) -> None:
+        self.answers = dict(self.ANSWERS)
+        self.broken: set[str] = set()
+        self.down = False
+        self.asked: list[str] = []
+        web = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            def _answer(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = urlsplit(self.path).path.removeprefix("/api/v2/")
+                body = web.answers.get(path, "")
+                text = body if isinstance(body, str) else json.dumps(body)
+                if web.down or path in web.broken:
+                    text = f"<html>{BODY_MARKER}</html>"
+                web.asked.append(path)
+                data = text.encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+
+            do_GET = do_POST = do_HEAD = _answer
+
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.host = f"http://127.0.0.1:{self.server.server_port}"
+
+
+@contextmanager
+def fake_web_api() -> Iterator[FakeWebApi]:
+    web = FakeWebApi()
+    threading.Thread(target=web.server.serve_forever, daemon=True).start()
+    try:
+        yield web
+    finally:
+        web.server.shutdown()
+        web.server.server_close()
