@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Collection
+from itertools import combinations
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
 import qbittorrentapi
 
-from qbit_ops import __version__
+from qbit_ops import __version__, changes_store
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.shell import ALWAYS, Shell
 from qbit_ops.tui.canvas.windows.backup import RestoreWindow
+from qbit_ops.tui.canvas.windows.change import Rank, Ranked, by_rank
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.help import EVERYWHERE
 from qbit_ops.tui.canvas.windows.star import REPOSITORY
@@ -1839,3 +1842,436 @@ def test_the_panel_of_a_small_detail_is_framed_like_a_window(
 
     corner = next(c for c in reversed(frame.rows[4]) if c.glyph == "╭")
     assert corner.ink == frame.palette.border
+
+
+#: The keys of each window which sends a change, what it says of an instance
+#: about to receive it, and of one which did.
+_SENDS = {
+    "pause": (("a", "p"), "Pause 1 of 1", "Paused"),
+    "resume": (("a", "r"), "Resume 1 of 1", "Resumed"),
+    "reannounce": (("a", "n"), "Reannounce 1 of 1", "Asked"),
+    "category": (("a", "c", "down", "down"), "1 of 1 will change", "Moved"),
+    "tags": (("a", "t", "space"), "1 of 1 will change", "Tags added"),
+    "limits": (("a", "l", "right"), "1 of 1 will change", "Limits set"),
+    "delete": (("a", "d", "down"), "", "Deleted"),
+}
+#: What a torrent says of itself once sent each of these.
+_THEN = {
+    "torrents_pause": {"state": "stoppedUP"},
+    "torrents_resume": {"state": "stalledUP"},
+    "torrents_start": {"state": "stalledUP"},
+    "torrents_reannounce": {},
+    "torrents_set_category": {"category": "books"},
+    "torrents_add_tags": {"tags": "kept"},
+    "torrents_set_download_limit": {"dl_limit": 1024**2},
+    "torrents_set_upload_limit": {"up_limit": 1024**2},
+    "torrents_delete": {},
+}
+
+
+def _keeps(client: FakeQbitClient, method: str, refused: bool) -> None:
+    """What `client` is sent by `method` is so when it is read again."""
+    real = getattr(client, method)
+
+    def send(*args: Any, **kwargs: Any) -> None:
+        if refused:
+            raise RuntimeError("Forbidden")
+        real(*args, **kwargs)
+        if method == "torrents_delete":
+            client.torrents.clear()
+        for held in client.torrents:
+            held.update(_THEN[method])
+
+    setattr(client, method, send)
+
+
+#: One torrent of each instance, all of them selected.
+_ALL = ("2", "/", *"example-1", "enter", "ctrl+a")
+
+
+def _through(both: _Together, *steps: tuple[str, ...]) -> None:
+    """Each step of keys pressed in a small window, and what it asks read."""
+    for keys in steps:
+        for key in keys:
+            both.shell.press_key(key)
+            screen(both.shell, 80, 24)
+            wait(both.shell, 0.2)
+        for _ in range(5):
+            screen(both.shell, 80, 24)
+            wait(both.shell, 0.5)
+
+
+def _boxes(
+    count: int, refusing: Collection[int], state: str = "stalledUP"
+) -> _Together:
+    """One torrent on each of `count` instances, those of `refusing` taking
+    no change."""
+    both = _Together(
+        **{
+            f"box-{n}": library_client(
+                torrents=[torrent(1, state=state, category="films")],
+                categories={
+                    name: {"name": name, "savePath": f"/data/{name}"}
+                    for name in ("books", "films")
+                },
+                tags=["kept"],
+            )
+            for n in range(count)
+        }
+    )
+    for n, client in enumerate(both.clients.values()):
+        for method in _THEN:
+            _keeps(client, method, n in refusing)
+    return both
+
+
+def _sent_in_part(kind: str, count: int, failing: int | None) -> _Together:
+    """One torrent on each of `count` instances, `kind` asked of all of them
+    in a small window, and sent unless none is to refuse."""
+    state = "stoppedUP" if kind == "resume" else "stalledUP"
+    refusing = () if failing is None else (failing,)
+    both = _boxes(count, refusing, state)
+    sends = [("enter",)] if failing is not None else []
+    _through(both, (*_ALL, *_SENDS[kind][0]), *sends)
+    return both
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["middle", "last"])
+@pytest.mark.parametrize("count", [6, 10])
+@pytest.mark.parametrize("kind", _SENDS)
+def test_who_is_to_receive_stays_read_after_a_send_in_part(
+    kind: str, count: int, last: bool
+) -> None:
+    failing = count - 1 if last else count // 2
+
+    both = _sent_in_part(kind, count, failing)
+
+    said = screen(both.shell, 80, 24)
+    assert _whole(both.shell, 80, 24)
+    _, receives, did = _SENDS[kind]
+    lines = [f"On box-{failing}: Failed"]
+    if kind == "delete":
+        # Who receives is named by the card above the choices.
+        assert re.search(rf"On box-{failing} +1 torrent,", said)
+    else:
+        lines.append(f"On box-{failing}: {receives}")
+    at = [said.index(line) for line in lines]
+    # What failed, then who receives, then what was done, where it is left.
+    done = said.find(f": {did}")
+    assert at == sorted(at) and (done < 0 or done > at[-1])
+
+
+@pytest.mark.parametrize(
+    ("kind", "count"), [("pause", 20), ("limits", 12), ("category", 10)]
+)
+def test_more_instances_than_a_small_window_holds_are_added_up(
+    kind: str, count: int
+) -> None:
+    both = _sent_in_part(kind, count, None)
+
+    said = screen(both.shell, 80, 24)
+
+    listed = said.count(f": {_SENDS[kind][1]}")
+    assert _whole(both.shell, 80, 24)
+    assert 0 < listed < count
+    assert f"{count} torrents on {count} instances in all." in said
+    assert "… and" in said
+
+
+#: The ranks of which something is always said.
+_COUNTING = (
+    Rank.STANDS,
+    Rank.UNRECORDED,
+    Rank.RECEIVES,
+    Rank.UNREAD,
+    Rank.MOVES,
+    Rank.SWITCHES,
+    Rank.KEPT,
+)
+
+
+def _stand_in(rank: Rank, count: int) -> str:
+    """The line which says `rank` of `count` instances in one."""
+    instances = f"{count} instance{'s' * (count != 1)}"
+    # Every other instance only may move its files.
+    move = "may move" if count > 1 else "move"
+    return {
+        Rank.STANDS: f"Failed on {instances}.",
+        Rank.UNRECORDED: f"Not recorded on {instances}.",
+        Rank.RECEIVES: f"{2 * count} torrents on {instances} in all.",
+        Rank.UNREAD: f"{instances} could not be read, nothing changes there.",
+        Rank.MOVES: f"Files {move} on {instances}.",
+        Rank.SWITCHES: f"Torrents switch to manual on {instances}.",
+        Rank.KEPT: f"Files kept on {instances}.",
+    }[rank]
+
+
+@pytest.mark.parametrize("told", [False, True], ids=["asked", "told"])
+@pytest.mark.parametrize("count", range(1, 21))
+def test_no_rank_which_counts_leaves_a_cut_confirmation(
+    count: int, told: bool
+) -> None:
+    width, ink, rest = 48, (1, 1, 1), (2, 2, 2)
+    every = (*_COUNTING, Rank.BESIDES, Rank.DONE, Rank.NOTHING)
+    lines = {
+        rank: [
+            Ranked(
+                rank,
+                f"On box-{n}: {rank.name}",
+                ink,
+                f"box-{n}",
+                count=2,
+                may=n % 2 == 1,
+            )
+            for n in range(count)
+        ]
+        for rank in every
+    }
+    for size in range(1, len(_COUNTING) + 1):
+        for ranks in combinations(_COUNTING, size):
+            asked = (*ranks, Rank.BESIDES, Rank.DONE, Rank.NOTHING)
+            notes = [line for rank in asked for line in lines[rank]]
+            for room in range(4, 21):
+                said = by_rank(notes, width, 4, room, rest, told=told)
+
+                rows = [text for text, _ in said]
+                assert len(rows) <= room
+                if len(rows) == len(notes):
+                    continue
+                # A row each is what saying every rank takes.
+                for rank in ranks[:room]:
+                    shown = [
+                        rows.index(line.text)
+                        for line in lines[rank]
+                        if line.text in rows
+                    ]
+                    if len(shown) == count:
+                        continue
+                    stand = _stand_in(rank, count)
+                    (at,) = [
+                        number
+                        for number, row in enumerate(rows)
+                        if row.startswith(stand[:24])
+                    ]
+                    assert all(at < line for line in shown)
+                    if room >= 2 * len(ranks):
+                        assert stand in " ".join(rows)
+
+
+@pytest.mark.parametrize("told", [False, True], ids=["asked", "told"])
+def test_a_cut_confirmation_of_one_instance_keeps_a_line_of_each_rank(
+    told: bool,
+) -> None:
+    ink, rest = (1, 1, 1), (2, 2, 2)
+    for size in range(1, len(_COUNTING) + 1):
+        for ranks in combinations(_COUNTING, size):
+            asked = (*ranks, Rank.DONE, Rank.NOTHING)
+            # One line stands at most, as of one instance.
+            notes = [
+                Ranked(rank, f"{rank.name} {n}", ink)
+                for rank in asked
+                for n in range(1 if rank is Rank.STANDS else 9)
+            ]
+            for room in range(len(ranks) + 1, 21):
+                said = by_rank(notes, 48, 4, room, rest, told=told)
+
+                rows = [text for text, _ in said]
+                assert len(rows) <= room
+                assert all(f"{rank.name} 0" in rows for rank in ranks)
+
+
+def _categorised_on(count: int, unsure: bool) -> _Together:
+    """One torrent in automatic management on each of `count` instances,
+    the category which moves it chosen for all of them."""
+    both = _Together(
+        **{
+            f"box-{n}": library_client(
+                torrents=[
+                    torrent(1, category="films", auto_tmm=True, save_path="/a")
+                ],
+                categories={
+                    name: {"name": name, "savePath": f"/data/{name}"}
+                    for name in ("books", "films")
+                },
+            )
+            for n in range(count)
+        }
+    )
+    for client in both.clients.values():
+        client.preferences.update(
+            save_path="/data", torrent_changed_tmm_enabled=True
+        )
+        if unsure:
+            client.app_preferences = _cut_off
+    return both
+
+
+def _cut_off(*args: Any, **kwargs: Any) -> NoReturn:
+    raise qbittorrentapi.APIConnectionError("cut")
+
+
+def _full_disk(*args: Any, **kwargs: Any) -> NoReturn:
+    raise OSError("No space left on device")
+
+
+def _to_delete(
+    count: int, refusing: Collection[int], apart: Collection[int] = ()
+) -> _Together:
+    """One torrent to delete on each of `count` instances, its files not
+    proven unused. Those of `apart` are named apart, those of `refusing`
+    take no change."""
+    on_disk = {"state": "stalledUP", "save_path": "/data"}
+    both = _Together(
+        **{
+            f"box-{n}": library_client(
+                torrents=[
+                    torrent(
+                        number,
+                        content_path=f"/data/example-{number}.iso",
+                        **on_disk,
+                    ),
+                    torrent(2, content_path="/data", **on_disk),
+                ]
+            )
+            for n in range(count)
+            for number in (12 if n in apart else 1,)
+        }
+    )
+    for n, client in enumerate(both.clients.values()):
+        client.torrents_files = _cut_off
+        for method in _THEN:
+            _keeps(client, method, n in refusing)
+    return both
+
+
+#: "Delete Torrents and Files" chosen, sent, and chosen again.
+_FILES = ("down", "down")
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["kept", "lost"])
+def test_a_small_delete_sent_in_part_can_still_be_confirmed(
+    broken: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if broken:
+        # No journal is kept: one more thing to count.
+        monkeypatch.setattr(changes_store, "write_private_text", _full_disk)
+    both = _to_delete(5, refusing=(0, 2), apart=(3, 4))
+    # Those named "example-12" alone stay on screen: the two refusing not.
+    _through(both, (*_ALL, "/", "2", "enter"))
+    both.clients["box-1"].torrents_info = _cut_off
+
+    _through(both, ("a", "d", *_FILES), ("enter",), _FILES)
+
+    said = screen(both.shell, 80, 24)
+    assert _whole(both.shell, 80, 24)
+    assert "enter Confirm" in said
+    assert "Failed on 2 instances." in said
+    assert "2 of them not shown here." in said
+    assert "1 instance could not be read" in said
+    assert "Files kept on 2 instances." in said
+    assert ("Not recorded on 4 instances." in said) is broken
+
+
+def test_a_small_delete_no_journal_kept_can_still_be_confirmed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(changes_store, "write_private_text", _full_disk)
+    both = _to_delete(3, refusing=(0,))
+
+    _through(both, (*_ALL, "a", "d", *_FILES), ("enter",), _FILES)
+
+    said = screen(both.shell, 80, 24)
+    assert _whole(both.shell, 80, 24)
+    assert "enter Confirm" in said
+    assert "Failed on 1 instance." in said
+    assert "Not recorded on 3 instances." in said
+    assert "On box-0: Files kept" in said
+
+
+def test_a_category_no_journal_kept_says_on_how_many_instances(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(changes_store, "write_private_text", _full_disk)
+    both = _categorised_on(6, unsure=False)
+    for n, client in enumerate(both.clients.values()):
+        for method in _THEN:
+            _keeps(client, method, n < 3)
+
+    _through(both, (*_ALL, "a", "c", "down", "down"), ("enter",))
+
+    said = screen(both.shell, 80, 24)
+    assert _whole(both.shell, 80, 24)
+    assert "enter Set" in said
+    assert said.count(": Failed to set the category") == 3
+    assert "Files move on 3 instances." in said
+    frame = both.shell.draw(80, 24)
+    ((row, line),) = [
+        (row, line)
+        for row, line in enumerate(frame.text().split("\n"))
+        if "Not recorded on 6 instances." in line
+    ]
+    ink = frame.rows[row][line.index("Not recorded")].ink
+    assert ink == both.shell.stage.palette.error
+
+
+@pytest.mark.parametrize("kind", ["category", "delete"])
+def test_a_cut_confirmation_counts_the_failed_and_the_unread(
+    kind: str,
+) -> None:
+    both = _boxes(10, refusing=range(4))
+    _through(both, _ALL)
+    for n in (7, 8, 9):
+        both.clients[f"box-{n}"].torrents_info = _cut_off
+
+    _through(both, _SENDS[kind][0], ("enter",))
+
+    said = screen(both.shell, 80, 24)
+    assert _whole(both.shell, 80, 24)
+    assert "Failed on 4 instances." in said
+    assert "3 instances could not be read" in said
+
+
+@pytest.mark.parametrize("room", [-3, 0, 1])
+def test_a_confirmation_with_no_row_left_for_its_notes_says_one(
+    room: int,
+) -> None:
+    ink = (0, 0, 0)
+    notes = [
+        Ranked(rank, f"On box-{n}: {rank.name}", ink, f"box-{n}")
+        for rank in _COUNTING
+        for n in range(4)
+    ]
+
+    rows = by_rank(notes, 48, 6, room, ink, told=True)
+
+    assert [text for text, _ in rows] == ["Failed on 4 instances."]
+
+
+@pytest.mark.parametrize("unsure", [False, True], ids=["moves", "may move"])
+@pytest.mark.parametrize(
+    ("count", "size"), [(6, (80, 24)), (10, (80, 24)), (20, (120, 36))]
+)
+def test_a_category_says_how_many_instances_move_files_when_it_cannot_say_each(
+    count: int, size: tuple[int, int], unsure: bool
+) -> None:
+    both = _categorised_on(count, unsure)
+    keys = ("2", "/", *"example-1", "enter", "ctrl+a", "a", "c", "down")
+    for key in (*keys, "down"):
+        both.shell.press_key(key)
+        screen(both.shell, *size)
+        wait(both.shell, 0.2)
+    for _ in range(5):
+        screen(both.shell, *size)
+        wait(both.shell, 0.5)
+
+    said = screen(both.shell, *size)
+
+    assert _whole(both.shell, *size)
+    move = "may move" if unsure else "move"
+    summary = said.index(f"Files {move} on {count} instances.")
+    detail = said.find(f": Files {move} for")
+    assert detail == -1 or summary < detail
+    assert f"{count} torrents on {count} instances in all." in said or (
+        said.count(": 1 of 1 will change.") == count
+    )
+    assert "enter Set" in said

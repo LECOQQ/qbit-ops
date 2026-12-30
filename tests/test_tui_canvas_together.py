@@ -1094,7 +1094,7 @@ def _colour(both: _Together, said: str) -> object:
 
 
 @pytest.mark.parametrize("size", [(80, 24), (144, 44)])
-def test_a_pause_sent_in_part_says_what_went_before_the_preview(
+def test_a_pause_sent_in_part_says_who_receives_before_what_went(
     size: tuple[int, int],
 ) -> None:
     both = _Together(
@@ -1121,10 +1121,13 @@ def test_a_pause_sent_in_part_says_what_went_before_the_preview(
 
     said = both.shell.draw(*size).text()
 
-    assert "On box-3: Failed" in said
+    receives = said.index("On box-3: Pause 1 of 1")
+    assert said.index("On box-3: Failed") < receives < said.index(": Paused")
     assert said.count(": Paused") == 9
-    preview = said.find(": Nothing to pause.")
-    assert preview == -1 or said.rindex(": Paused") < preview
+    nothing = said.find(": Nothing to pause.")
+    assert nothing < 0 or said.rindex(": Paused") < nothing
+    # Those with nothing to receive are the first a short window counts.
+    assert (said.count(": Nothing to pause.") == 9) == (size[1] >= 34)
 
 
 def test_a_pause_one_instance_refuses_is_not_sent_again_to_the_other() -> None:

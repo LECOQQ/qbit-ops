@@ -12,9 +12,15 @@ from qbit_core.shared.parsers import (
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import whole_rate
 from qbit_ops.tui.canvas.frame import Frame
-from qbit_ops.tui.canvas.sheet import Field, Note
+from qbit_ops.tui.canvas.sheet import Field
 from qbit_ops.tui.canvas.stage import Stage
-from qbit_ops.tui.canvas.windows.change import ChangeSheet, Target, done
+from qbit_ops.tui.canvas.windows.change import (
+    ChangeSheet,
+    Rank,
+    Ranked,
+    Target,
+    done,
+)
 from qbit_ops.tui.state import ActionOutcome, TorrentRequest
 
 _MIB = 1024**2
@@ -144,11 +150,12 @@ class LimitsWindow(ChangeSheet):
             ),
         )
 
-    def remarks(self) -> Sequence[Note]:
+    def remarks(self) -> Sequence[Ranked]:
         said = list(super().remarks())
         if self._up.unfinished or self._down.unfinished:
             hint = "Write its unit too: 750KB or 3MiB."
-            said.append((hint, self.stage.palette.warning))
+            warning = self.stage.palette.warning
+            said.append(Ranked(Rank.STANDS, hint, warning))
         return said
 
     def paste(self, text: str) -> None:

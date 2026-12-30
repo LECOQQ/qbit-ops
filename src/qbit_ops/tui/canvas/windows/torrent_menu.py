@@ -13,18 +13,20 @@ from qbit_core.shared.torrent_states import (
 )
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.chrome import Hint
-from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.stage import MOVING, Stage
-from qbit_ops.tui.canvas.window import Window, capped, fitting
+from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.canvas.windows.change import (
+    Rank,
+    Ranked,
     Target,
+    by_rank,
     change_of,
     done,
-    inked,
     left_out,
+    ranked,
     shares,
     troubles,
 )
@@ -133,40 +135,44 @@ class ConfirmWindow(Window):
             return MOVING
         return super().pace()
 
-    def lines(self) -> Sequence[tuple[str, Colour]]:
+    def lines(self) -> Sequence[Ranked]:
         """What stands in the way and what came of a send, then what would
-        change and what would not."""
+        change and what would not, each after its rank."""
         palette, change = self.stage.palette, self.change
         said = troubles(change, palette, self.width - 10)
         shown = change.shown
         for start, torrents, plans, lost in shares(self.target, shown):
             if lost:
-                said.extend(inked([lost], palette, self.width - 10))
+                said.extend(ranked([lost], palette, self.width - 10))
             for plan in plans:
                 if plan.changes:
                     changed = {one.hash for one in plan.changes}
                     size = sum(t.size for t in torrents if t.hash in changed)
+                    will = (
+                        f"{start}{self.verb} {counted(len(plan.changes))} of "
+                        f"{counted(len(torrents))}, {format_bytes(size)}."
+                    )
+                    count = len(plan.changes)
                     said.append(
-                        (
-                            f"{start}{self.verb} "
-                            f"{counted(len(plan.changes))} of "
-                            f"{counted(len(torrents))}, {format_bytes(size)}.",
-                            palette.text,
-                        )
+                        Ranked(Rank.RECEIVES, will, palette.text, start, count)
                     )
                 else:
                     nothing = f"{start}Nothing to {self.action}."
-                    said.append((nothing, palette.text))
+                    said.append(
+                        Ranked(Rank.NOTHING, nothing, palette.text, start)
+                    )
                 said.extend(
-                    (f"{start}{line}", palette.soft) for line in left_out(plan)
+                    Ranked(Rank.NOTHING, f"{start}{line}", palette.soft, start)
+                    for line in left_out(plan)
                 )
         if shown is None and change.reading:
-            said.append(("Reading the library…", palette.soft))
+            reading = "Reading the library…"
+            said.append(Ranked(Rank.STANDS, reading, palette.soft))
         if self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
-            said.append((hidden, palette.warning))
+            said.append(Ranked(Rank.STANDS, hidden, palette.warning))
         if change.sending:
-            said.append(("Sending…", palette.soft))
+            said.append(Ranked(Rank.STANDS, "Sending…", palette.soft))
         return said
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
@@ -176,18 +182,19 @@ class ConfirmWindow(Window):
         y = self.title(frame, x, y, width, clipped(question, width - 6))
         y += 1
         notes = self.lines()
-        lines = [
-            (line, ink)
-            for text, ink in notes
-            for line in capped(text, width - 10, 4)
-        ]
         # The title and a blank line above, another one below.
         room = frame.height - narrow.KEPT_LINES - (y - top) - 1
-        if narrow.short(frame.height) and len(lines) > room:
-            # What stands in the way and the view warning come first.
-            first = (frame.palette.error, frame.palette.warning)
-            notes = sorted(notes, key=lambda note: note[1] not in first)
-            lines = fitting(notes, width - 10, 4, room, frame.palette.soft)
+        if not narrow.short(frame.height):
+            # All of it: no note takes more than four rows.
+            room = 4 * len(notes)
+        lines = by_rank(
+            notes,
+            width - 10,
+            4,
+            room,
+            frame.palette.soft,
+            told=bool(self.change.report),
+        )
         for line, ink in lines:
             frame.write(x + 5, y, line, ink)
             y += 1
