@@ -26,6 +26,7 @@ from qbit_core.features.undo import (
     VALUE_KINDS,
     ChangeRecord,
     RecordedTorrent,
+    UndoPlan,
     ValueChange,
     describe_change,
     foretold_notes,
@@ -55,6 +56,7 @@ __all__ = [
     "foretold",
     "foretold_too_large",
     "instance_key",
+    "mark_if_back",
     "mark_undone",
     "read_journal",
     "record_and_apply",
@@ -341,6 +343,21 @@ def mark_undone(
         record = replace(record, kept=(*record.kept, _SOME_LEFT))
     undone_at = _utc(time.time_ns())
     _close_entry(replace(entry, record=record, undone_at=undone_at), warn)
+
+
+def mark_if_back(
+    entry: JournalEntry, plan: UndoPlan, warn: Callable[[str], None]
+) -> bool:
+    """Mark `entry` undone when `plan`, just read, finds nothing to put
+    back: after an undo sent and never answered, it would be offered for
+    ever. Not a change which did not finish: it may still be carried out,
+    and what it left behind is said in its notes."""
+    # Nothing was read back of an entry which kept no torrent.
+    finished = entry.state in ("applied", "partial")
+    if not (finished and plan.scanned and not plan.changes):
+        return False
+    mark_undone(entry, warn, some_left=bool(plan.left or plan.gone))
+    return True
 
 
 def reread(entry: JournalEntry) -> JournalEntry:

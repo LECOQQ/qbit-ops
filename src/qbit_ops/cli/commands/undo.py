@@ -20,6 +20,7 @@ from qbit_ops.changes_store import (
     JournalEntry,
     address_key,
     instance_key,
+    mark_if_back,
     mark_undone,
     read_journal,
     refusal,
@@ -429,6 +430,7 @@ def undo_command(
             printed = True
             _print_untouched(plan)
 
+    marked = False
     applied = run_mutation(
         operation=MutationOperation.UNDO,
         dry_run=dry_run,
@@ -452,6 +454,8 @@ def undo_command(
             rendering.print_warning,
             some_left=bool(plan.left or plan.gone),
         )
+    elif not dry_run:
+        marked = mark_if_back(entry, plan, rendering.print_warning)
 
     if output_format == OutputFormat.json:
         fleet.emit_json(
@@ -474,8 +478,8 @@ def undo_command(
         _details(applied)
         _print_restores(entry, plan, applied=applied, verbose=verbose)
 
-    # Without an ID, the same entry answers every time.
-    if change_id is None and not plan.changes:
+    # Without an ID, an entry which is not marked answers every time.
+    if change_id is None and not plan.changes and not marked:
         rendering.print_warning(
             f"{NOTHING_IN_LATEST} `{_undo_command('--list')}`."
         )
