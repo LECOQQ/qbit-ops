@@ -454,6 +454,32 @@ def test_unread_settings_leave_the_move_uncertain(failing: bool) -> None:
     assert _doubts(moves) == [(_MOVES, MoveDoubt.SETTINGS_UNREAD)]
 
 
+@pytest.mark.parametrize(
+    ("own", "preferences", "failing", "to"),
+    [
+        ("/media/tv", {}, False, " to /media/tv"),
+        ("/media/tv", _PREFERENCES, True, " to /media/tv"),
+        ("", {"save_path": "/data"}, False, ""),
+        # A folder under the default one: the settings decide it.
+        ("shows", {"save_path": "/data"}, False, ""),
+    ],
+    ids=["own", "own-refused", "none", "relative"],
+)
+def test_unread_settings_name_only_the_folder_no_setting_changes(
+    own: str, preferences: dict[str, Any], failing: bool, to: str
+) -> None:
+    client = _client(
+        categories={"tv": {"name": "tv", "savePath": own}},
+        preferences=preferences,
+    )
+    if failing:
+        client.transfer_settings_error = RuntimeError("refused")
+
+    assert describe_category_moves(_moves(client)) == (
+        f"Files may move{to}: qBittorrent's settings could not be read.",
+    )
+
+
 def test_another_action_judges_no_move() -> None:
     client = _client()
 
@@ -556,8 +582,8 @@ def test_a_warning_is_short_and_agrees_with_its_number(
             (_torrent(_MOVES), _torrent(_MANUAL, auto_tmm=False)),
             {},
             (
-                "Files of 1 torrent may move: qBittorrent's settings could "
-                "not be read.",
+                "Files of 1 torrent may move to /media/tv: qBittorrent's "
+                "settings could not be read.",
             ),
         ),
     ],

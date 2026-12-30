@@ -1569,10 +1569,10 @@ the destination is not counted.
   reported, or a destination that cannot be worked out. qBittorrent 4.6
   ignores a parent category's folder, so a second destination is shown when
   the two rules differ.
-- ❔ When the settings cannot be read, the preview names no folder. Only a
-  category's own absolute save path is still known, listed in
-  `move_destinations`, and a torrent counts as already there only for that
-  folder.
+- ❔ When the settings cannot be read, the preview names a folder only if the
+  category has its own absolute save path. It is then the only destination
+  known, listed in `move_destinations`, and a torrent counts as already
+  there only for that folder.
 - 🔒 If qBittorrent is set to switch torrents to manual management when a
   category changes, the preview says they switch. From qBittorrent 5.1 their
   files stay. Older versions move them as they switch, so those not

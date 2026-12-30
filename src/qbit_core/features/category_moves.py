@@ -83,7 +83,8 @@ class CategoryMoves:
     `switched_to_manual` torrents leave automatic management. Whether their
     files move first depends on the version: those not proven in place are
     in `may_move` too. `changed` counts every torrent the change modifies,
-    moving or not.
+    moving or not. `own_folder`, set with unread settings only, is the
+    category's own absolute folder, which no setting changes.
     """
 
     destinations: tuple[str, ...] = field(default=(), repr=False)
@@ -91,6 +92,7 @@ class CategoryMoves:
     may_move: tuple[UncertainMove, ...] = ()
     switched_to_manual: tuple[str, ...] = ()
     changed: int = 0
+    own_folder: str | None = field(default=None, repr=False)
 
 
 def judge_category_moves(
@@ -117,6 +119,10 @@ def judge_category_moves(
     found = _destinations(category, categories, preferences)
     destinations = tuple(path for path in found if path is not None)
     unproven = len(destinations) < len(found)
+    own = None
+    if not isinstance(switches, bool) and category and categories is not None:
+        # With no default folder, only an absolute path of its own is left.
+        own = _folder(category, categories, None, nested=False)
 
     moving: list[str] = []
     may_move: list[UncertainMove] = []
@@ -139,6 +145,7 @@ def judge_category_moves(
         may_move=tuple(may_move),
         switched_to_manual=tuple(switched),
         changed=len(torrents),
+        own_folder=own,
     )
 
 
@@ -291,7 +298,7 @@ def describe_category_moves(moves: CategoryMoves) -> tuple[str, ...]:
         lines.append(f"{files} move to {where}.")
     doubts = Counter(move.reason for move in moves.may_move)
     lines.extend(
-        _may_move(reason, doubts[reason], moves.changed, where)
+        _may_move(reason, doubts[reason], moves)
         for reason in _DOUBT_TEXT
         if doubts[reason]
     )
@@ -335,12 +342,15 @@ def _files(count: int, changed: int) -> str:
     return f"Files of {count} {'torrent' if count == 1 else 'torrents'}"
 
 
-def _may_move(reason: MoveDoubt, count: int, changed: int, where: str) -> str:
+def _may_move(reason: MoveDoubt, count: int, moves: CategoryMoves) -> str:
     text = _DOUBT_TEXT[reason]
     if not isinstance(text, str):
         text = text[0 if count == 1 else 1]
-    files = _files(count, changed)
     if reason is MoveDoubt.SETTINGS_UNREAD:
-        return f"{files} may move: {text}."
-    to = "" if reason is MoveDoubt.UNKNOWN_DESTINATION else f" to {where}"
-    return f"{files} may move{to}: {text}."
+        folder = moves.own_folder
+    elif reason is MoveDoubt.UNKNOWN_DESTINATION:
+        folder = None
+    else:
+        folder = _where(moves)
+    to = "" if folder is None else f" to {folder}"
+    return f"{_files(count, moves.changed)} may move{to}: {text}."
