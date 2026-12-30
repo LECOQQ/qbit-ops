@@ -57,7 +57,8 @@ fails, the error says what was removed and what is unconfirmed (in `json`:
 torrents again before you retry.
 
 **Symlinks and two mount points of one folder are not detected.** Hardlinks are
-read only by `qbit-ops tui --canvas`, the preview of the next interface
+read only by [`--not-hardlinked`](#-with---not-hardlinked) and by
+`qbit-ops tui --canvas`, the preview of the next interface
 ([where the files are](#-where-the-files-are)). Once a torrent is removed,
 qbit-ops can no longer delete the files it kept.
 
@@ -76,6 +77,44 @@ The preview and `--sort freed` count what `--with-data` would delete:
 - A trash setting in qBittorrent frees nothing until you empty it.
 - `--format json` carries the same figures in bytes: `freed_bytes` is `null`
   when unknown.
+
+## 🪢 With `--not-hardlinked`
+
+[`--not-hardlinked`](../FILTERS.md#hardlinks) keeps the torrents with no
+hardlink outside your torrents. With `--with-data`, the space freed then counts
+the links:
+
+- `held by hardlinks` under `Not freed:` is a file that a link outside the
+  selection keeps.
+- A file that several selected torrents link is counted once, on a
+  `Shared between them: …` line of its own.
+- The line saying that hardlinks are not detected goes away, unless the links
+  cannot prove the figure.
+- `--format json` adds `hardlinked_bytes` when it is not zero.
+
+After your answer, the library and the links are read once more. A torrent that
+is now hardlinked, or can no longer be read, leaves the selection and is named.
+The links of the torrents whose files are deleted are then read a last time,
+just before the request is sent. If the torrents, what is kept or what is freed
+changed, nothing is sent: the new preview is shown and asked about. With
+`--yes`, `--format json` or several instances, the command stops with exit code
+`1` instead.
+
+Where the preview could not prove the figure, and said that hardlinks are not
+detected, that last reading has nothing to compare. The reading before it still
+takes out a torrent found hardlinked, but a link made after that one does not
+stop the delete.
+
+Across several instances, the links are read before the first one receives
+anything, and the last reading happens before each request. The next instance
+counts on what an earlier one has deleted, and only once qBittorrent took the
+request: after a refusal, a stop or a request left unanswered, it sends nothing
+if its figure depended on it. It may also stop after a successful delete, when
+a file the earlier one removed has another link which stays. Run the command
+again to see what is left.
+
+A torrent still downloading changes what is freed from one reading to the next:
+add `--completed` to a run with nobody to answer.
 
 ## 📂 Where the files are
 

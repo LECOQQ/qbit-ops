@@ -207,6 +207,7 @@ Files that a torrent you keep also uses stay on disk, and the preview says
 which, and how much space it expects to free. The selected torrent itself
 still goes. Symlinks and a folder mounted twice go unseen too:
 [check those first](https://lecoqq.github.io/qbit-ops/recipes/free-space/#-check-two-things-first).
+`--not-hardlinked` leaves out the torrents with a hardlink elsewhere.
 
 ### 🌱 Ask the swarm
 

@@ -118,6 +118,12 @@ that is one request per torrent: narrow with a category or a state first.
 | `--private` | | that are private (qBittorrent 5.0+) |
 | `--public` | | that are public (qBittorrent 5.0+) |
 
+### Files
+
+| Filter | Example | Keeps torrents |
+| --- | --- | --- |
+| `--not-hardlinked` | | with no [hardlink](#hardlinks) outside your torrents; reads the files where the command runs |
+
 ## 📏 Units
 
 | Kind | Write | Refused |
@@ -147,7 +153,7 @@ that is one request per torrent: narrow with a category or a state first.
 | `torrents search` | refuses `--tracker`, `--exclude-tracker`, `--tracker-health`, `--unregistered`, `--seeds-min` and `--seeds-max` |
 | `trackers list` | no `--exclude-tracker` or `--no-tracker`; `--tracker` takes one value |
 | `trackers status` | as `trackers list`, and no `--tracker-health` |
-| `trackers add-if-present`, `remove`, `replace`, `replace-passkey` | no tracker filter: `--tracker` or `--source` names the tracker you change |
+| `trackers add-if-present`, `remove`, `replace`, `replace-passkey` | no tracker filter and no `--not-hardlinked`: `--tracker` or `--source` names the tracker you change |
 
 One hash, a list, everything or a search by name:
 [Lists and search](reference/lists-and-search.md).
@@ -181,3 +187,30 @@ One hash, a list, everything or a search by name:
 - It judges the torrent: one dead tracker out of three gives `warning`.
 - A torrent with no tracker has no verdict, not even `unknown`.
 - `qbit-ops explain torrent --hash HASH` shows the evidence.
+
+### Hardlinks
+
+```bash
+qbit-ops torrents list --not-hardlinked --inactive-for 90d
+```
+
+- qbit-ops reads names, sizes and link counts
+  ([where the files are](reference/deleting-and-space.md#-where-the-files-are))
+  and judges each torrent against the whole library: a link between two torrents
+  is not outside.
+- A file under a tenth of the torrent's largest one, a subtitle or a sample,
+  does not count.
+- A torrent with only some of its files linked does not match, and neither does
+  one that cannot be read. The command says on standard error how many could not
+  be read, and when the reading stopped at its 30 seconds.
+- When no file is found on this machine, it stops with exit code `4` and names
+  `QBIT_PATH_MAP`.
+- Across several instances, as on the Space page, the files of all of them are
+  read together, each with its own path map: a torrent of one instance holding a
+  link is inside for the others. An instance that does not answer is named and
+  its files are not read.
+- `--instance NAME` judges that instance alone, and a command without
+  `--instance` judges the default one alone: a link held by a torrent of another
+  instance is then outside.
+- With `delete --with-data`, the
+  [space freed counts the links](reference/deleting-and-space.md#-with---not-hardlinked).
