@@ -649,14 +649,15 @@ class CanvasApp(SafeTraceApp):
             done(result, error)
 
     def _halt(self, controller: TuiController, defect: Exception) -> None:
-        # The words of a defect are Python's own: they are logged, not shown.
+        # The words of a defect may carry an address or a key: they are
+        # logged, its type alone is shown.
         text = sanitize_tracker_text(failure_text(defect))
         self.log.error(f"{type(defect).__name__}: {text}")
         controller.mark_halted(
             AppError(
                 category=ErrorCategory.INTERNAL,
                 code="internal_error",
-                message="Restart qbit-ops.",
+                message=f"{type(defect).__name__}. Restart qbit-ops.",
             )
         )
 
