@@ -42,7 +42,8 @@ _NAME_RULE = (
 )
 _FIELDS = ("HOST", "USER", "PASSWORD", "API_KEY")
 _INSTANCE_VARIABLE = re.compile(
-    r"QBIT_(?:[A-Z0-9_]+_)?(?:HOST|USER|PASSWORD|API_KEY|PASSWORD_COMMAND)"
+    r"QBIT_(?:[A-Z0-9_]+_)?"
+    r"(?:HOST|USER|PASSWORD|API_KEY|PASSWORD_COMMAND|PATH_MAP)"
 )
 
 
@@ -63,6 +64,7 @@ class InstanceVariables:
     password: str
     api_key: str
     password_command: str
+    path_map: str
 
     @property
     def connection(self) -> tuple[str, str, str, str]:
@@ -71,11 +73,17 @@ class InstanceVariables:
 
     @property
     def every(self) -> tuple[str, str, str, str, str]:
+        """Those that make the connection."""
         return (*self.connection, self.password_command)
+
+    @property
+    def settings(self) -> tuple[str, str, str, str, str, str]:
+        """Every variable of the instance, renamed and removed with it."""
+        return (*self.every, self.path_map)
 
 
 _UNPREFIXED = InstanceVariables(
-    *CONNECTION_VARIABLES, PASSWORD_COMMAND_VARIABLE
+    *CONNECTION_VARIABLES, PASSWORD_COMMAND_VARIABLE, "QBIT_PATH_MAP"
 )
 
 
@@ -83,7 +91,7 @@ def _prefixed(name: str) -> InstanceVariables:
     return InstanceVariables(
         *(
             f"QBIT_{_env_token(name)}_{field}"
-            for field in (*_FIELDS, "PASSWORD_COMMAND")
+            for field in (*_FIELDS, "PASSWORD_COMMAND", "PATH_MAP")
         )
     )
 

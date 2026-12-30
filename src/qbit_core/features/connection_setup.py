@@ -49,6 +49,7 @@ __all__ = [
     "detect_masking_sources",
     "read_env_file_to_replace",
     "render_env_file",
+    "render_env_line",
     "try_connection",
     "write_connection_env_file",
 ]
@@ -158,10 +159,14 @@ def render_env_file(config: QbitConfig) -> str:
         values[USER_VARIABLE] = config.username
         values[PASSWORD_VARIABLE] = config.password
     lines = [
-        f"{variable}={_encode_value(value)}"
-        for variable, value in values.items()
+        render_env_line(variable, value) for variable, value in values.items()
     ]
     return "\n".join(lines) + "\n"
+
+
+def render_env_line(variable: str, value: str) -> str:
+    """One env-file line, without its end."""
+    return f"{variable}={_encode_value(value)}"
 
 
 def _encode_value(value: str) -> str:
