@@ -171,6 +171,7 @@ class NotHardlinked:
             or held is None
             or report.freed_bytes is None
             or scan.only_a_floor(removed)
+            or report.disproved_by(freed - freed_earlier)
         ):
             return report, False
         freed -= freed_earlier

@@ -690,6 +690,108 @@ def test_a_figure_no_longer_provable_sends_nothing(
     assert result.exit_code == (ExitCode.ERROR if options else ExitCode.SUCCESS)
 
 
+def _named_alike(downloads: Path) -> list[dict[str, Any]]:
+    """Two folders whose names differ only by case: the listing counts them
+    once, and both go."""
+    for name in ("Rel", "rel"):
+        _write(downloads / name / "film.mkv")
+    return [_torrent(name, downloads / name) for name in ("Rel", "rel")]
+
+
+def _nested(downloads: Path) -> list[dict[str, Any]]:
+    """A folder, and one inside it reported through a second path."""
+    folder = downloads / "pack"
+    _write(folder / "sub/inner.mkv")
+    (folder / "own.mkv").write_bytes(b"x" * (SIZE + 200))
+    alias = downloads.parent / "alias"
+    alias.symlink_to(downloads)
+    return [
+        _torrent("around", folder, size=SIZE + 200, completed=SIZE + 200),
+        _torrent("inside", alias / "pack/sub"),
+    ]
+
+
+def _a_film_each(downloads: Path) -> list[dict[str, Any]]:
+    """Two films of one size in one folder, with a note which is both's."""
+    folder = downloads / "show"
+    for name in ("a.mkv", "b.mkv"):
+        _write(folder / name)
+    (folder / "both.nfo").write_bytes(b"x")
+    return [
+        _torrent(
+            name,
+            folder,
+            save_path=str(downloads),
+            size=SIZE + 1,
+            completed=SIZE + 1,
+        )
+        for name in ("a", "b")
+    ]
+
+
+def _and_a_linked_one(
+    root: Path, torrents: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Without a hardlink, a disk proves nothing."""
+    linked = _write(root / "downloads/linked.mkv")
+    _link(linked, root / "library/linked.mkv")
+    return [*torrents, _torrent("linked", linked)]
+
+
+@pytest.mark.parametrize(
+    ("layout", "listed"),
+    [(_named_alike, SIZE), (_nested, 2 * SIZE + 200), (_a_film_each, SIZE + 1)],
+    ids=["alike but for case", "one inside another", "a film each"],
+)
+def test_a_figure_the_files_do_not_bear_out_keeps_its_warning(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    layout: Callable[[Path], list[dict[str, Any]]],
+    listed: int,
+) -> None:
+    torrents = _and_a_linked_one(tmp_path, layout(tmp_path / "downloads"))
+    configure_qbit_backend(client=FakeQbitClient(torrents=torrents))
+
+    document = _preview(runner)
+    table = runner.invoke(
+        app, ["torrents", "delete", "--not-hardlinked", "--with-data"]
+    )
+
+    assert document["freed_bytes"] == listed
+    assert "Hardlinks are not detected" in table.stdout
+
+
+def test_a_figure_the_disk_now_exceeds_sends_nothing(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    downloads = tmp_path / "downloads"
+    _write(downloads / "Rel/film/film.mkv")
+    (downloads / "rel").symlink_to(downloads / "Rel")
+    torrents = _and_a_linked_one(
+        tmp_path,
+        [_torrent(name, downloads / name / "film") for name in ("Rel", "rel")],
+    )
+    client = FakeQbitClient(torrents=torrents)
+    configure_qbit_backend(client=client)
+
+    def _apart() -> None:
+        (downloads / "rel").unlink()
+        _write(downloads / "rel/film/film.mkv")
+
+    _change_before_the_send(monkeypatch, _apart)
+
+    result = _delete(runner, "--yes")
+
+    # The listed figure does not move: twice as much would now go.
+    assert _sent(client) == []
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "Hardlinks are not detected" in result.stdout
+
+
 # Every command which takes the filters, with what it needs to run.
 _TAKING_THE_FILTER: dict[str, list[str]] = {
     "peers": [],
