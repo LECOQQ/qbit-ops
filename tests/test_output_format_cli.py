@@ -489,13 +489,26 @@ def test_output_example_guard_lets_the_permitted_lines_through() -> None:
     assert _leftover_output_examples(sorted(_PERMITTED_OUTPUT_LINES)) == []
 
 
+@pytest.mark.parametrize(
+    ("page", "heading"),
+    [
+        (COMMANDS_DOC, "## Format Support Matrix"),
+        (
+            COMMANDS_DOC.parent / "fr" / "commandes.md",
+            "## Formats pris en charge",
+        ),
+    ],
+    ids=["en", "fr"],
+)
 @pytest.mark.parametrize("command_id", sorted(FORMAT_SUPPORT))
-def test_docs_format_matrix_lists_every_command(command_id: str) -> None:
-    """Ensure docs/COMMANDS.md's support matrix covers every command in
+def test_docs_format_matrix_lists_every_command(
+    command_id: str, page: Path, heading: str
+) -> None:
+    """Ensure each Commands page's support matrix covers every command in
     `FORMAT_SUPPORT`, so the implementation and the documented matrix
     cannot silently diverge."""
-    matrix_text = COMMANDS_DOC.read_text(encoding="utf-8")
-    matrix_section = matrix_text.split("## Format Support Matrix", 1)[1]
+    matrix_text = page.read_text(encoding="utf-8")
+    matrix_section = matrix_text.split(heading, 1)[1]
     matrix_section = matrix_section.split("## Machine-Readable", 1)[0]
 
     # Every underscore separates a command-tree level (`torrents_pause` ->

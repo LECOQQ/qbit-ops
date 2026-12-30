@@ -40,7 +40,7 @@ def _parse_command_tree(doc_text: str) -> set[str]:
     than matched as a substring: a leaf's own name can collide with
     another group's (`list`, `export`...), so only the full path,
     rebuilt the way the tree nests it, is unambiguous."""
-    block = doc_text.split("## \U0001f5c2️ Overview", 1)[1]
+    block = doc_text.split("## \U0001f5c2", 1)[1]  # in either language
     block = block.split("```text", 1)[1].split("```", 1)[0]
     lines = [line for line in block.splitlines() if line.strip()]
     stack: list[str] = []
@@ -192,12 +192,17 @@ def test_exit_code_table_covers_exactly_forty_three_commands() -> None:
     assert len(EXIT_CODE_TABLE) == 43
 
 
-def test_docs_command_tree_lists_every_registered_command() -> None:
+@pytest.mark.parametrize(
+    "page",
+    [COMMANDS_DOC, COMMANDS_DOC.parent / "fr" / "commandes.md"],
+    ids=["en", "fr"],
+)
+def test_docs_command_tree_lists_every_registered_command(page: Path) -> None:
     """`docs/COMMANDS.md`'s Overview tree named every command by hand;
     `torrents throttle` was missing from it while still registered
     here. Comparing the two catches that class of drift instead of
     relying on someone re-reading the tree by eye."""
-    documented = _parse_command_tree(COMMANDS_DOC.read_text(encoding="utf-8"))
+    documented = _parse_command_tree(page.read_text(encoding="utf-8"))
     assert documented == set(EXIT_CODE_TABLE)
 
 

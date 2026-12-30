@@ -1,14 +1,16 @@
-"""Keep the Filters page and `torrents list --help` naming the same filters."""
+"""Keep the Filters pages and `torrents list --help` naming the same filters."""
 
 import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import typer
 
 from qbit_ops.cli.app import app
 
-FILTERS_DOC = Path(__file__).resolve().parents[1] / "docs" / "FILTERS.md"
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+FILTERS_PAGES = ["FILTERS.md", "fr/filtres.md"]
 
 # The options of `torrents list` that choose no torrent.
 NOT_FILTERS = {
@@ -28,15 +30,17 @@ def _list_filters() -> set[str]:
     return names - NOT_FILTERS
 
 
-def _documented_filters() -> set[str]:
+def _documented_filters(name: str) -> set[str]:
     """Return the option opening each table row of the page."""
-    page = FILTERS_DOC.read_text(encoding="utf-8")
+    page = (DOCS / name).read_text(encoding="utf-8")
     return set(re.findall(r"^\| `(--[a-z-]+)", page, re.MULTILINE))
 
 
-def test_every_list_filter_is_on_the_filters_page() -> None:
-    assert _list_filters() - _documented_filters() == set()
+@pytest.mark.parametrize("name", FILTERS_PAGES)
+def test_every_list_filter_is_on_the_filters_page(name: str) -> None:
+    assert _list_filters() - _documented_filters(name) == set()
 
 
-def test_every_filter_on_the_page_is_a_list_filter() -> None:
-    assert _documented_filters() - _list_filters() == set()
+@pytest.mark.parametrize("name", FILTERS_PAGES)
+def test_every_filter_on_the_page_is_a_list_filter(name: str) -> None:
+    assert _documented_filters(name) - _list_filters() == set()

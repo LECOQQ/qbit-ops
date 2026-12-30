@@ -31,6 +31,8 @@ PAGES = sorted(
         "ERRORS_AND_EXIT_CODES.md",
     )
     for page in DOCS.glob(pattern)
+    # The MCP page installs a server and configures a client: no command.
+    if page.name != "mcp.md"
 )
 
 
