@@ -18,8 +18,6 @@ qbit-ops undo 3f9c1a2b            # aperçu d'un changement par son identifiant
 
 Un changement reste un simple aperçu tant que vous n'ajoutez pas
 `--no-dry-run`, et un changement plus risqué demande alors votre confirmation.
-`undo` annule la plupart des changements, mais pas tous : le tableau ci-dessous
-dit lesquels.
 
 Tout changement appliqué par la CLI, la TUI ou le serveur MCP est noté. Ceux
 faits avec un autre client ne le sont pas, une réannonce non plus.
@@ -53,10 +51,11 @@ dit.
 - Un changement qui n'est pas allé au bout (interrompu, ou resté sans réponse
   de qBittorrent) n'a peut-être pas été fait. `undo` vous prévient avant de
   l'annuler.
-- Une annulation qui a échoué en route peut être relancée pour aller au bout.
-- Changer l'adresse ou l'utilisateur de l'instance masque ses changements
-  antérieurs.
-- Voir [ses codes de sortie](../erreurs-et-codes-de-sortie.md#-les-autres-commandes).
+- Quand une annulation échoue en route, relancez-la pour la terminer. Un
+  changement ne s'annule qu'une fois.
+- Après un changement de l'adresse de l'instance, `user@` compris, `undo`
+  refuse ses changements antérieurs.
+- [Codes de sortie](../erreurs-et-codes-de-sortie.md#-les-autres-commandes).
 
 ## 🗂️ Le journal des changements
 
