@@ -37,8 +37,9 @@ nav = [
     { "Connect an agent" = "recipes/connect-an-agent.md" },
   ] },
   { "Commands" = [
+    { "Filters" = "FILTERS.md" },
     { "Overview" = "COMMANDS.md" },
-    { "Selecting torrents" = "reference/selecting-torrents.md" },
+    { "Lists and search" = "reference/lists-and-search.md" },
   ] },
   { "More" = [
     { "MCP server" = "MCP.md" },
@@ -64,8 +65,9 @@ nav = [
       { "Brancher un agent" = "fr/recettes/brancher-un-agent.md" },
     ] },
     { "Commandes, en anglais" = [
+      { "Filters" = "FILTERS.md" },
       { "Overview" = "COMMANDS.md" },
-      { "Selecting torrents" = "reference/selecting-torrents.md" },
+      { "Lists and search" = "reference/lists-and-search.md" },
     ] },
     { "Plus, en anglais" = [
       { "MCP server" = "MCP.md" },
