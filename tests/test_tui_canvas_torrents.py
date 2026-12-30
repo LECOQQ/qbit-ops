@@ -919,6 +919,30 @@ def test_the_filters_say_bounds_that_cross_as_they_are_typed() -> None:
     assert "Impossible" not in screen(shell)
 
 
+@pytest.mark.parametrize(
+    ("line", "kept"),
+    [(3, [1, 2, 3, 4]), (4, [5, 6, 7, 8, 9, 10, 11])],
+    ids=["state", "except-state"],
+)
+def test_the_stopped_are_told_from_the_others(
+    line: int, kept: list[int]
+) -> None:
+    states = (
+        "stoppedUP stoppedDL pausedUP pausedDL uploading stalledUP "
+        "stalledDL downloading error checkingUP queuedUP"
+    ).split()
+    torrents = [torrent(n, state=each) for n, each in enumerate(states, 1)]
+    shell = shell_on(library_client(torrents=torrents))
+    shell.press_key("2")
+
+    for key in ("f", "tab", *["down"] * line):
+        shell.press_key(key)
+    _type(shell, "stopped")
+    shell.press_key("enter")
+
+    assert sorted(_listed(shell)) == kept
+
+
 def test_a_tracker_filter_keeps_nothing_until_the_trackers_are_read() -> None:
     shell, _ = _sorted_out()
 
