@@ -129,11 +129,13 @@ def without_links(
         if any(state in _LINKED for state in states):
             return replace(report, freed_bytes=None), False
         return report, False
+    whole = freed >= report.freed_bytes
     # Files beside the torrents may leave no figure to claim, not even the
-    # listed one, which counts once what they may hold one each.
-    if scan.only_a_floor(gone):
+    # listed one, which counts once what they may hold one each. A listed
+    # minimum which the links leave whole stays true.
+    if not (whole and report.freed_is_minimum) and scan.only_a_floor(gone):
         return replace(report, freed_bytes=None), False
-    if freed >= report.freed_bytes:
+    if whole:
         return report, False
     # An unknown torrent has a figure too, a floor which may well be 0.
     if LinkState.UNKNOWN in states:
