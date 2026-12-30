@@ -570,6 +570,39 @@ def test_the_list_sorts_by_the_space_a_delete_would_free(
     assert _listed(shell) == [2, 3, 4, 6, 1, 5]
 
 
+def _last_cells(shell: Shell) -> tuple[str, dict[int, str]]:
+    """The titles of a small list, and the last cell of each of its six
+    lines."""
+    lines = screen(shell, 80, 24).split("\n")
+    said = {}
+    for line in lines[5:11]:
+        number = re.search(r"example-(\d+)\.iso", line)
+        assert number
+        said[int(number[1])] = re.split(r" {2,}", line.rstrip())[-1]
+    return lines[4], said
+
+
+def test_a_small_list_sorted_by_space_freed_says_what_each_would_free(
+    holding: FakeQbitClient,
+) -> None:
+    shell = _by_space_freed(holding)
+
+    _, unread = _last_cells(shell)
+    _read_estimate(shell)
+    titles, said = _last_cells(shell)
+
+    assert set(unread.values()) == {"not read"}
+    assert titles.endswith("Frees ↓")
+    assert said == {
+        1: "4.9 KiB",
+        6: "≥ 2.0 KiB",
+        2: "shared",
+        3: "shared",
+        4: "0 B",
+        5: "unknown",
+    }
+
+
 @pytest.mark.parametrize(
     ("held", "of", "written"),
     [

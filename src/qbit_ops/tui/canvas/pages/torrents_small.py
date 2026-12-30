@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime
 
+from qbit_core.features.shared_files import FreedEstimate
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import narrow
@@ -39,6 +40,7 @@ _TITLES = {
     "added_on": "Added",
     "seeding_time": "Seeding",
     "wasted": "Wasted",
+    "freed": "Frees",
     "ratio": "Ratio",
     "seeds": "Seeds",
     "category": "Category",
@@ -125,7 +127,18 @@ def _draw_state(
     frame.write(start, y, word, faint if quiet else palette.soft)
 
 
-def _measure(torrent: TorrentSnapshot, order: str, owner: str) -> str:
+def _measure(
+    torrent: TorrentSnapshot,
+    order: str,
+    owner: str,
+    estimate: FreedEstimate | None,
+) -> str:
+    if order == "freed":
+        # The words of the wide list, in the room of a column.
+        if estimate is None:
+            return "not read"
+        if torrent.hash.lower() in estimate.shared:
+            return "shared"
     if order == "ratio":
         return f"{torrent.ratio:.2f}"
     if order == "seeds":
@@ -135,7 +148,8 @@ def _measure(torrent: TorrentSnapshot, order: str, owner: str) -> str:
         return spelled(torrent.category) or "none"
     if order == "instance":
         return owner
-    return hidden_measure(torrent, order, datetime.now().astimezone())
+    now = datetime.now().astimezone()
+    return hidden_measure(torrent, order, now, estimate)
 
 
 def _draw_flow(
@@ -146,15 +160,19 @@ def _draw_flow(
     torrent: TorrentSnapshot,
     order: str,
     owner: str,
+    estimate: FreedEstimate | None,
     here: bool,
 ) -> None:
     palette = frame.palette
     faint = palette.soft if here else palette.faint
     # A speed has its own figure here: the flow.
     if order and order not in ("down", "up"):
-        said = clipped(_measure(torrent, order, owner), end - start)
+        said = _measure(torrent, order, owner, estimate)
+        # The least a figure can be may take a column of the gap.
+        least = said.startswith("≥ ")
+        said = clipped(said, end - start + least)
         numeric = order not in ("category", "instance")
-        if numeric and said[:1].isdigit():
+        if numeric and said.removeprefix("≥ ")[:1].isdigit():
             figure(frame, end, y, said, palette.soft, unit_ink=faint)
         else:
             frame.write_right(end, y, said, faint)
@@ -180,8 +198,10 @@ def draw_cells(
     here: bool,
     order: str,
     owner: str,
+    estimate: FreedEstimate | None,
 ) -> None:
-    """What one line says beside the name, in the columns that fit."""
+    """What one line says beside the name, in the columns that fit.
+    `estimate`: what was read of the space its instance would free."""
     palette = frame.palette
     faint = palette.soft if here else palette.faint
     cells = columns.cells
@@ -194,7 +214,16 @@ def draw_cells(
         _draw_state(frame, y, *cells["state"], torrent, state, here)
     if "flow" in cells:
         borrowed = _borrowed(order, columns)
-        _draw_flow(frame, y, *cells["flow"], torrent, borrowed, owner, here)
+        _draw_flow(
+            frame,
+            y,
+            *cells["flow"],
+            torrent,
+            borrowed,
+            owner,
+            estimate,
+            here,
+        )
     if "ratio" in cells:
         ink = palette.soft if state.mood is not Mood.QUIET else faint
         frame.write_right(cells["ratio"][1], y, f"{torrent.ratio:.2f}", ink)
