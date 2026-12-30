@@ -68,10 +68,10 @@ _LEFT_OUT = {
     "not_found": "gone from the library",
     "already_set": "already in it",
     "already_cleared": "already without one",
-    "already_tagged": "already tagged",
-    "not_tagged": "without these tags",
     "already_at_limit": "already at these limits",
 }
+#: Left out of a plan of Tags: the count of what will change says enough.
+_UNSAID = frozenset({"already_tagged", "not_tagged"})
 
 
 @dataclass(frozen=True)
@@ -155,7 +155,8 @@ def left_out(plan: BulkTorrentActionPlan) -> list[str]:
     """One line per reason some torrents are not part of `plan`."""
     reasons: dict[str, int] = {}
     for skip in plan.skipped:
-        reasons[skip.reason] = reasons.get(skip.reason, 0) + 1
+        if skip.reason not in _UNSAID:
+            reasons[skip.reason] = reasons.get(skip.reason, 0) + 1
     return [
         f"{counted(count)} {_LEFT_OUT.get(why, why.replace('_', ' '))}."
         for why, count in reasons.items()
@@ -810,26 +811,8 @@ def shares(target: Target, shown: Preview | None) -> Iterable[
         yield f"On {spelled(name)}: ", torrents[name], plans, lost
 
 
-#: What the torrents do in a plan counted beside another.
-_GIVEN = {"tag_add": "get tags", "tag_remove": "lose tags"}
-
-
-def _will_change(
-    start: str, plans: Sequence[BulkTorrentActionPlan], of: int
-) -> list[str]:
-    """How many of `of` torrents `plans` change: one line when each changes
-    the same ones, else one line each, saying what it does."""
-    changed = [
-        (plan.action, frozenset(change.hash for change in plan.changes))
-        for plan in plans
-        if plan.changes
-    ]
-    same = len({hashes for _, hashes in changed}) == 1
-    return [
-        f"{start}{counted(len(hashes))} of {counted(of)} "
-        f"will {'change' if same else _GIVEN[action]}."
-        for action, hashes in (changed[:1] if same else changed)
-    ]
+#: The plans of Tags: counted together, with no line for what they leave out.
+_TAGGING = frozenset({"tag_add", "tag_remove"})
 
 
 class ChangeSheet(SheetWindow):
@@ -935,27 +918,27 @@ class ChangeSheet(SheetWindow):
         for start, torrents, plans, lost in shares(self.target, shown):
             if lost:
                 said.extend(inked([lost], palette, self.note_width))
-            # Of several instances, the two plans of Tags are counted
-            # together.
-            for group in [plans] if start else [[plan] for plan in plans]:
-                if several:
+            # A torrent either plan of Tags changes counts once.
+            changed = {item.hash for plan in plans for item in plan.changes}
+            tagging = any(plan.action in _TAGGING for plan in plans)
+            if changed:
+                pending = True
+            # Of several instances, one which Tags leaves alone says so.
+            if several and (changed or (start and tagging)):
+                count = f"{counted(len(changed))} of {counted(len(torrents))}"
+                said.append((f"{start}{count} will change.", palette.text))
+            # What both plans of Tags say of a torrent is said once.
+            unchanged = dict.fromkeys(
+                line for plan in plans for line in left_out(plan)
+            )
+            said.extend((f"{start}{line}", palette.soft) for line in unchanged)
+            for plan in plans:
+                if plan.moves is not None:
+                    moves = describe_category_moves(plan.moves)
                     said.extend(
-                        (line, palette.text)
-                        for line in _will_change(start, group, len(torrents))
+                        (f"{start}{spelled(line)}", palette.warning)
+                        for line in moves
                     )
-                for plan in group:
-                    if plan.changes:
-                        pending = True
-                    said.extend(
-                        (f"{start}{line}", palette.soft)
-                        for line in left_out(plan)
-                    )
-                    if plan.moves is not None:
-                        moves = describe_category_moves(plan.moves)
-                        said.extend(
-                            (f"{start}{spelled(line)}", palette.warning)
-                            for line in moves
-                        )
         if shown is None and change.reading and several:
             said.append(("Reading the library…", palette.soft))
         first = troubles(change, palette, self.note_width)

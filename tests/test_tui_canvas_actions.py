@@ -589,6 +589,17 @@ def test_the_tags_switched_are_added_and_removed(
     ]
 
 
+@pytest.mark.parametrize("keys", [("space",), ("left",), ("right",)])
+def test_the_count_of_a_tag_some_carry_stays_once_it_is_switched(
+    keys: tuple[str, ...],
+) -> None:
+    shell = _opened(_labelled(), "t", 1, 2)
+
+    _keys(shell, *keys)
+
+    assert "on 1 of 2" in screen(shell)
+
+
 def test_the_tags_sent_are_named_once_the_list_has_moved_on() -> None:
     tags = [f"tag-{number:02}" for number in range(40)]
     client = library_client(
@@ -730,6 +741,25 @@ def test_several_torrents_are_counted(
     _keys(shell, change)
 
     assert "2 of 2 will change." in screen(shell)
+
+
+def test_a_torrent_tags_both_add_to_and_take_from_is_counted_once() -> None:
+    client = library_client(
+        torrents=[
+            torrent(1, state="uploading", tags="old"),
+            torrent(2, state="uploading", tags=""),
+        ],
+        tags=["new", "old"],
+    )
+    shell = _opened(client, "t", 1, 2)
+
+    # "new" on; "old", carried by one only, on then off.
+    _keys(shell, "space", "down", "space", "space")
+    said = screen(shell)
+
+    assert said.count("2 of 2 will change.") == 1
+    assert said.count("will change.") == 1
+    assert "tagged" not in said
 
 
 def test_one_torrent_the_page_hides_is_still_said_so() -> None:
