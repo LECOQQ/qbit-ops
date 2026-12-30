@@ -835,15 +835,22 @@ class CanvasApp(SafeTraceApp):
                 and self._freed_aim == hashes
             )
 
-        def read() -> tuple[object, Any]:
+        request = (hashes, usage, basis)
+
+        def read() -> tuple[object, object, Any, Exception | None]:
             # Both walk the whole listing: never on the interface thread.
-            rests_on = controller.freed_basis(hashes)
-            if kept is not None and rests_on == basis:
-                return rests_on, kept
-            return rests_on, controller.collect_freed(hashes, wanted)
+            # The answer names its request: the next one may have left.
+            try:
+                rests_on = controller.freed_basis(hashes)
+                if kept is not None and rests_on == basis:
+                    return request, rests_on, kept, None
+                freed = controller.collect_freed(hashes, wanted)
+            except Exception as error:
+                return request, None, None, error
+            return request, rests_on, freed, None
 
         if self._start("freed", read, controller):
-            self._freed_asked[controller] = (hashes, usage, basis)
+            self._freed_asked[controller] = request
 
     def _apply_freed(
         self,
@@ -851,17 +858,21 @@ class CanvasApp(SafeTraceApp):
         result: Any,
         error: Exception | None,
     ) -> None:
+        request, rests_on, freed, error = result or (None, None, None, error)
         asked = self._freed_asked.get(controller)
+        # A late answer leaves a newer request alone.
+        if asked is not request:
+            asked = None
         if error is not None:
             if asked is not None:
                 controller.apply_freed_failure(asked[0], error)
             return
-        rests_on, freed = result
-        if freed is None:
-            # Given up before it was read: asked again at once.
-            self._freed_asked.pop(controller, None)
-        elif asked is not None and asked[0] == freed[0]:
-            self._freed_asked[controller] = (asked[0], asked[1], rests_on)
+        if asked is not None:
+            if freed is None:
+                # Given up before it was read: asked again at once.
+                del self._freed_asked[controller]
+            else:
+                self._freed_asked[controller] = (asked[0], asked[1], rests_on)
         controller.apply_freed(freed)
 
     def _read_estimate(self) -> None:
