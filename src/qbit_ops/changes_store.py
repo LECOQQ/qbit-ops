@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from qbit_core.errors import InvalidInputError, QbitAuthenticationError
+from qbit_core.features.link_filter import NoFileFoundError
 from qbit_core.features.status import shown_host
 from qbit_core.features.torrents import LinksChangedError
 from qbit_core.features.undo import (
@@ -179,9 +180,8 @@ def record_and_apply(
     except BaseException as error:
         if entry is None:
             raise
-        if isinstance(error, LinksChangedError) or isinstance(
-            error.__context__, LinksChangedError
-        ):
+        stopped = (LinksChangedError, NoFileFoundError)
+        if isinstance(error, stopped) or isinstance(error.__context__, stopped):
             # Raised before anything was sent, or by what stops on that.
             _drop_entry(entry, warn)
             raise
