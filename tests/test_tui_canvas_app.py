@@ -87,6 +87,90 @@ async def test_the_library_shows_and_the_keys_answer() -> None:
     assert app.return_code == 0
 
 
+@pytest.mark.parametrize("asked", ["1", ""])
+async def test_it_opens_where_the_terminal_asks_for_no_colour(
+    monkeypatch: pytest.MonkeyPatch, asked: str
+) -> None:
+    monkeypatch.setenv("NO_COLOR", asked)
+    app = _app(library_client())
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "United States" in _screen(app))
+        for number in "23451":
+            await pilot.press(number)
+        # A larger terminal asks for lines the last image does not hold.
+        await pilot.resize_terminal(160, 45)
+        await pilot.press("q")
+    assert app.return_code == 0
+
+
+def _in_a_terminal(
+    asked: dict[str, str], home: Path, awaited: bytes
+) -> tuple[int, bytes]:
+    """Open the canvas in a pseudo-terminal, wait for `awaited` then quit."""
+    import fcntl
+    import select
+    import struct
+    import termios
+
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("QBIT_", "XDG_"))
+        and name not in ("COLUMNS", "LINES", "NO_COLOR", "COLORTERM")
+    }
+    environment |= {"HOME": str(home), "TERM": "xterm-256color", **asked}
+    ours, theirs = os.openpty()
+    fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("4H", 36, 120, 0, 0))
+    probe = subprocess.Popen(
+        [sys.executable, "-m", "tests.canvas_terminal_probe"],
+        cwd=Path(__file__).parents[1],
+        env=environment,
+        stdin=theirs,
+        stdout=theirs,
+        stderr=theirs,
+        start_new_session=True,
+    )
+    os.close(theirs)
+    shown, asked_to_leave = b"", False
+    deadline = time.monotonic() + 30
+    try:
+        # What is printed is read to the end, or the probe blocks on writing.
+        while time.monotonic() < deadline:
+            if not select.select([ours], [], [], 0.1)[0]:
+                if probe.poll() is not None:
+                    break
+                continue
+            try:
+                chunk = os.read(ours, 65536)
+            except OSError:  # Linux, once the other end is closed
+                break
+            if not chunk:
+                break
+            shown += chunk
+            if not asked_to_leave and awaited in shown:
+                asked_to_leave = True
+                os.write(ours, b"q")
+        return probe.wait(timeout=5), shown
+    finally:
+        probe.kill()
+        os.close(ours)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a pseudo-terminal")
+@pytest.mark.parametrize(
+    "asked",
+    [{"NO_COLOR": "1"}, {"TERM": "dumb"}],
+    ids=["no-colour", "dumb-terminal"],
+)
+def test_it_opens_in_a_terminal_that_asks_for_less(
+    tmp_path: Path, asked: dict[str, str]
+) -> None:
+    code, shown = _in_a_terminal(asked, tmp_path, b"United States")
+
+    assert b"United States" in shown, shown[-2000:]
+    assert code == 0, shown[-2000:]
+
+
 async def test_a_search_is_typed_and_pasted() -> None:
     app = _app(library_client())
     async with app.run_test(size=SIZE) as pilot:

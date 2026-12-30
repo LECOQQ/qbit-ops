@@ -91,7 +91,8 @@ class CanvasScreen(Widget, can_focus=True):
 
     def render_line(self, y: int) -> Strip:
         if self._frame is None or y >= self._frame.height:
-            return Strip.blank(self.size.width)
+            # Textual's `NO_COLOR` filter breaks on a segment with no style.
+            return Strip.blank(self.size.width, Style.null())
         strip = self._strips.get(y)
         if strip is None:
             strip = self._strips[y] = strip_of(self._frame.rows[y])
