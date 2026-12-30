@@ -28,6 +28,10 @@
           "path": "docs/INSTALL.md"
         },
         {
+          "type": "generic",
+          "path": "docs/fr/installer.md"
+        },
+        {
           "type": "json",
           "path": "server.json",
           "jsonpath": "$.version"
