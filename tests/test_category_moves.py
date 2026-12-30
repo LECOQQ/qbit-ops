@@ -12,6 +12,7 @@ from qbit_core.features.category_moves import (
     MoveDoubt,
     UncertainMove,
     describe_category_moves,
+    describe_category_moves_in_one,
 )
 from qbit_core.features.torrents import plan_bulk_torrent_action
 from qbit_ops.cli.app import app
@@ -84,7 +85,9 @@ def test_only_a_managed_torrent_that_is_elsewhere_moves() -> None:
 
     moves = _moves(client)
 
-    assert moves == CategoryMoves(destinations=("/media/tv",), moving=(_MOVES,))
+    assert moves == CategoryMoves(
+        destinations=("/media/tv",), moving=(_MOVES,), changed=3
+    )
 
 
 @pytest.mark.parametrize(
@@ -508,6 +511,11 @@ _BOOKS = ("/data/books",)
             CategoryMoves(may_move=_unsure(MoveDoubt.SETTINGS_UNREAD, 1)),
             "Files may move: qBittorrent's settings could not be read.",
         ),
+        (
+            CategoryMoves(_BOOKS, may_move=_unsure(MoveDoubt.VERSION, 1)),
+            "Files may move to /data/books: whether they move depends on "
+            "the qBittorrent version.",
+        ),
     ],
     ids=[
         "moves",
@@ -517,12 +525,75 @@ _BOOKS = ("/data/books",)
         "switches",
         "three-switch",
         "unread",
+        "version",
     ],
 )
 def test_a_warning_is_short_and_agrees_with_its_number(
     moves: CategoryMoves, line: str
 ) -> None:
     assert describe_category_moves(moves) == (line,)
+
+
+@pytest.mark.parametrize(
+    ("torrents", "preferences", "lines"),
+    [
+        ((_torrent(),), None, ("Files move to /media/tv.",)),
+        (
+            (_torrent(_MOVES), _torrent(_THERE, progress=0.5)),
+            None,
+            (
+                "Files of 1 torrent move to /media/tv.",
+                "Files of 1 torrent may move to /media/tv: the download is "
+                "not finished.",
+            ),
+        ),
+        (
+            (_torrent(_MOVES), _torrent(_MANUAL, auto_tmm=False)),
+            None,
+            ("Files of 1 torrent move to /media/tv.",),
+        ),
+        (
+            (_torrent(_MOVES), _torrent(_MANUAL, auto_tmm=False)),
+            {},
+            (
+                "Files of 1 torrent may move: qBittorrent's settings could "
+                "not be read.",
+            ),
+        ),
+    ],
+    ids=["alone", "one-sure-one-not", "one-of-two", "one-of-two-unread"],
+)
+def test_a_warning_drops_its_count_only_for_a_change_of_one_torrent(
+    torrents: tuple[dict[str, Any], ...],
+    preferences: dict[str, Any] | None,
+    lines: tuple[str, ...],
+) -> None:
+    moves = _moves(_client(*torrents, preferences=preferences))
+
+    assert describe_category_moves(moves) == lines
+
+
+@pytest.mark.parametrize(
+    ("torrents", "files"),
+    [
+        ((_torrent(),), "files"),
+        (
+            (_torrent(_MOVES), _torrent(_MANUAL, auto_tmm=False)),
+            "files of 1 torrent",
+        ),
+    ],
+    ids=["alone", "one-of-two"],
+)
+def test_the_one_line_form_counts_files_the_same_way(
+    torrents: tuple[dict[str, Any], ...], files: str
+) -> None:
+    settings = dict(_PREFERENCES, torrent_changed_tmm_enabled=False)
+    moves = _moves(_client(*torrents, preferences=settings))
+
+    assert describe_category_moves_in_one(moves) == (
+        "1 torrent switches to manual management; "
+        f"{files} may move to /media/tv."
+    )
 
 
 @pytest.mark.parametrize("count", [1, 3])
