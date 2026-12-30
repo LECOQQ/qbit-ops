@@ -2559,12 +2559,13 @@ def _tags_held(both: _Together) -> dict[str, str]:
     }
 
 
-def test_a_preview_of_tags_tells_an_addition_from_a_removal(
+def test_a_preview_of_tags_counts_each_torrent_of_an_instance_once(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     both, _ = _retagging(monkeypatch, tmp_path)
     home = both.clients["home"]
-    home.torrents = [torrent(1, tags="old"), torrent(2, tags="")]
+    # The one gets "new", the other loses "old": two torrents in two plans.
+    home.torrents = [torrent(1, tags="new, old"), torrent(2, tags="")]
     both.read()
     both.press("2", "ctrl+a", "a", "t")
     wait(both.shell, 0.5)
@@ -2573,11 +2574,30 @@ def test_a_preview_of_tags_tells_an_addition_from_a_removal(
 
     said = _read_through(both)
 
-    # The same torrents there: said once.
+    assert said.count("On home: 2 of 2 will change.") == 1
     assert said.count("On attic: 1 of 1 will change.") == 1
-    assert "On home: 2 of 2 will get tags." in said
-    assert "On home: 1 of 2 will lose tags." in said
-    assert "On home: 2 of 2 will change." not in said
+    assert "will get" not in said
+    assert "will lose" not in said
+    assert "tagged" not in said
+    assert "without" not in said
+
+
+def test_a_preview_of_tags_counts_nothing_where_tags_change_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both, _ = _retagging(monkeypatch, tmp_path)
+    both.clients["home"].torrents = [torrent(1, tags="new")]
+    both.clients["attic"].torrents = [torrent(1, tags="")]
+    both.read()
+    both.press("2", "ctrl+a", "a", "t")
+    wait(both.shell, 0.5)
+    both.press("space")
+
+    said = _read_through(both)
+
+    assert said.count("On home: 0 of 1 will change.") == 1
+    assert said.count("On attic: 1 of 1 will change.") == 1
+    assert "tagged" not in said
 
 
 def test_u_puts_back_every_plan_of_a_confirmation_last_sent_first(

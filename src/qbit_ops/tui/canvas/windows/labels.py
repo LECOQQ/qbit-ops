@@ -81,7 +81,8 @@ class _Tag(Field):
     ) -> None:
         palette, end = frame.palette, x + width
         ink = palette.text if here or self.on else palette.soft
-        note = self.count if self.on is None else ""
+        # The count of a tag some carried stays once it is switched.
+        note = self.count if self.initial is None else ""
         room = width - width_of(note) - 8
         label = clipped(spelled(self.name), room)
         frame.write(x, y, label, ink, bold=here)
