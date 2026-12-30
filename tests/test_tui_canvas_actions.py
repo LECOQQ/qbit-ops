@@ -2722,7 +2722,7 @@ def test_a_failure_of_any_length_leaves_its_window_whole(
 def test_notes_the_window_has_no_room_for_are_counted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = _filed(_LIBRARY, subcategories=9)
+    client = _filed(_FOLDERS["long"], subcategories=9)
 
     def fail(*args: object, **kwargs: object) -> None:
         raise ValueError("boom " + "字" * 2000)

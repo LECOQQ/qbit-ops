@@ -11,6 +11,7 @@ from typing import ClassVar, Protocol
 from qbit_core.features.category_moves import (
     CategoryMoves,
     describe_category_moves,
+    describe_category_moves_in_one,
 )
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
@@ -267,6 +268,8 @@ class Ranked:
     may: bool = False
     #: The cells it may take past the other notes.
     past: int = 0
+    #: Of a line ranked by its switch: it says files may move too.
+    files: bool = False
 
 
 #: What the line of an instance not read takes past the notes of a window of
@@ -327,6 +330,8 @@ def _summary(lines: Sequence[Ranked]) -> str | None:
         sure = {line.on for line in lines if not line.may}
         move = "move" if sure == names else "may move"
         return f"Files {move} on {instances}."
+    if rank is Rank.SWITCHES and any(line.files for line in lines):
+        return f"To manual on {instances}, files may move."
     said = _STANDS_FOR.get(rank)
     return said.format(instances) if said else None
 
@@ -359,7 +364,11 @@ def _groups(
     groups = {}
     for rank, members in found.items():
         full = sum(sizes[at] for at in members)
-        summary = _summary([notes[at] for at in members])
+        counted_in = [notes[at] for at in members]
+        if rank is Rank.MOVES:
+            # An instance which switches may move its files too.
+            counted_in += [note for note in notes if note.files]
+        summary = _summary(counted_in)
         held = sizes[members[0]]
         if summary is not None:
             # No more than the lines themselves take.
@@ -1219,8 +1228,24 @@ class ChangeSheet(SheetWindow):
 
 def _moving(moves: CategoryMoves, start: str, ink: Colour) -> list[Ranked]:
     """What a change of category says of the files of one instance: the
-    torrents which switch to manual, then what moves and what may."""
+    torrents which switch to manual, then what moves and what may. One line
+    in all of an instance among several."""
     switches = bool(moves.switched_to_manual)
+    if start:
+        line = describe_category_moves_in_one(moves)
+        if line is None:
+            return []
+        rank = Rank.SWITCHES if switches else Rank.MOVES
+        return [
+            Ranked(
+                rank,
+                f"{start}{spelled(line)}",
+                ink,
+                start,
+                may=not moves.moving,
+                files=switches and bool(moves.may_move),
+            )
+        ]
     sure = switches + bool(moves.moving)
     return [
         Ranked(

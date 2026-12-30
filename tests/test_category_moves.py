@@ -7,7 +7,12 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.errors import QbitAuthenticationError
-from qbit_core.features.category_moves import CategoryMoves, MoveDoubt
+from qbit_core.features.category_moves import (
+    CategoryMoves,
+    MoveDoubt,
+    UncertainMove,
+    describe_category_moves,
+)
 from qbit_core.features.torrents import plan_bulk_torrent_action
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
@@ -455,6 +460,84 @@ def test_another_action_judges_no_move() -> None:
 
     assert plan.moves is None
     assert [name for name, _, _ in client.calls] == ["torrents_info"]
+
+
+# --- What is said -----------------------------------------------------------
+
+
+def _unsure(reason: MoveDoubt, count: int) -> tuple[UncertainMove, ...]:
+    return tuple(UncertainMove(f"{n}" * 40, reason) for n in range(count))
+
+
+def _hashes(count: int) -> tuple[str, ...]:
+    return tuple(f"{n}" * 40 for n in range(count))
+
+
+_BOOKS = ("/data/books",)
+
+
+@pytest.mark.parametrize(
+    ("moves", "line"),
+    [
+        (
+            CategoryMoves(_BOOKS, moving=_hashes(1)),
+            "Files move to /data/books.",
+        ),
+        (
+            CategoryMoves(_BOOKS, moving=_hashes(3)),
+            "Files of 3 torrents move to /data/books.",
+        ),
+        (
+            CategoryMoves(_BOOKS, may_move=_unsure(MoveDoubt.UNFINISHED, 1)),
+            "Files may move to /data/books: the download is not finished.",
+        ),
+        (
+            CategoryMoves(_BOOKS, may_move=_unsure(MoveDoubt.UNFINISHED, 3)),
+            "Files of 3 torrents may move to /data/books: their downloads "
+            "are not finished.",
+        ),
+        (
+            CategoryMoves(switched_to_manual=_hashes(1)),
+            "1 torrent switches to manual management.",
+        ),
+        (
+            CategoryMoves(switched_to_manual=_hashes(3)),
+            "3 torrents switch to manual management.",
+        ),
+        (
+            CategoryMoves(may_move=_unsure(MoveDoubt.SETTINGS_UNREAD, 1)),
+            "Files may move: qBittorrent's settings could not be read.",
+        ),
+    ],
+    ids=[
+        "moves",
+        "three-move",
+        "unfinished",
+        "three-unfinished",
+        "switches",
+        "three-switch",
+        "unread",
+    ],
+)
+def test_a_warning_is_short_and_agrees_with_its_number(
+    moves: CategoryMoves, line: str
+) -> None:
+    assert describe_category_moves(moves) == (line,)
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_every_doubt_keeps_its_own_short_line(count: int) -> None:
+    lines = {}
+    for reason in MoveDoubt:
+        moves = CategoryMoves(_BOOKS, may_move=_unsure(reason, count))
+        (lines[reason],) = describe_category_moves(moves)
+
+    assert len(set(lines.values())) == len(MoveDoubt)
+    for reason, line in lines.items():
+        assert "may move" in line and "torrent(s)" not in line
+        assert len(line) <= 100
+        nowhere = (MoveDoubt.SETTINGS_UNREAD, MoveDoubt.UNKNOWN_DESTINATION)
+        assert ("/data/books" in line) is (reason not in nowhere)
 
 
 # --- CLI -------------------------------------------------------------------
