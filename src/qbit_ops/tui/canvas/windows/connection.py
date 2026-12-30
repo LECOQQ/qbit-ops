@@ -31,6 +31,7 @@ from qbit_ops.tui.canvas.sheet import (
     TextField,
 )
 from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.state import HALTED_REFUSAL, ConnectionState
 
 _METHODS = ("User and Password", "API Key")
 
@@ -237,6 +238,9 @@ class ConnectWindow(SheetWindow):
 
     def confirm(self) -> None:
         typed = self._typed()
+        if self._stopped:
+            self._say_stopped(typed)
+            return
         if self.action != "Connect" and self._last and self._last[1]:
             tried = self._last[1]
             self._save(typed, tried, replacing=self.action == "Replace")
@@ -253,16 +257,32 @@ class ConnectWindow(SheetWindow):
             said = "An earlier connection test is still running."
             self._outcome = ((said, self.stage.palette.warning),)
 
-    def _wanted(self) -> bool:
+    @property
+    def _stopped(self) -> bool:
+        """An internal error stopped the TUI: nothing more is tried, nor
+        saved."""
+        return self.stage.state.connection is ConnectionState.HALTED
+
+    def _say_stopped(self, typed: Typed) -> None:
+        self._last, self._offer = (typed, None), None
+        self._outcome = ((HALTED_REFUSAL, self.stage.palette.warning),)
+
+    def _left_behind(self) -> bool:
         if self._left or self.stage.leaving():
-            return False
-        return self.stage.window is self
+            return True
+        return self.stage.window is not self
+
+    def _wanted(self) -> bool:
+        return not (self._stopped or self._left_behind())
 
     def _take(
         self, typed: Typed, tried: Tried | None, error: Exception | None
     ) -> None:
         self._testing = False
-        if not self._wanted():
+        if self._left_behind():
+            return
+        if self._stopped:
+            self._say_stopped(typed)
             return
         palette = self.stage.palette
         self._last = (typed, tried)

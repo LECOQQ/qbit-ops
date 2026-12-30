@@ -23,7 +23,12 @@ from textual.pilot import Pilot
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
-from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
+from qbit_core.errors import (
+    AppError,
+    ErrorCategory,
+    QbitAuthenticationError,
+    QbitConnectionError,
+)
 from qbit_ops import app_services, config, connecting
 from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app as cli_app
@@ -727,6 +732,80 @@ def test_an_existing_file_is_replaced_only_on_a_second_word(
 
     assert said
     assert PASSWORD in target.read_text()
+
+
+def _stopped_by_a_defect(shell: Shell) -> None:
+    shell.stage.controller.mark_halted(
+        AppError(
+            category=ErrorCategory.INTERNAL,
+            code="internal_error",
+            message="Restart qbit-ops.",
+        )
+    )
+
+
+def _said_on(shell: Shell) -> str:
+    """What the screen says, a wrapped line read as one."""
+    lines = screen(shell, 160, 40).splitlines()
+    return " ".join(" ".join(line.strip(" │╭╮╰╯") for line in lines).split())
+
+
+_STOPPED = "The TUI stopped after an internal error."
+
+
+@pytest.mark.parametrize("offered", ["Save Anyway", "Replace"])
+def test_an_offer_made_before_an_internal_error_saves_nothing(
+    target: Path, server: _FakeQbit, offered: str
+) -> None:
+    address = _address(server)
+    if offered == "Replace":
+        target.parent.mkdir(parents=True)
+        target.write_text("# mine\n")
+    else:
+        address = f"http://127.0.0.1:{_closed_port()}"
+    shell, said = _welcome()
+    _fill(shell, address, PASSWORD)
+    shell.press_key("enter")
+    assert _window(shell).action == offered
+    _stopped_by_a_defect(shell)
+
+    shell.press_key("enter")
+
+    assert not said
+    assert not target.exists() or target.read_text() == "# mine\n"
+    assert _STOPPED in _said_on(shell)
+
+
+@pytest.mark.parametrize(
+    "met", ["before enter", "at the first request", "once signed in"]
+)
+def test_no_connection_is_tried_nor_saved_after_an_internal_error(
+    target: Path,
+    server: _FakeQbit,
+    monkeypatch: pytest.MonkeyPatch,
+    met: str,
+) -> None:
+    shell, said = _welcome()
+    _fill(shell, _address(server), PASSWORD)
+    answered = server._answer_to
+
+    def stopped(request: Any, body: bytes, cookie: str | None) -> Any:
+        if met == "at the first request" or request[1].endswith("/version"):
+            _stopped_by_a_defect(shell)
+        return answered(request, body, cookie)
+
+    monkeypatch.setattr(server, "_answer_to", stopped)
+    if met == "before enter":
+        _stopped_by_a_defect(shell)
+
+    shell.press_key("enter")
+
+    assert not said and not target.exists()
+    assert _STOPPED in _said_on(shell)
+    if met == "before enter":
+        assert not server.requests
+    if met == "at the first request":
+        assert not [one for one in server.requests if one[0] == "POST"]
 
 
 @pytest.mark.parametrize("address", ["seedbox:8080", "127.0.0.1", "ftp://host"])
