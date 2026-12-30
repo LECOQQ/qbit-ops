@@ -46,6 +46,7 @@ nav = [
     { "Deleting and space" = "reference/deleting-and-space.md" },
     { "Categories, tags and limits" = "reference/categories-tags-limits.md" },
     { "Adding and importing" = "reference/adding-and-importing.md" },
+    { "Backup and restore" = "reference/backup-and-restore.md" },
   ] },
   { "More" = [
     { "MCP server" = "MCP.md" },
@@ -80,6 +81,7 @@ nav = [
       { "Deleting and space" = "reference/deleting-and-space.md" },
       { "Categories, tags and limits" = "reference/categories-tags-limits.md" },
       { "Adding and importing" = "reference/adding-and-importing.md" },
+      { "Backup and restore" = "reference/backup-and-restore.md" },
     ] },
     { "Plus, en anglais" = [
       { "MCP server" = "MCP.md" },

@@ -79,7 +79,7 @@ qbit-ops backup restore old.json
 Do not skip this step: the files in `BT_backup` do not hold the trackers.
 
 The same command adds your
-[RSS auto-download rules](../COMMANDS.md#rss-auto-download-rules): those
+[RSS auto-download rules](../reference/backup-and-restore.md#-restore): those
 whose name is free, without overwriting any. Your feeds do not come back:
 add them again in qBittorrent.
 
