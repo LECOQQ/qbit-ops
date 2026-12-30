@@ -352,18 +352,25 @@ def test_a_count_short_of_an_unknown_says_so(tmp_path: Path) -> None:
     assert _figure(shell, "Deleting frees") == "unknown"
 
 
-def test_episodes_of_one_folder_are_given_no_figure(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("sizes", "said"),
+    (((1, 1, 1), "unknown"), ((1, 2), "+ ≥ 2.0 GiB")),
+    ids=["listed as exact", "listed as a minimum"],
+)
+def test_episodes_of_one_folder_are_given_no_figure_past_the_listed_one(
+    sizes: tuple[int, ...], said: str, tmp_path: Path
+) -> None:
     """The listed figure counts the folder once, and the files may be theirs
     one each."""
     folder = tmp_path / "data" / "show"
     episodes = []
-    for number in (1, 2, 3):
-        _file(folder / f"{number}.mkv", GIB)
+    for number, gib in enumerate(sizes, start=1):
+        _file(folder / f"{number}.mkv", gib * GIB)
         episodes.append(
             torrent(
                 number,
-                size=GIB,
-                completed=GIB,
+                size=gib * GIB,
+                completed=gib * GIB,
                 save_path=str(tmp_path / "data"),
                 content_path=str(folder),
                 state="stalledUP",
@@ -371,9 +378,9 @@ def test_episodes_of_one_folder_are_given_no_figure(tmp_path: Path) -> None:
         )
     client = _of(*episodes, _witness(tmp_path))
 
-    shell = _space(client, 1, 2, 3)
+    shell = _space(client, *range(1, len(sizes) + 1))
 
-    assert _figure(shell, "Deleting frees") == "unknown"
+    assert _figure(shell, "Deleting frees") == said
 
 
 def test_a_count_of_none_is_not_said_over_an_unknown(tmp_path: Path) -> None:
