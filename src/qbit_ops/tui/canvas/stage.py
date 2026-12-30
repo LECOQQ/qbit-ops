@@ -7,9 +7,12 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
+import qbittorrentapi
+
 from qbit_core.features.hardlinks import HardlinkScan
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
+from qbit_ops.app_services import classify_recoverable_qbit_failure
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.frame import Frame, bounded, spelled
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES, Palette
@@ -54,11 +57,31 @@ def hold_nothing(
     return nullcontext()
 
 
+def _in_full(error: Exception) -> str:
+    """`failure_text`, a 401 said with what else it may mean."""
+    said = failure_text(error)
+    # A send words the refusal inside sentences of its own, keeping it as
+    # their cause.
+    refused: BaseException | None = error
+    while refused and not isinstance(refused, qbittorrentapi.HTTP401Error):
+        refused = refused.__cause__
+    if refused is None:
+        return said
+    failure = classify_recoverable_qbit_failure(refused)
+    assert failure is not None
+    status = failure_text(refused).rstrip(".")
+    if said.rstrip(".").endswith(status):
+        return said.replace(status, failure.message.rstrip("."))
+    # What a send says next, such as a removal not confirmed, stays ahead:
+    # a short window cuts the end.
+    return f"{said} {failure.message}"
+
+
 def reason(error: Exception) -> str:
     """Why something failed, without what the server may have quoted."""
     if isinstance(error, DEFECTS):
         return UNEXPECTED
-    said = spelled(sanitize_tracker_text(failure_text(error)))
+    said = spelled(sanitize_tracker_text(_in_full(error)))
     if not said and isinstance(error, TimeoutError):
         return NO_ANSWER
     return bounded(said) or UNEXPECTED
