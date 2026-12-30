@@ -177,6 +177,38 @@ def test_a_link_made_after_the_preview_keeps_the_torrent(
     assert [change.name for change in applied.changes] == ["paired", "twin"]
 
 
+@pytest.mark.parametrize(
+    ("selection", "freed", "held"),
+    [
+        # `twin` stays and keeps the file.
+        (["--category", "kept"], 0, SIZE),
+        # `paired` and `twin` go together: the file is freed once.
+        (["--name-regex", "^(paired|twin)$"], SIZE, SIZE),
+    ],
+)
+def test_what_hardlinks_keep_is_not_said_counted_once(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    selection: list[str],
+    freed: int,
+    held: int,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
+
+    result = runner.invoke(
+        app,
+        ["torrents", "delete", "--not-hardlinked", "--with-data", *selection]
+        + ["--format", "json"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.stderr
+    document = json.loads(result.stdout)
+    assert document["freed_bytes"] == freed
+    assert document["hardlinked_bytes"] == held
+    assert document["counted_once_bytes"] == 0
+
+
 def test_without_the_filter_no_file_is_looked_at(
     tmp_path: Path,
     runner: CliRunner,

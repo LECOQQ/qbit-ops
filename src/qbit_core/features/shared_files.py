@@ -103,7 +103,9 @@ class DeleteFilesReport:
     more than `MAX_FILE_LIST_READS` lists were needed.
 
     `selected_bytes` less `freed_bytes` is `kept_bytes`,
-    `not_downloaded_bytes` and `counted_once_bytes` together.
+    `not_downloaded_bytes`, `counted_once_bytes` and `hardlinked_bytes`
+    together. Only a reader of hardlinks sets the last one, when it lowers
+    `freed_bytes`.
     """
 
     shared: tuple[SharedFiles, ...] = ()
@@ -116,6 +118,8 @@ class DeleteFilesReport:
     kept_bytes: int | None = 0
     # What the others hold on disk, each counted whole.
     deleted_on_disk_bytes: int | None = 0
+    # What hardlinks keep of it: linked elsewhere, or counted once.
+    hardlinked_bytes: int = 0
 
     def disproved_by(self, freed: int | None) -> bool:
         """Whether `freed`, found on the disk, is more than a figure given as
@@ -131,7 +135,7 @@ class DeleteFilesReport:
         on_disk, freed = self.deleted_on_disk_bytes, self.freed_bytes
         if self.freed_is_minimum or on_disk is None or freed is None:
             return None
-        return on_disk - freed
+        return on_disk - freed - self.hardlinked_bytes
 
     @property
     def not_downloaded_bytes(self) -> int | None:

@@ -3102,6 +3102,11 @@ def _delete_files_to_dict(plan: BulkTorrentActionPlan) -> dict[str, Any]:
         "kept_bytes": plan.files.kept_bytes,
         "not_downloaded_bytes": plan.files.not_downloaded_bytes,
         "counted_once_bytes": plan.files.counted_once_bytes,
+        **(
+            {"hardlinked_bytes": plan.files.hardlinked_bytes}
+            if plan.files.hardlinked_bytes
+            else {}
+        ),
         "delete_shared_files": plan.delete_shared_files,
         "shared_files": [
             {
@@ -3204,6 +3209,7 @@ def _print_freed_space(plan: BulkTorrentActionPlan) -> None:
             (files.kept_bytes, "in torrents that keep their files"),
             (files.not_downloaded_bytes, "not downloaded"),
             (files.counted_once_bytes, "counted once in shared files"),
+            (files.hardlinked_bytes, "held by hardlinks"),
         )
         if byte_count
     ]
