@@ -1,6 +1,6 @@
 ---
 title: "Ajouter un lien magnet à qBittorrent depuis le terminal"
-description: "Ajoutez un lien magnet à qBittorrent en ligne de commande : voyez son nom, sa catégorie et le dossier des données, puis appliquez."
+description: "Ajoutez un lien magnet à qBittorrent en ligne de commande : voyez son nom, sa catégorie et le dossier des données, puis appliquez."
 lang: fr
 translation: recipes/add-magnet/
 ---
