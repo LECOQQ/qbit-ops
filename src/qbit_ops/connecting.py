@@ -44,6 +44,7 @@ from qbit_ops.config import (
     collect_masking_sources,
     contradicting_host_variable,
     forget_failed_password_commands,
+    host_from_folder_file,
     instance_masking_sources,
     keep_other_lines,
     load_instance_config,
@@ -70,6 +71,7 @@ _LOOK_SECONDS = 0.05
 # A version is shown on one line: a server cannot make it longer.
 _VERSION_LENGTH = 32
 SETTINGS_WAIT = "Proxy and certificate settings apply at the next launch."
+_FOLDER_HOST = "This host comes from the .env in the current folder."
 
 
 class Outcome(StrEnum):
@@ -162,6 +164,16 @@ def shown_address(host: str) -> str:
     return shown.partition("://")[2].rstrip("/") or "…"
 
 
+def _left_out_note(error: WithheldCredentialsError) -> str:
+    """The cause and what to do about it, shorter than the commands say it."""
+    secret = "API key is" if error.api_key else "user and password are"
+    return (
+        f"This shell sets {error.variable} for another instance than your "
+        f"settings file, so its {secret} not used. Unset {error.variable} "
+        "to go back to the file."
+    )
+
+
 def first_connection() -> Current:
     """What a first run knows before anything is typed: why the credentials
     of a file are left out, when they are."""
@@ -170,7 +182,7 @@ def first_connection() -> Current:
         if not trusted_env_file().is_fifo():
             load_qbit_config(apply_settings=False)
     except WithheldCredentialsError as error:
-        return Current(note=str(error))
+        return Current(note=_left_out_note(error))
     except (ConfigError, InvalidInputError, OSError):
         pass
     return Current()
@@ -182,10 +194,11 @@ def current_connection(name: str) -> Current:
     try:
         config = load_instance_config(name)
     except WithheldCredentialsError as error:
-        return Current(note=str(error))
+        return Current(note=_left_out_note(error))
     except (ConfigError, InvalidInputError, OSError):
         return Current()
-    return Current(config.host, config.username, bool(config.api_key))
+    note = _FOLDER_HOST if host_from_folder_file(name) else ""
+    return Current(config.host, config.username, bool(config.api_key), note)
 
 
 def _build(typed: Typed) -> tuple[QbitConfig, bool]:

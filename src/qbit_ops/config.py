@@ -183,6 +183,7 @@ __all__ = [
     "collect_masking_sources",
     "instance_masking_sources",
     "describe_connection_config_source",
+    "host_from_folder_file",
     "load_small_caps_titles_preference",
     "load_path_map",
     "save_path_pair",
@@ -241,6 +242,13 @@ class UnknownInstanceError(ConfigError):
 class WithheldCredentialsError(ConfigError):
     """The credentials of a file are left out, its QBIT_HOST line not naming
     the exported instance. The message names no host and no value."""
+
+    def __init__(self, message: str, *, variable: str, api_key: bool) -> None:
+        super().__init__(message)
+        #: The host variable of the instance read, and whether the file left
+        #: out holds an API key for it.
+        self.variable = variable
+        self.api_key = api_key
 
 
 class MissingVariablesError(ConfigError):
@@ -318,7 +326,12 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
                 "exported instance, so the credentials of that file are not "
                 "used. "
                 f"Export them with {names.host}, fix or remove that line, "
-                f"or unset {names.host} to go back to the files." + stand_in
+                f"or unset {names.host} to go back to the files." + stand_in,
+                variable=names.host,
+                api_key=any(
+                    path == withheld and names.api_key in unused
+                    for path, unused, _ in resolution.left_out
+                ),
             )
         init, written = "qbit-ops init", get_user_env_file()
         if names.host != HOST_VARIABLE:
@@ -2590,6 +2603,22 @@ def describe_connection_config_source() -> Path | None:
     shell, even when a complete file exists.
     """
     return _resolve().source
+
+
+@_one_pass()
+def host_from_folder_file(name: str) -> bool:
+    """Whether the host of the instance `name` is read in the `.env` of the
+    current folder. A pipe is not read again: it gives its content once."""
+    with suppress(ConfigError, OSError):
+        if _trusted_is_pipe():
+            return False
+        folder = Path.cwd()
+        with reading_instance(name):
+            source = _resolve().source
+        return source is not None and folder / source == folder / (
+            PROJECT_ENV_FILE
+        )
+    return False
 
 
 @_one_pass()
