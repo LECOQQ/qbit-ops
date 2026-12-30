@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -17,9 +19,12 @@ from qbit_core.features.hardlinks import (
     scan_hardlinks,
 )
 from qbit_core.shared.parsers import format_bytes
+from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.stage import run_now
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from tests.canvas_library import library_client, screen, torrent, wait
 from tests.test_tui_canvas_actions import _asked_to_delete, _keys, _notes
+from tests.test_tui_canvas_links import _press, _Scan
 from tests.test_tui_canvas_together import _read_through, _Together
 
 pytestmark = pytest.mark.tui
@@ -78,6 +83,12 @@ def _question(
     return shell, window, torrents
 
 
+def _known(shell: Shell, scan: Any) -> None:
+    """The links as the page read them, then read again for the question."""
+    shell.stage.links = scan
+    wait(shell, 0.1)
+
+
 @pytest.mark.parametrize(
     ("chosen", "frees"),
     [
@@ -92,7 +103,7 @@ def test_the_sentence_goes_once_the_links_are_read(
     shell, window, torrents = _question(tmp_path, chosen)
     assert _UNREAD in screen(shell)
 
-    shell.stage.links = _scan(one=torrents)
+    _known(shell, _scan(one=torrents))
 
     said = screen(shell)
     assert _UNREAD not in said and "You can’t undo this." in said
@@ -106,9 +117,9 @@ def test_the_sentence_stays_while_one_torrent_chosen_is_not_read(
     shell, window, torrents = _question(tmp_path, _KEPT, _PLAIN)
     *others, plain = torrents
     if why == "not listed":
-        shell.stage.links = _scan(one=others)
+        _known(shell, _scan(one=others))
     elif why == "not known":
-        shell.stage.links = _scan(one=[*others, {**plain, "progress": 0.5}])
+        _known(shell, _scan(one=[*others, {**plain, "progress": 0.5}]))
 
     assert _UNREAD in screen(shell)
     everything = format_bytes(_KEPT_SIZE + _PLAIN_SIZE)
@@ -130,7 +141,7 @@ def test_only_the_files_which_go_are_counted(
 ) -> None:
     shell, window, torrents = _question(tmp_path, *chosen)
 
-    shell.stage.links = _scan(one=torrents)
+    _known(shell, _scan(one=torrents))
 
     assert _UNREAD not in screen(shell)
     assert _notes(window)["files"] == frees
@@ -146,7 +157,7 @@ def test_shared_files_linked_elsewhere_give_nothing_back(
 ) -> None:
     shell, window, torrents = _question(tmp_path, _SEED, linked_seed=linked)
 
-    shell.stage.links = _scan(one=torrents)
+    _known(shell, _scan(one=torrents))
 
     assert _notes(window)["shared"].startswith(f"{frees}, breaks ")
 
@@ -161,13 +172,25 @@ class _Claiming:
     def freed_bytes(self, deleted: Iterable[TorrentKey]) -> int:
         return self.figure
 
+    def since_moved(self, listed: Any) -> _Claiming:
+        return self
+
+    def only_a_floor(self, deleted: Iterable[TorrentKey]) -> bool:
+        return False
+
+
+def _claims(shell: Shell, scan: HardlinkScan, figure: int) -> None:
+    claiming = _Claiming(scan, figure)
+    shell.stage.recount = lambda work, done: run_now(lambda: claiming, done)
+    _known(shell, claiming)
+
 
 def test_the_figure_never_goes_above_what_the_preview_says(
     tmp_path: Path,
 ) -> None:
     shell, window, torrents = _question(tmp_path, _PLAIN)
 
-    shell.stage.links = _Claiming(_scan(one=torrents), 10**9)
+    _claims(shell, _scan(one=torrents), 10**9)
 
     plain = format_bytes(_PLAIN_SIZE)
     assert _notes(window)["files"] == f"Frees {plain}"
@@ -180,9 +203,7 @@ def test_a_figure_given_for_a_torrent_not_known_is_not_used(
     *others, plain = torrents
 
     # The core may give a floor, down to nothing, for what it could not read.
-    shell.stage.links = _Claiming(
-        _scan(one=[*others, {**plain, "progress": 0.5}]), 0
-    )
+    _claims(shell, _scan(one=[*others, {**plain, "progress": 0.5}]), 0)
 
     assert _UNREAD in screen(shell)
     everything = format_bytes(_KEPT_SIZE + _PLAIN_SIZE)
@@ -202,7 +223,7 @@ def test_the_message_gives_the_figure_the_question_showed(
     tmp_path: Path, chosen: tuple[int, ...], freed: str
 ) -> None:
     shell, window, torrents = _question(tmp_path, *chosen)
-    shell.stage.links = _scan(one=torrents)
+    _known(shell, _scan(one=torrents))
 
     _keys(shell, "down", "down", "enter")
 
@@ -272,6 +293,8 @@ def test_after_a_delete_sent_in_part_no_figure_is_guessed(
     said = " ".join(line.text for line in window.change.report)
     assert freed in said
     assert f"{format_bytes(3000)} freed" not in said
+    # Sent in part: what was read of the links is not kept either.
+    assert both.shell.stage.links is None
 
 
 @pytest.mark.parametrize("read", [("home", "attic"), ("home",)])
@@ -280,9 +303,225 @@ def test_each_instance_is_looked_up_under_its_own_name(
 ) -> None:
     both, window, listed = _on_two_instances(tmp_path)
 
-    both.shell.stage.links = _scan(**{name: listed[name] for name in read})
+    _known(both.shell, _scan(**{name: listed[name] for name in read}))
 
     everything = len(read) == 2
     assert (_UNREAD in screen(both.shell)) is not everything
     frees = format_bytes(2000 if everything else 5000)
     assert _notes(window)["files"] == f"Frees {frees}"
+
+
+# -- the links are read again for the question --------------------------------
+
+
+def _asked_after(
+    torrents: list[dict[str, Any]], *chosen: int
+) -> tuple[Shell, DeleteWindow]:
+    """Delete opened now, whatever has happened since a read."""
+    return _asked_to_delete(library_client(torrents=torrents), *chosen)
+
+
+def _says(shell: Shell, window: DeleteWindow, frees: int | None) -> None:
+    """The figure of the delete with files, drawn; `None` for nothing."""
+    figure = "nothing" if frees is None else format_bytes(frees)
+    assert f"Frees {figure}" in screen(shell)
+    assert _notes(window)["files"] == f"Frees {figure}"
+
+
+def test_a_copy_erased_since_the_read_is_counted_again(tmp_path: Path) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    scan = _scan(one=torrents)
+    os.remove(tmp_path / "kept.elsewhere")
+    shell, window = _asked_after(torrents, _KEPT)
+
+    _known(shell, scan)
+
+    assert _UNREAD not in screen(shell)
+    _says(shell, window, _KEPT_SIZE)
+
+
+def test_a_link_made_since_the_read_is_counted_again(tmp_path: Path) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    scan = _scan(one=torrents)
+    os.link(tmp_path / "plain", tmp_path / "plain.added")
+    shell, window = _asked_after(torrents, _PLAIN)
+
+    _known(shell, scan)
+
+    assert _UNREAD not in screen(shell)
+    _says(shell, window, None)
+
+
+def test_a_file_gone_since_the_read_claims_nothing(tmp_path: Path) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    scan = _scan(one=torrents)
+    os.remove(tmp_path / "kept")
+    shell, window = _asked_after(torrents, _KEPT)
+
+    _known(shell, scan)
+
+    assert _UNREAD in screen(shell)
+    _says(shell, window, _KEPT_SIZE)
+
+
+def test_a_content_moved_since_the_read_claims_nothing(tmp_path: Path) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    scan = _scan(one=torrents)
+    torrents[0]["content_path"] = str(tmp_path / "moved" / "kept")
+    shell, window = _asked_after(torrents, _KEPT)
+
+    _known(shell, scan)
+
+    assert _UNREAD in screen(shell)
+    _says(shell, window, _KEPT_SIZE)
+
+
+def test_links_read_again_too_slowly_claim_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    shell, window, torrents = _question(tmp_path, _KEPT)
+    scan = _scan(one=torrents)
+    release = threading.Event()
+    lstat = os.lstat
+
+    def silent(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if (
+            threading.current_thread() is not threading.main_thread()
+            and os.fspath(path) == torrents[0]["content_path"]
+        ):
+            release.wait(20)
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", silent)
+    try:
+        started = time.monotonic()
+        _known(shell, scan)
+
+        assert time.monotonic() - started < 10
+        assert _UNREAD in screen(shell)
+        _says(shell, window, _KEPT_SIZE)
+    finally:
+        release.set()
+
+
+def test_nothing_is_confirmed_while_the_links_are_read_again(
+    tmp_path: Path,
+) -> None:
+    torrents = _torrents(tmp_path, linked_seed=False)
+    client = library_client(torrents=torrents)
+    shell, window = _asked_to_delete(client, _KEPT)
+    held = _Scan(held=True)
+    shell.stage.recount = held
+    _known(shell, _scan(one=torrents))
+
+    def confirm_once_read() -> None:
+        wait(shell, 0.1)
+        screen(shell)
+        wait(shell, 2)
+        _press(shell, "enter")
+
+    _press(shell, "down", "down")
+    confirm_once_read()
+
+    assert client.deleted_hashes == []
+    assert _UNREAD in screen(shell)
+
+    held.run(0)
+    _press(shell, "enter")
+    # The figure has just changed: it is read before it is confirmed.
+    assert client.deleted_hashes == []
+    _says(shell, window, None)
+
+    confirm_once_read()
+    assert client.deleted_hashes == [([torrents[0]["hash"]], True)]
+
+
+def test_a_read_that_could_not_start_is_asked_again_by_delete(
+    tmp_path: Path,
+) -> None:
+    shell, window, torrents = _question(tmp_path, _KEPT)
+    busy = _Scan(busy=True)
+    shell.stage.recount = busy
+    _known(shell, _scan(one=torrents))
+    assert _UNREAD in screen(shell)
+
+    busy.busy = False
+    wait(shell, 0.1)
+
+    assert len(busy.asked) == 1
+    assert _UNREAD not in screen(shell)
+
+
+def test_links_read_again_for_an_earlier_read_are_dropped(
+    tmp_path: Path,
+) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    shell, window = _asked_after(torrents, _KEPT)
+    held = _Scan(held=True)
+    shell.stage.recount = held
+    _known(shell, _scan(one=torrents))
+    work, done = held.asked[0]
+    stale = work()
+
+    os.remove(tmp_path / "kept.elsewhere")
+    _known(shell, _scan(one=torrents))
+    done(stale, None)
+
+    assert _UNREAD in screen(shell)
+
+    held.run(1)
+
+    assert _UNREAD not in screen(shell)
+    _says(shell, window, _KEPT_SIZE)
+
+
+def test_all_together_reads_again_the_copy_erased(tmp_path: Path) -> None:
+    both, window, listed = _on_two_instances(tmp_path)
+    scan = _scan(**listed)
+    os.remove(tmp_path / "home.elsewhere")
+
+    both.shell.stage.links = scan
+    _read_through(both)
+
+    assert _UNREAD not in screen(both.shell)
+    _says(both.shell, window, 5000)
+
+
+def test_a_bigger_stranger_linked_beside_the_torrent_claims_nothing(
+    tmp_path: Path,
+) -> None:
+    """An archive of two parts, and the file taken out of it, linked."""
+    folder = tmp_path / "archive"
+    for name, size in (("1.r00", 1000), ("2.r01", 1000), ("film.mkv", 3000)):
+        _file(folder / name, size)
+    os.link(folder / "film.mkv", tmp_path / "film.elsewhere")
+    archive = torrent(
+        1,
+        save_path=str(tmp_path),
+        content_path=str(folder),
+        size=2000,
+        completed=2000,
+    )
+    shell, window = _asked_after([archive], 1)
+
+    _known(shell, _scan(one=[archive]))
+
+    assert _UNREAD in screen(shell)
+    _says(shell, window, 2000)
+
+
+@pytest.mark.parametrize(
+    ("downs", "forgotten"),
+    [(1, False), (2, True)],
+    ids=["torrents only", "with files"],
+)
+def test_the_links_read_are_forgotten_once_files_are_deleted(
+    tmp_path: Path, downs: int, forgotten: bool
+) -> None:
+    shell, _, torrents = _question(tmp_path, _PLAIN)
+    _known(shell, _scan(one=torrents))
+
+    _keys(shell, *["down"] * downs, "enter")
+
+    assert shell.stage.window is None
+    assert (shell.stage.links is None) is forgotten

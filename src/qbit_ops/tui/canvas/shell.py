@@ -104,6 +104,7 @@ class Shell:
         connected: Connected = lambda typed, saved, version: None,
         member: Callable[[str], TuiController] | None = None,
         scan: Callable[..., bool] = never_reads,
+        recount: Callable[..., bool] = run_now,
     ) -> None:
         kept = load_tui_preferences()
         self.stage = Stage(
@@ -132,6 +133,7 @@ class Shell:
             connected=connected,
             member=member,
             scan=scan,
+            recount=recount,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),

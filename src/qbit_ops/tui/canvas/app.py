@@ -206,6 +206,7 @@ class CanvasApp(SafeTraceApp):
             run=self._run_work,
             read=self._run_read,
             scan=self._run_scan,
+            recount=self._run_recount,
             copy=self._copy,
             refresh=self._refresh_library,
             leaving=lambda: self._leaving,
@@ -533,7 +534,7 @@ class CanvasApp(SafeTraceApp):
         # Whoever asked for some work waits for its end, whatever happened
         # to the connection since. What the disk says is of no connection.
         if (
-            name not in ("work", "links")
+            name not in ("work", "links", "recount")
             and generation != controller.connection_generation
         ):
             return
@@ -547,6 +548,7 @@ class CanvasApp(SafeTraceApp):
             "work": self._end_work,
             "detail": self._end_read,
             "links": self._end_read,
+            "recount": self._end_read,
         }.get(name)
         try:
             if apply is None:
@@ -603,6 +605,15 @@ class CanvasApp(SafeTraceApp):
         """A read of the disk, one at a time, apart from the reads of the
         server: it may take long, and keeps none of them waiting."""
         return self._run_apart("links", work, done)
+
+    def _run_recount(
+        self,
+        work: Callable[[], Any],
+        done: Callable[[Any, Exception | None], None],
+    ) -> bool:
+        """The links a question reads again, apart from a read of every
+        torrent under way."""
+        return self._run_apart("recount", work, done)
 
     def _run_apart(
         self,

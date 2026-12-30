@@ -575,6 +575,9 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         """What sends `shown`, to run on a worker thread."""
         raise NotImplementedError
 
+    def _leaving(self) -> None:
+        """Just before a confirmed change is sent."""
+
     def _sent(self, outcome: Sent, instance: str) -> None:
         """Tell what came of a send which went past its second read."""
         raise NotImplementedError
@@ -644,6 +647,7 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         name = spelled(self._stage.controller.name or "")
         instance = name or spelled(host).partition("://")[2] or spelled(host)
         send = self._sender(shown, tuple(self._requests()))
+        self._leaving()
         self.sending, self.report = True, ()
         # Whatever comes back is read before anything else is sent.
         self._arming.reset()

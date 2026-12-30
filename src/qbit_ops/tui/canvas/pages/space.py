@@ -158,10 +158,14 @@ class SpacePage(Page):
         self._links_failed = False
         #: The instances the links were read of.
         self._links_of: tuple[str, ...] = ()
+        #: What was read, and the refreshes the moved torrents come from.
+        self._links_read: HardlinkScan | None = None
+        self._moved_of: tuple[object, ...] = ()
         #: What deleting the target frees, links counted, and what for.
         self._unlinked_for: tuple[object, ...] = ()
         self._unlinked: tuple[DeleteFilesReport | None, bool] = (None, False)
         stage.read_links = self._read_links_again
+        stage.forget_links = self._forget_links
         #: The switches "Not Hardlinked" and "Quiet for 90 Days".
         self._alone = self._quiet = False
         #: What they light, `None` when neither is on, and what that rests on.
@@ -186,6 +190,8 @@ class SpacePage(Page):
         self._owed = False
         if self.shown and self._links_owed:
             self._read_links()
+        if self.shown:
+            self._follow_moves()
         if self.shown and together.shown(self.stage):
             self._owed = self._sizing.ask(self._targets())
 
@@ -253,6 +259,7 @@ class SpacePage(Page):
             return
         scan, refused = answer
         self.stage.links, self._links_of = scan, of
+        self._links_read, self._moved_of = scan, ()
         # A switch which can no longer be turned is not left on.
         if of and len(self._not_found()) == len(of):
             self._alone = False
@@ -263,13 +270,38 @@ class SpacePage(Page):
         elif not scan.complete:
             self.stage.warn("Not every file was read in time")
 
-    def _read_links_again(self) -> None:
-        self.stage.links = None
+    def _forget_links(self) -> None:
+        self.stage.links = self._links_read = None
         self._links_asked += 1
+        self._links_owed = False
+
+    def _read_links_again(self) -> None:
+        self._forget_links()
         self._links_owed = True
         self._waits_since = None
-        if self.shown:
+        # Read once already, they are read again wherever the user is.
+        if self.shown or self._links_of:
             self._read_links()
+
+    def _follow_moves(self) -> None:
+        """A torrent moved since the read is not taken for read: looked for
+        again only when an instance has listed its torrents again."""
+        if self._links_read is None:
+            return
+        members = together.every(self.stage)
+        of = tuple(member.state.status for member in members)
+        if len(of) == len(self._moved_of) and all(map(is_, of, self._moved_of)):
+            return
+        self._moved_of = of
+        followed = self._links_read.since_moved(
+            {
+                member.name: member.controller.listed_torrents
+                for member in members
+            }
+        )
+        # The same as before keeps what was worked out of it.
+        if followed != self.stage.links:
+            self.stage.links = followed
 
     def _freed_past_links(
         self,
