@@ -48,6 +48,7 @@ nav = [
     { "Adding and importing" = "reference/adding-and-importing.md" },
     { "Backup and restore" = "reference/backup-and-restore.md" },
     { "Undo" = "reference/undo.md" },
+    { "Status and reports" = "reference/status-and-reports.md" },
   ] },
   { "More" = [
     { "MCP server" = "MCP.md" },
@@ -84,6 +85,7 @@ nav = [
       { "Adding and importing" = "reference/adding-and-importing.md" },
       { "Backup and restore" = "reference/backup-and-restore.md" },
       { "Undo" = "reference/undo.md" },
+      { "Status and reports" = "reference/status-and-reports.md" },
     ] },
     { "Plus, en anglais" = [
       { "MCP server" = "MCP.md" },
