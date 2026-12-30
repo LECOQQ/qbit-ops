@@ -95,15 +95,15 @@ def test_a_recipe_wears_the_same_signs_in_both_languages() -> None:
             assert [t[0] for t in french] == [t[0] for t in english], page
 
 
-def test_french_signs_never_start_a_line() -> None:
+@pytest.mark.parametrize(
+    "page", [page for page in PAGES if page.startswith("fr/")]
+)
+def test_french_signs_never_start_a_line(page: str) -> None:
     """A colon or a question mark follows a no-break space in French."""
-    for page in PAGES:
-        if page.startswith("fr/"):
-            body = _text(page).split("\n---\n", 1)[1]
-            prose = re.sub(
-                r"^```.*?^```|`[^`\n]*`", "x", body, flags=re.M | re.S
-            )
-            assert not re.findall(r".{0,20} [:;?!»](?:\s|$)|« .{0,20}", prose)
+    body = _text(page).split("\n---\n", 1)[1]
+    prose = re.sub(r"^```.*?^```|`[^`\n]*`", "x", body, flags=re.M | re.S)
+
+    assert not re.findall(r".{0,20} [:;?!»](?:\s|$)|« .{0,20}", prose)
 
 
 @pytest.mark.parametrize(
