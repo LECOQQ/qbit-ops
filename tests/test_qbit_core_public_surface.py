@@ -80,6 +80,11 @@ _FROZEN_SURFACE: dict[str, str] = {
         format_evidence_value NextAction NextStep explain_torrent_by_hash
         read_queue_preferences
     """,
+    "qbit_core.features.hardlinks": """
+        BIG_FILE_SHARE SCAN_TIME_LIMIT_SECONDS HardlinkScan LinkLibrary
+        LinkState PathMap TorrentKey TorrentLinks UnknownLinks add_path_pair
+        holds_known_torrent parse_path_map qbittorrent_folder scan_hardlinks
+    """,
     "qbit_core.features.shared_files": """
         DeleteFilesReport FreedEstimate MAX_FILE_LIST_READS MAX_USED_BY
         SharedFiles SharedReason TorrentRef UnknownFreed estimate_freed_bytes
