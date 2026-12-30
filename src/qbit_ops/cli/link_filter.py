@@ -31,8 +31,8 @@ def _tell(scan: HardlinkScan, unread: int, bare: int, total: int) -> None:
         sit = "sits" if bare == 1 else "sit"
         _warn(
             f"{bare} of them {sit} on a disk where no file has a second "
-            "hardlink. If you make no hardlink there, leave --not-hardlinked "
-            "out."
+            "hardlink. If you don't use hardlinks there, you don't need "
+            "--not-hardlinked."
         )
     if not scan.complete:
         _warn(

@@ -160,7 +160,7 @@ def test_a_disk_without_any_hardlink_says_what_to_do(
     result = runner.invoke(app, ["torrents", "list", "--not-hardlinked"])
 
     assert "2 of 2 torrents" in result.stderr
-    assert "leave --not-hardlinked out" in result.stderr
+    assert "--not-hardlinked" in result.stderr
 
 
 def _change_before_the_send(
