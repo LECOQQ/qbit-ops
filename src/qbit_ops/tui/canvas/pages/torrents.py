@@ -581,6 +581,14 @@ class TorrentsPage(Page):
             said.append(f"Starts with: {' '.join(query.prefixed)}")
         return spelled("  ".join(said))
 
+    @property
+    def impossible(self) -> str:
+        """The bounds that cross each other, empty when none do."""
+        crossed = () if self._refused else self._query.impossible
+        return (
+            spelled(f"Impossible range: {' '.join(crossed)}") if crossed else ""
+        )
+
     def values(self, key: str) -> Sequence[str]:
         return self._values().get(key, ())
 
@@ -761,13 +769,16 @@ class TorrentsPage(Page):
         if not self._counts[0]:
             frame.write(3, _TOP + 2, "No torrent yet", palette.soft)
             return
-        x = frame.write(3, _TOP + 2, "Nothing matches.", palette.soft)
-        if self._closest is None:
-            library = self._library.values()
-            self._closest = closest_word(self._query.words, library)
-        if self._closest:
-            x = frame.write(x + 1, _TOP + 2, "Did you mean", palette.faint)
-            frame.write(x + 1, _TOP + 2, f"{spelled(self._closest)}?")
+        if self.impossible:
+            frame.write(3, _TOP + 2, self.impossible, palette.warning)
+        else:
+            x = frame.write(3, _TOP + 2, "Nothing matches.", palette.soft)
+            if self._closest is None:
+                library = self._library.values()
+                self._closest = closest_word(self._query.words, library)
+            if self._closest:
+                x = frame.write(x + 1, _TOP + 2, "Did you mean", palette.faint)
+                frame.write(x + 1, _TOP + 2, f"{spelled(self._closest)}?")
         if self._text or self._view:
             said = "esc shows them all again"
             frame.write(3, _TOP + 4, said, palette.faint)

@@ -15,6 +15,7 @@ from typing import Any, NamedTuple, get_args
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.selection import (
+    Range,
     TagCriterion,
     TorrentFilter,
     matches_cheap_filters,
@@ -154,6 +155,8 @@ class Query:
     #: Filters whose values start names of the library without being one:
     #: the command would take them as whole names.
     prefixed: tuple[str, ...] = ()
+    #: The bounds that cross each other: no torrent can hold them all.
+    impossible: tuple[str, ...] = ()
 
     @property
     def needs_trackers(self) -> bool:
@@ -216,6 +219,7 @@ def parse_query(
     filters: list[tuple[TorrentFilter, ...]] = []
     ignored: list[str] = []
     prefixed: list[str] = []
+    bounds: dict[str, list[tuple[str, TorrentFilter]]] = {}
     for token in tokens(text):
         if not token.key:
             words.append(token.value)
@@ -223,6 +227,10 @@ def parse_query(
             read = _read(token, known, now, tracker_host, prefixed)
             if read:
                 filters.append(read)
+                if token.key in _BOUNDS:
+                    bounds.setdefault(token.key, []).append(
+                        (token.text, read[0])
+                    )
                 if token.key == "state":
                     ignored.extend(_unknown_states(token))
             elif token.key == "tracker":
@@ -230,7 +238,29 @@ def parse_query(
                 ignored.append(f"{'-' if token.excluded else ''}tracker:…")
             else:
                 ignored.append(token.text)
-    return Query(tuple(words), tuple(filters), tuple(ignored), tuple(prefixed))
+    return Query(
+        tuple(words),
+        tuple(filters),
+        tuple(ignored),
+        tuple(prefixed),
+        _crossed(bounds),
+    )
+
+
+def _crossed(
+    bounds: Mapping[str, Sequence[tuple[str, TorrentFilter]]],
+) -> tuple[str, ...]:
+    """The bounds, as written, of each key that leaves no value."""
+    found: list[str] = []
+    for key, read in bounds.items():
+        field = _FIELDS.get(key, key)
+        ranges = [getattr(one, field) for _, one in read]
+        lows = [one.min for one in ranges if one.min is not None]
+        highs = [one.max for one in ranges if one.max is not None]
+        tightest = Range(max(lows, default=None), min(highs, default=None))
+        if tightest.is_impossible:
+            found.extend(text for text, _ in read)
+    return tuple(found)
 
 
 def _unknown_states(token: Token) -> list[str]:

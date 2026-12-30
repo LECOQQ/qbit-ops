@@ -419,7 +419,9 @@ class FiltersWindow(SheetWindow):
     def notes(self) -> Sequence[Note]:
         palette = self.stage.palette
         said, ink = self._page.notice, palette.warning
-        if not said:
+        if crossed := self._page.impossible:
+            said = f"! {crossed}"
+        elif not said:
             key = getattr(self.field, "key", "").strip("-+")
             said, ink = _HELP.get(key, ""), palette.faint
         text = self._page.text

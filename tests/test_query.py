@@ -355,6 +355,39 @@ def test_a_state_that_does_not_exist_is_said(
     assert _read(text).ignored == ignored
 
 
+@pytest.mark.parametrize(
+    ("text", "crossed"),
+    [
+        ("size:>10GiB size:<1GiB", ("size:>10GiB", "size:<1GiB")),
+        ("ratio:>2 ratio:<1", ("ratio:>2", "ratio:<1")),
+        ("seeds:>5 seeds:<1", ("seeds:>5", "seeds:<1")),
+        ("progress:>90% progress:<10%", ("progress:>90%", "progress:<10%")),
+        ("sent:>2GiB sent:<1GiB", ("sent:>2GiB", "sent:<1GiB")),
+        ("added:>7d added:<2d", ("added:>7d", "added:<2d")),
+        ("finished:>7d finished:<2d", ("finished:>7d", "finished:<2d")),
+        ("active:>7d active:<2d", ("active:>7d", "active:<2d")),
+        # The tightest of several bounds on a side is the one that counts.
+        (
+            "size:<20GiB size:>10GiB size:<1GiB",
+            ("size:<20GiB", "size:>10GiB", "size:<1GiB"),
+        ),
+        ("ratio:>2 ratio:<1 size:>1GiB", ("ratio:>2", "ratio:<1")),
+        ("size:>1GiB size:<10GiB", ()),
+        ("size:>1GiB size:<1GiB", ()),
+        ("size:>10GiB ratio:<1", ()),
+        ("size:>10GiB size:<", ()),
+        ("size:>10GiB size:<lots", ()),
+        ("added:<7d added:>2d", ()),
+        ("seeding:>5d seeding:<1d", ()),
+        ("wasted:>1MiB wasted:<1KiB", ()),
+    ],
+)
+def test_bounds_that_cross_are_said(
+    text: str, crossed: tuple[str, ...]
+) -> None:
+    assert _read(text).impossible == crossed
+
+
 def test_a_state_that_does_not_exist_never_widens_the_list() -> None:
     query = _read("state:nonsense")
 
