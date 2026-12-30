@@ -66,7 +66,7 @@ _FROZEN_SURFACE: dict[str, str] = {
     """,
     "qbit_core.features.category_moves": """
         CategoryMoves MoveDoubt UncertainMove describe_category_moves
-        judge_category_moves
+        describe_category_moves_in_one judge_category_moves
     """,
     "qbit_core.features.doctor": """
         CheckStatus ConnectionOutcome DoctorCheck DoctorReport

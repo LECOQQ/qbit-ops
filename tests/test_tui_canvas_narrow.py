@@ -2311,9 +2311,119 @@ def test_a_category_says_how_many_instances_move_files_when_it_cannot_say_each(
     assert _whole(both.shell, *size)
     move = "may move" if unsure else "move"
     summary = said.index(f"Files {move} on {count} instances.")
-    detail = said.find(f": Files {move} for")
+    detail = said.find(f": Files {move}")
     assert detail == -1 or summary < detail
     assert f"{count} torrents on {count} instances in all." in said or (
         said.count(": 1 of 1 will change.") == count
     )
+    assert "enter Set" in said
+
+
+def _category_on(
+    *boxes: tuple[bool, tuple[dict[str, Any], ...]],
+) -> _Together:
+    """An instance per box, which switches to manual management or not, with
+    a torrent per set of fields."""
+    both = _Together(
+        **{
+            f"box-{n}": library_client(
+                torrents=[
+                    torrent(
+                        number,
+                        category="films",
+                        auto_tmm=True,
+                        save_path="/a",
+                        **fields,
+                    )
+                    for number, fields in enumerate(held, start=1)
+                ],
+                categories={
+                    name: {"name": name, "savePath": f"/data/{name}"}
+                    for name in ("books", "films")
+                },
+            )
+            for n, (_, held) in enumerate(boxes)
+        }
+    )
+    for client, (switches, _) in zip(both.clients.values(), boxes, strict=True):
+        client.preferences.update(
+            save_path="/data", torrent_changed_tmm_enabled=not switches
+        )
+    return both
+
+
+_DONE: dict[str, Any] = {}
+_STARTED: dict[str, Any] = {"progress": 0.5, "state": "downloading"}
+_ELSEWHERE: dict[str, Any] = {"state": "moving"}
+
+#: What an instance holds, and what its one line about the files says.
+_ONE_LINE = {
+    "switch and may": (
+        (True, (_DONE,)),
+        "1 torrent switches to manual management; files may move to "
+        "/data/books.",
+    ),
+    "switch and several may": (
+        (True, (_DONE, _STARTED)),
+        "2 torrents switch to manual management; files of 2 torrents may "
+        "move to /data/books.",
+    ),
+    "move and may": (
+        (False, (_DONE, _STARTED)),
+        "Files of 1 torrent move to /data/books, 1 more may move.",
+    ),
+    "two doubts": (
+        (False, (_STARTED, _ELSEWHERE)),
+        "Files of 2 torrents may move to /data/books.",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _ONE_LINE)
+def test_an_instance_keeps_one_line_for_what_a_category_does_to_files(
+    case: str,
+) -> None:
+    box, line = _ONE_LINE[case]
+    both = _category_on(box, (False, (_DONE,)))
+
+    # Every torrent; from films, the category above is books.
+    _through(both, ("2", "ctrl+a", "a", "c", "up"))
+
+    rows = screen(both.shell, 120, 36).split("\n")
+    top = next(n for n, row in enumerate(rows) if "╭" in row)
+    left, right = rows[top].index("╭"), rows[top].index("╮")
+    # The window alone, without the list drawn around it.
+    held = (row[left + 1 : right].strip(" │") for row in rows[top:])
+    said = " ".join(" ".join(held).split())
+    # What will change there, then one line for the files.
+    assert said.count("On box-0: ") == 2
+    assert f"On box-0: {line}" in said
+    assert said.count("On box-1: ") == 2
+
+
+@pytest.mark.parametrize("count", [6, 10])
+def test_a_cut_category_still_says_the_switch_and_the_files(
+    count: int,
+) -> None:
+    both = _category_on(*((True, (_DONE,)) for _ in range(count)))
+
+    _through(both, (*_ALL, "a", "c", "down"))
+
+    said = screen(both.shell, 80, 24)
+    assert _whole(both.shell, 80, 24)
+    assert f"To manual on {count} instances, files may move." in said
+    assert "enter Set" in said
+
+
+def test_a_cut_category_counts_every_instance_whose_files_move() -> None:
+    movers = tuple((False, (_DONE,)) for _ in range(4))
+    switchers = tuple((True, (_DONE,)) for _ in range(4))
+    both = _category_on(*movers, *switchers)
+
+    _through(both, (*_ALL, "a", "c", "down"))
+
+    said = screen(both.shell, 80, 24)
+    assert _whole(both.shell, 80, 24)
+    assert "Files may move on 8 instances." in said
+    assert "To manual on 4 instances, files may move." in said
     assert "enter Set" in said

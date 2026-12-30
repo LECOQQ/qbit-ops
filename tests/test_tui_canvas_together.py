@@ -2381,6 +2381,10 @@ def test_an_instance_not_read_is_written_nothing(
     )
     for client in both.clients.values():
         client.categories["films"] = {"savePath": "/films"}
+        # Settings read: nothing else here says it could not be.
+        client.preferences.update(
+            save_path="/data", torrent_changed_tmm_enabled=True
+        )
     if change == "undo":
         _pause(both, "example-1")
         for client in both.clients.values():

@@ -26,6 +26,7 @@ __all__ = [
     "MoveDoubt",
     "UncertainMove",
     "describe_category_moves",
+    "describe_category_moves_in_one",
     "judge_category_moves",
 ]
 
@@ -47,29 +48,23 @@ class MoveDoubt(StrEnum):
     OLDER_VERSION = "moves_before_5_1"
 
 
-_DOUBT_TEXT = {
-    MoveDoubt.OLDER_VERSION: (
-        "they switch to manual management, and their files stay from "
-        "qBittorrent 5.1 while an older version moves them there"
-    ),
-    MoveDoubt.SETTINGS_UNREAD: (
-        "qBittorrent's settings could not be read, and they decide whether "
-        "files move, and where to"
-    ),
-    MoveDoubt.UNKNOWN_MANAGEMENT: (
-        "qBittorrent does not say whether they are in automatic management"
-    ),
+#: Why a move is not sure, in the order said; a pair is what one torrent
+#: says, then what several say.
+_DOUBT_TEXT: dict[MoveDoubt, str | tuple[str, str]] = {
+    MoveDoubt.OLDER_VERSION: "qBittorrent older than 5.1 moves them",
+    MoveDoubt.SETTINGS_UNREAD: "qBittorrent's settings could not be read",
+    MoveDoubt.UNKNOWN_MANAGEMENT: "automatic management is not reported",
     MoveDoubt.UNFINISHED: (
-        "they are not finished, and their files may be in a temporary folder"
+        "the download is not finished",
+        "their downloads are not finished",
     ),
     MoveDoubt.UNKNOWN_DESTINATION: "the destination could not be worked out",
-    MoveDoubt.UNKNOWN_SAVE_PATH: "qBittorrent reports no save path for them",
+    MoveDoubt.UNKNOWN_SAVE_PATH: "no save path is reported",
     MoveDoubt.FILES_ELSEWHERE: (
-        "their files are moving, or are not under their save path"
+        "they are moving or outside the save path",
+        "they are moving or outside their save paths",
     ),
-    MoveDoubt.VERSION: (
-        "whether they are already there depends on the qBittorrent version"
-    ),
+    MoveDoubt.VERSION: "that depends on the qBittorrent version",
 }
 
 
@@ -282,26 +277,62 @@ def _read(call: Any) -> Mapping[str, Any] | None:
 
 def describe_category_moves(moves: CategoryMoves) -> tuple[str, ...]:
     """The lines every surface shows. They quote third-party paths."""
-    where = "an unknown folder"
-    if moves.destinations:
-        where = moves.destinations[0]
-    if len(moves.destinations) > 1:
-        where += f" (qBittorrent 4.6: {moves.destinations[1]})"
+    where = _where(moves)
     lines: list[str] = []
     if moves.switched_to_manual:
-        lines.append(
-            f"{len(moves.switched_to_manual)} torrent(s) switch to manual "
-            "management: qBittorrent is set to do so when a category changes."
-        )
+        count = len(moves.switched_to_manual)
+        switch = "torrent switches" if count == 1 else "torrents switch"
+        lines.append(f"{count} {switch} to manual management.")
     if moves.moving:
-        lines.append(
-            f"Files move for {len(moves.moving)} torrent(s) in automatic "
-            f"management, to {where}."
-        )
+        lines.append(f"{_files(len(moves.moving))} move to {where}.")
     doubts = Counter(move.reason for move in moves.may_move)
     lines.extend(
-        f"Files may move for {doubts[reason]} torrent(s), to {where}: {text}."
-        for reason, text in _DOUBT_TEXT.items()
+        _may_move(reason, doubts[reason], where)
+        for reason in _DOUBT_TEXT
         if doubts[reason]
     )
     return tuple(lines)
+
+
+def describe_category_moves_in_one(moves: CategoryMoves) -> str | None:
+    """`describe_category_moves` as one line, for a surface which keeps one
+    per instance: several reasons for a doubt are not said."""
+    lines = describe_category_moves(moves)
+    if len(lines) < 2:
+        return next(iter(lines), None)
+    where = _where(moves)
+    unsure = len(moves.may_move)
+    if moves.switched_to_manual:
+        # Nothing is then sure to move.
+        files = _files(unsure).lower()
+        return f"{lines[0][:-1]}; {files} may move to {where}."
+    if moves.moving:
+        count = len(moves.moving)
+        torrents = "torrent" if count == 1 else "torrents"
+        return (
+            f"Files of {count} {torrents} move to {where}, {unsure} more "
+            "may move."
+        )
+    return f"{_files(unsure)} may move to {where}."
+
+
+def _where(moves: CategoryMoves) -> str:
+    if not moves.destinations:
+        return "an unknown folder"
+    if len(moves.destinations) == 1:
+        return moves.destinations[0]
+    return f"{moves.destinations[0]} (qBittorrent 4.6: {moves.destinations[1]})"
+
+
+def _files(count: int) -> str:
+    return "Files" if count == 1 else f"Files of {count} torrents"
+
+
+def _may_move(reason: MoveDoubt, count: int, where: str) -> str:
+    text = _DOUBT_TEXT[reason]
+    if not isinstance(text, str):
+        text = text[0 if count == 1 else 1]
+    if reason is MoveDoubt.SETTINGS_UNREAD:
+        return f"Files may move: {text}."
+    to = "" if reason is MoveDoubt.UNKNOWN_DESTINATION else f" to {where}"
+    return f"{_files(count)} may move{to}: {text}."
