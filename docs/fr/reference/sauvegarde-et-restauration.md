@@ -45,7 +45,7 @@ par leur hash. Pour ajouter des torrents,
   ajoute `--yes`. Une action en échec fait passer le résumé à `INCOMPLETE`, et
   chaque échec est listé.
 
-<a id="rss-may-download"></a>
+<a id="rss-peut-telecharger"></a>
 
 ## ⚠️ Les règles RSS peuvent lancer des téléchargements
 

@@ -129,7 +129,7 @@ votre clé d'API en clair.
 - Il lui faut un terminal. Un script exporte plutôt `QBIT_HOST`, `QBIT_USER` et
   `QBIT_PASSWORD` ; il n'y a pas d'option `--password`.
 
-<a id="the-tui"></a>
+<a id="dans-la-tui"></a>
 
 ## 🖥️ Dans la TUI
 

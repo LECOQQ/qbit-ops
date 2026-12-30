@@ -23,7 +23,7 @@ touche pas au reste.
 
 ## 🧭 Avant de commencer
 
-- qbit-ops [installé](../../INSTALL.md) et connecté (`qbit-ops init`).
+- qbit-ops [installé](../installer.md) et connecté (`qbit-ops init`).
 - Votre ancienne passkey et la nouvelle, sur la page de votre compte du
   tracker.
 

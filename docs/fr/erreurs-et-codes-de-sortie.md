@@ -61,7 +61,7 @@ le code de son état.
 | `trackers replace-passkey` avec un modèle `{passkey}` qu'il ne sait pas lire | `1` |
 | `init --instance` pour une instance déjà réglée, sans `--force` | `1` |
 
-`--hashes-from` arrête aussi la commande avant tout changement : voir
+`--hashes-from` arrête aussi la commande avant tout changement : voyez
 [ses codes](reference/listes-et-recherche.md#-une-liste-de-hashes-avec---hashes-from).
 
 ## 📌 Les autres commandes

@@ -86,7 +86,7 @@ Ne sautez pas cette étape : les fichiers de `BT_backup` ne contiennent pas
 les trackers.
 
 La même commande ajoute vos
-[règles de téléchargement automatique RSS](../../reference/backup-and-restore.md#-restore),
+[règles de téléchargement automatique RSS](../reference/sauvegarde-et-restauration.md#-restaurer),
 du moins celles dont le nom est libre, sans en écraser aucune. Vos flux,
 eux, ne reviennent pas. Ajoutez-les de nouveau dans qBittorrent.
 

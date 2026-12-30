@@ -51,8 +51,8 @@ groupée montrée avant d'être appliquée, puis abandonnée. Rien n'a bougé.</
   scripts, et un serveur MCP expérimental : en lecture seule par défaut, et
   il demande votre accord avant tout changement.
 
-Les [recettes du site](https://lecoqq.github.io/qbit-ops/fr/) sont en français. La documentation de
-référence est en anglais ; cette page couvre l'essentiel pour démarrer.
+Les [recettes et la documentation de référence](https://lecoqq.github.io/qbit-ops/fr/)
+sont en français sur le site ; cette page couvre l'essentiel pour démarrer.
 
 ![Enregistrement d'un terminal : une passkey remplacée sur 10 torrents, en aperçu puis appliquée](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey.gif)
 
@@ -83,7 +83,7 @@ curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.9.0/scripts/inst
 
 L'extension MCP, l'empreinte du script, la provenance de l'image,
 Compose, la complétion du shell, la mise à jour et la désinstallation sont
-dans [Install](https://lecoqq.github.io/qbit-ops/INSTALL/).
+dans [Installer](https://lecoqq.github.io/qbit-ops/fr/installer/).
 
 ### 🔌 Connexion
 
@@ -94,7 +94,7 @@ qbit-ops init
 La commande demande l'hôte, l'utilisateur et le mot de passe, **les teste
 avant de les écrire**, et les enregistre dans `~/.config/qbit-ops/.env`
 avec le mode `0600` (pas
-[sous Windows](https://lecoqq.github.io/qbit-ops/INSTALL/#-on-windows)).
+[sous Windows](https://lecoqq.github.io/qbit-ops/fr/installer/#-sous-windows)).
 `qbit-ops tui` ouvre le même formulaire tant que rien n'est configuré, et
 `ctrl+o` le rouvre ensuite pour viser une autre instance sans
 redémarrer.
@@ -123,7 +123,7 @@ Pour piloter plusieurs instances qBittorrent, ajoutez chacune avec
 commande ; `qbit-ops connection list` les nomme, et `--instance all` ou
 `--instance home,seedbox` lance sur plusieurs à la fois les commandes qui
 l'acceptent
-([plusieurs instances](https://lecoqq.github.io/qbit-ops/COMMANDS/#several-instances)).
+([plusieurs instances](https://lecoqq.github.io/qbit-ops/fr/commandes/#plusieurs-instances)).
 
 Un fichier entier peut aussi être échangé : `QBIT_OPS_ENV_FILE=~/.config/qbit-ops/seedbox.env`
 passe avant un `.env` local au projet, qui passe avant le fichier de
@@ -237,7 +237,7 @@ actions groupées à faible risque, toujours prévisualisées.
 qbit-ops tui
 ```
 
-Les filtres suivent la même grammaire que le CLI, mais en brouillon : rien
+Les filtres suivent la même grammaire que la CLI, mais en brouillon : rien
 ne bouge avant Apply, et le pied de page compte ce qui attend, ce qui est
 invalide et ce qui a vraiment été appliqué.
 
@@ -253,15 +253,15 @@ invalide et ce qui a vraiment été appliqué.
 
 Pas à pas : [Brancher un agent](https://lecoqq.github.io/qbit-ops/fr/recettes/brancher-un-agent/).
 
-## 📚 Documentation (en anglais)
+## 📚 Documentation
 
 | Document | Contenu |
 | --- | --- |
-| [Recettes](https://lecoqq.github.io/qbit-ops/fr/), en français | Une page par besoin : une nouvelle passkey, un tracker qui a déménagé, un disque plein. |
-| [Install](https://lecoqq.github.io/qbit-ops/INSTALL/) | Toutes les façons d'installer, de vérifier et de mettre à jour. |
-| [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/) | Vue d'ensemble des commandes. |
-| [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/) | Versions de qBittorrent testées. |
-| [MCP server](https://lecoqq.github.io/qbit-ops/MCP/) | Le serveur MCP expérimental. |
+| [Recettes](https://lecoqq.github.io/qbit-ops/fr/) | Une page par besoin : une nouvelle passkey, un tracker qui a déménagé, un disque plein. |
+| [Installer](https://lecoqq.github.io/qbit-ops/fr/installer/) | Toutes les façons d'installer, de vérifier et de mettre à jour. |
+| [Commandes](https://lecoqq.github.io/qbit-ops/fr/commandes/) | Vue d'ensemble des commandes. |
+| [Compatibilité avec qBittorrent](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/), en anglais | Versions de qBittorrent testées. |
+| [Serveur MCP](https://lecoqq.github.io/qbit-ops/fr/mcp/) | Le serveur MCP expérimental. |
 | [CONTRIBUTING.md](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) | Contribuer, y compris avec un agent. |
 
 🙋 Une première contribution ? Les issues étiquetées [`good first issue`](https://github.com/LECOQQ/qbit-ops/labels/good%20first%20issue) sont le bon point de départ ; qbit-ops est aussi référencé sur [Up For Grabs](https://up-for-grabs.net/).

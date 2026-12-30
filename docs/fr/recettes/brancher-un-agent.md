@@ -10,8 +10,8 @@ translation: recipes/connect-an-agent/
 Interrogez vos torrents avec vos mots. Le serveur MCP de qbit-ops donne à
 votre client IA quelques outils pour chercher dans votre bibliothèque, et le
 client le lance sur votre machine. La page
-[du serveur MCP](../../MCP.md), en anglais, liste les outils et dit ce que fait
-le serveur aujourd'hui.
+[du serveur MCP](../mcp.md) liste les outils et dit ce que fait le serveur
+aujourd'hui.
 
 ![Sur votre machine, le client IA parle à qbit-ops, qui parle à qBittorrent. Trois outils vont de l'ensemble au détail&nbsp;: library_summary pour tout, find_torrents pour quelques-uns, inspect_torrent pour un.](../../assets/mcp-flow.fr.svg)
 
@@ -261,7 +261,7 @@ ou une catégorie.
 
 **N'activez cela que dans un client qui vous affiche la question**&nbsp;: c'est
 lui qui la pose, et il pourrait y répondre seul. Le détail est sur la page
-[du serveur MCP](../../MCP.md), en anglais.
+[du serveur MCP](../mcp.md).
 
 ## 🔑 Changer de passkey ou de tracker
 

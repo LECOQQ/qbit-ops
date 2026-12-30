@@ -86,7 +86,7 @@ qbit-ops
 | `explain torrent`, `explain tracker` | disent pourquoi, preuves à l'appui ; en lecture seule | `--help` |
 | `backup` | exportent, comparent et restaurent | [Sauvegarde et restauration](reference/sauvegarde-et-restauration.md) |
 | `undo` | annulent un changement | [Annuler](reference/annuler.md) |
-| `tui` | l'interface en terminal | [Connexion](reference/connexion.md#the-tui) |
+| `tui` | l'interface en terminal | [Connexion](reference/connexion.md#dans-la-tui) |
 
 ## 🔌 Se connecter
 
@@ -170,8 +170,6 @@ qbit-ops torrents list --format csv > torrents.csv
 ([barre d'état](reference/etat-et-rapports.md#-une-ligne-pour-votre-barre-détat)).
 `torrents list` propose aussi `lines`, pour `--hashes-from`.
 
-<a id="rss-auto-download-rules"></a>
-
 ## 📦 Restaurer depuis un `backup export`
 
 ```bash
@@ -181,5 +179,5 @@ qbit-ops backup restore export.json
 
 **Le fichier contient vos passkeys : gardez-le comme un mot de passe.** Une
 restauration ajoute aussi vos règles RSS, et une règle activée
-[peut lancer des téléchargements](reference/sauvegarde-et-restauration.md#rss-may-download).
+[peut lancer des téléchargements](reference/sauvegarde-et-restauration.md#rss-peut-telecharger).
 Voyez [Sauvegarde et restauration](reference/sauvegarde-et-restauration.md).
