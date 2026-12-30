@@ -71,9 +71,11 @@ def site(tmp_path: Path) -> Path:
         "docs/index.md": "# Home\n",
         "docs/INSTALL.md": INSTALL,
         "docs/reference/undo.md": PAGE,
+        "docs/tui/index.md": PAGE,
         "docs/fr/index.md": "# Accueil\n",
         "docs/fr/installer.md": FRENCH_INSTALL,
         "docs/fr/reference/annuler.md": FRENCH_PAGE,
+        "docs/fr/tui/index.md": "---\ntranslation: tui/\n---\n",
     }
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -133,7 +135,12 @@ def test_a_stale_version_in_a_page_fails(
 
 @pytest.mark.parametrize(
     "name",
-    ["docs/reference/peers.md", "docs/COMMANDS.md", "docs/MCP.md"],
+    [
+        "docs/reference/peers.md",
+        "docs/tui/peers.md",
+        "docs/COMMANDS.md",
+        "docs/MCP.md",
+    ],
 )
 def test_a_reference_page_without_a_french_one_fails(
     site: Path, capsys: pytest.CaptureFixture[str], name: str

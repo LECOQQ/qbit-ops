@@ -45,8 +45,9 @@ QBIT_SEEDBOX_API_KEY=...
 - Without `--instance`, a shell that exports one of the five settings above
   without a prefix, while the default instance does not read it, exits `4`:
   unset it or pass `--instance`.
-- The TUI keeps the instance it started with. The MCP server and completion
-  read the default one.
+- `qbit-ops tui` opens on the instance this table names, and `o` switches to
+  another, or to all of them. The MCP server and completion read the default
+  one.
 
 ## 🛠️ Changing the list
 

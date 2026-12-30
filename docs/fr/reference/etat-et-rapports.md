@@ -4,7 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
-<!-- translates: docs/reference/status-and-reports.md c31fcec0bd6a -->
+<!-- translates: docs/reference/status-and-reports.md 9c5b4c44f285 -->
 
 # État et rapports
 
@@ -100,9 +100,9 @@ plus rapides.
 qbit-ops tui --interval 10
 ```
 
-`--interval` règle la fréquence du rafraîchissement, et passe devant la valeur
-gardée dans Settings. La recherche `/`, en direct, trouve un hash dès 1
-caractère.
+`--interval` règle la fréquence du rafraîchissement, à la place de **Refresh
+Every** dans les réglages (`,`). La recherche `/`, en direct, trouve un hash dès
+1 caractère.
 
 ## 🏷️ Les versions
 

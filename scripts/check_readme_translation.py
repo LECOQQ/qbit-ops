@@ -2,8 +2,9 @@
 """Check that each French file says which English version it translates.
 
 README.fr.md starts with `<!-- translates: README.md <fingerprint> -->`. Each
-French reference page under docs/fr carries the same marker just after its
-front matter, naming the English page its `translation:` line points to. The
+French page of the reference and of the TUI under docs/fr carries the same
+marker just after its front matter, naming the English page its
+`translation:` line points to. The
 fingerprint is the SHA-256 (first 12 hex digits) of the English file without
 its `x-release-please-version` lines, which a release bumps on its own.
 
@@ -30,13 +31,14 @@ MARKER = re.compile(
     re.DOTALL,
 )
 TRANSLATION = re.compile(r"^translation: (\S+)/$", re.MULTILINE)
-# The reference pages at the top of docs/; all of docs/reference/ is too.
+# The pages at the top of docs/; all of docs/reference/ and docs/tui/ are too.
 REFERENCE_PAGES = (
     "COMMANDS.md",
     "ERRORS_AND_EXIT_CODES.md",
     "FILTERS.md",
     "INSTALL.md",
     "MCP.md",
+    "THEMES.md",
 )
 RELEASE_LINE = "x-release-please-version"
 UPDATE = "python3 scripts/check_readme_translation.py --update"
@@ -98,12 +100,20 @@ def translations(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
     named = [docs / name for name in REFERENCE_PAGES]
     english = {
         page.relative_to(root).as_posix()
-        for page in [*named, *docs.glob("reference/*.md")]
+        for page in [
+            *named,
+            *docs.glob("reference/*.md"),
+            *docs.glob("tui/*.md"),
+        ]
         if page.is_file()
     }
     pairs = [("README.md", "README.fr.md")]
     alone = []
-    french = [*docs.glob("fr/*.md"), *docs.glob("fr/reference/*.md")]
+    french = [
+        *docs.glob("fr/*.md"),
+        *docs.glob("fr/reference/*.md"),
+        *docs.glob("fr/tui/*.md"),
+    ]
     for page in sorted(french):
         if page == docs / "fr" / "index.md":
             continue
@@ -111,6 +121,9 @@ def translations(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
         head = top(page.read_text(encoding="utf-8"))["head"]
         found = TRANSLATION.search(head)
         source = f"docs/{found[1]}.md" if found else ""
+        if found and source not in english:
+            # A folder is named by its index page.
+            source = f"docs/{found[1]}/index.md"
         if source in english:
             pairs.append((source, name))
         else:
