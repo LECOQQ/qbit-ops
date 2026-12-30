@@ -147,7 +147,8 @@ async def test_a_programming_error_at_login_is_said_as_internal(
         assert app.controller.state.connection is ConnectionState.HALTED
 
     assert "Internal error" in seen
-    assert "UNMISTAKABLE" not in seen and "TypeError" not in seen
+    assert "TypeError. Restart qbit-ops." in seen
+    assert "UNMISTAKABLE" not in seen
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1:1", "[::1]:1"])
