@@ -305,8 +305,9 @@ check-translation: ## qa: Verify README.fr.md names the README.md it translates
 ZENSICAL_VERSION := 0.1.8
 ZENSICAL ?= uvx --from zensical==$(ZENSICAL_VERSION) zensical
 
-site: ## qa: Build the project site from docs/ into site/, failing on a broken link (needs uv and the network once)
+site: ## qa: Build the project site from docs/ into site/, failing on a broken link or a missing media file (needs uv and the network once)
 	@$(ZENSICAL) build --clean --strict
+	@python3 scripts/check_site_files.py
 
 site-serve: ## use: Preview the project site on localhost:8000, reloaded on every change (needs uv and the network once)
 	@$(ZENSICAL) serve
