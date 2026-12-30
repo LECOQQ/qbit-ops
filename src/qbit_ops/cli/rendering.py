@@ -1751,10 +1751,6 @@ def print_torrent_selection(
         for snapshot in shown
     ]
     filters = selection.request.filters
-    if filters.not_hardlinked is not None:
-        # Only an unlinked torrent matches this filter.
-        for torrent in torrents:
-            torrent["hardlinked"] = "no"
     payload = {
         "filters": torrent_filter_to_dict(filters),
         "summary": {
