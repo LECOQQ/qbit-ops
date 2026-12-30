@@ -454,7 +454,12 @@ def _leftover_output_examples(lines: list[str]) -> list[str]:
 
 @pytest.mark.parametrize(
     "page",
-    [COMMANDS_DOC, *sorted((COMMANDS_DOC.parent / "reference").glob("*.md"))],
+    [
+        COMMANDS_DOC,
+        *sorted((COMMANDS_DOC.parent / "reference").glob("*.md")),
+        COMMANDS_DOC.parent / "fr" / "commandes.md",
+        *sorted((COMMANDS_DOC.parent / "fr" / "reference").glob("*.md")),
+    ],
     ids=lambda page: page.name,
 )
 def test_docs_command_pages_have_no_leftover_output_examples(
