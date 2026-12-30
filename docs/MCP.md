@@ -47,7 +47,7 @@ offered: `preview_action` and `apply_action`.
 
 `aggregate_peers` keeps no peer address or port: a peer connected on three
 torrents counts as three peers. A client name is written by the peer: one
-that is not of the form in [COMMANDS.md](COMMANDS.md#-peers) counts as
+that is not of the form in [Peers](reference/status-and-reports.md#-peers) counts as
 unknown.
 
 ## 🔑 A new passkey, a tracker that moved
