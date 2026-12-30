@@ -119,6 +119,8 @@ def _in_a_terminal(
         and name not in ("COLUMNS", "LINES", "NO_COLOR", "COLORTERM")
     }
     environment |= {"HOME": str(home), "TERM": "xterm-256color", **asked}
+    # One named file, so the `.env` of the checkout is left unread.
+    environment["QBIT_OPS_ENV_FILE"] = str(home / "absent.env")
     ours, theirs = os.openpty()
     fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("4H", 36, 120, 0, 0))
     probe = subprocess.Popen(
@@ -150,7 +152,12 @@ def _in_a_terminal(
             if not asked_to_leave and awaited in shown:
                 asked_to_leave = True
                 os.write(ours, b"q")
-        return probe.wait(timeout=5), shown
+        try:
+            probe.wait(timeout=5)
+        except subprocess.TimeoutExpired:  # what it showed tells why
+            probe.kill()
+            probe.wait()
+        return probe.returncode, shown
     finally:
         probe.kill()
         os.close(ours)
