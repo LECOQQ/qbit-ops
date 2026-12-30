@@ -2507,10 +2507,10 @@ def test_every_entry_reports_a_file_it_cannot_read_the_same_way(
     arguments: list[str],
     broken: str,
 ) -> None:
-    from qbit_ops.tui import app as tui_app
+    from qbit_ops.tui.canvas import app as canvas_app
 
     # A form that opens over a broken file would hang the test.
-    monkeypatch.setattr(tui_app, "run_tui", lambda **_: None)
+    monkeypatch.setattr(canvas_app, "run_canvas", lambda **_: None)
     user_file = _shell_names_an_instance(
         tmp_path, monkeypatch, credentials=False
     )
@@ -2971,9 +2971,9 @@ def test_a_file_out_of_reach_is_a_configuration_failure(
 def test_a_named_file_in_the_home_of_nobody_is_a_configuration_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str]
 ) -> None:
-    from qbit_ops.tui import app as tui_app
+    from qbit_ops.tui.canvas import app as canvas_app
 
-    monkeypatch.setattr(tui_app, "run_tui", lambda **_: None)
+    monkeypatch.setattr(canvas_app, "run_canvas", lambda **_: None)
     _shell_names_an_instance(tmp_path, monkeypatch, credentials=False)
     monkeypatch.delenv("QBIT_HOST")
     monkeypatch.setenv(APP_ENV_FILE_VARIABLE, "~qbit-ops-nobody/named.env")

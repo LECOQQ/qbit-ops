@@ -2585,7 +2585,7 @@ def test_a_list_written_elsewhere_does_not_part_the_name_from_the_server(
 
     monkeypatch.setattr(canvas_app, "run_canvas", launch)
     try:
-        result = CliRunner().invoke(cli_app, ["tui", "--canvas"])
+        result = CliRunner().invoke(cli_app, ["tui"])
 
         assert result.exit_code == 0, result.output
         assert shown == [("default", "http://main:1")]
