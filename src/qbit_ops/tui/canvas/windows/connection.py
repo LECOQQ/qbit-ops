@@ -15,6 +15,7 @@ from qbit_ops.connecting import (
     Tried,
     Typed,
     already_there,
+    first_connection,
     masked_address,
     reads_as_address,
     save_tried,
@@ -31,9 +32,12 @@ from qbit_ops.tui.canvas.sheet import (
     TextField,
 )
 from qbit_ops.tui.canvas.stage import Stage
+from qbit_ops.tui.canvas.window import capped
 from qbit_ops.tui.state import HALTED_REFUSAL, ConnectionState
 
 _METHODS = ("User and Password", "API Key")
+# As many lines as the sheet of an 80x24 screen has room for.
+_ORIGIN_LINES = 9
 
 Connected = Callable[[Typed, Saved, str], None]
 """Told what was typed, what was written and the version that answered."""
@@ -97,7 +101,9 @@ class ConnectWindow(SheetWindow):
     ) -> None:
         self._first_run = first_run
         self._editing = editing
-        self._saved = saved or Current()
+        if saved is None:
+            saved = first_connection() if first_run else Current()
+        self._saved = saved
         self._names = frozenset(names) - {editing}
         self._connected = connected
         self._testing = False
@@ -192,7 +198,16 @@ class ConnectWindow(SheetWindow):
         if self.address.value and not reads_as_address(self.address.value):
             said = "Use a full address, like https://host:8080."
             return ((said, palette.soft),)
-        return self._outcome if self._current else ()
+        return self._outcome if self._current else self._origin()
+
+    def _origin(self) -> tuple[Note, ...]:
+        """What was found of the saved connection, while its address is the
+        one on screen."""
+        note = self._saved.note
+        if not note or self.address.value != self._saved.address:
+            return ()
+        rows = capped(spelled(note), self.note_width, _ORIGIN_LINES)
+        return tuple((row, self.stage.palette.soft) for row in rows)
 
     # -- the image -----------------------------------------------------------
 

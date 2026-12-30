@@ -37,6 +37,7 @@ from qbit_core.qbit.client import create_qbit_client, failure_text
 from qbit_ops.config import (
     ConfigError,
     InstanceExistsError,
+    WithheldCredentialsError,
     awaits_password_command,
     check_instance_list,
     check_instance_save,
@@ -114,6 +115,8 @@ class Current:
     address: str = field(default="", repr=False)
     user: str = ""
     with_key: bool = False
+    #: What to say of where these settings come from, or why they do not.
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -159,11 +162,27 @@ def shown_address(host: str) -> str:
     return shown.partition("://")[2].rstrip("/") or "…"
 
 
+def first_connection() -> Current:
+    """What a first run knows before anything is typed: why the credentials
+    of a file are left out, when they are."""
+    try:
+        # A pipe gives its content once, and the launch has read it.
+        if not trusted_env_file().is_fifo():
+            load_qbit_config(apply_settings=False)
+    except WithheldCredentialsError as error:
+        return Current(note=str(error))
+    except (ConfigError, InvalidInputError, OSError):
+        pass
+    return Current()
+
+
 def current_connection(name: str) -> Current:
     """The saved settings of `name`, as far as they may be shown; empty when
     they cannot be read."""
     try:
         config = load_instance_config(name)
+    except WithheldCredentialsError as error:
+        return Current(note=str(error))
     except (ConfigError, InvalidInputError, OSError):
         return Current()
     return Current(config.host, config.username, bool(config.api_key))
