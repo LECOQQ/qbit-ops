@@ -27,7 +27,7 @@ from qbit_ops.tui.canvas.pages import space_links
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Stage, run_now
 from qbit_ops.tui.canvas.window import Window
-from qbit_ops.tui.state import TuiController
+from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -48,6 +48,7 @@ from tests.test_tui_canvas_space import (
 )
 from tests.test_tui_canvas_together import (
     _addition,
+    _down,
     _mapped,
     _point,
     _Together,
@@ -416,6 +417,8 @@ def test_no_file_is_read_before_the_torrents_are_listed(
     assert scan.asked == []
 
     read_again(shell)
+    controller = shell.stage.controller
+    controller.apply_free_space(controller.collect_free_space())
     wait(shell, 1)
 
     assert len(scan.asked) == 1
@@ -512,6 +515,7 @@ def test_no_file_is_read_while_an_instance_is_connecting(
     assert scan.asked == []
 
     attic.refresh()
+    attic.apply_free_space(attic.collect_free_space())
     wait(both.shell, 0.5)
     assert len(scan.asked) == 1
 
@@ -988,6 +992,166 @@ def test_with_no_instance_found_the_switch_is_greyed(
     _press(both.shell, "f", "down", "down", "enter")
 
     assert _opened(both.shell) == "attic"
+
+
+# -- a selection over several save paths --------------------------------------
+
+
+def _two_paths(root: Path, default: str = "data") -> FakeQbitClient:
+    """Two torrents of two save paths, 10 GiB free said of `default` only."""
+    client = library_client(
+        torrents=[
+            _held(root, 1, 4),
+            _held(root, 2, 2, folder="films"),
+            _witness(root),
+        ],
+        free_space=10 * GIB,
+    )
+    (root / default).mkdir(exist_ok=True)
+    client.default_save_path = str(root / default)
+    return client
+
+
+def _on_another_disk(
+    name: tuple[str, str], saved_in: str
+) -> Callable[..., bool]:
+    """A scan which finds the files of the torrent `name`, and the folder
+    `saved_in` of its instance, on a second disk."""
+
+    def scan(work: Callable[[], Any], done: Callable[..., None]) -> bool:
+        def moved() -> Any:
+            read, refused = work()
+            links = read.torrents[name]
+            elsewhere = replace(links, disk=links.disk + 1)
+            torrents = {**read.torrents, name: elsewhere}
+            there = (name[0], saved_in)
+            disks = {
+                (instance, folder): disk
+                + ((instance, Path(folder).name) == there)
+                for (instance, folder), disk in read.disks.items()
+            }
+            return replace(read, torrents=torrents, disks=disks), refused
+
+        return run_now(moved, done)
+
+    return scan
+
+
+@pytest.mark.parametrize("default", ("data", "incoming"))
+def test_a_selection_on_one_disk_says_what_is_free_on_it(
+    default: str, tmp_path: Path
+) -> None:
+    shell = _space(_two_paths(tmp_path, default), 1, 2)
+
+    assert "2 save paths" in screen(shell)
+    assert _figure(shell, "Free now") == "10.0 GiB"
+    assert _figure(shell, "Deleting frees") == "+ 6.0 GiB"
+    assert _figure(shell, "Free after") == "16.0 GiB"
+    assert "Free 10.0 GiB + 6.0 GiB = 16.0 GiB" in screen(shell, 80, 24)
+
+
+def test_a_selection_on_two_disks_does_not_say_what_is_free(
+    tmp_path: Path,
+) -> None:
+    scan = _on_another_disk(("", _hash(2)), "films")
+
+    shell = _space(_two_paths(tmp_path), 1, 2, scan=scan)
+
+    assert _figure(shell, "Free now") == "unknown"
+    assert _figure(shell, "Free after") == "unknown"
+
+
+def test_a_selection_with_a_torrent_not_read_does_not_say_what_is_free(
+    tmp_path: Path,
+) -> None:
+    client = _two_paths(tmp_path)
+    os.remove(tmp_path / "films" / "example-2.iso")
+
+    shell = _space(client, 1, 2)
+
+    assert _figure(shell, "Free now") == "unknown"
+    assert _figure(shell, "Free after") == "unknown"
+
+
+@pytest.mark.parametrize("answer", ("read", "refused", "never"))
+def test_the_files_wait_for_the_folders_whose_free_space_is_known(
+    answer: str, tmp_path: Path
+) -> None:
+    client = _two_paths(tmp_path, "incoming")
+    shell = shell_on(client, scan=run_now)
+    controller = shell.stage.controller
+    controller.apply_space(controller.collect_space())
+    shell.press_key("4")
+    shell.draw(120, 36)
+    wait(shell, 1)
+    assert shell.stage.links is None
+
+    if answer == "read":
+        controller.apply_free_space(controller.collect_free_space())
+    elif answer == "refused":
+        controller.apply_read_failure("free_space", OSError("refused"))
+    else:
+        wait(shell, 10)
+    wait(shell, 0.2)
+
+    assert shell.stage.links is not None
+    for number in (1, 2):
+        controller.toggle_selection(_hash(number))
+    _sized(shell)
+    free = "10.0 GiB" if answer == "read" else "unknown"
+    assert _figure(shell, "Free now") == free
+
+
+@pytest.mark.parametrize("silent", (False, True))
+def test_an_instance_without_free_space_holds_no_file_of_the_others(
+    silent: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "home,attic")
+    attic = _of(_held(tmp_path, 3, 1, folder="attic"))
+    both = _Together(home=_two_paths(tmp_path), attic=attic)
+    both.shell.stage.scan = run_now
+    if silent:
+        _down(attic)
+        attic.sync_maindata = attic.torrents_info  # type: ignore[method-assign]
+        both.controllers["attic"].refresh()
+        connection = both.controllers["attic"].state.connection
+        assert connection is not ConnectionState.CONNECTED
+
+    _mapped(both, "home")
+    # A silent one is not waited for at all.
+    assert (both.shell.stage.links is None) is not silent
+    wait(both.shell, 10)
+
+    assert both.shell.stage.links is not None
+    for number in (1, 2):
+        both.controllers["home"].toggle_selection(_hash(number))
+    assert _addition(both)[:2] == ("10.0 GiB", "+ 6.0 GiB")
+
+
+@pytest.mark.parametrize(("disks", "free"), ((1, "10.0 GiB"), (2, "20.0 GiB")))
+def test_a_disk_read_by_two_instances_is_free_once(
+    disks: int,
+    free: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "home,attic")
+    attic = library_client(
+        torrents=[_held(tmp_path, 3, 1, folder="attic")], free_space=10 * GIB
+    )
+    attic.default_save_path = str(tmp_path / "attic")
+    both = _Together(home=_two_paths(tmp_path), attic=attic)
+    scan = run_now
+    if disks == 2:
+        scan = _on_another_disk(("attic", _hash(3)), "attic")
+    both.shell.stage.scan = scan
+    _mapped(both)
+
+    for name, numbers in (("home", (1, 2)), ("attic", (3,))):
+        for number in numbers:
+            both.controllers[name].toggle_selection(_hash(number))
+
+    assert _addition(both)[:2] == (free, "+ 7.0 GiB")
 
 
 # -- the application ----------------------------------------------------------

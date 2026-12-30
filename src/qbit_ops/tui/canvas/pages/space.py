@@ -82,6 +82,9 @@ _LARGE_BLOCK = 80
 #: From this rate a moving block takes its colour whole.
 _FULL_RATE = 9 * 1024**2
 _NOT_HERE = "files not found here"
+#: Seconds the files wait for the free space of the folders, then are read
+#: without the folders still not told.
+_FREE_SPACE_WAIT = 5.0
 
 _FolderKey = tuple[str | None, str]
 
@@ -90,6 +93,11 @@ def _free(state: TuiState) -> Sequence[DiskFreeSpace] | None:
     """A reading that failed since says nothing of now: none is known."""
     read = state.free_space
     return () if read.failure is not None else read.value
+
+
+def _sized_folders(state: TuiState) -> tuple[str, ...]:
+    disks = state.free_space.value or ()
+    return tuple(d.path for d in disks if d.free_bytes is not None)
 
 
 class SpacePage(Page):
@@ -143,6 +151,8 @@ class SpacePage(Page):
         self._owed = False
         #: The links are read once each time the page shows, or when asked.
         self._links_owed = True
+        #: Since when the read waits for free space alone.
+        self._waits_since: float | None = None
         #: The rereads asked: the answer of an earlier one is dropped.
         self._links_asked = 0
         self._links_failed = False
@@ -181,6 +191,7 @@ class SpacePage(Page):
 
     def gone(self) -> None:
         self._links_owed = True
+        self._waits_since = None
 
     # -- the links of the files ------------------------------------------------
 
@@ -194,11 +205,27 @@ class SpacePage(Page):
             and each.state.connection is ConnectionState.CONNECTING
             for each in members
         )
+        # The folders whose free space is known are read with the files.
+        sizing = any(
+            each.state.connection is ConnectionState.CONNECTED
+            and each.controller.may_read_data()
+            and each.state.free_space.value is None
+            and each.state.free_space.failure is None
+            for each in listed
+        )
         if not listed or connecting:
             return
+        if sizing:
+            if self._waits_since is None:
+                self._waits_since = self.stage.now
+            if self.stage.now - self._waits_since < _FREE_SPACE_WAIT:
+                return
         sources = [
             space_links.Source(
-                each.name, each.controller.name, each.controller.listed_torrents
+                each.name,
+                each.controller.name,
+                each.controller.listed_torrents,
+                _sized_folders(each.state),
             )
             for each in members
         ]
@@ -240,6 +267,7 @@ class SpacePage(Page):
         self.stage.links = None
         self._links_asked += 1
         self._links_owed = True
+        self._waits_since = None
         if self.shown:
             self._read_links()
 
@@ -1009,6 +1037,7 @@ class SpacePage(Page):
                 report,
                 failed=failed,
                 hardlinked=hardlinked,
+                links=self.stage.links,
             )
         else:
             disk = addition(
@@ -1018,6 +1047,7 @@ class SpacePage(Page):
                 report,
                 failed=failed,
                 hardlinked=hardlinked,
+                links=self.stage.links,
             )
         return what, disk
 
