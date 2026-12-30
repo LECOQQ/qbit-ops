@@ -120,6 +120,21 @@ def test_the_folder_found_is_saved_then_the_links_are_read(
     assert shell.stage.window is None
 
 
+def test_the_example_in_the_empty_field_is_not_a_value(
+    done: list[Any],
+) -> None:
+    shell, window = _open(done)
+    assert "/mnt/media" in screen(shell)
+
+    shell.press_key("enter")
+
+    assert not window.ready()
+    assert done == []
+    assert shell.stage.window is window
+    shell.paste("/srv")
+    assert "/mnt/media" not in screen(shell)
+
+
 def test_the_path_can_be_typed(here: Path, done: list[Any]) -> None:
     shell, _ = _open(done)
 
