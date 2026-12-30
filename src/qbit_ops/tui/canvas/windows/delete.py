@@ -6,9 +6,14 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import replace
 from functools import partial
+from operator import is_
 from typing import Literal
 
-from qbit_core.features.hardlinks import HardlinkScan, LinkState
+from qbit_core.features.hardlinks import (
+    HardlinkScan,
+    LinkState,
+    reread_links,
+)
 from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
@@ -68,7 +73,26 @@ def _listed(total: int, room: int) -> int:
     return max(1, room - 1)
 
 
-class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
+class _Unlinking:
+    """A delete of files makes what was read of the links untrue: it is
+    dropped as the delete leaves, and read again once the delete is over."""
+
+    _stage: Stage
+    _choice: DeleteChoice
+    _unlinking = False
+
+    def _leaving(self) -> None:
+        self._unlinking = self._choice != "torrents"
+        if self._unlinking:
+            self._stage.forget_links()
+
+    def _files_gone(self) -> None:
+        if self._unlinking:
+            self._unlinking = False
+            self._stage.read_links()
+
+
+class Deletion(_Unlinking, Sending[str, FreshDeletePlans, DeleteOutcome]):
     """The delete a window asks of some torrents."""
 
     #: What goes does not come back.
@@ -87,14 +111,30 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
         return self._asking.target.hashes
 
     def _displayed(self) -> object:
-        """Another choice under the cursor is read again too."""
+        """Another choice under the cursor, or another figure, is read again
+        too."""
         shown = super()._displayed()
-        return None if shown is None else (shown, self._asking.cursor)
+        if shown is None:
+            return None
+        return shown, self._asking.cursor, self._asking._links()
 
     def send(self, choice: DeleteChoice) -> None:
         if not self.sending:
             self._choice, self._counted = choice, self._asking._links()
             self.confirm()
+            # The request could not start: nothing left.
+            if not self.sending:
+                self._files_gone()
+
+    def _take_outcome(
+        self,
+        outcome: DeleteOutcome | None,
+        error: Exception | None,
+        instance: str,
+    ) -> None:
+        # Whatever the answer, or none: files may be gone.
+        self._files_gone()
+        super()._take_outcome(outcome, error, instance)
 
     def _collect(self, asked: tuple[str, ...]) -> FreshDeletePlans | None:
         controller = self._stage.controller
@@ -124,7 +164,9 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
         self._tell(f"{_deleted([('', plan)], self._counted)}{sent_to}")
 
 
-class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
+class GroupedDeletion(
+    _Unlinking, Grouped[str, FreshDeletePlans, DeleteOutcome]
+):
     """`Deletion`, over several instances: shared files and freed space
     are judged within each."""
 
@@ -145,12 +187,25 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
 
     def _displayed(self) -> object:
         shown = super()._displayed()
-        return None if shown is None else (shown, self._asking.cursor)
+        if shown is None:
+            return None
+        return shown, self._asking.cursor, self._asking._links()
 
     def send(self, choice: DeleteChoice) -> None:
         if not self.sending:
             self._choice, self._counted = choice, self._asking._links()
             self.confirm()
+            if not self.sending:
+                self._files_gone()
+
+    def _take_outcome(
+        self,
+        outcome: Replies[str, FreshDeletePlans, DeleteOutcome] | None,
+        error: Exception | None,
+        instance: str,
+    ) -> None:
+        self._files_gone()
+        super()._take_outcome(outcome, error, instance)
 
     def _share(
         self,
@@ -450,12 +505,21 @@ class DeleteWindow(Window):
         self.change = GroupedDeletion(self) if target.owners else Deletion(self)
         #: Under the cursor: a delete, `cancel`, or nothing yet.
         self.cursor: DeleteChoice | Literal["cancel"] | None = None
+        #: The read and the torrents whose links were asked again, the
+        #: answer, and whether it came.
+        self._asked_links: tuple[HardlinkScan, tuple[str, ...]] | None = None
+        self._reread: HardlinkScan | None = None
+        self._answered = False
+        #: What was last judged to hold only a floor, and the verdict.
+        self._judged: tuple[object, ...] = (None, None)
+        self._floor = False
 
     def lit(self) -> Collection[int]:
         return self.target.on_screen()
 
     def advance(self) -> None:
         self.change.advance()
+        self._read_links_of_chosen()
 
     def pace(self) -> float:
         if self.change.reading or self.change.sending:
@@ -484,7 +548,7 @@ class DeleteWindow(Window):
             [key for owner, key in owned if owner.name in lost]
         )
 
-    def _links(self) -> HardlinkScan | None:
+    def _covering(self) -> HardlinkScan | None:
         """What was read of the links, once every torrent chosen is in it."""
         scan = self.stage.links
         if scan is None:
@@ -495,6 +559,72 @@ class DeleteWindow(Window):
             if found is None or found.state is LinkState.UNKNOWN:
                 return None
         return scan
+
+    def _asked_of(self, scan: HardlinkScan) -> bool:
+        asked = self._asked_links
+        return (
+            asked is not None
+            and asked[0] is scan
+            and asked[1] == self.target.keys
+        )
+
+    def _read_links_of_chosen(self) -> None:
+        """Ask the links of the torrents chosen as they are now: what a page
+        read may be old."""
+        scan = self._covering()
+        if scan is None or self._asked_of(scan):
+            return
+        members = (
+            [member for member, _ in self.target.shares()]
+            if self.target.owners
+            else [together.Member("", self.stage.controller)]
+        )
+        listed = {
+            member.name: member.controller.listed_torrents for member in members
+        }
+        asked = scan, self.target.keys
+        self._asked_links, self._reread, self._answered = asked, None, False
+        chosen = [together.split(name) for name in self.target.keys]
+        if not self.stage.recount(
+            partial(reread_links, scan.since_moved(listed), chosen),
+            partial(self._take_links, asked),
+        ):
+            self._asked_links = None
+
+    def _take_links(
+        self,
+        asked: tuple[HardlinkScan, tuple[str, ...]],
+        fresh: HardlinkScan | None,
+        error: Exception | None,
+    ) -> None:
+        if asked is self._asked_links:
+            self._reread, self._answered = fresh, True
+
+    @property
+    def _rereading(self) -> bool:
+        """Whether a figure may still change: nothing is confirmed before."""
+        scan = self._covering()
+        return scan is not None and not (
+            self._asked_of(scan) and self._answered
+        )
+
+    def _links(self) -> HardlinkScan | None:
+        """The links of the torrents chosen, read again for this question,
+        when what they take off its figures holds."""
+        scan, shown = self._covering(), self.change.shown
+        fresh = self._reread
+        if scan is None or fresh is None or shown is None:
+            return None
+        if not self._asked_of(scan):
+            return None
+        judged = fresh, shown
+        if not all(map(is_, judged, self._judged)):
+            self._judged = judged
+            self._floor = any(
+                fresh.only_a_floor(_removed(shown, shared))
+                for shared in (False, True)
+            )
+        return None if self._floor else fresh
 
     def _past_links(
         self, report: DeleteFilesReport, *, shared: bool = False
@@ -736,7 +866,7 @@ class DeleteWindow(Window):
             if self.cursor == choice:
                 for line in (row, row + 1):
                     highlight(frame, x + 1, line, width - 2)
-            ready = self.change.ready
+            ready = self._ready
             ink = palette.text if choice == "torrents" else palette.error
             ink = ink if ready else palette.faint
             frame.write_centred(x, row, width, label, ink, bold=ready)
@@ -761,9 +891,13 @@ class DeleteWindow(Window):
 
     # -- keys and pointer ----------------------------------------------------
 
+    @property
+    def _ready(self) -> bool:
+        return self.change.ready and not self._rereading
+
     def _press(self, choice: DeleteChoice) -> None:
         """Send it, once read. What is shown next is chosen anew."""
-        if self.change.ready:
+        if self._ready:
             self.change.send(choice)
             self.cursor = None
 
@@ -771,9 +905,8 @@ class DeleteWindow(Window):
         if self.change.sending:
             return (Hint("esc", "Close"),)
         change = self.change
-        return choosing_hints(
-            self.cursor, ready=change.ready, waiting=change.waiting
-        )
+        waiting = change.waiting or (change.ready and self._rereading)
+        return choosing_hints(self.cursor, ready=self._ready, waiting=waiting)
 
     def press_key(self, key: str) -> bool:
         """Every key stays here: nothing typed may quit."""

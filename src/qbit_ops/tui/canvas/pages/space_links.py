@@ -131,6 +131,9 @@ def without_links(
         return report, False
     if freed >= report.freed_bytes:
         return report, False
+    # Less, which may only come from a file beside a torrent: nothing holds.
+    if scan.only_a_floor(gone):
+        return replace(report, freed_bytes=None), False
     # An unknown torrent has a figure too, a floor which may well be 0.
     if LinkState.UNKNOWN in states:
         floor = replace(report, freed_bytes=freed, freed_is_minimum=True)

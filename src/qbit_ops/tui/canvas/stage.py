@@ -108,6 +108,8 @@ class Stage:
     scan: Callable[..., bool] = never_reads
     """Like `read`, for the links of the torrents, which may take long. By
     default no file is looked at."""
+    recount: Callable[..., bool] = run_now
+    """Like `scan`, for the links a question reads again."""
     copy: Callable[[str], bool] = lambda text: False
     """Put text on the clipboard. `True` when that is confirmed."""
     refresh: Callable[[], None] = lambda: None
@@ -154,6 +156,8 @@ class Stage:
     """What was last read of the links of the torrents."""
     read_links: Callable[[], None] = lambda: None
     """Read them again."""
+    forget_links: Callable[[], None] = lambda: None
+    """Drop what was read, and what is being read."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property

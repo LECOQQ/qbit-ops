@@ -15,6 +15,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from qbittorrentapi import APIConnectionError
 
 from qbit_core.features.hardlinks import (
     HardlinkScan,
@@ -27,6 +28,7 @@ from qbit_ops.tui.canvas.pages import space_links
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Stage, run_now
 from qbit_ops.tui.canvas.window import Window
+from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.canvas_library import (
     HOST,
@@ -1154,6 +1156,196 @@ def test_a_disk_read_by_two_instances_is_free_once(
     assert _addition(both)[:2] == (free, "+ 7.0 GiB")
 
 
+# -- after a delete, and what has changed since the read ----------------------
+
+
+def _really_deletes(
+    client: FakeQbitClient, *, answer_lost: bool = False
+) -> None:
+    """A delete takes the torrents off the list, with their files if asked."""
+    sent = client.torrents_delete
+
+    def delete(delete_files: bool, torrent_hashes: Any) -> None:
+        hashes = (
+            [torrent_hashes]
+            if isinstance(torrent_hashes, str)
+            else torrent_hashes
+        )
+        for item in [o for o in client.torrents if o["hash"] in hashes]:
+            client.torrents.remove(item)
+            if delete_files:
+                os.remove(item["content_path"])
+        sent(delete_files, torrent_hashes)
+        if answer_lost:
+            raise APIConnectionError("gone")
+
+    client.torrents_delete = delete  # type: ignore[method-assign]
+
+
+def _delete_asked(shell: Shell) -> DeleteWindow:
+    _press(shell, "a", "d")
+    wait(shell, 0.2)
+    window = shell.stage.window
+    assert isinstance(window, DeleteWindow)
+    return window
+
+
+def _delete_with_files(shell: Shell) -> None:
+    _press(shell, "down", "down")
+    # A confirmation is read before it takes the key.
+    wait(shell, 0.1)
+    screen(shell)
+    wait(shell, 1.5)
+    _press(shell, "enter")
+    wait(shell, 0.2)
+
+
+def _files_note(window: DeleteWindow) -> str:
+    return {choice: note for choice, _, note in window.choices()}["files"]
+
+
+def _hardlinked_pair(root: Path) -> FakeQbitClient:
+    """Two torrents whose files are two names of the same data."""
+    first = _held(root, 1, 8, folder="a", at="film.iso")
+    (root / "b").mkdir()
+    os.link(first["content_path"], root / "b" / "film.iso")
+    second = _held(root, 2, 8, folder="b", at="film.iso")
+    return _of(first, second, _witness(root))
+
+
+@pytest.mark.parametrize("lost", (False, True), ids=["answered", "answer lost"])
+def test_the_last_copy_is_not_said_to_free_nothing_after_a_delete(
+    lost: bool, tmp_path: Path
+) -> None:
+    client = _hardlinked_pair(tmp_path)
+    _really_deletes(client, answer_lost=lost)
+    shell = _space(client, 1)
+    _delete_asked(shell)
+    _delete_with_files(shell)
+    if lost:
+        _press(shell, "escape")
+    assert shell.stage.window is None
+
+    read_again(shell)
+    shell.stage.controller.clear_selection()
+    shell.stage.controller.toggle_selection(_hash(2))
+    _sized(shell)
+
+    assert _figure(shell, "Deleting frees") == "+ 8.0 GiB"
+    window = _delete_asked(shell)
+    assert "Hardlinks are not detected." not in screen(shell)
+    assert _files_note(window) == "Frees 8.0 GiB"
+    _delete_with_files(shell)
+    notice = shell.stage.notice
+    if not lost:
+        assert notice is not None and notice.text.endswith("8.0 GiB freed")
+
+
+def test_a_read_under_way_at_a_delete_does_not_come_back(
+    tmp_path: Path,
+) -> None:
+    client = _hardlinked_pair(tmp_path)
+    _really_deletes(client)
+    scan = _Scan()
+    shell = _space(client, 1, scan=scan)
+    scan.held = True
+    _press(shell, "1", "4")
+    work, done = scan.asked[1]
+    stale = work()
+
+    _delete_asked(shell)
+    _delete_with_files(shell)
+    assert shell.stage.links is None
+    done(stale, None)
+
+    assert shell.stage.links is None
+    scan.run(len(scan.asked) - 1)
+    read_again(shell)
+    shell.stage.controller.clear_selection()
+    shell.stage.controller.toggle_selection(_hash(2))
+    _sized(shell)
+    assert _figure(shell, "Deleting frees") == "+ 8.0 GiB"
+
+
+def test_a_delete_the_server_refused_has_the_links_read_again(
+    tmp_path: Path,
+) -> None:
+    client = _hardlinked_pair(tmp_path)
+
+    def refused(*args: Any, **kwargs: Any) -> None:
+        raise APIConnectionError("gone")
+
+    client.torrents_delete = refused  # type: ignore[method-assign]
+    scan = _Scan()
+    shell = _space(client, 1, scan=scan)
+    _delete_asked(shell)
+
+    _delete_with_files(shell)
+
+    assert len(scan.asked) == 2
+
+
+def _extracted(root: Path) -> dict[str, Any]:
+    """An archive of two parts, and the file taken out of it, linked."""
+    folder = root / "data" / "archive"
+    for name, gib in (("1.r00", 1), ("2.r01", 1), ("film.mkv", 3)):
+        _file(folder / name, gib * GIB)
+    _linked(folder / "film.mkv")
+    return torrent(
+        1,
+        size=2 * GIB,
+        completed=2 * GIB,
+        save_path=str(root / "data"),
+        content_path=str(folder),
+        state="stalledUP",
+        num_complete=71,
+    )
+
+
+def test_a_stranger_linked_beside_a_torrent_leaves_what_it_frees_unknown(
+    tmp_path: Path,
+) -> None:
+    shell = _space(_of(_extracted(tmp_path)))
+
+    assert _figure(shell, "Deleting frees") == "unknown"
+
+
+def test_a_torrent_moved_since_the_read_is_not_taken_for_read(
+    tmp_path: Path,
+) -> None:
+    client = _two_paths(tmp_path)
+    shell = _space(client, 1, 2)
+    assert _figure(shell, "Free after") == "16.0 GiB"
+
+    client.torrents[1]["content_path"] = str(tmp_path / "moved" / "film.iso")
+    read_again(shell)
+    wait(shell, 0.1)
+    _sized(shell)
+
+    assert _figure(shell, "Free now") == "unknown"
+    assert _figure(shell, "Free after") == "unknown"
+    assert _fact(shell, "Hardlinked") == "unknown"
+
+
+def test_a_cross_seed_left_out_keeps_its_file_across_instances(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "home,attic")
+    home = [
+        _held(tmp_path, number, 8, folder="home", at="both.iso")
+        for number in (1, 2)
+    ]
+    attic = [_held(tmp_path, 3, 3, linked=True, folder="attic")]
+    both = _Together(home=_of(*home), attic=_of(*attic))
+    both.shell.stage.scan = run_now
+    _mapped(both)
+
+    for name, number in (("home", 1), ("attic", 3)):
+        both.controllers[name].toggle_selection(_hash(number))
+
+    assert _addition(both)[1].startswith("nothing")
+
+
 # -- the application ----------------------------------------------------------
 
 
@@ -1197,3 +1389,49 @@ async def test_the_application_reads_the_files_off_the_interface_thread(
     assert threads and threading.main_thread() not in threads
     assert links is not None
     assert links.torrents[("", _hash(1))].state is LinkState.LINKED
+
+
+async def test_the_application_reads_for_delete_off_the_interface_thread(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    client = _of(_held(tmp_path, 1, 8, linked=True))
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=0.05
+    )
+    threads: list[threading.Thread] = []
+    answers: list[tuple[Any, Exception | None]] = []
+
+    async with app.run_test(size=(120, 36)) as pilot:
+
+        async def until(reached: Callable[[], bool]) -> None:
+            for _ in range(1500):
+                if reached():
+                    return
+                await pilot.pause(0.02)
+            raise AssertionError("never happened")
+
+        await until(lambda: app.controller.state.status is not None)
+        read = app.shell.stage.recount
+
+        def watched(work: Callable[[], Any], done: Callable[..., None]) -> bool:
+            def noted() -> Any:
+                threads.append(threading.current_thread())
+                return work()
+
+            def answered(answer: Any, error: Exception | None) -> None:
+                answers.append((answer, error))
+                done(answer, error)
+
+            return read(noted, answered)
+
+        app.shell.stage.recount = watched
+        await pilot.press("4")
+        await until(lambda: app.shell.stage.links is not None)
+        await pilot.press("a", "d")
+        await until(lambda: bool(answers))
+
+    assert threads and threading.main_thread() not in threads
+    scan, error = answers[0]
+    assert error is None and isinstance(scan, HardlinkScan)
