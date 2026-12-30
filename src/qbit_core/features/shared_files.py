@@ -118,7 +118,7 @@ class DeleteFilesReport:
     kept_bytes: int | None = 0
     # What the others hold on disk, each counted whole.
     deleted_on_disk_bytes: int | None = 0
-    # What hardlinks keep of it: linked elsewhere, or counted once.
+    # What a link outside what goes keeps of it.
     hardlinked_bytes: int = 0
 
     def disproved_by(self, freed: int | None) -> bool:

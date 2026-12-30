@@ -84,20 +84,25 @@ class NotHardlinked:
             return report, False
         keys = [("", value.lower()) for value in going]
         freed = self._scan.freed_bytes(keys)
+        held = self._scan.held_bytes(keys)
         # A figure which may fall short of what goes proves nothing.
         if (
             freed is None
+            or held is None
             or report.freed_bytes is None
             or self._scan.only_a_floor(keys)
         ):
             return report, False
         if freed < report.freed_bytes:
-            # A floor cannot say how much of the difference the links keep.
+            # The rest of the difference is shared between the chosen ones.
+            # A floor cannot say how much of it the links keep.
             report = replace(
                 report,
                 freed_bytes=freed,
                 hardlinked_bytes=(
-                    0 if report.freed_is_minimum else report.freed_bytes - freed
+                    0
+                    if report.freed_is_minimum
+                    else min(held, report.freed_bytes - freed)
                 ),
             )
         return report, True

@@ -177,36 +177,48 @@ def test_a_link_made_after_the_preview_keeps_the_torrent(
     assert [change.name for change in applied.changes] == ["paired", "twin"]
 
 
-@pytest.mark.parametrize(
-    ("selection", "freed", "held"),
-    [
-        # `twin` stays and keeps the file.
-        (["--category", "kept"], 0, SIZE),
-        # `paired` and `twin` go together: the file is freed once.
-        (["--name-regex", "^(paired|twin)$"], SIZE, SIZE),
-    ],
-)
-def test_what_hardlinks_keep_is_not_said_counted_once(
-    tmp_path: Path,
-    runner: CliRunner,
-    configure_qbit_backend,
-    selection: list[str],
-    freed: int,
-    held: int,
-) -> None:
-    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
-
+def _preview(runner: CliRunner, *selection: str) -> dict[str, Any]:
     result = runner.invoke(
         app,
         ["torrents", "delete", "--not-hardlinked", "--with-data", *selection]
         + ["--format", "json"],
     )
-
     assert result.exit_code == ExitCode.SUCCESS, result.stderr
-    document = json.loads(result.stdout)
-    assert document["freed_bytes"] == freed
-    assert document["hardlinked_bytes"] == held
+    return json.loads(result.stdout)
+
+
+def test_what_a_torrent_staying_keeps_is_held_by_hardlinks(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
+
+    # `twin` stays and keeps the file.
+    document = _preview(runner, "--category", "kept")
+
+    assert document["freed_bytes"] == 0
+    assert document["hardlinked_bytes"] == SIZE
     assert document["counted_once_bytes"] == 0
+
+
+def test_what_chosen_torrents_share_is_counted_once(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
+
+    # `paired` and `twin` go together: nothing keeps the file.
+    document = _preview(runner, "--name-regex", "^(paired|twin)$")
+
+    assert document["freed_bytes"] == SIZE
+    assert document["counted_once_bytes"] == SIZE
+    assert "hardlinked_bytes" not in document
+
+    table = runner.invoke(
+        app,
+        ["torrents", "delete", "--not-hardlinked", "--with-data"]
+        + ["--name-regex", "^(paired|twin)$"],
+    )
+    assert "Shared between them: 1000 B, counted once." in table.stdout
+    assert "Not freed" not in table.stdout
 
 
 def test_a_figure_which_may_fall_short_is_not_taken(tmp_path: Path) -> None:
