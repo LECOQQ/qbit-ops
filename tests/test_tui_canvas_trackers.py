@@ -1567,7 +1567,7 @@ def test_a_preview_says_what_undo_will_not_give_back(
 
     assert notes
     said = _in_window(shell)
-    assert [note for note in notes if note not in said] == []
+    assert [note for note in notes if said.count(note) != 1] == []
 
 
 @pytest.mark.parametrize(

@@ -141,7 +141,6 @@ from qbit_core.features.transfer import (
 from qbit_core.features.undo import (
     UndoPlan,
     apply_undo,
-    irreversible_reason,
     plan_undo,
 )
 from qbit_core.qbit.client import (
@@ -2905,10 +2904,7 @@ class TuiController:
             )
         notes: tuple[str, ...] = ()
         if plan.changes:
-            operation = _TRACKER_OPERATIONS[type(plan)]
-            lasting = irreversible_reason(operation)
-            before = (lasting,) if lasting else ()
-            notes = (*before, *foretold(operation, plan))
+            notes = foretold(_TRACKER_OPERATIONS[type(plan)], plan)
         return FreshTrackerPlan(
             plan, self._client_identity, bare, elsewhere, notes
         )

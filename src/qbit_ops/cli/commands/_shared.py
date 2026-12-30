@@ -77,12 +77,15 @@ def _warned_and_journaled(
     incomplete: Callable[[], bool] | None,
     unanswered: Callable[[], bool] | None,
     recheck: Callable[[], None] | None,
+    in_question: str,
 ) -> Callable[[], None]:
     """Warn of what cannot be undone, and return `apply_fn` as recorded in
-    the change journal, `recheck()` run first."""
+    the change journal, `recheck()` run first. `in_question` is what the
+    question to come already says."""
     client, plan = record
     for note in foretold(operation, plan):
-        rendering.print_warning(note)
+        if note != in_question:
+            rendering.print_warning(note)
     journaled = partial(
         record_and_apply,
         client,
@@ -181,6 +184,11 @@ def run_mutation(
         status = MutationStatus.NO_MATCH
     elif not has_changes:
         status = MutationStatus.NO_CHANGES
+    # Over several instances, the one question under every preview says it.
+    asked = (
+        fleet.planning()
+        and policy.decide() is ExecutionDecision.APPLY_WITH_PROMPT
+    )
     prepare = partial(
         _warned_and_journaled,
         operation,
@@ -189,6 +197,7 @@ def run_mutation(
         incomplete,
         unanswered,
         recheck,
+        step.lasting if asked else "",
     )
     if fleet.planning():
         _keep_step(step, status, prepare)

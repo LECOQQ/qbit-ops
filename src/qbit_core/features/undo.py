@@ -209,12 +209,14 @@ def irreversible_reason(operation: MutationOperation) -> str | None:
 
 def foretold_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
     """What a preview has to warn about before anything is applied: a
-    deletion, or a tracker URL that will not be recorded.
+    change that cannot be undone, or a tracker URL that will not be recorded.
+    An undo is itself the way back: nothing is added to its preview.
 
     Reads the plan only, never qBittorrent.
     """
-    if operation is MutationOperation.TORRENTS_DELETE:
-        return (_IRREVERSIBLE[operation],)
+    reason = irreversible_reason(operation)
+    if reason and operation is not MutationOperation.UNDO:
+        return (reason,)
     urls: list[str] = []
     halved = 0
     match operation:
@@ -425,8 +427,7 @@ def describe_change(
     for the values in place.
     """
     action = operation.value
-    reason = irreversible_reason(operation)
-    notes = (reason,) if reason else foretold_notes(operation, plan)
+    notes = foretold_notes(operation, plan)
     recorder = _Recorder(unread=client is None)
     match operation:
         case MutationOperation.TORRENTS_REANNOUNCE:
