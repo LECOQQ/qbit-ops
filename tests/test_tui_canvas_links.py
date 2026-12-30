@@ -352,6 +352,30 @@ def test_a_count_short_of_an_unknown_says_so(tmp_path: Path) -> None:
     assert _figure(shell, "Deleting frees") == "unknown"
 
 
+def test_episodes_of_one_folder_are_given_no_figure(tmp_path: Path) -> None:
+    """The listed figure counts the folder once, and the files may be theirs
+    one each."""
+    folder = tmp_path / "data" / "show"
+    episodes = []
+    for number in (1, 2, 3):
+        _file(folder / f"{number}.mkv", GIB)
+        episodes.append(
+            torrent(
+                number,
+                size=GIB,
+                completed=GIB,
+                save_path=str(tmp_path / "data"),
+                content_path=str(folder),
+                state="stalledUP",
+            )
+        )
+    client = _of(*episodes, _witness(tmp_path))
+
+    shell = _space(client, 1, 2, 3)
+
+    assert _figure(shell, "Deleting frees") == "unknown"
+
+
 def test_a_count_of_none_is_not_said_over_an_unknown(tmp_path: Path) -> None:
     client = _of(
         _held(tmp_path, 1, 8),

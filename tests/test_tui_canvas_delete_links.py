@@ -697,6 +697,41 @@ def test_a_figure_no_longer_proven_is_confirmed_again_though_the_same(
     _says(shell, window, 3000)
 
 
+def test_two_folders_whose_older_copies_lost_their_links_are_asked_again(
+    tmp_path: Path,
+) -> None:
+    """A film and an older version in each of two folders, hardlinked across.
+    Linked elsewhere too, only the lone torrent goes; no longer so, far more
+    than it goes, and the figure worked out stays the same."""
+    for name, size in (("film", 4000), ("old", 5000)):
+        first = _file(tmp_path / "one" / name, size, linked=False)
+        (tmp_path / "two").mkdir(exist_ok=True)
+        os.link(first, tmp_path / "two" / name)
+        os.link(first, tmp_path / f"{name}.elsewhere")
+    torrents = [
+        torrent(
+            number,
+            save_path=str(tmp_path),
+            content_path=str(tmp_path / folder),
+            size=4000,
+            completed=4000,
+        )
+        for number, folder in ((1, "one"), (2, "two"))
+    ]
+    torrents.append(_torrent(3, _file(tmp_path / "lone", 10)))
+    client = library_client(torrents=torrents)
+    shell, window = _asked_to_delete(client, 1, 2, 3)
+    _known(shell, _scan(one=torrents))
+    _says(shell, window, 10)
+    for name in ("film", "old"):
+        os.remove(tmp_path / f"{name}.elsewhere")
+
+    _keys(shell, "down", "down", "enter")
+
+    assert client.deleted_hashes == []
+    assert _UNREAD in screen(shell)
+
+
 def test_torrents_alone_are_deleted_whatever_the_links_became(
     tmp_path: Path,
 ) -> None:
