@@ -4,7 +4,7 @@ description: "Supprimez des torrents avec ou sans leurs fichiers, gardez les fic
 lang: fr
 translation: reference/deleting-and-space/
 ---
-<!-- translates: docs/reference/deleting-and-space.md 1805d467c18d -->
+<!-- translates: docs/reference/deleting-and-space.md 66771a41ffb4 -->
 
 # Suppression et espace
 
@@ -134,11 +134,14 @@ en premier : il n'y a donc rien à régler quand les deux voient les fichiers a
 même endroit. Dans un conteneur, montez le dossier de téléchargement au chemin
 de qBittorrent, en lecture seule.
 
-Sinon, `QBIT_PATH_MAP` dit où se trouve ici un dossier de qBittorrent :
+Sinon, `QBIT_PATH_MAP` dit où se trouve ici un dossier de qBittorrent, les deux
+chemins étant absolus :
 
 ```text
 QBIT_PATH_MAP=/downloads=/path/on/host
 ```
+
+![qBittorrent, dans Docker, appelle un dossier /downloads. qbit-ops, sur l'hôte, appelle ce même dossier /srv/media. QBIT_PATH_MAP=/downloads=/srv/media relie les deux noms.](../../assets/path-map.fr.svg)
 
 Des virgules séparent plusieurs paires, et le plus long dossier de qBittorrent
 qui contient un chemin l'emporte. Une instance nommée lit la sienne,

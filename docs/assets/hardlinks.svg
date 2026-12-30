@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 214" width="460" height="273" role="img" aria-labelledby="title desc">
+  <title id="title">Hardlinked or not</title>
+  <desc id="desc">Two cases side by side. Hardlinked: the torrent and the library both point to one file, so deleting frees nothing. Not hardlinked: only the torrent points to its file, so deleting frees it all.</desc>
+  <style>
+    .bg { fill: #f9f5ee; stroke: #dcd5ca; }
+    .zone { fill: none; stroke: #b9afa3; stroke-dasharray: 4 4; }
+    .box { fill: #f0eae1; stroke: #cfc6b9; }
+    .pick { fill: #f0eae1; stroke: #a04a04; stroke-width: 2; }
+    .keep { fill: #f0eae1; stroke: #27713d; stroke-width: 2; }
+    .gone { fill: none; stroke: #8a7f75; stroke-width: 1.5; stroke-dasharray: 4 4; }
+    .ln { fill: none; stroke: #635951; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .lk { stroke: #27713d; }
+    .lg { stroke: #a39a90; stroke-dasharray: 3 5; }
+    .ic { fill: none; stroke: #27221d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .ig { stroke: #8a7f75; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; font-size: 15px; font-weight: 600; }
+    .s { font-size: 13px; font-weight: 400; fill: #635951; }
+    .c { text-anchor: middle; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1b1815; stroke: #3b3530; }
+      .zone { stroke: #5b534c; }
+      .box { fill: #25211d; stroke: #4a433d; }
+      .pick { fill: #25211d; stroke: #faa24b; }
+      .keep { fill: #25211d; stroke: #79d28d; }
+      .gone { stroke: #8b8279; }
+      .ln { stroke: #b2aba3; }
+      .lk { stroke: #79d28d; }
+      .lg { stroke: #6d655e; }
+      .ic { stroke: #f0ece5; }
+      .ig { stroke: #8b8279; }
+      text { fill: #f0ece5; }
+      .s { fill: #b2aba3; }
+    }
+  </style>
+  <rect x="0.5" y="0.5" width="359" height="213" rx="14" class="bg"/>
+  <text x="90" y="32" class="c">Hardlinked</text>
+  <text x="270" y="32" class="c">Not hardlinked</text>
+  <path d="M180 18V196" class="zone"/>
+
+  <rect x="18" y="46" width="66" height="50" rx="10" class="pick"/>
+  <path d="M40 75v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
+  <text x="51" y="90" class="s c">torrent</text>
+  <rect x="96" y="46" width="66" height="50" rx="10" class="box"/>
+  <path d="M115 56h9l4 4h15v16h-28z" class="ic"/>
+  <text x="129" y="90" class="s c">library</text>
+  <path d="M51 100v8q0 8 8 8h23q8 0 8 8v4" class="ln lg"/>
+  <path d="M129 100v8q0 8-8 8h-23q-8 0-8 8v4" class="ln lk"/>
+  <rect x="42" y="130" width="96" height="36" rx="10" class="keep"/>
+  <path d="M57 135h12l7 7v19h-19zm12 0v7h7" class="ic"/>
+  <text x="84" y="153">file</text>
+  <text x="90" y="192" class="s c">delete frees nothing</text>
+
+  <rect x="237" y="46" width="66" height="50" rx="10" class="pick"/>
+  <path d="M259 75v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
+  <text x="270" y="90" class="s c">torrent</text>
+  <path d="M270 100v28" class="ln lg"/>
+  <rect x="222" y="130" width="96" height="36" rx="10" class="gone"/>
+  <path d="M237 135h12l7 7v19h-19zm12 0v7h7" class="ic ig"/>
+  <text x="264" y="153" class="s">file</text>
+  <text x="270" y="192" class="s c">delete frees it all</text>
+</svg>

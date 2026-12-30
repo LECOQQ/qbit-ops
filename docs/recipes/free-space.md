@@ -21,7 +21,7 @@ its port too if its address has one.
 
 ## 👀 Preview the deletion
 
-<video controls muted playsinline preload="metadata" width="1600" height="900" style="max-width:100%;height:auto;border-radius:8px" poster="../assets/cli-space.webp" aria-label="Terminal recording: a preview of 3 finished torrents to delete with their files, 11.7 GiB to free, then the deletion applied and confirmed.">
+<video controls muted playsinline preload="metadata" width="1920" height="1290" style="max-width:100%;height:auto;border-radius:8px" poster="../assets/cli-space.webp" aria-label="Terminal recording: a preview of 3 finished torrents to delete with their files, 11.7 GiB to free, then the deletion applied and confirmed.">
   <source src="../assets/cli-space.mp4" type="video/mp4">
   <a href="../assets/cli-space.mp4">Recording: 3 finished torrents and their files, previewed then deleted.</a>
 </video>
@@ -72,6 +72,11 @@ list.
   the space comes back only once the copy in the library is gone too.
 
 ![Torrents A and B are deleted, torrent C is kept. The file that only A uses is erased. The file that B and C share stays: C still needs it.](../assets/shared-files.svg)
+
+Deleting a torrent with its files (`--with-data`) frees the space only once
+nothing else links to them.
+
+![Two cases side by side. Hardlinked: the torrent and the library both point to one file, so deleting frees nothing. Not hardlinked: only the torrent points to its file, so deleting frees it all.](../assets/hardlinks.svg)
 
 **Or leave the linked ones out.** `--not-hardlinked` takes only the torrents
 whose files have no hardlink outside your torrents. It reads the files, so it

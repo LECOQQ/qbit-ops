@@ -23,7 +23,7 @@ avec chacun. Écrivez aussi son port si son adresse en a un.
 
 ## 👀 Prévisualiser la suppression
 
-<video controls muted playsinline preload="metadata" width="1600" height="900" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-space.webp" aria-label="Enregistrement d'un terminal montrant l'aperçu de 3 torrents terminés à supprimer avec leurs fichiers, 11,7 Gio à libérer, puis la suppression appliquée et confirmée.">
+<video controls muted playsinline preload="metadata" width="1920" height="1290" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-space.webp" aria-label="Enregistrement d'un terminal montrant l'aperçu de 3 torrents terminés à supprimer avec leurs fichiers, 11,7 Gio à libérer, puis la suppression appliquée et confirmée.">
   <source src="../../assets/cli-space.mp4" type="video/mp4">
   <a href="../../assets/cli-space.mp4">Enregistrement de 3 torrents terminés et de leurs fichiers, en aperçu puis supprimés.</a>
 </video>
@@ -76,6 +76,11 @@ quitté la liste.
   supprimée elle aussi.
 
 ![Les torrents A et B sont supprimés, le torrent C est gardé. Le fichier que seul A utilise est effacé. Celui que B et C partagent reste&nbsp;: C en a encore besoin.](../../assets/shared-files.fr.svg)
+
+Supprimer un torrent avec ses fichiers (`--with-data`) ne libère la place que
+lorsque plus rien d'autre n'a de lien vers eux.
+
+![Deux cas côte à côte. Avec lien dur&nbsp;: le torrent et les médias désignent le même fichier, supprimer ne libère donc rien. Sans lien dur&nbsp;: seul le torrent désigne son fichier, supprimer libère donc tout.](../../assets/hardlinks.fr.svg)
 
 **Ou laisser de côté ceux qui sont liés.** `--not-hardlinked` ne prend que les
 torrents dont les fichiers n'ont aucun lien dur hors de vos torrents. La
