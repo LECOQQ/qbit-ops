@@ -22,6 +22,7 @@ from urllib.parse import unquote, urlsplit
 
 from qbit_core.errors import InvalidInputError, QbitAuthenticationError
 from qbit_core.features.status import shown_host
+from qbit_core.features.torrents import LinksChangedError
 from qbit_core.features.undo import (
     VALUE_KINDS,
     ChangeRecord,
@@ -178,6 +179,10 @@ def record_and_apply(
     except BaseException as error:
         if entry is None:
             raise
+        if isinstance(error, LinksChangedError):
+            # Raised before anything was sent.
+            _drop_entry(entry, warn)
+            raise
         # A call cut by Ctrl-C may still be carried out, as an unanswered
         # one. Reading again after a refused login would send one more
         # request with the credentials qBittorrent just refused.
@@ -203,10 +208,6 @@ def record_and_apply(
         # A removal judges shared files again as it applies, and an import
         # says only then how its torrents went in.
         record = with_outcome(entry.record, applied)
-        if entry.record.torrents and not record.torrents:
-            # Every torrent left the selection: nothing was changed.
-            _drop_entry(entry, warn)
-            return True
         closed = replace(entry, state="applied", record=record)
         kept = _close_entry(closed, warn)
     if kept is not None:

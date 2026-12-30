@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -16,15 +18,13 @@ from typer.testing import CliRunner
 
 from qbit_core.features import link_filter
 from qbit_core.features.link_filter import NotHardlinked
-from qbit_core.features.torrents import (
-    apply_bulk_torrent_action,
-    plan_bulk_torrent_action,
-)
+from qbit_core.features.torrents import plan_bulk_torrent_action
 from qbit_core.shared.selection import TorrentFilter
+from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.config import load_path_map
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_interactive, make_torrent
 
 SIZE = 1000
 
@@ -40,9 +40,13 @@ def _link(source: Path, target: Path) -> None:
     os.link(source, target)
 
 
+def _hash(name: str) -> str:
+    return name.encode().hex().ljust(40, "0")
+
+
 def _torrent(name: str, content: Path, **extra: Any) -> dict[str, Any]:
     values: dict[str, Any] = {
-        "hash": name.encode().hex().ljust(40, "0"),
+        "hash": _hash(name),
         "name": name,
         "content_path": str(content),
         "save_path": str(content.parent),
@@ -159,35 +163,206 @@ def test_a_disk_without_any_hardlink_says_what_to_do(
     assert "leave --not-hardlinked out" in result.stderr
 
 
-def test_a_link_made_after_the_preview_keeps_the_torrent(
-    tmp_path: Path,
+def _change_before_the_send(
+    monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]
 ) -> None:
-    client = FakeQbitClient(torrents=_library(tmp_path))
-    filters = TorrentFilter(
-        not_hardlinked=NotHardlinked(load_path_map, lambda *_: None)
-    )
-    plan = plan_bulk_torrent_action(
-        client, "delete", filters=filters, delete_files=True
-    )
-    assert [change.name for change in plan.changes] == [
-        "alone",
-        "paired",
-        "twin",
-    ]
-    assert plan.links_counted
+    """Run `change` once, after the preview and before the files are read
+    again."""
+    real = link_filter.scan_hardlinks
+    reads: list[None] = []
 
-    _link(tmp_path / "downloads/alone.mkv", tmp_path / "library/alone.mkv")
-    applied = apply_bulk_torrent_action(client, plan)
+    def _scan(libraries: Any) -> Any:
+        reads.append(None)
+        if len(reads) == 2:
+            change()
+        return real(libraries)
 
-    assert [change.name for change in applied.left_out_by_links] == ["alone"]
-    sent = [
+    monkeypatch.setattr(link_filter, "scan_hardlinks", _scan)
+
+
+def _delete(runner: CliRunner, *options: str, answers: str = "") -> Any:
+    return runner.invoke(
+        app,
+        ["torrents", "delete", "--not-hardlinked", "--with-data"]
+        + ["--no-dry-run", *options],
+        input=answers,
+    )
+
+
+def _sent(client: FakeQbitClient) -> list[str]:
+    return [
         value
         for name, _args, kwargs in client.calls
         if name == "torrents_delete"
         for value in kwargs["torrent_hashes"]
     ]
-    assert sent == [change.hash for change in applied.changes]
-    assert [change.name for change in applied.changes] == ["paired", "twin"]
+
+
+def _terminal(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    configure_qbit_backend: Any,
+) -> FakeQbitClient:
+    make_interactive(monkeypatch)
+    client = FakeQbitClient(torrents=_library(root))
+    configure_qbit_backend(client=client)
+    return client
+
+
+def _questions(result: Any) -> int:
+    return result.stderr.count("Permanently delete")
+
+
+def test_an_unchanged_delete_is_asked_once(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+
+    result = _delete(runner, answers="y\n")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.stderr
+    assert _questions(result) == 1
+    assert _sent(client) == [_hash(n) for n in ("alone", "paired", "twin")]
+
+
+def test_a_link_gone_since_the_preview_is_asked_again(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+    # `twin` stays: its link is all that keeps the file.
+    _change_before_the_send(
+        monkeypatch, (tmp_path / "downloads/cross/paired.mkv").unlink
+    )
+
+    result = _delete(runner, "--category", "kept", answers="y\nn\n")
+
+    assert _questions(result) == 2
+    assert _sent(client) == []
+    assert result.stdout.index("Frees 0 B") < result.stdout.index(
+        "Frees 1000 B"
+    )
+    assert read_journal() == []
+
+
+@pytest.mark.parametrize(
+    ("answers", "names"),
+    [("y\nn\n", []), ("y\ny\n", ["paired", "twin"])],
+)
+def test_one_torrent_linked_since_the_preview_holds_them_all(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    answers: str,
+    names: list[str],
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+    _change_before_the_send(
+        monkeypatch,
+        partial(
+            _link,
+            tmp_path / "downloads/alone.mkv",
+            tmp_path / "library/alone.mkv",
+        ),
+    )
+
+    result = _delete(runner, answers=answers)
+
+    assert result.exit_code == ExitCode.SUCCESS, result.stderr
+    assert _questions(result) == 2
+    assert _sent(client) == [_hash(name) for name in names]
+    recorded = [
+        torrent.name
+        for entry in read_journal()
+        if entry.record
+        for torrent in entry.record.torrents
+    ]
+    assert recorded == names
+
+
+def test_a_file_not_read_again_takes_its_torrent_out(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+    _change_before_the_send(
+        monkeypatch, (tmp_path / "downloads/alone.mkv").unlink
+    )
+
+    result = _delete(runner, answers="y\nn\n")
+
+    assert _questions(result) == 2
+    assert _sent(client) == []
+    # `alone` joins `gone` among what could not be checked.
+    assert "2 of 3 torrents" not in result.stderr
+    assert "1 of 3 torrents" in result.stderr
+
+
+def test_a_reread_cut_short_sends_nothing(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+    real = link_filter.scan_hardlinks
+    limits = iter([30.0, 0.0])
+    monkeypatch.setattr(
+        link_filter,
+        "scan_hardlinks",
+        lambda libraries: real(libraries, time_limit=next(limits)),
+    )
+
+    result = _delete(runner, answers="y\n")
+
+    assert result.exit_code == ExitCode.ERROR
+    assert _questions(result) == 1
+    assert _sent(client) == []
+    assert read_journal() == []
+
+
+@pytest.mark.parametrize(
+    ("options", "answers"),
+    [
+        (["--yes"], ""),
+        # The JSON shows no figure to answer to.
+        (["--format", "json"], "y\n"),
+        # Nothing is left to ask about.
+        (["--name-regex", "^alone$"], "y\n"),
+    ],
+)
+def test_a_change_which_cannot_be_asked_again_stops(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    answers: str,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+    _change_before_the_send(
+        monkeypatch,
+        partial(
+            _link,
+            tmp_path / "downloads/alone.mkv",
+            tmp_path / "library/alone.mkv",
+        ),
+    )
+
+    result = _delete(runner, *options, answers=answers)
+
+    assert result.exit_code == ExitCode.ERROR, result.stderr
+    assert _questions(result) <= 1
+    assert _sent(client) == []
+    assert read_journal() == []
 
 
 def _preview(runner: CliRunner, *selection: str) -> dict[str, Any]:
