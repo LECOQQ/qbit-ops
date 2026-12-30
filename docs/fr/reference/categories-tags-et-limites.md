@@ -4,6 +4,7 @@ description: "Changez d'un coup la catégorie, les tags ou les limites de vitess
 lang: fr
 translation: reference/categories-tags-limits/
 ---
+<!-- translates: docs/reference/categories-tags-limits.md 664dcf331e6d -->
 
 # Catégories, tags et limites
 

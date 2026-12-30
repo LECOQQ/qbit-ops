@@ -4,6 +4,7 @@ description: "Toutes les façons d'installer qbit-ops, la CLI et la TUI pour qBi
 lang: fr
 translation: INSTALL/
 ---
+<!-- translates: docs/INSTALL.md 52573e3e7dfe -->
 
 # Installer
 

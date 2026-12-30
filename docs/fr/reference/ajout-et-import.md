@@ -4,6 +4,7 @@ description: "Ajoutez des liens magnet, des URL et des fichiers .torrent, ou imp
 lang: fr
 translation: reference/adding-and-importing/
 ---
+<!-- translates: docs/reference/adding-and-importing.md 7db381aefb69 -->
 
 # Ajout et import
 

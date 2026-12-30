@@ -4,6 +4,7 @@ description: "Voyez ce que porte chaque tracker et lequel a un problème, ajoute
 lang: fr
 translation: reference/trackers-and-passkeys/
 ---
+<!-- translates: docs/reference/trackers-and-passkeys.md 9b85561d314d -->
 
 # Trackers et passkeys
 

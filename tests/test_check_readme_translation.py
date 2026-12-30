@@ -59,9 +59,7 @@ def test_a_stale_version_in_the_translation_fails() -> None:
 
 
 def test_the_repository_translation_is_current() -> None:
-    english = (ROOT / "README.md").read_text(encoding="utf-8")
-    translated = (ROOT / "README.fr.md").read_text(encoding="utf-8")
-    assert check.problems(english, translated) == []
+    assert check.main([]) == 0
 
 
 @pytest.fixture

@@ -4,6 +4,7 @@ description: "Laissez un agent IA consulter votre bibliothèque qBittorrent, et 
 lang: fr
 translation: MCP/
 ---
+<!-- translates: docs/MCP.md 6c0827bbfcc4 -->
 
 # MCP (expérimental)
 

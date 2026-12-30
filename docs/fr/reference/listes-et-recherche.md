@@ -4,6 +4,7 @@ description: "Agissez sur un torrent, une liste de hashes ou tout, retrouvez un 
 lang: fr
 translation: reference/lists-and-search/
 ---
+<!-- translates: docs/reference/lists-and-search.md 67d1631461c0 -->
 
 # Listes et recherche
 

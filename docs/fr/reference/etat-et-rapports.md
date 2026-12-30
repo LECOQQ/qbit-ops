@@ -4,6 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
+<!-- translates: docs/reference/status-and-reports.md ecd676665e6a -->
 
 # État et rapports
 

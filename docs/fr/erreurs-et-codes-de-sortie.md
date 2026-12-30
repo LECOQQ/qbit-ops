@@ -4,6 +4,7 @@ description: "Ce que veut dire chaque code de sortie de qbit-ops, ce qui part su
 lang: fr
 translation: ERRORS_AND_EXIT_CODES/
 ---
+<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 3d2806ef463d -->
 
 # Erreurs et codes de sortie
 
