@@ -189,9 +189,11 @@ def _may_stay(
     `entries`, which may all stay: they add up to just what the folder holds
     beyond its torrents. None when no such files are found."""
     left = _beyond(members)
-    # With room for the files of one more, its torrents may not share theirs.
+    # Torrents of one folder may hold different files of it, unless what it
+    # holds beyond them is small beside each.
     if not left or (
-        len(members) > 1 and left >= min(m.on_disk for m in members)
+        len(members) > 1
+        and left * BIG_FILE_SHARE >= min(m.on_disk for m in members)
     ):
         return {}
     found: dict[tuple[int, int], int] = {}
