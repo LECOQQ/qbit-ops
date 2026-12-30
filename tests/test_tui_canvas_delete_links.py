@@ -731,3 +731,53 @@ def test_all_together_keeps_what_was_confirmed_until_the_answer(
     assert window.change.sending
     assert _UNREAD not in screen(both.shell)
     _says(both.shell, window, 2000)
+
+
+def test_nothing_read_is_kept_while_the_delete_is_under_way(
+    tmp_path: Path,
+) -> None:
+    shell, _, torrents = _question(tmp_path, _PLAIN)
+    _known(shell, _scan(one=torrents))
+    _keys(shell, "down", "down")
+    held = _Scan(held=True)
+    shell.stage.run = held
+
+    _keys(shell, "enter")
+
+    assert len(held.asked) == 1
+    assert shell.stage.links is None
+
+
+def test_all_together_reads_the_files_again_once_they_are_deleted(
+    tmp_path: Path,
+) -> None:
+    listed = {
+        name: [_torrent(1, _file(tmp_path / name, 2000))]
+        for name in ("home", "attic")
+    }
+    both = _Together(
+        **{name: library_client(torrents=held) for name, held in listed.items()}
+    )
+    both.shell.stage.scan = run_now
+    # The page of Space reads the files.
+    both.press("4")
+    wait(both.shell, 6)
+    before = both.shell.stage.links
+    assert before is not None
+    both.press("2", "ctrl+a", "a", "d")
+    wait(both.shell, 0.5)
+    both.press("down", "down")
+    _read_through(both)
+    # The answer comes after the confirmation, as it does off the screen.
+    held = _Scan(held=True)
+    both.shell.stage.run = held
+
+    both.press("enter")
+    held.run(0)
+    assert [len(c.deleted_hashes) for c in both.clients.values()] == [1, 1]
+
+    both.press("4")
+    wait(both.shell, 6)
+
+    assert both.shell.stage.links is not None
+    assert both.shell.stage.links is not before
