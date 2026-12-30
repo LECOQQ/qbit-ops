@@ -74,11 +74,11 @@ def test_importing_cli_app_defers_tui_and_textual_until_requested() -> None:
     """`import qbit_ops.cli.app` must not import `qbit_ops.tui` or Textual
     by itself.
 
-    A second statement in the same process then imports `qbit_ops.tui.app`
-    directly, proving Textual *is* actually available (the `tui` extra
-    is installed in this environment) -- the absence above is a
-    deliberate deferral, not a missing dependency masking the real
-    test.
+    A second statement in the same process then imports
+    `qbit_ops.tui.canvas.app` directly, proving Textual *is* actually
+    available (the `tui` extra is installed in this environment) -- the
+    absence above is a deliberate deferral, not a missing dependency
+    masking the real test.
     """
     script = (
         "import sys\n"
@@ -88,7 +88,7 @@ def test_importing_cli_app_defers_tui_and_textual_until_requested() -> None:
         "    name == 'textual' or name.startswith('textual.')\n"
         "    for name in sys.modules\n"
         "), sorted(n for n in sys.modules if 'textual' in n)\n"
-        "import qbit_ops.tui.app\n"
+        "import qbit_ops.tui.canvas.app\n"
         "assert 'qbit_ops.tui' in sys.modules\n"
         "assert any(\n"
         "    name == 'textual' or name.startswith('textual.')\n"

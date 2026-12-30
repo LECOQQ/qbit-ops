@@ -77,7 +77,8 @@ def _module_level_imported_modules(source: str) -> set[str]:
     """Return every dotted module path imported at *module top level*.
 
     Unlike `module_level_imported_roots`, keeps the full dotted path
-    (e.g. `qbit_ops.tui.app`, not just `qbit_ops`), so a caller can check
+    (e.g. `qbit_ops.tui.canvas.app`, not just `qbit_ops`), so a caller can
+    check
     for a specific submodule rather than only its root package.
     """
     tree = ast.parse(source)
