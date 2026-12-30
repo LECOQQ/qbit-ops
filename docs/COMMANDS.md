@@ -320,6 +320,25 @@ on stderr, naming every instance, its count and what cannot be undone:
 
 A change keeps the name of its instance in the [undo journal](#-undoing-a-change).
 
+### Where the files are
+
+To tell which torrents hold data that nothing else links to, qbit-ops reads
+their files on this machine: names, sizes and link counts. It opens no file and
+writes nothing there. The path qBittorrent reports is tried first, so there is
+nothing to set when both see the files at the same place. In a container, mount
+the download folder at qBittorrent's path, read-only.
+
+Otherwise `QBIT_PATH_MAP` says where a folder of qBittorrent is here:
+
+```text
+QBIT_PATH_MAP=/downloads=/path/on/host
+```
+
+Commas separate several pairs, and the longest folder of qBittorrent that holds
+a path wins. A named instance reads its own, `QBIT_SEEDBOX_PATH_MAP` for one.
+The setting cannot hold a path with a comma or an equals sign. Set it in the
+shell or in the user file: a `.env` in the current directory cannot.
+
 ## 🩺 Status and the TUI
 
 ```bash

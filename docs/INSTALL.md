@@ -134,6 +134,11 @@ another workflow, or from another ref of the repository, from passing.
 Images published before that workflow ran from the tag carry the branch
 as their ref: drop `--source-ref` to verify those.
 
+qbit-ops reads hardlinks from the files themselves: mount the download folder
+read-only at the path qBittorrent gives it, with
+`-v /path/on/host:/downloads:ro`
+([where the files are](COMMANDS.md#where-the-files-are)).
+
 For a long-lived setup, see the
 [Compose example](https://github.com/LECOQQ/qbit-ops/blob/main/docs/examples/docker-compose.yml).
 
