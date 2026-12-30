@@ -38,7 +38,7 @@ par leur hash. Pour ajouter des torrents,
 | --- | --- |
 | Catégorie | La renseigne seulement là où le torrent n'en a pas |
 | Tags et trackers | Ajoute ceux qui manquent, n'en retire aucun |
-| Règles de téléchargement automatique RSS | Ajoute une règle dont le nom est libre, n'en réécrit jamais |
+| Règles de téléchargement automatique RSS | Ajoute une règle dont le nom est libre, sans jamais en réécrire une |
 | Un torrent absent ici | Le signale comme `unmatched` |
 
 - Une valeur que l'export n'a pas notée ne change rien.

@@ -37,8 +37,8 @@ La première source l'emporte :
   `QBIT_PASSWORD` exporté va avec l'hôte et l'utilisateur du fichier de
   l'utilisateur. Dès que le shell exporte l'une des quatre, le `.env` du dossier
   courant n'en donne aucune.
-- `XDG_CONFIG_HOME` compte quand il contient un chemin absolu, une fois
-  développé un `~` en tête.
+- `XDG_CONFIG_HOME` compte quand il contient un chemin absolu, après
+  développement d'un éventuel `~` initial.
 
 | Réglage | Pour |
 | --- | --- |
@@ -67,15 +67,15 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 | Règle | Détail |
 | --- | --- |
 | Ordre | le `QBIT_PASSWORD` du shell, puis la commande, puis le `QBIT_PASSWORD` d'un fichier |
-| Dossier courant | un `.env` qui la définit à cet endroit est refusé, et rien ne s'exécute |
+| Dossier courant | un `.env` de ce dossier qui définit `QBIT_PASSWORD_COMMAND` est refusé, et rien ne s'exécute |
 | Clé d'API | la commande n'est pas lancée |
-| Définie dans le shell | compte comme un mot de passe : le `.env` du dossier courant ne donne aucun réglage de connexion, et la clé d'API d'un fichier est écartée |
-| Une instance | elle ne sert jamais [un autre hôte](#-un-fichier-appartient-à-son-hôte) |
-| Sans shell | un programme et ses arguments : les guillemets regroupent des mots, sans tube, `~` ni `$HOME` |
+| Définie dans le shell | la commande compte comme un mot de passe : le `.env` du dossier courant ne donne aucun réglage de connexion, et la clé d'API d'un fichier est écartée |
+| Instance | la commande ne sert jamais pour [un autre hôte](#-un-fichier-appartient-à-son-hôte) |
+| Sans shell | la commande est un programme et ses arguments : les guillemets regroupent des mots ; ni tube, ni `~`, ni `$HOME` |
 | Programme | un chemin absolu ou un nom présent dans le `PATH`, lancé depuis votre dossier personnel |
 | Sortie | le mot de passe seul, en UTF-8, en 30 secondes et 64 KiB au plus |
 | Entrée | fermée : le programme ne peut pas vous demander de mot de passe maître |
-| Exécutions | une fois par processus et par instance : une barre d'état la lance à chaque rafraîchissement |
+| Exécutions | la commande s'exécute une fois par processus et par instance : une barre d'état la relance à chaque rafraîchissement |
 
 - Un `QBIT_PASSWORD_COMMAND` exporté vide désactive la commande d'un fichier.
 - Un échec nomme le programme, jamais ses arguments ni ce qu'il a affiché.

@@ -63,7 +63,7 @@ pas ajouter de hash à votre liste.
 
 | Code de sortie | La liste |
 | --- | --- |
-| `1` | ne contient aucun hash, contient une ligne qui n'en est pas un ou un préfixe qui correspond à plusieurs torrents, ou arrive avec un autre sélecteur |
+| `1` | ne contient aucun hash, contient un préfixe qui correspond à plusieurs torrents ou une ligne qui n'est pas un hash, ou accompagne un autre sélecteur |
 | `2` | nomme un torrent qui n'existe pas |
 | `4` | ne peut pas être lue : fichier absent, pas en UTF-8, plus de 16 Mio, ou rien reçu par le tube |
 

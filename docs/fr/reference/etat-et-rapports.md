@@ -39,8 +39,8 @@ qbit-ops status --format waybar   # JSON pour un module personnalisé de waybar
 qbit-ops status --format xbar     # extension pour xbar et SwiftBar
 ```
 
-Elle affiche `↓ 2.0 MiB/s ↑ 340.0 KiB/s, active 3, errors 0` (`active` veut dire
-en train de transférer). Réglez `"return-type": "json"` sur le module waybar.
+La commande affiche `↓ 2.0 MiB/s ↑ 340.0 KiB/s, active 3, errors 0` (`active`
+veut dire en train de transférer). Réglez `"return-type": "json"` sur le module waybar.
 
 - Ces formats sortent toujours avec le code `0` et refusent `--watch`, `--quiet`
   et `--interval`.

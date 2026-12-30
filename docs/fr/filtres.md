@@ -68,7 +68,7 @@ la sélection : votre bibliothèque a pu changer depuis l'aperçu.
 | Filtre | Exemple | Garde les torrents |
 | --- | --- | --- |
 | `--state` | `seeding` | `downloading`, `seeding`, `checking`, `stalled`, `errored`, `stopped` ou `unknown` ; un torrent bloqué ou arrêté n'est ni `seeding` ni `downloading` |
-| `--exclude-state` | `stopped` | hors de ce groupe ; `seeding` ou `downloading` excluent ici aussi les torrents arrêtés de ce sens |
+| `--exclude-state` | `stopped` | hors de ce groupe ; `seeding` ou `downloading` excluent ici aussi les torrents arrêtés dans le même sens (envoi ou téléchargement) |
 | `--completed` | | dont le téléchargement est terminé |
 | `--incomplete` | | dont le téléchargement n'est pas terminé |
 | `--active` | | non arrêtés, même à 0 B/s |
@@ -184,8 +184,8 @@ Un hash, une liste, tous les torrents ou une recherche par nom : voyez
 - Un tracker en panne, une passkey refusée, un message inconnu ou un tracker pas
   encore contacté suffit à l'écarter.
 - Avec `--tracker`, seul ce tracker est jugé : le torrent peut fonctionner sur
-  un autre, et `delete` le retire quand même. Ne donnez pas `--tracker` pour ne
-  sélectionner que ce qu'aucun tracker n'enregistre.
+  un autre, et `delete` le retire quand même. Pour ne sélectionner que les
+  torrents qu'aucun tracker n'enregistre, omettez `--tracker`.
 
 ### Santé des trackers
 
