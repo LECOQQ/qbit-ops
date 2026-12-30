@@ -47,6 +47,7 @@ nav = [
     { "Categories, tags and limits" = "reference/categories-tags-limits.md" },
     { "Adding and importing" = "reference/adding-and-importing.md" },
     { "Backup and restore" = "reference/backup-and-restore.md" },
+    { "Undo" = "reference/undo.md" },
   ] },
   { "More" = [
     { "MCP server" = "MCP.md" },
@@ -82,6 +83,7 @@ nav = [
       { "Categories, tags and limits" = "reference/categories-tags-limits.md" },
       { "Adding and importing" = "reference/adding-and-importing.md" },
       { "Backup and restore" = "reference/backup-and-restore.md" },
+      { "Undo" = "reference/undo.md" },
     ] },
     { "Plus, en anglais" = [
       { "MCP server" = "MCP.md" },
