@@ -317,6 +317,8 @@ def test_the_tabs_are_the_folders_largest_first() -> None:
         "films",
         "books",
         "(uncategorized)",
+        # The key of the switches, at the end of the tabs.
+        *("f", "Filters"),
     ]
     # Sizes: the torrent of films that lost its files counts too.
     assert rows[3].split() == [
