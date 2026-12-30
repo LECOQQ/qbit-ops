@@ -10,11 +10,8 @@ from pathlib import Path
 import pytest
 from textual.pilot import Pilot
 
-from qbit_ops.config import (
-    APP_ENV_FILE_VARIABLE,
-    WithheldCredentialsError,
-    load_qbit_config,
-)
+from qbit_ops.config import APP_ENV_FILE_VARIABLE, load_qbit_config
+from qbit_ops.connecting import Current, current_connection
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.window import wrapped
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
@@ -38,24 +35,68 @@ _LINES = (
     "QBIT_PASSWORD=UNMISTAKABLE-pass\n"
 )
 _SIZES = [(80, 24), SIZE]
+_LEFT_OUT = (
+    "This shell sets QBIT_HOST for another instance than your settings "
+    "file, so its user and password are not used. Unset QBIT_HOST to go "
+    "back to the file."
+)
 
 
-def _left_out(monkeypatch: pytest.MonkeyPatch) -> str:
-    """The exported host contradicts the file; what a command then says."""
-    # A short relative name, for the message to fit whatever the tree.
+def _left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The exported host contradicts the file."""
     monkeypatch.setenv(APP_ENV_FILE_VARIABLE, _FILE)
     Path(_FILE).write_text(_LINES)
     monkeypatch.setenv("QBIT_HOST", "http://shell.invalid:8080")
-    with pytest.raises(WithheldCredentialsError) as said:
-        load_qbit_config(apply_settings=False)
-    return str(said.value)
 
 
-def _assert_says(shown: str, message: str) -> None:
-    for row in wrapped(message, ConnectWindow.note_width):
+def _assert_says(shown: str, note: str) -> None:
+    rows = wrapped(note, ConnectWindow.note_width)
+    assert len(rows) <= 4
+    for row in rows:
         assert row in shown
     for value in ("file.invalid", "shell.invalid", "file-user", "UNMISTAKABLE"):
         assert value not in shown
+
+
+@pytest.mark.parametrize(
+    ("lines", "name", "variable", "secret"),
+    [
+        (
+            "QBIT_HOST=http://file.invalid:8080\n"
+            "QBIT_API_KEY=UNMISTAKABLE-key\n",
+            "default",
+            "QBIT_HOST",
+            "API key is",
+        ),
+        (
+            "QBIT_INSTANCES=nas\n"
+            "QBIT_NAS_HOST=http://file.invalid:8080\n"
+            "QBIT_NAS_USER=file-user\n"
+            "QBIT_NAS_PASSWORD=UNMISTAKABLE-pass\n",
+            "nas",
+            "QBIT_NAS_HOST",
+            "user and password are",
+        ),
+    ],
+    ids=["api-key", "named"],
+)
+def test_the_note_names_the_variable_and_the_secret_left_out(
+    target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lines: str,
+    name: str,
+    variable: str,
+    secret: str,
+) -> None:
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, _FILE)
+    Path(_FILE).write_text(lines)
+    monkeypatch.setenv(variable, "http://shell.invalid:8080")
+
+    note = current_connection(name).note
+
+    assert variable in note
+    assert f"its {secret} not used" in note
+    assert "UNMISTAKABLE" not in note and ".invalid" not in note
 
 
 async def _opened(app: CanvasApp, pilot: Pilot[None]) -> ConnectWindow:
@@ -76,17 +117,64 @@ def _app() -> CanvasApp:
     )
 
 
+_FOLDER_NOTE = "This host comes from the .env in the current folder."
+_SHELL = {
+    "QBIT_HOST": "http://file.invalid:8080",
+    "QBIT_USER": "shell-user",
+    "QBIT_PASSWORD": "UNMISTAKABLE-shell",
+}
+
+
+@pytest.mark.parametrize(
+    ("files", "exported", "noted"),
+    [
+        (["folder"], {}, True),
+        (["user"], {}, False),
+        ([], _SHELL, False),
+        (["other"], {APP_ENV_FILE_VARIABLE: "other"}, False),
+        (["folder"], {APP_ENV_FILE_VARIABLE: ".env"}, True),
+    ],
+    ids=["folder", "user", "shell", "chosen", "chosen-folder"],
+)
+async def test_an_edit_says_when_the_address_comes_from_the_current_folder(
+    target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: list[str],
+    exported: dict[str, str],
+    noted: bool,
+) -> None:
+    paths = {"folder": Path(".env"), "user": target, "other": Path("other")}
+    for name in files:
+        paths[name].parent.mkdir(parents=True, exist_ok=True)
+        paths[name].write_text(_LINES)
+    for variable, value in exported.items():
+        monkeypatch.setenv(variable, value)
+    # As the launch does: the values of the files are then the process's.
+    load_qbit_config()
+
+    app = _app()
+    async with app.run_test(size=SIZE) as pilot:
+        sheet = await _opened(app, pilot)
+
+        assert sheet.address.value == "http://file.invalid:8080"
+        for size in _SIZES:
+            assert (_FOLDER_NOTE in screen(app.shell, *size)) is noted
+        # Of another address it would be false.
+        await pilot.press("1")
+        assert _FOLDER_NOTE not in screen(app.shell, *SIZE)
+
+
 @pytest.mark.parametrize("size", _SIZES)
 def test_a_first_run_says_why_the_credentials_of_a_file_are_left_out(
     target: Path, monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
 ) -> None:
-    message = _left_out(monkeypatch)
+    _left_out(monkeypatch)
 
     shell, _said = _welcome()
 
-    _assert_says(screen(shell, *size), message)
+    _assert_says(screen(shell, *size), _LEFT_OUT)
     _type(shell, "h")
-    assert "QBIT_PASSWORD" not in screen(shell, *size)
+    assert "QBIT_HOST" not in screen(shell, *size)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a named pipe")
@@ -108,14 +196,40 @@ def test_a_first_run_does_not_read_a_pipe_again(
     assert not waiting
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a named pipe")
+def test_an_edit_reads_a_pipe_once(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    os.mkfifo(_FILE)
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, _FILE)
+    writer = threading.Thread(
+        target=Path(_FILE).write_text, args=(_LINES,), daemon=True
+    )
+    writer.start()
+    said: list[Current] = []
+
+    read = threading.Thread(
+        target=lambda: said.append(current_connection("default")), daemon=True
+    )
+    read.start()
+    read.join(10)
+    waiting = read.is_alive()
+    if waiting:  # release the read before the test ends
+        os.close(os.open(_FILE, os.O_WRONLY | os.O_NONBLOCK))
+        read.join(10)
+
+    assert not waiting
+    assert [each.address for each in said] == ["http://file.invalid:8080"]
+
+
 async def test_an_edit_says_why_the_credentials_of_a_file_are_left_out(
     target: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    message = _left_out(monkeypatch)
+    _left_out(monkeypatch)
 
     app = _app()
     async with app.run_test(size=SIZE) as pilot:
         await _opened(app, pilot)
 
         for size in _SIZES:
-            _assert_says(screen(app.shell, *size), message)
+            _assert_says(screen(app.shell, *size), _LEFT_OUT)
