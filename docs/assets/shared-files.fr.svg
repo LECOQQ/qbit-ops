@@ -1,51 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 332" width="420" height="387" role="img" aria-labelledby="title desc">
-  <title id="title">Supprimer avec les données quand deux torrents partagent leurs fichiers</title>
-  <desc id="desc">Les torrents A et B sont sélectionnés, pas le torrent C. Les fichiers que seul A utilise sont supprimés. Ceux que B et C utilisent tous les deux restent sur le disque. A et B quittent qBittorrent et C continue de partager. Les liens entre dossiers ne sont pas vus. Aperçu d'abord : --no-dry-run applique.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 236" width="460" height="302" role="img" aria-labelledby="title desc">
+  <title id="title">Des fichiers que deux torrents partagent</title>
+  <desc id="desc">Les torrents A et B sont supprimés, le torrent C est gardé. Le fichier que seul A utilise est effacé. Celui que B et C partagent reste : C en a encore besoin.</desc>
   <style>
     .bg { fill: #f9f5ee; stroke: #dcd5ca; }
-    .box { fill: #f0eae1; stroke: #dcd5ca; }
-    .picked { fill: #f0eae1; stroke: #a04a04; stroke-width: 1.5; }
-    .gone { fill: none; stroke: #635951; stroke-dasharray: 4 4; }
-    .done { fill: #f0eae1; stroke: #27713d; stroke-width: 1.5; }
-    .arrow { fill: none; stroke: #635951; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; }
-    .title { font-size: 15px; font-weight: 600; }
-    .note { font-size: 13px; fill: #635951; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; font-weight: 600; }
+    .box { fill: #f0eae1; stroke: #cfc6b9; }
+    .pick { fill: #f0eae1; stroke: #a04a04; stroke-width: 2; }
+    .keep { fill: #f0eae1; stroke: #27713d; stroke-width: 2; }
+    .gone { fill: none; stroke: #8a7f75; stroke-width: 1.5; stroke-dasharray: 4 4; }
+    .ln { fill: none; stroke: #635951; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .lk { stroke: #27713d; }
+    .lg { stroke: #a39a90; stroke-dasharray: 3 5; }
+    .ic { fill: none; stroke: #27221d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .ig { stroke: #8a7f75; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; font-size: 15px; font-weight: 600; }
+    .s { font-size: 13px; font-weight: 400; fill: #635951; }
+    .c { text-anchor: middle; }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #1b1815; stroke: #3b3530; }
-      .box { fill: #25211d; stroke: #3b3530; }
-      .picked { fill: #25211d; stroke: #faa24b; }
-      .gone, .arrow { stroke: #b2aba3; }
-      .done { fill: #25211d; stroke: #79d28d; }
+      .box { fill: #25211d; stroke: #4a433d; }
+      .pick { fill: #25211d; stroke: #faa24b; }
+      .keep { fill: #25211d; stroke: #79d28d; }
+      .gone { stroke: #8b8279; }
+      .ln { stroke: #b2aba3; }
+      .lk { stroke: #79d28d; }
+      .lg { stroke: #6d655e; }
+      .ic { stroke: #f0ece5; }
+      .ig { stroke: #8b8279; }
       text { fill: #f0ece5; }
-      .note { fill: #b2aba3; }
+      .s { fill: #b2aba3; }
     }
   </style>
-  <rect class="bg" x=".5" y=".5" width="359" height="331" rx="14"/>
+  <rect x="0.5" y="0.5" width="359" height="235" rx="14" class="bg"/>
 
-  <text class="mono" x="16" y="26">torrents delete --with-data</text>
+  <rect x="18" y="18" width="120" height="44" rx="10" class="pick"/>
+  <path d="M31 51v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
+  <text x="64" y="45">A</text>
+  <rect x="18" y="84" width="120" height="44" rx="10" class="pick"/>
+  <path d="M31 117v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
+  <text x="64" y="111">B</text>
+  <rect x="18" y="150" width="120" height="44" rx="10" class="box"/>
+  <path d="M31 183v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
+  <text x="64" y="177">C</text>
+  <text x="107" y="45" class="s c">retiré</text>
+  <text x="107" y="111" class="s c">retiré</text>
+  <text x="107" y="177" class="s c">gardé</text>
 
-  <rect class="picked" x="16.5" y="40.5" width="134" height="58" rx="10"/>
-  <text class="title" x="28" y="63">Torrent A</text>
-  <text class="note" x="28" y="83">sélectionné</text>
-  <path class="arrow" d="M155 70H167M162 65l5 5-5 5"/>
-  <rect class="gone" x="171.5" y="40.5" width="172" height="58" rx="10"/>
-  <text class="title" x="183" y="63">Ses fichiers</text>
-  <text class="note" x="183" y="83">disparus pour de bon</text>
+  <path d="M148 40h62m-6-6 6 6-6 6" class="ln lg"/>
+  <path d="M148 106h30q10 0 10 10v14q0 10 10 10h12" class="ln lk"/>
+  <path d="M148 172h30q10 0 10-10v-12q0-10 10-10h12" class="ln lk"/>
 
-  <rect class="picked" x="16.5" y="114.5" width="134" height="58" rx="10"/>
-  <text class="title" x="28" y="137">Torrent B</text>
-  <text class="note" x="28" y="157">sélectionné</text>
-  <rect class="box" x="16.5" y="182.5" width="134" height="58" rx="10"/>
-  <text class="title" x="28" y="205">Torrent C</text>
-  <text class="note" x="28" y="225">non sélectionné</text>
-  <path class="arrow" d="M155 144H167M162 139l5 5-5 5M155 212H167M162 207l5 5-5 5"/>
-  <rect class="done" x="171.5" y="114.5" width="172" height="126" rx="10"/>
-  <text class="title" x="183" y="171">En commun</text>
-  <text class="note" x="183" y="192">demeurent en place</text>
+  <rect x="220" y="18" width="122" height="44" rx="10" class="gone"/>
+  <path d="M235 27h12l7 7v19h-19zm12 0v7h7" class="ic ig"/>
+  <text x="262" y="45" class="s">effacé</text>
+  <rect x="220" y="112" width="122" height="56" rx="10" class="keep"/>
+  <path d="M235 127h12l7 7v19h-19zm12 0v7h7" class="ic"/>
+  <text x="262" y="145">reste</text>
 
-  <text class="note" x="16" y="269">A et B quittent qBittorrent&#160;; C partage encore.</text>
-  <text class="note" x="16" y="291">qbit-ops ne voit pas les liens entre dossiers.</text>
-  <text class="note" x="16" y="313">L'aperçu vient d'abord&#160;; --no-dry-run agit.</text>
+  <text x="180" y="221" class="s c">C a encore besoin du fichier, il est gardé.</text>
 </svg>

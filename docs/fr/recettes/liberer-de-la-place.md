@@ -75,7 +75,7 @@ quitté la liste.
   médiathèque, la place ne revient qu'une fois la copie de la médiathèque
   supprimée elle aussi.
 
-![Les torrents A et B sont sélectionnés, pas le torrent C. Les fichiers que seul A utilise sont supprimés. Ceux que B et C partagent restent sur le disque. A et B quittent qBittorrent, et C continue de partager. Les liens entre dossiers ne sont pas vus. La commande montre d'abord un aperçu.](../../assets/shared-files.fr.svg)
+![Les torrents A et B sont supprimés, le torrent C est gardé. Le fichier que seul A utilise est effacé. Celui que B et C partagent reste : C en a encore besoin.](../../assets/shared-files.fr.svg)
 
 ## ✅ Appliquer
 
