@@ -1513,7 +1513,7 @@ _KEY_HOST = "host.example;UNMISTAKABLE-FAKE-KEY-0000"
 def test_no_screen_draws_a_host_that_could_be_a_key(
     client: FakeQbitClient, where: str, pasted: str
 ) -> None:
-    client.trackers_by_hash = {torrent(6)["hash"]: _tracked(_KEY_HOST)}
+    client.trackers_by_hash = {torrent(6)["hash"]: _tracked(_KEY_HOST, msg="")}
     shell = shell_on(client)
     shell.press_key("2")
     _read_trackers(shell)
@@ -1560,13 +1560,140 @@ def test_a_torrent_with_an_unshown_tracker_is_not_said_silent() -> None:
 def _opened(client: FakeQbitClient) -> Shell:
     """The detail of example-6, the torrent the list opens on."""
     client.trackers_by_hash = {
-        torrent(6)["hash"]: _tracked("first.example.org", status=4),
-        torrent(5)["hash"]: _tracked("second.example.org"),
+        torrent(6)["hash"]: _tracked("first.example.org", status=4, msg=""),
+        torrent(5)["hash"]: _tracked("second.example.org", msg=""),
     }
     shell = shell_on(client)
     shell.press_key("2")
     shell.press_key("enter")
     return shell
+
+
+#: The panel of a wide window, and the card of a small one.
+_DETAIL_SIZES = [(120, 36), (80, 24)]
+#: Thirty-two hex digits, which nothing issued.
+_HEX_WORD = "0123456789abcdef" * 2
+
+
+def _detail_of(msg: str = "", status: int = 4, **fields: Any) -> Shell:
+    """The detail of the one torrent of a library, over what its tracker
+    answers."""
+    client = library_client(torrents=[{**torrent(1), **fields}])
+    tracked = _tracked("first.example.org", status=status, msg=msg)
+    client.trackers_by_hash = {torrent(1)["hash"]: tracked}
+    shell = shell_on(client)
+    shell.press_key("2")
+    shell.press_key("enter")
+    return shell
+
+
+@pytest.mark.parametrize("size", _DETAIL_SIZES)
+def test_the_detail_says_what_a_tracker_answers(size: tuple[int, int]) -> None:
+    said = screen(_detail_of("Torrent not registered"), *size)
+
+    assert "“Torrent not registered”" in said
+
+
+@pytest.mark.parametrize(("msg", "status"), [("", 4), ("switched off", 0)])
+def test_the_detail_quotes_nothing_without_an_answer(
+    msg: str, status: int
+) -> None:
+    said = screen(_detail_of(msg, status))
+
+    assert "first.example.org" in said
+    assert "“" not in said
+
+
+@pytest.mark.parametrize("size", _DETAIL_SIZES)
+def test_the_answer_in_the_detail_keeps_no_key(size: tuple[int, int]) -> None:
+    msg = f"no {_HEX_WORD} nor UNMISTAKABLE-passkey"
+
+    said = screen(_detail_of(msg), *size)
+
+    assert "<key>" in said
+    assert _HEX_WORD[:8] not in said
+    assert "UNMISTAKABLE" not in said
+
+
+@pytest.mark.parametrize("size", _DETAIL_SIZES)
+def test_the_answer_in_the_detail_brings_no_control_character(
+    size: tuple[int, int],
+) -> None:
+    shell = _detail_of(f"bad{_HOSTILE}")
+
+    frame = shell.draw(*size)
+
+    # Spelled out, not dropped: what a stranger sent is seen for what it is.
+    assert f"“{visible('bad' + _HOSTILE[:4])}" in frame.text()
+    for cell in (cell for row in frame.rows for cell in row):
+        assert cell.glyph == "" or cell.glyph.isprintable()
+
+
+@pytest.mark.parametrize("size", _DETAIL_SIZES)
+@pytest.mark.parametrize(
+    ("wasted", "said"), [(5 * 1024**2, "5.0 MiB"), (None, "unknown")]
+)
+def test_the_detail_says_what_was_wasted(
+    wasted: int | None, said: str, size: tuple[int, int]
+) -> None:
+    held = {} if wasted is None else {"total_wasted": wasted}
+
+    drawn = screen(_detail_of(**held), *size)
+
+    assert re.search(rf"Wasted +{said} ", drawn)
+
+
+def _panel_text(shell: Shell, start: str, size: tuple[int, int]) -> str:
+    """The rows of the detail, from the column where `start` is written
+    last, joined."""
+    rows = screen(shell, *size).split("\n")
+    column = max(row.rfind(start) for row in rows)
+    room = size[0] - column - 5
+    return "".join(row[column : column + room].rstrip() for row in rows)
+
+
+@pytest.mark.parametrize("size", _DETAIL_SIZES)
+def test_the_detail_writes_a_long_name_in_full(size: tuple[int, int]) -> None:
+    name = ".".join(f"Part{number:02d}" for number in range(34)) + ".iso"
+
+    shell = _detail_of(name=name)
+
+    assert name in _panel_text(shell, name[:12], size)
+
+
+@pytest.mark.parametrize("size", _DETAIL_SIZES)
+def test_a_name_without_end_leaves_the_detail_its_figures(
+    size: tuple[int, int],
+) -> None:
+    said = screen(_detail_of(name="endless." * 500), *size)
+
+    assert "Ratio" in said and "Uploaded" in said
+
+
+@pytest.mark.parametrize(("height", "quoted"), [(50, 3), (36, 1)])
+def test_short_of_rows_the_detail_quotes_the_worst_answer(
+    height: int, quoted: int
+) -> None:
+    client = library_client(torrents=[torrent(1), torrent(4)])
+    client.trackers_by_hash = {
+        torrent(1)["hash"]: [
+            {
+                "url": f"https://{name}.example.org/announce",
+                "status": status,
+                "msg": f"{name}: " + "no answer to give yet " * 3,
+            }
+            for name, status in (("first", 1), ("second", 4), ("third", 1))
+        ]
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    shell.press_key("enter")
+
+    said = screen(shell, 120, height)
+
+    assert said.count("“") == quoted
+    assert "“second:" in said
+    assert "Limits" in said and "share its files" in said
 
 
 def test_the_detail_opens_beside_the_list(client: FakeQbitClient) -> None:
