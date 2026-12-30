@@ -75,7 +75,7 @@ quitté la liste.
   médiathèque, la place ne revient qu'une fois la copie de la médiathèque
   supprimée elle aussi.
 
-![Les torrents A et B sont supprimés, le torrent C est gardé. Le fichier que seul A utilise est effacé. Celui que B et C partagent reste : C en a encore besoin.](../../assets/shared-files.fr.svg)
+![Les torrents A et B sont supprimés, le torrent C est gardé. Le fichier que seul A utilise est effacé. Celui que B et C partagent reste&nbsp;: C en a encore besoin.](../../assets/shared-files.fr.svg)
 
 ## ✅ Appliquer
 

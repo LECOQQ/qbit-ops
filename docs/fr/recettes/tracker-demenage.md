@@ -17,7 +17,7 @@ appliquez.
 | répond encore, une seconde est disponible | [`trackers add-if-present`](#-ajouter-la-nouvelle-à-côté) |
 | est morte, rien ne la remplace | [`trackers remove`](#-retirer-un-tracker-mort) |
 
-![Avant, un torrent a deux trackers : « vieux » et « autre ». replace retire « vieux » et ajoute « neuf ». add-if-present ajoute « neuf » et garde « vieux ». remove retire « vieux ». « autre » reste dans les trois cas.](../../assets/tracker-actions.fr.svg)
+![Avant, un torrent a deux trackers&nbsp;: «&nbsp;vieux&nbsp;» et «&nbsp;autre&nbsp;». replace retire «&nbsp;vieux&nbsp;» et ajoute «&nbsp;neuf&nbsp;». add-if-present ajoute «&nbsp;neuf&nbsp;» et garde «&nbsp;vieux&nbsp;». remove retire «&nbsp;vieux&nbsp;». «&nbsp;autre&nbsp;» reste dans les trois cas.](../../assets/tracker-actions.fr.svg)
 
 Il vous faut qbit-ops [installé](../../INSTALL.md) et connecté
 (`qbit-ops init`). Pour voir les torrents concernés :
