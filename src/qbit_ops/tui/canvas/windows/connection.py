@@ -112,6 +112,9 @@ class ConnectWindow(SheetWindow):
         self._last: tuple[Typed, Tried | None] | None = None
         self._outcome: tuple[Note, ...] = ()
         self._offer: str | None = None
+        #: What the server refused, and what was said of it: the same values
+        #: are not sent again from this window.
+        self._refused: dict[Typed, tuple[Note, ...]] = {}
         self.address = AddressField("Address", placeholder="https://host:8080")
         self.address.value = self._saved.address
         self.name = TextField("Name", placeholder="home, seedbox…")
@@ -182,6 +185,8 @@ class ConnectWindow(SheetWindow):
     def ready(self) -> bool:
         if not reads_as_address(self.address.value) or self._testing:
             return False
+        if self._typed() in self._refused:
+            return False
         return self._first_run or bool(
             self.name.value.strip() and not self._taken
         )
@@ -198,6 +203,8 @@ class ConnectWindow(SheetWindow):
         if self.address.value and not reads_as_address(self.address.value):
             said = "Use a full address, like https://host:8080."
             return ((said, palette.soft),)
+        if refused := self._refused.get(self._typed()):
+            return refused
         return self._outcome if self._current else self._origin()
 
     def _origin(self) -> tuple[Note, ...]:
@@ -318,7 +325,8 @@ class ConnectWindow(SheetWindow):
                 ("You can save it and connect later.", palette.soft),
             )
         elif tried.outcome is Outcome.REFUSED:
-            self._outcome = self._refusal(typed, tried.why)
+            said_of = self._refusal(typed, tried.why)
+            self._outcome = self._refused[typed] = said_of
         else:
             said = f"{tried.why} Nothing was saved."
             self._outcome = ((spelled(said), palette.warning),)

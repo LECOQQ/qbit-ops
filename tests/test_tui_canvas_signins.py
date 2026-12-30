@@ -12,15 +12,20 @@ import qbittorrentapi
 from textual.pilot import Pilot
 
 from qbit_core.errors import QbitAuthenticationError, QbitBannedError
+from qbit_ops.connecting import current_connection
 from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.state import ConnectionState
 from tests.canvas_app import SIZE, screen_of, settled, until
-from tests.canvas_library import HOST, library_client
+from tests.canvas_library import HOST, library_client, screen
 from tests.support import FakeQbitClient
 from tests.test_qbit_client import _FakeQbit
 from tests.test_tui_canvas_instances import (
     _address,
     _saved_home,
+    _sheet,
+    _type,
     server,
     target,
 )
@@ -226,3 +231,126 @@ async def test_a_connection_corrected_after_a_refusal_signs_in_once(
 
         assert (refused.logins, corrected.logins) == (1, 1)
         assert "Login refused" not in screen_of(app)
+
+
+# -- the connection window -----------------------------------------------
+
+_LOGIN = ("POST", "/api/v2/auth/login")
+_WEB_API = ("GET", "/api/v2/app/webapiVersion")
+# What the server answers, and the request it answers it to.
+_REFUSED_TRIES = {
+    "Fails.": (_LOGIN, (200, b"Fails.")),
+    "banned": (_LOGIN, (403, b"Forbidden")),
+    "login 401": (_LOGIN, (401, b"Unauthorized")),
+    "key 401": (_WEB_API, (401, b"")),
+    "key 403": (_WEB_API, (403, b"")),
+    "key too old": (_WEB_API, (200, b"2.8.3")),
+}
+
+
+def _fill(shell: Shell, address: str, *, name: str, key: bool) -> None:
+    """An address, a name unless the window has none, and a secret."""
+    _type(shell, address)
+    if name:
+        shell.press_key("down")
+        _type(shell, name)
+    shell.press_key("down")
+    if key:
+        shell.press_key("right")
+    shell.press_key("down")
+    if not key:
+        shell.press_key("down")
+    _type(shell, "UNMISTAKABLE-typed")
+
+
+def _window(shell: Shell) -> ConnectWindow:
+    window = shell.stage.window
+    assert isinstance(window, ConnectWindow)
+    return window
+
+
+def _received(server: _FakeQbit, request: tuple[str, str]) -> int:
+    return server.requests.count(request)
+
+
+def _click(shell: Shell, label: str) -> None:
+    lines = screen(shell).splitlines()
+    row = max(i for i, line in enumerate(lines) if label in line)
+    shell.press(lines[row].rindex(label), row)
+
+
+@pytest.mark.parametrize("refusal", _REFUSED_TRIES)
+def test_the_connection_window_sends_refused_values_once(
+    target: Path, server: _FakeQbit, refusal: str
+) -> None:
+    request, answer = _REFUSED_TRIES[refusal]
+    server.answers[request] = answer
+    shell, said = _sheet()
+    _fill(shell, _address(server), name="nas", key=request == _WEB_API)
+
+    shell.press_key("enter")
+    first = _window(shell).notes()
+    for _ in range(5):
+        shell.press_key("enter")
+    _click(shell, "Connect")
+
+    assert _received(server, request) == 1
+    assert not _window(shell).ready()
+    assert not said and not target.exists()
+
+    # Another value is tried, once. The refused ones are not sent again.
+    shell.press_key("x")
+    shell.press_key("enter")
+    shell.press_key("enter")
+    assert _received(server, request) == 2
+    shell.press_key("backspace")
+    shell.press_key("enter")
+    _click(shell, "Connect")
+
+    assert _received(server, request) == 2
+    assert not _window(shell).ready()
+    assert _window(shell).notes() == first
+
+
+def test_the_connection_window_keeps_a_refused_saved_password(
+    target: Path, server: _FakeQbit
+) -> None:
+    server.answers[_LOGIN] = (200, b"Fails.")
+    _saved_home(target, _address(server))
+    shell, _ = _sheet(
+        editing="home", saved=current_connection("home"), names=("home",)
+    )
+
+    for _ in range(5):
+        shell.press_key("enter")
+
+    assert server.logins == 1
+
+
+def test_the_first_connection_sends_refused_values_once(
+    target: Path, server: _FakeQbit
+) -> None:
+    server.answers[_LOGIN] = (200, b"Fails.")
+    shell, _ = _sheet(first_run=True)
+    _fill(shell, _address(server), name="", key=False)
+
+    for _ in range(5):
+        shell.press_key("enter")
+
+    assert server.logins == 1
+
+
+def test_a_server_error_is_no_refusal_and_is_tried_again(
+    target: Path, server: _FakeQbit
+) -> None:
+    server.answers[_LOGIN] = (500, b"")
+    shell, _ = _sheet()
+    _fill(shell, _address(server), name="nas", key=False)
+
+    shell.press_key("enter")
+    one_try = server.logins
+    shell.press_key("enter")
+    shell.press_key("enter")
+
+    assert server.logins == 3 * one_try
+    assert _window(shell).ready()
