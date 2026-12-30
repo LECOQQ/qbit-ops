@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import builtins
+import functools
 import io
+import itertools
+import operator
 import os
 import threading
 import time
 import tracemalloc
 import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -1334,3 +1338,182 @@ def test_a_torrent_whose_content_path_changed_counts_as_not_read(
     assert reread_links(since, _A) is None
     assert since.found("main")
     assert since.torrents["main", "b"] == scan.torrents["main", "b"]
+
+
+def test_a_folder_which_gives_nothing_back_takes_nothing_from_the_others(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "downloads/archive"
+    for name, size in (("own.mkv", 3000), ("stranger.bin", 9000)):
+        _link(_write(folder / name, size), tmp_path / "library" / name)
+    alone = _write(tmp_path / "downloads/alone.mkv", 4000)
+    scan = _scan(_torrent("a", folder, 3000), _torrent("b", alone, 4000))
+    both = [("main", "a"), ("main", "b")]
+
+    assert scan.freed_bytes(both) == 4000
+    assert not scan.only_a_floor(both)
+
+
+def test_a_file_two_folders_hold_beyond_their_torrents_is_taken_off_once(
+    tmp_path: Path,
+) -> None:
+    first, second = tmp_path / "downloads/one", tmp_path / "downloads/two"
+    for folder in (first, second):
+        _write(folder / "own.mkv", 1000)
+    _link(_write(first / "added.bin", 5000), second / "added.bin")
+    alone = _write(tmp_path / "downloads/alone.mkv", 4000)
+    parts = tmp_path / "downloads/parts"
+    for name in ("1.r00", "2.r01", "added.bin"):
+        _write(parts / name, 4000)
+    scan = _scan(
+        _torrent("a", first, 1000),
+        _torrent("b", second, 1000),
+        _torrent("c", alone, 4000),
+        _torrent("d", parts, 8000),
+        _proof(tmp_path),
+    )
+    a, b, c, d = (("main", name) for name in "abcd")
+
+    # Each own file goes for sure, so "nothing" is not to be claimed.
+    assert scan.only_a_floor([a, b])
+    assert scan.freed_bytes([a, b, c]) == 4000
+    # The added file of `a` and `b` would be taken off twice, and eat into
+    # what `d` gives back by itself.
+    assert scan.freed_bytes([d]) == 8000
+    assert not scan.only_a_floor([d])
+    assert scan.only_a_floor([a, b, d])
+
+
+_Folders = list[list[int]]
+
+
+def _splits(count: int, used: int = 0) -> Iterator[list[int]]:
+    """Each way to group `count` names into files."""
+    if not count:
+        yield []
+        return
+    for block in range(used + 1):
+        for rest in _splits(count - 1, max(used, block + 1)):
+            yield [block, *rest]
+
+
+def _made_up() -> Iterator[tuple[_Folders, list[int], list[int], list[int]]]:
+    """Two or three torrents, each with its own file, in folders holding or
+    not one file more: the names of each folder, the folder of each torrent,
+    the file each name is of, and the size and outside links of each file."""
+    layouts = (
+        ((0, 1), False),
+        ((0, 0), False),
+        # One folder read under two spellings.
+        ((0, 1), True),
+        ((0, 1, 2), False),
+        ((0, 0, 1), False),
+    )
+    for of, spelled_twice in layouts:
+        for extras in itertools.product((False, True), repeat=max(of) + 1):
+            folders: _Folders = [[] for _ in extras]
+            for torrent, folder in enumerate(of):
+                folders[folder].append(torrent)
+            count = len(of)
+            for folder, extra in enumerate(extras):
+                if extra:
+                    folders[folder].append(count)
+                    count += 1
+            if spelled_twice:
+                folders = [[*folders[0], *folders[1]]] * 2
+            # Six names would take over twice as long as all the rest.
+            if count > 5:
+                continue
+            for split in _splits(count):
+                files = range(max(split) + 1)
+                for kinds in itertools.product(
+                    ((1, 0), (1, 1), (5, 0), (5, 1)), repeat=len(files)
+                ):
+                    sizes, outside = zip(*kinds, strict=True)
+                    yield folders, list(of), split, [*sizes, *outside]
+
+
+def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
+    None
+):
+    checked = 0
+    for folders, of, split, kinds in _made_up():
+        files = len(kinds) // 2
+        sizes, outside = kinds[:files], kinds[files:]
+        names = [
+            sum(1 << name for name in range(len(split)) if split[name] == file)
+            for file in range(files)
+        ]
+        size_of = [sizes[file] for file in split]
+        # What goes with each set of names, and each set a torrent may be.
+        chosen = sorted({name for folder in of for name in folders[folder]})
+        everything = sum(1 << name for name in chosen)
+        may_be = []
+        for torrent, folder in enumerate(of):
+            sets = []
+            for length in range(1, len(folders[folder]) + 1):
+                for part in itertools.combinations(folders[folder], length):
+                    held = sum(size_of[name] for name in part)
+                    if held >= size_of[torrent]:
+                        sets.append(sum(1 << name for name in part))
+            may_be.append(sets)
+
+        worlds = {
+            functools.reduce(operator.or_, world)
+            for world in itertools.product(*may_be)
+        }
+        goes = {
+            mask: sum(
+                size
+                for size, links, whole in zip(
+                    sizes, outside, names, strict=True
+                )
+                if not links and whole & mask == whole
+            )
+            for mask in worlds.union({everything}, *may_be)
+        }
+        surely = min(goes[world] for world in worlds)
+        alone = max(min(goes[mask] for mask in sets) for sets in may_be)
+
+        scan = HardlinkScan(
+            torrents={},
+            _devices=frozenset({1}),
+            _reads={
+                ("", str(torrent)): hardlinks._Read(
+                    ("", str(torrent)),
+                    tuple(
+                        hardlinks._File(
+                            entry=name,
+                            inode=(1, split[name]),
+                            links=names[split[name]].bit_count()
+                            + outside[split[name]],
+                            size=size_of[name],
+                        )
+                        for name in folders[folder]
+                    ),
+                    on_disk=size_of[torrent],
+                    root=folder,
+                )
+                for torrent, folder in enumerate(of)
+            },
+        )
+        keys = [("", str(torrent)) for torrent in range(len(of))]
+        freed = scan.freed_bytes(keys)
+        floor = scan.only_a_floor(keys)
+
+        made = (folders, of, split, sizes, outside, freed, floor)
+        assert freed is not None and freed <= surely, made
+        if not floor:
+            # Never under what is claimed of one torrent alone, nor, with a
+            # folder to itself, under what it surely gives back.
+            assert freed >= max(scan.freed_bytes([k]) or 0 for k in keys), made
+            assert len(set(of)) < len(of) or freed >= alone, made
+            assert freed or not goes[everything], made
+        if all(
+            sum(size_of[name] for name in folders[folder])
+            <= max(size_of[t] for t, its in enumerate(of) if its == folder)
+            for folder in of
+        ):
+            assert (freed, floor) == (surely, False), made
+        checked += 1
+    assert checked > 25_000
