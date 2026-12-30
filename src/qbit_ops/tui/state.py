@@ -3094,6 +3094,11 @@ class TuiController:
         """
         return self._detail_request_id
 
+    @property
+    def listed_torrents(self) -> tuple[Any, ...]:
+        """The raw torrents of the kept library, as last listed."""
+        return tuple(self._raw_torrents)
+
     def raw_torrent_by_hash(self, torrent_hash: str) -> Any | None:
         """Look up one raw torrent of the kept library by hash.
 

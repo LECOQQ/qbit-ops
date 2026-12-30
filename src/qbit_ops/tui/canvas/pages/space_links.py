@@ -1,0 +1,115 @@
+"""What the Space page knows of the links to the files of its torrents: core
+reads them from the disk, away from the image; what is said of them is here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any, NamedTuple
+
+from qbit_core.features.hardlinks import (
+    HardlinkScan,
+    LinkLibrary,
+    LinkState,
+    TorrentKey,
+    scan_hardlinks,
+)
+from qbit_core.features.shared_files import DeleteFilesReport
+from qbit_ops.config import ConfigError, load_path_map
+from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas.figures import counted
+
+#: What is said of the links of a torrent which were not read.
+UNREAD_LINKS = "unknown"
+_LINKED = (LinkState.LINKED, LinkState.PARTLY)
+_WORDS = {
+    LinkState.LINKED: "yes",
+    LinkState.PARTLY: "partly",
+    LinkState.NOT_LINKED: "no",
+    LinkState.UNKNOWN: UNREAD_LINKS,
+}
+
+
+class Source(NamedTuple):
+    """The torrents of one instance, as it last listed them."""
+
+    #: What the page calls the instance, empty when one is on screen.
+    member: str
+    #: Its configured name, `None` for the one the command selects.
+    instance: str | None
+    torrents: tuple[Any, ...]
+
+
+def read(
+    sources: Sequence[Source],
+) -> tuple[HardlinkScan, ConfigError | None]:
+    """The links of every torrent of `sources`, and why the settings of one
+    instance could not be used, when they could not: none of its files is
+    then read."""
+    libraries = []
+    refused = None
+    for source in sources:
+        try:
+            path_map = load_path_map(source.instance)
+        except ConfigError as error:
+            refused = refused or error
+        else:
+            libraries.append(
+                LinkLibrary(source.member, source.torrents, path_map)
+            )
+    return scan_hardlinks(libraries), refused
+
+
+def link_key(name: str) -> TorrentKey:
+    """The torrent `together.key` names, as the scan does."""
+    instance, torrent_hash = together.split(name)
+    return instance, torrent_hash.lower()
+
+
+def _state(scan: HardlinkScan, key: TorrentKey) -> LinkState:
+    found = scan.torrents.get(key)
+    return LinkState.UNKNOWN if found is None else found.state
+
+
+def said_of(
+    scan: HardlinkScan | None, names: Sequence[str]
+) -> tuple[str, bool] | None:
+    """What "Hardlinked" says of the torrents `names`, and whether that is to
+    be noticed; `None` while nothing was read."""
+    if scan is None or not names:
+        return None
+    states = [_state(scan, link_key(name)) for name in names]
+    if len(states) == 1:
+        return _WORDS[states[0]], states[0] in _LINKED
+    linked = sum(state in _LINKED for state in states)
+    unknown = LinkState.UNKNOWN in states
+    if linked:
+        # No space: the frame reads what follows one as a unit.
+        return f"{'≥' if unknown else ''}{counted(linked)}", True
+    return (UNREAD_LINKS if unknown else "none"), False
+
+
+def without_links(
+    report: DeleteFilesReport | None,
+    names: Sequence[str],
+    kept: set[TorrentKey],
+    scan: HardlinkScan | None,
+) -> tuple[DeleteFilesReport | None, bool]:
+    """`report` without what deleting `names` would not give back for a file
+    linked elsewhere, and whether links hold some of it back. `kept` are
+    those whose files stay."""
+    if report is None or scan is None or not report.freed_bytes:
+        return report, False
+    # Only those the report frees: the scan counts as given back a file a
+    # torrent left out serves at the same path.
+    gone = [key for key in map(link_key, names) if key not in kept]
+    freed = scan.freed_bytes(gone)
+    if freed is None:
+        # One of them is linked, and another was not read: no figure holds.
+        if any(_state(scan, key) in _LINKED for key in gone):
+            return replace(report, freed_bytes=None), False
+        return report, False
+    if freed >= report.freed_bytes:
+        return report, False
+    return replace(report, freed_bytes=freed), True
