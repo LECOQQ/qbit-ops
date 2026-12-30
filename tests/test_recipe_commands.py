@@ -1,7 +1,8 @@
-"""Check that every command the recipes give still exists, options included.
+"""Check that every command the guides give still exists, options included.
 
-A recipe is copied and run as it is: an option renamed in the CLI must
-fail here rather than in a reader's terminal. Nothing is executed.
+A recipe or a reference page is copied and run as it is: an option renamed
+in the CLI must fail here rather than in a reader's terminal. Nothing is
+executed.
 """
 
 from __future__ import annotations
@@ -19,7 +20,13 @@ from qbit_ops.cli.app import app
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 PAGES = sorted(
     page
-    for pattern in ("index.md", "recipes/*.md", "fr/**/*.md")
+    for pattern in (
+        "index.md",
+        "recipes/*.md",
+        "fr/**/*.md",
+        "FILTERS.md",
+        "reference/*.md",
+    )
     for page in DOCS.glob(pattern)
 )
 
@@ -47,7 +54,20 @@ def _commands(page: Path) -> list[list[str]]:
     calls += re.findall(
         r"(?:^|[ |(])qbit-ops ([a-z][^|;)\n]*)", scripts, re.MULTILINE
     )
-    return [shlex.split(call, comments=True) for call in calls]
+    return [_own_args(shlex.split(call, comments=True)) for call in calls]
+
+
+def _own_args(args: list[str]) -> list[str]:
+    """The arguments `qbit-ops` reads, with a known instance name."""
+    for end, word in enumerate(args):
+        if word in ("|", "&&", "||", ";"):
+            args = args[:end]
+            break
+    # Instance names are the reader's own: only the option is checked.
+    return [
+        "default" if index and args[index - 1] == "--instance" else word
+        for index, word in enumerate(args)
+    ]
 
 
 def _parse(args: list[str]) -> None:
@@ -84,13 +104,15 @@ def test_comments_and_redirections_are_not_part_of_a_command(
     page.write_text(
         "```bash\n# qbit-ops no-such-command\n"
         "qbit-ops status --format json > out.json 2>&1  # qbit-ops too\n"
-        "qbit-ops torrents list 2>/dev/null >>log.txt\n```\n",
+        "qbit-ops torrents list 2>/dev/null >>log.txt\n"
+        "qbit-ops torrents list --instance nas | fzf --multi\n```\n",
         encoding="utf-8",
     )
 
     assert _commands(page) == [
         ["status", "--format", "json"],
         ["torrents", "list"],
+        ["torrents", "list", "--instance", "default"],
     ]
 
 
