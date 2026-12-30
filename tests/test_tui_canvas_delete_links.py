@@ -698,3 +698,36 @@ def test_all_together_reads_once_before_any_instance_is_sent(
     wait(both.shell, 0.5)
 
     assert [len(c.deleted_hashes) for c in both.clients.values()] == [1, 1]
+
+
+# -- while it is sent ---------------------------------------------------------
+
+
+def test_what_was_confirmed_stays_on_screen_until_the_answer(
+    tmp_path: Path,
+) -> None:
+    shell, window, torrents = _question(tmp_path, _KEPT)
+    _known(shell, _scan(one=torrents))
+    _keys(shell, "down", "down")
+    shell.stage.run = _Scan(held=True)
+
+    _keys(shell, "enter")
+
+    assert window.change.sending
+    assert _UNREAD not in screen(shell)
+    _says(shell, window, None)
+
+
+def test_all_together_keeps_what_was_confirmed_until_the_answer(
+    tmp_path: Path,
+) -> None:
+    both, window, listed = _on_two_instances(tmp_path)
+    both.shell.stage.links = _scan(**listed)
+    _read_through(both)
+    both.shell.stage.run = _Scan(held=True)
+
+    both.press("enter")
+
+    assert window.change.sending
+    assert _UNREAD not in screen(both.shell)
+    _says(both.shell, window, 2000)

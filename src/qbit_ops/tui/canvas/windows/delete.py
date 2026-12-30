@@ -714,7 +714,10 @@ class DeleteWindow(Window):
 
     def _links(self) -> HardlinkScan | None:
         """The links of the torrents chosen, read again for this question,
-        when what they take off its figures holds."""
+        when what they take off its figures holds. While a delete is sent,
+        those it was confirmed with."""
+        if self.change.sending:
+            return self.change._counted
         scan, shown = self._covering(), self.change.shown
         fresh = self._reread
         if scan is None or fresh is None or shown is None:
