@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md bedc5ccbc0e2 -->
+<!-- translates: docs/reference/connect.md c44a3fb11675 -->
 
 # Connexion
 
@@ -136,24 +136,26 @@ votre clé d'API en clair.
 
 ## 🖥️ Dans la TUI
 
-`qbit-ops tui` affiche le même formulaire quand qbit-ops n'est pas encore
-configuré, écrit par le même chemin, puis s'ouvre sur la bibliothèque. `ctrl+o`
-rouvre ce formulaire à tout moment pour pointer la TUI en cours sur une autre
-instance, sans redémarrage.
+Pas encore configuré, `qbit-ops tui` demande l'adresse, puis un utilisateur et
+un mot de passe, ou une clé d'API. « Connect » les essaie, écrit le même fichier
+qu'`init` et ouvre votre bibliothèque. Rien n'est écrit avant qu'un essai
+réussisse. La fenêtre signale une identification
+erronée ou une adresse bannie. Quand rien ne répond, « Save Anyway » garde les réglages pour plus
+tard.
 
-Quand qBittorrent refuse l'identification (identifiants erronés, ou adresse
-bannie), la TUI cesse d'essayer de s'identifier, nomme la cause dans sa
-bannière et ouvre une fois le même formulaire, avec l'hôte et l'utilisateur
-remplis et le curseur sur le mot de passe. Si vous le fermez avec `esc`, la
-bannière reste, et `ctrl+o` rouvre le formulaire. Un hôte injoignable, lui,
-continue d'être réessayé. Quand
-l'adresse enregistrée contient des identifiants, une requête ou un fragment, le
-formulaire l'affiche sans eux et dit en une ligne qu'une partie de l'adresse
-n'est pas gardée : remettez-la dans l'adresse au besoin. Une adresse qui ne peut
-pas être affichée laisse vide le champ de l'hôte, et le formulaire la
-redemande. Quand l'hôte proposé vient du `.env` du dossier courant, le
-formulaire le dit aussi. `enter` dans n'importe quel champ teste et enregistre,
-comme le bouton. Une erreur interne arrête le rafraîchissement de la TUI : la
-bannière le dit, Apply et `ctrl+o` sont retirés, et il faut la redémarrer pour
-en sortir. Le formulaire de configuration a un champ masqué pour la clé ; il
-n'affiche ni ne préremplit jamais une clé enregistrée.
+Ensuite, appuyez sur `o` pour atteindre vos instances (encore `o` quand vous en
+avez plusieurs), puis `e` pour en modifier une ou `+` pour en ajouter une. Le
+changement vaut aussitôt. Un mot de passe ou une clé enregistrés ne s'affichent
+jamais : laissez le champ vide pour les garder, pour la même adresse et le même
+utilisateur.
+
+Pendant que la TUI tourne, une ligne en bas dit ce qui ne va pas :
+
+- **Login refused** : une identification erronée, ou une adresse bannie. Cette
+  identification n'est pas réessayée.
+- **No answer from qBittorrent** : elle est réessayée.
+- **Internal error** : le rafraîchissement s'arrête et plus rien n'est envoyé. Redémarrez qbit-ops.
+  La ligne donne le type de l'erreur.
+
+Quand l'identification est refusée ou un réglage invalide, l'écran nomme les
+touches à presser.
