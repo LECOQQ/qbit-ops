@@ -41,6 +41,7 @@ The first source wins:
 | `QBIT_API_KEY` | an API key, used instead of a user and password |
 | `QBIT_USER`, `QBIT_PASSWORD` | the login |
 | `QBIT_PASSWORD_COMMAND` | [a password from a command](#-a-password-from-a-command) |
+| `QBIT_PATH_MAP` | [where the files are](deleting-and-space.md#-where-the-files-are) |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | a proxy |
 | `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | your certificate authority |
 | `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | turns the certificate check off |

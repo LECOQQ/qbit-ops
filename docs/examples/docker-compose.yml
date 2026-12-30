@@ -17,3 +17,6 @@ services:
     volumes:
       - ./qbit-data:/data
       - ./torrents:/input:ro
+      # To read hardlinks: mount the download folder at the path qBittorrent
+      # gives it, read-only.
+      # - /path/on/host:/downloads:ro
