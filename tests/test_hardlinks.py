@@ -1306,6 +1306,9 @@ def test_a_reread_gives_up_in_time_and_does_not_pile_up_readers(
     try:
         found = [reread_links(scan, _A, time_limit=0.05) for _ in range(5)]
         elapsed = time.monotonic() - began
+        # A loaded machine may run a reader after its reread gave up.
+        while len(looked) < 2 and time.monotonic() - began < 5:
+            time.sleep(0.01)
     finally:
         release.set()
     for reader in looked:
