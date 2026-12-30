@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 214" width="460" height="273" role="img" aria-labelledby="title desc">
+  <title id="title">Two names for one folder</title>
+  <desc id="desc">qBittorrent, in Docker, calls a folder /downloads. qbit-ops, on the host, calls the same folder /srv/media. QBIT_PATH_MAP=/downloads=/srv/media joins the two names.</desc>
+  <style>
+    .bg { fill: #f9f5ee; stroke: #dcd5ca; }
+    .zone { fill: none; stroke: #b9afa3; stroke-dasharray: 4 4; }
+    .box { fill: #f0eae1; stroke: #cfc6b9; }
+    .keep { fill: #f0eae1; stroke: #27713d; stroke-width: 2; }
+    .ln { fill: none; stroke: #635951; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .lk { stroke: #27713d; }
+    .ic { fill: none; stroke: #27221d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; font-size: 15px; font-weight: 600; }
+    .s { font-size: 13px; font-weight: 400; fill: #635951; }
+    .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; }
+    .c { text-anchor: middle; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1b1815; stroke: #3b3530; }
+      .zone { stroke: #5b534c; }
+      .box { fill: #25211d; stroke: #4a433d; }
+      .keep { fill: #25211d; stroke: #79d28d; }
+      .ln { stroke: #b2aba3; }
+      .lk { stroke: #79d28d; }
+      .ic { stroke: #f0ece5; }
+      text { fill: #f0ece5; }
+      .s { fill: #b2aba3; }
+    }
+  </style>
+  <rect x="0.5" y="0.5" width="359" height="213" rx="14" class="bg"/>
+  <rect x="12.5" y="12.5" width="150" height="96" rx="12" class="zone"/>
+  <rect x="197.5" y="12.5" width="150" height="96" rx="12" class="zone"/>
+  <text x="87" y="34" class="c">qBittorrent</text>
+  <text x="87" y="50" class="s c">in Docker</text>
+  <text x="272" y="34" class="c">qbit-ops</text>
+  <text x="272" y="50" class="s c">on the host</text>
+  <rect x="24" y="62" width="127" height="34" rx="10" class="box"/>
+  <text x="87" y="84" class="m c">/downloads</text>
+  <rect x="209" y="62" width="127" height="34" rx="10" class="box"/>
+  <text x="272" y="84" class="m c">/srv/media</text>
+  <path d="M87 112v2q0 10 10 10h62" class="ln lk"/>
+  <path d="M272 112v2q0 10-10 10h-62" class="ln lk"/>
+  <path d="M166 114h9l4 4h15v16h-28z" class="ic"/>
+  <text x="180" y="154" class="s c">the same folder</text>
+  <rect x="28" y="168" width="304" height="30" rx="15" class="keep"/>
+  <text x="180" y="188" class="m c">QBIT_PATH_MAP=/downloads=/srv/media</text>
+</svg>

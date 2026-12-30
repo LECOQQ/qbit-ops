@@ -123,11 +123,14 @@ writes nothing there. The path qBittorrent reports is tried first, so there is
 nothing to set when both see the files at the same place. In a container, mount
 the download folder at qBittorrent's path, read-only.
 
-Otherwise `QBIT_PATH_MAP` says where a folder of qBittorrent is here:
+Otherwise `QBIT_PATH_MAP` says where a folder of qBittorrent is here, both
+paths absolute:
 
 ```text
 QBIT_PATH_MAP=/downloads=/path/on/host
 ```
+
+![qBittorrent, in Docker, calls a folder /downloads. qbit-ops, on the host, calls the same folder /srv/media. QBIT_PATH_MAP=/downloads=/srv/media joins the two names.](../assets/path-map.svg)
 
 Commas separate several pairs, and the longest folder of qBittorrent that holds
 a path wins. A named instance reads its own, `QBIT_SEEDBOX_PATH_MAP` for one.
