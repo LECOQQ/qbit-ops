@@ -29,8 +29,10 @@ def test_llms_txt_lists_every_english_page() -> None:
     english = {
         page for page in _pages(PROJECT["nav"]) if not page.startswith("fr/")
     }
+    # The address of a folder's index page is the folder.
     expected = {
-        page.removesuffix(".md") + "/" for page in english - {"index.md"}
+        page.removesuffix(".md").removesuffix("/index") + "/"
+        for page in english - {"index.md"}
     }
 
     assert listed == expected | {"fr/"}

@@ -4,6 +4,18 @@
 
 qbit-ops is free software written in Python. It talks to a running qBittorrent through its Web API and replaces neither qBittorrent nor its web interface. `qbit-ops --help` is the authoritative command reference.
 
+## The TUI
+
+- [Tour](https://lecoqq.github.io/qbit-ops/tui/): `qbit-ops tui`, page after page, in a few minutes.
+- [Overview](https://lecoqq.github.io/qbit-ops/tui/overview/): transfer rates, peers on a globe and what needs attention.
+- [Torrents](https://lecoqq.github.io/qbit-ops/tui/torrents/): search, filter, select and act on torrents.
+- [Trackers](https://lecoqq.github.io/qbit-ops/tui/trackers/): which trackers answer, and changes to all their torrents.
+- [Space](https://lecoqq.github.io/qbit-ops/tui/space/): what fills the disk, hardlinks and what a delete would free.
+- [History](https://lecoqq.github.io/qbit-ops/tui/history/): what was sent each day, what happened and undo.
+- [Instances](https://lecoqq.github.io/qbit-ops/tui/instances/): one qBittorrent or all of them together.
+- [Keyboard](https://lecoqq.github.io/qbit-ops/tui/keyboard/): every key.
+- [Themes](https://lecoqq.github.io/qbit-ops/THEMES/): the seven themes.
+
 ## Recipes
 
 - [Change your passkey](https://lecoqq.github.io/qbit-ops/recipes/change-passkey/): replace a leaked or reset passkey in the announce URL of every torrent.
@@ -39,4 +51,4 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 ## Optional
 
 - [Source code](https://github.com/LECOQQ/qbit-ops): releases, issues and contributing guide.
-- [Accueil en français](https://lecoqq.github.io/qbit-ops/fr/): the home page, the recipes and the reference in French.
+- [Accueil en français](https://lecoqq.github.io/qbit-ops/fr/): the home page, the TUI, the recipes and the reference in French.
