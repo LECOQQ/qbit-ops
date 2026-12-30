@@ -471,14 +471,14 @@ markers = {main = "platform_system == \"Windows\""}
 
 [[package]]
 name = "commitizen"
-version = "4.21.1"
+version = "4.21.2"
 description = "Python commitizen client tool"
 optional = false
 python-versions = "<4.0,>=3.11"
 groups = ["dev"]
 files = [
-    {file = "commitizen-4.21.1-py3-none-any.whl", hash = "sha256:cbf92d045a5f0bb1693bb6a00fc0d620ffba4674f52f0171708c0b93f050f5c2"},
-    {file = "commitizen-4.21.1.tar.gz", hash = "sha256:13d96141f10ea4f011c3883a44f0cfc25076a7e0afe3ba0a2f4a110635f85c8d"},
+    {file = "commitizen-4.21.2-py3-none-any.whl", hash = "sha256:7deeedde579ec9d8f665b906745cfd50f9818ddbbff2770445abf4cb8c03bcbe"},
+    {file = "commitizen-4.21.2.tar.gz", hash = "sha256:40b84dd62b4bce79a067060f83c91fbe6934f698bc5214774e1faddf4ae6ad0e"},
 ]
 
 [package.dependencies]
