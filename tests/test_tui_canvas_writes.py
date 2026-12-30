@@ -19,8 +19,6 @@ _TUI = Path(qbit_ops.tui.__file__).parent
 _WRITER = "write_connection_env_file"
 #: The ways a module puts bytes on disk itself.
 _WRITES_ITSELF = {"open", "write_text", "write_bytes", "mkdir"}
-#: The module of the previous interface, which still calls the writer.
-_PREVIOUS = _TUI / "app.py"
 
 
 def _imported(tree: ast.Module) -> set[tuple[str, str]]:
@@ -46,7 +44,6 @@ def test_no_module_of_the_interface_writes_the_configuration_itself() -> None:
     modules = {
         path: ast.parse(path.read_text(encoding="utf-8"))
         for path in production_python_files(_TUI)
-        if path != _PREVIOUS
     }
     # The scan reads the window that saves, and the writer goes by this name
     # where it is used: neither claim below can pass on an empty search.
