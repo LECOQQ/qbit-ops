@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from itertools import pairwise
+from operator import itemgetter
 from typing import Any
 
 from qbit_core.errors import InvalidInputError
@@ -181,6 +182,28 @@ def _given_back(
     return sum(going.values()) - min(stays, sum(doubtful.values()))
 
 
+def _may_stay(
+    members: Sequence[_Read], entries: Mapping[tuple[int, int], set[int]]
+) -> dict[tuple[int, int], int]:
+    """The size of files of one folder, of those whose every link is in
+    `entries`, which may all stay: they add up to just what the folder holds
+    beyond its torrents. None when no such files are found."""
+    left = _beyond(members)
+    # With room for the files of one more, its torrents may not share theirs.
+    if not left or (
+        len(members) > 1 and left >= min(m.on_disk for m in members)
+    ):
+        return {}
+    found: dict[tuple[int, int], int] = {}
+    here = _going(members[0].files, entries)
+    small = [each for each in here.items() if each[1] <= left]
+    for inode, size in sorted(small, key=itemgetter(1), reverse=True):
+        if size <= left:
+            found[inode] = size
+            left -= size
+    return {} if left else found
+
+
 @dataclass(frozen=True)
 class HardlinkScan:
     """What one `scan_hardlinks` found, of every torrent it was given.
@@ -222,18 +245,20 @@ class HardlinkScan:
         """Whether no figure is to be claimed from `freed_bytes(deleted)`.
 
         Which files of a folder holding more than its torrents are theirs is
-        not told, so the figure may fall short of what goes: only some of
-        such a folder is linked elsewhere; or the figure is nothing although
-        a file may go; or less than one folder surely gives back by itself.
+        not told. The figure is claimed when it counts every file that could
+        go, or when files are found, in such folders, which may stay and leave
+        just that figure to go: no more then goes for sure. It is not
+        otherwise, nor when only some of such a folder is linked elsewhere, or
+        the figure is nothing although a file may go.
         """
         removed = self._removed(deleted)
         if removed is None:
             return False
         roots, entries, files = removed
-        freed = _given_back(roots.values(), entries)
-        if not freed and sum(_going(files.values(), entries).values()):
-            return True
-        for members in roots.values():
+        larger = [members for members in roots.values() if _beyond(members)]
+        if not larger:
+            return False
+        for members in larger:
             read = members[0].files
             held = sum(file.size for file in read)
             kept = sum(
@@ -241,14 +266,23 @@ class HardlinkScan:
                 for file in read
                 if file.links > len(entries[file.inode])
             )
-            if _beyond(members) and 0 < kept < held:
+            if 0 < kept < held:
                 return True
-            own: dict[tuple[int, int], set[int]] = {}
-            for file in read:
-                own.setdefault(file.inode, set()).add(file.entry)
-            if _given_back([members], own) > freed:
-                return True
-        return False
+        freed = _given_back(roots.values(), entries)
+        going = sum(_going(files.values(), entries).values())
+        if freed == going:
+            return False
+        if not freed:
+            return True
+        # One folder read under two spellings is one folder.
+        folders: dict[frozenset[int], list[_Read]] = {}
+        for members in roots.values():
+            names = frozenset(file.entry for file in members[0].files)
+            folders.setdefault(names, []).extend(members)
+        stay: dict[tuple[int, int], int] = {}
+        for members in folders.values():
+            stay.update(_may_stay(members, entries))
+        return going - sum(stay.values()) > freed
 
     def since_moved(self, listed: Mapping[str, Iterable[Any]]) -> HardlinkScan:
         """This scan, the torrents whose content path is no longer the one

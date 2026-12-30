@@ -1408,12 +1408,136 @@ def test_a_file_two_folders_hold_beyond_their_torrents_is_taken_off_once(
 
     # Each own file goes for sure, so "nothing" is not to be claimed.
     assert scan.only_a_floor([a, b])
-    assert scan.freed_bytes([a, b, c]) == 4000
+    # 6000 go for sure: both own files and `c`.
+    assert scan.only_a_floor([a, b, c])
     # The added file of `a` and `b` would be taken off twice, and eat into
     # what `d` gives back by itself.
     assert scan.freed_bytes([d]) == 8000
     assert not scan.only_a_floor([d])
     assert scan.only_a_floor([a, b, d])
+
+
+def test_no_figure_is_claimed_far_under_what_two_folders_give_back(
+    tmp_path: Path,
+) -> None:
+    """Two torrents of one film by hardlinks, each folder holding an older
+    version too, hardlinked across the same way."""
+    first, second = tmp_path / "downloads/one", tmp_path / "downloads/two"
+    for name, size in (("film.mkv", 4000), ("old.mkv", 5000)):
+        _link(_write(first / name, size), second / name)
+    lone = _write(tmp_path / "downloads/lone.mkv", 10)
+    scan = _scan(
+        _torrent("a", first, 4000),
+        _torrent("b", second, 4000),
+        _torrent("c", lone, 10),
+        _proof(tmp_path),
+    )
+
+    assert scan.only_a_floor([("main", name) for name in "abc"])
+
+
+def test_no_figure_is_claimed_for_names_of_a_third_torrent_beside_two_others(
+    tmp_path: Path,
+) -> None:
+    downloads = tmp_path / "downloads"
+    first = _write(downloads / "one/a.mkv", 3000)
+    second = _write(downloads / "two/b.mkv", 3000)
+    third = _write(downloads / "three/c.mkv", 5000)
+    for own in (first, second):
+        _link(third, own.with_name("added.bin"))
+    scan = _scan(
+        _torrent("a", first.parent, 3000),
+        _torrent("b", second.parent, 3000),
+        _torrent("c", third.parent, 5000),
+        _proof(tmp_path),
+    )
+
+    # Both own files go for sure: 6000.
+    assert scan.only_a_floor([("main", name) for name in "abc"])
+
+
+def test_no_figure_is_claimed_past_a_file_of_two_names_beside_a_torrent(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "downloads/archive"
+    _write(folder / "film.mkv", 100)
+    _link(_write(folder / "extra.bin", 150), folder / "again.bin")
+    lone = _write(tmp_path / "downloads/lone.mkv", 5)
+    scan = _scan(
+        _torrent("a", folder, 100), _torrent("b", lone, 5), _proof(tmp_path)
+    )
+
+    assert scan.only_a_floor([("main", "a"), ("main", "b")])
+
+
+def test_a_folder_read_under_two_spellings_may_keep_its_files_once(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "downloads/archive"
+    for name, size in (("x.bin", 1000), ("y.bin", 2000), ("z.bin", 3000)):
+        _write(folder / name, size)
+    (tmp_path / "alias").symlink_to(tmp_path / "downloads")
+    scan = _scan(
+        _torrent("a", folder, 3000),
+        _torrent("b", tmp_path / "alias/archive", 4000),
+        _proof(tmp_path),
+    )
+
+    # 4000 go for sure, whichever files each torrent has.
+    assert scan.only_a_floor([("main", "a"), ("main", "b")])
+
+
+def test_torrents_of_one_folder_which_may_have_files_each_give_no_figure(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "downloads/show"
+    names = "abcde"
+    for name in names:
+        _write(folder / f"{name}.mkv")
+    scan = _scan(*(_torrent(name, folder) for name in names), _proof(tmp_path))
+
+    assert scan.only_a_floor([("main", name) for name in names])
+
+
+def test_no_more_stays_than_the_files_which_may_stay(tmp_path: Path) -> None:
+    linked = tmp_path / "downloads/linked"
+    for name, size in (("own.mkv", 1000), ("stranger.bin", 3000)):
+        _link(_write(linked / name, size), tmp_path / "library" / name)
+    parts = tmp_path / "downloads/parts"
+    for name in ("1.r00", "2.r01", "3.r02", "added.bin"):
+        _write(parts / name)
+    lone = _write(tmp_path / "downloads/lone.mkv", 4000)
+    scan = _scan(
+        _torrent("a", linked),
+        _torrent("b", parts, 3000),
+        _torrent("c", lone, 4000),
+    )
+    all_three = [("main", name) for name in "abc"]
+
+    assert scan.freed_bytes(all_three) == 7000
+    assert not scan.only_a_floor(all_three)
+
+
+@pytest.mark.parametrize("folders", [("one", "one"), ("one", "two")])
+def test_a_small_file_beside_two_torrents_of_one_film_costs_no_figure(
+    tmp_path: Path, folders: tuple[str, str]
+) -> None:
+    downloads = tmp_path / "downloads"
+    first, second = (downloads / folder for folder in folders)
+    film = _write(first / "film.mkv", 4000)
+    if second != first:
+        _link(film, second / "film.mkv")
+        _write(second / "second.nfo", 1)
+    _write(first / "first.nfo", 1)
+    scan = _scan(
+        _torrent("a", first, 4000),
+        _torrent("b", second, 4000),
+        _proof(tmp_path),
+    )
+    both = [("main", "a"), ("main", "b")]
+
+    assert scan.freed_bytes(both) == 4000
+    assert not scan.only_a_floor(both)
 
 
 _Folders = list[list[int]]
