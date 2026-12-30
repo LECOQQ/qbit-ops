@@ -58,9 +58,8 @@ torrents again before you retry.
 
 **Symlinks and two mount points of one folder are not detected.** Hardlinks are
 read only by [`--not-hardlinked`](#-with---not-hardlinked) and by
-`qbit-ops tui --canvas`, the preview of the next interface
-([where the files are](#-where-the-files-are)). Once a torrent is removed,
-qbit-ops can no longer delete the files it kept.
+`qbit-ops tui` ([where the files are](#-where-the-files-are)). Once a torrent is
+removed, qbit-ops can no longer delete the files it kept.
 
 ## 📏 How much space you get back
 

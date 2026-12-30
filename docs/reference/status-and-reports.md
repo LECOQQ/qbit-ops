@@ -69,8 +69,7 @@ A long total reads in `1y` (365 days) and `1mo` (30 days).
 `--calendar` gives one line per day, without `--by`. The tracker,
 category and tag filters narrow it.
 
-- `qbit-ops tui --canvas`, the preview of the next interface, records the
-  history while it is open; `qbit-ops tui` does not yet.
+- `qbit-ops tui` records the history while it is open.
 - A day with no reading is `unknown`, never zero. Daily detail per torrent is
   kept 31 days, then by month.
 - A torrent on two trackers or with two tags counts in each, so rows can add
@@ -96,10 +95,9 @@ filters as `stats` and reads the 500 fastest active torrents at most.
 qbit-ops tui --interval 10
 ```
 
-`--interval` sets how often it refreshes. `--small-caps-titles` (or
-`QBIT_OPS_SMALL_CAPS_TITLES`) draws titles in small capitals, which needs a
-font that has them: `qbit-ops doctor` tells you. The live `/` search matches
-a hash from 1 character.
+`--interval` sets how often it refreshes, over the value kept in Settings.
+`--small-caps-titles` (or `QBIT_OPS_SMALL_CAPS_TITLES`) is still accepted
+and changes nothing. The live `/` search matches a hash from 1 character.
 
 ## 🏷️ Versions
 

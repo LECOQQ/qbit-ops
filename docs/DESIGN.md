@@ -8,7 +8,8 @@ interface:
 How qbit-ops looks, wherever it has a face: the project site today, the
 TUI next. The site takes its colours from this page
 (`docs/stylesheets/site.css`), and `tests/test_design_palette.py` keeps
-the two equal. The TUI still has its own, in `src/qbit_ops/tui/theme.py`.
+the two equal. The TUI has its own palettes, in
+`src/qbit_ops/tui/canvas/palettes.py`.
 
 ## Principles
 

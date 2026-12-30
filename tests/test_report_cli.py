@@ -478,7 +478,7 @@ def test_the_advice_names_the_instance_asked_for(
     _record((_at(TODAY), [_torrent()]))
     monkeypatch.setattr(report_commands, "selected_instance", lambda: "nas")
 
-    assert "qbit-opstui--canvas--instancenas" in _nothing_yet()
+    assert "qbit-opstui--instancenas" in _nothing_yet()
 
 
 def test_facts_are_listed_with_their_dates() -> None:
@@ -551,7 +551,10 @@ def _nothing_yet() -> str:
 
 
 def test_without_any_history_it_says_what_to_do() -> None:
-    assert "qbit-opstui--canvas" in _nothing_yet()
+    said = _nothing_yet()
+
+    assert "`qbit-opstui`" in said
+    assert "--canvas" not in said
     assert not _path().parent.exists()
 
 
@@ -561,7 +564,7 @@ def test_one_reading_measures_nothing_yet() -> None:
     said = _nothing_yet()
 
     assert "tworeadings" in said
-    assert "qbit-opstui--canvas" in said
+    assert "`qbit-opstui`" in said
 
 
 def test_off_without_history_says_how_to_turn_it_on() -> None:
