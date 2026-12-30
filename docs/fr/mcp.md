@@ -42,7 +42,7 @@ le démarrez avec
 
 | Outil | Ce qu'il renvoie |
 |---|---|
-| `library_summary` | des comptes, la santé et les alertes |
+| `library_summary` | des décomptes, la santé et les alertes |
 | `find_torrents` | les torrents qui correspondent, triés, une page à la fois |
 | `aggregate_stats` | des totaux sur les mêmes filtres |
 | `aggregate_peers` | avec qui les torrents actifs échangent, par pays, client ou source |
