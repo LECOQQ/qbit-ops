@@ -7,7 +7,7 @@ translation: recipes/stalled-torrents/
 
 # Comprendre pourquoi des torrents sont bloqués
 
-<video controls muted playsinline preload="metadata" width="1600" height="900" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-stalled.webp" aria-label="Enregistrement d'un terminal qui explique un torrent bloqué. Le nom de son seul tracker ne se résout pas.">
+<video controls muted playsinline preload="metadata" width="1920" height="1290" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-stalled.webp" aria-label="Enregistrement d'un terminal qui explique un torrent bloqué. Le nom de son seul tracker ne se résout pas.">
   <source src="../../assets/cli-stalled.mp4" type="video/mp4">
   <a href="../../assets/cli-stalled.mp4">Enregistrement d'un torrent bloqué et de son explication.</a>
 </video>
