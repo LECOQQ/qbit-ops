@@ -166,6 +166,7 @@ class SpacePage(Page):
         self._unlinked: tuple[DeleteFilesReport | None, bool] = (None, False)
         stage.read_links = self._read_links_again
         stage.forget_links = self._forget_links
+        stage.keep_links = self._keep_links
         #: The switches "Not Hardlinked" and "Quiet for 90 Days".
         self._alone = self._quiet = False
         #: What they light, `None` when neither is on, and what that rests on.
@@ -274,6 +275,10 @@ class SpacePage(Page):
         self.stage.links = self._links_read = None
         self._links_asked += 1
         self._links_owed = False
+
+    def _keep_links(self, scan: HardlinkScan) -> None:
+        self.stage.links = self._links_read = scan
+        self._moved_of = ()
 
     def _read_links_again(self) -> None:
         self._forget_links()

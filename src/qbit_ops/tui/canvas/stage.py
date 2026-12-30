@@ -158,6 +158,9 @@ class Stage:
     """Read them again."""
     forget_links: Callable[[], None] = lambda: None
     """Drop what was read, and what is being read."""
+    keep_links: Callable[[HardlinkScan], None] = lambda scan: None
+    """Take back what was dropped, read again by a delete which sent
+    nothing."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property
