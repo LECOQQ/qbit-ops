@@ -17,7 +17,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from itertools import pairwise
@@ -141,6 +141,46 @@ class _Read:
     content: str = field(default="", repr=False)
 
 
+def _beyond(members: Sequence[_Read]) -> int:
+    """The bytes a folder holds beyond those of its torrents."""
+    held = sum(file.size for file in members[0].files)
+    return max(held - max(member.on_disk for member in members), 0)
+
+
+def _going(
+    files: Iterable[_File], entries: Mapping[tuple[int, int], set[int]]
+) -> dict[tuple[int, int], int]:
+    """The size of each file of `files` whose every link is in `entries`."""
+    return {
+        file.inode: file.size
+        for file in files
+        if file.links <= len(entries[file.inode])
+    }
+
+
+def _given_back(
+    folders: Iterable[Sequence[_Read]],
+    entries: Mapping[tuple[int, int], set[int]],
+) -> int:
+    """The bytes surely gone once the torrents of `folders` are removed, of
+    the files whose every link is in `entries`."""
+    going: dict[tuple[int, int], int] = {}
+    doubtful: dict[tuple[int, int], int] = {}
+    stays = 0
+    for members in folders:
+        here = _going(members[0].files, entries)
+        going.update(here)
+        # What a folder holds beyond its torrents may not be theirs to
+        # remove: at most so much of what it would give back stays, in
+        # whole files.
+        if beyond := _beyond(members):
+            small = {inode: s for inode, s in here.items() if s <= beyond}
+            doubtful.update(small)
+            stays += min(beyond, sum(small.values()))
+    # A file which several folders may keep stays once, not once for each.
+    return sum(going.values()) - min(stays, sum(doubtful.values()))
+
+
 @dataclass(frozen=True)
 class HardlinkScan:
     """What one `scan_hardlinks` found, of every torrent it was given.
@@ -175,36 +215,38 @@ class HardlinkScan:
         removed = self._removed(deleted)
         if removed is None:
             return None
-        roots, entries, files = removed
-        freed = sum(
-            file.size
-            for inode, file in files.items()
-            if file.links <= len(entries[inode])
-        )
-        # What a folder holds beyond its torrents may not be theirs to
-        # remove.
-        for members in roots.values():
-            held = sum(file.size for file in members[0].files)
-            freed -= max(held - max(m.on_disk for m in members), 0)
-        return max(freed, 0)
+        roots, entries, _ = removed
+        return _given_back(roots.values(), entries)
 
     def only_a_floor(self, deleted: Iterable[TorrentKey]) -> bool:
-        """Whether `freed_bytes(deleted)` may fall short of what goes: a
-        folder holds more than its torrent, and only some of it is linked
-        elsewhere, so the torrent's own bytes are not proven to stay."""
+        """Whether no figure is to be claimed from `freed_bytes(deleted)`.
+
+        Which files of a folder holding more than its torrents are theirs is
+        not told, so the figure may fall short of what goes: only some of
+        such a folder is linked elsewhere; or the figure is nothing although
+        a file may go; or less than one folder surely gives back by itself.
+        """
         removed = self._removed(deleted)
         if removed is None:
             return False
-        roots, entries, _ = removed
+        roots, entries, files = removed
+        freed = _given_back(roots.values(), entries)
+        if not freed and sum(_going(files.values(), entries).values()):
+            return True
         for members in roots.values():
-            files = members[0].files
-            held = sum(file.size for file in files)
+            read = members[0].files
+            held = sum(file.size for file in read)
             kept = sum(
                 file.size
-                for file in files
+                for file in read
                 if file.links > len(entries[file.inode])
             )
-            if held > max(m.on_disk for m in members) and 0 < kept < held:
+            if _beyond(members) and 0 < kept < held:
+                return True
+            own: dict[tuple[int, int], set[int]] = {}
+            for file in read:
+                own.setdefault(file.inode, set()).add(file.entry)
+            if _given_back([members], own) > freed:
                 return True
         return False
 
