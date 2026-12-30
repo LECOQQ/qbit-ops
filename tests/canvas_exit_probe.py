@@ -5,7 +5,8 @@ leave, and the parent times what remains until the process is gone.
 
 The argument names what never answers: a method of the client, the judging
 of a delete (it reads file lists), or one of `LOCAL`, the reads and writes of
-this machine.
+this machine. `read_files` is the read of the files on the Space page,
+`check_folder` the same read asked by the Find the Files window, left open.
 """
 
 from __future__ import annotations
@@ -17,9 +18,11 @@ from types import SimpleNamespace
 
 from textual.pilot import Pilot
 
+import qbit_core.features.hardlinks as hardlinks
 import qbit_ops.tui.canvas.app as canvas_app
 import qbit_ops.tui.state as tui_state
-from tests.canvas_library import HOST, library_client
+from tests.canvas_library import HOST, library_client, torrent
+from tests.support import FakeQbitClient
 
 #: Longer than any test waits for the process.
 NEVER = 60.0
@@ -30,13 +33,31 @@ LOCAL = (
     "read_changes",
     "record",
     "close",
+    "read_files",
+    "check_folder",
 )
 
 
-def main(blocked: str) -> None:
+def _library(blocked: str) -> FakeQbitClient:
     # A server recent enough to tell the free space of each path, and old
     # enough to be asked for the trackers of each torrent.
-    client = library_client(api_version="2.16.0")
+    fields: dict[str, object] = {"api_version": "2.16.0"}
+    if blocked in ("read_files", "check_folder"):
+        # A file to look for, which this machine does not hold.
+        fields["torrents"] = [
+            torrent(
+                1,
+                save_path="/downloads",
+                content_path="/downloads/film.mkv",
+                size=1000,
+                completed=1000,
+            )
+        ]
+    return library_client(**fields)
+
+
+def main(blocked: str) -> None:
+    client = _library(blocked)
     entered = threading.Event()
 
     def never(*args: object, **kwargs: object) -> None:
@@ -53,13 +74,16 @@ def main(blocked: str) -> None:
         setattr(tui_state, blocked, never)
     elif blocked == "judge_delete_files":
         tui_state.judge_delete_files_lent = never
+    elif blocked == "read_files":
+        hardlinks._Walk.__call__ = never  # type: ignore[assignment]
     elif blocked == "record":
         tui_state.recorder_for = recorder(observe=never, close=lambda: None)
     elif blocked == "close":
         tui_state.recorder_for = recorder(
             observe=lambda reading: entered.set(), close=never
         )
-    else:
+    elif blocked != "check_folder":
+        # `check_folder` sticks once the page has read and found nothing.
         assert hasattr(client, blocked), blocked
         setattr(client, blocked, never)
     app = canvas_app.CanvasApp(
@@ -67,16 +91,23 @@ def main(blocked: str) -> None:
     )
 
     async def quit_once_blocked(pilot: Pilot[object]) -> None:
-        if blocked == "judge_delete_files":
-            # Only the Space page asks what a delete would free.
+        if blocked in ("judge_delete_files", "read_files", "check_folder"):
+            # Only the Space page reads files or asks what a delete frees.
             await pilot.press("4")
+        if blocked == "check_folder":
+            while app.shell.stage.links is None:
+                await pilot.pause(0.02)
+            hardlinks._Walk.__call__ = never  # type: ignore[assignment]
+            # The switches, then the window of the one which is greyed.
+            await pilot.press("f", "enter", "slash", "s", "r", "v", "enter")
         while not entered.is_set():
             await pilot.pause(0.02)
         # The application captures `print` while it runs.
         assert sys.__stdout__ is not None
         sys.__stdout__.write("quit\n")
         sys.__stdout__.flush()
-        await pilot.press("q")
+        # A window with a field takes `q` for a letter.
+        await pilot.press("ctrl+q" if blocked == "check_folder" else "q")
 
     app.run(headless=True, size=(120, 36), auto_pilot=quit_once_blocked)
     app.close_history()
