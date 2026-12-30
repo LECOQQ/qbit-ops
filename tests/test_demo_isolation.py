@@ -178,7 +178,6 @@ def _type(root: Path, tape: str) -> None:
     ("target", "tool"),
     [
         ("demo-tui", "qbit-ops"),
-        ("demo-record", "vhs"),
         ("demo-record-cli", "vhs"),
     ],
 )

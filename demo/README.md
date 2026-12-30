@@ -16,19 +16,15 @@ so the Overview's Trackers window has a list rather than nothing.
 - Docker with the `compose` plugin
 - Poetry (`make install` already sets up the project)
 - [VHS](https://github.com/charmbracelet/vhs), with the `ttyd` and `ffmpeg`
-  it needs -- optional, only for `make demo-record` and
-  `make demo-record-cli`, which also runs `ffmpeg` itself
-- `beautify` -- optional, only for `make demo-beautify`; it is a separate
-  local tool, and the target says where to install it from if it is missing
+  it needs -- optional, only for `make demo-record-cli`, which also runs
+  `ffmpeg` itself
 
 ## Usage
 
 ```bash
 make demo-up        # generate fixtures, start all three containers, seed and pair them
 make demo-tui       # restart the live transfer, then launch the TUI against the seeder only
-make demo-record    # restart the live transfer, then record both tapes with VHS
 make demo-record-cli  # record the four command-line stories, each on a fresh demo
-make demo-beautify  # compose the recorded captures onto backgrounds for the README
 make demo-transfer  # restart the live transfer on its own, without launching anything
 make demo-reset     # wipe and recreate the exact same demo inventory
 make demo-down      # stop and remove all demo containers, network, state
@@ -45,8 +41,8 @@ make demo-doctor    # check that docker, compose and poetry are present
   only ever talks to the seeder; the leecher's WebUI is not consumed by
   the application at all.
 - A `QBIT_*` variable of your shell would win over that file, so
-  `demo-tui`, `demo-record`, `demo-record-cli` and every tape, run by hand
-  too, drop them all first. They then run `demo/assert_demo_target.py`,
+  `demo-tui`, `demo-record-cli` and every tape, run by hand too, drop them
+  all first. They then run `demo/assert_demo_target.py`,
   which stops them unless `qbit-ops` would talk to `127.0.0.1:18080`. It
   checks the address, not who answers on it.
 - Fixed demo-only credentials (`demo` / `demo-only`); no real qBittorrent
@@ -119,18 +115,10 @@ absent from a fresh checkout until something records into it. Nothing is
 copied into the repository README automatically; review it first.
 
 ```
-make demo-record    demo/output/qbit-ops-demo.gif   the hero, from demo/tui.tape
-                    demo/output/*.png               six stills, from demo/shots.tape
-make demo-beautify  demo/output/*.webp              the stills, framed and tinted
-                    demo/output/qbit-ops-hero.gif   the hero, same treatment
 make demo-record-cli  demo/output/cli-<story>.mp4   one video per recipe, from demo/cli-<story>.tape
                       demo/output/cli-<story>.png   its poster
                       demo/output/cli-passkey.gif   the passkey story again, as a GIF
 ```
-
-The two tapes are split because their constraints are opposite: a still
-is read, so it can be wide and slow; the hero GIF is watched, so every
-frame is paid for.
 
 The command-line tapes share `demo/cli-common.tape`. The published videos
 are filmed from the same tapes at a larger size, then placed in a window on a
@@ -138,9 +126,6 @@ desktop, with a camera that follows the typing and pulls back for the result.
 The posters, the two README GIFs, the Overview screenshot and the social card
 show the same desktop, without the camera; the other stills are framed. All of
 this is done outside these targets, and the files are copied to `docs/assets/`.
-
-Record the TUI with `COLORTERM=truecolor`: without it, the terminal falls back
-to 256 colours and the orange of the interface turns coral.
 
 ## Troubleshooting
 
@@ -150,14 +135,11 @@ to 256 colours and the orange of the interface turns coral.
 - **After a reboot**: run `make demo-reset`, not `make demo-up`. The
   seeder's downloads live in a tmpfs, which a reboot empties, while its
   generated state stays on disk.
-- **The Overview graph is flat**: `make demo-tui` and `make demo-record` both
-  restart the transfer before launching anything, but if the leecher container
-  isn't running (`make demo-up` was never called, or crashed) `demo-transfer`
-  fails loudly instead of silently doing nothing.
-- **`make demo-record` fails with "vhs not found"**: install VHS separately;
-  it is never a Python dependency of this project.
+- **The Overview graph is flat**: `make demo-tui` restarts the transfer before
+  launching anything, but if the leecher container isn't running
+  (`make demo-up` was never called, or crashed) `demo-transfer` fails loudly
+  instead of silently doing nothing.
+- **`make demo-record-cli` fails with "vhs not found"**: install VHS
+  separately; it is never a Python dependency of this project.
 - **The Trackers window looks wrong**: check `docker logs qbit-ops-demo-tracker`.
   `tracker-dead.invalid` is *supposed* to show critical/unreachable.
-- **The wordmark renders small**: the full mark needs a 58-column identity
-  column, which lands around 140 terminal columns. Both tapes set a width
-  that clears it; a hand-run terminal may not.

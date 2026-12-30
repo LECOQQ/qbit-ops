@@ -7,10 +7,7 @@ against another is what makes that comparison possible without
 touching a single widget.
 
 Every one of `TorrentFilter`'s 31 fields is reachable here except the
-ones in `CLI_ONLY_TORRENT_FILTER_FIELDS` below (see `PANE_FIELDS`;
-`tests/test_tui_filter_form.py` derives the fields from
-`dataclasses.fields(TorrentFilter)`, so a field added there cannot be
-silently left unclassified).
+ones in `CLI_ONLY_TORRENT_FILTER_FIELDS` below (see `PANE_FIELDS`).
 """
 
 from __future__ import annotations
