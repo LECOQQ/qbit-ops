@@ -35,6 +35,7 @@ from qbit_ops.tui.canvas.stage import (
     Page,
     Stage,
     hold_nothing,
+    never_reads,
     run_now,
 )
 from qbit_ops.tui.canvas.window import Window
@@ -102,6 +103,7 @@ class Shell:
         leave: Callable[..., None] = lambda typed: None,
         connected: Connected = lambda typed, saved, version: None,
         member: Callable[[str], TuiController] | None = None,
+        scan: Callable[..., bool] = never_reads,
     ) -> None:
         kept = load_tui_preferences()
         self.stage = Stage(
@@ -129,6 +131,7 @@ class Shell:
             leave=leave,
             connected=connected,
             member=member,
+            scan=scan,
         )
         self.pages: tuple[Page, ...] = (
             OverviewPage(self.stage),

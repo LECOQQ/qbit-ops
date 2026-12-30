@@ -17,6 +17,7 @@ from functools import partial
 from os.path import commonprefix
 from typing import NamedTuple
 
+from qbit_core.features.hardlinks import HardlinkScan
 from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
 from qbit_core.features.space import (
     DiskFreeSpace,
@@ -33,6 +34,7 @@ from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import clipped, spelled, width_of
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
+from qbit_ops.tui.canvas.pages.space_links import UNREAD_LINKS, said_of
 from qbit_ops.tui.canvas.pages.torrents_data import (
     Mood,
     condition,
@@ -306,6 +308,7 @@ def addition_together(
     report: DeleteFilesReport | None,
     *,
     failed: bool,
+    hardlinked: bool = False,
 ) -> Addition:
     """`addition` over every instance `hashes` are on: what is free on the
     disk its torrents are on, summed. `free` is what each read, `None` until
@@ -331,7 +334,15 @@ def addition_together(
         )
     left, unknown = (None, 0) if pending else _summed(lefts)
     now = PENDING if pending else measured(left, unknown)
-    return _sum("disks", now, left, report, failed=failed, short=unknown > 0)
+    return _sum(
+        "disks",
+        now,
+        left,
+        report,
+        failed=failed,
+        short=unknown > 0,
+        hardlinked=hardlinked,
+    )
 
 
 # -- blocks ------------------------------------------------------------------
@@ -731,6 +742,7 @@ def card(
     folder: str,
     report: DeleteFilesReport | None,
     now: datetime,
+    links: HardlinkScan | None = None,
 ) -> Card:
     """What is about to be deleted, and what to know before."""
     listed = [library.listed[h] for h in hashes if h in library.listed]
@@ -751,6 +763,13 @@ def card(
         brief += " selected" if selected else " together"
         mood, phrase = _several(named, library)
     facts = [Fact("Size", measured(size, unknown))]
+    linked = said_of(links, [h for h in hashes if h in library.listed])
+    if linked is not None:
+        value, noticed = linked
+        tone = Tone.WARNING if noticed else Tone.PLAIN
+        if value == UNREAD_LINKS:
+            tone = Tone.FAINT
+        facts.append(Fact("Hardlinked", value, tone))
     held, unread = _summed(torrent.on_disk for torrent in listed)
     if (held, unread) != (size, unknown):
         # Deleting cannot free the size of a torrent not fetched whole.
@@ -805,9 +824,11 @@ def addition(
     report: DeleteFilesReport | None,
     *,
     failed: bool,
+    hardlinked: bool = False,
 ) -> Addition:
     """What deleting `hashes` with their files would leave free. `report` is
-    core's for exactly these, `None` while it is read."""
+    core's for exactly these, `None` while it is read. `hardlinked`: links to
+    some of the files hold bytes back."""
     paths = {library.paths[h] for h in hashes if h in library.paths}
     path = next(iter(paths)) if len(paths) == 1 else None
     if len(paths) > 1:
@@ -822,7 +843,7 @@ def addition(
             now = PENDING
         else:
             now = UNKNOWN if left is None else format_bytes(left)
-    return _sum(where, now, left, report, failed=failed)
+    return _sum(where, now, left, report, failed=failed, hardlinked=hardlinked)
 
 
 def _sum(
@@ -833,6 +854,7 @@ def _sum(
     *,
     failed: bool,
     short: bool = False,
+    hardlinked: bool = False,
 ) -> Addition:
     """What deleting frees, added to the `left` bytes said `now`. `short`:
     `left` misses a disk, the sum is at least what it says."""
@@ -854,6 +876,8 @@ def _sum(
             )
             frees = "nothing, shared" if proven else "nothing, kept"
             tone = Tone.WARNING
+        elif hardlinked:
+            frees = "nothing, hardlinked"
         else:
             # "At least nothing" would say nothing.
             frees = UNKNOWN if least else "nothing"

@@ -7,8 +7,11 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from operator import is_
 
+from qbit_core.features.hardlinks import HardlinkScan
+from qbit_core.features.shared_files import DeleteFilesReport
 from qbit_core.features.space import DiskFreeSpace, SpaceUsage
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
@@ -23,6 +26,7 @@ from qbit_ops.tui.canvas.frame import (
     width_of,
 )
 from qbit_ops.tui.canvas.mosaic import Tile
+from qbit_ops.tui.canvas.pages import space_links
 from qbit_ops.tui.canvas.pages.space_data import (
     LEGEND,
     UNREAD,
@@ -54,11 +58,11 @@ from qbit_ops.tui.canvas.pages.space_data import (
 )
 from qbit_ops.tui.canvas.pages.torrents_data import Mood
 from qbit_ops.tui.canvas.sizing import Sizing, by_instance
-from qbit_ops.tui.canvas.stage import MOVING, STILL, Page, Stage
+from qbit_ops.tui.canvas.stage import MOVING, STILL, Page, Stage, reason
 from qbit_ops.tui.canvas.strokes import bar, dots
 from qbit_ops.tui.canvas.windows.change import Target
 from qbit_ops.tui.canvas.windows.torrent_menu import torrent_menu
-from qbit_ops.tui.state import TuiState
+from qbit_ops.tui.state import ConnectionState, TuiState
 
 #: Every dot of a cell, one in two, or one in four.
 _FULL, _SPARSE, _THIN = 0xFF, 0x01 | 0x10 | 0x04 | 0x80, 0x02 | 0x20
@@ -129,6 +133,17 @@ class SpacePage(Page):
         self._parted: tuple[str, ...] = ()
         self._sizing = Sizing(self)
         self._owed = False
+        #: The links are read once each time the page shows, or when asked.
+        self._links_owed = True
+        #: The rereads asked: the answer of an earlier one is dropped.
+        self._links_asked = 0
+        self._links_failed = False
+        #: The instances the links were read of.
+        self._links_of: tuple[str, ...] = ()
+        #: What deleting the target frees, links counted, and what for.
+        self._unlinked_for: tuple[object, ...] = ()
+        self._unlinked: tuple[DeleteFilesReport | None, bool] = (None, False)
+        stage.read_links = self._read_links_again
 
     # -- what is on the map ----------------------------------------------------
 
@@ -139,8 +154,87 @@ class SpacePage(Page):
             if member.name not in heard:
                 member.controller.clear_selection()
         self._owed = False
+        if self.shown and self._links_owed:
+            self._read_links()
         if self.shown and together.shown(self.stage):
             self._owed = self._sizing.ask(self._targets())
+
+    def gone(self) -> None:
+        self._links_owed = True
+
+    # -- the links of the files ------------------------------------------------
+
+    def _read_links(self) -> None:
+        """Of every instance on screen, once each has listed its torrents or
+        will not soon."""
+        members = together.every(self.stage)
+        listed = [each for each in members if each.state.status is not None]
+        connecting = any(
+            each.state.status is None
+            and each.state.connection is ConnectionState.CONNECTING
+            for each in members
+        )
+        if not listed or connecting:
+            return
+        sources = [
+            space_links.Source(
+                each.name, each.controller.name, each.controller.listed_torrents
+            )
+            for each in members
+        ]
+        of = tuple(source.member for source in sources if source.torrents)
+        if self.stage.scan(
+            partial(space_links.read, sources),
+            partial(self._take_links, self._links_asked, of),
+        ):
+            self._links_owed = False
+            self._links_failed = False
+
+    def _take_links(
+        self,
+        asked: int,
+        of: tuple[str, ...],
+        answer: tuple[HardlinkScan, Exception | None] | None,
+        error: Exception | None,
+    ) -> None:
+        if asked != self._links_asked:
+            return
+        if answer is None:
+            self._links_failed = True
+            if self.shown and error is not None:
+                self.stage.warn(f"Files not read: {reason(error)}")
+            return
+        scan, refused = answer
+        self.stage.links, self._links_of = scan, of
+        if not self.shown:
+            return
+        if refused is not None:
+            self.stage.warn(reason(refused))
+        elif not scan.complete:
+            self.stage.warn("Not every file was read in time")
+
+    def _read_links_again(self) -> None:
+        self.stage.links = None
+        self._links_asked += 1
+        self._links_owed = True
+        if self.shown:
+            self._read_links()
+
+    def _freed_past_links(
+        self,
+        report: DeleteFilesReport | None,
+        target: tuple[str, ...],
+        kept: set[tuple[str, str]],
+    ) -> tuple[DeleteFilesReport | None, bool]:
+        """`space_links.without_links`, worked out again only when what it
+        rests on has changed: every file of the target is walked."""
+        asked = (report, target, self.stage.links)
+        if asked != self._unlinked_for:
+            self._unlinked_for = asked
+            self._unlinked = space_links.without_links(
+                report, target, kept, self.stage.links
+            )
+        return self._unlinked
 
     def pace(self) -> float:
         return MOVING if self._owed else STILL
@@ -689,7 +783,14 @@ class SpacePage(Page):
             folder=folder,
             report=report,
             now=datetime.now().astimezone(),
+            links=self.stage.links,
         )
+        if grouped:
+            kept = self._sizing.kept(self._targets())
+        else:
+            shared = () if report is None else report.shared
+            kept = {("", one.hash.lower()) for one in shared}
+        report, hardlinked = self._freed_past_links(report, target, kept)
         if grouped:
             # The disk of one which does not answer says nothing of now.
             free = {
@@ -697,11 +798,21 @@ class SpacePage(Page):
                 for member in together.members(self.stage)
             }
             disk = addition_together(
-                target, library, free, report, failed=failed
+                target,
+                library,
+                free,
+                report,
+                failed=failed,
+                hardlinked=hardlinked,
             )
         else:
             disk = addition(
-                target, library, _free(state), report, failed=failed
+                target,
+                library,
+                _free(state),
+                report,
+                failed=failed,
+                hardlinked=hardlinked,
             )
         return what, disk
 
@@ -942,6 +1053,12 @@ def _draw_short_foot(frame: Frame, what: Card, disk: Addition, y: int) -> None:
     # Told only when deleting would not free the whole of it.
     if size.value != disk.frees.removeprefix("+ "):
         facts.append(("size", size.value, palette.text))
+    linked = said.get("Hardlinked")
+    if linked is not None and linked.value not in ("no", "none"):
+        ink = palette.warning
+        if linked.tone is Tone.FAINT:
+            ink = palette.faint
+        facts.append(("hardlinked", linked.value, ink))
     ratio = said["Ratio"]
     faint = ratio.tone is Tone.FAINT
     facts.append(("ratio", ratio.value, palette.faint if faint else None))
