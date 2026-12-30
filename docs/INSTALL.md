@@ -50,6 +50,10 @@ docker run --rm -it \
 
 - Replace `status` with `tui` for the terminal interface.
 - With an API key, pass `-e QBIT_HOST -e QBIT_API_KEY`.
+- qbit-ops reads hardlinks from the files themselves: mount the download folder
+  read-only at the path qBittorrent gives it, with
+  `-v /path/on/host:/downloads:ro`
+  ([where the files are](reference/deleting-and-space.md#-where-the-files-are)).
 - For a long-lived setup, see the
   [Compose example](https://github.com/LECOQQ/qbit-ops/blob/main/docs/examples/docker-compose.yml).
 

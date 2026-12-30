@@ -56,8 +56,10 @@ fails, the error says what was removed and what is unconfirmed (in `json`:
 `status` `incomplete`, `removed_hashes`, `unconfirmed_hashes`). List your
 torrents again before you retry.
 
-**Hardlinks, symlinks and two mount points of one folder are not detected.**
-Once a torrent is removed, qbit-ops can no longer delete the files it kept.
+**Symlinks and two mount points of one folder are not detected.** Hardlinks are
+read only by `qbit-ops tui --canvas`, the preview of the next interface
+([where the files are](#-where-the-files-are)). Once a torrent is removed,
+qbit-ops can no longer delete the files it kept.
 
 ## 📏 How much space you get back
 
@@ -74,3 +76,22 @@ The preview and `--sort freed` count what `--with-data` would delete:
 - A trash setting in qBittorrent frees nothing until you empty it.
 - `--format json` carries the same figures in bytes: `freed_bytes` is `null`
   when unknown.
+
+## 📂 Where the files are
+
+To tell which torrents hold data that nothing else links to, qbit-ops reads
+their files on this machine: names, sizes and link counts. It opens no file and
+writes nothing there. The path qBittorrent reports is tried first, so there is
+nothing to set when both see the files at the same place. In a container, mount
+the download folder at qBittorrent's path, read-only.
+
+Otherwise `QBIT_PATH_MAP` says where a folder of qBittorrent is here:
+
+```text
+QBIT_PATH_MAP=/downloads=/path/on/host
+```
+
+Commas separate several pairs, and the longest folder of qBittorrent that holds
+a path wins. A named instance reads its own, `QBIT_SEEDBOX_PATH_MAP` for one.
+The setting cannot hold a path with a comma or an equals sign. Set it in the
+shell or in the user file: a `.env` in the current directory cannot.
