@@ -687,8 +687,8 @@ async def test_a_defect_while_applying_a_reading_is_shown_not_raised(
     async with app.run_test(size=SIZE) as pilot:
         await _until(pilot, lambda: "Restart qbit-ops." in _screen(app))
         seen = _screen(app)
-        assert "Internal error" in seen
-        assert "RuntimeError" not in seen and "'str'" not in seen
+        assert "Internal error  RuntimeError. Restart qbit-ops." in seen
+        assert "'str'" not in seen and "no attribute" not in seen
 
 
 async def test_only_reading_calls_reach_the_instance() -> None:
