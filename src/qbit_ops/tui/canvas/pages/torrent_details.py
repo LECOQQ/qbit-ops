@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from qbit_core.features.shared_files import SharedFiles, SharedReason
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
@@ -16,14 +16,32 @@ from qbit_ops.tui.canvas.figures import (
     short_time_left,
     whole_rate,
 )
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    width_of,
+    wrapped,
+)
 from qbit_ops.tui.canvas.pages.torrents_data import percent, since
+from qbit_ops.tui.canvas.pages.trackers_data import without_keys
 from qbit_ops.tui.canvas.strokes import wave
 from qbit_ops.tui.canvas.window import Value, draw_box
 
 #: As many trackers as have their own line.
 _TRACKERS = 3
 _SIGNS = {"critical": "×", "warning": "!"}
+#: As many lines as what a tracker answered takes.
+_ANSWER_LINES = 2
+
+
+class _Quoted(NamedTuple):
+    """A line of what a tracker answered: no figure to set apart."""
+
+    text: str
+
+    def draw(self, frame: Frame, x: int, y: int, width: int) -> None:
+        frame.write_right(x + width, y, self.text, frame.palette.faint)
 
 
 @dataclass
@@ -75,25 +93,67 @@ def _limits(torrent: TorrentSnapshot, width: int) -> str:
     return " ".join(said) or apart
 
 
-def _tracker_rows(frame: Frame, detail: Detail) -> list[Value]:
+def _lines(text: str, width: int, most: int) -> list[str]:
+    """`text` on at most `most` lines, the last one cut when it has more."""
+    lines = wrapped(text, width) or [""]
+    if len(lines) > most:
+        lines[most - 1 :] = [clipped(" ".join(lines[most - 1 :]), width)]
+    return lines
+
+
+def _answers(tracker: Mapping[str, Any]) -> bool:
+    return bool(tracker["message"]) and tracker["health"] != "disabled"
+
+
+def _answer(tracker: Mapping[str, Any], width: int) -> list[_Quoted]:
+    """What a tracker answered, in its own words: they are a stranger's."""
+    if not _answers(tracker):
+        return []
+    said = f"“{without_keys(spelled(tracker['message']))}”"
+    return [_Quoted(line) for line in _lines(said, width, _ANSWER_LINES)]
+
+
+def _worst(
+    trackers: Sequence[Mapping[str, Any]],
+) -> Mapping[str, Any] | None:
+    """Among those which answered, the tracker doing worst."""
+    return min(
+        (one for one in trackers if _answers(one)),
+        key=lambda one: (
+            one["health"] != "critical",
+            one["health"] != "warning",
+        ),
+        default=None,
+    )
+
+
+def _tracker_rows(
+    frame: Frame, detail: Detail, width: int, every: bool = True
+) -> list[Value | _Quoted]:
+    """A line for each tracker, for rows of `width`, with what each answered,
+    or the worst of them alone."""
     palette = frame.palette
     if detail.trackers is None:
         return [Value("Tracker", "not read", palette.faint)]
-    rows = []
+    if not detail.trackers:
+        return [Value("Tracker", "none")]
+    rows: list[Value | _Quoted] = []
     inks = {"critical": palette.error, "warning": palette.warning}
-    for tracker in detail.trackers[:_TRACKERS]:
+    plural = "s" if len(detail.trackers) > 1 else ""
+    shown = detail.trackers[:_TRACKERS]
+    worst = _worst(shown)
+    for number, tracker in enumerate(shown):
         health = tracker["health"]
         said = spelled(tracker["tracker"])
         if health in _SIGNS:
             said = f"{_SIGNS[health]} {said}"
-        rows.append(Value("", said, inks.get(health)))
+        label = "" if number else f"Tracker{plural}"
+        rows.append(Value(label, said, inks.get(health)))
+        if every or tracker is worst:
+            rows.extend(_answer(tracker, width - 2))
     more = len(detail.trackers) - _TRACKERS
     if more > 0:
         rows.append(Value("", f"and {counted(more)} more", palette.faint))
-    if not rows:
-        return [Value("Tracker", "none")]
-    plural = "s" if len(detail.trackers) > 1 else ""
-    rows[0] = rows[0]._replace(label=f"Tracker{plural}")
     return rows
 
 
@@ -109,17 +169,19 @@ def _sharing(detail: Detail) -> str:
     return ""
 
 
-def _uploaded(torrent: TorrentSnapshot) -> str:
-    if torrent.uploaded is None:
+def _amount(count: int | None) -> str:
+    if count is None:
         return "unknown"
-    return rounded(format_bytes(torrent.uploaded))
+    return rounded(format_bytes(count))
 
 
-def _one_tracker_row(frame: Frame, detail: Detail) -> Value:
+def _one_tracker_row(
+    frame: Frame, detail: Detail, width: int
+) -> Value | _Quoted:
     """Every tracker on one line, in the ink of the worst."""
     palette = frame.palette
     if not detail.trackers:
-        return _tracker_rows(frame, detail)[0]
+        return _tracker_rows(frame, detail, width)[0]
     health = {tracker["health"] for tracker in detail.trackers}
     ink = palette.warning if "warning" in health else None
     if "critical" in health:
@@ -143,14 +205,16 @@ def draw_small_detail(
     width, height = frame.width - 2 - x, min(frame.height - 9, 27)
     draw_box(frame, x, 4, width, height, palette.border)
     left, room = x + 3, width - 6
-    name = clipped(spelled(torrent.name), room)
-    frame.write(left, 5, name, palette.text, bold=True)
+    name = _lines(spelled(torrent.name), room, max(1, height - 7))
+    for number, text in enumerate(name, 5):
+        frame.write(left, number, text, palette.text, bold=True)
     size = format_bytes(torrent.size) if torrent.size > 0 else ""
     of = f"{percent(torrent.progress)} of {size}" if size else "Size unknown"
-    frame.write(left, 6, of, palette.faint)
-    frame.write_right(left + room, 6, _age(detail, now), palette.faint)
+    line = 5 + len(name)
+    frame.write(left, line, of, palette.faint)
+    frame.write_right(left + room, line, _age(detail, now), palette.faint)
 
-    line, tall = 7, min(10, height - 16)
+    line, tall = line + 1, min(10, height - 15 - len(name))
     if tall >= 3:
         if (torrent.upload_rate or torrent.download_rate) and trail:
             above = 1 if torrent.download_rate else tall - 1
@@ -183,16 +247,19 @@ def draw_small_detail(
     line += 1 + (height >= 15)
 
     seeds = torrent.swarm_seeds
+    worst = _worst(detail.trackers or ())
     rows = [
         Value("Ratio", f"{torrent.ratio:.2f}"),
-        Value("Uploaded", _uploaded(torrent)),
+        Value("Uploaded", _amount(torrent.uploaded)),
+        Value("Wasted", _amount(torrent.wasted)),
         Value(
             "Seeds",
             "?" if seeds is None else counted(seeds),
             palette.warning if seeds == 0 else None,
         ),
         Value("Added", since(torrent.added_at, moment)),
-        _one_tracker_row(frame, detail),
+        _one_tracker_row(frame, detail, room),
+        *(_answer(worst, room - 2) if worst else []),
         Value("Category", spelled(torrent.category) or "none"),
         Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
         Value("Folder", spelled(torrent.save_path or "") or "unknown"),
@@ -220,7 +287,8 @@ def draw_detail(
     seeds = torrent.swarm_seeds
     figures = [
         Value("Ratio", f"{torrent.ratio:.2f}"),
-        Value("Uploaded", _uploaded(torrent)),
+        Value("Uploaded", _amount(torrent.uploaded)),
+        Value("Wasted", _amount(torrent.wasted)),
         Value(
             "Seeds",
             "?" if seeds is None else counted(seeds),
@@ -242,8 +310,6 @@ def draw_detail(
         Value("Category", spelled(torrent.category) or "none"),
         Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
         Value("Folder", spelled(torrent.save_path or "") or "unknown"),
-        *_tracker_rows(frame, detail),
-        Value("Limits", _limits(torrent, width - 10)),
     ]
     sharing = _sharing(detail)
     said = [sharing] if sharing else []
@@ -251,20 +317,25 @@ def draw_detail(
         cut = sharing.rfind(" ", 0, room)
         said = [sharing[:cut], sharing[cut + 1 :]]
 
-    name = spelled(torrent.name)
-    first = clipped(name, room).removesuffix("…")
-    line = y + 1
-    frame.write(left, line, first, palette.text, bold=True)
-    if len(first) < len(name):
+    line = y
+    # A name without end leaves the figures their room.
+    for text in _lines(spelled(torrent.name), room, height - len(figures) - 10):
         line += 1
-        rest = clipped(name[len(first) :], room)
-        frame.write(left, line, rest, palette.text, bold=True)
+        frame.write(left, line, text, palette.text, bold=True)
     line += 1
     size = format_bytes(torrent.size) if torrent.size > 0 else ""
     of = f"{percent(torrent.progress)} of {size}" if size else "Size unknown"
     frame.write(left, line, of, palette.faint)
     age = _age(detail, now)
     frame.write_right(left + room, line, age, palette.faint)
+
+    trackers = _tracker_rows(frame, detail, width - 10)
+    limits = Value("Limits", _limits(torrent, width - 10))
+    # Short of rows, the worst answer alone is quoted.
+    others = len(figures) + len(facts) + 1 + 4 + len(said) + 2
+    if others + len(trackers) > bottom - line:
+        trackers = _tracker_rows(frame, detail, width - 10, every=False)
+    facts += [*trackers, limits]
 
     # What is left once every line is counted goes to the wave.
     taken = len(figures) + len(facts) + 4 + len(said) + 2
