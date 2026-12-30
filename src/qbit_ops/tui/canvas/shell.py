@@ -21,7 +21,7 @@ from qbit_ops.tui.canvas.chrome import (
     health,
 )
 from qbit_ops.tui.canvas.colours import stepped
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.overview import OverviewPage
 from qbit_ops.tui.canvas.pages.space import SpacePage
@@ -72,6 +72,13 @@ _LONGEST_STEP = 2.0
 _FADE = 0.5
 #: How a page steps back while what it shows is old.
 _OLD = 0.5
+
+#: The states a connection typed again can end.
+_MENDED = (ConnectionState.AUTH_FAILED, ConnectionState.CONFIG_FAILED)
+#: What to press in such a state: every second part is a key.
+_TO_EDIT = ("", "o", " then ", "e", " Edit Connection")
+_TO_EDIT_ONE_OF_SEVERAL = ("", "o", ", ", *_TO_EDIT[1:])
+_TO_CHOOSE = ("", "o", " Choose an Instance")
 
 
 class Shell:
@@ -309,11 +316,36 @@ class Shell:
         x = frame.write(2, row, "×", palette.error, bold=True) + 1
         said = LOST[state.connection]
         x = frame.write(x, row, said) + 2
-        if state.last_error is not None:
-            why = clipped(
-                spelled(state.last_error.message), frame.width - x - 2
-            )
-            frame.write(x, row, why, palette.faint)
+        error = state.last_error
+        why = "" if error is None else spelled(error.message)
+        end = frame.width - 2
+        # Over a window or a filter being typed, the same keys do else.
+        busy = self.stage.window is not None or self.page.typing
+        if state.connection in _MENDED and not busy:
+            end = self._write_way_back(frame, row, x + width_of(why))
+        frame.write(x, row, clipped(why, end - x), palette.faint)
+
+    def _write_way_back(self, frame: Frame, row: int, taken: int) -> int:
+        """The keys which lead to the connection, after the reason when it
+        ends at `taken` with room left, else on the line above. Returns where
+        the reason has to end."""
+        if together.shown(self.stage):
+            parts = _TO_CHOOSE
+        elif len(self.stage.instances()) > 1:
+            parts = _TO_EDIT_ONE_OF_SEVERAL
+        else:
+            parts = _TO_EDIT
+        end = frame.width - 2
+        x = end - width_of("".join(parts))
+        if taken <= x - 3:
+            end = x - 3
+        else:
+            row -= 1
+            frame.clear(0, row, frame.width, 1)
+        for number, part in enumerate(parts):
+            key = number % 2 == 1
+            x = frame.write(x, row, part, frame.palette.soft, bold=key)
+        return end
 
     def _draw_notice(self, frame: Frame) -> None:
         """What was just done comes before a lost connection, which the

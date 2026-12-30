@@ -23,12 +23,14 @@ from textual.pilot import Pilot
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
+from qbit_core.errors import QbitAuthenticationError
 from qbit_ops import app_services, config, connecting
 from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app as cli_app
 from qbit_ops.config import (
     APP_ENV_FILE_VARIABLE,
     CONNECTION_VARIABLES,
+    ConfigError,
     _forget_project_env_history,
     get_user_env_file,
 )
@@ -1578,6 +1580,93 @@ def test_one_instance_leaves_nothing_to_choose() -> None:
     shell, _shown = _managed(_read_row("default", current=True))
 
     assert "Add an Instance…" in screen(shell)
+
+
+def _refusing(failure: Exception, *rows: Instance) -> Shell:
+    """A shell over `rows` whose connection ends in `failure`."""
+
+    def refused() -> Any:
+        raise failure
+
+    controller = TuiController(client_factory=refused, host=HOST)
+    controller.refresh()
+    shell = Shell(controller, instances=lambda: rows)
+    wait(shell, 6)
+    return shell
+
+
+def _lost_line(shell: Shell) -> str:
+    return screen(shell).split("\n")[-3]
+
+
+@pytest.mark.parametrize(
+    ("failure", "word"),
+    [
+        (QbitAuthenticationError("Fails."), "Login refused"),
+        (ConfigError("a setting is wrong"), "Not configured"),
+    ],
+    ids=["login", "settings"],
+)
+@pytest.mark.parametrize(
+    ("names", "said", "keys"),
+    [
+        (("default",), "o then e", ("o", "e")),
+        (("home", "attic"), "o, o then e", ("o", "o", "e")),
+    ],
+    ids=["one", "several"],
+)
+def test_a_refused_connection_names_the_keys_that_open_it_again(
+    failure: Exception,
+    word: str,
+    names: tuple[str, ...],
+    said: str,
+    keys: tuple[str, ...],
+) -> None:
+    rows = [_row(name, current=name == names[0]) for name in names]
+    shell = _refusing(failure, *rows)
+
+    line = _lost_line(shell)
+
+    assert word in line
+    assert f"  {said} Edit Connection" in line
+    for key in keys:
+        shell.press_key(key)
+    assert isinstance(shell.stage.window, ConnectWindow)
+
+
+def test_all_together_refused_names_the_key_that_picks_an_instance() -> None:
+    rows = (
+        Instance(TOGETHER, "", None, True),
+        _row("home", ConnectionState.AUTH_FAILED),
+        _row("attic", ConnectionState.AUTH_FAILED),
+    )
+    shell = _refusing(QbitAuthenticationError("Fails."), *rows)
+
+    line = _lost_line(shell)
+
+    assert "o Choose an Instance" in line
+    assert "Edit Connection" not in line
+
+
+def test_a_silent_instance_and_a_window_name_no_way_back() -> None:
+    row = _row("default", current=True)
+    silent = _refusing(qbittorrentapi.APIConnectionError("cut"), row)
+    covered = _refusing(QbitAuthenticationError("Fails."), row)
+    covered.press_key("?")
+
+    assert "Edit Connection" not in screen(silent)
+    assert "Edit Connection" not in screen(covered)
+
+
+@pytest.mark.parametrize("width", [80, 120])
+def test_the_keys_take_no_room_from_the_reason(width: int) -> None:
+    why = "QBIT_HOST is not an address."
+    shell = _refusing(ConfigError(why), _row("default", current=True))
+
+    above, line = screen(shell, width, 24).split("\n")[-4:-2]
+
+    assert why in line
+    assert "o then e Edit Connection" in (above if width == 80 else line)
 
 
 def test_the_row_that_adds_names_the_key_it_answers() -> None:
