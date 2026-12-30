@@ -62,7 +62,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         ConnectionAttempt DEFAULT_HOST DEFAULT_USERNAME ENV_FILE_MODE
         EnvFileExistsError MaskingKind MaskingSource build_connection_config
         detect_masking_sources read_env_file_to_replace render_env_file
-        try_connection write_connection_env_file
+        render_env_line try_connection write_connection_env_file
     """,
     "qbit_core.features.category_moves": """
         CategoryMoves MoveDoubt UncertainMove describe_category_moves
