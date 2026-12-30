@@ -948,6 +948,8 @@ class TorrentRequest:
     tags: tuple[str, ...] = ()
     download_limit: int | None = None
     upload_limit: int | None = None
+    #: A category the instance does not have is made first.
+    create_category: bool = False
 
 
 @dataclass(frozen=True)
@@ -975,6 +977,7 @@ def _said(plan: BulkTorrentActionPlan) -> tuple[object, ...]:
         plan.download_limit,
         plan.upload_limit,
         plan.moves,
+        plan.category_needs_creation,
     )
 
 
@@ -2516,6 +2519,10 @@ class TuiController:
         Blocking, no mutation. `None` once `still_wanted` says no."""
         try:
             read = self.collect_aim_read(still_wanted=still_wanted)
+            declared: tuple[str, ...] = ()
+            if any(one.create_category for one in requests):
+                with self._remote_operation(still_wanted) as client:
+                    declared = known_categories(client)
             plans = tuple(
                 self.add_category_moves(
                     self.build_bulk_plan(
@@ -2526,6 +2533,8 @@ class TuiController:
                         tags=one.tags,
                         download_limit=one.download_limit,
                         upload_limit=one.upload_limit,
+                        category_needs_creation=one.create_category
+                        and one.category not in declared,
                     ),
                     read,
                     still_wanted=still_wanted,

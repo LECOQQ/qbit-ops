@@ -1,21 +1,24 @@
-"""The category and the tags of some torrents, chosen among the ones
-qBittorrent has."""
+"""The category and the tags of some torrents: chosen among the ones
+qBittorrent has, or typed to be made."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
 from qbit_core.qbit.client import failure_motif
+from qbit_core.shared.selection import normalize_tokens
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history_data import Said
-from qbit_ops.tui.canvas.sheet import Field
+from qbit_ops.tui.canvas.sheet import Field, TextField
 from qbit_ops.tui.canvas.stage import Stage, reason
+from qbit_ops.tui.canvas.typed import typed
 from qbit_ops.tui.canvas.window import capped
 from qbit_ops.tui.canvas.windows.change import (
     ChangeSheet,
+    Parts,
     Rank,
     Ranked,
     Target,
@@ -39,6 +42,23 @@ class _Waiting(Field):
 
     def press_key(self, key: str) -> None:
         """No value to change."""
+
+
+class _New(TextField):
+    """The name of one which is not listed, typed under the list."""
+
+    def __init__(self, placeholder: str) -> None:
+        super().__init__(placeholder=placeholder)
+        self.chosen = False
+
+    def draw(
+        self, frame: Frame, x: int, y: int, width: int, *, here: bool
+    ) -> None:
+        palette = frame.palette
+        ticked = self.chosen and self.value.strip()
+        sign, ink = ("✓", palette.text) if ticked else ("+", palette.faint)
+        frame.write(x, y, sign, ink, bold=True)
+        super().draw(frame, x + 3, y, width - 3, here=here)
 
 
 class _Option(Field):
@@ -77,23 +97,24 @@ class _Tag(Field):
         self.name = name
         self.initial = True if on == of else None if on else False
         self.on = self.initial
+        #: Whether the tag is among those typed, which adds it.
+        self.typed = False
         self.count = f"on {counted(on)} of {counted(of)}"
 
     def draw(
         self, frame: Frame, x: int, y: int, width: int, *, here: bool
     ) -> None:
         palette, end = frame.palette, x + width
-        ink = palette.text if here or self.on else palette.soft
+        on = self.typed or self.on
+        ink = palette.text if here or on else palette.soft
         # The count of a tag some carried stays once it is switched.
         note = self.count if self.initial is None else ""
         room = width - width_of(note) - 8
         label = clipped(spelled(self.name), room)
         frame.write(x, y, label, ink, bold=here)
-        frame.write(
-            end - 4, y, "━━━━", palette.ok if self.on else palette.faint
-        )
-        knob = {True: end - 1, None: end - 3, False: end - 4}[self.on]
-        frame.write(knob, y, "●", palette.ok if self.on else palette.soft)
+        frame.write(end - 4, y, "━━━━", palette.ok if on else palette.faint)
+        knob = {True: end - 1, None: end - 3, False: end - 4}[on]
+        frame.write(knob, y, "●", palette.ok if on else palette.soft)
         faint = palette.soft if here else palette.faint
         frame.write_right(end - 6, y, note, faint)
 
@@ -108,13 +129,16 @@ class _Tag(Field):
 
 
 class _ListSheet(ChangeSheet):
-    """A sheet of one list, read from qBittorrent once open."""
+    """A sheet of one list, read from qBittorrent once open, and of a new
+    name typed under it."""
 
     reading = ""
-    empty = ""
+    naming = ""
 
     def __init__(self, stage: Stage, target: Target) -> None:
         super().__init__(stage, target, [[_Waiting(self.reading)]])
+        #: Listed last, once the list is read.
+        self._new = _New(self.naming)
         self._listed = False
         self._asking = False
         #: Why there is no list.
@@ -166,7 +190,8 @@ class _ListSheet(ChangeSheet):
 
     def _read_lists(self) -> Callable[[], _Lists | Said]:
         """What reads the lists of the instances of the torrents: the
-        categories they all have, as no category is made, and every tag."""
+        categories they all have, as choosing one makes none, and every
+        tag."""
         shares = self.target.shares()
         if not shares:
             return self.stage.controller.collect_instance_lists
@@ -198,7 +223,7 @@ class _ListSheet(ChangeSheet):
             self.field.label = "Nothing to choose from."
             return
         self._listed = True
-        fields = self.offered(*lists) or [_Waiting(self.empty)]
+        fields = [*self.offered(*lists), self._new]
         self.groups = [fields]
         self.fields = fields
         self.field = next(
@@ -208,20 +233,23 @@ class _ListSheet(ChangeSheet):
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         """Draws the rows around the cursor when the list is long, or when
-        the notes need its lines."""
-        at = self.fields.index(self.field)
+        the notes need its lines. The row of a new name stays under them."""
+        entries = [one for one in self.fields if one is not self._new]
+        pinned = self.fields[len(entries) :]
+        at = min(self.fields.index(self.field), max(len(entries) - 1, 0))
         self._cut = False
         said = sum(
             len(capped(note.text, self.note_width + note.past, 6))
             for note in self.remarks()
         )
         # Eleven lines go to the title, the box, the buttons and the footer.
-        room = frame.height - 11 - said
+        room = frame.height - 11 - len(pinned) - said
         if self._placed and self._placed[0] == frame.height:
             # Below the line it stands at, the list gives way to the notes.
-            room = min(room, frame.height - 10 - self._placed[1] - said)
+            below = frame.height - 10 - len(pinned) - self._placed[1] - said
+            room = min(room, below)
         rows = max(_FEWEST, min(_ROWS, room))
-        self._cut = len(self.fields) > rows
+        self._cut = len(entries) > rows
         self._kept = self.kept_lines() if self._cut else 0
         if self._cut:
             # One line says where the cursor stands.
@@ -229,8 +257,8 @@ class _ListSheet(ChangeSheet):
         # The arrows centre the list; under the pointer it stays where it is.
         first = self._first if self._pointed else at - rows // 2
         first = max(at - rows + 1, min(first, at))
-        self._first = max(0, min(first, len(self.fields) - rows))
-        self.groups = [self.fields[self._first : self._first + rows]]
+        self._first = max(0, min(first, len(entries) - rows))
+        self.groups = [[*entries[self._first : self._first + rows], *pinned]]
         return super().body(frame, x, y, width)
 
     def remarks(self) -> Sequence[Ranked]:
@@ -240,8 +268,9 @@ class _ListSheet(ChangeSheet):
             past = self.note_past
             said[0:0] = ranked([self._unlisted], palette, width, past)
         if self._cut:
-            at = self.fields.index(self.field) + 1
-            position = f"{counted(at)} of {counted(len(self.fields))}"
+            listed = len(self.fields) - 1
+            at = min(self.fields.index(self.field) + 1, listed)
+            position = f"{counted(at)} of {counted(listed)}"
             faint = self.stage.palette.faint
             said.insert(0, Ranked(Rank.STANDS, position, faint))
         return said
@@ -250,7 +279,7 @@ class _ListSheet(ChangeSheet):
 class CategoryWindow(_ListSheet):
     heading = "Category"
     reading = "Reading the categories…"
-    empty = "No category."
+    naming = "New category…"
     #: Those of the folder which moves.
     lines_for_one = 2
 
@@ -288,28 +317,71 @@ class CategoryWindow(_ListSheet):
             self._choose(field)
 
     def _choose(self, chosen: Field) -> None:
-        if isinstance(chosen, _Option) and not self.frozen:
+        if isinstance(chosen, _Option | _New) and not self.frozen:
             for row in self.fields:
-                if isinstance(row, _Option):
+                if isinstance(row, _Option | _New):
                     row.chosen = row is chosen
 
     def requests(self) -> Sequence[TorrentRequest]:
         for row in self.fields:
-            if isinstance(row, _Option) and row.chosen:
-                if row.name == self._common:
+            if isinstance(row, _Option | _New) and row.chosen:
+                new = isinstance(row, _New)
+                name = row.value.strip() if new else row.name
+                # Nothing typed is not a wish for no category.
+                if name == self._common or (new and not name):
                     return ()
                 hashes = self.target.hashes
-                if not row.name:
+                if not name:
                     return (TorrentRequest("category_clear", hashes),)
                 return (
-                    TorrentRequest("category_set", hashes, category=row.name),
+                    TorrentRequest(
+                        "category_set",
+                        hashes,
+                        category=name,
+                        create_category=new,
+                    ),
                 )
         return ()
+
+    def remarks(self) -> Sequence[Ranked]:
+        said = list(super().remarks())
+        if creation := self._creation():
+            moving = (Rank.MOVES, Rank.SWITCHES)
+            at = next(
+                (n for n, one in enumerate(said) if one.rank in moving),
+                len(said),
+            )
+            ink = self.stage.palette.text
+            said.insert(at, Ranked(Rank.STANDS, creation, ink))
+        return said
+
+    def _creation(self) -> str:
+        """What the preview says of the category it would make, and where
+        among several instances."""
+        shown = self.change.shown
+        if shown is None:
+            return ""
+        made = [plan for plan in shown.plans if plan.category_needs_creation]
+        if not made:
+            return ""
+        name = clipped(typed(made[0].category or ""), 30)
+        said = f"Creates the category {name}"
+        if isinstance(shown, Parts):
+            on = [
+                clipped(spelled(part.member.name), 20)
+                for part in shown.parts
+                if part.fresh is not None
+                and any(p.category_needs_creation for p in part.fresh.plans)
+            ]
+            few = len(on) < 3
+            where = " and ".join(on) if few else f"{counted(len(on))} instances"
+            said = f"{said} on {where}"
+        return f"{said}."
 
     def said(self, outcome: ActionOutcome) -> str:
         (plan,) = outcome.sent
         if plan.category:
-            category = clipped(spelled(plan.category), 30)
+            category = clipped(typed(plan.category), 30)
             return f"{done(plan)} to {category}"
         return f"Removed the category of {named(plan.changes)}"
 
@@ -317,7 +389,7 @@ class CategoryWindow(_ListSheet):
 class TagsWindow(_ListSheet):
     heading = "Tags"
     reading = "Reading the tags…"
-    empty = "No tag yet."
+    naming = "New tags, separated by commas"
     #: The lines which name the tags sent, in the image being drawn.
     _named = 0
 
@@ -331,15 +403,38 @@ class TagsWindow(_ListSheet):
                 carried[tag] = carried.get(tag, 0) + 1
         return [_Tag(tag, carried.get(tag, 0), len(torrents)) for tag in tags]
 
+    def _typed(self) -> tuple[str, ...]:
+        return normalize_tokens(self._new.value.split(","))
+
+    def _unlisted_tags(self) -> list[str]:
+        """The tags typed which qBittorrent does not have yet."""
+        listed = {row.name for row in self.fields if isinstance(row, _Tag)}
+        return [name for name in self._typed() if name not in listed]
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        wanted = set(self._typed())
+        for row in self.fields:
+            if isinstance(row, _Tag):
+                row.typed = row.name in wanted
+        return super().body(frame, x, y, width)
+
     def requests(self) -> Sequence[TorrentRequest]:
         rows = [row for row in self.fields if isinstance(row, _Tag)]
-        added = tuple(
-            row.name for row in rows if row.on and row.initial is not True
+        wanted = set(self._typed())
+        added = (
+            *(
+                row.name
+                for row in rows
+                if (row.on or row.name in wanted) and row.initial is not True
+            ),
+            *self._unlisted_tags(),
         )
         removed = tuple(
             row.name
             for row in rows
-            if row.on is False and row.initial is not False
+            if row.on is False
+            and row.initial is not False
+            and row.name not in wanted
         )
         hashes = self.target.hashes
         asked: list[TorrentRequest] = []
@@ -357,23 +452,33 @@ class TagsWindow(_ListSheet):
         named, those first, before anything is sent."""
         said = list(super().remarks())
         self._named = 0
+        ink = self.stage.palette.text
+        new = self._unlisted_tags()
+        if new:
+            verb = "Creates the tag" if len(new) == 1 else "Creates the tags"
+            line = self._named_tags(verb, [typed(name) for name in new])
+            said.insert(int(self._cut), Ranked(Rank.STANDS, line, ink))
         if not self._cut:
             return said
         seen = {row.name for row in self.groups[0] if isinstance(row, _Tag)}
-        requests = self.requests()
-        if all(tag in seen for asked in requests for tag in asked.tags):
+        # A new one is named by its own line.
+        requests = [
+            (asked.action, [tag for tag in asked.tags if tag not in new])
+            for asked in self.requests()
+        ]
+        if all(tag in seen for _, tags in requests for tag in tags):
             return said
         parts = [
             self._named_tags(
-                "Adds" if asked.action == "tag_add" else "Removes",
-                sorted(asked.tags, key=seen.__contains__),
+                "Adds" if action == "tag_add" else "Removes",
+                sorted(tags, key=seen.__contains__),
             )
-            for asked in requests
+            for action, tags in requests
+            if tags
         ]
         if width_of(" ".join(parts)) <= self.note_width:
             parts = [" ".join(parts)]
         self._named = len(parts)
-        ink = self.stage.palette.text
         said[1:1] = [Ranked(Rank.STANDS, part, ink) for part in parts]
         return said
 

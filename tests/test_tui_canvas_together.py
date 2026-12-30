@@ -44,7 +44,7 @@ from tests.canvas_library import (
     wait,
 )
 from tests.support import FakeQbitClient, make_torrent
-from tests.test_tui_canvas_actions import _ink, _where
+from tests.test_tui_canvas_actions import _ink, _typed, _where
 from tests.test_tui_canvas_history import (
     _ago,
     _arrived,
@@ -1276,6 +1276,35 @@ def test_tags_of_either_instance_go_to_each_with_its_own_torrents() -> None:
     assert f"{2:040x}" not in str(home["torrent_hashes"])
 
 
+def test_a_new_category_is_created_only_where_it_is_missing() -> None:
+    both = _Together(
+        home=library_client(torrents=[torrent(1)], categories={"books": {}}),
+        attic=library_client(torrents=[torrent(1)]),
+    )
+    both.press("2", "/", *"example-1", "enter", "ctrl+a", "a", "c")
+    wait(both.shell, 0.5)
+
+    _typed(both.shell, "books")
+    said = _read_through(both)
+
+    assert "Creates the category books on attic." in said
+    both.press("enter")
+    wait(both.shell, 1)
+    made = {
+        name: client.created_categories for name, client in both.clients.items()
+    }
+    assert made == {"home": [], "attic": ["books"]}
+    set_on = {
+        name: [
+            kwargs["category"]
+            for call, _, kwargs in client.calls
+            if call == "torrents_set_category"
+        ]
+        for name, client in both.clients.items()
+    }
+    assert set_on == {"home": ["books"], "attic": ["books"]}
+
+
 def test_an_action_from_the_map_reaches_its_instance_alone() -> None:
     both = _two_disks()
     _mapped(both)
@@ -2405,7 +2434,7 @@ def test_an_instance_not_read_is_written_nothing(
             opens = {"category": "c", "tags": "t", "limits": "l"}[change]
             both.press("a", opens)
             wait(both.shell, 0.5)
-            keys = {"category": ("down", "space"), "tags": ("space",)}
+            keys = {"category": ("up", "space"), "tags": ("space",)}
             both.press(*keys.get(change, ("right",)))
             _read_through(both)
 
@@ -2517,7 +2546,7 @@ def _asked_of_one_failing(
     opens = {"pause": "p", "resume": "r", "reannounce": "n", "category": "c"}
     both.press("a", opens.get(window, {"limits": "l"}.get(window, "t")))
     wait(both.shell, 0.5)
-    keys = {"category": ("down", "space"), "tags": ("space",)}
+    keys = {"category": ("up", "space"), "tags": ("space",)}
     keys["limits"] = ("right",)
     both.press(*keys.get(window, ()))
     _read_through(both)

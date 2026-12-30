@@ -251,7 +251,7 @@ WINDOWS = {
     "instances": ("4 o", False),
     "add": ("4 +", False),
     "delete": ("4 a d down", True),
-    "category": ("4 a c down", True),
+    "category": ("4 a c down down", True),
     "limits": ("4 a l", True),
     "reannounce": ("4 a n", True),
     "undo": ("5 down down down u", True),
@@ -323,8 +323,8 @@ def _many_instances(count: int) -> _Together:
     [
         (("a", "p"), "… and"),
         (("a", "d", "down", "down"), "more instances"),
-        (("a", "c", "down", "down", "down"), "… and"),
-        (("a", "t", "space", "down", "space"), "On instance-9:"),
+        (("a", "c", "down", "down", "down", "down"), "… and"),
+        (("a", "t", "space", "down", "space"), "… and"),
         (("a", "l", "right", "down", "right"), "On instance-9:"),
     ],
     ids=["pause", "delete", "category", "tags", "limits"],
@@ -411,7 +411,7 @@ def test_the_help_lists_every_key_at_the_smallest_size(tab: int) -> None:
     "keys",
     [
         *("3 r", "3 a s", "3 a k", "4 ,", "4 i", "4 *", "4 +"),
-        *("4 a c down", "4 a l", "4 a n", "5 down down down u"),
+        *("4 a c down down", "4 a l", "4 a n", "5 down down down u"),
     ],
 )
 def test_a_short_window_leaves_its_buttons_to_the_footer(keys: str) -> None:
@@ -1851,7 +1851,11 @@ _SENDS = {
     "pause": (("a", "p"), "Pause 1 of 1", "Paused"),
     "resume": (("a", "r"), "Resume 1 of 1", "Resumed"),
     "reannounce": (("a", "n"), "Reannounce 1 of 1", "Asked"),
-    "category": (("a", "c", "down", "down"), "1 of 1 will change", "Moved"),
+    "category": (
+        ("a", "c", "down", "down", "down"),
+        "1 of 1 will change",
+        "Moved",
+    ),
     "tags": (("a", "t", "space"), "1 of 1 will change", "Tags added"),
     "limits": (("a", "l", "right"), "1 of 1 will change", "Limits set"),
     "delete": (("a", "d", "down"), "", "Deleted"),
@@ -2201,12 +2205,14 @@ def test_a_category_no_journal_kept_says_on_how_many_instances(
         for method in _THEN:
             _keeps(client, method, n < 3)
 
-    _through(both, (*_ALL, "a", "c", "down", "down"), ("enter",))
+    _through(both, (*_ALL, "a", "c", "down", "down", "down"), ("enter",))
 
     said = screen(both.shell, 80, 24)
     assert _whole(both.shell, 80, 24)
     assert "enter Set" in said
-    assert said.count(": Failed to set the category") == 3
+    # The row of a new name takes a line: two are said, and all are counted.
+    assert said.count(": Failed to set the category") == 2
+    assert "Failed on 3 instances." in said
     assert "Files move on 3 instances." in said
     frame = both.shell.draw(80, 24)
     ((row, line),) = [
@@ -2233,7 +2239,8 @@ def test_a_cut_confirmation_counts_the_failed_and_the_unread(
     assert _whole(both.shell, 80, 24)
     assert "Failed on 4 instances." in said
     if kind == "category":
-        assert "3 instances could not be read" in said
+        # Each on its line, the row of a new name leaving no room to add up.
+        assert said.count(": no answer, nothing changes.") == 3
     else:
         # A delete counts them on the last row of its card.
         assert re.search(r"and \d+ more instances +3 not read ", said)
@@ -2299,7 +2306,7 @@ def test_a_category_says_how_many_instances_move_files_when_it_cannot_say_each(
 ) -> None:
     both = _categorised_on(count, unsure)
     keys = ("2", "/", *"example-1", "enter", "ctrl+a", "a", "c", "down")
-    for key in (*keys, "down"):
+    for key in (*keys, "down", "down"):
         both.shell.press_key(key)
         screen(both.shell, *size)
         wait(both.shell, 0.2)

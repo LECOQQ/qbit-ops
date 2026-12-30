@@ -679,7 +679,7 @@ def test_a_tag_sent_and_off_screen_is_named(width: int, height: int) -> None:
 #: a screen of 36 lines with no note: the line of its top edge and its height.
 _VALUES = pytest.mark.parametrize(
     ("key", "change", "top", "height"),
-    [("t", "space", 10, 13), ("c", "down", 8, 15), ("l", "right", 11, 11)],
+    [("t", "space", 10, 14), ("c", "up", 8, 16), ("l", "right", 11, 11)],
     ids=["tags", "category", "limits"],
 )
 
@@ -783,7 +783,8 @@ def test_a_line_too_short_names_the_tags_off_screen_first(
     shell = _opened(_tagged(40), "t", 1)
 
     # The last tag, then the first five: more than a line holds.
-    _keys(shell, "up", "space", *["down", "space"] * 5)
+    # The row of a new name stands between the last and the first.
+    _keys(shell, "up", "up", "space", "down", *["down", "space"] * 5)
 
     rows = _shown(shell, width, height)
     assert not any("tag-39" in row and "━" in row for row in rows)
@@ -1062,6 +1063,202 @@ def test_a_hostile_category_and_tag_stay_text() -> None:
         assert "\u202e" not in drawn
 
 
+def _typed(shell: Shell, text: str) -> None:
+    """`text` typed in the last row of the list."""
+    sheet = _sheet(shell)
+    while sheet.field is not sheet.fields[-1]:
+        _keys(shell, "down")
+    _keys(shell, *("space" if char == " " else char for char in text))
+    _read(shell)
+
+
+def test_a_new_category_typed_is_said_then_created_and_set() -> None:
+    client = _labelled()
+    shell = _opened(client, "c", 1)
+
+    _typed(shell, "books")
+
+    assert "Creates the category books." in screen(shell)
+    assert client.created_categories == []
+    _keys(shell, "enter")
+    assert [
+        name
+        for name, _, _ in client.calls
+        if name in ("torrents_create_category", "torrents_set_category")
+    ] == ["torrents_create_category", "torrents_set_category"]
+    assert client.created_categories == ["books"]
+    assert _written(client) == [
+        ("set_category", {"torrent_hashes": [_hash(1)], "category": "books"})
+    ]
+
+
+@pytest.mark.parametrize("text", ["", "   "])
+def test_a_new_category_left_empty_sends_nothing(text: str) -> None:
+    client = _labelled()
+    shell = _opened(client, "c", 1)
+
+    _typed(shell, text)
+
+    assert not _sheet(shell).ready()
+    _keys(shell, "enter")
+    assert _written(client) == [] == client.created_categories
+
+
+@pytest.mark.parametrize(
+    ("text", "sent"), [("audio", ["audio"]), (" films ", [])]
+)
+def test_a_typed_category_the_instance_has_is_not_created(
+    text: str, sent: list[str]
+) -> None:
+    client = _labelled()
+    shell = _opened(client, "c", 1)
+
+    _typed(shell, text)
+
+    assert "Creates" not in screen(shell)
+    _keys(shell, "enter")
+    assert client.created_categories == []
+    assert [kwargs["category"] for _, kwargs in _written(client)] == sent
+
+
+def test_a_category_made_meanwhile_is_shown_again_before_it_is_set() -> None:
+    client = _labelled()
+    shell = _opened(client, "c", 1)
+    _typed(shell, "books")
+
+    client.categories["books"] = {"name": "books"}
+    _keys(shell, "enter")
+
+    assert _written(client) == [] == client.created_categories
+    assert "Creates" not in screen(shell)
+    _keys(shell, "enter")
+    assert client.created_categories == []
+    assert [name for name, _ in _written(client)] == ["set_category"]
+
+
+def test_a_new_category_is_created_by_the_path_of_every_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What refuses a change there refuses the creation too."""
+    client = _labelled()
+    shell = _opened(client, "c", 1)
+    _typed(shell, "books")
+
+    controller = shell.stage.controller
+    monkeypatch.setattr(controller, "apply_bulk_plan", lambda *_, **__: False)
+    _keys(shell, "enter")
+
+    assert _written(client) == [] == client.created_categories
+
+
+def test_a_category_that_cannot_be_created_is_said_and_not_set() -> None:
+    client = _labelled()
+    client.create_category_error = qbittorrentapi.Conflict409Error("refused")
+    shell = _opened(client, "c", 1)
+    _typed(shell, "books")
+
+    _keys(shell, "enter")
+
+    assert _written(client) == []
+    assert _sheet(shell).change.failure
+
+
+def test_undoing_a_change_that_made_its_category_says_it_stays() -> None:
+    client = _labelled()
+    shell = _opened(client, "c", 1)
+    _typed(shell, "books")
+    _keys(shell, "enter")
+    _carried_out(client, 1, category="books")
+
+    _keys(shell, "u")
+
+    assert "The category the change creates stays." in _undoing(shell)
+
+
+@pytest.mark.parametrize(
+    ("text", "tags", "at", "said"),
+    [
+        ("books", ["books"], [1, 2], "Creates the tag books."),
+        ("one, two,", ["one", "two"], [1, 2], "Creates the tags one, two."),
+        # "keep" is on the first already, "rare" on neither.
+        ("keep,rare", ["keep", "rare"], [1, 2], ""),
+        ("keep", ["keep"], [2], ""),
+    ],
+)
+def test_the_tags_typed_are_added_and_the_new_ones_said(
+    text: str, tags: list[str], at: list[int], said: str
+) -> None:
+    client = _labelled()
+    shell = _opened(client, "t", 1, 2)
+
+    _typed(shell, text)
+
+    drawn = screen(shell)
+    assert said in drawn if said else "Creates" not in drawn
+    _keys(shell, "enter")
+    assert _written(client) == [
+        ("add_tags", {"torrent_hashes": [_hash(n) for n in at], "tags": tags})
+    ]
+
+
+def test_a_tag_typed_is_added_though_its_switch_was_off() -> None:
+    client = _labelled()
+    shell = _opened(client, "t", 1, 2)
+
+    _keys(shell, "left")
+    _typed(shell, "keep")
+
+    _keys(shell, "enter")
+    assert _written(client) == [
+        ("add_tags", {"torrent_hashes": [_hash(2)], "tags": ["keep"]})
+    ]
+
+
+@pytest.mark.parametrize("text", ["", " , "])
+def test_no_tag_typed_sends_nothing(text: str) -> None:
+    client = _labelled()
+    shell = _opened(client, "t", 1, 2)
+
+    _typed(shell, text)
+
+    _keys(shell, "enter")
+    assert _written(client) == []
+
+
+def test_a_tag_is_typed_where_the_instance_has_none() -> None:
+    client = _tagged(0)
+    shell = _opened(client, "t", 1)
+
+    _typed(shell, "books")
+
+    _keys(shell, "enter")
+    assert _written(client) == [
+        ("add_tags", {"torrent_hashes": [_hash(1)], "tags": ["books"]})
+    ]
+
+
+@pytest.mark.parametrize("key", ["c", "t"])
+def test_the_new_name_stays_under_a_long_list(key: str) -> None:
+    client = library_client(
+        torrents=[torrent(1, state="uploading")],
+        categories={f"label-{n:02}": {} for n in range(40)},
+        tags=[f"label-{n:02}" for n in range(40)],
+    )
+    shell = _opened(client, key, 1)
+
+    assert "New " in screen(shell, 80, 24)
+    _typed(shell, "zebra")
+    assert "zebra" in screen(shell, 80, 24)
+
+
+def test_a_typed_address_is_not_shown() -> None:
+    shell = _opened(_labelled(), "c", 1)
+
+    _typed(shell, "https://example.org/announce?passkey=UNMISTAKABLE-KEY")
+
+    assert "UNMISTAKABLE" not in screen(shell)
+
+
 def test_a_preview_of_another_connection_is_never_applied() -> None:
     client = library_client()
     controller = TuiController(client_factory=lambda: client, host=HOST)
@@ -1108,7 +1305,7 @@ def _paused_then_moved() -> tuple[Shell, FakeQbitClient]:
     shell = _opened(client, "p", 2)
     _keys(shell, "enter")
     _carried_out(client, 2, state="stoppedUP")
-    _keys(shell, "a", "c", "down", "enter")
+    _keys(shell, "a", "c", "down", "down", "enter")
     ((_, sent),) = _written(client)
     _carried_out(client, 2, category=sent["category"])
     client.calls.clear()
@@ -1216,7 +1413,7 @@ def test_the_success_message_offers_u_and_takes_a_click(
 @pytest.mark.parametrize(
     ("key", "change", "offer"),
     [
-        ("c", ("up",), "u Undo Category"),
+        ("c", ("up", "up"), "u Undo Category"),
         ("t", ("down", "space"), "u Undo Tags Added"),
         ("t", ("left", "down", "right"), "u Undo Tags Removed"),
         ("l", ("right",), "u Undo Speed Limits"),
@@ -1288,7 +1485,7 @@ _ADDRESS_LABEL = "https://example.org/UNMISTAKABLE"
 
 @pytest.mark.parametrize(
     ("key", "change", "told"),
-    [("c", ("down",), "Moved"), ("t", ("space",), "Tags set")],
+    [("c", ("down", "down"), "Moved"), ("t", ("space",), "Tags set")],
 )
 def test_no_u_is_offered_for_a_label_the_journal_does_not_hold(
     key: str, change: tuple[str, ...], told: str
@@ -2456,7 +2653,7 @@ def test_a_category_window_full_of_warnings_stays_on_screen(
         _keys(shell, "/", *"example-1", "enter")
     _aim(shell, *range(1, len(states) + 1))
 
-    _keys(shell, "a", "c", "down", "down")
+    _keys(shell, "a", "c", "down", "down", "down")
     _read(shell)
     _all_said(shell)
     assert _categories_sent(client) == 0
@@ -2494,7 +2691,7 @@ def test_a_folder_of_any_length_leaves_the_category_window_whole(
     shell.press_key("2")
     _aim(shell, 1, 2, 3, 4)
 
-    _keys(shell, "a", "c", *["down"] * (2 if subcategories else 1))
+    _keys(shell, "a", "c", *["down"] * (3 if subcategories else 2))
     _read(shell)
 
     _all_said(shell)
@@ -2504,7 +2701,7 @@ def test_a_folder_of_any_length_leaves_the_category_window_whole(
 
 @pytest.mark.parametrize(
     ("keys", "field"),
-    [(("c", "down"), "savePath"), (("d",), "name")],
+    [(("c", "down", "down"), "savePath"), (("d",), "name")],
     ids=["category folder", "torrent name"],
 )
 def test_a_text_of_millions_of_characters_is_drawn_at_once(
@@ -2556,7 +2753,7 @@ def _spelled_lengths(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 @pytest.mark.parametrize(
     ("keys", "aimed"),
-    [(("p",), 1), (("d",), 2), (("t",), 1), (("c", "down"), 1)],
+    [(("p",), 1), (("d",), 2), (("t",), 1), (("c", "down", "down"), 1)],
     ids=["confirmation", "delete", "tags", "category"],
 )
 def test_an_image_spells_out_only_the_start_of_a_text(
@@ -2685,7 +2882,7 @@ _FAILING = {
     "pause": (("p",), "torrents_pause"),
     "resume": (("r",), "torrents_start"),
     "reannounce": (("n",), "torrents_reannounce"),
-    "category": (("c", "down"), "torrents_set_category"),
+    "category": (("c", "down", "down"), "torrents_set_category"),
     "tags": (("t", "space"), "torrents_add_tags"),
     "limits": (("l", "right"), "torrents_set_upload_limit"),
     "delete": (("d", "down"), "torrents_delete"),
@@ -2733,7 +2930,7 @@ def test_notes_the_window_has_no_room_for_are_counted(
     _keys(shell, "/", *"example-1", "enter")
     _aim(shell, 1, 2, 3, 4)
 
-    _keys(shell, "a", "c", "down", "down", "enter")
+    _keys(shell, "a", "c", "down", "down", "down", "enter")
     screen(shell)
 
     held = _inside(shell)
@@ -2757,7 +2954,7 @@ def test_a_category_list_gives_its_lines_to_long_notes(
     _keys(shell, "/", *"example-1", "enter")
     _aim(shell, 1, 2, 3, 4)
 
-    _keys(shell, "a", "c", "down", "enter")
+    _keys(shell, "a", "c", "down", "down", "enter")
     screen(shell)
 
     window = _sheet(shell)
