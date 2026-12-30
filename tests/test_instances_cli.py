@@ -19,7 +19,7 @@ from qbit_core.config import QbitConfig
 from qbit_core.features import link_filter
 from qbit_core.features.history import library_reading
 from qbit_core.features.link_filter import is_not_hardlinked
-from qbit_core.features.undo import irreversible_reason
+from qbit_core.features.undo import _IRREVERSIBLE, irreversible_reason
 from qbit_core.shared.execution import MutationOperation
 from qbit_ops import app_services, changes_store
 from qbit_ops.changes_store import NOT_RECORDED, read_journal
@@ -856,6 +856,95 @@ def test_the_one_question_says_what_is_definitive(
     assert rotated and rotated in rotation
     for prompt in asked:
         assert "main (1 torrent), box (1 torrent)" in prompt
+
+
+_MAGNET = f"magnet:?xt=urn:btih:{'c' * 40}"
+_TEMPLATE = "https://tracker.example/announce?passkey={passkey}"
+
+
+def _delete(_: CliRunner, __: _Servers, ___: Path) -> list[str]:
+    return _DELETE
+
+
+def _add(_: CliRunner, __: _Servers, ___: Path) -> list[str]:
+    return ["torrents", "add", _MAGNET]
+
+
+def _import(_: CliRunner, __: _Servers, tmp_path: Path) -> list[str]:
+    source = tmp_path / "one.torrent"
+    source.write_bytes(_torrent("one"))
+    return ["torrents", "import", str(source)]
+
+
+def _rotate(_: CliRunner, servers: _Servers, __: Path) -> list[str]:
+    for server in (servers.main, servers.box):
+        server.trackers_by_hash = {
+            _SHARED: [{"url": "https://tracker.example/announce?passkey=old"}]
+        }
+    return ["trackers", "replace-passkey", "--tracker", _TEMPLATE]
+
+
+# One command for each operation undo cannot take back: an operation added
+# to the table and not here, nor left out below, fails the test.
+_PREVIEWS = {
+    MutationOperation.TORRENTS_DELETE: _delete,
+    MutationOperation.TORRENTS_ADD: _add,
+    MutationOperation.TORRENTS_IMPORT: _import,
+    MutationOperation.TRACKERS_REPLACE_PASSKEY: _rotate,
+}
+# Left out, and why.
+_UNANNOUNCED = {
+    MutationOperation.UNDO: (
+        "an undo is the way back: neither the command line nor the TUI adds "
+        "the sentence to its preview"
+    ),
+}
+# Their command refuses several instances: nothing to preview there.
+_ONE_INSTANCE_ONLY = {
+    MutationOperation.TORRENTS_ADD,
+    MutationOperation.TORRENTS_IMPORT,
+}
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [[], ["--no-dry-run"], ["--no-dry-run", "--yes"]],
+    ids=["dry-run", "question", "yes"],
+)
+@pytest.mark.parametrize("instances", ["main", "all"])
+@pytest.mark.parametrize(
+    "operation",
+    [one for one in _IRREVERSIBLE if one not in _UNANNOUNCED],
+    ids=lambda one: one.name,
+)
+def test_a_preview_says_once_that_undo_will_not_take_it_back(
+    runner: CliRunner,
+    servers: _Servers,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    operation: MutationOperation,
+    instances: str,
+    mode: list[str],
+) -> None:
+    command = _PREVIEWS[operation](runner, servers, tmp_path)
+    asked = _answering(monkeypatch)
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.prompt_secret",
+        lambda _: "UNMISTAKABLE-NEW-KEY",
+    )
+
+    result = runner.invoke(app, [*command, "--instance", instances, *mode])
+
+    if instances == "all" and operation in _ONE_INSTANCE_ONLY:
+        assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+        return
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert len(asked) == (mode == ["--no-dry-run"])
+    reason = _IRREVERSIBLE[operation]
+    said = " ".join(" ".join([result.output, *asked]).split())
+    assert said.count(reason) == 1, said
+    # A redirected output keeps to what was asked of the command.
+    assert reason not in result.stdout
 
 
 @pytest.mark.parametrize("output", [["--format", "json"], []])
