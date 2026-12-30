@@ -4,9 +4,11 @@ it frees. Nothing is chosen until the user chooses."""
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import replace
 from functools import partial
 from typing import Literal
 
+from qbit_core.features.hardlinks import HardlinkScan, LinkState
 from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
@@ -78,6 +80,8 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
         self._forget = window.target.forget
         #: What was last chosen and confirmed.
         self._choice: DeleteChoice = "torrents"
+        #: The links its figures counted then, for what is said after.
+        self._counted: HardlinkScan | None = None
 
     def _hashes(self) -> tuple[str, ...]:
         return self._asking.target.hashes
@@ -89,7 +93,7 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
 
     def send(self, choice: DeleteChoice) -> None:
         if not self.sending:
-            self._choice = choice
+            self._choice, self._counted = choice, self._asking._links()
             self.confirm()
 
     def _collect(self, asked: tuple[str, ...]) -> FreshDeletePlans | None:
@@ -117,7 +121,7 @@ class Deletion(Sending[str, FreshDeletePlans, DeleteOutcome]):
         plan = outcome.applied
         assert plan is not None
         self._forget([one.hash for one in plan.changes])
-        self._tell(f"{_deleted([plan])}{sent_to}")
+        self._tell(f"{_deleted([('', plan)], self._counted)}{sent_to}")
 
 
 class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
@@ -131,6 +135,7 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
         self._asking = window
         super().__init__(window, self._aimed_keys, self._aimed_at)
         self._choice: DeleteChoice = "torrents"
+        self._counted: HardlinkScan | None = None
 
     def _aimed_keys(self) -> tuple[str, ...]:
         return self._asking.target.keys
@@ -144,7 +149,7 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
 
     def send(self, choice: DeleteChoice) -> None:
         if not self.sending:
-            self._choice = choice
+            self._choice, self._counted = choice, self._asking._links()
             self.confirm()
 
     def _share(
@@ -176,9 +181,18 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
     ) -> None:
         lines: list[Said] = []
         unrecorded: list[Said] = []
-        applied: list[BulkTorrentActionPlan] = []
+        applied: list[tuple[str, BulkTorrentActionPlan]] = []
         gone: list[str] = []
         short = False
+        # Set once one instance did not delete all it was sent: a figure
+        # the window showed for all of them is then no longer theirs.
+        partly = any(
+            reply.part.unread
+            or reply.error
+            or (reply.due and (reply.outcome is None or reply.outcome.error))
+            or (reply.outcome is not None and reply.outcome.differs)
+            for reply in outcome.replies
+        )
         for reply in outcome.replies:
             member = reply.part.member
             name = spelled(member.name)
@@ -200,8 +214,10 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
                 said, removed = _stopped(sent)
             else:
                 assert sent.applied is not None
-                applied.append(sent.applied)
-                said, failed = f"{_deleted([sent.applied])}.", False
+                mine = member.name, sent.applied
+                applied.append(mine)
+                line = _deleted([mine], self._counted, whole=not partly)
+                said, failed = f"{line}.", False
                 removed = [one.hash for one in sent.applied.changes]
             short = short or failed
             on = name if failed else ""
@@ -219,7 +235,7 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
             self._asked = None
             return
         said = " ".join(line.text for line in unrecorded)
-        self._tell(_deleted(applied), unrecorded=said)
+        self._tell(_deleted(applied, self._counted), unrecorded=said)
 
 
 def _stopped(outcome: DeleteOutcome) -> tuple[str, list[str]]:
@@ -244,16 +260,28 @@ def _stopped(outcome: DeleteOutcome) -> tuple[str, list[str]]:
     return failure_line(error), []
 
 
-def _deleted(plans: Sequence[BulkTorrentActionPlan]) -> str:
-    """What the delete of these plans did."""
+def _deleted(
+    sent: Sequence[tuple[str, BulkTorrentActionPlan]],
+    counted_links: HardlinkScan | None,
+    *,
+    whole: bool = True,
+) -> str:
+    """What the delete of these plans did, each after its instance, with the
+    figure the window showed. Unless `whole`, some of what it counted was not
+    deleted: a figure the links lowered is then not said."""
+    plans = [plan for _, plan in sent]
     said = f"Deleted {named([one for p in plans for one in p.changes])}"
     reports = [(plan, plan.files) for plan in plans if plan.files is not None]
     if not reports:
         return f"{said}, files kept"
     report = _summed([report for _, report in reports])
-    freed = report.freed_bytes
+    gone = [key for one in sent for key in _gone(*one)]
+    past = _past(report, counted_links, gone)
+    freed = past.freed_bytes if whole or past == report else None
     if freed is None:
         said = f"{said}, freed space unknown"
+    elif freed == 0 and not report.freed_is_minimum:
+        said = f"{said}, nothing freed"
     else:
         least = "at least " if report.freed_is_minimum else ""
         said = f"{said}, {least}{format_bytes(freed)} freed"
@@ -307,10 +335,57 @@ def _previews(
     return [shown]
 
 
+def _removed(
+    shown: FreshDeletePlans | Parts[str, FreshDeletePlans] | None,
+    shared: bool,
+) -> Iterable[tuple[str, str]]:
+    """The instance and lowercase hash of each torrent whose files go, as
+    `judge_delete_files` settled it; with `shared`, shared files go too."""
+    if isinstance(shown, Parts):
+        read = [(part.member.name, part.fresh) for part in shown.parts]
+    else:
+        read = [("", shown)]
+    for instance, fresh in read:
+        if fresh is None:
+            continue
+        everything = fresh.shared_too if shared else None
+        yield from _gone(instance, everything or fresh.with_files)
+
+
+def _gone(
+    instance: str, plan: BulkTorrentActionPlan
+) -> Iterable[tuple[str, str]]:
+    """The instance and lowercase hash of each torrent of `plan` whose files
+    go with it."""
+    kept: set[str] = set()
+    if plan.files is not None and not plan.delete_shared_files:
+        kept = {entry.hash.lower() for entry in plan.files.shared}
+    for change in plan.changes:
+        if change.hash.lower() not in kept:
+            yield instance, change.hash.lower()
+
+
+def _past(
+    report: DeleteFilesReport,
+    scan: HardlinkScan | None,
+    gone: Iterable[tuple[str, str]],
+) -> DeleteFilesReport:
+    """`report`, its figure no higher than what the files of `gone` give
+    back: a file with a link elsewhere gives none."""
+    if scan is None or report.freed_bytes is None:
+        return report
+    freed = scan.freed_bytes(gone)
+    if freed is None:
+        return report
+    return replace(report, freed_bytes=min(report.freed_bytes, freed))
+
+
 def _frees(report: DeleteFilesReport) -> str:
     freed = report.freed_bytes
     if freed is None:
         return "Frees an unknown amount"
+    if freed == 0 and not report.freed_is_minimum:
+        return "Frees nothing"
     least = "at least " if report.freed_is_minimum else ""
     return f"Frees {least}{format_bytes(freed)}"
 
@@ -409,6 +484,25 @@ class DeleteWindow(Window):
             [key for owner, key in owned if owner.name in lost]
         )
 
+    def _links(self) -> HardlinkScan | None:
+        """What was read of the links, once every torrent chosen is in it."""
+        scan = self.stage.links
+        if scan is None:
+            return None
+        for name in self.target.keys:
+            instance, torrent_hash = together.split(name)
+            found = scan.torrents.get((instance, torrent_hash.lower()))
+            if found is None or found.state is LinkState.UNKNOWN:
+                return None
+        return scan
+
+    def _past_links(
+        self, report: DeleteFilesReport, *, shared: bool = False
+    ) -> DeleteFilesReport:
+        """`report` past the links of the files it removes."""
+        removed = _removed(self.change.shown, shared)
+        return _past(report, self._links(), removed)
+
     def choices(self) -> list[tuple[DeleteChoice, str, str]]:
         """Each delete on offer: its name and what it does."""
         read = _previews(self.change.shown)
@@ -421,9 +515,8 @@ class DeleteWindow(Window):
         report = _summed(
             [one.with_files.files for one in read if one.with_files.files]
         )
-        offered.append(
-            ("files", f"Delete {kind} and Files", _frees_keeping(report))
-        )
+        files = _frees_keeping(self._past_links(report))
+        offered.append(("files", f"Delete {kind} and Files", files))
         if any(one.shared_too for one in read):
             everything = _summed(
                 [
@@ -437,7 +530,10 @@ class DeleteWindow(Window):
                     "shared",
                     "Delete Shared Files Too",
                     # What a line of the box of choices holds.
-                    _frees_breaking(everything, self.width - 8),
+                    _frees_breaking(
+                        self._past_links(everything, shared=True),
+                        self.width - 8,
+                    ),
                 )
             )
         return offered
@@ -491,7 +587,9 @@ class DeleteWindow(Window):
         if len(torrents) == 1:
             question = f"Delete {clipped(names[0], 40)}?"
         y = self.title(frame, x, y, width, clipped(question, width - 6))
-        said = "You can’t undo this. Hardlinks are not detected."
+        said = "You can’t undo this."
+        if self._links() is None:
+            said = f"{said} Hardlinks are not detected."
         frame.write_centred(x, y, width, said, palette.faint)
         y += 1
         offered = self.choices()
