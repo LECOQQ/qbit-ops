@@ -124,23 +124,24 @@ plain text.
 
 ## 🖥️ In the TUI
 
-`qbit-ops tui` shows the same form when qbit-ops is not configured yet,
-writes through the same path, then opens on the library. `ctrl+o`
-reopens that form at any point to point the running TUI at a different
-instance, with no restart needed.
+Not configured yet, `qbit-ops tui` asks for the address, then for a user and a
+password, or an API key. "Connect" tries them, writes the same file as `init`
+and opens your library. Nothing is written before a try succeeds. A wrong
+login or a banned address is said in the window. When nothing answers, "Save
+Anyway" keeps the settings for later.
 
-When qBittorrent refuses the login (wrong credentials, or a banned
-address), the TUI stops logging in, names the cause in its banner and
-opens the same form once, with the host and user filled in and the
-cursor on the password. Closing it with `esc` leaves the banner, and
-`ctrl+o` opens the form again. An unreachable host is still retried.
-When the saved address holds credentials, a query or a fragment, the
-form shows it without them and says in one line that part of the address
-is not kept: put it back in the address if needed. An address that cannot
-be shown leaves the host field empty, and the form asks for it again.
-When the proposed host comes from the `.env` in the current folder, the
-form says that too.
-`enter` in any field tests and saves, like the button.
-An internal error stops the TUI from refreshing: the banner says so,
-Apply and `ctrl+o` are withdrawn, and restarting is the way out.
-The setup form has a masked key field; it never shows or prefills a saved key.
+Later, press `o` to reach your instances (`o` again when you have several),
+then `e` to edit one or `+` to add one. The change applies at once. A saved
+password or key is never shown: leave the field empty to keep it, for the same
+address and user.
+
+While it runs, a line at the bottom says what is wrong:
+
+- **Login refused**: a wrong login, or a banned address. That login is not
+  tried again.
+- **No answer from qBittorrent**: it is tried again.
+- **Internal error**: the refreshing stops and nothing more is sent. Restart qbit-ops.
+  The line gives the type of the error.
+
+When the login is refused or a setting is invalid, the screen names the keys to
+press.
