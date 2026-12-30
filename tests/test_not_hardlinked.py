@@ -163,6 +163,29 @@ def test_a_disk_without_any_hardlink_says_what_to_do(
     assert "--not-hardlinked" in result.stderr
 
 
+def test_a_reading_cut_short_matches_nothing_and_is_said(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
+    real = link_filter.scan_hardlinks
+    monkeypatch.setattr(
+        link_filter,
+        "scan_hardlinks",
+        lambda libraries: real(libraries, time_limit=0.0),
+    )
+
+    result = runner.invoke(
+        app, ["torrents", "list", "--not-hardlinked", "--format", "json"]
+    )
+
+    assert _names(result.stdout) == []
+    assert "6 of 6 torrents" in result.stderr
+    assert "stopped after 30 seconds" in result.stderr
+
+
 def _change_before_the_send(
     monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]
 ) -> None:
