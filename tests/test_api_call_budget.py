@@ -79,7 +79,6 @@ from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.mcp import actions as mcp_actions
 from qbit_ops.mcp import tools as mcp_tools
 from qbit_ops.mcp import tracker_change as mcp_tracker_change
-from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.state import TuiController
@@ -745,8 +744,6 @@ TUI_FIRST_CYCLE = [
 TUI_NEXT_CYCLE = ["transfer_info", "sync_maindata"]
 TUI_REREAD_CYCLE = [*TUI_NEXT_CYCLE, "torrents_info"]
 TUI_PREVIEW = ["torrents_info"]
-# Read after the first cycle of each connection, never again on it.
-TUI_INSTANCE_LISTS = ["torrents_categories", "torrents_tags"]
 # `status --watch` reads the versions every cycle and never `torrents_info`
 # unless its session is shared: its reread is a `sync_maindata(rid=0)`.
 # Before Web API 2.15.2, free space costs the default save path alone.
@@ -873,61 +870,6 @@ async def test_the_canvas_tui_adds_known_reads_to_its_steady_state(
         "app_get_free_space_at_path": 4,
     }
     assert not before - after
-
-
-async def test_a_tui_reconnection_rereads_the_instance_lists_once() -> None:
-    """A new connection may reach another instance under the same host
-    label: its categories and tags are read with its first cycle, once."""
-
-    class _Losable(FakeQbitClient):
-        lost = False
-
-        def sync_maindata(self, rid: str | int = 0) -> dict[str, Any]:
-            if self.lost:
-                raise OSError("connection lost")
-            return super().sync_maindata(rid)
-
-    first = _Losable(
-        torrents=[make_torrent()],
-        categories={"one": {}},
-        tags={"old"},
-    )
-    second = FakeQbitClient(
-        torrents=[make_torrent()], categories={"two": {}}, tags={"new"}
-    )
-    instance = first
-    tui = QbitOpsTuiApp(
-        client_factory=lambda: instance,
-        host="http://fake:8080",
-        refresh_interval=3600.0,
-        system_clipboard_copy=lambda _text: True,
-    )
-
-    async with tui.run_test() as pilot:
-
-        async def cycle() -> list[str]:
-            second.calls.clear()
-            tui._start_periodic_refresh()
-            # The refresh, then the worker its handler may start.
-            for _ in range(2):
-                await tui.workers.wait_for_complete()
-                await pilot.pause()
-            # The graph samples `transfer_info` on its own clock.
-            return [
-                name for name, _, _ in second.calls if name != "transfer_info"
-            ]
-
-        await cycle()
-        assert tui.controller.state.categories_available == ("one",)
-
-        first.lost, instance = True, second
-        await cycle()
-
-        reconnection = [n for n in TUI_FIRST_CYCLE if n != "transfer_info"]
-        assert await cycle() == reconnection + TUI_INSTANCE_LISTS
-        assert tui.controller.state.categories_available == ("two",)
-        assert tui.controller.state.tags_available == ("new",)
-        assert await cycle() == ["sync_maindata"]
 
 
 def _watched(monkeypatch: pytest.MonkeyPatch, client: Any) -> _WatchClient:

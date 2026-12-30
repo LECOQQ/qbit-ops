@@ -7,7 +7,7 @@ Module-import assertions run in a fresh subprocess (mirroring
 `tests/test_errors.py`'s
 `test_app_errors_importable_without_typer_or_rich_in_a_fresh_process`),
 since other test modules already loaded into this pytest session's
-`sys.modules` (e.g. `tests/test_tui_app.py`) would otherwise make an
+`sys.modules` (e.g. `tests/test_tui_canvas_app.py`) would otherwise make an
 in-process check meaningless.
 """
 

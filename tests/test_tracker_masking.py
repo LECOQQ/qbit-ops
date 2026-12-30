@@ -25,11 +25,6 @@ from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import SelectionRequest
 from qbit_ops.cli.app import app
 from qbit_ops.mcp import tracker_change
-from qbit_ops.tui.state import (
-    NO_TRACKER_LABEL,
-    TrackerActivityKind,
-    build_tracker_breakdown,
-)
 from tests.support import FakeQbitClient, make_torrent
 
 FAKE_KEY = "UNMISTAKABLE-FAKE-KEY-0000"
@@ -353,36 +348,6 @@ def test_explain_reads_a_hidden_tracker_like_any_other(
         explanations,
         commands,
     )
-
-
-def test_the_tracker_window_keeps_a_row_per_hidden_tracker() -> None:
-    urls = [
-        HIDDEN,
-        OTHER_HIDDEN,
-        f"{OTHER_HIDDEN}2",
-        f"host.example {FAKE_KEY}/announce",
-        "",
-    ]
-    rows = build_tracker_breakdown(
-        [
-            make_torrent(
-                hash=str(number) * 40,
-                tracker=url,
-                state="error" if url == HIDDEN else "uploading",
-            )
-            for number, url in enumerate(urls)
-        ]
-    ).rows
-
-    assert sorted((row.label, row.errored, row.torrents) for row in rows) == [
-        (NO_TRACKER_LABEL, 0, 1),
-        ("unknown", 0, 1),
-        ("unknown", 0, 2),
-        ("unknown", 1, 1),
-    ]
-    assert [
-        row.label for row in rows if row.kind is TrackerActivityKind.ERRORED
-    ] == ["unknown"]
 
 
 def test_the_redacted_diff_keeps_an_entry_per_hidden_tracker() -> None:

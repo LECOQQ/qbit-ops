@@ -30,7 +30,7 @@ qbit_core/
 qbit_ops/
 ├── cli/        # Typer commands, Rich rendering, exit handling
 ├── mcp/        # bounded tools for an agent, read-only by default
-├── tui/        # Textual app, widgets, modals, theme, stylesheet
+├── tui/        # Textual app: canvas/ draws it, state.py reads and applies
 ├── tui_preferences.py  # what the TUI remembers, never a connection value
 ├── changes_store.py    # the journal of applied changes, read by `undo`
 ├── config.py   # .env/environment loading -> qbit_core.config.QbitConfig,
@@ -166,36 +166,6 @@ through MCP elicitation, and nothing is sent again after an unknown
 outcome: `send_once` turns off the client library's retry, but still lets
 it renew a refused session.
 
-### 🎨 TUI style system
-
-Every TUI surface -- every modal and workspace -- is styled from one
-place:
-
-```text
-qbit_ops/tui/qbit_ops.tcss   # the single stylesheet (App.CSS_PATH)
-qbit_ops/tui/theme.py        # the palette, as a textual.theme.Theme
-qbit_ops/tui/state_colours.py  # health and state colour names, no textual
-qbit_ops/tui/modals/base.py  # QbitModal: the shared modal frame
-```
-
-A modal declares a title, a width **name** (`small`, `medium`, `wide`,
-`large`) and the **keys** it advertises; the frame, the border title,
-the border subtitle and the scrolling come from `QbitModal`. Picking a
-word rather than a column count is what keeps the widths on one scale.
-
-One grammar for keys, everywhere: the command bar and every border
-render `[key->Description]` through the same `_format_command_entry`.
-A modal names real Textual keys and never spells their display -- that
-comes from the binding Textual resolved -- so a border cannot promise a
-gesture the screen does not answer. `tests/test_tui_app.py` holds each
-announced key to being active on that screen, and each key labelled as
-leaving the modal to actually leaving it.
-
-The theme is built *from* the brand, so `$primary` resolves to
-qbit-ops' orange rather than Textual's blue. `formatting.py` reads
-those colours; it defines none. Changing the brand colour is one edit
-in `theme.py`.
-
 ### 🌍 The TUI
 
 `qbit-ops tui` opens `qbit_ops/tui/canvas/`, an interface drawn cell by
@@ -209,6 +179,7 @@ canvas/pages/      # one module per tab
 canvas/windows/    # what opens above a page
 canvas/globe.py    # the globe; camera.py turns it, flow.py lights it
 canvas/frame.py    # the grid of cells everything draws into
+canvas/palettes.py # the themes
 ```
 
 - Only `app.py` and `screen.py` know Textual. A page draws into a `Frame`

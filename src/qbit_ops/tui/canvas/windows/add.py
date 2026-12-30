@@ -341,7 +341,7 @@ class AddWindow(SheetWindow):
         lists: tuple[tuple[str, ...], tuple[str, ...]] | None,
     ) -> None:
         if lists is not None:
-            controller.apply_instance_lists_success(*lists)
+            controller.apply_instance_lists_success(lists[0])
             # Another instance may have been chosen since it was asked.
             if controller is self._controller:
                 self._category.offer((_NO_CATEGORY, *lists[0]))
