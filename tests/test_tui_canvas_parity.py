@@ -264,3 +264,28 @@ def test_the_tags_of_an_added_torrent_are_cleaned_as_the_command_does(
     (sent,) = [kw for name, _, kw in client.calls if name == "torrents_add"]
     cleaned = list(validate_tag_names(raw.split(","))) if "a" in raw else None
     assert sent["tags"] == cleaned
+
+
+@pytest.mark.parametrize(
+    "raw", [" foo , bar,,foo,  , baz ", "a b,A B,a b ", " , ,"]
+)
+def test_a_new_tag_typed_is_cleaned_and_refused_as_the_command_does(
+    raw: str,
+) -> None:
+    client = library_client()
+    shell = shell_on(client)
+    _keys(shell, "2", "a", "t")
+    wait(shell, 1)
+
+    shell.paste(raw)
+    wait(shell, 1)
+    _keys(shell, "enter")
+    wait(shell, 1)
+
+    calls = [(name, kw) for name, _, kw in client.calls]
+    sent = [kw["tags"] for name, kw in calls if name == "torrents_add_tags"]
+    try:
+        cleaned = [list(validate_tag_names(raw.split(",")))]
+    except typer.Exit:
+        cleaned = []
+    assert sent == cleaned
