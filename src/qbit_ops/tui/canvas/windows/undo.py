@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 
 from qbit_core.qbit.client import failure_motif
 from qbit_ops.changes_store import JournalEntry
-from qbit_ops.tui.canvas import narrow, together
+from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
@@ -292,9 +292,7 @@ class UndoWindow(Window):
         y += 1
         # Not from `y`: the window is measured before it is placed.
         room = max(1, frame.height - 12)
-        shown = fitted(self._lines(), inner, room)
-        if narrow.short(frame.height):
-            shown = self._counted(shown)
+        shown = self._counted(fitted(self._lines(), inner, room))
         for line in shown:
             ink = palette.warning if line.warns else palette.soft
             frame.write(left, y, clipped(line.text, inner), ink)

@@ -187,8 +187,8 @@ class ConfirmWindow(Window):
         # The title and a blank line above, another one below.
         room = frame.height - narrow.KEPT_LINES - (y - top) - 1
         if not narrow.short(frame.height):
-            # All of it: no note takes more than four rows.
-            room = 4 * len(notes)
+            # The buttons take three more, up to where the window is whole.
+            room = top + frame.height - 8 - y
         lines = by_rank(
             notes,
             width - 10,

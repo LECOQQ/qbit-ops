@@ -31,9 +31,9 @@ from qbit_core.features.trackers import (
 from qbit_core.features.undo import is_recordable_tracker
 from qbit_core.qbit.client import failure_motif
 from qbit_ops.changes_store import JournalEntry
-from qbit_ops.tui.canvas import together
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
-from qbit_ops.tui.canvas.colours import mix
+from qbit_ops.tui.canvas.colours import Colour, mix
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
@@ -45,16 +45,19 @@ from qbit_ops.tui.canvas.typed import typed_address
 from qbit_ops.tui.canvas.window import (
     Arming,
     Window,
-    capped,
     draw_box,
     fitting,
     highlight,
 )
 from qbit_ops.tui.canvas.windows.change import (
     Change,
+    Rank,
+    Ranked,
+    by_rank,
     choosing_hints,
-    inked,
     missed,
+    not_recorded,
+    ranked,
     stepped,
 )
 from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
@@ -370,7 +373,7 @@ class _ChangeTogether(_Change):
         replies: list[_Reply] = outcome
         report: list[Said] = []
         sent: list[_Part] = []
-        unrecorded: list[str] = []
+        unrecorded: list[Said] = []
         differs: dict[str, FreshTrackerPlan] = {}
         for reply in replies:
             member = reply.part.member
@@ -378,19 +381,20 @@ class _ChangeTogether(_Change):
             if reply.part.shown is None:
                 report.append(missed(name, reply.part.unread))
             elif reply.error:
-                report.append(Said(f"On {name}: {reply.error}", True))
+                said = f"On {name}: {reply.error}"
+                report.append(Said(said, True, on=name))
             elif reply.outcome is None:
                 why = "not changed, the connection changed"
-                report.append(Said(f"On {name}: {why}", True))
+                report.append(Said(f"On {name}: {why}", True, on=name))
             elif not reply.outcome[0]:
                 differs[member.name] = reply.outcome[1]
                 why = "not changed, the preview no longer holds"
-                report.append(Said(f"On {name}: {why}", True))
+                report.append(Said(f"On {name}: {why}", True, on=name))
             else:
                 sent.append(replace(reply.part, shown=reply.outcome[1]))
                 journal = member.controller.journal_failure
                 if journal:
-                    unrecorded.append(f"On {name}: {spelled(journal)}")
+                    unrecorded.append(not_recorded(name, spelled(journal)))
         lot = frozenset(
             entry.path.name for entry in self._entries if not cannot_undo(entry)
         )
@@ -398,7 +402,8 @@ class _ChangeTogether(_Change):
         if len(sent) == len(replies):
             said = self._told(_added(sent))
             if unrecorded:
-                stage.warn(". ".join((said, *unrecorded)))
+                lines = (line.text for line in unrecorded)
+                stage.warn(". ".join((said, *lines)))
             else:
                 stage.tell(said)
             if shows:
@@ -427,7 +432,7 @@ class _ChangeTogether(_Change):
         for part in sent:
             said = self._told(_added([part]))
             report.append(Said(f"On {spelled(part.member.name)}: {said}"))
-        report.extend(Said(line, True) for line in unrecorded)
+        report.extend(unrecorded)
         if shows:
             # Read again: what was done counts as such, the rest can be sent.
             self._refuse(report)
@@ -483,26 +488,41 @@ def _added(parts: Sequence[_Part]) -> _Across:
     )
 
 
+def _stated(notes: Sequence[Note]) -> list[Ranked]:
+    """Lines of the sheet itself, of no one instance: none is cut."""
+    return [Ranked(Rank.STANDS, text, ink) for text, ink in notes]
+
+
 def _unread(
     shown: FreshTrackerPlan, palette: Palette, width: int
-) -> list[Note]:
-    """What could not be read: ahead of what a low window can cut."""
+) -> list[Ranked]:
+    """What could not be read: ahead of the other lines."""
     if not isinstance(shown, _Across):
         return []
-    return inked(shown.unread, palette, width)
+    return ranked(shown.unread, palette, width)
 
 
-def _per_instance(shown: FreshTrackerPlan) -> Sequence[str]:
+def _per_instance(shown: FreshTrackerPlan, ink: Colour) -> Sequence[Ranked]:
     """What each instance receives, when more than one does."""
     if not isinstance(shown, _Across):
         return ()
-    lines = [
-        f"On {spelled(part.member.name)}: "
-        f"{plural(len(part.shown.plan.changes), 'torrent')}"
+    received = [
+        (spelled(part.member.name), len(part.shown.plan.changes))
         for part in shown.parts
         if part.shown is not None and part.shown.plan.changes
     ]
-    return lines if len(lines) > 1 else ()
+    if len(received) < 2:
+        return ()
+    return [
+        Ranked(
+            Rank.RECEIVES,
+            f"On {name}: {plural(count, 'torrent')}",
+            ink,
+            name,
+            count,
+        )
+        for name, count in received
+    ]
 
 
 def _change(
@@ -664,32 +684,37 @@ class _TrackerSheet(SheetWindow):
         return min(self._change.pace(), super().pace())
 
     def notes(self) -> Sequence[Note]:
-        """Wrapped: nothing said before a confirmation is cut."""
-        return [
-            (row, ink)
-            for text, ink in self._said_notes()
-            for row in capped(text, self.note_width, _MOST_ROWS)
-        ]
+        """Wrapped, and cut by rank where the window does not hold them."""
+        return by_rank(
+            self._said_notes(),
+            self.note_width,
+            _MOST_ROWS,
+            self._room,
+            self.stage.palette.soft,
+            told=False,
+        )
 
-    def _said_notes(self) -> Sequence[Note]:
+    def _said_notes(self) -> Sequence[Ranked]:
         palette, change = self.stage.palette, self._change
         if change.sending:
-            return [("Changing…", palette.soft)]
+            return _stated([("Changing…", palette.soft)])
         if self._mistake():
-            return [(self._mistake(), palette.warning)]
+            return _stated([(self._mistake(), palette.warning)])
         if change.refusal:
-            return inked(change.refusal, palette, self.note_width)
+            return ranked(change.refusal, palette, self.note_width)
         if change.shown is None:
             reading = [("Reading the library…", palette.soft)]
-            return reading if change.asked else []
-        told = list(self._preview(change.shown))
-        told.extend(
-            (line, palette.soft) for line in _per_instance(change.shown)
-        )
+            return _stated(reading) if change.asked else []
+        told = _stated(self._preview(change.shown))
+        told.extend(_per_instance(change.shown, palette.soft))
         told[:0] = _unread(change.shown, palette, self.note_width)
         if change.moved:
-            told.insert(0, ("Changed since the preview", palette.warning))
+            told[:0] = _stated([("Changed since the preview", palette.warning)])
         return told
+
+    def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
+        self._room = self._end - y
+        return super()._draw_notes(frame, x, y)
 
     @property
     def action(self) -> str:
@@ -714,6 +739,9 @@ class _TrackerSheet(SheetWindow):
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self._arming.drawn(self._change.offered(self._would_write))
+        # A short window draws no button, and keeps the top bar.
+        kept = narrow.KEPT_LINES if narrow.short(frame.height) else 7
+        self._end = y + frame.height - kept
         return super().body(frame, x, y, width)
 
     def hints(self) -> Sequence[Hint | None]:
@@ -1100,17 +1128,29 @@ class RemoveWindow(Window):
         self, frame: Frame, x: int, y: int, width: int, room: int
     ) -> int:
         palette, change = frame.palette, self._change
-        warnings: list[Note] = []
+        warnings: list[Ranked] = []
         if change.moved:
-            warnings.append(("Changed since the preview", palette.warning))
+            moved = ("Changed since the preview", palette.warning)
+            warnings += _stated([moved])
         if change.shown is not None:
-            warnings.extend(_unread(change.shown, palette, width - 4))
-            for line in _per_instance(change.shown):
-                warnings.append((line, palette.soft))
-            for note in change.shown.notes:
-                warnings.append((note, palette.warning))
-        warnings.extend(inked(change.refusal, palette, width - 4))
-        rows = fitting(warnings, width - 4, _MOST_ROWS, room, palette.soft)
+            warnings += _unread(change.shown, palette, width - 4)
+            warnings += _per_instance(change.shown, palette.soft)
+            warnings += _stated(
+                [(note, palette.warning) for note in change.shown.notes]
+            )
+        warnings += ranked(change.refusal, palette, width - 4)
+        if isinstance(change, _ChangeTogether):
+            rows = by_rank(
+                warnings,
+                width - 4,
+                _MOST_ROWS,
+                room,
+                palette.soft,
+                told=False,
+            )
+        else:
+            said = [(line.text, line.ink) for line in warnings]
+            rows = fitting(said, width - 4, _MOST_ROWS, room, palette.soft)
         for text, ink in rows:
             frame.write_centred(x, y, width, text, ink)
             y += 1

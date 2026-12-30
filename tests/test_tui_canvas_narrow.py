@@ -15,6 +15,7 @@ from qbit_ops import __version__, changes_store
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.frame import width_of
+from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.shell import ALWAYS, Shell
 from qbit_ops.tui.canvas.windows.backup import RestoreWindow
 from qbit_ops.tui.canvas.windows.change import Rank, Ranked, by_rank
@@ -2427,3 +2428,181 @@ def test_a_cut_category_counts_every_instance_whose_files_move() -> None:
     assert "Files may move on 8 instances." in said
     assert "To manual on 4 instances, files may move." in said
     assert "enter Set" in said
+
+
+#: A window tall enough for all a confirmation has to say, then the sizes.
+_TALL = (160, 200)
+_SIZES = ((80, 24), (100, 30), (120, 36), (160, 45))
+#: The keys of each tracker sheet, what is pasted in it, the request it sends
+#: and the keys which choose before it is sent.
+_SHEETS: dict[
+    str, tuple[tuple[str, ...], tuple[str, ...], str, tuple[str, ...]]
+] = {
+    "replace": (("a", "r"), (NEW,), "torrents_edit_tracker", ()),
+    "add": (("a", "s"), (NEW,), "torrents_add_trackers", ()),
+    "passkey": (("a", "k"), (OLD_KEY, NEW_KEY), "torrents_edit_tracker", ()),
+    "remove": (("a", "d"), (), "torrents_remove_trackers", ("down",)),
+}
+
+
+def _at_ease(
+    both: _Together, keys: tuple[str, ...], paste: tuple[str, ...] = ()
+) -> None:
+    """`keys` pressed then `paste` typed where all of a window fits, and what
+    they ask read."""
+    for key in keys:
+        both.shell.press_key(key)
+        screen(both.shell, *_TALL)
+        wait(both.shell, 0.2)
+    for number, value in enumerate(paste):
+        if number:
+            both.shell.press_key("down")
+        both.shell.paste(value)
+        screen(both.shell, *_TALL)
+        wait(both.shell, 1)
+    for _ in range(4):
+        screen(both.shell, *_TALL)
+        wait(both.shell, 0.5)
+
+
+def _unreadable(both: _Together, count: int) -> None:
+    """The second instance stops answering, where there are others left."""
+    if count > 2:
+        both.clients["box-1"].torrents_info = _cut_off
+
+
+def _forbidden(*args: Any, **kwargs: Any) -> NoReturn:
+    raise RuntimeError("Forbidden")
+
+
+def _selection_asked(kind: str, count: int, told: bool) -> _Together:
+    refusing = range(0, count, 2) if told else ()
+    if kind == "category":
+        both = _categorised_on(count, unsure=False)
+        for n, client in enumerate(both.clients.values()):
+            _keeps(client, "torrents_set_category", n in refusing)
+    else:
+        state = "stoppedUP" if kind == "resume" else "stalledUP"
+        both = _boxes(count, refusing, state)
+    _at_ease(both, _ALL)
+    _unreadable(both, count)
+    _at_ease(both, _SENDS[kind][0])
+    if told:
+        _at_ease(both, ("enter",))
+    return both
+
+
+def _undo_asked(count: int, told: bool) -> _Together:
+    both = _boxes(count, ())
+    for port, client in enumerate(both.clients.values(), 1):
+        client.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
+    _at_ease(both, (*_ALL, *_SENDS["pause"][0]))
+    _at_ease(both, ("enter",))
+    _at_ease(both, ("escape", "escape"))
+    if told:
+        for client in list(both.clients.values())[::2]:
+            client.torrents_resume = _forbidden  # type: ignore[method-assign]
+            client.torrents_start = _forbidden  # type: ignore[method-assign]
+    _at_ease(both, ("u",))
+    if told:
+        _at_ease(both, ("enter",))
+    return both
+
+
+def _sheet_asked(kind: str, count: int, told: bool) -> _Together:
+    keys, paste, method, choose = _SHEETS[kind]
+    url = f"https://bravo.example/{OLD_KEY}/announce"
+    both = _Together(
+        **{
+            f"box-{n}": library_client(
+                torrents=[torrent(1, state="uploading")],
+                trackers_by_hash={torrent(1)["hash"]: [{"url": url}]},
+            )
+            for n in range(count)
+        }
+    )
+    for port, client in enumerate(both.clients.values(), 1):
+        client.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
+    for controller in both.controllers.values():
+        controller.apply_trackers(controller.collect_trackers())
+    _at_ease(both, ("3",))
+    page = both.shell.pages[2]
+    assert isinstance(page, TrackersPage)
+    page.open_on("bravo.example")
+    _unreadable(both, count)
+    _at_ease(both, keys, paste)
+    _at_ease(both, choose)
+    if told:
+        for client in list(both.clients.values())[::2]:
+            setattr(client, method, _forbidden)
+        _at_ease(both, ("enter",))
+        _at_ease(both, choose)
+    return both
+
+
+_CONFIRMATIONS: dict[str, Callable[[str, int, bool], _Together]] = {
+    **dict.fromkeys(
+        ("pause", "resume", "reannounce", "category", "tags", "limits"),
+        _selection_asked,
+    ),
+    "undo": lambda kind, count, told: _undo_asked(count, told),
+    **dict.fromkeys(_SHEETS, _sheet_asked),
+}
+
+
+def _counted_lines(
+    said: str, refused: Collection[int]
+) -> dict[str, dict[str, int]]:
+    """The first row of each line of an instance a rank counts, with the
+    number of that instance, by the line which counts that rank."""
+    found: dict[str, dict[str, int]] = {}
+    for row, number in re.findall(r"(On box-(\d+): [^│]*)", said):
+        # What an undo puts back ends with a name, what was done with a dot.
+        if re.search(
+            r": (\w+ 1 of|1 of 1 will|1 torrent *$|Paused .*o *$)", row
+        ):
+            stands = "on {} instance"
+        elif ": no answer" in row:
+            stands = "{} instance"
+        elif "Files move" in row:
+            stands = "Files move on {} instance"
+        elif int(number) in refused:
+            stands = "Failed on {} instance"
+        else:
+            continue
+        found.setdefault(stands, {})[row.rstrip()] = int(number)
+    return found
+
+
+@pytest.mark.parametrize("told", [False, True], ids=["asked", "told"])
+@pytest.mark.parametrize("count", [2, 6, 10, 20])
+@pytest.mark.parametrize("kind", _CONFIRMATIONS)
+def test_a_confirmation_of_every_instance_is_whole_at_any_size(
+    kind: str,
+    count: int,
+    told: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    both = _CONFIRMATIONS[kind](kind, count, told)
+    window = both.shell.stage.window
+    assert window is not None and window.arming is not None
+    every = _counted_lines(
+        screen(both.shell, *_TALL), range(0, count, 2) if told else ()
+    )
+    assert every
+
+    for size in _SIZES:
+        said = _armed(both.shell, size)
+
+        assert window.arming.whole and _whole(both.shell, *size), size
+        hints = [h for h in window.hints() if h and h.key == "enter"]
+        assert [hint.off for hint in hints] == [False], size
+        for stands, rows in every.items():
+            if all(row in said for row in rows):
+                continue
+            summary = stands.format(len(set(rows.values())))
+            if kind == "undo":
+                summary = "more instance"
+            assert summary in said, (size, stands)
