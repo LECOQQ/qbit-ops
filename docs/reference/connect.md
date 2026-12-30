@@ -70,8 +70,7 @@ plain text.
   `QBIT_HOST` is empty or unreadable. The save says how many went.
 - A line that cannot be read is removed, except in a file named by
   `QBIT_OPS_ENV_FILE`, which `init --force` leaves as it is.
-- A failed test is reported, and you can still save: qBittorrent may not be
-  started yet.
+- A failed test is reported, and you can still save.
 - It names the `.env` or the exported variable that would win over the file.
 - When your shell exports a `QBIT_HOST` for another instance than the one you
   type, nothing is tested or written: unset it.
