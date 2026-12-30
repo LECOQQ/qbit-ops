@@ -53,7 +53,10 @@ from qbit_ops.tui.canvas.together import TOGETHER
 from qbit_ops.tui.canvas.windows import connection, instances
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
-from qbit_ops.tui.canvas.windows.tracker_change import RemoveWindow
+from qbit_ops.tui.canvas.windows.tracker_change import (
+    AddressSheet,
+    RemoveWindow,
+)
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.state import ConnectionState, TuiController
 from qbit_ops.tui_preferences import TuiPreferences, save_tui_preferences
@@ -72,7 +75,7 @@ from tests.test_qbit_client import _FakeQbit, _issue_test_certificates
 from tests.test_tui_canvas_actions import _CONFIRMED, _mixed, _mutations
 from tests.test_tui_canvas_add import _folder
 from tests.test_tui_canvas_history import _changed, _live
-from tests.test_tui_canvas_trackers import client_of
+from tests.test_tui_canvas_trackers import _TWO_PATHS, NEW, client_of
 
 pytestmark = pytest.mark.tui
 
@@ -3734,3 +3737,121 @@ async def test_no_connection_is_tried_after_an_internal_error(
         assert _STOPPED in _screen(app)
     assert _LOGIN not in server.requests
     assert "attic" not in target.read_text()
+
+
+# -- a command shown in a tracker window ---------------------------------------
+
+#: An address the change journal cannot show.
+_UNSHOWABLE = "https://delta!example/announce"
+
+
+def _window_words(app: CanvasApp) -> str:
+    """The words of the open window, its wrapped lines joined."""
+    window = app.shell.stage.window
+    if window is None:
+        return ""
+    lines = _screen(app).splitlines()
+    left = min(zone.left for zone in window.zones)
+    right = max(zone.right for zone in window.zones)
+    inside = " ".join(line[left:right] for line in lines)
+    return " ".join(re.sub("[│╭╮╰╯─]", " ", inside).split())
+
+
+async def _ask_for(
+    app: CanvasApp, pilot: Pilot[None], keys: tuple[str, ...], address: str
+) -> None:
+    """Open a change of the failing tracker, typed `address`."""
+    await pilot.press("3")
+    await _until(pilot, lambda: "bravo.example" in _screen(app))
+    for key in keys:
+        await pilot.press(key)
+        await pilot.pause()
+    await _until(pilot, lambda: app.shell.stage.window is not None)
+    app.canvas.post_message(events.Paste(address))
+
+
+@pytest.mark.parametrize(
+    ("keys", "command"),
+    [(("r",), "trackers replace"), (("a", "s"), "trackers add-if-present")],
+    ids=["replace", "add"],
+)
+@pytest.mark.parametrize(
+    ("address", "said"),
+    [
+        (NEW, "Choose one with {} --source-index."),
+        (_UNSHOWABLE, "This host cannot be shown: use {}."),
+    ],
+    ids=["several-addresses", "unshowable-host"],
+)
+@pytest.mark.parametrize("name", ["home", "nas"])
+async def test_a_command_shown_aims_the_instance_on_screen(
+    name: str,
+    address: str,
+    said: str,
+    keys: tuple[str, ...],
+    command: str,
+    listed: None,
+) -> None:
+    app = _app(client_of(_TWO_PATHS), client_of(_TWO_PATHS))
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        if name == "nas":
+            await _switch_to_nas(app, pilot)
+
+        await _ask_for(app, pilot, keys, address)
+
+        # `home` is the default: its command names none.
+        aimed = "" if name == "home" else " --instance nas"
+        expected = said.format(command + aimed)
+        await _until(pilot, lambda: expected in _window_words(app))
+
+
+@pytest.mark.parametrize(
+    ("address", "said"),
+    [
+        (NEW, "Choose one with trackers replace --instance home "),
+        (_UNSHOWABLE, "use trackers replace --instance home."),
+    ],
+    ids=["several-addresses", "unshowable-host"],
+)
+async def test_a_command_shown_over_all_instances_names_one(
+    address: str, said: str, listed: None
+) -> None:
+    app = _app(client_of(_TWO_PATHS), client_of(_TWO_PATHS))
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("o", "up", "enter")
+
+        await _ask_for(app, pilot, ("r",), address)
+
+        await _until(pilot, lambda: said in _window_words(app))
+
+
+async def test_a_command_shown_for_a_part_not_sent_names_its_instance(
+    listed: None,
+) -> None:
+    home, nas = client_of(), client_of()
+    app = _app(home, nas)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("o", "up", "enter")
+        await _ask_for(app, pilot, ("r",), NEW)
+        sheet = app.shell.stage.window
+        assert isinstance(sheet, AddressSheet)
+        await _until(pilot, sheet.ready)
+        # A second address appears on `nas` before the change is sent.
+        nas.trackers_by_hash = client_of(_TWO_PATHS).trackers_by_hash
+
+        async def answered() -> None:
+            # `enter` is ignored until the window has been read.
+            while "Several addresses" not in _window_words(app):
+                await pilot.press("enter")
+                await pilot.pause(0.05)
+
+        await asyncio.wait_for(answered(), 60)
+
+        assert (
+            "On nas: Several addresses match. Choose one with "
+            "trackers replace --instance nas --source-index."
+            in _window_words(app)
+        )

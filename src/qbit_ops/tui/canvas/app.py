@@ -363,7 +363,8 @@ class CanvasApp(SafeTraceApp):
                 return []
             # What cannot be listed leaves the one on screen.
             name = self.instance or "default"
-            return [Instance(name, "", self.controller.state, True)]
+            default = self.instance is None
+            return [Instance(name, "", self.controller.state, True, default)]
         rows = []
         for each in listed:
             controller = self._controllers.get(each.name)
@@ -373,6 +374,7 @@ class CanvasApp(SafeTraceApp):
                     each.host.partition("://")[2] or each.host,
                     None if controller is None else controller.state,
                     each.name == self.instance,
+                    each.default,
                 )
             )
         if len(rows) > 1:

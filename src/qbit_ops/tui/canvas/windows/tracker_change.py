@@ -8,6 +8,7 @@ before it is written. No key and no whole address is ever drawn.
 from __future__ import annotations
 
 import re
+import shlex
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
@@ -31,6 +32,7 @@ from qbit_core.features.trackers import (
 from qbit_core.features.undo import is_recordable_tracker
 from qbit_core.qbit.client import failure_motif
 from qbit_ops.changes_store import JournalEntry
+from qbit_ops.command_lines import instance_words
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, mix
@@ -98,11 +100,14 @@ class _Change:
         #: Whether what is left to do is to read again.
         self.again = False
         self.sending = False
+        #: The words a command shown here takes to aim the instance asked.
+        self.aimed = ""
         self._listing: object = None
         self._ask_at = float("inf")
 
     def advance(self, change: TrackerChange | None) -> None:
         """A change forgets what was read, then a pause reads it again."""
+        self.aimed = self._aim()
         now = self.stage.now
         if change != self.asked or self._is_left_behind():
             if self.shown is not None:
@@ -124,6 +129,15 @@ class _Change:
         self._ask_at = float("inf") if asked else now + _PAUSE
 
     # -- the instance asked, one here -----------------------------------------
+
+    def _aim(self) -> str:
+        """Aim the instance on screen: no words for the default one."""
+        shown = (
+            each.name
+            for each in self.stage.instances()
+            if each.current and not each.default
+        )
+        return _aimed(next(shown, None))
 
     def _listed(self) -> object:
         """What the page was read by."""
@@ -194,7 +208,8 @@ class _Change:
         if shown is not None:
             self._forget()
         if error is not None:
-            self.refusal = (Said(_sentence(_said(error, change)), True),)
+            said = _said(error, change, self.aimed)
+            self.refusal = (Said(_sentence(said), True),)
             # What was badly asked stays so until it is changed.
             refused = (InvalidInputError, AmbiguousSourceError)
             self.again = not isinstance(error, refused)
@@ -225,7 +240,7 @@ class _Change:
                 return
         elif shows:
             unsent = "not changed, the connection changed"
-        said = unsent if error is None else _said(error, change)
+        said = unsent if error is None else _said(error, change, self.aimed)
         if shows:
             self._refuse(said)
         else:
@@ -302,6 +317,10 @@ class _ChangeTogether(_Change):
             if part.shown is not None
         )
 
+    def _aim(self) -> str:
+        # A refusal of them all is the first one's.
+        return _aimed(self._members[0].name)
+
     def _listed(self) -> object:
         return tuple(
             member.controller.listed_client_identity for member in self._members
@@ -353,7 +372,7 @@ class _ChangeTogether(_Change):
                         fresh, change, self._is_wanted, entries.append
                     )
                 except Exception as error:
-                    said = _said(error, change)
+                    said = _said(error, change, _aimed(part.member.name))
                     replies.append(_Reply(part, error=said))
                     continue
                 replies.append(_Reply(part, outcome))
@@ -565,11 +584,16 @@ def _announced(tracker: Tracker) -> str:
     return plural(count, "torrent")
 
 
-def _said(error: Exception, change: TrackerChange) -> str:
+def _aimed(name: str | None) -> str:
+    """The words which make a command aim the instance `name`, if named."""
+    return "".join(f" {shlex.quote(word)}" for word in instance_words(name))
+
+
+def _said(error: Exception, change: TrackerChange, aimed: str) -> str:
     """Why it failed, without any key of what was typed."""
     if isinstance(error, AmbiguousSourceError):
         # Its own message lists the addresses it could not choose from.
-        command = _CHOOSING[change.kind]
+        command = f"{_CHOOSING[change.kind]}{aimed}"
         said = "Several addresses match. Choose one with"
         return f"{said} {command} --source-index."
     said = reason(error)
@@ -798,7 +822,7 @@ class AddressSheet(_TrackerSheet):
         if not _is_address(probe):
             return "Use a full address, like https://host/announce."
         if not _names_a_host(value):
-            command = _CHOOSING[self._kind]
+            command = f"{_CHOOSING[self._kind]}{self._change.aimed}"
             return f"This host cannot be shown: use {command}."
         if has_tracker_host([probe], self._tracker.identity):
             return "Choose another tracker: they already announce to this one."
