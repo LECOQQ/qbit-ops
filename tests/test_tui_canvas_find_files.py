@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from qbit_ops.config import ConfigError
+from qbit_ops.config import _forget_project_env_history, load_path_map
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows import find_files
 from qbit_ops.tui.canvas.windows.find_files import FindFilesWindow
@@ -19,6 +21,15 @@ from tests.test_tui_canvas_add import Later
 pytestmark = pytest.mark.tui
 
 SIZE = 1000
+
+_ONE = "QBIT_HOST=http://one:1\nQBIT_USER=user\nQBIT_PASSWORD=secret\n"
+_TWO = (
+    'QBIT_INSTANCES="main,other"\n'
+    "QBIT_MAIN_HOST=http://main:1\nQBIT_MAIN_USER=user\n"
+    "QBIT_MAIN_PASSWORD=secret\n"
+    "QBIT_OTHER_HOST=http://other:2\nQBIT_OTHER_USER=user\n"
+    "QBIT_OTHER_PASSWORD=secret\n"
+)
 
 
 def _client(folder: str = "/downloads") -> FakeQbitClient:
@@ -42,11 +53,29 @@ def here(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def done(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """What was saved and what was read again, in order."""
+def settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
+    """The settings file of this computer, holding one instance."""
+    for name in list(os.environ):
+        if name.startswith("QBIT_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    path = tmp_path / "config" / "qbit-ops" / ".env"
+    path.parent.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    _forget_project_env_history()
+    path.write_text(_ONE)
+    yield path
+    _forget_project_env_history()
+
+
+@pytest.fixture
+def done(monkeypatch: pytest.MonkeyPatch, settings: Path) -> list[Any]:
+    """What was written and what was read again, in order."""
     calls: list[Any] = []
+    write = find_files.save_path_pair
 
     def save(name: str | None, there: str, place: str) -> None:
+        write(name, there, place)
         calls.append((name, there, place))
 
     monkeypatch.setattr(find_files, "save_path_pair", save)
@@ -87,6 +116,7 @@ def test_the_folder_found_is_saved_then_the_links_are_read(
     _enter(shell, here)
 
     assert done == [(None, "/downloads", str(here)), "read"]
+    assert load_path_map().pairs == (("/downloads", str(here)),)
     assert shell.stage.window is None
 
 
@@ -100,18 +130,27 @@ def test_the_path_can_be_typed(here: Path, done: list[Any]) -> None:
     assert done[0] == (None, "/downloads", str(here))
 
 
-def test_an_instance_is_asked_of_its_own_torrents_and_saved_by_name(
-    here: Path, done: list[Any]
-) -> None:
+def _open_instance(name: str) -> tuple[Shell, FindFilesWindow]:
     shell = shell_on(_client("/elsewhere"))
-    other = TuiController(client_factory=lambda: _client(), name="other")
+    other = TuiController(client_factory=lambda: _client(), name=name)
     other.refresh()
-    shell.stage.member = lambda name: other
-    shell.stage.show(FindFilesWindow(shell.stage, "other"))
+    shell.stage.member = lambda asked: other
+    window = FindFilesWindow(shell.stage, name)
+    shell.stage.show(window)
+    return shell, window
+
+
+def test_an_instance_is_asked_of_its_own_torrents_and_saved_by_name(
+    here: Path, done: list[Any], settings: Path
+) -> None:
+    settings.write_text(_TWO)
+    shell, _ = _open_instance("other")
 
     _enter(shell, here)
 
     assert done == [("other", "/downloads", str(here))]
+    assert load_path_map("other").pairs == (("/downloads", str(here)),)
+    assert load_path_map("main").pairs == ()
 
 
 def test_a_folder_without_a_known_torrent_saves_nothing(
@@ -233,42 +272,101 @@ def test_a_check_which_cannot_start_can_be_asked_again(
     assert done == [(None, "/downloads", str(here)), "read"]
 
 
+def _refused(shell: Shell, window: FindFilesWindow) -> str:
+    """The words of the one warning of a window which stayed open."""
+    assert shell.stage.window is window
+    ((said, ink),) = window.notes()
+    assert ink == shell.stage.palette.warning
+    # No error is quoted: each names the settings file.
+    assert os.sep not in said
+    return said
+
+
+def _badly_written(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path.write_text(f"{_ONE}QBIT_PATH_MAP=nonsense\n")
+
+
+def _not_text(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path.write_bytes(b"\xff\n")
+
+
+def _set_by_the_shell(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QBIT_PATH_MAP", "/x=/y")
+
+
 @pytest.mark.parametrize(
-    ("error", "word", "shown"),
-    [
-        (ConfigError("the file is read-only"), "read-only", True),
-        (PermissionError("denied by the disk"), "denied", True),
-        (RuntimeError("boom"), "boom", False),
-    ],
+    ("spoil", "names_the_variable"),
+    [(_badly_written, False), (_not_text, False), (_set_by_the_shell, True)],
 )
-def test_a_write_which_fails_is_said_and_keeps_the_window(
+def test_a_file_which_cannot_take_the_path_stays_as_it_was(
     here: Path,
     done: list[Any],
+    settings: Path,
     monkeypatch: pytest.MonkeyPatch,
-    error: Exception,
-    word: str,
-    shown: bool,
+    spoil: Any,
+    names_the_variable: bool,
+) -> None:
+    spoil(settings, monkeypatch)
+    before = settings.read_bytes()
+    shell, window = _open(done)
+
+    _enter(shell, here)
+
+    assert ("QBIT_PATH_MAP" in _refused(shell, window)) is names_the_variable
+    assert settings.read_bytes() == before
+    assert done == []
+
+
+def test_an_instance_gone_from_the_file_is_not_written(
+    here: Path, done: list[Any], settings: Path
+) -> None:
+    settings.write_text(_TWO)
+    shell, window = _open_instance("gone")
+
+    _enter(shell, here)
+
+    _refused(shell, window)
+    assert settings.read_text() == _TWO
+
+
+def test_an_unexpected_failure_of_the_write_is_not_quoted(
+    here: Path, done: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail(name: str | None, there: str, place: str) -> None:
-        raise error
+        raise RuntimeError("boom")
 
     monkeypatch.setattr(find_files, "save_path_pair", fail)
     shell, window = _open(done)
 
     _enter(shell, here)
 
-    assert done == []
+    assert "boom" not in _refused(shell, window)
+
+
+def test_a_write_the_shell_hides_is_not_called_a_success(
+    here: Path,
+    done: list[Any],
+    settings: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QBIT_HOST", "http://elsewhere:9")
+    shell, window = _open(done)
+
+    _enter(shell, here)
+
+    # Written, and left unread: the file names another server.
+    assert f"/downloads={here}" in settings.read_text()
+    assert load_path_map().pairs == ()
     assert shell.stage.window is window
-    assert set(_inks(shell, window)) == {shell.stage.palette.warning}
-    assert (word in screen(shell, 80, 24)) is shown
+    assert "read" not in done
+    assert _inks(shell, window) == [shell.stage.palette.warning]
 
 
 def test_hostile_text_is_spelled_out(done: list[Any]) -> None:
     shell, _ = _open(done, "/down\u202eloads")
 
-    shell.paste("/x\u202ey")
-
-    assert "\u202e" not in screen(shell, 80, 24)
+    # The frame drops a character without width: it has to be written out.
+    assert "down\\u202eloads" in screen(shell, 80, 24)
 
 
 def test_a_long_folder_is_cut_from_the_start(done: list[Any]) -> None:
