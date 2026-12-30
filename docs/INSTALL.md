@@ -137,7 +137,8 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 On Windows, a backslash stays as written. Wrap a quoted path in single quotes:
 `QBIT_PASSWORD_COMMAND='"C:\Program Files\Vault\vault.exe" read qbit'`. A
 program without a drive is not used, and a `.cmd` or `.bat` file is not run
-with `& | < > ^ % ! "` in its path or arguments.
+with `& | < > ^ % ! "` in its path or arguments. This has not been tried on a
+Windows machine.
 
 ## ⌨️ Completion
 
