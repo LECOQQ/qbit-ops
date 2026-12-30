@@ -37,12 +37,50 @@ The first source wins:
 | `QBIT_HOST` | the address of the Web UI |
 | `QBIT_API_KEY` | an API key, used instead of a user and password |
 | `QBIT_USER`, `QBIT_PASSWORD` | the login |
-| `QBIT_PASSWORD_COMMAND` | [a password from a command](../INSTALL.md#-a-password-from-a-command) |
+| `QBIT_PASSWORD_COMMAND` | [a password from a command](#-a-password-from-a-command) |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | a proxy |
 | `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | your certificate authority |
 | `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | turns the certificate check off |
 
 For more than one qBittorrent, see [Several instances](several-instances.md).
+
+## 🔑 A password from a command
+
+`QBIT_PASSWORD_COMMAND` prints the password, so no file has to keep it. Set it
+in the shell or in your user file:
+
+```ini
+QBIT_HOST=http://localhost:8080
+QBIT_USER=admin
+QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
+```
+
+| Rule | Detail |
+| --- | --- |
+| Order | `QBIT_PASSWORD` of the shell, then the command, then `QBIT_PASSWORD` of a file |
+| Current folder | a `.env` there that sets it is refused, and nothing runs |
+| API key | the command is not run |
+| Set in the shell | counts as a password: the current folder's `.env` gives no connection setting, and a file's API key is left out |
+| One instance | it never serves [another host](#-a-file-belongs-to-its-host) |
+| No shell | a program and its arguments: quotes group words, no pipe, `~` or `$HOME` |
+| Program | an absolute path or a name on `PATH`, run from your home folder |
+| Output | the password alone, in UTF-8, within 30 seconds and 64 KiB |
+| Input | closed: the program cannot ask you for a master password |
+| Runs | once per process and instance: a status bar runs it at each refresh |
+
+- An exported empty `QBIT_PASSWORD_COMMAND` turns a file's command off.
+- A failure names the program, never its arguments or what it printed.
+- A command still running when qbit-ops ends is killed, unless a signal
+  stopped qbit-ops. What it started is not killed: in a script, end with
+  `exec`.
+- `qbit-ops init` and the TUI form write the password you type, and say when
+  the command still wins.
+
+On Windows, a backslash stays as written. Wrap a quoted path in single quotes:
+`QBIT_PASSWORD_COMMAND='"C:\Program Files\Vault\vault.exe" read qbit'`. A
+program without a drive is not used, and a `.cmd` or `.bat` file is not run
+with `& | < > ^ % ! "` in its path or arguments. This has not been tried on a
+Windows machine.
 
 ## 🔒 A file belongs to its host
 

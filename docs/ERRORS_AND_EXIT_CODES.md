@@ -110,7 +110,7 @@ still receive their plan.
 
 `Configuration error:` names the file at fault: a missing variable, an
 unreadable file, an unusable value, or a
-[password command](INSTALL.md#-a-password-from-a-command) that is refused or
+[password command](reference/connect.md#-a-password-from-a-command) that is refused or
 gives no password. It never shows what that command printed.
 
 - `status --watch` exits `4` when the configuration breaks while it runs.
