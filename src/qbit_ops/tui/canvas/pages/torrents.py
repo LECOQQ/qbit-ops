@@ -861,6 +861,7 @@ class TorrentsPage(Page):
                 here=here,
                 order=self.order.field,
                 owner=spelled(self._owners[key].name),
+                estimate=self._estimates.get(self._owners[key].name),
             )
             return
         size = format_bytes(torrent.size) if torrent.size > 0 else "unknown"
