@@ -159,7 +159,7 @@ change, no instance setting.
 
 A change applied by the server is recorded like one of the CLI:
 `qbit-ops undo`, in your terminal, previews what it would put back
-([undoing a change](COMMANDS.md#-undoing-a-change)). A reannounce alters
+([undoing a change](reference/undo.md)). A reannounce alters
 nothing and is not recorded. When the record cannot be written, the change
 is applied anyway and the answer says so in `warnings`.
 
