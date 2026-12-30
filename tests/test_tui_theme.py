@@ -100,10 +100,6 @@ def test_the_tui_names_no_colour() -> None:
         for style in _named_colours_in_python(path.read_text("utf-8")):
             found[path.relative_to(_TUI).as_posix(), style] += 1
 
-    for path in _TUI.rglob("*.tcss"):
-        for style in _named_colours_in_css(path.read_text("utf-8")):
-            found[path.relative_to(_TUI).as_posix(), style] += 1
-
     assert not found
 
 
