@@ -63,7 +63,6 @@ from qbit_core.shared.private_file import write_private_text
 # Kept for what will read every instance at once: no instance takes this name.
 RESERVED_INSTANCE_NAME = "all"
 PROJECT_ENV_FILE = ".env"
-SMALL_CAPS_TITLES_VARIABLE = "QBIT_OPS_SMALL_CAPS_TITLES"
 APP_ENV_FILE_VARIABLE = "QBIT_OPS_ENV_FILE"
 APP_CONFIG_DIR = "qbit-ops"
 _COMMAND_TIMEOUT_SECONDS = 30
@@ -76,7 +75,7 @@ COMMAND_REMOVED_WARNING = (
 # What `cmd.exe`, which reads the arguments of a batch file again, acts on.
 _CMD_CHARACTERS = frozenset('&|<>^%!"\r\n')
 # The only names a working-directory `.env` may set.
-PROJECT_ENV_VARIABLES = (*CONNECTION_VARIABLES, SMALL_CAPS_TITLES_VARIABLE)
+PROJECT_ENV_VARIABLES = CONNECTION_VARIABLES
 # What a working-directory `.env` is read for; the password command comes
 # through to be refused: entering a folder would otherwise run a stranger's
 # program.
@@ -184,7 +183,6 @@ __all__ = [
     "instance_masking_sources",
     "describe_connection_config_source",
     "host_from_folder_file",
-    "load_small_caps_titles_preference",
     "load_path_map",
     "save_path_pair",
     "shell_host_contradicts",
@@ -1505,18 +1503,6 @@ def unused_credential_variables() -> tuple[str, ...]:
     )
 
 
-def load_small_caps_titles_preference() -> bool:
-    """Whether TUI window titles should use Unicode small capitals.
-
-    A setting, not a probe: no process can read the terminal's font, so
-    the only honest switch is one the operator throws. Off by default --
-    the letter-spaced capitals need no glyph a font might be missing,
-    and `qbit-ops doctor` explains what opting in requires.
-    """
-    value = _load_env_files().get(SMALL_CAPS_TITLES_VARIABLE, "")
-    return value.strip().lower() in {"1", "true", "yes", "on"}
-
-
 @_one_pass()
 def load_path_map(name: str | None = None) -> PathMap:
     """Where the folders of qBittorrent are here, for the instance `name`,
@@ -1831,9 +1817,8 @@ def _exported(name: str) -> str:
 
 
 def _connection_values(resolution: _Resolution) -> dict[str, str]:
-    """The settings of the instance read and the display preference, once
-    every name and value a file gives has been found to be one an
-    environment takes."""
+    """The settings of the instance read, once every name and value a file
+    gives has been found to be one an environment takes."""
     for name, value in resolution.added.items():
         origin = resolution.origin[name]
         if "=" in name or "\0" in name:
@@ -1843,7 +1828,7 @@ def _connection_values(resolution: _Resolution) -> dict[str, str]:
             known = name in _SHOWN_NAMES or name in resolution.names.settings
             shown = name if known else "A variable"
             raise ConfigError(f"{shown} in {origin} holds a NUL byte.")
-    kept = (*resolution.names.settings, SMALL_CAPS_TITLES_VARIABLE)
+    kept = resolution.names.settings
     values = {
         name: os.environ[name] for name in kept if _set_by_the_shell(name)
     }
@@ -1864,7 +1849,7 @@ def _beside_the_connection(
     given: dict[str, tuple[str, str]] = {}
     for name, value in resolution.added.items():
         key = _environment_name(name)
-        if key not in (*resolution.names.settings, SMALL_CAPS_TITLES_VARIABLE):
+        if key not in resolution.names.settings:
             given.setdefault(key, (name, value))
     return given
 

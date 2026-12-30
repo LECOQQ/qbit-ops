@@ -251,9 +251,6 @@ _FROZEN_SURFACE: dict[str, str] = {
         validate_selection_request SelectorRanges parse_selector_ranges
         HashListError ListedHash UnknownListedHashError parse_hash_list
     """,
-    "qbit_core.shared.small_caps": """
-        SMALL_CAPS UNMAPPABLE_LETTERS to_small_caps
-    """,
     "qbit_core.shared.sorting": """
         SortDirection SortField SortOrder TorrentSortField
         parse_torrent_sort_field sort_torrent_snapshots

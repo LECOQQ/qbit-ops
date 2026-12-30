@@ -31,7 +31,6 @@ from qbit_ops.config import (
     describe_connection_config_source,
     get_user_env_file,
     load_qbit_config,
-    load_small_caps_titles_preference,
     settings_for_a_try,
     shell_host_contradicts,
     take_ignored_connection_variables,
@@ -374,15 +373,11 @@ def test_a_project_env_keeps_the_documented_qbit_ops_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The names a project `.env` is documented to carry still load."""
-    _start_from_unset(monkeypatch, "QBIT_OPS_SMALL_CAPS_TITLES")
     _write_env_file(tmp_path / ".env")
-    with (tmp_path / ".env").open("a", encoding="utf-8") as handle:
-        handle.write("QBIT_OPS_SMALL_CAPS_TITLES=1\n")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
 
     assert load_qbit_config().host == "http://localhost:8080"
-    assert load_small_caps_titles_preference() is True
 
 
 def test_a_project_env_proxy_receives_nothing_from_the_login(
@@ -993,9 +988,9 @@ def test_nothing_is_reported_when_the_project_env_has_no_connection_variable(
 ) -> None:
     monkeypatch.setenv("QBIT_USER", "fake-user")
     monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / ".env").write_text("QBIT_OPS_SMALL_CAPS_TITLES=1\n")
+    (tmp_path / ".env").write_text("HTTP_PROXY=http://127.0.0.1:9\n")
     monkeypatch.chdir(tmp_path)
-    _start_from_unset(monkeypatch, "QBIT_OPS_SMALL_CAPS_TITLES")
+    _start_from_unset(monkeypatch, "HTTP_PROXY")
 
     with pytest.raises(ConfigError):
         load_qbit_config()
@@ -1036,7 +1031,7 @@ def test_user_file_values_do_not_change_the_source_after_a_first_load(
     user_file = _user_env_file(tmp_path, monkeypatch)
     project = tmp_path / "project"
     project.mkdir()
-    (project / ".env").write_text("QBIT_OPS_SMALL_CAPS_TITLES=1\n")
+    (project / ".env").write_text("HTTP_PROXY=http://127.0.0.1:9\n")
     monkeypatch.chdir(project)
     before = describe_connection_config_source()
     masking_before = collect_masking_sources(tmp_path / "written.env")
@@ -1355,14 +1350,12 @@ _FILE_SETTINGS = (
     "all_proxy",
     "no_proxy",
     "NETRC",
-    "QBIT_OPS_SMALL_CAPS_TITLES",
 )
 _SHELL_HOST = "http://shell.invalid:1"
-_SMALL_CAPS = "QBIT_OPS_SMALL_CAPS_TITLES"
 
 
 def _setting_value(name: str) -> str:
-    return "1" if name == _SMALL_CAPS else f"UNMISTAKABLE-value-of-{name}"
+    return f"UNMISTAKABLE-value-of-{name}"
 
 
 def _settings_file(
@@ -1376,10 +1369,7 @@ def _settings_file(
 
 def _applied_settings() -> set[str]:
     """The names of `_FILE_SETTINGS` a load put to use."""
-    applied = {name for name in _FILE_SETTINGS if name in os.environ}
-    if load_small_caps_titles_preference():
-        applied.add(_SMALL_CAPS)
-    return applied
+    return {name for name in _FILE_SETTINGS if name in os.environ}
 
 
 def _shell_names_an_instance(
@@ -1429,13 +1419,13 @@ def test_only_the_file_for_another_instance_is_left_aside(
     )
     hosts = {"project": _SHELL_HOST, "user": _SHELL_HOST}
     hosts[contradicted] = "http://file.invalid:1"
-    _settings_file(Path.cwd() / ".env", hosts["project"], (_SMALL_CAPS,))
+    _settings_file(Path.cwd() / ".env", hosts["project"], ())
     _settings_file(user_file, hosts["user"], ("HTTP_PROXY",))
 
     load_qbit_config()
 
-    kept = _SMALL_CAPS if contradicted == "user" else "HTTP_PROXY"
-    assert _applied_settings() == {kept}
+    kept = set() if contradicted == "user" else {"HTTP_PROXY"}
+    assert _applied_settings() == kept
 
 
 @pytest.mark.parametrize(
@@ -1665,7 +1655,7 @@ def test_a_file_whose_host_line_gives_no_host_is_left_aside(
 
     assert _applied_settings() == set()
     assert warning is not None
-    assert _SMALL_CAPS in warning
+    assert "QBIT_USER" in warning
     assert "UNMISTAKABLE" not in warning
 
 
@@ -1770,7 +1760,7 @@ def test_the_user_file_in_the_current_directory_is_named_once(
         tmp_path, monkeypatch, credentials=True
     )
     # A name the working-directory rules keep, and one they cut.
-    names = (_SMALL_CAPS, "HTTP_PROXY")
+    names = ("QBIT_API_KEY", "HTTP_PROXY")
     _settings_file(user_file, "http://file.invalid:1", names)
     if linked:
         (tmp_path / "link").symlink_to(tmp_path / "config")
@@ -1808,7 +1798,7 @@ def test_each_file_for_another_instance_is_named_with_what_it_holds(
         tmp_path, monkeypatch, credentials=True
     )
     project_file = Path.cwd() / ".env"
-    _settings_file(project_file, "http://file.invalid:1", (_SMALL_CAPS,))
+    _settings_file(project_file, "http://file.invalid:1", ("QBIT_API_KEY",))
     user_host = "http://other.invalid:1" if both else _SHELL_HOST
     _settings_file(user_file, user_host, ("HTTP_PROXY",))
 
@@ -1816,7 +1806,7 @@ def test_each_file_for_another_instance_is_named_with_what_it_holds(
     warning = take_ignored_connection_warning()
 
     assert warning is not None
-    assert f"{_SMALL_CAPS} in {project_file}" in warning
+    assert "QBIT_HOST, QBIT_API_KEY" in warning
     assert (f"HTTP_PROXY in {user_file}" in warning) is both
     assert "UNMISTAKABLE" not in warning
     assert _applied_settings() == (set() if both else {"HTTP_PROXY"})
@@ -1833,9 +1823,11 @@ def test_the_mcp_server_shows_a_directory_name_without_obeying_it(
     from qbit_ops.mcp import server
 
     _shell_names_an_instance(tmp_path, monkeypatch, credentials=True)
-    project = tmp_path / "dep\x1b]0;title\x07\nqbit-ops: forged"
-    _settings_file(project / ".env", "http://file.invalid:1", (_SMALL_CAPS,))
-    monkeypatch.chdir(project)
+    folder = tmp_path / "dep\x1b]0;title\x07\nqbit-ops: forged"
+    _settings_file(
+        folder / "qbit-ops" / ".env", "http://file.invalid:1", ("HTTP_PROXY",)
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(folder))
     monkeypatch.setattr(app_services, "_create_qbit_client", lambda _: object())
     monkeypatch.setattr(server, "_cached_client", None)
     monkeypatch.setattr(server, "_refused_login", None)
@@ -1902,7 +1894,7 @@ def test_a_pipe_keeps_its_first_judgement_over_later_loads(
     try:
         with pytest.raises(WithheldCredentialsError):
             load_qbit_config()
-        load_small_caps_titles_preference()
+        unused_credential_variables()
         warning = take_ignored_connection_warning()
     finally:
         os.close(reader)

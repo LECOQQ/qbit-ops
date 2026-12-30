@@ -4,7 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
-<!-- translates: docs/reference/status-and-reports.md c447de6724b9 -->
+<!-- translates: docs/reference/status-and-reports.md c31fcec0bd6a -->
 
 # État et rapports
 
@@ -101,9 +101,8 @@ qbit-ops tui --interval 10
 ```
 
 `--interval` règle la fréquence du rafraîchissement, et passe devant la valeur
-gardée dans Settings. `--small-caps-titles` (ou `QBIT_OPS_SMALL_CAPS_TITLES`)
-reste accepté et ne change rien. La recherche `/`, en direct, trouve un hash
-dès 1 caractère.
+gardée dans Settings. La recherche `/`, en direct, trouve un hash dès 1
+caractère.
 
 ## 🏷️ Les versions
 

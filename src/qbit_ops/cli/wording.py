@@ -213,13 +213,6 @@ _REMEDIATIONS = {
         f"file, or set {HOST_VARIABLE} with {ANY_CREDENTIALS} "
         "in the environment."
     ),
-    "TUI001": (
-        "Nothing to do unless you want them: 'qbit-ops tui "
-        "--small-caps-titles', or QBIT_OPS_SMALL_CAPS_TITLES=1, "
-        "turns them on. If a letter then sits taller or shorter "
-        "than its neighbours, the font is substituting and the "
-        "default is the better look on this terminal."
-    ),
 }
 
 

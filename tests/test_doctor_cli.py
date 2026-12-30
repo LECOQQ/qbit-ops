@@ -355,7 +355,7 @@ def test_csv_has_the_documented_columns(
         "detail",
         "remediation",
     ]
-    assert len(rows) == 16  # header + 15 checks
+    assert len(rows) == 15  # header + 14 checks
     assert ANSI_ESCAPE_PATTERN.search(result.stdout) is None
 
 

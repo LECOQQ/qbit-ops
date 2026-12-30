@@ -96,8 +96,7 @@ qbit-ops tui --interval 10
 ```
 
 `--interval` sets how often it refreshes, over the value kept in Settings.
-`--small-caps-titles` (or `QBIT_OPS_SMALL_CAPS_TITLES`) is still accepted
-and changes nothing. The live `/` search matches a hash from 1 character.
+The live `/` search matches a hash from 1 character.
 
 ## 🏷️ Versions
 

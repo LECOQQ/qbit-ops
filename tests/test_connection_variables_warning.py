@@ -104,7 +104,7 @@ def test_the_notice_comes_once_per_process(runner: CliRunner) -> None:
 def test_there_is_no_notice_without_an_ignored_variable(
     runner: CliRunner, tmp_path: Path
 ) -> None:
-    (tmp_path / "project" / ".env").write_text("QBIT_OPS_SMALL_CAPS_TITLES=1\n")
+    (tmp_path / "project" / ".env").write_text("NOTE=1\n")
 
     result = runner.invoke(app, ["version", "--format", "json"])
 

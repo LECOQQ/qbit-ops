@@ -45,13 +45,6 @@ def register(app: typer.Typer) -> None:
                 show_default=False,
             ),
         ] = DEFAULT_STATUS_WATCH_INTERVAL_SECONDS,
-        small_caps_titles: Annotated[
-            bool,
-            typer.Option(
-                "--small-caps-titles",
-                help="No effect: the interface draws its own titles.",
-            ),
-        ] = False,
     ) -> None:
         """Launch the interactive TUI.
 
