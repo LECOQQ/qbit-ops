@@ -84,6 +84,8 @@ class Instance(NamedTuple):
     state: TuiState | None
     #: Whether it is the one on screen.
     current: bool
+    #: Whether a command naming no instance reads it.
+    default: bool = False
 
 
 @dataclass
