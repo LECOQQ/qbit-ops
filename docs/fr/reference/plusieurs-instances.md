@@ -4,6 +4,7 @@ description: "Décrivez plusieurs qBittorrent dans un seul fichier, choisissez-e
 lang: fr
 translation: reference/several-instances/
 ---
+<!-- translates: docs/reference/several-instances.md c0ab41e7f98f -->
 
 # Plusieurs instances
 

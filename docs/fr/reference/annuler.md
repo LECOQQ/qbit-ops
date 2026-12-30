@@ -4,6 +4,7 @@ description: "Remettez ce qu'un changement a modifié, grâce au journal que tie
 lang: fr
 translation: reference/undo/
 ---
+<!-- translates: docs/reference/undo.md 0a7ca6d91826 -->
 
 # Annuler
 

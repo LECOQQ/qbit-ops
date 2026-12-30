@@ -4,6 +4,7 @@ description: "Tous les filtres de qbit-ops sur une page : catégorie, tag, éta
 lang: fr
 translation: FILTERS/
 ---
+<!-- translates: docs/FILTERS.md 15aaf19804de -->
 
 # Filtres
 

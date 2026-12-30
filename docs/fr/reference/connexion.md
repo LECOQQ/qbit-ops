@@ -4,6 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
+<!-- translates: docs/reference/connect.md 772520d78242 -->
 
 # Connexion
 

@@ -4,6 +4,7 @@ description: "Lister, chercher, taguer, brider, importer et supprimer des torren
 lang: fr
 translation: COMMANDS/
 ---
+<!-- translates: docs/COMMANDS.md e36a01cc95ab -->
 
 # Commandes
 

@@ -4,6 +4,7 @@ description: "Exportez catégories, tags, trackers et règles RSS, comparez deux
 lang: fr
 translation: reference/backup-and-restore/
 ---
+<!-- translates: docs/reference/backup-and-restore.md e8ba8d4534b0 -->
 
 # Sauvegarde et restauration
 

@@ -4,6 +4,7 @@ description: "Supprimez des torrents avec ou sans leurs fichiers, gardez les fic
 lang: fr
 translation: reference/deleting-and-space/
 ---
+<!-- translates: docs/reference/deleting-and-space.md 1922302e7b06 -->
 
 # Suppression et espace
 
