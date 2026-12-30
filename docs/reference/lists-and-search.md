@@ -56,7 +56,7 @@ shown, never written as such, so a name cannot add a hash to your list.
 
 | Exit code | The list |
 | --- | --- |
-| `1` | has a line that is not a hash, or a prefix that matches several torrents |
+| `1` | holds no hash, a line that is not a hash or a prefix that matches several torrents, or comes with another selector |
 | `2` | names a torrent that does not exist |
 | `4` | cannot be read: missing file, not UTF-8, over 16 MiB, or nothing piped |
 
