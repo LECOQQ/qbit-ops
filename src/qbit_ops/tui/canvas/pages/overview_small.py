@@ -217,10 +217,11 @@ def _disks(frame: Frame, disks: Sequence[Disk], top: int) -> None:
             figure(frame, _END, y, said[number], palette.text)
 
 
-def _without_decimal(said: str, least: float) -> str:
-    """A size as a whole number, when it is `least` or more."""
+def _without_decimal(said: str) -> str:
+    """A size of 10 or more as a whole number: under it, the decimal says
+    too much to go."""
     number, space, unit = said.partition(" ")
-    if "." in number and float(number) >= least:
+    if "." in number and float(number) >= 10:
         number = f"{float(number):.0f}"
     return f"{number}{space}{unit}"
 
@@ -238,11 +239,9 @@ def _disks_beside(
     palette = frame.palette
     labels = short_paths(tuple(one.label for one in disks), 16)
     figures = [_free(one) for one in disks]
-    # With no room for them all, the decimals go before a disk does,
-    # first those that say the least.
-    for least in (10, 0):
-        if x + _taken(labels, figures) > _END:
-            figures = [_without_decimal(_free(one), least) for one in disks]
+    # With no room for them all, decimals go before a disk does.
+    if x + _taken(labels, figures) > _END:
+        figures = [_without_decimal(one) for one in figures]
     known = [one.free_bytes for one in disks if one.free_bytes is not None]
     # Instances that still do not fit: what they have in all, over one of
     # them alone. A figure not read leaves no sum to give.
