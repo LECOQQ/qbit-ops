@@ -13,7 +13,7 @@ from qbit_ops.tui.state import ConnectionState, TuiState
 BOTH_TABS = "tab/shift tab"
 
 #: What gives way first in a footer too narrow, each group at once: everyone
-#: knows the arrows, and the help keeps every key.
+#: knows the arrows and esc, and the help keeps every key.
 _GIVE_WAY = (
     ("↑↓", "↑↓←→", "q"),
     (BOTH_TABS,),
@@ -22,6 +22,8 @@ _GIVE_WAY = (
     ("h",),
     ("space",),
     ("tab",),
+    ("esc",),
+    ("a",),
 )
 
 #: The states in which an instance gives nothing, said as the page says them.

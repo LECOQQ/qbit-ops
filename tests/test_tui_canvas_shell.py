@@ -1030,7 +1030,9 @@ _TAB_ORDERS = (
         ("Open Folder, Torrent", "enter"),
         ("Whole Disk", "esc"),
         None,
+        ("Filters", "f"),
         ("Select", "space"),
+        ("Select Lit", "ctrl a"),
         ("Actions", "a"),
     ),
     (
@@ -1102,6 +1104,8 @@ _BEFORE = (
     "right right up",
     # The change of the history, the only line that can be undone.
     "down down down",
+    # A switch of Space on: what is lit can then be selected.
+    "f down space enter",
 )
 
 
@@ -1112,6 +1116,8 @@ def _fed(tab: int, before: str = "") -> Shell:
     # Unequal sizes: the map of Space then has blocks above one another.
     for one, size in zip(client.torrents, (8, 4, 2, 1, 1), strict=True):
         one["size"] = size * 10**9
+    # A seed nobody asked for in years: what a switch of Space lights.
+    client.torrents[4]["last_activity"] = 1
     client.trackers_by_hash = {
         one["hash"]: [
             (

@@ -97,19 +97,26 @@ def without_links(
     scan: HardlinkScan | None,
 ) -> tuple[DeleteFilesReport | None, bool]:
     """`report` without what deleting `names` would not give back for a file
-    linked elsewhere, and whether links hold some of it back. `kept` are
-    those whose files stay."""
+    linked elsewhere, and whether links are what holds it back: only when
+    every torrent whose files go is known to be linked. With one unknown the
+    figure is a floor. `kept` are those whose files stay."""
     if report is None or scan is None or not report.freed_bytes:
         return report, False
     # Only those the report frees: the scan counts as given back a file a
     # torrent left out serves at the same path.
     gone = [key for key in map(link_key, names) if key not in kept]
     freed = scan.freed_bytes(gone)
+    states = [_state(scan, key) for key in gone]
     if freed is None:
         # One of them is linked, and another was not read: no figure holds.
-        if any(_state(scan, key) in _LINKED for key in gone):
+        if any(state in _LINKED for state in states):
             return replace(report, freed_bytes=None), False
         return report, False
     if freed >= report.freed_bytes:
         return report, False
-    return replace(report, freed_bytes=freed), True
+    # An unknown torrent has a figure too, a floor which may well be 0.
+    if LinkState.UNKNOWN in states:
+        floor = replace(report, freed_bytes=freed, freed_is_minimum=True)
+        return floor, False
+    linked = all(state in _LINKED for state in states)
+    return replace(report, freed_bytes=freed), linked

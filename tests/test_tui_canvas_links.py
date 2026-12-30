@@ -4,17 +4,29 @@ files are real ones, sparse, under a temporary folder."""
 from __future__ import annotations
 
 import os
+import re
+import sys
 import threading
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
 
-from qbit_core.features.hardlinks import LinkState
+from qbit_core.features.hardlinks import (
+    HardlinkScan,
+    LinkState,
+    TorrentLinks,
+)
 from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_ops.tui.canvas.frame import Frame
+from qbit_ops.tui.canvas.pages import space_links
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.canvas.stage import run_now
+from qbit_ops.tui.canvas.stage import Stage, run_now
+from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
@@ -30,6 +42,7 @@ from tests.test_tui_canvas_space import (
     GIB,
     _fact,
     _figure,
+    _page,
     _read,
     _sized,
 )
@@ -285,6 +298,45 @@ def test_a_cross_seed_left_out_keeps_the_file_of_the_one_chosen(
     assert _figure(shell, "Deleting frees") == "nothing, shared"
 
 
+def _doubted(monkeypatch: pytest.MonkeyPatch, *numbers: int) -> None:
+    """The scan leaves `numbers` unknown, their files read all the same: it
+    still has a figure for them, a floor which may be 0."""
+    read = space_links.scan_hardlinks
+
+    def scan(libraries: Any) -> HardlinkScan:
+        found = read(libraries)
+        doubted = {
+            ("", _hash(number)): TorrentLinks(LinkState.UNKNOWN)
+            for number in numbers
+        }
+        return replace(found, torrents={**found.torrents, **doubted})
+
+    monkeypatch.setattr(space_links, "scan_hardlinks", scan)
+
+
+@pytest.mark.parametrize(
+    ("chosen", "frees"),
+    (((2,), "unknown"), ((1, 2), "unknown"), ((2, 3), "+ ≥ 4.0 GiB")),
+)
+def test_an_unknown_torrent_is_never_said_to_free_nothing(
+    chosen: tuple[int, ...],
+    frees: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _doubted(monkeypatch, 2)
+    client = _of(
+        _held(tmp_path, 1, 8, linked=True),
+        _held(tmp_path, 2, 6, linked=True),
+        _held(tmp_path, 3, 4),
+    )
+
+    shell = _space(client, *chosen)
+
+    assert _figure(shell, "Deleting frees") == frees
+    assert "nothing, hardlinked" not in screen(shell)
+
+
 def test_a_count_short_of_an_unknown_says_so(tmp_path: Path) -> None:
     client = _of(
         _held(tmp_path, 1, 8, linked=True),
@@ -316,6 +368,8 @@ def test_a_short_screen_says_it_of_a_linked_torrent_only(
 
     assert _fact(free, "Hardlinked") == "no"
     assert "hardlinked yes" in screen(linked, 80, 24)
+    # The fact says why: the sum beside it does not say it again.
+    assert "+ nothing =" in screen(linked, 80, 24)
     assert "hardlinked" not in screen(free, 80, 24)
 
 
@@ -460,6 +514,480 @@ def test_no_file_is_read_while_an_instance_is_connecting(
     attic.refresh()
     wait(both.shell, 0.5)
     assert len(scan.asked) == 1
+
+
+# -- the switches -------------------------------------------------------------
+
+
+def _ago(days: float) -> int:
+    """When a torrent was last active, as qBittorrent says it."""
+    return int((datetime.now() - timedelta(days=days)).timestamp())
+
+
+def _press(shell: Shell, *keys: str) -> None:
+    for key in keys:
+        screen(shell)
+        shell.press_key(key)
+    screen(shell)
+
+
+def _not_hardlinked(shell: Shell) -> None:
+    _press(shell, "f", "space", "enter")
+
+
+def _quiet(shell: Shell) -> None:
+    _press(shell, "f", "down", "space", "enter")
+
+
+def _lit(shell: Shell) -> set[str]:
+    """What a selection of everything lit holds."""
+    _press(shell, "ctrl+a")
+    return set(shell.stage.controller.state.selected_hashes)
+
+
+def _three(tmp_path: Path) -> FakeQbitClient:
+    """A large linked torrent, one linked nowhere and one not whole."""
+    return _of(
+        _held(tmp_path, 1, 8, linked=True),
+        _held(tmp_path, 2, 4),
+        _held(tmp_path, 3, 2, progress=0.5, state="stalledDL"),
+    )
+
+
+def test_not_hardlinked_lights_what_nothing_else_links_to(
+    tmp_path: Path,
+) -> None:
+    shell = _space(_three(tmp_path))
+
+    _not_hardlinked(shell)
+
+    said = screen(shell)
+    assert "Not hardlinked  1 torrent, 4.0 GiB" in said
+    assert "Filters 1" in said
+    # The tabs say what is lit of each folder.
+    assert said.split("\n")[3].split()[:2] == ["4.0", "GiB"]
+    assert _lit(shell) == {_hash(2)}
+
+
+def test_the_cursor_goes_to_something_lit(tmp_path: Path) -> None:
+    shell = _space(_three(tmp_path))
+    assert shell.page.wants_freed() == (_hash(1),)
+
+    _not_hardlinked(shell)
+
+    assert shell.page.wants_freed() == (_hash(2),)
+
+
+def test_quiet_lights_what_nobody_asked_for_in_90_days(tmp_path: Path) -> None:
+    client = _of(
+        _held(tmp_path, 1, 8, last_activity=_ago(91)),
+        _held(tmp_path, 2, 4, last_activity=_ago(89)),
+        _held(tmp_path, 3, 3),
+        _held(tmp_path, 4, 2, last_activity=_ago(200), state="stalledDL"),
+        _held(tmp_path, 5, 2, last_activity=_ago(200), state="downloading"),
+        _held(tmp_path, 6, 1, last_activity=_ago(200), state="stoppedUP"),
+    )
+    shell = _space(client)
+
+    _quiet(shell)
+
+    assert "Quiet for 90 days  2 torrents, 9.0 GiB" in screen(shell)
+    assert _lit(shell) == {_hash(1), _hash(6)}
+
+
+def test_both_switches_light_what_answers_both(tmp_path: Path) -> None:
+    client = _of(
+        _held(tmp_path, 1, 8, linked=True, last_activity=_ago(100)),
+        _held(tmp_path, 2, 4, last_activity=_ago(100)),
+        _held(tmp_path, 3, 2, last_activity=_ago(1)),
+    )
+    shell = _space(client)
+
+    _press(shell, "f", "space", "down", "space", "enter")
+
+    said = screen(shell)
+    assert "Not hardlinked and quiet for 90 days  1 torrent, 4.0 GiB" in said
+    assert "Filters 2" in said
+    assert _lit(shell) == {_hash(2)}
+
+
+def test_each_switch_says_what_it_would_light_alone(tmp_path: Path) -> None:
+    client = _of(
+        _held(tmp_path, 1, 8, linked=True, last_activity=_ago(100)),
+        _held(tmp_path, 2, 4),
+    )
+    shell = _space(client)
+
+    _press(shell, "f", "space")
+
+    rows = screen(shell).split("\n")
+    (alone,) = [row for row in rows if "Not Hardlinked" in row]
+    (quiet,) = [row for row in rows if "Quiet for 90 Days" in row]
+    assert "4.0 GiB" in alone and "8.0 GiB" in quiet
+
+
+def test_esc_puts_the_switches_back_as_they_were(tmp_path: Path) -> None:
+    shell = _space(_three(tmp_path))
+
+    _press(shell, "f", "space", "escape")
+
+    assert shell.stage.window is None
+    assert "Not hardlinked  " not in screen(shell)
+
+
+def test_the_arrows_turn_a_switch_one_way(tmp_path: Path) -> None:
+    shell = _space(_three(tmp_path))
+
+    _press(shell, "f", "right", "right", "enter")
+    assert "Filters 1" in screen(shell)
+
+    _press(shell, "f", "left", "left", "enter")
+    assert "Filters 1" not in screen(shell)
+
+
+def test_a_click_opens_the_switches_and_turns_one(tmp_path: Path) -> None:
+    shell = _space(_three(tmp_path))
+
+    for word in ("Filters", "Not Hardlinked"):
+        rows = screen(shell).split("\n")
+        (y,) = [n for n, row in enumerate(rows) if word in row]
+        shell.press(rows[y].index(word), y)
+        screen(shell)
+
+    assert "Not hardlinked  1 torrent" in screen(shell)
+
+
+@pytest.mark.parametrize("failed", (False, True))
+def test_not_hardlinked_cannot_be_turned_before_the_files_are_read(
+    failed: bool, tmp_path: Path
+) -> None:
+    scan = _Scan(held=True)
+    shell = _space(_three(tmp_path), scan=scan)
+    if failed:
+        scan.asked[0][1](None, OSError("refused"))
+
+    _press(shell, "f", "space", "right")
+
+    assert ("files not read" if failed else "reading files…") in screen(shell)
+    _press(shell, "f")
+    assert "Filters 1" not in screen(shell)
+
+
+def test_esc_takes_back_the_selection_the_switches_then_the_folder(
+    tmp_path: Path,
+) -> None:
+    shell = _space(_three(tmp_path))
+    _press(shell, "tab")
+    _not_hardlinked(shell)
+    _press(shell, "space")
+    assert shell.stage.controller.state.selected_hashes
+
+    _press(shell, "escape")
+    assert not shell.stage.controller.state.selected_hashes
+    assert "Filters 1" in screen(shell)
+
+    _press(shell, "escape")
+    assert "Filters 1" not in screen(shell)
+    assert "esc Back" in screen(shell)
+
+    _press(shell, "escape")
+    assert "esc Back" not in screen(shell)
+
+
+def test_select_lit_replaces_the_selection_and_is_announced(
+    tmp_path: Path,
+) -> None:
+    shell = _space(_three(tmp_path), 1)
+    assert "ctrl a Select Lit" not in screen(shell)
+    _press(shell, "ctrl+a")
+    assert shell.stage.controller.state.selected_hashes == {_hash(1)}
+
+    _not_hardlinked(shell)
+
+    assert "ctrl a Select Lit" in screen(shell)
+    assert _lit(shell) == {_hash(2)}
+
+
+def test_select_lit_leaves_out_what_torrents_hides(tmp_path: Path) -> None:
+    shell = _space(
+        _of(_held(tmp_path, 1, 4), _held(tmp_path, 2, 2), _witness(tmp_path))
+    )
+    _not_hardlinked(shell)
+    shell.stage.controller.set_search("example-1")
+
+    assert _lit(shell) == {_hash(1)}
+
+    notice = shell.stage.notice
+    assert notice is not None and "1 torrent hidden" in notice.text
+
+
+def test_reset_turns_the_switches_off(tmp_path: Path) -> None:
+    shell = _space(_three(tmp_path))
+    _not_hardlinked(shell)
+
+    _press(shell, "ctrl+r")
+
+    assert "Filters 1" not in screen(shell)
+
+
+def test_a_lit_block_is_full_and_the_others_are_hollow(tmp_path: Path) -> None:
+    shell = _space(_three(tmp_path))
+    _not_hardlinked(shell)
+    frame = shell.draw(120, 36)
+
+    def top(number: int) -> str:
+        """The second cell of the first row of the block of one torrent."""
+        (block,) = [
+            b for b in _page(shell)._plan.blocks if _hash(number) in b.hashes
+        ]
+        return frame.text().split("\n")[block.tile.y][block.tile.x + 1]
+
+    assert top(2) == "⣿"
+    assert top(1) != "⣿" and top(1) != " "
+
+
+def test_the_small_ones_are_lit_as_far_as_what_they_weigh(
+    tmp_path: Path,
+) -> None:
+    small = [_held(tmp_path, n, 1, linked=n % 2 == 0) for n in range(10, 410)]
+    shell = _space(_of(_held(tmp_path, 1, 2000, linked=True), *small))
+
+    _not_hardlinked(shell)
+
+    frame = shell.draw(120, 36)
+    (rest,) = [b for b in _page(shell)._plan.blocks if b.rest]
+    half = len(rest.torrents) // 2
+    x, y, width, _ = rest.tile
+    row = frame.text().split("\n")[y]
+    assert f"{half} of {len(rest.torrents)}" in frame.text()
+    assert row[x + 1] == "⣿" and row[x + width - 2] != "⣿"
+
+
+@pytest.mark.parametrize(
+    ("days", "upload", "said"),
+    (
+        (100, 0, "nobody has asked for it for 100 days."),
+        (29, 0, "nobody is asking for it right now."),
+        (100, 9000, "Sending"),
+    ),
+)
+def test_a_torrent_long_unasked_says_for_how_long(
+    days: int, upload: int, said: str, tmp_path: Path
+) -> None:
+    asked = _held(tmp_path, 1, 8, last_activity=_ago(days), upspeed=upload)
+
+    shell = _space(_of(asked))
+
+    assert said in screen(shell)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 36), (140, 40), (260, 80)])
+def test_every_image_with_switches_keeps_its_shape(
+    size: tuple[int, int], tmp_path: Path
+) -> None:
+    shell = _space(_three(tmp_path))
+
+    for keys in (("f",), ("space",), ("down", "space"), ("enter",), ("tab",)):
+        _press(shell, *keys)
+        rows = shell.draw(*size).text().split("\n")
+
+        assert len(rows) == size[1]
+        assert max(len(row) for row in rows) <= size[0]
+    assert "Filters 2" in "\n".join(rows)
+
+
+@pytest.mark.parametrize("chosen", ((), ("ctrl+a",)))
+def test_no_key_is_written_over_another_with_a_switch_on(
+    chosen: tuple[str, ...], tmp_path: Path
+) -> None:
+    client = _of(
+        _held(tmp_path, 1, 8, folder="documentaries-archive"),
+        _witness(tmp_path),
+    )
+    shell = _space(client)
+    _press(shell, "f", "space", "enter", *chosen)
+
+    for width in range(80, 121):
+        foot = screen(shell, width, 24).split("\n")[-1]
+
+        assert re.search(r"\? Help {2,}i Stats", foot), (width, foot)
+        assert "ctrl a Select Lit" in foot, (width, foot)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 36)])
+def test_the_switches_hang_over_their_key_and_end_under_the_last(
+    size: tuple[int, int], tmp_path: Path
+) -> None:
+    shell = _space(_three(tmp_path))
+    _press(shell, "f")
+
+    rows = shell.draw(*size).text().split("\n")
+
+    # The edge, the title, a rule, two switches, the edge.
+    assert "Light Up" in rows[3]
+    assert "╭" in rows[2]
+    assert "Quiet for 90 Days" in rows[6]
+    assert "╰" in rows[7]
+
+
+def test_an_empty_library_has_nothing_to_light() -> None:
+    client = library_client(torrents=[])
+    shell = shell_on(client, scan=run_now)
+    _read(shell)
+
+    _press(shell, "4", "f", "ctrl+a")
+
+    assert shell.stage.window is None
+    assert "Filters" not in screen(shell)
+
+
+# -- files not found ----------------------------------------------------------
+
+_NOT_HERE = "files not found here"
+
+
+class _Finder(Window):
+    """Stands for "Find the Files": what it was opened on."""
+
+    width = 30
+
+    def __init__(self, stage: Stage, instance: str) -> None:
+        super().__init__(stage)
+        self.instance = instance
+
+    def body(self, frame: Frame, x: int, y: int, width: int) -> int:
+        return y + 1
+
+    def hints(self) -> tuple[()]:
+        return ()
+
+
+@pytest.fixture(autouse=True)
+def _finder(monkeypatch: pytest.MonkeyPatch) -> None:
+    stand_in = ModuleType("qbit_ops.tui.canvas.windows.find_files")
+    stand_in.__dict__["FindFilesWindow"] = _Finder
+    monkeypatch.setitem(sys.modules, stand_in.__name__, stand_in)
+
+
+def _row(shell: Shell, word: str) -> tuple[int, int]:
+    rows = screen(shell).split("\n")
+    (y,) = [number for number, row in enumerate(rows) if word in row]
+    return rows[y].index(word), y
+
+
+def _opened(shell: Shell) -> str:
+    window = shell.stage.window
+    assert isinstance(window, _Finder)
+    return window.instance
+
+
+@pytest.mark.parametrize("by", ("enter", "click"))
+def test_a_switch_with_no_file_found_asks_where_they_are(
+    by: str, tmp_path: Path
+) -> None:
+    shell = _space(_of(_elsewhere(tmp_path)))
+
+    _press(shell, "f", "space", "right")
+    said = screen(shell)
+    assert _NOT_HERE in said and "Find the Files" in said
+    assert "Turn On or Off" not in said
+    _press(shell, "f")
+    assert "Filters 1" not in screen(shell)
+
+    _press(shell, "f")
+    if by == "enter":
+        _press(shell, "enter")
+    else:
+        shell.press(*_row(shell, "Not Hardlinked"))
+
+    assert _opened(shell) == ""
+
+
+def test_a_setting_badly_written_greys_the_switch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("QBIT_PATH_MAP", f"/not-here:{tmp_path}")
+    shell = _space(_of(_held(tmp_path, 1, 8)))
+
+    _press(shell, "f")
+
+    assert _NOT_HERE in screen(shell)
+
+
+def test_a_read_cut_short_does_not_say_the_files_are_elsewhere(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        space_links,
+        "scan_hardlinks",
+        lambda libraries: HardlinkScan({}, complete=False),
+    )
+    shell = _space(_of(_held(tmp_path, 1, 8)))
+
+    _press(shell, "f")
+
+    assert _NOT_HERE not in screen(shell)
+
+
+def test_a_switch_is_not_left_on_over_files_no_longer_found(
+    tmp_path: Path,
+) -> None:
+    shell = _space(_three(tmp_path))
+    _not_hardlinked(shell)
+    assert "Filters 1" in screen(shell)
+
+    (tmp_path / "data").rename(tmp_path / "gone")
+    _press(shell, "1", "4")
+
+    assert "Filters 1" not in screen(shell)
+
+
+def _apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *elsewhere: str
+) -> _Together:
+    """Two instances, the files of those of `elsewhere` not found."""
+    monkeypatch.setenv("QBIT_INSTANCES", "home,attic")
+    clients = {}
+    for name in ("home", "attic"):
+        held = _held(tmp_path, 1, 3, folder=name)
+        if name in elsewhere:
+            held["save_path"] = "/not-here"
+            held["content_path"] = "/not-here/example-1.iso"
+        clients[name] = _of(held)
+    both = _Together(**clients)
+    both.shell.stage.scan = run_now
+    _mapped(both)
+    return both
+
+
+def test_the_instance_not_found_has_its_own_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _apart(tmp_path, monkeypatch, "attic")
+
+    _press(both.shell, "f")
+    rows = screen(both.shell).split("\n")
+    assert [row for row in rows if _NOT_HERE in row and "attic" in row]
+    assert not [row for row in rows if _NOT_HERE in row and "home" in row]
+    _press(both.shell, "space", "enter")
+    assert "Filters 1" in screen(both.shell)
+
+    _press(both.shell, "f", "down", "enter")
+
+    assert _opened(both.shell) == "attic"
+
+
+def test_with_no_instance_found_the_switch_is_greyed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _apart(tmp_path, monkeypatch, "home", "attic")
+
+    _press(both.shell, "f", "space", "f")
+    assert "Filters 1" not in screen(both.shell)
+
+    _press(both.shell, "f", "down", "down", "enter")
+
+    assert _opened(both.shell) == "attic"
 
 
 # -- the application ----------------------------------------------------------

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import replace
 from datetime import datetime
 from enum import Enum, IntEnum
@@ -17,7 +17,7 @@ from functools import partial
 from os.path import commonprefix
 from typing import NamedTuple
 
-from qbit_core.features.hardlinks import HardlinkScan
+from qbit_core.features.hardlinks import HardlinkScan, LinkState
 from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
 from qbit_core.features.space import (
     DiskFreeSpace,
@@ -34,7 +34,11 @@ from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import clipped, spelled, width_of
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
-from qbit_ops.tui.canvas.pages.space_links import UNREAD_LINKS, said_of
+from qbit_ops.tui.canvas.pages.space_links import (
+    UNREAD_LINKS,
+    link_key,
+    said_of,
+)
 from qbit_ops.tui.canvas.pages.torrents_data import (
     Mood,
     condition,
@@ -56,6 +60,10 @@ _PLAIN_WORD = 14
 _REST = "\0"
 #: The tag of what is not to be deleted, in any case.
 _KEEP = "keep"
+#: Days without activity: from these a torrent is quiet, and from these the
+#: frame says for how long.
+_QUIET_DAYS, _UNASKED_DAYS = 90, 30
+_SEEDING = ("uploading", "stalledUP", "forcedUP")
 
 
 # -- what a torrent is doing --------------------------------------------------
@@ -142,6 +150,20 @@ def _summed(values: Iterable[int | None]) -> tuple[int | None, int]:
 
 def _by_size(size: int | None) -> tuple[bool, int]:
     return size is None, -(size or 0)
+
+
+class Part(NamedTuple):
+    """Some of the torrents: how many, and what they weigh."""
+
+    count: int
+    size: int | None
+    unknown: int
+
+
+def part_of(torrents: Iterable[SpaceTorrent], names: Set[str]) -> Part:
+    """Of `torrents`, those in `names`."""
+    sizes = [torrent.size for torrent in torrents if torrent.hash in names]
+    return Part(len(sizes), *_summed(sizes))
 
 
 def _largest_first(
@@ -704,14 +726,57 @@ def library_of(
     )
 
 
+def _days_unasked(torrent: TorrentSnapshot, now: datetime) -> int | None:
+    last = torrent.last_activity_at
+    return None if last is None else (now - last).days
+
+
+def _quiet(torrent: TorrentSnapshot, now: datetime) -> bool:
+    """A download which gets nothing is not quiet: it waits."""
+    days = _days_unasked(torrent, now)
+    if days is None or days < _QUIET_DAYS:
+        return False
+    return torrent.state_group != "downloading" and torrent.state != "stalledDL"
+
+
+def lit_by(
+    library: Library,
+    links: HardlinkScan | None,
+    now: datetime,
+    *,
+    alone: bool,
+    quiet: bool,
+) -> frozenset[str]:
+    """The torrents answering every switch which is on. What is not known of
+    one never lights it."""
+    scanned = {} if links is None else links.torrents
+    lit = []
+    for name, torrent in library.torrents.items():
+        if name not in library.listed:
+            continue
+        if alone:
+            found = scanned.get(link_key(name))
+            if found is None or found.state is not LinkState.NOT_LINKED:
+                continue
+        if quiet and not _quiet(torrent, now):
+            continue
+        lit.append(name)
+    return frozenset(lit)
+
+
 def _why(
-    name: str, torrent: TorrentSnapshot, library: Library
+    name: str, torrent: TorrentSnapshot, library: Library, now: datetime
 ) -> tuple[Mood, str]:
     if name in library.silent:
         return Mood.ERROR, "Its trackers do not answer."
     if name in library.unregistered:
         return Mood.WARNING, "No tracker registers it any more."
     said = condition(torrent)
+    days = _days_unasked(torrent, now)
+    if said.mood is Mood.QUIET and torrent.state in _SEEDING:
+        if days is not None and days >= _UNASKED_DAYS:
+            said_of_days = f"nobody has asked for it for {counted(days)} days."
+            return said.mood, f"Seeding, and {said_of_days}"
     return said.mood, said.why
 
 
@@ -753,7 +818,7 @@ def card(
     if alone:
         name = brief = spelled(listed[0].name)
         mood, phrase = (
-            _why(named[0], torrents[0], library)
+            _why(named[0], torrents[0], library, now)
             if torrents
             else (Mood.QUIET, "")
         )
