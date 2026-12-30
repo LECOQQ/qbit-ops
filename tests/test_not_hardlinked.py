@@ -273,6 +273,27 @@ def test_a_link_gone_since_the_preview_is_asked_again(
     assert read_journal() == []
 
 
+def test_a_refused_send_records_nothing_of_a_torrent_gone_meanwhile(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+
+    def _elsewhere() -> None:
+        (tmp_path / "downloads/cross/paired.mkv").unlink()
+        client.torrents = [t for t in client.torrents if t["name"] != "paired"]
+
+    _change_before_the_send(monkeypatch, _elsewhere)
+
+    result = _delete(runner, "--category", "kept", answers="y\nn\n")
+
+    assert _questions(result) == 2
+    assert _sent(client) == []
+    assert read_journal() == []
+
+
 @pytest.mark.parametrize(
     ("answers", "names"),
     [("y\nn\n", []), ("y\ny\n", ["paired", "twin"])],

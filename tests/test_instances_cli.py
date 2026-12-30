@@ -16,6 +16,7 @@ from typer.main import get_command
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
+from qbit_core.features import link_filter
 from qbit_core.features.history import library_reading
 from qbit_core.features.undo import irreversible_reason
 from qbit_core.shared.execution import MutationOperation
@@ -1406,6 +1407,56 @@ def test_each_instance_is_read_with_its_own_path_map(
     assert [(one["instance"], one["name"]) for one in matched] == [
         ("box", "on-box")
     ]
+
+
+def test_a_link_made_before_the_send_stops_that_instance_alone(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    make_interactive(monkeypatch)
+    settings = _a_file_per_instance(servers, tmp_path, linked="")
+    user_file.write_text(_TWO + "".join(settings.values()))
+    # A second torrent stays in main's selection: something is left to ask
+    # about, which several instances do not do.
+    (tmp_path / "main/extra.mkv").write_bytes(b"x" * 1000)
+    servers.main.torrents.append(
+        make_torrent(
+            hash="c" * 40,
+            name="on-extra",
+            content_path="/srv/main/extra.mkv",
+            save_path="/srv/main",
+            size=1000,
+            completed=1000,
+            state="uploading",
+        )
+    )
+    real = link_filter.scan_hardlinks
+    reads: list[None] = []
+
+    def _scan(libraries: Any) -> Any:
+        reads.append(None)
+        # One read per instance for the preview, then main's before its send.
+        if len(reads) == 3:
+            os.link(tmp_path / "main/main.mkv", tmp_path / "late.mkv")
+        return real(libraries)
+
+    monkeypatch.setattr(link_filter, "scan_hardlinks", _scan)
+
+    result = runner.invoke(
+        app,
+        ["torrents", "delete", "--not-hardlinked", "--with-data"]
+        + ["--no-dry-run", "--instance", "all"],
+        input="y\n",
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert servers.main.deleted_hashes == []
+    assert servers.box.deleted_hashes == [([_SHARED[:-1] + "0"], True)]
+    # What would have gone is shown, in place of a second question.
+    assert "Left out, now hardlinked" in result.stdout
 
 
 @pytest.mark.parametrize(
