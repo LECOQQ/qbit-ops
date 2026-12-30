@@ -1824,6 +1824,46 @@ def test_the_detail_quotes_a_failing_tracker_past_the_third() -> None:
     assert "and 1 more" in said
 
 
+#: A tracker's status, and what it answered.
+_UP, _LATE, _SILENT = (2, ""), (1, ""), (4, "")
+_LATE_SAYS, _FAILS_SAYS = (1, "Not yet"), (4, "Gone")
+
+
+@pytest.mark.parametrize(
+    ("trackers", "shown"),
+    [
+        ((_UP, _UP, _LATE_SAYS, _FAILS_SAYS), "first ×fourth !third"),
+        ((_UP, _UP, _SILENT, _LATE_SAYS), "first !fourth ×third"),
+        ((_SILENT, _SILENT, _SILENT, _LATE_SAYS), "×first ×second ×third"),
+        ((_SILENT, _SILENT, _SILENT, _FAILS_SAYS), "×first ×second ×fourth"),
+    ],
+)
+def test_the_fourth_tracker_hides_no_worse_line(
+    trackers: tuple[tuple[int, str], ...], shown: str
+) -> None:
+    client = library_client(torrents=[torrent(1)])
+    client.trackers_by_hash = {
+        torrent(1)["hash"]: [
+            {
+                "url": f"https://{name}.example.org/announce",
+                "status": status,
+                "msg": msg,
+            }
+            for name, (status, msg) in zip(
+                ("first", "second", "third", "fourth"), trackers, strict=True
+            )
+        ]
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    shell.press_key("enter")
+
+    said = screen(shell, 120, 36)
+
+    lines = re.findall(r"([×!]?) ?\b(\w+)\.example\.org", said)
+    assert " ".join(sign + name for sign, name in lines) == shown
+
+
 def test_the_detail_opens_beside_the_list(client: FakeQbitClient) -> None:
     shell = _opened(client)
 
