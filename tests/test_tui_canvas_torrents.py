@@ -885,6 +885,40 @@ def test_a_filter_not_understood_is_said_and_hides_nothing() -> None:
     assert "! Not understood: size:10GiB" in screen(shell)
 
 
+@pytest.mark.parametrize(
+    "bounds", ["size:>10GiB size:<1GiB", "added:>7d added:<2d"]
+)
+def test_bounds_that_cross_are_said_in_place_of_nothing_matches(
+    bounds: str,
+) -> None:
+    shell, _ = _sorted_out()
+
+    _type(shell, f"/{bounds}")
+
+    assert _listed(shell) == []
+    assert f"Impossible range: {bounds}" in screen(shell)
+    assert "Nothing matches" not in screen(shell)
+    shell.press_key("escape")
+    assert len(_listed(shell)) == 3
+    assert "Impossible" not in screen(shell)
+
+
+def test_the_filters_say_bounds_that_cross_as_they_are_typed() -> None:
+    shell, _ = _sorted_out()
+    for key in ("f", "tab", "tab"):
+        shell.press_key(key)
+
+    _type(shell, "10GiB")
+    assert "Impossible" not in screen(shell)
+    shell.press_key("right")
+    _type(shell, "1GiB")
+
+    assert "! Impossible range: size:>10GiB size:<1GiB" in screen(shell)
+    for _ in "1GiB":
+        shell.press_key("backspace")
+    assert "Impossible" not in screen(shell)
+
+
 def test_a_tracker_filter_keeps_nothing_until_the_trackers_are_read() -> None:
     shell, _ = _sorted_out()
 
