@@ -1764,6 +1764,32 @@ def test_a_day_one_instance_has_no_record_of_is_not_a_zero_day() -> None:
     assert "Days Known 1 of 365" in yesterday
 
 
+@pytest.mark.parametrize(
+    ("home", "silent", "best"),
+    [
+        # Yesterday, the best day, has no record of attic.
+        ((4, 16), False, "≥ 16.0 GiB"),
+        # Today, the best day, has both: the gap of another day is not its.
+        ((16, 4), False, "18.0 GiB"),
+        # A silent instance is left out of everything, and is not said here.
+        ((4, 16), True, "16.0 GiB"),
+    ],
+)
+def test_the_best_day_is_short_of_an_instance_without_a_record_of_it(
+    home: tuple[int, int], silent: bool, best: str
+) -> None:
+    both = _Together()
+    _recorded(both, "home", _sent(*home))
+    _recorded(both, "attic", _sent(2))
+    both.press("5")
+
+    if silent:
+        _lose(both, "attic")
+    said = both.press()
+
+    assert re.search(rf"Best Day {re.escape(best)},", said)
+
+
 def test_an_instance_whose_history_cannot_be_read_is_named() -> None:
     both = _Together()
     _recorded(both, "home", _sent(4))
