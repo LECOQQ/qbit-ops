@@ -2253,3 +2253,78 @@ def test_a_wave_starts_over_after_readings_it_did_not_take() -> None:
     shell.press_key("3")
 
     assert "Peak" not in screen(shell)
+
+
+# -- the names ----------------------------------------------------------------
+
+_LONG_HOSTS = ("tracker.linuxiso.example", "audio.commons.example")
+_SHORT_HOSTS = ("linux.example", "audio.example")
+
+
+def _named(first: str, second: str) -> Shell:
+    """Two trackers under these names, the second refusing two torrents."""
+    library = (
+        (f"https://{first}/announce", _WORKING),
+        (f"https://{second}/announce", _REFUSED),
+        (f"https://{second}/announce", _REFUSED),
+    )
+    return shell_with(client_of(library))
+
+
+@pytest.mark.parametrize(("width", "height"), [(80, 24), *SIZES])
+def test_a_long_tracker_name_takes_the_room_the_state_leaves(
+    width: int, height: int
+) -> None:
+    long, short = _named(*_LONG_HOSTS), _named(*_SHORT_HOSTS)
+    title = screen(long, width, height).splitlines()[4]
+    before = screen(short, width, height).splitlines()[4]
+    start = before.index("Torrents")
+    # The counts end where their title does, and are at most three cells.
+    counts = start + len("Torrents") - 3
+
+    assert title[start:] == before[start:]
+    for name, other in zip(_LONG_HOSTS, _SHORT_HOSTS, strict=True):
+        row = _row(long, name, width, height)
+        assert row[counts:] == _row(short, other, width, height)[counts:]
+    assert re.search(r"Working  +1 ", _row(long, _LONG_HOSTS[0], width, height))
+    row = _row(long, _LONG_HOSTS[1], width, height)
+    assert re.search(r"2 unregistered  +2 ", row)
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "state"),
+    [(80, 24, 28), (120, 36, 25), (160, 45, 37), (260, 80, 67)],
+)
+def test_short_tracker_names_leave_the_state_where_it_was(
+    width: int, height: int, state: int
+) -> None:
+    lines = screen(_named(*_SHORT_HOSTS), width, height).splitlines()
+
+    assert lines[4].index("State") == state
+
+
+@pytest.mark.parametrize(("width", "height"), [(120, 36), (160, 45)])
+@pytest.mark.parametrize(
+    ("answer", "torrents", "said"),
+    [
+        (_WORKING, 1, "Working  +1 "),
+        (_REFUSED, 2, "2 unregistered  +2 "),
+        (_REFUSED, 500, "500 unregistered  +500 "),
+    ],
+)
+def test_a_name_longer_than_the_room_leaves_state_and_counts_whole(
+    width: int,
+    height: int,
+    answer: dict[str, Any],
+    torrents: int,
+    said: str,
+) -> None:
+    host = f"{'very-long-tracker-name-' * 3}.example"
+    url = f"https://{host}/announce"
+    shell = shell_with(client_of(((url, answer),) * torrents))
+
+    lines = screen(shell, width, height).splitlines()
+
+    assert re.search(r"Name +State ↓ +Torrents", lines[4])
+    row = next(line for line in lines if "very-long" in line)
+    assert re.search(f"…  .*{said}", row)

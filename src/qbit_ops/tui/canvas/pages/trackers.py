@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from itertools import chain
@@ -69,6 +69,19 @@ from qbit_ops.tui.state import ConnectionState, TuiController
 _QUIET_RATE = 1024**2
 #: Columns the legend takes on the left of the marks.
 _LEGEND = 28
+#: The cells of the State title, its sorting arrow included.
+_STATE_TITLE = len("State ↓")
+
+
+def _lent_to_names(trackers: Sequence[Tracker], name: int, state: int) -> int:
+    """The cells names of `name` cells can take from a State column of `state`
+    cells: what the longest name lacks, as far as State leaves them free."""
+    lacks = max(width_of(one.name) for one in trackers) - name
+    said = max(
+        width_of(one.said) + (2 if one.condition.sign else 0)
+        for one in trackers
+    )
+    return max(0, min(lacks, state - max(said, _STATE_TITLE)))
 
 
 #: How many torrents of each kind, and their grid.
@@ -118,6 +131,19 @@ class _Columns:
             buffer_end=width - 10,
             ratio_end=width - 2,
         )
+
+    def lending_to_names(self, trackers: Sequence[Tracker]) -> _Columns:
+        """State starts further right while a name lacks cells it leaves
+        free. No other column moves."""
+        counts = max(
+            width_of(counted(one.figures.torrent_count)) for one in trackers
+        )
+        # What is said stops two cells short of the counts, and the State
+        # title one cell short of the Torrents one, sorting arrows included.
+        room = self.torrents_end - counts - 2 - self.state
+        titled = self.torrents_end - len("↓ Torrents") - 1 - _STATE_TITLE
+        lent = _lent_to_names(trackers, self.state - 5, room)
+        return replace(self, state=self.state + min(lent, titled - self.state))
 
 
 class _Scale:
@@ -397,7 +423,8 @@ class TrackersPage(Page):
             return []
         if self._small:
             return self._draw_small(frame)
-        columns, listing = _Columns.of(frame.width), self._listing
+        columns = _Columns.of(frame.width).lending_to_names(self._all)
+        listing = self._listing
         rows = max(1, min(len(self._all), frame.height - 27))
         step = 2 if 2 * len(self._all) <= frame.height - 32 else 1
         listing.fit(rows)
@@ -446,6 +473,11 @@ class TrackersPage(Page):
 
     def _draw_small(self, frame: Frame) -> list[Zone]:
         columns, listing = narrow.tracker_columns(frame.width), self._listing
+        start, end = columns.spans["state"]
+        lent = _lent_to_names(self._all, columns.name, end - start)
+        columns = narrow.TrackerColumns(
+            columns.name + lent, {**columns.spans, "state": (start + lent, end)}
+        )
         rows = narrow.tracker_rows(frame.height, len(self._all))
         listing.fit(rows)
         zones = self._draw_top(frame)
