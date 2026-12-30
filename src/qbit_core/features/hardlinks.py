@@ -2,11 +2,13 @@
 
 Read from the file system with `lstat` and folder listings alone: no file is
 opened, nothing is written and no symbolic link is followed. What cannot be
-proven is unknown. No result, message or `repr` holds a path.
+proven is unknown. No message or `repr` holds a path, and a result holds only
+the folders it was asked about.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat
@@ -97,12 +99,16 @@ class LinkLibrary:
     instance: str
     torrents: Iterable[Any] = field(repr=False)
     path_map: PathMap = PathMap()
+    # Folders, as qBittorrent names them, whose free space the caller knows.
+    folders: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
 class TorrentLinks:
     state: LinkState
     unknown_because: UnknownLinks | None = None
+    # The device all its files are on, when they were all read and are on one.
+    disk: int | None = None
 
 
 @dataclass(frozen=True)
@@ -131,11 +137,15 @@ class _Read:
 class HardlinkScan:
     """What one `scan_hardlinks` found, of every torrent it was given.
 
-    `complete` says that the time limit cut nothing short.
+    `complete` says that the time limit cut no torrent short. `disks` gives
+    the device of each instance's folder asked about which could be read.
     """
 
     torrents: Mapping[TorrentKey, TorrentLinks]
     complete: bool = True
+    disks: Mapping[tuple[str, str], int] = field(
+        default_factory=dict, repr=False
+    )
     _reads: Mapping[TorrentKey, _Read] = field(default_factory=dict, repr=False)
     _devices: frozenset[int] = field(default=frozenset(), repr=False)
 
@@ -290,6 +300,42 @@ def _mapped(segments: _Segments, path_map: PathMap) -> _Place | None:
     return _Place(os.path.join(base, *parts), base, parts)
 
 
+def _folder_place(folder: str, path_map: PathMap) -> _Place | None:
+    """Where the folder `folder` is looked for: where the map has it, else as
+    reported. Nothing in a folder proves it is the one, unlike the files of a
+    torrent, so the word of the map comes first."""
+    segments = _server_segments(folder)
+    if segments is None:
+        return None
+    if (mapped := _mapped(segments, path_map)) is not None:
+        return mapped
+    return _Place(os.path.normpath(folder)) if os.path.isabs(folder) else None
+
+
+def _through_link(place: _Place) -> bool:
+    """Whether a folder between the map's and `place` is a symbolic link."""
+    folder = place.base
+    for part in place.parts[:-1]:
+        assert folder is not None
+        folder = os.path.join(folder, part)
+        if stat.S_ISLNK(os.lstat(folder).st_mode):
+            return True
+    return False
+
+
+def _device(place: _Place) -> int | None:
+    """The device of the folder at `place`, `None` when it cannot be told."""
+    try:
+        if _through_link(place):
+            return None
+        # The folder of the map itself is followed, as for what is under it.
+        mapped_folder = place.base is not None and not place.parts
+        found = (os.stat if mapped_folder else os.lstat)(place.path)
+    except (OSError, ValueError):
+        return None
+    return found.st_dev if stat.S_ISDIR(found.st_mode) else None
+
+
 def _compared(path: str) -> str:
     """Leaning towards "same": two names that differ by case are taken for
     one, which only makes more unknown. Parts are separated by NUL, which no
@@ -309,6 +355,8 @@ class _Torrent:
     size: Any
     # No root folder: its content path is the whole download folder.
     rootless: bool
+    # Being moved: where its files are read is not where they will be.
+    moving: bool
 
 
 def _torrent(instance: str, path_map: PathMap, item: Any) -> _Torrent:
@@ -348,6 +396,7 @@ def _torrent(instance: str, path_map: PathMap, item: Any) -> _Torrent:
         on_disk=on_disk or 0,
         size=get_optional_field(item, "size"),
         rootless=segments is not None and segments in folders,
+        moving=state == "moving",
     )
 
 
@@ -394,12 +443,8 @@ class _Walk:
         single = False
         try:
             self.check_time()
-            folder = place.base
-            for part in place.parts[:-1]:
-                assert folder is not None
-                folder = os.path.join(folder, part)
-                if stat.S_ISLNK(os.lstat(folder).st_mode):
-                    return False, (), UnknownLinks.SYMLINK
+            if _through_link(place):
+                return False, (), UnknownLinks.SYMLINK
             waiting = [place.path]
             while waiting:
                 path = waiting.pop()
@@ -578,8 +623,46 @@ def _two_contents(
     }
 
 
+def _read_disks(
+    folders: list[tuple[tuple[str, str], _Place]],
+    walk: _Walk,
+    disks: dict[tuple[str, str], int],
+) -> None:
+    with contextlib.suppress(TimeoutError):
+        for key, place in folders:
+            walk.check_time()
+            if (device := _device(place)) is not None:
+                disks[key] = device
+
+
+def _one_disk(
+    torrents: list[_Torrent], reads: list[_Read]
+) -> dict[TorrentKey, int]:
+    """The device of each torrent whose files were all read and are on one.
+    All is at least the bytes on disk, of a torrent which has some and is not
+    being moved."""
+    # Once per folder read: the torrents of one share its files.
+    folders = {read.root: read for read in reads if read.files}
+    found: dict[int, tuple[int, int]] = {}
+    for root, read in folders.items():
+        devices = {file.inode[0] for file in read.files}
+        if len(devices) == 1:
+            found[root] = devices.pop(), sum(file.size for file in read.files)
+    on_disk = {t.key: t.on_disk for t in torrents if not t.moving}
+    disks: dict[TorrentKey, int] = {}
+    for read in reads:
+        if read.files and read.root in found:
+            device, held = found[read.root]
+            if 0 < on_disk.get(read.key, 0) <= held:
+                disks[read.key] = device
+    return disks
+
+
 def _judge(
-    reads: list[_Read], complete: bool, mixed: set[TorrentKey]
+    reads: list[_Read],
+    complete: bool,
+    mixed: set[TorrentKey],
+    disks: Mapping[TorrentKey, int],
 ) -> tuple[dict[TorrentKey, TorrentLinks], frozenset[int]]:
     seen: dict[tuple[int, int], set[int]] = {}
     devices: set[int] = set()
@@ -619,7 +702,7 @@ def _judge(
                 state = (
                     LinkState.LINKED if linked == len(big) else LinkState.PARTLY
                 )
-        verdicts[read.key] = TorrentLinks(state, because)
+        verdicts[read.key] = TorrentLinks(state, because, disks.get(read.key))
     return verdicts, frozenset(devices)
 
 
@@ -629,18 +712,33 @@ def scan_hardlinks(
     time_limit: float = SCAN_TIME_LIMIT_SECONDS,
 ) -> HardlinkScan:
     """Read the files of every torrent of `libraries` and say, of each, which
-    of its big files have a link outside all of them.
+    of its big files have a link outside all of them, and the disk they are
+    on. Then the disk of each folder of `libraries`.
 
     Blocks for `time_limit` seconds at most: call it off the thread which
     draws. What the limit cuts short is unknown.
     """
+    libraries = list(libraries)
     torrents = [
         _torrent(library.instance, library.path_map, item)
         for library in libraries
         for item in library.torrents
     ]
+    folders = [
+        ((library.instance, folder), place)
+        for library in libraries
+        for folder in library.folders
+        if (place := _folder_place(folder, library.path_map)) is not None
+    ]
     reads: list[_Read] = []
-    walk = _within(time_limit, lambda walk: _read_all(torrents, walk, reads))
+    disks: dict[tuple[str, str], int] = {}
+
+    def look(walk: _Walk) -> None:
+        _read_all(torrents, walk, reads)
+        # Last: a folder which does not answer costs no torrent its links.
+        _read_disks(folders, walk, disks)
+
+    walk = _within(time_limit, look)
     done = list(reads)
 
     missing = {torrent.key for torrent in torrents}
@@ -649,10 +747,16 @@ def scan_hardlinks(
     complete = not walk.cut and not any(
         read.because is UnknownLinks.TIME_LIMIT for read in done
     )
-    verdicts, devices = _judge(done, complete, _two_contents(torrents, done))
+    verdicts, devices = _judge(
+        done,
+        complete,
+        _two_contents(torrents, done),
+        _one_disk(torrents, done),
+    )
     return HardlinkScan(
         torrents=verdicts,
         complete=complete,
+        disks=dict(disks),
         _reads={read.key: read for read in done},
         _devices=devices,
     )

@@ -276,6 +276,147 @@ def test_a_file_system_without_inode_numbers_proves_nothing(
     assert _why(scan, "film") is UnknownLinks.NO_LINK_COUNTS
 
 
+def _disks(scan: HardlinkScan) -> dict[str, int | None]:
+    return {key[1]: links.disk for key, links in scan.torrents.items()}
+
+
+def test_the_disk_of_a_torrent_read_is_told_even_when_its_links_are_not(
+    tmp_path: Path,
+) -> None:
+    film = _write(tmp_path / "downloads/film.mkv")
+    half = _write(tmp_path / "downloads/half.mkv")
+
+    scan = _scan(
+        _torrent("film", film),
+        _torrent("half", half, 2 * MOVIE, completed=MOVIE, progress=0.5),
+    )
+
+    assert set(_states(scan).values()) == {LinkState.UNKNOWN}
+    disk = os.stat(tmp_path).st_dev
+    assert _disks(scan) == {"film": disk, "half": disk}
+
+
+def test_each_torrent_tells_its_disk_and_one_on_two_disks_tells_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _write(tmp_path / "downloads/home.mkv")
+    away = _write(tmp_path / "share/away.mkv")
+    pack = tmp_path / "downloads/pack"
+    _write(pack / "a.mkv")
+    _write(pack / "far/b.mkv")
+    _answer(monkeypatch, {"st_dev": 7}, tmp_path / "share")
+    _answer(monkeypatch, {"st_dev": 7}, pack / "far")
+
+    scan = _scan(
+        _torrent("home", home),
+        _torrent("away", away),
+        _torrent("pack", pack, 2 * MOVIE),
+    )
+
+    assert _disks(scan) == {
+        "home": os.stat(tmp_path).st_dev,
+        "away": 7,
+        "pack": None,
+    }
+
+
+def test_a_torrent_with_a_part_not_read_tells_no_disk(tmp_path: Path) -> None:
+    linked = tmp_path / "downloads/linked"
+    _write(linked / "a.mkv")
+    (linked / "b.mkv").symlink_to(linked / "a.mkv")
+    for name in ("short", "moving", "empty"):
+        _write(tmp_path / "downloads" / name / "a.mkv")
+    short = tmp_path / "downloads/short"
+    moving = tmp_path / "downloads/moving"
+    empty = tmp_path / "downloads/empty"
+
+    scan = _scan(
+        _torrent("linked", linked),
+        # Fewer bytes there than qBittorrent has on disk.
+        _torrent("short", short, 3 * MOVIE, completed=2 * MOVIE, progress=0.5),
+        _torrent("moving", moving, state="moving"),
+        # Nothing on disk says that what is found there is its own.
+        _torrent("empty", empty, completed=0, progress=0),
+        _torrent("gone", tmp_path / "downloads/gone.mkv"),
+    )
+
+    assert set(_disks(scan).values()) == {None}
+
+
+def test_a_folder_tells_its_disk_where_the_path_map_has_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("qb/tv", "media/tv", "downloads"):
+        (tmp_path / name).mkdir(parents=True)
+    _answer(monkeypatch, {"st_dev": 7}, tmp_path / "media")
+    there = str(tmp_path / "qb")
+    folders = (there, f"{there}/tv", str(tmp_path / "downloads"))
+    library = LinkLibrary(
+        "main",
+        [],
+        parse_path_map(f"{there}={tmp_path / 'media'}", "V"),
+        folders,
+    )
+
+    scan = scan_hardlinks([library])
+
+    disk = os.stat(tmp_path).st_dev
+    # What the map covers is there, though something has qBittorrent's path.
+    assert scan.disks == {
+        ("main", there): disk,
+        ("main", f"{there}/tv"): 7,
+        ("main", str(tmp_path / "downloads")): disk,
+    }
+    assert str(tmp_path) not in repr((library, scan))
+
+
+def test_a_folder_which_cannot_be_read_tells_no_disk(tmp_path: Path) -> None:
+    (tmp_path / "media/real").mkdir(parents=True)
+    _write(tmp_path / "media/file")
+    (tmp_path / "media/link").symlink_to(tmp_path / "media/real")
+    (tmp_path / "linked").symlink_to(tmp_path / "media/real")
+    path_map = parse_path_map(f"/qb={tmp_path / 'media'}", "V")
+    folders = (
+        "/qb/gone",
+        "/qb/file",
+        "/qb/link",
+        "/qb/link/below",
+        str(tmp_path / "linked"),
+        "relative",
+        "/",
+        "",
+    )
+
+    scan = scan_hardlinks([LinkLibrary("main", [], path_map, folders)])
+
+    assert scan.disks == {}
+
+
+def test_a_folder_which_does_not_answer_costs_no_torrent_its_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proof = _proof(tmp_path)
+    hung = tmp_path / "hung"
+    hung.mkdir()
+    real = os.lstat
+
+    def lstat(path: Any, **options: Any) -> Any:
+        if str(path) == str(hung):
+            time.sleep(1)
+        return real(path, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    library = LinkLibrary("main", [proof], folders=(str(hung),))
+    began = time.monotonic()
+
+    scan = scan_hardlinks([library], time_limit=0.2)
+
+    assert time.monotonic() - began < 0.9
+    assert scan.complete
+    assert _states(scan) == {"proof": LinkState.LINKED}
+    assert scan.disks == {}
+
+
 def test_a_path_not_there_is_unknown(tmp_path: Path) -> None:
     scan = _scan(_torrent("gone", tmp_path / "gone.mkv"))
 
