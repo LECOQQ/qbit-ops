@@ -20,6 +20,10 @@ exclude_docs = """
 
 nav = [
   { "Home" = "index.md" },
+  { "Start" = [
+    { "Install" = "INSTALL.md" },
+  ] },
+  # The page "The TUI" goes here, between Start and Recipes.
   { "Recipes" = [
     { "Change your passkey" = "recipes/change-passkey.md" },
     { "Follow a tracker that moved" = "recipes/tracker-moved.md" },
@@ -32,16 +36,21 @@ nav = [
     { "Launchers" = "recipes/launchers.md" },
     { "Connect an agent" = "recipes/connect-an-agent.md" },
   ] },
-  { "Reference" = [
-    { "Install" = "INSTALL.md" },
-    { "Commands" = "COMMANDS.md" },
-    { "Errors and exit codes" = "ERRORS_AND_EXIT_CODES.md" },
-    { "qBittorrent compatibility" = "COMPATIBILITY.md" },
+  { "Commands" = [
+    { "Overview" = "COMMANDS.md" },
+    { "Selecting torrents" = "reference/selecting-torrents.md" },
+  ] },
+  { "More" = [
     { "MCP server" = "MCP.md" },
+    { "Errors and exit codes" = "ERRORS_AND_EXIT_CODES.md" },
+    { "Tested qBittorrent versions" = "COMPATIBILITY.md" },
   ] },
   # Shown on the French pages only (overrides/partials/nav.html).
   { "Français" = [
     { "Accueil" = "fr/index.md" },
+    { "Démarrer, en anglais" = [
+      { "Install" = "INSTALL.md" },
+    ] },
     { "Recettes" = [
       { "Changer sa passkey" = "fr/recettes/changer-sa-passkey.md" },
       { "Suivre un tracker qui a déménagé" = "fr/recettes/tracker-demenage.md" },
@@ -54,12 +63,14 @@ nav = [
       { "Lanceurs" = "fr/recettes/lanceurs.md" },
       { "Brancher un agent" = "fr/recettes/brancher-un-agent.md" },
     ] },
-    { "Référence, en anglais" = [
-      { "Install" = "INSTALL.md" },
-      { "Commands" = "COMMANDS.md" },
-      { "Errors and exit codes" = "ERRORS_AND_EXIT_CODES.md" },
-      { "qBittorrent compatibility" = "COMPATIBILITY.md" },
+    { "Commandes, en anglais" = [
+      { "Overview" = "COMMANDS.md" },
+      { "Selecting torrents" = "reference/selecting-torrents.md" },
+    ] },
+    { "Plus, en anglais" = [
       { "MCP server" = "MCP.md" },
+      { "Errors and exit codes" = "ERRORS_AND_EXIT_CODES.md" },
+      { "Tested qBittorrent versions" = "COMPATIBILITY.md" },
     ] },
   ] },
 ]
