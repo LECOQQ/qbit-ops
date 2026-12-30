@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from enum import IntEnum
 from typing import ClassVar, Protocol
 
+from qbit_core.config import HOST_VARIABLE
 from qbit_core.features.category_moves import (
     CategoryMoves,
     describe_category_moves,
@@ -388,6 +389,12 @@ def _standing(notes: Sequence[Ranked]) -> set[int]:
         for at, note in enumerate(notes)
         if note.rank is Rank.STANDS and not note.on
     }
+
+
+def note_rows(notes: Sequence[Ranked], usual: int) -> int:
+    """The rows each of `notes` may take: more where one names what to check
+    of a refusal, the address last."""
+    return 8 if any(HOST_VARIABLE in note.text for note in notes) else usual
 
 
 def by_rank(

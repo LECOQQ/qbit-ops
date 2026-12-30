@@ -27,6 +27,7 @@ from qbit_ops.tui.canvas.windows.change import (
     change_of,
     done,
     left_out,
+    note_rows,
     ranked,
     shares,
     troubles,
@@ -192,7 +193,7 @@ class ConfirmWindow(Window):
         lines = by_rank(
             notes,
             width - 10,
-            4,
+            note_rows(notes, 4),
             room,
             frame.palette.soft,
             told=bool(self.change.report),

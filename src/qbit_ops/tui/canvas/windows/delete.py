@@ -50,6 +50,7 @@ from qbit_ops.tui.canvas.windows.change import (
     missed,
     named,
     not_recorded,
+    note_rows,
     stepped,
     troubles,
 )
@@ -867,7 +868,8 @@ class DeleteWindow(Window):
             )
         # The blank line, the way out and the footer follow.
         room = kept if short else top + frame.height - 8 - y
-        lines = by_rank(notes, width - 10, 4, room, ink_of_rest, told=told)
+        most = note_rows(notes, 4)
+        lines = by_rank(notes, width - 10, most, room, ink_of_rest, told=told)
         for line, ink in lines:
             frame.write(x + 5, y, line, ink)
             y += 1
