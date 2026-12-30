@@ -6,27 +6,35 @@ import os
 import sys
 import threading
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
+from textual import events
 from textual.pilot import Pilot
 
+from qbit_core.errors import InvalidInputError, QbitConnectionError
+from qbit_ops import connecting
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, load_qbit_config
 from qbit_ops.connecting import Current, current_connection
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.window import wrapped
 from qbit_ops.tui.canvas.windows.connection import ConnectWindow
+from qbit_ops.tui.formatting import visible
 from tests.canvas_library import HOST, library_client, screen
+from tests.test_qbit_client import _FakeQbit
 from tests.test_tui_canvas_instances import (
     SIZE,
+    _sheet,
     _type,
     _until,
     _welcome,
+    server,
     target,
 )
 
 pytestmark = pytest.mark.tui
 
-__all__ = ["target"]
+__all__ = ["server", "target"]
 
 _FILE = "qbit.env"
 _LINES = (
@@ -299,3 +307,58 @@ async def test_an_edit_hides_what_a_saved_address_holds_to_sign_in(
             shown = screen(app.shell, *size)
             assert "file.invalid" in shown
             assert "UNMISTAKABLE" not in shown
+
+
+async def test_the_first_connection_names_the_host_without_its_credentials(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    address = f"http://admin:UNMISTAKABLE-address@127.0.0.1:{server.port}"
+    app = CanvasApp(first_run=True, refresh_interval=60.0)
+
+    async with app.run_test(size=SIZE) as pilot:
+        app.canvas.post_message(events.Paste(address))
+        await pilot.press("down", "down", "down")
+        app.canvas.post_message(events.Paste("UNMISTAKABLE-typed"))
+        await pilot.press("enter")
+        await _until(pilot, lambda: "Connected to " in screen(app.shell, *SIZE))
+        shown = screen(app.shell, *SIZE)
+
+        assert "UNMISTAKABLE" not in shown
+        assert f"to 127.0.0.1:{server.port}" in shown
+
+
+# A title change, a bell and a colour: none may reach the terminal.
+_REPLY = "ERR\x1b]0;t\x07\x1b[31m"
+
+
+@pytest.mark.parametrize(
+    ("asked", "error"),
+    [
+        ("check_instance_save", InvalidInputError(_REPLY)),
+        ("create_qbit_client", QbitConnectionError(_REPLY)),
+    ],
+    ids=["nothing sent", "failed try"],
+)
+def test_the_connection_window_paints_an_error_as_written(
+    target: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    error: Exception,
+) -> None:
+    def raising(*args: object, **kwargs: object) -> NoReturn:
+        raise error
+
+    monkeypatch.setattr(connecting, asked, raising)
+    shell, _ = _sheet()
+    _type(shell, "http://file.invalid:8080")
+    shell.press_key("down")
+    _type(shell, "nas")
+    for key in ("down", "down", "down"):
+        shell.press_key(key)
+    _type(shell, "UNMISTAKABLE-typed")
+
+    shell.press_key("enter")
+
+    assert visible(_REPLY) in screen(shell)
+    assert "\x1b" not in screen(shell) and "\x07" not in screen(shell)
