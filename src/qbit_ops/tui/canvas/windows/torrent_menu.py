@@ -134,9 +134,10 @@ class ConfirmWindow(Window):
         return super().pace()
 
     def lines(self) -> Sequence[tuple[str, Colour]]:
-        """What would change, what would not, and what stands in the way."""
+        """What stands in the way and what came of a send, then what would
+        change and what would not."""
         palette, change = self.stage.palette, self.change
-        said: list[tuple[str, Colour]] = []
+        said = troubles(change, palette, self.width - 10)
         shown = change.shown
         for start, torrents, plans, lost in shares(self.target, shown):
             if lost:
@@ -166,7 +167,7 @@ class ConfirmWindow(Window):
             said.append((hidden, palette.warning))
         if change.sending:
             said.append(("Sending…", palette.soft))
-        return [*said, *troubles(change, palette, self.width - 10)]
+        return said
 
     def body(self, frame: Frame, x: int, y: int, width: int) -> int:
         self.change.drawn()

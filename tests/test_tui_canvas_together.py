@@ -1093,6 +1093,40 @@ def _colour(both: _Together, said: str) -> object:
     return _ink(both.shell, said)[0]
 
 
+@pytest.mark.parametrize("size", [(80, 24), (144, 44)])
+def test_a_pause_sent_in_part_says_what_went_before_the_preview(
+    size: tuple[int, int],
+) -> None:
+    both = _Together(
+        **{
+            f"box-{number}": library_client(
+                torrents=[torrent(1, state="stalledUP")]
+            )
+            for number in range(10)
+        }
+    )
+    for client in both.clients.values():
+        pause = client.torrents_pause
+
+        def pause_and_stop(hashes: str | list[str], pause=pause) -> None:
+            pause(hashes)
+            _stopped_by_now(both)
+
+        client.torrents_pause = pause_and_stop  # type: ignore[method-assign]
+    both.clients["box-3"].torrents_pause = _refuse  # type: ignore[method-assign]
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+    _asked_to_pause(both)
+    _confirmed(both)
+    _read_through(both)
+
+    said = both.shell.draw(*size).text()
+
+    assert "On box-3: Failed" in said
+    assert said.count(": Paused") == 9
+    preview = said.find(": Nothing to pause.")
+    assert preview == -1 or said.rindex(": Paused") < preview
+
+
 def test_a_pause_one_instance_refuses_is_not_sent_again_to_the_other() -> None:
     both = _Together()
     tried: list[object] = []
