@@ -120,7 +120,7 @@ last.
 
 `--sort freed` adds a `Frees` column: what `torrents delete --with-data` would
 free for each torrent alone. Hardlinks are not detected. See
-[Deleting torrents](../COMMANDS.md#-deleting-torrents).
+[Deleting and space](deleting-and-space.md).
 
 `--sort` works with the table only. With `--format json`, `jsonl`, `csv` or
 `lines`, sort on your side.
