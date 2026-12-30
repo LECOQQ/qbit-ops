@@ -1710,13 +1710,55 @@ def _panel_text(shell: Shell, start: str, size: tuple[int, int]) -> str:
     return "".join(row[column : column + room].rstrip() for row in rows)
 
 
-@pytest.mark.parametrize("size", _DETAIL_SIZES)
-def test_the_detail_writes_a_long_name_in_full(size: tuple[int, int]) -> None:
-    name = ".".join(f"Part{number:02d}" for number in range(34)) + ".iso"
+@pytest.mark.parametrize(("size", "parts"), [((120, 36), 34), ((80, 24), 9)])
+def test_the_detail_writes_a_long_name_in_full(
+    size: tuple[int, int], parts: int
+) -> None:
+    name = ".".join(f"Part{number:02d}" for number in range(parts)) + ".iso"
 
     shell = _detail_of(name=name)
 
     assert name in _panel_text(shell, name[:12], size)
+
+
+_REFUSAL = "Torrent not registered with this tracker."
+
+
+@pytest.mark.parametrize(
+    ("length", "msg", "lost", "whole"),
+    [
+        (13, "", set(), True),
+        (13, _REFUSAL, {"Hash"}, True),
+        (40, "", set(), True),
+        (40, _REFUSAL, {"Limits", "Hash"}, True),
+        (60, "", set(), True),
+        (60, _REFUSAL, {"Limits", "Hash"}, True),
+        (90, "", set(), False),
+        (90, _REFUSAL, {"Limits", "Hash"}, True),
+    ],
+)
+def test_the_short_detail_keeps_the_folder_and_the_tags(
+    length: int, msg: str, lost: set[str], whole: bool
+) -> None:
+    numbered = ".".join(f"Part{number:02d}" for number in range(13))
+    name = numbered[: length - 4] + ".iso"
+    shell = _detail_of(msg, name=name)
+
+    drawn = screen(shell, 80, 24).split("\n")
+
+    card = "\n".join(row[37:] for row in drawn)
+    labels = "Ratio Uploaded Wasted Seeds Added Tracker Category Tags Folder"
+    wanted = [*labels.split(), "Limits", "Hash"]
+    assert {word for word in wanted if word not in card} == lost
+    assert ("“Torrent not" in card) == bool(msg)
+    assert (name in _panel_text(shell, name[:7], (80, 24))) == whole
+
+
+def test_a_taller_short_detail_keeps_the_limits_beside_the_answer() -> None:
+    drawn = screen(_detail_of(_REFUSAL), 80, 30)
+
+    assert "“Torrent not" in drawn
+    assert "Limits" in drawn and "Hash" in drawn
 
 
 @pytest.mark.parametrize("size", _DETAIL_SIZES)
