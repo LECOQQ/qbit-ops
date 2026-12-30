@@ -120,7 +120,10 @@ def test_french_signs_never_start_a_line(page: str) -> None:
 def test_a_link_to_the_site_names_one_of_its_pages(source: str) -> None:
     text = (ROOT / source).read_text(encoding="utf-8")
     links = re.findall(rf"{re.escape(SITE)}([^)\"#]*)", text)
-    known = {"", "fr/"} | {page.removesuffix(".md") + "/" for page in PAGES}
+    known = {
+        re.sub(r"(^|/)index/$", r"\1", page.removesuffix(".md") + "/")
+        for page in PAGES
+    }
 
     assert links
     assert set(links) <= known

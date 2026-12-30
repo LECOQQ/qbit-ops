@@ -163,7 +163,7 @@ body[data-md-color-scheme] {
 
 /* What you type is a panel; what qbit-ops answers is a terminal */
 .md-typeset .highlight pre > code { border-radius: 0.6rem; }
-.md-typeset .language-bash.highlight pre > code { box-shadow: inset 0 0 0 1px var(--qo-line); }
+.md-typeset :is(.language-bash, .language-sh).highlight pre > code { box-shadow: inset 0 0 0 1px var(--qo-line); }
 .md-typeset .language-text.highlight pre > code {
   background: var(--qo-term);
   box-shadow: inset 0 0 0 1px var(--qo-line);
@@ -259,7 +259,7 @@ body[data-md-color-scheme] {
   line-height: 0.95;
   word-spacing: -0.06em;
 }
-.qo-home h1 + p { max-width: 34em; color: var(--qo-soft); font-size: 1.12em; }
+.qo-home h1 + p { max-width: 40em; color: var(--qo-soft); font-size: 1.12em; }
 .qo-home .qo-mascot { float: right; width: 9.5rem; margin: -0.6rem 0 0.5rem 1.5rem; }
 .qo-home img:not(.qo-mascot) { margin-top: 0.8rem; border-radius: 0.8rem; }
 @media (max-width: 44.9em) {
@@ -273,3 +273,91 @@ body[data-md-color-scheme] {
 .md-typeset img[src$=".svg"] { display: block; margin-inline: auto; }
 body[data-md-color-scheme="default"] .md-typeset img[src$=".svg"] { color-scheme: light; }
 body[data-md-color-scheme="slate"] .md-typeset img[src$=".svg"] { color-scheme: dark; }
+
+/* Home, the way in: one button */
+.qo-home .md-button {
+  padding: 0.45rem 0.95rem;
+  background-color: var(--qo-accent);
+  border: 0;
+  border-radius: 0.5rem;
+  color: var(--qo-bg);
+  font-family: var(--qo-title);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.qo-home .md-button:is(:hover, :focus-visible) { background-color: var(--qo-fg); color: var(--qo-bg); }
+
+/* Home, the two ways in: the same width, the same weight */
+.qo-home figure { width: auto; max-width: none; margin: 1.6rem 0; text-align: left; }
+.qo-home :is(.qo-hero, .tabbed-block) img { display: block; width: 100%; height: auto; margin: 0; border-radius: 0; }
+.qo-ways, .qo-home ul:has(> li > .highlight) { display: grid; gap: 1.6rem 1.4rem; margin: 1.6rem 0; }
+.md-typeset .qo-ways a {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 1rem 1.1rem;
+  background-color: var(--qo-panel);
+  border: 1px solid var(--qo-line);
+  border-radius: 0.6rem;
+  color: var(--qo-fg);
+  text-decoration: none;
+}
+.md-typeset .qo-ways a:is(:hover, :focus-visible) { border-color: var(--qo-accent); }
+.qo-ways strong { color: var(--qo-accent); font-family: var(--qo-title); font-size: 1.15em; font-weight: 600; }
+.qo-ways span { color: var(--qo-soft); }
+.md-typeset .qo-ways code { margin-top: auto; padding: 0; background: none; }
+
+/* Home, the captures: one at a time, the open tab underlined. The labels wrap
+   on a phone, so each one carries its own line, with or without JavaScript */
+.md-typeset .qo-home .tabbed-labels { flex-wrap: wrap; margin-bottom: 1rem; }
+.md-typeset .qo-home .tabbed-labels::before { display: none; }
+.md-typeset .qo-home .tabbed-labels > label { padding: 0; font-family: var(--qo-title); font-size: 0.72rem; font-weight: 600; }
+.md-typeset .qo-home .tabbed-labels > label:not(:has(> a)), .md-typeset .qo-home .tabbed-labels > label > a { padding: 0.55rem 0.8rem 0.5rem; }
+.md-typeset .qo-home .tabbed-set > input:nth-child(1):checked ~ .tabbed-labels > :nth-child(1),
+.md-typeset .qo-home .tabbed-set > input:nth-child(2):checked ~ .tabbed-labels > :nth-child(2),
+.md-typeset .qo-home .tabbed-set > input:nth-child(3):checked ~ .tabbed-labels > :nth-child(3),
+.md-typeset .qo-home .tabbed-set > input:nth-child(4):checked ~ .tabbed-labels > :nth-child(4),
+.md-typeset .qo-home .tabbed-set > input:nth-child(5):checked ~ .tabbed-labels > :nth-child(5),
+.md-typeset .qo-home .tabbed-set > input:nth-child(6):checked ~ .tabbed-labels > :nth-child(6),
+.md-typeset .qo-home .tabbed-set > input:nth-child(7):checked ~ .tabbed-labels > :nth-child(7),
+.md-typeset .qo-home .tabbed-set > input:nth-child(8):checked ~ .tabbed-labels > :nth-child(8) { border-color: var(--qo-accent); }
+.qo-home .tabbed-block p { margin: 0.9rem 0 0; color: var(--qo-soft); }
+.qo-home .tabbed-block p:first-child { margin: 0; }
+.qo-home .qo-video { display: block; width: 100%; height: auto; border-radius: 0.6rem; }
+
+/* Home, the scripts: a sentence and its command */
+.qo-home ul:has(> li > .highlight) { padding: 0; list-style: none; }
+.qo-home ul:has(> li > .highlight) > li { min-width: 0; margin: 0; }
+.qo-home ul:has(> li > .highlight) > li > :is(p, .highlight) { margin: 0.5rem 0 0; }
+.qo-home ul:has(> li > .highlight) pre { margin: 0; }
+@media (min-width: 45em) {
+  .qo-ways, .qo-home ul:has(> li > .highlight) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Home, the filters: a flag never breaks in the middle */
+.md-typeset .qo-home td code { white-space: nowrap; }
+
+/* Home, the tasks: four short lists, the command at the end of the line */
+.md-typeset .qo-home ul:has(> li > ul) { display: grid; gap: 1.6rem 2.6rem; margin: 0; padding: 0; list-style: none; }
+.md-typeset .qo-home ul:has(> li > ul) > li { margin: 0; }
+.md-typeset .qo-home ul:has(> li > ul) > li > strong { font-family: var(--qo-title); font-weight: 600; }
+.md-typeset .qo-home ul:has(> li > ul) ul { margin: 0.35rem 0 0; padding: 0; list-style: none; }
+.md-typeset .qo-home ul:has(> li > ul) ul li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 0.8rem;
+  margin: 0;
+  padding: 0.42rem 0;
+  border-top: 1px solid var(--qo-line);
+}
+.md-typeset .qo-home ul:has(> li > ul) code { padding: 0; background: none; color: var(--qo-soft); }
+@media (min-width: 60em) {
+  .md-typeset .qo-home ul:has(> li > ul) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 44.9em) {
+  .md-typeset .qo-home pre > code { padding-inline: 0.9em; font-size: 0.78em; }
+  .md-typeset .qo-home ul:has(> li > ul) ul li { flex-direction: column; }
+}

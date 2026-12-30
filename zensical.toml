@@ -155,6 +155,8 @@ toggle.name = "Switch to light mode"
 attr_list = {}
 "pymdownx.highlight" = { pygments_lang_class = true }
 "pymdownx.superfences" = {}
+# Tabs whose content is not indented: GitHub shows it, one after the other.
+"pymdownx.blocks.tab" = { alternate_style = true }
 # The anchors GitHub gives the same headings ("🪟 On Windows" is
 # `#-on-windows`), so one link works in both places.
 toc = { permalink = true, slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } } }
