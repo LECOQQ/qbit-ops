@@ -42,8 +42,11 @@ def is_not_hardlinked(scan: HardlinkScan, key: TorrentKey) -> bool:
 class Together:
     """What the instances of one command share when read together."""
 
-    #: The torrents whose files each one removes, in the order of the sends.
+    #: The torrents whose files each one is to remove, in the order of the
+    #: sends: what a preview counts on.
     going: dict[str, list[TorrentKey]] = field(default_factory=dict)
+    #: Those whose files a send has removed: a send counts on these alone.
+    gone: list[TorrentKey] = field(default_factory=list)
     #: The links as read before anything is sent.
     before_sending: HardlinkScan | None = None
 
@@ -123,6 +126,12 @@ class NotHardlinked:
         self._tell(scan, unread, bare, len(candidates))
         return kept
 
+    def sent(self, going: Sequence[str]) -> None:
+        """qBittorrent took the request which removes the files of `going`."""
+        together = self._together()
+        if together is not None:
+            together.gone += [(self._member, value.lower()) for value in going]
+
     def count_links(
         self, report: DeleteFilesReport, going: Sequence[str]
     ) -> tuple[DeleteFilesReport, bool]:
@@ -130,7 +139,8 @@ class NotHardlinked:
         back for a link elsewhere, and whether the last call read them all.
 
         Read together, an instance frees what remains once those sent before
-        it have removed theirs.
+        it have removed theirs: what they are to remove in a preview, what
+        they have removed before a send.
         """
         if self._scan is None:
             return report, False
@@ -138,11 +148,14 @@ class NotHardlinked:
         earlier: list[TorrentKey] = []
         together = self._together()
         if together is not None:
-            for member, sent in together.going.items():
-                if member == self._member:
-                    break
-                earlier += sent
-            together.going[self._member] = keys
+            if together.before_sending is None:
+                for member, planned in together.going.items():
+                    if member == self._member:
+                        break
+                    earlier += planned
+                together.going[self._member] = keys
+            else:
+                earlier = list(together.gone)
         removed = earlier + keys
         # A send follows: a link may be gone since the scan, which was long.
         scan = reread_links(self._scan, keys, removed=earlier)

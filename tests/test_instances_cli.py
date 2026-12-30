@@ -1707,6 +1707,73 @@ def test_a_link_gone_while_the_first_is_served_stops_the_other(
     assert servers.box.deleted_hashes == []
 
 
+@pytest.mark.parametrize(
+    "fault", ["refused", "cut after the request", "not listed", "links moved"]
+)
+def test_an_instance_not_known_to_have_removed_anything_counts_for_nothing(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    data = tmp_path / "data"
+    _video(data / "film.mkv")
+    _video(data / "other.mkv")
+    _video(data / "witness.mkv")
+    _video(tmp_path / "outside.mkv", linked_to=data / "witness.mkv")
+    servers.main.torrents = [
+        _seeding("film-main", "film.mkv"),
+        _seeding("film-other", "other.mkv"),
+        _seeding("witness", "witness.mkv"),
+    ]
+    servers.box.torrents = [_seeding("film-box", "film.mkv")]
+    _one_folder_for_both(user_file, data)
+    scan = link_filter.scan_hardlinks
+    listing = servers.main.torrents_info
+    removal = servers.main.torrents_delete
+    reads: list[None] = []
+    listings_to_fail: list[None] = []
+
+    def _scan(libraries: Any) -> Any:
+        reads.append(None)
+        # One read per instance for the preview, then one before the sends.
+        if fault == "links moved" and len(reads) == 3:
+            os.link(data / "other.mkv", tmp_path / "late.mkv")
+        found = scan(libraries)
+        if fault == "not listed" and len(reads) == 2:
+            listings_to_fail.append(None)
+        return found
+
+    def _listing(**asked: Any) -> Any:
+        if listings_to_fail:
+            listings_to_fail.pop()
+            raise OSError("connection reset")
+        return listing(**asked)
+
+    def _cut(**sent: Any) -> None:
+        removal(**sent)
+        raise OSError("connection reset")
+
+    monkeypatch.setattr(link_filter, "scan_hardlinks", _scan)
+    monkeypatch.setattr(servers.main, "torrents_info", _listing)
+    if fault == "refused":
+        servers.main.torrents_delete_error = RuntimeError("Conflict")
+    if fault == "cut after the request":
+        monkeypatch.setattr(servers.main, "torrents_delete", _cut)
+
+    result = _over_all(
+        runner,
+        *("delete", "--name-regex", "^film", "--with-data"),
+        *("--no-dry-run", "--yes"),
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    # What box was to free is no longer what was confirmed.
+    assert servers.box.deleted_hashes == []
+
+
 def test_a_file_the_first_instance_removed_does_not_stop_the_other(
     runner: CliRunner,
     servers: _Servers,
