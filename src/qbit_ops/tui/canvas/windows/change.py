@@ -5,9 +5,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
+from enum import IntEnum
 from typing import ClassVar, Protocol
 
-from qbit_core.features.category_moves import describe_category_moves
+from qbit_core.features.category_moves import (
+    CategoryMoves,
+    describe_category_moves,
+)
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
     BulkTorrentChange,
@@ -17,7 +21,7 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
-from qbit_ops.tui.canvas.figures import counted
+from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import (
     Frame,
     clipped,
@@ -29,7 +33,7 @@ from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
 from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
-from qbit_ops.tui.canvas.window import Arming, Window, fitting
+from qbit_ops.tui.canvas.window import Arming, Window, capped
 from qbit_ops.tui.state import (
     ActionOutcome,
     FreshActionPlans,
@@ -208,6 +212,11 @@ def missed(name: str, why: str) -> Said:
     return Said(not_read(name), True, unread=name, why=why)
 
 
+def not_recorded(name: str, why: str) -> Said:
+    """The line of an instance whose journal did not keep a change."""
+    return Said(f"On {name}: {why}", True, on=name, unrecorded=True)
+
+
 def inked(
     lines: Iterable[Said], palette: Palette, width: int
 ) -> list[tuple[str, Colour]]:
@@ -223,16 +232,239 @@ def inked(
     ]
 
 
-def troubles(
-    change: Sending, palette: Palette, width: int
-) -> list[tuple[str, Colour]]:
+class Rank(IntEnum):
+    """What a confirmation says, by what it keeps first."""
+
+    #: What failed, and what stands in the way.
+    STANDS = 0
+    #: What was changed and no journal kept.
+    UNRECORDED = 1
+    #: The instances about to receive.
+    RECEIVES = 2
+    UNREAD = 3
+    #: What a change of category does to files, and to who manages them.
+    MOVES = 4
+    SWITCHES = 5
+    #: What a delete leaves out.
+    BESIDES = 6
+    #: The files it keeps.
+    KEPT = 7
+    DONE = 8
+    #: What has nothing to send.
+    NOTHING = 9
+
+
+@dataclass(frozen=True)
+class Ranked:
+    """A note of a confirmation, after its rank."""
+
+    rank: Rank
+    text: str
+    ink: Colour
+    #: The instance it is said of, of several.
+    on: str = ""
+    #: The torrents it says go there.
+    count: int = 0
+    #: Of a move: not sure to happen.
+    may: bool = False
+
+
+def _rank(line: Said) -> Rank:
+    """What a line told of a send keeps before it."""
+    if line.unread:
+        return Rank.UNREAD
+    if line.unrecorded:
+        return Rank.UNRECORDED
+    return Rank.STANDS if line.warns else Rank.DONE
+
+
+def ranked(lines: Iterable[Said], palette: Palette, width: int) -> list[Ranked]:
+    """`inked`, each line after its rank."""
+    lines = tuple(lines)
+    return [
+        Ranked(_rank(line), text, ink, on=line.unread or line.on)
+        for line, (text, ink) in zip(
+            lines, inked(lines, palette, width), strict=True
+        )
+    ]
+
+
+#: What stands for the lines of a rank which do not all fit.
+_STANDS_FOR = {
+    Rank.STANDS: "Failed on {}.",
+    Rank.UNRECORDED: "Not recorded on {}.",
+    Rank.UNREAD: "{} could not be read, nothing changes there.",
+    Rank.SWITCHES: "Torrents switch to manual on {}.",
+    Rank.KEPT: "Files kept on {}.",
+}
+
+
+def _summary(lines: Sequence[Ranked]) -> str | None:
+    """What `lines`, all of one rank, say of their instances in one. None
+    where they are not of several instances."""
+    names = {line.on for line in lines}
+    if "" in names:
+        return None
+    rank, instances = lines[0].rank, plural(len(names), "instance")
+    if rank is Rank.RECEIVES:
+        torrents = plural(sum(line.count for line in lines), "torrent")
+        return f"{torrents} on {instances} in all."
+    if rank is Rank.MOVES:
+        sure = {line.on for line in lines if not line.may}
+        move = "move" if sure == names else "may move"
+        return f"Files {move} on {instances}."
+    said = _STANDS_FOR.get(rank)
+    return said.format(instances) if said else None
+
+
+@dataclass
+class _Group:
+    """The lines of a rank which counts: none leaves the screen unsaid."""
+
+    #: Where they are among the notes.
+    at: list[int]
+    #: The rows of all of them.
+    full: int
+    #: The line said in their place, when they do not all fit.
+    summary: str | None
+    #: The rows kept for the rank before any line of it is placed.
+    held: int
+
+
+def _groups(
+    notes: Sequence[Ranked], sizes: Sequence[int], width: int, most: int
+) -> dict[Rank, _Group]:
+    """The ranks which count, what failed among what stands. Of one
+    instance, the first line of a rank holds its place."""
+    found: dict[Rank, list[int]] = {}
+    for at, note in enumerate(notes):
+        # What a delete leaves out may leave the screen with what is done.
+        counts = note.rank < Rank.DONE and note.rank is not Rank.BESIDES
+        if counts and (note.on or note.rank is not Rank.STANDS):
+            found.setdefault(note.rank, []).append(at)
+    groups = {}
+    for rank, members in found.items():
+        full = sum(sizes[at] for at in members)
+        summary = _summary([notes[at] for at in members])
+        held = sizes[members[0]]
+        if summary is not None:
+            # No more than the lines themselves take.
+            held = min(full, len(capped(summary, width, most)))
+        groups[rank] = _Group(members, full, summary, held)
+    return groups
+
+
+def _standing(notes: Sequence[Ranked]) -> set[int]:
+    """Where the lines are which stand, of no one instance."""
+    return {
+        at
+        for at, note in enumerate(notes)
+        if note.rank is Rank.STANDS and not note.on
+    }
+
+
+def by_rank(
+    notes: Sequence[Ranked],
+    width: int,
+    most: int,
+    room: int,
+    rest: Colour,
+    *,
+    told: bool,
+) -> list[Note]:
+    """The rows of `notes` in `room`. Once a send is told of, what failed
+    and who receives go first. Where they do not all fit, they go by their
+    rank, and no rank before `BESIDES` leaves unsaid: where its lines do
+    not all fit, one line says on how many instances, ahead of those
+    shown."""
+    sizes = [len(capped(note.text, width, most)) for note in notes]
+    if sum(sizes) > room:
+        ordered = sorted(notes, key=lambda note: note.rank)
+        return _cut(ordered, width, most, room, rest)
+    if told:
+        # All on screen, lines of these ranks stay in the order they came.
+        alike = {
+            Rank.UNRECORDED: Rank.STANDS,
+            Rank.SWITCHES: Rank.MOVES,
+            Rank.BESIDES: Rank.MOVES,
+            Rank.KEPT: Rank.MOVES,
+        }
+        notes = sorted(notes, key=lambda note: alike.get(note.rank, note.rank))
+    return [
+        (row, note.ink)
+        for note in notes
+        for row in capped(note.text, width, most)
+    ]
+
+
+def _cut(
+    notes: Sequence[Ranked], width: int, most: int, room: int, rest: Colour
+) -> list[Note]:
+    """`by_rank` of notes in their order which do not all fit."""
+
+    def rows(text: str, ink: Colour, lines: int = most) -> list[Note]:
+        return [(row, ink) for row in capped(text, width, lines)]
+
+    sizes = [len(capped(note.text, width, most)) for note in notes]
+    groups = _groups(notes, sizes, width, most)
+    standing = _standing(notes)
+    # A window with no row left for them still says one.
+    room = max(room, 1)
+    # One row counts what is left out.
+    free = room - 1 - sum(sizes[at] for at in standing)
+    free -= sum(group.held for group in groups.values())
+    if free < 0:
+        # A line which stands for a rank is cut to one row.
+        for group in groups.values():
+            if group.summary and group.held > 1:
+                free += group.held - 1
+                group.held = 1
+    if free < 0:
+        # Then the count of what is left out gives way.
+        free += 1
+    said: list[Note] = []
+    whole: dict[Rank, bool] = {}
+    left, stopped = 0, False
+    for at, note in enumerate(notes):
+        group = groups.get(note.rank)
+        if group and (note.rank is not Rank.STANDS or note.on):
+            if note.rank not in whole:
+                whole[note.rank] = group.full <= free + group.held
+                if whole[note.rank]:
+                    free -= group.full - group.held
+                elif group.summary:
+                    said += rows(group.summary, note.ink, group.held)
+            placed = whole[note.rank] or (
+                group.summary is None and at == group.at[0]
+            )
+        else:
+            placed = at in standing
+        if not placed and not stopped:
+            if sizes[at] <= free:
+                free -= sizes[at]
+                placed = True
+            else:
+                stopped = True
+        if placed:
+            said += rows(note.text, note.ink)
+        else:
+            left += 1
+    if left and len(said) < room:
+        said.append((f"… and {left} more", rest))
+    return said[:room]
+
+
+def troubles(change: Sending, palette: Palette, width: int) -> list[Ranked]:
     """Why there is no preview, then what came of the last send."""
-    unread = [(line, palette.error) for line in change.unread.splitlines()]
+    unread = [
+        Ranked(Rank.STANDS, line, palette.error)
+        for line in change.unread.splitlines()
+    ]
     report = change.report
     if change.shown is not None:
         # The preview says anew which instances are not read.
         report = tuple(line for line in report if not line.unread)
-    return [*unread, *inked(report, palette, width)]
+    return [*unread, *ranked(report, palette, width)]
 
 
 def choosing_hints(
@@ -636,7 +868,7 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
             if fresh is None:
                 return None
             parts.append(Part(member, share, fresh))
-        # A low window cuts its lines from the end: the unread come first.
+        # The unread are said first, while all the lines fit.
         return Parts(tuple(sorted(parts, key=lambda part: not part.unread)))
 
     def _sender(
@@ -702,7 +934,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
         instance: str,
     ) -> None:
         lines: list[Said] = []
-        unrecorded: list[str] = []
+        unrecorded: list[Said] = []
         sent: dict[str, BulkTorrentActionPlan] = {}
         short = False
         # Every entry `u` puts back together, and what the last one did.
@@ -714,7 +946,11 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
             short = short or not whole
             if reply.part.unread:
                 lines.append(missed(name, reply.part.unread))
-            lines.extend(Said(f"On {name}: {line}", not whole) for line in said)
+            failed = "" if whole else name
+            lines.extend(
+                Said(f"On {name}: {line}", not whole, on=failed)
+                for line in said
+            )
             kept = reply.outcome.entries if reply.outcome else ()
             undoable = [one.path.name for one in kept if not cannot_undo(one)]
             entries.update(undoable)
@@ -723,7 +959,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
             journal = reply.part.member.controller.journal_failure
             # One sent nothing keeps what an earlier change left there.
             if journal and reply.outcome and not reply.outcome.differs:
-                unrecorded.append(f"On {name}: {spelled(journal)}")
+                unrecorded.append(not_recorded(name, spelled(journal)))
             for plan in plans:
                 changes = tuple(
                     replace(
@@ -738,7 +974,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
         lot = frozenset(entries)
         self._stage.lots.update(dict.fromkeys(lot, lot))
         if short:
-            self._fail([*lines, *(Said(one, True) for one in unrecorded)])
+            self._fail([*lines, *unrecorded])
             # Read again: what was done counts as such, the rest can be sent.
             self._asked = None
             return
@@ -749,7 +985,8 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
         # Once one instance alone is on screen, `u` would mean it alone.
         offered = not self.lost and together.shown(self._stage)
         undo = _UNDOES.get(action, "") if offered else ""
-        self._tell(self._said(merged), undo, changed, " ".join(unrecorded))
+        journals = " ".join(line.text for line in unrecorded)
+        self._tell(self._said(merged), undo, changed, journals)
 
 
 def _replied(
@@ -901,23 +1138,29 @@ class ChangeSheet(SheetWindow):
 
     def notes(self) -> Sequence[Note]:
         """What the window says, within the lines left to it."""
-        soft = self.stage.palette.soft
-        said = self.remarks()
-        return fitting(said, self.note_width, 6, self._room, soft)
+        palette, change = self.stage.palette, self.change
+        return by_rank(
+            self.remarks(),
+            self.note_width,
+            6,
+            self._room,
+            palette.soft,
+            told=bool(change.report),
+        )
 
-    def remarks(self) -> Sequence[Note]:
-        """What would change and what stands in the way, the first to keep
-        first. Of a single torrent, neither the count nor the reading is
+    def remarks(self) -> Sequence[Ranked]:
+        """What would change and what stands in the way, each after its
+        rank. Of a single torrent, neither the count nor the reading is
         said: the window and its buttons stay where they are."""
         palette, change = self.stage.palette, self.change
         several = len(self.target.torrents) > 1
-        said: list[tuple[str, Colour]] = []
+        said: list[Ranked] = []
         shown = change.shown
         # Something to send, or a reading which may find something.
         pending = shown is None and change.reading
         for start, torrents, plans, lost in shares(self.target, shown):
             if lost:
-                said.extend(inked([lost], palette, self.note_width))
+                said.extend(ranked([lost], palette, self.note_width))
             # A torrent either plan of Tags changes counts once.
             changed = {item.hash for plan in plans for item in plan.changes}
             tagging = any(plan.action in _TAGGING for plan in plans)
@@ -926,25 +1169,46 @@ class ChangeSheet(SheetWindow):
             # Of several instances, one which Tags leaves alone says so.
             if several and (changed or (start and tagging)):
                 count = f"{counted(len(changed))} of {counted(len(torrents))}"
-                said.append((f"{start}{count} will change.", palette.text))
+                rank = Rank.RECEIVES if changed else Rank.NOTHING
+                will = f"{start}{count} will change."
+                said.append(
+                    Ranked(rank, will, palette.text, start, len(changed))
+                )
             # What both plans of Tags say of a torrent is said once.
             unchanged = dict.fromkeys(
                 line for plan in plans for line in left_out(plan)
             )
-            said.extend((f"{start}{line}", palette.soft) for line in unchanged)
+            said.extend(
+                Ranked(Rank.NOTHING, f"{start}{line}", palette.soft, start)
+                for line in unchanged
+            )
             for plan in plans:
                 if plan.moves is not None:
-                    moves = describe_category_moves(plan.moves)
-                    said.extend(
-                        (f"{start}{spelled(line)}", palette.warning)
-                        for line in moves
-                    )
+                    said.extend(_moving(plan.moves, start, palette.warning))
         if shown is None and change.reading and several:
-            said.append(("Reading the library…", palette.soft))
+            reading = "Reading the library…"
+            said.append(Ranked(Rank.STANDS, reading, palette.soft))
         first = troubles(change, palette, self.note_width)
         if (said or pending) and self.target.hidden:
             hidden = f"{counted(self.target.hidden)} of them not shown here."
-            first.append((hidden, palette.warning))
+            first.append(Ranked(Rank.STANDS, hidden, palette.warning))
         if change.sending:
-            first.append(("Sending…", palette.soft))
+            first.append(Ranked(Rank.STANDS, "Sending…", palette.soft))
         return [*first, *said]
+
+
+def _moving(moves: CategoryMoves, start: str, ink: Colour) -> list[Ranked]:
+    """What a change of category says of the files of one instance: the
+    torrents which switch to manual, then what moves and what may."""
+    switches = bool(moves.switched_to_manual)
+    sure = switches + bool(moves.moving)
+    return [
+        Ranked(
+            Rank.SWITCHES if number < switches else Rank.MOVES,
+            f"{start}{spelled(line)}",
+            ink,
+            start,
+            may=number >= sure,
+        )
+        for number, line in enumerate(describe_category_moves(moves))
+    ]

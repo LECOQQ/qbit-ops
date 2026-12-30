@@ -1711,7 +1711,7 @@ def test_a_file_list_that_cannot_be_read_is_said_and_keeps_the_files(
     assert report is not None
     assert [entry.reason for entry in report.shared] == ["unproven"]
     warning = shell.stage.palette.warning
-    assert any(ink == warning for _, ink in window.lines())
+    assert any(note.ink == warning for note in window.lines())
 
 
 def test_a_delete_with_a_part_refused_says_so_and_keeps_the_rest_chosen(
@@ -2762,7 +2762,8 @@ def test_a_category_list_gives_its_lines_to_long_notes(
 
     window = _sheet(shell)
     said = sum(
-        len(capped(text, window.note_width, 6)) for text, _ in window.remarks()
+        len(capped(note.text, window.note_width, 6))
+        for note in window.remarks()
     )
     assert window.change.failure and said > 14
     # Every note whole, the list shorter than its ten rows.

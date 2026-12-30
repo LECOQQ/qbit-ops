@@ -10,16 +10,18 @@ from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history_data import Said
-from qbit_ops.tui.canvas.sheet import Field, Note
+from qbit_ops.tui.canvas.sheet import Field
 from qbit_ops.tui.canvas.stage import Stage, reason
 from qbit_ops.tui.canvas.window import capped
 from qbit_ops.tui.canvas.windows.change import (
     ChangeSheet,
+    Rank,
+    Ranked,
     Target,
     done,
-    inked,
     missed,
     named,
+    ranked,
 )
 from qbit_ops.tui.state import ActionOutcome, TorrentRequest
 
@@ -209,7 +211,8 @@ class _ListSheet(ChangeSheet):
         at = self.fields.index(self.field)
         self._cut = False
         said = sum(
-            len(capped(text, self.note_width, 6)) for text, _ in self.remarks()
+            len(capped(note.text, self.note_width, 6))
+            for note in self.remarks()
         )
         # Eleven lines go to the title, the box, the buttons and the footer.
         room = frame.height - 11 - said
@@ -229,15 +232,16 @@ class _ListSheet(ChangeSheet):
         self.groups = [self.fields[self._first : self._first + rows]]
         return super().body(frame, x, y, width)
 
-    def remarks(self) -> Sequence[Note]:
+    def remarks(self) -> Sequence[Ranked]:
         said = list(super().remarks())
         if self._unlisted:
             palette, width = self.stage.palette, self.note_width
-            said[0:0] = inked([self._unlisted], palette, width)
+            said[0:0] = ranked([self._unlisted], palette, width)
         if self._cut:
             at = self.fields.index(self.field) + 1
             position = f"{counted(at)} of {counted(len(self.fields))}"
-            said.insert(0, (position, self.stage.palette.faint))
+            faint = self.stage.palette.faint
+            said.insert(0, Ranked(Rank.STANDS, position, faint))
         return said
 
 
@@ -346,7 +350,7 @@ class TagsWindow(_ListSheet):
     def kept_lines(self) -> int:
         return len(self.requests())
 
-    def remarks(self) -> Sequence[Note]:
+    def remarks(self) -> Sequence[Ranked]:
         """A tag switched may have left the screen: the tags sent are then
         named, those first, before anything is sent."""
         said = list(super().remarks())
@@ -367,7 +371,8 @@ class TagsWindow(_ListSheet):
         if width_of(" ".join(parts)) <= self.note_width:
             parts = [" ".join(parts)]
         self._named = len(parts)
-        said[1:1] = [(part, self.stage.palette.text) for part in parts]
+        ink = self.stage.palette.text
+        said[1:1] = [Ranked(Rank.STANDS, part, ink) for part in parts]
         return said
 
     def _draw_notes(self, frame: Frame, x: int, y: int) -> int:

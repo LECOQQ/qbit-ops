@@ -730,6 +730,10 @@ class Said(NamedTuple):
     #: Of a line of an instance which was not read: its name, and why.
     unread: str = ""
     why: str = ""
+    #: Of a line of what failed on one instance of several: its name.
+    on: str = ""
+    #: Of a line of a change the journal of `on` did not keep.
+    unrecorded: bool = False
 
 
 def _by(

@@ -16,7 +16,6 @@ from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
-from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
 from qbit_ops.tui.canvas.pages.history_data import Said
@@ -25,7 +24,6 @@ from qbit_ops.tui.canvas.strokes import figure
 from qbit_ops.tui.canvas.window import (
     Window,
     draw_box,
-    fitting,
     highlight,
 )
 from qbit_ops.tui.canvas.windows.change import (
@@ -33,15 +31,19 @@ from qbit_ops.tui.canvas.windows.change import (
     Grouped,
     Part,
     Parts,
+    Rank,
+    Ranked,
     Replies,
     Sending,
     Target,
+    by_rank,
     choosing_hints,
     failure_line,
-    inked,
     left_out,
     missed,
     named,
+    not_recorded,
+    ranked,
     stepped,
     troubles,
 )
@@ -174,7 +176,7 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
         instance: str,
     ) -> None:
         lines: list[Said] = []
-        unrecorded: list[str] = []
+        unrecorded: list[Said] = []
         applied: list[BulkTorrentActionPlan] = []
         gone: list[str] = []
         short = False
@@ -203,20 +205,22 @@ class GroupedDeletion(Grouped[str, FreshDeletePlans, DeleteOutcome]):
                 said, failed = f"{_deleted([sent.applied])}.", False
                 removed = [one.hash for one in sent.applied.changes]
             short = short or failed
-            lines.append(Said(f"On {name}: {said}", failed))
+            on = name if failed else ""
+            lines.append(Said(f"On {name}: {said}", failed, on=on))
             gone.extend(together.key(member.name, one) for one in removed)
             journal = member.controller.journal_failure
             # One sent nothing keeps what an earlier change left there.
             if journal and sent is not None and not sent.differs:
-                unrecorded.append(f"On {name}: {spelled(journal)}")
+                unrecorded.append(not_recorded(name, spelled(journal)))
         self._asking.target.forget(gone)
         if short:
             self._asking.target = self._asking.target.without(gone)
-            self._fail([*lines, *(Said(one, True) for one in unrecorded)])
+            self._fail([*lines, *unrecorded])
             # Read again: what is left can be chosen again.
             self._asked = None
             return
-        self._tell(_deleted(applied), unrecorded=" ".join(unrecorded))
+        said = " ".join(line.text for line in unrecorded)
+        self._tell(_deleted(applied), unrecorded=said)
 
 
 def _stopped(outcome: DeleteOutcome) -> tuple[str, list[str]]:
@@ -440,35 +444,41 @@ class DeleteWindow(Window):
             )
         return offered
 
-    def lines(self) -> Sequence[tuple[str, Colour]]:
+    def lines(self) -> Sequence[Ranked]:
         """What stands in the way, then what is not part of it and what
-        stays: the first to keep first."""
+        stays, each after its rank."""
         palette, change = self.stage.palette, self.change
         said = troubles(change, palette, self.width - 10)
         going = self._going()
         unshown = (going if going.torrents else self.target).hidden
         if unshown:
             hidden = f"{counted(unshown)} of them not shown here."
-            said.append((hidden, palette.warning))
+            said.append(Ranked(Rank.STANDS, hidden, palette.warning))
         if change.sending:
-            said.append(("Sending…", palette.soft))
+            said.append(Ranked(Rank.STANDS, "Sending…", palette.soft))
         shown = change.shown
         for start, plans, lost, report in _said_of(shown):
             if lost:
-                said.extend(inked([lost], palette, self.width - 10))
+                said.extend(ranked([lost], palette, self.width - 10))
             for plan in plans:
                 if not plan.changes:
-                    said.append((f"{start}Nothing to delete.", palette.text))
+                    nothing = f"{start}Nothing to delete."
+                    said.append(
+                        Ranked(Rank.NOTHING, nothing, palette.text, start)
+                    )
+                # A delete leaves out what has gone since it was asked.
                 said.extend(
-                    (f"{start}{line}", palette.soft) for line in left_out(plan)
+                    Ranked(Rank.BESIDES, f"{start}{line}", palette.soft, start)
+                    for line in left_out(plan)
                 )
             if report is not None:
                 said.extend(
-                    (f"{start}{line}", palette.warning)
+                    Ranked(Rank.KEPT, f"{start}{line}", palette.warning, start)
                     for line in _kept_lines(report)
                 )
         if shown is None and change.reading:
-            said.append(("Reading the library…", palette.soft))
+            reading = "Reading the library…"
+            said.append(Ranked(Rank.STANDS, reading, palette.soft))
         return said
 
     # -- the image -----------------------------------------------------------
@@ -498,8 +508,14 @@ class DeleteWindow(Window):
         # around the names, no rule between the choices and no blank line
         # before the way out.
         short = narrow.short(frame.height)
+        told = bool(self.change.report)
+        # What the notes keep of a short window: a row for each thing
+        # which may be to count.
+        kept = 5
         if short:
-            said_lines = len(fitting(notes, width - 10, 4, 4, ink_of_rest))
+            said_lines = len(
+                by_rank(notes, width - 10, 4, kept, ink_of_rest, told=told)
+            )
             whole = y - top + said_lines + bool(said_lines) + 3
             whole += 3 * len(offered) + 1 if offered else 0
             if listing:
@@ -521,8 +537,8 @@ class DeleteWindow(Window):
                 frame, x + 2, y, inner, offered, ruled=not short
             )
         # The blank line, the way out and the footer follow.
-        room = 4 if short else top + frame.height - 8 - y
-        lines = fitting(notes, width - 10, 4, room, ink_of_rest)
+        room = kept if short else top + frame.height - 8 - y
+        lines = by_rank(notes, width - 10, 4, room, ink_of_rest, told=told)
         for line, ink in lines:
             frame.write(x + 5, y, line, ink)
             y += 1
